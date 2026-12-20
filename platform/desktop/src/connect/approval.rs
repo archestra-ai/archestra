@@ -1,22 +1,19 @@
 //! The approval of a run. The program starts a request for the apps the
 //! user ticked, and the user approves it in Archestra, on the approval page
-//! that the run opens in the browser. Each approved app then has a ticket,
-//! which the program works out itself and redeems for the app's plan.
+//! that the run opens in the browser. The browser comes back to this
+//! program's loopback address ([`crate::loopback`]) with a code, which the
+//! program exchanges for the request's secret. Each approved app then has a
+//! ticket, which the program works out itself and redeems for the app's
+//! plan. A setup code of a command copied from Archestra approves the
+//! request at its start, with no browser.
 //!
 //! A ticket travels in a request body only, never in a URL.
-
-use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::plan::{PROGRAM_VERSION, Part, Plan, PlanError};
 use super::remote::{Remote, RemoteError};
-
-/// The time between two polls is what Archestra asks for, inside these
-/// bounds.
-pub const MIN_POLL_INTERVAL: Duration = Duration::from_millis(250);
-pub const MAX_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// One app of a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,47 +49,46 @@ impl Mode {
     }
 }
 
-/// A request that waits for the user.
+/// A request that waits for the person in the browser.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Started {
-    pub device_code: String,
-    /// The code the user compares with the one in Archestra.
-    pub user_code: String,
+    /// The program's half of the request's secret: it goes with the code
+    /// that the browser brings back to the exchange.
+    pub exchange_key: String,
     /// The approval page, as a path of the deployment.
     pub verification_path: String,
-    /// Seconds between two polls.
-    pub interval: f64,
+    /// When the deployment drops the request.
+    #[serde(default)]
+    pub expires_at: Option<String>,
     /// The approval starts from the choices of the Connect page run that
     /// the request names. A deployment from before the field never does.
     #[serde(default)]
     pub from_page: bool,
 }
 
-impl Started {
-    pub fn poll_interval(&self) -> Duration {
-        Duration::try_from_secs_f64(self.interval)
-            .unwrap_or(MIN_POLL_INTERVAL)
-            .clamp(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// An approved request: its secret, which every later step uses (the
+/// tickets of the apps, the grant, a reissue), and the apps it bound.
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Status {
-    Pending,
-    Approved,
-    Denied,
-    Expired,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Polled {
-    pub status: Status,
-    /// The apps an approved request bound.
+pub struct Approved {
+    pub device_code: String,
+    /// The apps the approval bound.
     #[serde(default)]
     pub clients: Vec<BoundApp>,
+    /// The approval started from the choices of the Connect page run.
+    #[serde(skip)]
+    pub from_page: bool,
+}
+
+/// What a start answered.
+#[derive(Debug, Clone)]
+pub enum Begun {
+    /// The person approves in the browser, which comes back to the
+    /// loopback address.
+    Waiting(Started),
+    /// The setup code of a command copied from Archestra was the approval.
+    Approved(Approved),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -129,13 +125,18 @@ pub async fn take_run(remote: &Remote, run: &str) -> Result<String, RemoteError>
 /// follow the approval. Only a taken run is sent: the body is strict.
 /// `sign_in`: the approval is this program's sign-in, and the deployment
 /// builds each app's setup; sent only to a deployment with the CLI grant.
+/// `loopback`: where the browser comes back to. `setup_code`: from a
+/// command copied from Archestra, with `sign_in` only: the deployment
+/// approves the request at once.
 pub async fn start(
     remote: &Remote,
     apps: &[RequestedApp],
     device_name: &str,
     run: Option<&str>,
     sign_in: bool,
-) -> Result<Started, RemoteError> {
+    loopback: &crate::loopback::Loopback,
+    setup_code: Option<&str>,
+) -> Result<Begun, RemoteError> {
     let clients: Vec<Value> = apps
         .iter()
         .map(|app| {
@@ -164,19 +165,40 @@ pub async fn start(
     }
     if sign_in {
         body["signIn"] = json!(true);
+        if let Some(setup_code) = setup_code {
+            body["setupCode"] = json!(setup_code);
+        }
     }
+    loopback.add_start_fields(&mut body);
     let answer = remote.post("/api/client-connections", &body).await?;
-    read(remote, answer)
+    if answer.get("status").and_then(Value::as_str) == Some("approved") {
+        return read(remote, answer).map(Begun::Approved);
+    }
+    read(remote, answer).map(Begun::Waiting)
 }
 
-pub async fn poll(remote: &Remote, device_code: &str) -> Result<Polled, RemoteError> {
+/// Exchanges the code that the browser brought back for the request's
+/// secret. A code works one time.
+pub async fn exchange(
+    remote: &Remote,
+    started: &Started,
+    code: &str,
+    verifier: &str,
+) -> Result<Approved, RemoteError> {
     let answer = remote
         .post(
-            "/api/client-connections/poll",
-            &json!({ "deviceCode": device_code }),
+            "/api/client-connections/token",
+            &json!({
+                "code": code,
+                "codeVerifier": verifier,
+                "exchangeKey": started.exchange_key,
+            }),
         )
         .await?;
-    read(remote, answer)
+    read::<Approved>(remote, answer).map(|approved| Approved {
+        from_page: started.from_page,
+        ..approved
+    })
 }
 
 /// The ticket of one app of a request:
@@ -428,18 +450,97 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_poll_interval_stays_in_bounds() {
-        let started = |interval: f64| Started {
-            device_code: String::new(),
-            user_code: String::new(),
-            verification_path: String::new(),
-            interval,
-            from_page: false,
+    /// A server that answers each start with `answer`, and keeps its body.
+    async fn deployment(answer: Value) -> (Remote, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+        use axum::{Json, Router, routing::post};
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = std::sync::Arc::clone(&bodies);
+        let app = Router::new().route(
+            "/api/client-connections",
+            post(move |Json(body): Json<Value>| {
+                let kept = std::sync::Arc::clone(&kept);
+                let answer = answer.clone();
+                async move {
+                    kept.lock().unwrap().push(body);
+                    Json(answer)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (Remote::new(&url).expect("an address"), bodies)
+    }
+
+    fn app() -> RequestedApp {
+        RequestedApp {
+            client_id: "claude-code".to_owned(),
+            mode: Mode::New,
+            previous_setup_id: None,
+            exclude: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_names_the_loopback_and_waits_for_the_browser() {
+        let (remote, bodies) = deployment(json!({
+            "id": "r1",
+            "exchangeKey": "half",
+            "verificationPath": "/connection?connectRequest=r1",
+            "expiresAt": "2099-01-01T00:00:00.000Z",
+        }))
+        .await;
+        let loopback = crate::loopback::Loopback::bind().await.unwrap();
+        let begun = start(
+            &remote,
+            &[app()],
+            "laptop",
+            None,
+            false,
+            &loopback,
+            Some("setup"),
+        )
+        .await
+        .expect("starts");
+        let Begun::Waiting(started) = begun else {
+            panic!("waits for the browser");
         };
-        assert_eq!(started(2.0).poll_interval(), Duration::from_secs(2));
-        assert_eq!(started(0.0).poll_interval(), MIN_POLL_INTERVAL);
-        assert_eq!(started(f64::NAN).poll_interval(), MIN_POLL_INTERVAL);
-        assert_eq!(started(900.0).poll_interval(), MAX_POLL_INTERVAL);
+        assert_eq!(started.exchange_key, "half");
+        let body = bodies.lock().unwrap()[0].clone();
+        assert_eq!(body["redirectUri"], json!(loopback.redirect_uri()));
+        assert_eq!(body["codeChallenge"], json!(loopback.challenge()));
+        assert_eq!(body["state"], json!(loopback.state()));
+        // A setup code goes only with a sign-in.
+        assert!(body.get("setupCode").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_setup_code_of_a_sign_in_is_the_approval() {
+        let (remote, bodies) = deployment(json!({
+            "status": "approved",
+            "deviceCode": "secret",
+            "clients": [{ "clientId": "claude-code", "expiresAt": "2099-01-01T00:00:00.000Z" }],
+        }))
+        .await;
+        let loopback = crate::loopback::Loopback::bind().await.unwrap();
+        let begun = start(
+            &remote,
+            &[app()],
+            "laptop",
+            None,
+            true,
+            &loopback,
+            Some("setup"),
+        )
+        .await
+        .expect("starts");
+        let Begun::Approved(approved) = begun else {
+            panic!("approved at once");
+        };
+        assert_eq!(approved.device_code, "secret");
+        assert_eq!(approved.clients[0].client_id, "claude-code");
+        let body = bodies.lock().unwrap()[0].clone();
+        assert_eq!(body["setupCode"], json!("setup"));
+        assert_eq!(body["signIn"], json!(true));
     }
 }

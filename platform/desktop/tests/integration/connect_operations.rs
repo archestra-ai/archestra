@@ -323,7 +323,8 @@ fn several_first_clients_connect_with_one_approval_and_no_sign_in() {
     );
     assert!(starts[0].get("run").is_none());
     assert_eq!(machine.opened.borrow().len(), 1, "one approval page");
-    assert_eq!(text.matches(USER_CODE).count(), 1, "one code: {text}");
+    assert_eq!(world.mock.exchanges().len(), 1, "one exchange: {text}");
+    assert!(!text.contains("code"), "no code to compare: {text}");
     assert!(world.mock.refreshes().is_empty());
 
     // No sign-in ran, in a terminal or without one, and no sign-out.

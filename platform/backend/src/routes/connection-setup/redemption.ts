@@ -41,6 +41,7 @@ import {
   type SetupScriptContext,
 } from "@/services/agent-connection-setup";
 import { getVirtualKeyProviderCatalog } from "@/services/agent-connection-setup/credentials/primary-providers";
+import { forgetLastSeen } from "@/services/connected-client";
 import { issueConnectionHooksToken } from "@/services/connection-hooks-token";
 import { issueConnectionInstructionsToken } from "@/services/connection-instructions-token";
 import {
@@ -130,13 +131,21 @@ export async function redeemConnectionSetup<T>(params: {
     throw new ApiError(404, "Unknown setup token");
   }
 
+  let rendered: T;
   try {
     params.check?.(setup);
-    return await renderConnectionSetup({ setup, render: params.render });
+    rendered = await renderConnectionSetup({ setup, render: params.render });
   } catch (error) {
     await ConnectionSetupModel.unclaim(setup.id);
     throw error;
   }
+  // The agent of the setup is connecting now: its "Last active" is read
+  // again at the next load.
+  await forgetLastSeen({
+    organizationId: setup.organizationId,
+    userId: setup.userId,
+  });
+  return rendered;
 }
 
 /**

@@ -100,6 +100,7 @@ export { default as appRenderDiagnosticsTable } from "./app-render-diagnostics";
 export { default as appRenderScreenshotTable } from "./app-render-screenshot";
 export { default as appToolsTable } from "./app-tool";
 export { default as appVersionsTable } from "./app-version";
+export { default as archestraCliGrantsTable } from "./archestra-cli-grant";
 export { default as auditLogsTable } from "./audit-log";
 export { default as autoRoutersTable } from "./auto-router";
 export { default as autoRouterVirtualApiKeysTable } from "./auto-router-virtual-api-key";

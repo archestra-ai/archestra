@@ -151,6 +151,9 @@ pub struct StartOptions {
     /// `archestra` in the background runs it, and no person asked for a
     /// sign-in ([`sign_in::SignInOptions::background`]).
     pub background: bool,
+    /// The home of the sign-in of this computer; `None`: the home of the
+    /// user who runs the program.
+    pub home: Option<PathBuf>,
 }
 
 /// What [`prepare`] made ready.
@@ -177,6 +180,7 @@ pub struct Prepared {
 pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
     let http = control_plane::http_client().map_err(BridgeError::HttpClient)?;
     let path = options.config_path.as_path();
+    let home = options.home.clone().or_else(std::env::home_dir);
 
     // A key that is gone from the credential store of the system is one
     // that Archestra does not know: the sync at the start finds it rejected,
@@ -213,10 +217,10 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
                 return Err(BridgeError::InvalidUrl);
             }
             let control_plane =
-                sign_in::sign_in(&http, &base_url, &sign_in_options(options)).await?;
+                sign_in::sign_in(&http, &base_url, &sign_in_options(options), home.as_deref())
+                    .await?;
             // Under the lock of the links: a link of the tray icon may
             // have written the file meanwhile.
-            let home = std::env::home_dir();
             let config = link::save_signed_in(
                 home.as_deref(),
                 &http,
@@ -235,15 +239,15 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
     // with no key, which replaces the device and so ends the key, and the
     // key leaves the credential store. The program has one credential then.
     if !config.control_plane.grant
-        && let Some(home) = std::env::home_dir()
+        && let Some(home) = home.as_deref()
         && crate::grant::signed_in(
-            &home,
+            home,
             &crate::connect::remote::origin_of(&config.control_plane.base_url),
         )
         .is_some()
         && sign_in::grant_device(&config.control_plane.base_url).await
         && let Some(control_plane) =
-            sign_in::with_grant_as(&home, &http, &config.control_plane.base_url, true).await
+            sign_in::with_grant_as(home, &http, &config.control_plane.base_url, true).await
     {
         info!("the device signs in with the sign-in of archestra, and has no key any more");
         let old = config::device_key_account(&config.control_plane.base_url);
@@ -254,7 +258,7 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
         }
     }
 
-    let mut synced = sync_at_start(&http, &config.control_plane, path).await?;
+    let mut synced = sync_at_start(&http, &config.control_plane, path, home.as_deref()).await?;
     if matches!(synced, StartSync::KeyRejected) {
         // The terminal says it in plain words: the sign-in prints that the
         // device is not authorized.
@@ -264,12 +268,12 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
             &http,
             &config.control_plane.base_url,
             &sign_in_options(options),
+            home.as_deref(),
         )
         .await?;
-        let home = std::env::home_dir();
         config =
             link::save_signed_in(home.as_deref(), &http, path, Some(&rejected), config).await?;
-        synced = sync_at_start(&http, &config.control_plane, path).await?;
+        synced = sync_at_start(&http, &config.control_plane, path, home.as_deref()).await?;
     }
     Ok(match synced {
         StartSync::Synced(synced) => Prepared {
@@ -314,8 +318,9 @@ async fn sync_at_start(
     http: &reqwest::Client,
     sign_in: &ControlPlaneConfig,
     path: &Path,
+    home: Option<&Path>,
 ) -> Result<StartSync, ConfigError> {
-    let control_plane = ControlPlane::new(http.clone(), sign_in);
+    let control_plane = ControlPlane::new(http.clone(), sign_in).with_home(home);
     match sync::sync(&control_plane, sign_in, path).await {
         Ok(synced) => {
             info!(path = %path.display(), "synced the config file from Archestra");

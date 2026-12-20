@@ -80,7 +80,7 @@ class CheckOrderTests(unittest.TestCase):
                            env=env | {"SCOPE": "full"}, check=True)
             self.assertIn("shards=[1,2,3,4]", output.read_text().splitlines())
 
-    def test_backend_shard_keeps_paths_literal_and_rejects_empty_selections(self):
+    def test_backend_shard_keeps_paths_literal_and_skips_empty_selections(self):
         [script] = check_scripts("backend-unit-tests", "vitest run")
         with tempfile.TemporaryDirectory() as tmp:
             backend = Path(tmp, "backend")
@@ -97,8 +97,11 @@ class CheckOrderTests(unittest.TestCase):
             vitest = ["exec", "vitest", "run", "--shard=1/1"]
             self.assertEqual(run("related").stdout.split("\0"), vitest + args + [""])
             self.assertEqual(run("full").stdout.split("\0"), vitest + [""])
+            # No test ran the changed code: the shard passes without Vitest.
             manifest.write_bytes(b"")
-            self.assertNotEqual(run("related").returncode, 0)
+            empty = run("related")
+            self.assertEqual(empty.returncode, 0, empty.stderr)
+            self.assertNotIn("vitest", empty.stdout)
 
     def test_ordinary_groups_check_all_packages_together(self):
         scripts = check_scripts("platform-lint-and-unit-tests", r"pnpm check:white-label")

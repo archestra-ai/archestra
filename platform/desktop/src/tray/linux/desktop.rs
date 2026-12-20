@@ -409,7 +409,9 @@ pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
 }
 
 /// A terminal window with `archestra link --from-os <link>`: where nothing
-/// else can show the run, it runs there. `false`: no terminal was found.
+/// else can show the run, it runs there, using the person's default terminal
+/// (`TERMINAL`, `xdg-terminal-exec`, desktop defaults, then known terminals).
+/// `false`: no terminal was found.
 pub(in crate::tray) fn open_terminal(link: &str) -> bool {
     if !in_a_desktop() {
         return false;
@@ -417,26 +419,22 @@ pub(in crate::tray) fn open_terminal(link: &str) -> bool {
     let Ok(program) = std::env::current_exe() else {
         return false;
     };
-    for (terminal, before) in freedesktop::TERMINALS {
-        let Some(path) = on_path(terminal) else {
-            continue;
-        };
-        let mut arguments: Vec<OsString> = before.iter().map(OsString::from).collect();
-        arguments.extend([
-            program.clone().into_os_string(),
-            "link".into(),
-            "--from-os".into(),
-            link.into(),
-        ]);
-        match crate::bridge::autostart::spawn_detached(&path, &arguments) {
-            Ok(_) => {
-                info!(terminal, "a terminal window opened for the link");
-                return true;
-            }
-            Err(error) => warn!(%error, terminal, "the terminal did not start"),
+    let argv = [
+        program.into_os_string(),
+        OsString::from("link"),
+        OsString::from("--from-os"),
+        OsString::from(link),
+    ];
+    match crate::tray::terminal::open_command_on_linux(&argv, None) {
+        Ok(()) => {
+            info!("a terminal window opened for the link");
+            true
+        }
+        Err(error) => {
+            warn!(%error, "no terminal window opened for the link");
+            false
         }
     }
-    false
 }
 
 /// The end of a run that has no terminal and no tray icon: a dialog of the

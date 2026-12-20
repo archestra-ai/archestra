@@ -1,3 +1,4 @@
+import path from "node:path";
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
@@ -15,6 +16,7 @@ import {
   windowStart,
 } from "./evidence";
 import { FeedbackCache, scopeFeedback } from "./feedback";
+import { landedProposals } from "./landed";
 import {
   type CuratorProgress,
   type InsightBrief,
@@ -66,10 +68,10 @@ export async function planScopes(params: {
 
 // === internal ===
 
-/** A routed insight's weight and budget, and whose setup it may go to. */
+/** A routed insight's weight and token budget, and whose setup it may go to. */
 type InsightPlan = {
   weight: number;
-  budget: number;
+  budgetTokens: number;
   audience: Wire.Audience;
 };
 
@@ -86,6 +88,8 @@ type PlannedScope = {
 type Corpus = {
   ask: (insight: InsightEvidence, scope: Wire.Scope) => Wire.CorpusAnswer;
   frictionOf: Map<DreamerPieceId, number>;
+  /** The canonical repos each person worked in during the window. */
+  reposOf: Map<string, Set<string>>;
 };
 
 /** The core's answers about the window's corpus, for each insight's candidate scopes. */
@@ -129,6 +133,12 @@ async function corpusOf(
     window: { days: WINDOW_DAYS },
     queries: queries.map(({ scope, citations }) => ({ scope, citations })),
   });
+  const reposOf = new Map<string, Set<string>>();
+  for (const piece of pieces) {
+    if (!piece.canonicalRepo) continue;
+    const repos = reposOf.get(piece.userId) ?? new Set<string>();
+    reposOf.set(piece.userId, repos.add(piece.canonicalRepo));
+  }
   // The core answers each query at its position.
   const answerOf = new Map(
     queries.map((query, k) => [
@@ -143,6 +153,7 @@ async function corpusOf(
       return answer;
     },
     frictionOf: new Map(pieces.map((piece) => [piece.id, piece.friction])),
+    reposOf,
   };
 }
 
@@ -225,7 +236,7 @@ async function route(params: {
       return {
         plan: {
           weight: weighed.weight,
-          budget: weighed.budget,
+          budgetTokens: weighed.budget_tokens,
           audience: verdict.eligible,
         },
         scope: {
@@ -294,11 +305,12 @@ async function pin(params: {
     setups[owner] ??= await personalSetup({
       organizationId: run.organizationId,
       owner,
+      repos: params.corpus.reposOf.get(owner) ?? new Set(),
     });
   }
   const budget = Math.max(
     0,
-    ...kept.map((insight) => plans[insight.id].budget),
+    ...kept.map((insight) => plans[insight.id].budgetTokens),
   );
   const { index } = scopeEvidence(state, kept);
   const corpus: Wire.CorpusStats = {
@@ -331,7 +343,7 @@ async function pin(params: {
       ),
       corpus,
       weight: {},
-      batch_budget: budget,
+      batch_budget_tokens: budget,
       dismissals: fed.dismissals,
       checkout: null,
       documented: [],
@@ -343,12 +355,16 @@ async function pin(params: {
       insights: index.map((item): InsightBrief => ({
         ...item,
         weight: plans[item.insight_id].weight,
-        budget_lines: plans[item.insight_id].budget,
+        budget_tokens: plans[item.insight_id].budgetTokens,
       })),
-      budgets: { batch_lines: budget },
+      budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
     },
     rejected: fed.rejected,
+    landed: await landedProposals({
+      organizationId: run.organizationId,
+      scope,
+    }),
     turns: [],
     receipts: [],
     outcome: null,
@@ -361,17 +377,23 @@ const PERSONAL_SKILL_ROOT = "~/.claude/skills";
  * A person's own setup as their `archestra` program uploaded it: the
  * personal rule file and skills, with their texts as frozen bases. Settings
  * files are never uploaded (they hold tokens), so none can be a target.
+ * Their uploaded skills of the repositories they worked in this window are
+ * kept by name alone, so no new personal skill shadows one; their own upload
+ * is the only source, never the organization's checkouts.
  */
 async function personalSetup(params: {
   organizationId: string;
   owner: string;
+  /** The canonical repos the person worked in during the window. */
+  repos: Set<string>;
 }): Promise<PersonalSetup> {
-  const items = (
-    await AgentSetupItemModel.findForUser({
-      organizationId: params.organizationId,
-      userId: params.owner,
-    })
-  ).filter((item) => item.scope === "personal" && item.path.startsWith("~/"));
+  const uploaded = await AgentSetupItemModel.findForUser({
+    organizationId: params.organizationId,
+    userId: params.owner,
+  });
+  const items = uploaded.filter(
+    (item) => item.scope === "personal" && item.path.startsWith("~/"),
+  );
   const frozen: Wire.FrozenTarget[] = [];
   const freeze = (itemPath: string, text: string) =>
     frozen.push({
@@ -393,9 +415,34 @@ async function personalSetup(params: {
       settings: [],
       skills,
       skill_root: PERSONAL_SKILL_ROOT,
+      repo_skills: repoSkillNames(uploaded, params.repos),
     },
     frozen,
   };
+}
+
+/**
+ * The names of the uploaded skills of `repos`: a skill's own name, else its
+ * folder's. A repository is named as the rest of the pipeline names it.
+ */
+function repoSkillNames(
+  items: Awaited<ReturnType<typeof AgentSetupItemModel.findForUser>>,
+  repos: Set<string>,
+): string[] {
+  const names = items.flatMap((item) => {
+    if (item.kind !== "skill" || item.scope === "personal") return [];
+    if (!("repo" in item.scope)) return [];
+    const remote = item.scope.repo;
+    const repo =
+      dreamerCore.canonicalRepo({ remote }) ??
+      dreamerCore.canonicalRepo({ remote: `https://${remote.trim()}` });
+    if (!repo || !repos.has(repo)) return [];
+    const file = path.posix.basename(item.path);
+    const folder = path.posix.basename(path.posix.dirname(item.path));
+    const name = item.name.trim() || (file === "SKILL.md" ? folder : file);
+    return name ? [name] : [];
+  });
+  return unique(names).sort();
 }
 
 function daysBetween(from: string, to: string): number {

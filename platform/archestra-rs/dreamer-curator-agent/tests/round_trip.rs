@@ -70,9 +70,10 @@ fn input(socket: &Path, root: &Path, commit: &str) -> Value {
         "repo_root": root,
         "corpus_stats": {"n": 4},
         "insights": [{"insight_id": "i-1", "summary": "tests need a db"}],
-        "budgets": {"rule_lines": 3},
+        "budgets": {"batch_budget_tokens": 30},
         "rejected_feedback": [],
         "dismissed_insight_keys": [],
+        "merged_proposals": [],
         "system_prompt": "You curate.",
         "model": "test-model",
         "max_turns": 5,
@@ -99,8 +100,15 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
     let commit = git(&root, &["rev-parse", "HEAD"]);
     let socket = dir.path().join("relay.sock");
 
-    let resolve_args =
+    // Strict-mode models pad the selectors a kind does not use; the host gets the compact form.
+    let resolve_args = json!({
+        "target": {"kind": "repo_file", "rel_path": "AGENTS.md", "skill_path": "", "path": null, "name": " "},
+        "citations": ["p1"]
+    });
+    let host_args =
         json!({"target": {"kind": "repo_file", "rel_path": "AGENTS.md"}, "citations": ["p1"]});
+    let foreign_selector =
+        json!({"target": {"kind": "personal_rule", "name": "deploy"}, "citations": ["p1"]});
     let resolved = json!({"status": "abstain", "reason": "no such target"});
     let relay = serve(
         UnixListener::bind(&socket).unwrap(),
@@ -110,6 +118,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
                 "toolCalls": [
                     {"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}},
                     {"id": "call-2", "name": "resolve_target", "arguments": resolve_args},
+                    {"id": "call-4", "name": "resolve_target", "arguments": foreign_selector},
                 ],
                 "usage": {"inputTokens": 10, "outputTokens": 5}
             }),
@@ -168,7 +177,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
         &json!({
             "token": TOKEN,
             "hostTool": "resolve_target",
-            "args": resolve_args,
+            "args": host_args,
             "toolCallId": "call-2"
         })
     );
@@ -178,15 +187,19 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
     let second_messages = second["messages"].as_array().unwrap();
     assert_eq!(
         names(second_messages, "role"),
-        ["system", "user", "assistant", "tool", "tool"]
+        ["system", "user", "assistant", "tool", "tool", "tool"]
     );
     assert_eq!(
         names(
             &second_messages[2]["toolCalls"].as_array().unwrap()[..],
             "id"
         ),
-        ["call-1", "call-2"]
+        ["call-1", "call-2", "call-4"]
     );
+    // A target the model got wrong is its to fix: an error to it, nothing to the host.
+    let refused = &second_messages[5];
+    assert_eq!(refused["toolCallId"], "call-4");
+    assert_eq!(refused["isError"], true);
     let read = &second_messages[3];
     assert_eq!(read["toolCallId"], "call-1");
     assert_eq!(read["isError"], false);

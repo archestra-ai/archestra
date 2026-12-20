@@ -1,5 +1,5 @@
 {
-  "id": "d8677497-b138-4adf-871b-b4ce98cb0995",
+  "id": "7a0a5bd3-a093-41d2-9979-fe108fc4f3f1",
   "prevId": "00e0f10f-cafe-4b3d-b2d8-fc87fcec3c3b",
   "version": "7",
   "dialect": "postgresql",
@@ -7423,105 +7423,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.archestra_cli_grants": {
-      "name": "archestra_cli_grants",
-      "schema": "",
-      "columns": {
-        "grant_id": {
-          "name": "grant_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "device_name": {
-          "name": "device_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "platform": {
-          "name": "platform",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "archestra_cli_grants_user_org_idx": {
-          "name": "archestra_cli_grants_user_org_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "organization_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "archestra_cli_grants_user_id_user_id_fk": {
-          "name": "archestra_cli_grants_user_id_user_id_fk",
-          "tableFrom": "archestra_cli_grants",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "archestra_cli_grants_organization_id_organization_id_fk": {
-          "name": "archestra_cli_grants_organization_id_organization_id_fk",
-          "tableFrom": "archestra_cli_grants",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.audit_logs": {
       "name": "audit_logs",
       "schema": "",
@@ -13648,6 +13549,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "grouper_llm_api_key_id": {
+          "name": "grouper_llm_api_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "grouper_model_id": {
           "name": "grouper_model_id",
           "type": "uuid",
@@ -13748,6 +13655,19 @@
           "tableTo": "models",
           "columnsFrom": [
             "run_model_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "dreamer_settings_grouper_llm_api_key_id_chat_api_keys_id_fk": {
+          "name": "dreamer_settings_grouper_llm_api_key_id_chat_api_keys_id_fk",
+          "tableFrom": "dreamer_settings",
+          "tableTo": "chat_api_keys",
+          "columnsFrom": [
+            "grouper_llm_api_key_id"
           ],
           "columnsTo": [
             "id"

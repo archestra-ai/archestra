@@ -1,10 +1,17 @@
-//! Splits the active insights into leaves that each fit the Grouper's token budget, so the
-//! leaves can be grouped in parallel lanes, and merges the lanes' answers back deterministically.
+//! Splits a repository's pool (its active insights, unseen entries and earlier entries in no
+//! insight) into leaves that each fit one Grouper call, so the leaves can be grouped in parallel
+//! lanes, and merges the lanes' answers back deterministically.
 //!
-//! When everything fits, there is one leaf and no embeddings are needed. Otherwise recursive
-//! spherical 2-means bisects a bucket while it is over budget and holds more than two insights.
-//! An insight near a boundary also joins the second-nearest leaf, never more than two.
+//! A leaf fits when its items' rendered size is within the capacity and it holds at most
+//! `max_unseen` unseen entries. When the whole pool fits, there is one leaf and no embeddings
+//! are needed. Otherwise recursive spherical 2-means bisects a bucket while it does not fit;
+//! items without a usable vector are halved by id. An item too large for a leaf on its own is
+//! an error, never cut.
+//!
+//! Every entry has exactly one leaf. An insight near a boundary may also join its second-nearest
+//! leaf as a secondary, when that leaf still fits with it; never more than two leaves.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
@@ -21,17 +28,70 @@ const MAX_ITERATIONS: usize = 32;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightId(pub String);
 
+/// An entry of the run, by its id in the run (`Entry::id`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EntryKey(pub String);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Tokens(pub u64);
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PartitionItem {
-    pub id: InsightId,
-    /// The estimated tokens of the insight in the Grouper prompt.
-    pub tokens: Tokens,
-    /// Needed only when the items do not fit the budget together.
+/// The size of rendered prompt text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Chars(pub u64);
+
+/// An item of a repository's pool. Unseen and earlier entries are disjoint sets.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum PoolId {
+    Insight(InsightId),
+    /// An entry this run groups.
+    Unseen(EntryKey),
+    /// An entry an earlier run went through and left in no insight.
+    Earlier(EntryKey),
+}
+
+impl PoolId {
+    fn key(&self) -> (&str, u8) {
+        match self {
+            Self::Insight(InsightId(id)) => (id, 0),
+            Self::Unseen(EntryKey(id)) => (id, 1),
+            Self::Earlier(EntryKey(id)) => (id, 2),
+        }
+    }
+}
+
+/// By the inner id first: halving by id then mixes insights and entries rather than splitting
+/// them apart by kind, which would leave the insights in leaves with no entry to group.
+impl Ord for PoolId {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+impl PartialOrd for PoolId {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PoolItem {
+    pub id: PoolId,
+    /// Its rendered size in the Grouper's prompt, an upper bound.
+    pub size: Chars,
+    /// Used only when the pool does not fit one leaf.
     pub vector: Option<Vec<f64>>,
+}
+
+/// What one leaf, one Grouper call, holds at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The items' sizes together.
+    pub capacity: Chars,
+    pub max_unseen: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -48,44 +108,53 @@ pub enum Branch {
 #[serde(rename_all = "snake_case")]
 pub enum LeafId {
     Embedded(Vec<Branch>),
-    /// Insights without a usable vector, split by id when over budget.
+    /// Items without a usable vector, halved by id while they do not fit.
     Unembedded(Vec<Branch>),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Leaf {
     pub id: LeafId,
-    /// Sorted.
-    pub members: Vec<InsightId>,
+    /// The items this leaf owns, sorted. Each item is the primary of exactly one leaf.
+    pub primary: Vec<PoolId>,
+    /// Insights another leaf owns, admitted here too because they are close. Sorted.
+    pub secondary: Vec<InsightId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PartitionError {
-    #[error("insight {0:?} is listed twice")]
-    DuplicateInsight(InsightId),
-    #[error("the insights exceed the token budget and none has an embedding")]
-    EmbeddingsRequired,
+    #[error("{0:?} is listed twice")]
+    Duplicate(PoolId),
+    #[error("{0:?} alone does not fit one Grouper call")]
+    Oversized(PoolId),
     #[error("lane {0:?} is listed twice")]
     DuplicateLane(LaneId),
 }
 
-/// Leaves sorted by id; every insight is in one or two of them.
-pub fn partition(
-    mut items: Vec<PartitionItem>,
-    budget: Tokens,
-) -> Result<Vec<Leaf>, PartitionError> {
+/// Whether the items fit one leaf.
+pub fn fits(items: &[PoolItem], limits: Limits) -> bool {
+    within(
+        items
+            .iter()
+            .map(|i| (i.size, matches!(i.id, PoolId::Unseen(_)))),
+        limits,
+    )
+}
+
+/// Leaves sorted by id, each fitting `limits`. Leaves with no unseen entry are left out: they
+/// have nothing to group, and the host keeps their insights as they are.
+pub fn partition(mut items: Vec<PoolItem>, limits: Limits) -> Result<Vec<Leaf>, PartitionError> {
     items.sort_by(|a, b| a.id.cmp(&b.id));
     if let Some(pair) = items.windows(2).find(|p| p[0].id == p[1].id) {
-        return Err(PartitionError::DuplicateInsight(pair[0].id.clone()));
+        return Err(PartitionError::Duplicate(pair[0].id.clone()));
     }
-    if total(items.iter().map(|i| i.tokens)) <= budget.0 {
-        return Ok(vec![Leaf {
+    if fits(&items, limits) {
+        let leaf = Leaf {
             id: LeafId::Embedded(Vec::new()),
-            members: items.into_iter().map(|i| i.id).collect(),
-        }]);
-    }
-    if items.iter().all(|i| i.vector.is_none()) {
-        return Err(PartitionError::EmbeddingsRequired);
+            primary: items.into_iter().map(|i| i.id).collect(),
+            secondary: Vec::new(),
+        };
+        return Ok(executable(vec![leaf]));
     }
 
     let dimension = items
@@ -100,28 +169,58 @@ pub fn partition(
                 .and_then(normalized)
                 .filter(|v| Some(v.len()) == dimension),
             id: item.id,
-            tokens: item.tokens,
+            size: item.size,
         })
         .partition(|n| n.vector.is_some());
 
     let mut rng = SplitMix64(SEED);
     let mut clusters = Vec::new();
-    bisect(embedded, Vec::new(), budget, Some(&mut rng), &mut clusters);
-    let mut leaves = soft_route(clusters);
+    bisect(embedded, Vec::new(), limits, Some(&mut rng), &mut clusters)?;
+    let mut leaves = soft_route(clusters, limits);
     let mut rest = Vec::new();
-    bisect(unembedded, Vec::new(), budget, None, &mut rest);
+    bisect(unembedded, Vec::new(), limits, None, &mut rest)?;
     leaves.extend(rest.into_iter().map(|(path, nodes)| Leaf {
         id: LeafId::Unembedded(path),
-        members: nodes.into_iter().map(|n| n.id).collect(),
+        primary: nodes.into_iter().map(|n| n.id).collect(),
+        secondary: Vec::new(),
     }));
     leaves.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(leaves)
+    Ok(executable(leaves))
 }
 
-/// An insight with its unit vector, if it has a usable one.
+/// Drops the leaves with no unseen entry. An insight whose own leaf is dropped is owned by its
+/// secondary leaf instead, so the lane that groups entries into it may also revise it.
+fn executable(leaves: Vec<Leaf>) -> Vec<Leaf> {
+    let (live, idle): (Vec<Leaf>, Vec<Leaf>) = leaves
+        .into_iter()
+        .partition(|l| l.primary.iter().any(|i| matches!(i, PoolId::Unseen(_))));
+    let orphans: Vec<InsightId> = idle
+        .into_iter()
+        .flat_map(|l| l.primary)
+        .filter_map(|i| match i {
+            PoolId::Insight(id) => Some(id),
+            PoolId::Unseen(_) | PoolId::Earlier(_) => None,
+        })
+        .collect();
+    live.into_iter()
+        .map(|mut leaf| {
+            let (adopted, kept): (Vec<InsightId>, Vec<InsightId>) = leaf
+                .secondary
+                .into_iter()
+                .partition(|id| orphans.contains(id));
+            leaf.secondary = kept;
+            leaf.primary
+                .extend(adopted.into_iter().map(PoolId::Insight));
+            leaf.primary.sort();
+            leaf
+        })
+        .collect()
+}
+
+/// An item with its unit vector, if it has a usable one.
 struct Node {
-    id: InsightId,
-    tokens: Tokens,
+    id: PoolId,
+    size: Chars,
     vector: Option<Vec<f64>>,
 }
 
@@ -132,29 +231,40 @@ impl Node {
     }
 }
 
-fn total(tokens: impl Iterator<Item = Tokens>) -> u64 {
-    tokens.fold(0, |sum, t| sum.saturating_add(t.0))
+/// Sizes, each with whether it is an unseen entry.
+fn within(items: impl Iterator<Item = (Chars, bool)>, limits: Limits) -> bool {
+    let (size, unseen) = items.fold((0u64, 0usize), |(size, unseen), (s, u)| {
+        (size.saturating_add(s.0), unseen + usize::from(u))
+    });
+    size <= limits.capacity.0 && unseen <= limits.max_unseen
 }
 
-fn over_budget(nodes: &[Node], budget: Tokens) -> bool {
-    total(nodes.iter().map(|n| n.tokens)) > budget.0 && nodes.len() > 2
+fn nodes_fit(nodes: &[Node], limits: Limits) -> bool {
+    within(
+        nodes
+            .iter()
+            .map(|n| (n.size, matches!(n.id, PoolId::Unseen(_)))),
+        limits,
+    )
 }
 
 /// `nodes` stay sorted by id at every level. Without `rng` (nodes with no embedding) every split
 /// is by id.
 fn bisect(
-    nodes: Vec<Node>,
+    mut nodes: Vec<Node>,
     path: Vec<Branch>,
-    budget: Tokens,
+    limits: Limits,
     mut rng: Option<&mut SplitMix64>,
     out: &mut Vec<(Vec<Branch>, Vec<Node>)>,
-) {
-    if nodes.is_empty() {
-        return;
+) -> Result<(), PartitionError> {
+    if nodes_fit(&nodes, limits) {
+        if !nodes.is_empty() {
+            out.push((path, nodes));
+        }
+        return Ok(());
     }
-    if !over_budget(&nodes, budget) {
-        out.push((path, nodes));
-        return;
+    if nodes.len() == 1 {
+        return Err(PartitionError::Oversized(nodes.remove(0).id));
     }
     let (left, right) = match rng.as_deref_mut().and_then(|rng| two_means(&nodes, rng)) {
         Some(sides) => {
@@ -174,8 +284,9 @@ fn bisect(
     for (branch, side) in [(Branch::Left, left), (Branch::Right, right)] {
         let mut sub = path.clone();
         sub.push(branch);
-        bisect(side, sub, budget, rng.as_deref_mut(), out);
+        bisect(side, sub, limits, rng.as_deref_mut(), out)?;
     }
+    Ok(())
 }
 
 fn split_half(mut nodes: Vec<Node>) -> (Vec<Node>, Vec<Node>) {
@@ -241,24 +352,34 @@ fn mean_direction(vectors: &[&[f64]]) -> Option<Vec<f64>> {
     normalized(&sum)
 }
 
-/// Each node goes to its own cluster, and also to the second-nearest cluster centroid iff
-/// `cos1 > 0 && cos2 > 0 && cos2 / cos1 >= 0.90`.
-fn soft_route(clusters: Vec<(Vec<Branch>, Vec<Node>)>) -> Vec<Leaf> {
+/// An insight that would also join another cluster.
+struct Candidate {
+    id: InsightId,
+    size: Chars,
+    to: usize,
+    ratio: f64,
+}
+
+/// Each node goes to its own cluster. An insight is also a candidate for the second-nearest
+/// cluster centroid iff `cos1 > 0 && cos2 > 0 && cos2 / cos1 >= 0.90`; candidates are admitted
+/// closest first (then by id) while the destination still fits. Entries never join a second
+/// cluster: each has one owner.
+fn soft_route(clusters: Vec<(Vec<Branch>, Vec<Node>)>, limits: Limits) -> Vec<Leaf> {
     let centroids: Vec<Option<Vec<f64>>> = clusters
         .iter()
         .map(|(_, nodes)| mean_direction(&nodes.iter().map(Node::unit).collect::<Vec<_>>()))
         .collect();
-    let mut members: Vec<Vec<InsightId>> = clusters
-        .iter()
-        .map(|(_, nodes)| nodes.iter().map(|n| n.id.clone()).collect())
-        .collect();
     let cos = |v: &[f64], c: &Option<Vec<f64>>| c.as_deref().map_or(0.0, |c| dot(v, c));
+    let mut candidates = Vec::new();
     for (own, (_, nodes)) in clusters.iter().enumerate() {
         for node in nodes {
+            let PoolId::Insight(id) = &node.id else {
+                continue;
+            };
             let cos1 = cos(node.unit(), &centroids[own]);
             // The most similar other cluster; the earliest leaf on ties. A cluster with the same
-            // centroid was split off only to fit the budget (identical vectors), and joining it
-            // would pile every such insight into one leaf.
+            // centroid was split off only to fit (identical vectors), and joining it would pile
+            // every such insight into one leaf.
             let other = centroids
                 .iter()
                 .enumerate()
@@ -268,23 +389,44 @@ fn soft_route(clusters: Vec<(Vec<Branch>, Vec<Node>)>) -> Vec<Leaf> {
                     Some((_, b)) if b >= s => best,
                     _ => Some((i, s)),
                 });
-            if let Some((second, cos2)) = other
+            if let Some((to, cos2)) = other
                 && cos1 > 0.0
                 && cos2 > 0.0
                 && cos2 / cos1 >= SOFT_ROUTE_RATIO
             {
-                members[second].push(node.id.clone());
+                candidates.push(Candidate {
+                    id: id.clone(),
+                    size: node.size,
+                    to,
+                    ratio: cos2 / cos1,
+                });
             }
+        }
+    }
+    candidates.sort_by(|a, b| b.ratio.total_cmp(&a.ratio).then_with(|| a.id.cmp(&b.id)));
+
+    // The primaries fit already; a secondary insight adds size but no unseen entry.
+    let mut sizes: Vec<u64> = clusters
+        .iter()
+        .map(|(_, nodes)| nodes.iter().fold(0u64, |s, n| s.saturating_add(n.size.0)))
+        .collect();
+    let mut secondary: Vec<Vec<InsightId>> = vec![Vec::new(); clusters.len()];
+    for c in candidates {
+        let grown = sizes[c.to].saturating_add(c.size.0);
+        if grown <= limits.capacity.0 {
+            sizes[c.to] = grown;
+            secondary[c.to].push(c.id);
         }
     }
     clusters
         .into_iter()
-        .zip(members)
-        .map(|((path, _), mut members)| {
-            members.sort();
+        .zip(secondary)
+        .map(|((path, nodes), mut secondary)| {
+            secondary.sort();
             Leaf {
                 id: LeafId::Embedded(path),
-                members,
+                primary: nodes.into_iter().map(|n| n.id).collect(),
+                secondary,
             }
         })
         .collect()
@@ -378,55 +520,184 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    fn item(id: usize, tokens: u64, vector: Option<Vec<f64>>) -> PartitionItem {
-        PartitionItem {
-            id: InsightId(format!("i{id:04}")),
-            tokens: Tokens(tokens),
+    const ROOMY: Limits = Limits {
+        capacity: Chars(1_000_000),
+        max_unseen: 60,
+    };
+
+    fn insight(id: usize, size: u64, vector: Option<Vec<f64>>) -> PoolItem {
+        PoolItem {
+            id: PoolId::Insight(InsightId(format!("i{id:04}"))),
+            size: Chars(size),
             vector,
         }
     }
 
-    fn coverage(leaves: &[Leaf]) -> BTreeMap<InsightId, usize> {
-        let mut seen = BTreeMap::new();
+    fn unseen(id: usize, size: u64, vector: Option<Vec<f64>>) -> PoolItem {
+        PoolItem {
+            id: PoolId::Unseen(EntryKey(format!("u{id:04}"))),
+            size: Chars(size),
+            vector,
+        }
+    }
+
+    fn earlier(id: usize, size: u64, vector: Option<Vec<f64>>) -> PoolItem {
+        PoolItem {
+            id: PoolId::Earlier(EntryKey(format!("e{id:04}"))),
+            size: Chars(size),
+            vector,
+        }
+    }
+
+    /// How many leaves hold each item, as a primary and as a secondary.
+    fn coverage(leaves: &[Leaf]) -> BTreeMap<PoolId, (usize, usize)> {
+        let mut seen: BTreeMap<PoolId, (usize, usize)> = BTreeMap::new();
         for leaf in leaves {
-            for m in &leaf.members {
-                *seen.entry(m.clone()).or_insert(0) += 1;
+            for m in &leaf.primary {
+                seen.entry(m.clone()).or_default().0 += 1;
+            }
+            for m in &leaf.secondary {
+                seen.entry(PoolId::Insight(m.clone())).or_default().1 += 1;
             }
         }
         seen
     }
 
+    /// Every leaf fits and has an unseen entry; every entry has one owner, every insight at most
+    /// one primary and one secondary leaf.
+    fn assert_sound(leaves: &[Leaf], items: &[PoolItem], limits: Limits) {
+        let size: BTreeMap<&PoolId, u64> = items.iter().map(|i| (&i.id, i.size.0)).collect();
+        for leaf in leaves {
+            let total: u64 = leaf.primary.iter().map(|i| size[i]).sum::<u64>()
+                + leaf
+                    .secondary
+                    .iter()
+                    .map(|i| size[&PoolId::Insight(i.clone())])
+                    .sum::<u64>();
+            let unseen = leaf
+                .primary
+                .iter()
+                .filter(|i| matches!(i, PoolId::Unseen(_)))
+                .count();
+            assert!(total <= limits.capacity.0, "{leaf:?}");
+            assert!((1..=limits.max_unseen).contains(&unseen), "{leaf:?}");
+        }
+        for (id, (primary, secondary)) in coverage(leaves) {
+            assert_eq!(primary, 1, "{id:?}");
+            match id {
+                PoolId::Insight(_) => assert!(secondary <= 1),
+                PoolId::Unseen(_) | PoolId::Earlier(_) => assert_eq!(secondary, 0),
+            }
+        }
+        let entries: BTreeSet<&PoolId> = items
+            .iter()
+            .map(|i| &i.id)
+            .filter(|i| matches!(i, PoolId::Unseen(_)))
+            .collect();
+        let owned: BTreeSet<&PoolId> = leaves.iter().flat_map(|l| &l.primary).collect();
+        assert!(entries.is_subset(&owned));
+    }
+
     #[test]
-    fn fits_in_one_leaf_without_embeddings() {
-        let items = (0..5).map(|i| item(i, 10, None)).collect();
-        let leaves = partition(items, Tokens(50)).unwrap();
+    fn a_pool_that_fits_is_one_leaf_without_embeddings() {
+        let mut items: Vec<_> = (0..5).map(|i| insight(i, 10, None)).collect();
+        items.push(unseen(0, 10, None));
+        items.push(earlier(0, 10, None));
+        let leaves = partition(items.clone(), ROOMY).unwrap();
         assert_eq!(leaves.len(), 1);
-        assert_eq!(leaves[0].members.len(), 5);
-        let items = (0..5).map(|i| item(i, 10, None)).collect();
-        assert_eq!(
-            partition(items, Tokens(49)),
-            Err(PartitionError::EmbeddingsRequired)
+        assert_eq!(leaves[0].id, LeafId::Embedded(Vec::new()));
+        assert_eq!(leaves[0].primary.len(), 7);
+        assert!(fits(&items, ROOMY));
+    }
+
+    #[test]
+    fn a_pool_with_no_unseen_entry_has_no_leaf() {
+        let items = vec![insight(0, 10, None), earlier(0, 10, None)];
+        assert_eq!(partition(items, ROOMY).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn unseen_entries_over_the_call_size_split_without_vectors() {
+        let items: Vec<_> = (0..130).map(|i| unseen(i, 10, None)).collect();
+        let leaves = partition(items.clone(), ROOMY).unwrap();
+        assert_sound(&leaves, &items, ROOMY);
+        let sizes: Vec<usize> = leaves.iter().map(|l| l.primary.len()).collect();
+        assert_eq!(sizes, [33, 32, 33, 32]);
+        assert!(leaves.iter().all(|l| matches!(l.id, LeafId::Unembedded(_))));
+    }
+
+    #[test]
+    fn halving_by_id_keeps_insights_beside_entries() {
+        // An insight id and an entry key that sort together stay in one half.
+        let mut items: Vec<_> = (0..4)
+            .map(|i| PoolItem {
+                id: PoolId::Insight(InsightId(format!("k{i}a"))),
+                size: Chars(10),
+                vector: None,
+            })
+            .collect();
+        items.extend((0..4).map(|i| PoolItem {
+            id: PoolId::Unseen(EntryKey(format!("k{i}b"))),
+            size: Chars(10),
+            vector: None,
+        }));
+        let limits = Limits {
+            capacity: Chars(40),
+            max_unseen: 60,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_sound(&leaves, &items, limits);
+        assert_eq!(leaves.len(), 2);
+        for leaf in &leaves {
+            let insights = leaf
+                .primary
+                .iter()
+                .filter(|i| matches!(i, PoolId::Insight(_)))
+                .count();
+            assert_eq!(insights, 2, "{leaf:?}");
+        }
+    }
+
+    #[test]
+    fn identical_vectors_bisect_until_both_limits_hold() {
+        let items: Vec<_> = (0..151)
+            .rev()
+            .map(|i| match i % 3 {
+                0 => insight(i, 100, Some(vec![1.0, 2.0, 3.0])),
+                1 => unseen(i, 100, Some(vec![1.0, 2.0, 3.0])),
+                _ => earlier(i, 100, Some(vec![1.0, 2.0, 3.0])),
+            })
+            .collect();
+        let limits = Limits {
+            capacity: Chars(1_000),
+            max_unseen: 3,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_sound(&leaves, &items, limits);
+        assert!(
+            leaves
+                .iter()
+                .all(|l| l.primary.windows(2).all(|p| p[0] < p[1]))
         );
     }
 
     #[test]
-    fn identical_vectors_bisect_evenly_by_id() {
-        let items: Vec<_> = (0..151)
-            .rev()
-            .map(|i| item(i, 100, Some(vec![1.0, 2.0, 3.0])))
-            .collect();
-        let leaves = partition(items, Tokens(1_000)).unwrap();
-        let cover = coverage(&leaves);
-        assert_eq!(cover.len(), 151);
-        assert!(cover.values().all(|&n| (1..=2).contains(&n)));
-        // Primary sizes: 151 -> 76/75 -> 38/38/38/37 -> 19/19/19/19/19/19/19/18, each <= 10 * 100...
-        // ...and on down while over budget, so every leaf's own share is at most 10 insights.
-        let first = &leaves[0];
-        assert_eq!(first.members.first(), Some(&InsightId("i0000".into())));
-        assert!(
-            leaves
-                .iter()
-                .all(|l| l.members.windows(2).all(|p| p[0] < p[1]))
+    fn a_pair_over_the_limits_still_splits_and_an_item_too_large_alone_fails() {
+        let items = vec![unseen(0, 60, None), unseen(1, 60, None)];
+        let limits = Limits {
+            capacity: Chars(100),
+            max_unseen: 60,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_eq!(leaves.len(), 2);
+        assert_sound(&leaves, &items, limits);
+
+        let items = vec![unseen(0, 10, None), insight(1, 101, None)];
+        assert_eq!(
+            partition(items, limits),
+            Err(PartitionError::Oversized(PoolId::Insight(InsightId(
+                "i0001".into()
+            ))))
         );
     }
 
@@ -439,58 +710,123 @@ mod tests {
                     0 => vec![1.0, 0.01 * i as f64],
                     _ => vec![-0.01 * i as f64, 1.0],
                 };
-                item(i, 10, Some(v))
+                unseen(i, 10, Some(v))
             })
             .collect();
-        let leaves = partition(items, Tokens(100)).unwrap();
-        let cover = coverage(&leaves);
-        assert_eq!(cover.len(), 40);
-        assert!(cover.values().all(|&n| (1..=2).contains(&n)));
+        let limits = Limits {
+            capacity: Chars(100),
+            max_unseen: 60,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_sound(&leaves, &items, limits);
         // The first split separates the two directions.
         for leaf in &leaves {
             let parities: BTreeSet<_> = leaf
-                .members
+                .primary
                 .iter()
-                .map(|m| m.0[1..].parse::<usize>().unwrap() % 2)
+                .map(|m| m.key().0[1..].parse::<usize>().unwrap() % 2)
                 .collect();
             assert_eq!(parities.len(), 1, "{leaf:?}");
         }
     }
 
-    #[test]
-    fn soft_routing_needs_positive_close_similarities() {
-        // Opposite clusters: cos2 < 0, no second leaf.
-        let mut items: Vec<_> = (0..4).map(|i| item(i, 10, Some(vec![1.0, 0.0]))).collect();
-        items.extend((4..8).map(|i| item(i, 10, Some(vec![-1.0, 0.0]))));
-        let leaves = partition(items, Tokens(40)).unwrap();
-        assert!(coverage(&leaves).values().all(|&n| n == 1));
-        assert_eq!(leaves.len(), 2);
-
-        // A point halfway between two orthogonal clusters joins both.
-        let mut items: Vec<_> = (0..10).map(|i| item(i, 10, Some(vec![1.0, 0.0]))).collect();
-        items.extend((10..20).map(|i| item(i, 10, Some(vec![0.0, 1.0]))));
-        items.push(item(20, 1, Some(vec![1.0, 1.0])));
-        let leaves = partition(items, Tokens(101)).unwrap();
-        assert_eq!(leaves.len(), 2);
-        let cover = coverage(&leaves);
-        assert_eq!(cover[&InsightId("i0020".into())], 2);
-        assert_eq!(cover.values().filter(|&&n| n == 2).count(), 1);
+    /// Two clusters of unseen entries 53 degrees apart, the second one larger, with an insight in
+    /// each, and one insight between them, a little closer to the first.
+    fn two_clusters_and_a_bridge(bridge_size: u64) -> Vec<PoolItem> {
+        let mut items: Vec<_> = (0..10)
+            .map(|i| unseen(i, 10, Some(vec![1.0, 0.0])))
+            .collect();
+        items.extend((10..21).map(|i| unseen(i, 10, Some(vec![0.6, 0.8]))));
+        items.push(insight(0, 1, Some(vec![1.0, 0.0])));
+        items.push(insight(1, 1, Some(vec![0.6, 0.8])));
+        items.push(insight(2, bridge_size, Some(vec![0.906, 0.423])));
+        items
     }
 
     #[test]
-    fn invalid_vectors_go_to_the_unembedded_leaf() {
-        let mut items: Vec<_> = (0..4).map(|i| item(i, 10, Some(vec![1.0, 0.0]))).collect();
-        items.push(item(4, 10, Some(vec![0.0, 0.0])));
-        items.push(item(5, 10, Some(vec![f64::NAN, 1.0])));
-        items.push(item(6, 10, None));
-        items.push(item(7, 10, Some(vec![1.0, 0.0, 0.0])));
-        let leaves = partition(items, Tokens(50)).unwrap();
+    fn an_insight_between_two_leaves_joins_the_second_as_a_secondary_when_it_fits() {
+        let limits = Limits {
+            capacity: Chars(120),
+            max_unseen: 60,
+        };
+        // Its own leaf holds 101 + 5, the other 111 + 5.
+        let items = two_clusters_and_a_bridge(5);
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_eq!(leaves.len(), 2);
+        assert_sound(&leaves, &items, limits);
+        let bridge = PoolId::Insight(InsightId("i0002".into()));
+        assert_eq!(coverage(&leaves)[&bridge], (1, 1));
+        // Only the bridge is close enough to both.
+        assert_eq!(leaves.iter().map(|l| l.secondary.len()).sum::<usize>(), 1);
+
+        // 101 + 15 fits its own leaf, 111 + 15 does not fit the other: no secondary.
+        let items = two_clusters_and_a_bridge(15);
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_eq!(leaves.len(), 2);
+        assert_sound(&leaves, &items, limits);
+        assert_eq!(coverage(&leaves)[&bridge], (1, 0));
+    }
+
+    #[test]
+    fn opposite_clusters_share_no_insight() {
+        let mut items: Vec<_> = (0..4)
+            .map(|i| unseen(i, 10, Some(vec![1.0, 0.0])))
+            .collect();
+        items.extend((4..8).map(|i| unseen(i, 10, Some(vec![-1.0, 0.0]))));
+        items.push(insight(0, 1, Some(vec![1.0, 0.0])));
+        let limits = Limits {
+            capacity: Chars(50),
+            max_unseen: 60,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_eq!(leaves.len(), 2);
+        assert!(leaves.iter().all(|l| l.secondary.is_empty()));
+    }
+
+    #[test]
+    fn an_insight_whose_own_leaf_has_no_unseen_entry_is_owned_by_its_secondary_leaf() {
+        // The bridge's own leaf would be the cluster of earlier entries, which has nothing to
+        // group: the unseen cluster it is close to takes it.
+        let mut items: Vec<_> = (0..10)
+            .map(|i| unseen(i, 10, Some(vec![1.0, 0.0])))
+            .collect();
+        items.extend((0..10).map(|i| earlier(i, 10, Some(vec![0.6, 0.8]))));
+        items.push(insight(0, 1, Some(vec![0.883, 0.469])));
+        let limits = Limits {
+            capacity: Chars(120),
+            max_unseen: 60,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_eq!(leaves.len(), 1);
+        assert!(
+            leaves[0]
+                .primary
+                .contains(&PoolId::Insight(InsightId("i0000".into())))
+        );
+        assert!(leaves[0].secondary.is_empty());
+    }
+
+    #[test]
+    fn unusable_vectors_go_to_the_unembedded_leaves() {
+        let mut items: Vec<_> = (0..4)
+            .map(|i| unseen(i, 10, Some(vec![1.0, 0.0])))
+            .collect();
+        items.push(unseen(4, 10, Some(vec![0.0, 0.0])));
+        items.push(unseen(5, 10, Some(vec![f64::NAN, 1.0])));
+        items.push(unseen(6, 10, None));
+        items.push(unseen(7, 10, Some(vec![1.0, 0.0, 0.0])));
+        let limits = Limits {
+            capacity: Chars(50),
+            max_unseen: 60,
+        };
+        let leaves = partition(items.clone(), limits).unwrap();
+        assert_sound(&leaves, &items, limits);
         let unembedded: Vec<_> = leaves
             .iter()
             .filter(|l| matches!(l.id, LeafId::Unembedded(_)))
-            .flat_map(|l| l.members.iter().map(|m| m.0.as_str()))
+            .flat_map(|l| l.primary.iter().map(|m| m.key().0))
             .collect();
-        assert_eq!(unembedded, ["i0004", "i0005", "i0006", "i0007"]);
+        assert_eq!(unembedded, ["u0004", "u0005", "u0006", "u0007"]);
     }
 
     #[test]
@@ -499,33 +835,38 @@ mod tests {
             (0..120)
                 .map(|i| {
                     let x = i as f64;
-                    item(
-                        i,
-                        37,
-                        Some(vec![
-                            (x * 0.7).sin(),
-                            (x * 1.3).cos(),
-                            (x * 0.1).sin() + 0.2,
-                        ]),
-                    )
+                    let v = Some(vec![
+                        (x * 0.7).sin(),
+                        (x * 1.3).cos(),
+                        (x * 0.1).sin() + 0.2,
+                    ]);
+                    match i % 4 {
+                        0 => insight(i, 37, v),
+                        3 => earlier(i, 37, v),
+                        _ => unseen(i, 37, v),
+                    }
                 })
                 .collect::<Vec<_>>()
         };
-        let a = partition(make(), Tokens(500)).unwrap();
+        let limits = Limits {
+            capacity: Chars(500),
+            max_unseen: 8,
+        };
+        let a = partition(make(), limits).unwrap();
         let mut shuffled = make();
         shuffled.reverse();
-        let b = partition(shuffled, Tokens(500)).unwrap();
+        let b = partition(shuffled, limits).unwrap();
         assert_eq!(a, b);
         assert!(a.len() > 1);
-        assert!(coverage(&a).values().all(|&n| (1..=2).contains(&n)));
+        assert_sound(&a, &make(), limits);
     }
 
     #[test]
     fn duplicate_ids_are_rejected() {
-        let items = vec![item(1, 10, None), item(1, 10, None)];
+        let items = vec![unseen(1, 10, None), unseen(1, 10, None)];
         assert!(matches!(
-            partition(items, Tokens(5)),
-            Err(PartitionError::DuplicateInsight(_))
+            partition(items, ROOMY),
+            Err(PartitionError::Duplicate(_))
         ));
     }
 

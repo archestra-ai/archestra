@@ -127,6 +127,10 @@ function partitionTestFiles(): {
 
 const testFiles = partitionTestFiles();
 
+// First setup file of every project. Inert unless ARCHESTRA_TEST_COVERAGE_MAP
+// is set (the nightly run, see src/test/coverage-map.ts).
+const coverageRecorder = "./src/test/coverage-map-recorder.ts";
+
 // The backend loads the NAPI addons (@archestra/*-rs), which a fresh checkout
 // lacks: they are gitignored and pnpm install never builds them. Install the
 // ones CI published for this archestra-rs tree when any is missing or was
@@ -234,7 +238,7 @@ export default defineConfig({
           name: "unit",
           include: testFiles.unit,
           isolate: false,
-          setupFiles: ["./src/test/worker-globals.ts"],
+          setupFiles: [coverageRecorder, "./src/test/worker-globals.ts"],
           // An accidental runtime config/database import must fail even on CI,
           // where a database URL is available to the database-backed projects.
           env: { ARCHESTRA_DATABASE_URL: "", DATABASE_URL: "" },
@@ -246,6 +250,7 @@ export default defineConfig({
           name: "unit-mocked",
           include: testFiles.unitMocked,
           isolate: true,
+          setupFiles: [coverageRecorder],
           env: { ARCHESTRA_DATABASE_URL: "", DATABASE_URL: "" },
         },
       },
@@ -259,7 +264,11 @@ export default defineConfig({
           // Vitest's current test-file context. Both variants share workers.
           // All database-backed projects share one migrated snapshot.
           globalSetup: ["./src/test/global-setup.ts"],
-          setupFiles: ["./src/test/worker-globals.ts", "./src/test/setup.ts"],
+          setupFiles: [
+            coverageRecorder,
+            "./src/test/worker-globals.ts",
+            "./src/test/setup.ts",
+          ],
           // Workers are shared in this project, so the test setup restores
           // shared mutable state (the config object) between tests. The
           // isolated project skips that — its per-file registries can't leak,
@@ -274,7 +283,7 @@ export default defineConfig({
           include: testFiles.mocked,
           isolate: true,
           globalSetup: ["./src/test/global-setup.ts"],
-          setupFiles: ["./src/test/setup.ts"],
+          setupFiles: [coverageRecorder, "./src/test/setup.ts"],
         },
       },
     ],

@@ -40,12 +40,21 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useFieldArray, useForm } from "react-hook-form";
-import { AccessAudienceHeader } from "@/components/audience-chip";
+import {
+  AccessAudienceAside,
+  AccessAudienceHeader,
+} from "@/components/audience-chip";
 import {
   deployKindsSummary,
   ENVIRONMENT_USE_LEVEL,
   EnvironmentAccessSelect,
 } from "@/components/environment-access-select";
+import {
+  ROW_SELECT_CLASS,
+  RowList,
+  RowListItem,
+} from "@/components/kit/row-list";
+import { Section } from "@/components/kit/section";
 import { PermissionLevelSelect } from "@/components/permission-level-select";
 import { PermissionsSettingsSection } from "@/components/permissions-settings-section";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -120,6 +129,7 @@ export function ResourcePermissions({
   lockedReason,
   memberView = false,
   hideAudience = false,
+  variant = "default",
 }: {
   resource: ScopedResource;
   scope: string;
@@ -154,6 +164,8 @@ export function ResourcePermissions({
    * the list itself says who can use the object.
    */
   hideAudience?: boolean;
+  /** `kit`: the grant list and add row drawn with the kit's RowList (/next). */
+  variant?: "default" | "kit";
 }) {
   const policy = useResourcePermissions(resource, scope);
   if (policy.isPending)
@@ -200,6 +212,7 @@ export function ResourcePermissions({
       lockedReason={lockedReason}
       memberView={memberView}
       hideAudience={hideAudience}
+      variant={variant}
     />
   );
 }
@@ -314,6 +327,7 @@ function PermissionsEditor({
   lockedReason,
   memberView = false,
   hideAudience = false,
+  variant = "default",
 }: {
   policy: Policy;
   refreshFailed: boolean;
@@ -328,7 +342,9 @@ function PermissionsEditor({
   lockedReason?: string;
   memberView?: boolean;
   hideAudience?: boolean;
+  variant?: "default" | "kit";
 }) {
+  const kit = variant === "kit";
   const form = useForm<{ revision: number; grants: Policy["grants"] }>({
     defaultValues: { revision: policy.revision, grants: policy.grants },
   });
@@ -504,6 +520,7 @@ function PermissionsEditor({
       scope={policy.scope}
       existingSubjects={fields.map((entry) => entry.subject)}
       disabled={mutation.isPending || !policy.effectiveActions.includes("read")}
+      variant={variant}
       onPick={(recipient) => {
         const preset = defaultAddedPreset(presetOptions);
         if (preset) append({ ...recipient, actions: preset.actions });
@@ -554,7 +571,223 @@ function PermissionsEditor({
   // enabled once something changed.
   const pageFooter =
     !embedded && footerContainer === undefined && !dialog && !registerSave;
-  const grantList = (
+  // Each grant's pieces, laid out below either as the app's grid list or as
+  // the kit's row list.
+  const grantRows = pinOwnerFirst(fields, policy.ownerId).map(
+    ({ grant, index }) => {
+      const isOwner =
+        grant.subject.type === "user" && grant.subject.id === policy.ownerId;
+      const isViewer =
+        grant.subject.type === "user" && grant.subject.id === session?.user.id;
+      const isSelf = memberView && isViewer;
+      const SubjectIcon = subjectIcons[grant.subject.type];
+      // The glyph names the kind, so the row needs no "User" or "Team" word
+      // beside the name. The owner's glyph is a starred person instead of an
+      // "Owner" word, named on hover.
+      const glyph = (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              className={cn(
+                "flex shrink-0",
+                // The brand colour marks the owner in the app's list; the
+                // kit keeps brown for the one primary button.
+                isOwner && !kit ? "text-primary" : "text-muted-foreground",
+              )}
+            >
+              {isOwner ? (
+                <UserStar
+                  className={kit ? "size-4" : "size-3.5"}
+                  aria-hidden="true"
+                />
+              ) : (
+                <SubjectIcon
+                  className={kit ? "size-4" : "size-3.5"}
+                  aria-hidden="true"
+                />
+              )}
+              {!isSelf && (
+                <span className="sr-only">
+                  {subjectLabels[grant.subject.type]}
+                </span>
+              )}
+              {isOwner && <span className="sr-only">Owner</span>}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {isOwner
+              ? `Owner · ${subjectLabels[grant.subject.type]}`
+              : subjectLabels[grant.subject.type]}
+          </TooltipContent>
+        </Tooltip>
+      );
+      const ownerLevel =
+        levelOptions.find(
+          (option) =>
+            option.value === presetFor(grant.actions, policy.resource),
+        )?.label ?? actionSummary(grant.actions, policy.resource);
+      const levelSelect =
+        policy.resource === "environment" &&
+        environmentLevelFor(grant.actions) !== "custom" ? (
+          <EnvironmentAccessSelect
+            rowKey={`${grant.subject.type}:${grant.subject.id}`}
+            name={grant.name}
+            level={environmentLevelFor(grant.actions)}
+            options={levelOptionsFor(grant.subject)}
+            onLevelChange={(level) => {
+              const choice = levelOptions.find(
+                (option) => option.value === level,
+              );
+              if (choice)
+                update(index, {
+                  ...grant,
+                  actions: [...choice.actions],
+                });
+            }}
+            kinds={environmentDeployKinds(grant.actions)}
+            onKindsChange={(kinds) =>
+              update(index, {
+                ...grant,
+                actions: environmentDeployGrantActions(kinds),
+              })
+            }
+            grantableKinds={grantableDeployKinds}
+            disabled={!canManage || mutation.isPending}
+            open={accessOpenFor === `${grant.subject.type}:${grant.subject.id}`}
+            onOpenChange={(open) =>
+              setAccessOpenFor(
+                open ? `${grant.subject.type}:${grant.subject.id}` : null,
+              )
+            }
+          />
+        ) : (
+          <PermissionLevelSelect
+            disabled={!canManage || mutation.isPending}
+            value={presetFor(grant.actions, policy.resource)}
+            onValueChange={(level) => {
+              const choice = levelOptions.find(
+                (option) => option.value === level,
+              );
+              if (choice)
+                update(index, {
+                  ...grant,
+                  actions: [...choice.actions],
+                });
+            }}
+            options={levelOptionsFor(grant.subject)}
+            ariaLabel={`Permission for ${grant.name}`}
+            title={actionDetail(grant.actions, policy.resource)}
+            valueLabel={
+              presetFor(grant.actions, policy.resource) === "custom"
+                ? actionSummary(grant.actions, policy.resource)
+                : undefined
+            }
+            extraOption={
+              presetFor(grant.actions, policy.resource) === "custom"
+                ? {
+                    value: "custom",
+                    label: actionSummary(grant.actions, policy.resource),
+                  }
+                : undefined
+            }
+            inline
+            action={
+              grant.subject.type === "user" && ownership.available
+                ? {
+                    label: "Make owner",
+                    description: dirty
+                      ? "Save your changes first."
+                      : "Gets Full access. The current owner keeps Full access.",
+                    disabled: dirty || ownership.isPending,
+                    onSelect: () =>
+                      setPendingOwner({
+                        id: grant.subject.id,
+                        name: grant.name,
+                      }),
+                  }
+                : undefined
+            }
+            className={
+              kit
+                ? cn(
+                    "h-8 min-h-8 max-w-full min-w-32 text-sm",
+                    ROW_SELECT_CLASS,
+                  )
+                : "h-11 min-h-11 max-w-full text-[13px] sm:h-7 sm:min-h-7"
+            }
+          />
+        );
+      return {
+        grant,
+        index,
+        isOwner,
+        isViewer,
+        isSelf,
+        glyph,
+        ownerLevel,
+        levelSelect,
+      };
+    },
+  );
+  const removeDisabled = !canManage || mutation.isPending;
+  const grantList = kit ? (
+    <RowList
+      empty="Nobody has access yet."
+      add={addField}
+      aria-label="People with access"
+    >
+      {grantRows.map(
+        ({
+          grant,
+          index,
+          isOwner,
+          isViewer,
+          isSelf,
+          glyph,
+          ownerLevel,
+          levelSelect,
+        }) => (
+          <RowListItem
+            key={grant.id}
+            data-testid={isOwner ? "owner-grant" : undefined}
+            pinned={isOwner}
+            icon={glyph}
+            title={
+              <>
+                {isSelf ? "You" : grant.name}
+                {isViewer && !isSelf && (
+                  <span className="font-normal text-muted-foreground">
+                    {" "}
+                    (you)
+                  </span>
+                )}
+              </>
+            }
+            trailing={
+              isOwner ? (
+                // The owner always keeps their grant: handing the object on
+                // is "Make owner" on another person's row. The remove slot
+                // is held open so "Full access" starts where "Can use" does.
+                // The same minimum width as the selects, so "Full access" starts
+                // where "Can use" does.
+                <span className="min-w-32 whitespace-nowrap border border-transparent pr-7 pl-2 text-muted-foreground">
+                  {ownerLevel}
+                </span>
+              ) : (
+                <div className="flex items-center">{levelSelect}</div>
+              )
+            }
+            // Says why the row has no level select and no remove.
+            description={isOwner ? "Owner, can't be removed" : undefined}
+            holdRemove={isOwner}
+            onRemove={isOwner ? undefined : () => remove(index)}
+            removeLabel={`Remove direct access for ${grant.name}`}
+            removeDisabled={removeDisabled}
+          />
+        ),
+      )}
+    </RowList>
+  ) : (
     // On desktop, one grid aligns every row: the level column fits its widest
     // label, so labels line up and the remove button sits right beside them.
     <div className="divide-y divide-border/60 overflow-hidden rounded-lg border bg-card text-[13px] sm:grid sm:grid-cols-[minmax(0,1fr)_max-content_auto]">
@@ -563,15 +796,17 @@ function PermissionsEditor({
           Nobody has access yet.
         </p>
       )}
-      {pinOwnerFirst(fields, policy.ownerId).map(({ grant, index }) => {
-        const isOwner =
-          grant.subject.type === "user" && grant.subject.id === policy.ownerId;
-        const isViewer =
-          grant.subject.type === "user" &&
-          grant.subject.id === session?.user.id;
-        const isSelf = memberView && isViewer;
-        const SubjectIcon = subjectIcons[grant.subject.type];
-        return (
+      {grantRows.map(
+        ({
+          grant,
+          index,
+          isOwner,
+          isViewer,
+          isSelf,
+          glyph,
+          ownerLevel,
+          levelSelect,
+        }) => (
           <div
             key={grant.id}
             data-testid={isOwner ? "owner-grant" : undefined}
@@ -583,37 +818,7 @@ function PermissionsEditor({
             )}
           >
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              {/* The glyph names the kind, so the row needs no "User" or
-                  "Team" word beside the name. */}
-              {/* The owner's glyph is a starred person in the brand colour
-                  instead of an "Owner" word, named on hover. */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    className={cn(
-                      "flex shrink-0",
-                      isOwner ? "text-primary" : "text-muted-foreground",
-                    )}
-                  >
-                    {isOwner ? (
-                      <UserStar className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <SubjectIcon className="size-3.5" aria-hidden="true" />
-                    )}
-                    {!isSelf && (
-                      <span className="sr-only">
-                        {subjectLabels[grant.subject.type]}
-                      </span>
-                    )}
-                    {isOwner && <span className="sr-only">Owner</span>}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {isOwner
-                    ? `Owner · ${subjectLabels[grant.subject.type]}`
-                    : subjectLabels[grant.subject.type]}
-                </TooltipContent>
-              </Tooltip>
+              {glyph}
               <span className="min-w-0 truncate">
                 <span className="font-medium">
                   {isSelf ? "You" : grant.name}
@@ -630,11 +835,7 @@ function PermissionsEditor({
               // open, so "Full access" starts where "Can use" does.
               <>
                 <span className="whitespace-nowrap border border-transparent px-2 text-muted-foreground">
-                  {levelOptions.find(
-                    (option) =>
-                      option.value ===
-                      presetFor(grant.actions, policy.resource),
-                  )?.label ?? actionSummary(grant.actions, policy.resource)}
+                  {ownerLevel}
                 </span>
                 <span
                   aria-hidden="true"
@@ -644,105 +845,13 @@ function PermissionsEditor({
             ) : (
               <>
                 {/* The trigger hugs its label, chevron right after it. */}
-                <div className="flex items-center">
-                  {policy.resource === "environment" &&
-                  environmentLevelFor(grant.actions) !== "custom" ? (
-                    <EnvironmentAccessSelect
-                      rowKey={`${grant.subject.type}:${grant.subject.id}`}
-                      name={grant.name}
-                      level={environmentLevelFor(grant.actions)}
-                      options={levelOptionsFor(grant.subject)}
-                      onLevelChange={(level) => {
-                        const choice = levelOptions.find(
-                          (option) => option.value === level,
-                        );
-                        if (choice)
-                          update(index, {
-                            ...grant,
-                            actions: [...choice.actions],
-                          });
-                      }}
-                      kinds={environmentDeployKinds(grant.actions)}
-                      onKindsChange={(kinds) =>
-                        update(index, {
-                          ...grant,
-                          actions: environmentDeployGrantActions(kinds),
-                        })
-                      }
-                      grantableKinds={grantableDeployKinds}
-                      disabled={!canManage || mutation.isPending}
-                      open={
-                        accessOpenFor ===
-                        `${grant.subject.type}:${grant.subject.id}`
-                      }
-                      onOpenChange={(open) =>
-                        setAccessOpenFor(
-                          open
-                            ? `${grant.subject.type}:${grant.subject.id}`
-                            : null,
-                        )
-                      }
-                    />
-                  ) : (
-                    <PermissionLevelSelect
-                      disabled={!canManage || mutation.isPending}
-                      value={presetFor(grant.actions, policy.resource)}
-                      onValueChange={(level) => {
-                        const choice = levelOptions.find(
-                          (option) => option.value === level,
-                        );
-                        if (choice)
-                          update(index, {
-                            ...grant,
-                            actions: [...choice.actions],
-                          });
-                      }}
-                      options={levelOptionsFor(grant.subject)}
-                      ariaLabel={`Permission for ${grant.name}`}
-                      title={actionDetail(grant.actions, policy.resource)}
-                      valueLabel={
-                        presetFor(grant.actions, policy.resource) === "custom"
-                          ? actionSummary(grant.actions, policy.resource)
-                          : undefined
-                      }
-                      extraOption={
-                        presetFor(grant.actions, policy.resource) === "custom"
-                          ? {
-                              value: "custom",
-                              label: actionSummary(
-                                grant.actions,
-                                policy.resource,
-                              ),
-                            }
-                          : undefined
-                      }
-                      inline
-                      action={
-                        grant.subject.type === "user" && ownership.available
-                          ? {
-                              label: "Make owner",
-                              description: dirty
-                                ? "Save your changes first."
-                                : "Gets Full access. The current owner keeps Full access.",
-                              disabled: dirty || ownership.isPending,
-                              onSelect: () =>
-                                setPendingOwner({
-                                  id: grant.subject.id,
-                                  name: grant.name,
-                                }),
-                            }
-                          : undefined
-                      }
-                      className="h-11 min-h-11 max-w-full text-[13px] sm:h-7 sm:min-h-7"
-                    />
-                  )}
-                </div>
+                <div className="flex items-center">{levelSelect}</div>
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   className="size-11 shrink-0 text-muted-foreground sm:size-7"
-                  disabled={!canManage || mutation.isPending}
+                  disabled={removeDisabled}
                   aria-label={`Remove direct access for ${grant.name}`}
                   onClick={() => remove(index)}
                 >
@@ -751,8 +860,8 @@ function PermissionsEditor({
               </>
             )}
           </div>
-        );
-      })}
+        ),
+      )}
       {addField && <div className="col-span-full p-1.5">{addField}</div>}
     </div>
   );
@@ -760,7 +869,7 @@ function PermissionsEditor({
   // grants it sits on top of, not as a footnote under the box.
   const accessRows = (
     <>
-      {policy.scope !== "*" && !memberView && (
+      {!kit && policy.scope !== "*" && !memberView && (
         <InheritedAccessNote
           resource={policy.resource}
           grants={policy.inheritedGrants}
@@ -770,196 +879,234 @@ function PermissionsEditor({
       {grantList}
     </>
   );
+  // On /next the block is a kit Section: the page's one heading style, with
+  // the audience chip and lock beside the name and the admins' access under
+  // it.
+  const wrapInKitSection = (panel: ReactNode) =>
+    kit && layout !== "settings" ? (
+      <Section
+        title={audienceHeader ? "Who can use it" : (title ?? "Who has access")}
+        aside={
+          audienceHeader && (
+            <AccessAudienceAside
+              audience={audienceHeader}
+              lockedReason={lockReason}
+              variant="kit"
+            />
+          )
+        }
+        description={
+          policy.scope !== "*" &&
+          !memberView && (
+            <InheritedAccessNote
+              resource={policy.resource}
+              grants={policy.inheritedGrants}
+              editable={!!canUpdateGlobal}
+              variant="kit"
+            />
+          )
+        }
+      >
+        {panel}
+      </Section>
+    ) : (
+      panel
+    );
   return (
     <>
-      <Container
-        onSubmit={embedded ? undefined : submit}
-        className={embedded && !dialog ? undefined : "space-y-3"}
-      >
-        <PermissionsPanel
-          embedded={embedded && !dialog}
-          standalone={standalone || inShell}
+      {wrapInKitSection(
+        <Container
+          onSubmit={embedded ? undefined : submit}
+          className={embedded && !dialog ? undefined : "space-y-3"}
         >
-          {/* With an audience header, the header carries this as a lock
+          <PermissionsPanel
+            embedded={embedded && !dialog}
+            standalone={standalone || inShell || kit}
+          >
+            {/* With an audience header, the header carries this as a lock
               icon; the notice is only for blocks that show no header. */}
-          {!canManage && !audienceHeader && (
-            <InlineNotice variant="info">
-              <Info />
-              <span className="font-medium">You can’t change permissions.</span>
-              <InlineNoticeText>
-                {lockedReason ??
-                  "Ask someone with full access to let you change permissions."}
-              </InlineNoticeText>
-            </InlineNotice>
-          )}
-          {layout !== "settings" && audienceHeader && (
-            <AccessAudienceHeader
-              audience={audienceHeader}
-              lockedReason={lockReason}
-            />
-          )}
-          {layout !== "settings" && !audience && title !== null && (
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-semibold">
-                {title ?? "Who has access"}
-              </h2>
-              {explanation && (
-                <p className="max-w-prose text-xs text-muted-foreground">
-                  {explanation}
-                </p>
-              )}
-            </div>
-          )}
-          {refreshFailed && (
-            <InlineNotice
-              variant="error"
-              action={
-                <Button
-                  type="button"
-                  variant="link"
-                  className="h-auto p-0"
-                  onClick={onRetry}
-                >
-                  <span>Retry</span>
-                </Button>
-              }
-            >
-              <AlertCircle />
-              <span className="font-medium">
-                Could not refresh permissions.
-              </span>
-              <InlineNoticeText>
-                {dirty
-                  ? "Your draft is preserved. Retry before saving."
-                  : "Showing the last loaded permissions. Retry to see current access."}
-              </InlineNoticeText>
-            </InlineNotice>
-          )}
-          {changedElsewhere && !mutation.isPending && (
-            <InlineNotice
-              action={
-                <Button
-                  type="button"
-                  variant="link"
-                  className="h-auto p-0"
-                  aria-label="Discard draft and reload"
-                  onClick={reset}
-                >
-                  <span>Reload</span>
-                </Button>
-              }
-            >
-              <AlertTriangle />
-              <span className="font-medium">Permissions changed.</span>
-              <InlineNoticeText>
-                Someone else changed these permissions while you edited.
-              </InlineNoticeText>
-            </InlineNotice>
-          )}
-
-          {layout === "settings" ? (
-            <PermissionsSettingsSection
-              audience={audienceHeader}
-              lockedReason={lockReason}
-            >
-              {accessRows}
-            </PermissionsSettingsSection>
-          ) : (
-            accessRows
-          )}
-
-          {canManage &&
-            dirty &&
-            safety &&
-            (blocked ? (
-              policy.scope === "*" ? (
-                <InlineNotice variant="error" className="w-full">
-                  <AlertTriangle />
-                  <span className="font-medium">
-                    Someone must keep Manage access.
-                  </span>
-                  <InlineNoticeText>
-                    Give at least one recipient Full access, or a custom level
-                    that includes Manage access.
-                  </InlineNoticeText>
-                </InlineNotice>
-              ) : (
-                <InlineNotice variant="error" className="w-full">
-                  <AlertTriangle />
-                  <span className="font-medium">
-                    Someone must be able to change permissions.
-                  </span>
-                  <InlineNoticeText>
-                    These changes would leave no one able to change permissions.
-                    Give another recipient full access before removing your own.
-                  </InlineNoticeText>
-                </InlineNotice>
-              )
-            ) : safety.losesManagement && policy.scope === "*" ? (
-              // Editing this list takes a role permission, not a grant here,
-              // so the caller can always change it back.
-              <InlineNotice className="w-full">
-                <AlertTriangle />
+            {!canManage && !audienceHeader && (
+              <InlineNotice variant="info">
+                <Info />
                 <span className="font-medium">
-                  {safety.losesAccess
-                    ? `You’ll lose access to ${resourcePluralNames[policy.resource]} that other people created.`
-                    : `You won’t be able to edit or delete ${resourcePluralNames[policy.resource]} that other people created.`}
+                  You can’t change permissions.
                 </span>
                 <InlineNoticeText>
-                  You can change this list again at any time.
+                  {lockedReason ??
+                    "Ask someone with full access to let you change permissions."}
                 </InlineNoticeText>
               </InlineNotice>
-            ) : safety.losesManagement ? (
-              <InlineNotice>
-                <AlertTriangle />
-                <span className="font-medium">
-                  {safety.losesAccess
-                    ? "You’ll lose access."
-                    : "You won’t be able to change permissions."}
-                </span>
-                <InlineNoticeText>
-                  <span>
-                    {safety.losesAccess
-                      ? "You won’t be able to view or use these resources. "
-                      : "You can still view these resources, but you won’t be able to change who has access. "}
-                    {safety.losesAccess
-                      ? `Ask ${safety.recovery} to give you access again.`
-                      : `To change permissions again, ask ${safety.recovery}.`}
-                  </span>
-                </InlineNoticeText>
-              </InlineNotice>
-            ) : null)}
-          {pageFooter
-            ? canManage &&
-              (dirty || !memberView) && (
-                <WizardFooter className="border-t-0 sm:justify-end">
+            )}
+            {!kit && layout !== "settings" && audienceHeader && (
+              <AccessAudienceHeader
+                audience={audienceHeader}
+                lockedReason={lockReason}
+              />
+            )}
+            {!kit && layout !== "settings" && !audience && title !== null && (
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-sm font-semibold">
+                  {title ?? "Who has access"}
+                </h2>
+                {explanation && (
+                  <p className="max-w-prose text-xs text-muted-foreground">
+                    {explanation}
+                  </p>
+                )}
+              </div>
+            )}
+            {refreshFailed && (
+              <InlineNotice
+                variant="error"
+                action={
                   <Button
-                    type="submit"
-                    size="sm"
-                    disabled={
-                      !dirty ||
-                      mutation.isPending ||
-                      changedElsewhere ||
-                      refreshFailed ||
-                      blocked
-                    }
+                    type="button"
+                    variant="link"
+                    className="h-auto p-0"
+                    onClick={onRetry}
                   >
-                    {mutation.isPending ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Saving...</span>
-                      </>
-                    ) : (
-                      <span>Save changes</span>
-                    )}
+                    <span>Retry</span>
                   </Button>
-                </WizardFooter>
-              )
-            : footerContainer === undefined
-              ? actions && <div className="pt-1">{actions}</div>
-              : footerContainer && createPortal(actions, footerContainer)}
-        </PermissionsPanel>
-      </Container>
+                }
+              >
+                <AlertCircle />
+                <span className="font-medium">
+                  Could not refresh permissions.
+                </span>
+                <InlineNoticeText>
+                  {dirty
+                    ? "Your draft is preserved. Retry before saving."
+                    : "Showing the last loaded permissions. Retry to see current access."}
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+            {changedElsewhere && !mutation.isPending && (
+              <InlineNotice
+                action={
+                  <Button
+                    type="button"
+                    variant="link"
+                    className="h-auto p-0"
+                    aria-label="Discard draft and reload"
+                    onClick={reset}
+                  >
+                    <span>Reload</span>
+                  </Button>
+                }
+              >
+                <AlertTriangle />
+                <span className="font-medium">Permissions changed.</span>
+                <InlineNoticeText>
+                  Someone else changed these permissions while you edited.
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+
+            {layout === "settings" ? (
+              <PermissionsSettingsSection
+                audience={audienceHeader}
+                lockedReason={lockReason}
+              >
+                {accessRows}
+              </PermissionsSettingsSection>
+            ) : (
+              accessRows
+            )}
+
+            {canManage &&
+              dirty &&
+              safety &&
+              (blocked ? (
+                policy.scope === "*" ? (
+                  <InlineNotice variant="error" className="w-full">
+                    <AlertTriangle />
+                    <span className="font-medium">
+                      Someone must keep Manage access.
+                    </span>
+                    <InlineNoticeText>
+                      Give at least one recipient Full access, or a custom level
+                      that includes Manage access.
+                    </InlineNoticeText>
+                  </InlineNotice>
+                ) : (
+                  <InlineNotice variant="error" className="w-full">
+                    <AlertTriangle />
+                    <span className="font-medium">
+                      Someone must be able to change permissions.
+                    </span>
+                    <InlineNoticeText>
+                      These changes would leave no one able to change
+                      permissions. Give another recipient full access before
+                      removing your own.
+                    </InlineNoticeText>
+                  </InlineNotice>
+                )
+              ) : safety.losesManagement && policy.scope === "*" ? (
+                // Editing this list takes a role permission, not a grant here,
+                // so the caller can always change it back.
+                <InlineNotice className="w-full">
+                  <AlertTriangle />
+                  <span className="font-medium">
+                    {safety.losesAccess
+                      ? `You’ll lose access to ${resourcePluralNames[policy.resource]} that other people created.`
+                      : `You won’t be able to edit or delete ${resourcePluralNames[policy.resource]} that other people created.`}
+                  </span>
+                  <InlineNoticeText>
+                    You can change this list again at any time.
+                  </InlineNoticeText>
+                </InlineNotice>
+              ) : safety.losesManagement ? (
+                <InlineNotice>
+                  <AlertTriangle />
+                  <span className="font-medium">
+                    {safety.losesAccess
+                      ? "You’ll lose access."
+                      : "You won’t be able to change permissions."}
+                  </span>
+                  <InlineNoticeText>
+                    <span>
+                      {safety.losesAccess
+                        ? "You won’t be able to view or use these resources. "
+                        : "You can still view these resources, but you won’t be able to change who has access. "}
+                      {safety.losesAccess
+                        ? `Ask ${safety.recovery} to give you access again.`
+                        : `To change permissions again, ask ${safety.recovery}.`}
+                    </span>
+                  </InlineNoticeText>
+                </InlineNotice>
+              ) : null)}
+            {pageFooter
+              ? canManage &&
+                (dirty || !memberView) && (
+                  <WizardFooter className="border-t-0 sm:justify-end">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={
+                        !dirty ||
+                        mutation.isPending ||
+                        changedElsewhere ||
+                        refreshFailed ||
+                        blocked
+                      }
+                    >
+                      {mutation.isPending ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Saving...</span>
+                        </>
+                      ) : (
+                        <span>Save changes</span>
+                      )}
+                    </Button>
+                  </WizardFooter>
+                )
+              : footerContainer === undefined
+                ? actions && <div className="pt-1">{actions}</div>
+                : footerContainer && createPortal(actions, footerContainer)}
+          </PermissionsPanel>
+        </Container>,
+      )}
       <StandardDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -1071,7 +1218,7 @@ function pinOwnerFirst<T extends { subject: PermissionSubject }>(
     .sort((a, b) => Number(isOwner(b.grant)) - Number(isOwner(a.grant)));
 }
 
-const subjectIcons: Record<PermissionSubject["type"], LucideIcon> = {
+export const subjectIcons: Record<PermissionSubject["type"], LucideIcon> = {
   user: UserRound,
   team: Users,
   serviceAccount: Bot,
@@ -1090,6 +1237,7 @@ export function InheritedAccessNote({
   resource,
   grants,
   editable = false,
+  variant = "default",
 }: {
   resource: ScopedResource;
   grants: ReadonlyArray<{
@@ -1098,8 +1246,11 @@ export function InheritedAccessNote({
     actions: ResourcePermissionAction[];
   }>;
   editable?: boolean;
+  /** `kit`: plain text for a kit `Section`'s description, with a blue link. */
+  variant?: "default" | "kit";
 }) {
   if (grants.length === 0) return null;
+  const kit = variant === "kit";
   const byLevel = new Map<string, typeof grants>();
   for (const grant of grants) {
     const level = actionSummary(grant.actions, resource);
@@ -1117,7 +1268,7 @@ export function InheritedAccessNote({
   });
   return (
     <p
-      className="text-xs text-muted-foreground"
+      className={kit ? undefined : "text-xs text-muted-foreground"}
       data-testid="inherited-access-note"
     >
       {sentences.join(" ")}
@@ -1126,7 +1277,11 @@ export function InheritedAccessNote({
           {" "}
           <SettingsLink
             href={listHref}
-            className="underline underline-offset-2 hover:text-foreground"
+            className={
+              kit
+                ? "text-[color:var(--link,var(--primary))] underline-offset-2 hover:underline"
+                : "underline underline-offset-2 hover:text-foreground"
+            }
             fallback={null}
           >
             Edit access to every {noun}

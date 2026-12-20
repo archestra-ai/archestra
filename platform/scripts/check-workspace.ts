@@ -190,6 +190,8 @@ function vitestCheck(workspace: string, args: string[]): WorkspaceCheck {
     label: `tests (${workspace})`,
     command: "vitest",
     args,
+    // Start Node with deterministic defaults for date and number assertions.
+    env: { ...process.env, TZ: "UTC", LANG: "en_US.UTF-8", LC_ALL: "en_US.UTF-8" },
     // The runner, one sized worker and its native/DOM state. Small runtimes
     // pause the servers while these run, and serialize tests with compilers.
     peakBytes: (workspace === "shared" ? 1.0 : 2.6) * 1024 ** 3,

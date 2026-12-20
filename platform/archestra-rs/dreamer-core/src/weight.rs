@@ -1,4 +1,4 @@
-//! The weight `w(I)` of an insight and the line budget `B` it buys. The coefficients and limits
+//! The weight `w(I)` of an insight and the token budget `B` it buys. The coefficients and limits
 //! are hypotheses to tune by replay, so they live in `WeightConfig`, not in constants.
 
 use serde::{Deserialize, Serialize};
@@ -88,16 +88,16 @@ pub struct WeightConfig {
     /// An insight below this weight gets no proposal.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub w_min: f64,
-    /// The budget at `w = 1`.
+    /// The budget at `w = 1`, in estimated tokens.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub max_lines: u32,
-    /// Convexity of `B(w)`: low weights buy disproportionately few lines.
+    pub max_tokens: u32,
+    /// Convexity of `B(w)`: low weights buy disproportionately few tokens.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub gamma: f64,
-    /// `E`: the hard ceiling in lines of a file an agent loads into its context (a rule file, a
-    /// skill). No edit may grow such a file past it.
+    /// `E`: the hard ceiling in estimated tokens of a file an agent loads into its context (a
+    /// rule file, a skill). No edit may grow such a file past it.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub context_cap: u32,
+    pub context_cap_tokens: u32,
 }
 
 impl Default for WeightConfig {
@@ -105,9 +105,9 @@ impl Default for WeightConfig {
         Self {
             coefficients: Coefficients::default(),
             w_min: 0.20,
-            max_lines: 120,
+            max_tokens: 1_500,
             gamma: 1.5,
-            context_cap: 150,
+            context_cap_tokens: 2_000,
         }
     }
 }
@@ -135,23 +135,25 @@ impl WeightConfig {
         if !(0.0..=1.0).contains(&self.w_min) {
             return Err(WeightError::InvalidConfig("w_min must be in [0, 1]"));
         }
-        if self.max_lines == 0 {
-            return Err(WeightError::InvalidConfig("max_lines must be >= 1"));
+        if self.max_tokens == 0 {
+            return Err(WeightError::InvalidConfig("max_tokens must be >= 1"));
         }
         if !self.gamma.is_finite() || self.gamma < 1.0 {
             return Err(WeightError::InvalidConfig("gamma must be finite and >= 1"));
         }
-        if self.context_cap == 0 {
-            return Err(WeightError::InvalidConfig("context_cap must be >= 1"));
+        if self.context_cap_tokens == 0 {
+            return Err(WeightError::InvalidConfig(
+                "context_cap_tokens must be >= 1",
+            ));
         }
         Ok(())
     }
 
-    /// `B = max(1, round(max_lines * w^gamma))`.
-    pub fn budget(&self, w: Weight) -> LineBudget {
-        let b = f64::from(self.max_lines) * w.0.powf(self.gamma);
-        // `as` saturates; b is within [0, max_lines] for a valid config.
-        LineBudget((b.round() as u32).max(1))
+    /// `B = max(1, round(max_tokens * w^gamma))`.
+    pub fn budget(&self, w: Weight) -> TokenBudget {
+        let b = f64::from(self.max_tokens) * w.0.powf(self.gamma);
+        // `as` saturates; b is within [0, max_tokens] for a valid config.
+        TokenBudget((b.round() as u32).max(1))
     }
 }
 
@@ -188,10 +190,10 @@ impl From<Weight> for f64 {
     }
 }
 
-/// How many lines a proposal may change.
+/// How many estimated tokens a proposal may insert or rewrite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub struct LineBudget(pub u32);
+pub struct TokenBudget(pub u32);
 
 pub fn weight(inputs: &WeightInputs, config: &WeightConfig) -> Result<Weight, WeightError> {
     if !inputs.age_days.is_finite() {
@@ -285,7 +287,7 @@ mod tests {
         );
         let w = weight(&i, &config).unwrap();
         assert_weight(w, 0.52809);
-        assert_eq!(config.budget(w), LineBudget(46));
+        assert_eq!(config.budget(w), TokenBudget(576));
     }
 
     #[test]
@@ -303,7 +305,7 @@ mod tests {
         );
         let w = weight(&i, &config).unwrap();
         assert_weight(w, 0.847716);
-        assert_eq!(config.budget(w), LineBudget(94));
+        assert_eq!(config.budget(w), TokenBudget(1171));
     }
 
     #[test]
@@ -327,7 +329,7 @@ mod tests {
         assert!(serde_json::from_str::<Weight>("-0.1").is_err());
         let invalid = [
             WeightConfig {
-                max_lines: 0,
+                max_tokens: 0,
                 ..WeightConfig::default()
             },
             WeightConfig {
@@ -339,7 +341,7 @@ mod tests {
                 ..WeightConfig::default()
             },
             WeightConfig {
-                context_cap: 0,
+                context_cap_tokens: 0,
                 ..WeightConfig::default()
             },
             WeightConfig {
@@ -356,8 +358,8 @@ mod tests {
     #[test]
     fn budget_spans_one_to_max() {
         let config = WeightConfig::default();
-        assert_eq!(config.budget(Weight::new(0.0).unwrap()), LineBudget(1));
-        assert_eq!(config.budget(Weight::new(0.5).unwrap()), LineBudget(42));
-        assert_eq!(config.budget(Weight::new(1.0).unwrap()), LineBudget(120));
+        assert_eq!(config.budget(Weight::new(0.0).unwrap()), TokenBudget(1));
+        assert_eq!(config.budget(Weight::new(0.5).unwrap()), TokenBudget(530));
+        assert_eq!(config.budget(Weight::new(1.0).unwrap()), TokenBudget(1500));
     }
 }

@@ -92,13 +92,12 @@ pub(crate) fn line(e: &Entry) -> String {
     s
 }
 
-/// The text the Grouper's search finds an entry by.
-pub(crate) fn words(e: &Entry) -> String {
-    let more = match e.kind {
-        EntryKind::Task => head(&e.needed, NEEDED_CHARS),
-        EntryKind::Problem => &e.quote,
-    };
-    format!("{} {more}", e.text)
+/// The text an entry is embedded by: what was done or went wrong, and its steps or what it
+/// needs; never the person's own words.
+pub(crate) fn embedding_text(e: &Entry) -> String {
+    format!("{} {}", flat(&e.text), head(&flat(&e.needed), NEEDED_CHARS))
+        .trim_end()
+        .to_owned()
 }
 
 #[cfg(test)]

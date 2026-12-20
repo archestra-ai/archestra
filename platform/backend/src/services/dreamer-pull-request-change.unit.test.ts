@@ -86,6 +86,7 @@ test("applyEdits replaces each old text, appends, and adds the new text of the o
   const result = applyEdits({
     path: "SKILL.md",
     file,
+    fit: null,
     edits: [
       { old: "Run the tests.", new: "Run the focused tests first." },
       { old: "Not in the file", new: "A step that goes somewhere." },
@@ -98,12 +99,16 @@ test("applyEdits replaces each old text, appends, and adds the new text of the o
   );
   expect(result.atEnd).toEqual([2]);
   expect(
-    applyEdits({ path: "a.md", file: "", edits: [{ old: "", new: "# New\n" }] })
-      .text,
+    applyEdits({
+      path: "a.md",
+      file: "",
+      edits: [{ old: "", new: "# New\n" }],
+      fit: null,
+    }).text,
   ).toBe("# New\n");
-  expect(() => applyEdits({ path: "a.md", file: "x", edits: [] })).toThrow(
-    DreamerSinkError,
-  );
+  expect(() =>
+    applyEdits({ path: "a.md", file: "x", edits: [], fit: null }),
+  ).toThrow(DreamerSinkError);
 });
 
 test("applyEdits lands every edit on the file as it was, not on what another edit wrote", () => {
@@ -112,7 +117,12 @@ test("applyEdits lands every edit on the file as it was, not on what another edi
     { old: "Beta", new: "Gamma" },
   ];
   expect(
-    applyEdits({ path: "a.md", file: "Alpha one\nBeta two\n", edits }),
+    applyEdits({
+      path: "a.md",
+      file: "Alpha one\nBeta two\n",
+      edits,
+      fit: null,
+    }),
   ).toEqual({
     text: "Alpha Beta\nGamma two\n",
     atEnd: [],
@@ -121,6 +131,7 @@ test("applyEdits lands every edit on the file as it was, not on what another edi
     applyEdits({
       path: "a.md",
       file: "Alpha one\n",
+      fit: null,
       edits: [
         { old: "Alpha", new: "A" },
         { old: "one", new: "1" },
@@ -263,6 +274,31 @@ describe("changedFiles", () => {
         atEnd: [1],
       },
     ]);
+  });
+
+  test("fails a file whose stale edit would grow it past what its fit allowed", async () => {
+    const stale = setup([{ path: "scripts/check.sh", old: "exit 2" }]);
+    const withAllowed = (allowed_growth_tokens: number) => ({
+      ...stale,
+      body: {
+        ...stale.body,
+        additional_files: stale.body.additional_files.map((file) => ({
+          ...file,
+          fit: { ...(file.fit ?? never()), allowed_growth_tokens },
+        })),
+      },
+    });
+    // "exit 1\n" at the end of the live file grows it by two tokens.
+    await expect(
+      changedFiles({ proposal: withAllowed(1), readBase, branch: "main" }),
+    ).rejects.toThrow(DreamerSinkError);
+    expect(
+      await changedFiles({
+        proposal: withAllowed(2),
+        readBase,
+        branch: "main",
+      }),
+    ).toHaveLength(2);
   });
 
   test("refuses a file twice, a file not on the branch, and other files outside a setup change", async () => {

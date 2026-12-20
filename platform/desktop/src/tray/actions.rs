@@ -1073,7 +1073,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
     After::Nothing
 }
 
-/// "Archestra": the local app that this tray icon serves. On macOS in its
+/// "Open Archestra": the local app that this tray icon serves. On macOS in its
 /// window: the program starts `archestra app`, which gets a launch link of
 /// its own from `server.json`, or brings the open window to the front.
 /// Elsewhere, and when that process does not start, in the browser, with a
@@ -1096,7 +1096,7 @@ fn open_local_app(seams: &Seams<'_>) {
         Ok(url) => {
             if !seams.desktop.open(&url) {
                 seams.desktop.notify(Notice::warning(
-                    "The browser did not open. Click Archestra in the menu again.".to_owned(),
+                    "The browser did not open. Click Open Archestra in the menu again.".to_owned(),
                 ));
             }
         }

@@ -1,46 +1,45 @@
 //! A handoff: friction no file edit of this repository or setup fixes (a product bug that needs
 //! code and tests, a slow review, a missing permission), written up for a coding agent or a
-//! person to act on. It goes to a scope, never a file: no base, no fit, no ledger entry.
+//! person to act on. It goes to the repository's team, never a file: no base, no fit, no ledger
+//! entry. One handoff is one problem for one owner: its issue key is the repository, the owner
+//! and the problem, so a reworded brief of the same problem is the same issue, and two problems
+//! on the same evidence are two.
 
 use super::*;
 
-/// `resolve_target` for a handoff target: bind and weigh the cited evidence for the scope. Whom
-/// the handoff is for is not known yet, so only dismissals of no particular recipient hold here.
+/// `resolve_target` for a handoff target: bind and weigh the cited evidence for the scope. The
+/// brief is not known yet, so a dismissed handoff, which holds by its issue, waits for `submit`.
 pub fn resolve_scope(
     target: &TargetRef,
     citations: &[PieceKey],
     ctx: &BatchContext,
     floor: TeamFloor,
 ) -> Result<ResolvedScope, Abstain> {
-    resolve_scope_for(target, citations, None, None, ctx, floor)
+    resolve_scope_for(target, citations, None, ctx, floor).map(|scope| scope.resolved)
+}
+
+/// A resolved handoff scope with the repository it is bound to, which every handoff has.
+struct HandoffScope {
+    resolved: ResolvedScope,
+    repo: CanonicalRepo,
 }
 
 fn resolve_scope_for(
     target: &TargetRef,
     citations: &[PieceKey],
     insights: Option<&[InsightId]>,
-    recipient: Option<HandoffOwner>,
     ctx: &BatchContext,
     floor: TeamFloor,
-) -> Result<ResolvedScope, Abstain> {
+) -> Result<HandoffScope, Abstain> {
     ctx.weight.validate().map_err(|e| Abstain::InvalidContext {
         message: e.to_string(),
     })?;
     let pieces = live_pieces(citations, ctx)?;
     let evidence_repo = bound_repo(&pieces);
-    let destination = match target {
+    let repo = match target {
         TargetRef::RepoHandoff { repo } => {
             bind(repo, &evidence_repo)?;
-            Destination::RepoScope { repo: repo.clone() }
-        }
-        TargetRef::PersonalHandoff { owner } => {
-            // A person's handoff only ever rests on that person's sessions.
-            if pieces.iter().any(|(_, p)| &p.owner != owner) {
-                return Err(Abstain::ForeignEvidence);
-            }
-            Destination::PersonalScope {
-                owner: owner.clone(),
-            }
+            repo.clone()
         }
         TargetRef::RepoFile { .. }
         | TargetRef::RepoSkill { .. }
@@ -48,31 +47,27 @@ fn resolve_scope_for(
         | TargetRef::PersonalSkill { .. }
         | TargetRef::PersonalRule { .. } => return Err(Abstain::FileTarget),
     };
+    let destination = Destination::RepoScope { repo: repo.clone() };
     let admits = |kind| kind == ChangeKind::Handoff;
-    let weighed = weigh(
-        &destination,
-        &admits,
-        recipient,
-        &pieces,
-        insights,
-        ctx,
-        floor,
-    )?;
-    Ok(ResolvedScope {
-        target: target.clone(),
-        destination,
-        audience: weighed.audience,
-        scope: weighed.scope,
-        canonical_repo: weighed.canonical_repo,
-        weight: weighed.weight,
-        budget: weighed.budget,
-        support: weighed.support,
-        citations: weighed.citations,
+    let weighed = weigh(&destination, &admits, &pieces, insights, ctx, floor)?;
+    Ok(HandoffScope {
+        resolved: ResolvedScope {
+            target: target.clone(),
+            destination,
+            audience: weighed.audience,
+            scope: weighed.scope,
+            canonical_repo: weighed.canonical_repo,
+            weight: weighed.weight,
+            budget_tokens: weighed.budget,
+            support: weighed.support,
+            citations: weighed.citations,
+        },
+        repo,
     })
 }
 
 /// Route one handoff draft. `resolved` is what the agent saw; the draft must still resolve to the
-/// same scope, now with its recipient's dismissals too.
+/// same scope, and no dismissed handoff may be of its issue.
 pub fn submit_handoff(
     draft: &ProposalDraft,
     resolved: &ResolvedScope,
@@ -93,6 +88,7 @@ pub fn submit_handoff(
         ("title", &brief.title),
         ("problem", &brief.problem),
         ("recommended_action", &brief.recommended_action),
+        ("done_condition", &brief.done_condition),
     ] {
         if value.trim().is_empty() {
             return Err(Rejected::BlankHandoffField {
@@ -100,11 +96,13 @@ pub fn submit_handoff(
             });
         }
     }
-    let fresh = resolve_scope_for(
+    let HandoffScope {
+        resolved: fresh,
+        repo,
+    } = resolve_scope_for(
         &draft.target,
         &draft.citations,
         Some(&draft.insight_ids),
-        Some(brief.owner),
         ctx,
         floor,
     )
@@ -116,46 +114,53 @@ pub fn submit_handoff(
         return Err(Rejected::ResolutionMismatch);
     }
     let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
-    match (brief.owner, &fresh.destination) {
-        (HandoffOwner::CodingAgent, Destination::PersonalScope { .. }) => {
-            return Err(Rejected::CodingAgentNeedsRepo);
-        }
-        (HandoffOwner::CodingAgent | HandoffOwner::Human, _) => {}
-    }
     verify_handoff_grounding(draft, brief.owner, &fresh, ctx)?;
 
-    let repo_key = fresh
-        .canonical_repo
-        .as_ref()
-        .map_or("", CanonicalRepo::as_str);
-    let destination = fresh.destination.to_string();
     let owner = owner_name(brief.owner);
-    let normalized_brief = normalized_brief(brief);
-    Ok(Routed {
-        change: ChangeKind::Handoff,
-        fingerprint: Fingerprint(sha256_hex(&preimage(&[
+    let fingerprint_of = |normalized: &str| {
+        Fingerprint(sha256_hex(&preimage(&[
             &ctx.org.0,
             &fresh.scope.to_string(),
-            repo_key,
-            &destination,
+            repo.as_str(),
+            &fresh.destination.to_string(),
             &variant_name(&ChangeKind::Handoff),
             owner,
-            &normalized_brief,
-        ]))),
-        intent_key: IntentKey(sha256_hex(&preimage(&[
-            &fresh.scope.to_string(),
-            repo_key,
-            &destination,
-            &variant_name(&ChangeKind::Handoff),
-            owner,
-            &topic(draft),
-        ]))),
+            normalized,
+        ])))
+    };
+    let normalized_brief = normalized_brief(brief);
+    let fingerprint = fingerprint_of(&normalized_brief);
+    // A handoff dismissed before briefs had a done condition was fingerprinted without one.
+    let legacy_fingerprint = fingerprint_of(&legacy_normalized_brief(brief));
+    let issue_key = IntentKey(sha256_hex(&preimage(&[
+        repo.as_str(),
+        &variant_name(&ChangeKind::Handoff),
+        owner,
+        &issue_text(&brief.problem),
+    ])));
+    let dismissed = ctx.dismissals.iter().any(|d| {
+        d.kind == ChangeKind::Handoff
+            && d.canonical_repo.as_ref() == Some(&repo)
+            && d.handoff.as_ref().is_some_and(|h| {
+                h.issue_key.as_ref() == Some(&issue_key)
+                    || h.fingerprint
+                        .as_ref()
+                        .is_some_and(|f| *f == fingerprint || *f == legacy_fingerprint)
+            })
+    });
+    if dismissed {
+        return Err(Rejected::HandoffDismissed);
+    }
+    Ok(Routed {
+        change: ChangeKind::Handoff,
+        fingerprint,
+        intent_key: issue_key,
         destination: fresh.destination,
         audience: fresh.audience,
         canonical_repo: fresh.canonical_repo,
         skill: None,
         weight: fresh.weight,
-        budget: fresh.budget,
+        budget_tokens: fresh.budget_tokens,
         support: fresh.support,
         fit: None,
         edits: Vec::new(),
@@ -182,12 +187,7 @@ fn verify_handoff_grounding(
     if draft.grounding.is_empty() {
         return Err(Rejected::NoGrounding);
     }
-    let checkout = match fresh.destination {
-        Destination::RepoScope { .. } => ctx.checkout.as_ref(),
-        Destination::Repo { .. }
-        | Destination::Personal { .. }
-        | Destination::PersonalScope { .. } => None,
-    };
+    let checkout = ctx.checkout.as_ref();
     let in_evidence = |value: &str| {
         fresh.citations.iter().any(|c| {
             ctx.citations
@@ -251,6 +251,35 @@ fn normalized_brief(brief: &HandoffBrief) -> String {
         &norm(&brief.title),
         &norm(&brief.problem),
         &norm(&brief.recommended_action),
+        &norm(&brief.done_condition),
     ]))
     .into_owned()
+}
+
+/// The brief as a handoff dismissed before briefs had a done condition was fingerprinted.
+fn legacy_normalized_brief(brief: &HandoffBrief) -> String {
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    String::from_utf8_lossy(&preimage(&[
+        &norm(&brief.title),
+        &norm(&brief.problem),
+        &norm(&brief.recommended_action),
+    ]))
+    .into_owned()
+}
+
+/// The problem as its issue key reads it: lowercase, whitespace collapsed, without the
+/// punctuation that ends a sentence, so "Login fails." and "login  fails" are one issue while
+/// "C++" and "C#" stay two.
+fn issue_text(problem: &str) -> String {
+    let lower = problem.to_lowercase();
+    let collapsed = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed
+        .trim_end_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '.' | '!' | '?' | ',' | ';' | ':' | '…' | '。' | '！' | '？'
+                )
+        })
+        .to_owned()
 }

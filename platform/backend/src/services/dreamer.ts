@@ -45,6 +45,7 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
+import { checkApplies } from "@/services/dreamer-apply-check";
 import {
   deviceApplies,
   dreamerDeviceSink,
@@ -63,7 +64,6 @@ import {
 } from "@/services/dreamer-sink";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
-import { mapWithConcurrency } from "@/utils/concurrency";
 
 type RecordRow = Awaited<
   ReturnType<typeof DreamerRecordModel.findEntrySources>
@@ -214,6 +214,24 @@ class DreamerService {
   }
 
   /**
+   * Delete all runs' data and, with `records`, every mined record, for the
+   * whole organization (`dreamerEvidence.clean`); the route lets only its
+   * admins. Refused while a run is queued or running.
+   */
+  async cleanData(params: {
+    caller: DreamerViewer;
+    records: boolean;
+  }): Promise<void> {
+    const { caller, records } = params;
+    const { organizationId, userId } = caller;
+    const outcome = await dreamerEvidence.clean({ organizationId, records });
+    if (outcome === "run_in_progress") {
+      throw new ApiError(409, "A run is in progress. Stop it first.");
+    }
+    logger.info({ organizationId, userId, records }, "Dreamer data cleaned");
+  }
+
+  /**
    * The people the owner filter offers: for a dreamer admin, everyone with a
    * record, names anonymized but their own; for anyone else, none.
    */
@@ -321,7 +339,8 @@ class DreamerService {
   /**
    * With a run, its proposals. Without, what is up for review: the last
    * finished run's proposals, and the proposals of earlier runs nobody has
-   * labeled yet that no newer proposal supersedes.
+   * labeled yet that no newer proposal supersedes. Either way in review
+   * order (see `inReviewOrder`).
    */
   async listProposals(params: {
     caller: DreamerViewer;
@@ -335,7 +354,7 @@ class DreamerService {
         runId: params.runId,
         owner: params.owner,
       });
-      return presentProposals(viewer, rows);
+      return inReviewOrder(await presentProposals(viewer, rows));
     }
     const lastRun = await DreamerRunModel.findLastDone(viewer.organizationId);
     if (!lastRun) return [];
@@ -347,8 +366,10 @@ class DreamerService {
           : [],
       ),
     );
-    return proposals.filter(
-      (proposal) => proposal.runId === lastRun.id || proposal.label === null,
+    return inReviewOrder(
+      proposals.filter(
+        (proposal) => proposal.runId === lastRun.id || proposal.label === null,
+      ),
     );
   }
 
@@ -514,7 +535,8 @@ class DreamerService {
         state: "done",
         url: null,
         error: params.result.error ?? "It could not be undone.",
-        ref: null,
+        // Still applied, since when it first landed.
+        ref: current.ref,
       }),
     );
   }
@@ -642,8 +664,8 @@ class DreamerService {
   }
 
   /**
-   * Set an item's label for everyone. Bad needs feedback: what is wrong with
-   * the item. The caller must be able to see the item.
+   * Set an item's label for everyone, with feedback when there is any. The
+   * caller must be able to see the item.
    */
   async setLabel(params: {
     caller: DreamerViewer;
@@ -652,9 +674,6 @@ class DreamerService {
     label: DreamerLabelValue;
     feedback: string;
   }) {
-    if (params.label === "bad" && params.feedback.trim() === "") {
-      throw new ApiError(400, "Say what is wrong with it to mark it Bad");
-    }
     await this.requireLabelTarget(params);
     const label = await DreamerLabelModel.upsert({
       organizationId: params.caller.organizationId,
@@ -916,7 +935,7 @@ async function presentProposals(
     DreamerApplyModel.findForProposals({
       organizationId: viewer.organizationId,
       proposalIds: rows.map((row) => row.id),
-    }).then(checkApplies),
+    }).then((rows) => checkApplies(rows, DREAMER_SINKS)),
   ]);
   const sinks = labelled.map((proposal) =>
     proposal.label?.label === "bad" ? null : sinkFor(proposal),
@@ -933,6 +952,21 @@ async function presentProposals(
       apply: apply ? toDreamerApply(apply) : null,
     };
   });
+}
+
+/**
+ * The order proposals are listed and stepped through: the heaviest first,
+ * then the one more pieces support, then by id so the order is the same on
+ * every read. Sorted only once presented: the helpers before pair rows with
+ * what they decided by index.
+ */
+function inReviewOrder(proposals: DreamerProposal[]): DreamerProposal[] {
+  return proposals.toSorted(
+    (a, b) =>
+      b.body.weight - a.body.weight ||
+      b.supportPieces - a.supportPieces ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 /** The caller's personal proposal the `archestra` program applies, when `id` is one. */
@@ -1036,52 +1070,6 @@ async function saveResult(
   });
 }
 
-/** A pull request is checked again on its host after this long, when it is shown. */
-const APPLY_CHECK_AFTER_MS = 30_000;
-
-/** How many applies one request checks at once. */
-const APPLY_CHECK_CONCURRENCY = 8;
-
-/**
- * The applies, with the ones whose pull request can still change checked on
- * its host. A merged one stays merged. A check that fails keeps what is known.
- */
-async function checkApplies(
-  rows: DreamerApplyRow[],
-): Promise<DreamerApplyRow[]> {
-  const claimed = await DreamerApplyModel.claimChecks({
-    ids: rows
-      .filter(
-        (row) =>
-          row.state === "done" &&
-          row.url !== null &&
-          pullRequestStateOf(row.ref) !== "merged" &&
-          DREAMER_SINKS.some((sink) => sink.id === row.sink && sink.check),
-      )
-      .map((row) => row.id),
-    staleBefore: new Date(Date.now() - APPLY_CHECK_AFTER_MS),
-  });
-  const checked = new Map<string, DreamerApplyRow>();
-  await mapWithConcurrency(claimed, APPLY_CHECK_CONCURRENCY, async (row) => {
-    const sink = DREAMER_SINKS.find((item) => item.id === row.sink);
-    if (!sink?.check || row.url === null) return;
-    try {
-      const result = await sink.check({
-        organizationId: row.organizationId,
-        url: row.url,
-        ref: row.ref,
-      });
-      checked.set(row.id, await saveResult(row.id, result));
-    } catch (error) {
-      logger.warn(
-        { err: error, applyId: row.id },
-        "Could not check a dreamer apply",
-      );
-    }
-  });
-  return rows.map((row) => checked.get(row.id) ?? row);
-}
-
 function toDreamerApply(row: DreamerApplyRow): DreamerApply {
   // A change on the computer shows no link, whatever its row holds. A done
   // pull request whose `ref` does not say where it is was last seen open.
@@ -1106,9 +1094,12 @@ const RUN_STALE_AFTER_MS = 60 * 60_000;
  * proposes what it does: of the same kind, scope and canonical repo (and,
  * for personal ones, the same people), with the same intent or fingerprint,
  * or resting mostly on the same prompts, else pieces (`sameIntent`, which
- * catches a change re-proposed under another name). Indexed by group,
- * intent, fingerprint, piece and prompt, so only proposals that share one
- * are compared.
+ * catches a change re-proposed under another name). A handoff is one
+ * problem: only its issue (its intent key) or its very brief supersedes it,
+ * never a sibling handoff of another problem on the same sessions; one
+ * stored before handoffs had an issue still goes by its evidence. Indexed
+ * by group, intent, fingerprint, piece and prompt, so only proposals that
+ * share one are compared.
  */
 function supersededAmong(
   identities: DreamerProposalIdentity[],
@@ -1159,6 +1150,7 @@ function supersededAmong(
     ) {
       return true;
     }
+    if (identity.issueKeyed) return false;
     const sharing = new Set(
       [...keysOf(evidence[index])].flatMap(
         (piece) => citing.get(`${group}\n${piece}`) ?? [],

@@ -12,6 +12,7 @@ import {
 import { ThemeProvider } from "@/app/_parts/theme-provider";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { sessionConfirmation } from "@/lib/auth/session-confirmation";
 import {
@@ -27,13 +28,14 @@ import {
   type RouteModule,
 } from "@/page-routes";
 import { endLocalSession } from "./local-session";
+import { LocalSidebar } from "./local-sidebar";
 
 /**
  * The local app: the Nocturne pages of the app, served by the `archestra`
  * program on a person's own computer, in its own window titled Archestra
- * (macOS) or a browser tab. Its root has none of the app's shell (sign-in,
- * organization, sidebar, websocket, analytics): a thin bar that says where
- * it runs, the page, and the providers the pages need.
+ * (macOS) or a browser tab. Its root has the app's sidebar with the pages it
+ * serves, and none of the rest of the app's shell (sign-in, organization,
+ * websocket, analytics): the page, and the providers the pages need.
  */
 export async function createLocalRouter() {
   const routes = localRoutes();
@@ -43,14 +45,21 @@ export async function createLocalRouter() {
   return router;
 }
 
-/** The routes of the local app: `/dreamer` and below; `/` opens it. */
+/**
+ * The routes of the local app: `/dreamer` and below, and `/connection`;
+ * `/` opens Nocturne.
+ */
 export function localRoutes(): RouteObject[] {
-  const pages = pageRoutes(
-    import.meta.glob("../app/dreamer/**/{page,layout}.tsx") as Record<
+  const pages = pageRoutes({
+    ...(import.meta.glob("../app/dreamer/**/{page,layout}.tsx") as Record<
       string,
       RouteModule
-    >,
-  );
+    >),
+    ...(import.meta.glob("../app/connection/page.tsx") as Record<
+      string,
+      RouteModule
+    >),
+  });
   return [
     {
       path: "/",
@@ -113,12 +122,15 @@ function LocalRoot() {
             {signedOut ? (
               <LocalSignedOut />
             ) : (
-              <div className="flex min-h-app-viewport w-full flex-col bg-background">
-                <LocalHeader />
-                <main className="flex min-w-0 flex-1 flex-col">
+              <SidebarProvider>
+                <LocalSidebar />
+                <main className="flex h-app-viewport w-full min-w-0 flex-col overflow-y-auto bg-background">
+                  <header className="flex h-14 shrink-0 items-center border-b border-border px-4 md:hidden">
+                    <SidebarTrigger />
+                  </header>
                   <Outlet />
                 </main>
-              </div>
+              </SidebarProvider>
             )}
             <Toaster />
           </PageTitleProvider>
@@ -126,20 +138,6 @@ function LocalRoot() {
       </QueryClientProvider>
       <ScrollRestoration />
     </LocalModeProvider>
-  );
-}
-
-/**
- * Says where the app runs: on this computer, for one person. The window's
- * own title bar says "Archestra"; this bar sits under it.
- */
-function LocalHeader() {
-  return (
-    <header className="flex h-8 shrink-0 items-center justify-end px-4 sm:px-6">
-      <span className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground">
-        Local computer · single-user
-      </span>
-    </header>
   );
 }
 

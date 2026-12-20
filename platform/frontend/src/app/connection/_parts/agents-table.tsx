@@ -43,10 +43,16 @@ export function lastActiveColumn(guardrails: boolean): string {
 export function AgentsTable({
   overview,
   connecting = false,
+  lastActive = true,
 }: {
-  overview: ConnectOverview;
+  overview: Pick<ConnectOverview, "agents" | "guardrails">;
   /** The person just approved the app's sign-in: its agents are on the way. */
   connecting?: boolean;
+  /**
+   * The "Last active" column: off in the local app, which does not see the
+   * agents' calls.
+   */
+  lastActive?: boolean;
 }) {
   const { agents } = overview;
   // The computer the agents are on, where they are all on one.
@@ -76,9 +82,13 @@ export function AgentsTable({
                 {guardrails && (
                   <TableHead className="h-12">Guardrails</TableHead>
                 )}
-                <TableHead className={cn("h-12", lastActiveColumn(guardrails))}>
-                  Last active
-                </TableHead>
+                {lastActive && (
+                  <TableHead
+                    className={cn("h-12", lastActiveColumn(guardrails))}
+                  >
+                    Last active
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -87,6 +97,7 @@ export function AgentsTable({
                   key={agent.clientId}
                   agent={agent}
                   guardrails={guardrails}
+                  lastActive={lastActive}
                   // More than one computer: each row says which.
                   showComputers={computers.length !== 1}
                 />
@@ -102,10 +113,12 @@ export function AgentsTable({
 function AgentRow({
   agent,
   guardrails,
+  lastActive,
   showComputers,
 }: {
   agent: ConnectedAgent;
   guardrails: boolean;
+  lastActive: boolean;
   showComputers: boolean;
 }) {
   const need = needOf(agent);
@@ -153,11 +166,13 @@ function AgentRow({
           <NativeGuardrails agent={agent} />
         </TableCell>
       )}
-      <TableCell className="text-sm text-muted-foreground">
-        {agent.lastSeenAt
-          ? formatRelativeTimeFromNow(agent.lastSeenAt)
-          : "Not yet"}
-      </TableCell>
+      {lastActive && (
+        <TableCell className="text-sm text-muted-foreground">
+          {agent.lastSeenAt
+            ? formatRelativeTimeFromNow(agent.lastSeenAt)
+            : "Not yet"}
+        </TableCell>
+      )}
     </TableRow>
   );
 }

@@ -289,12 +289,11 @@ function additional(
     destination: `repo:github.com/acme/app:${path}`,
     edits,
     fit: {
-      changed_lines: 1,
-      positive_net: 0,
-      net_lines: 0,
-      allowed_growth: 20,
-      base_lines: 2,
-      context_cap: null,
+      changed_tokens: 3,
+      net_tokens: 0,
+      allowed_growth_tokens: 250,
+      base_tokens: 6,
+      context_cap_tokens: null,
     },
   };
 }

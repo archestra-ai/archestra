@@ -32,6 +32,11 @@ pub const SESSION_PATH: &str = "/api/local/session";
 /// Where the embedding program, with the mint secret, gets a new launch token.
 pub const LAUNCH_PATH: &str = "/api/local/launch";
 
+/// Where a signed-in page gets a launch link for another tab: the page in the program's
+/// window opens the app in the browser with it. Signed in and from the page's own origin, as
+/// every other change.
+pub const BROWSER_LINK_PATH: &str = "/api/local/browser-link";
+
 /// Launch tokens not yet used, at most: an older one is dropped for a new one.
 const MAX_LAUNCHES: usize = 16;
 
@@ -228,6 +233,21 @@ pub(crate) async fn mint_launch(State(auth): State<Arc<Auth>>) -> Result<Json<La
     auth.launch()
         .map(|launch| Json(Launch { launch }))
         .map_err(random_failed)
+}
+
+#[derive(Serialize)]
+pub(crate) struct BrowserLink {
+    url: String,
+}
+
+/// `POST /api/local/browser-link`: a new launch link of this server, for the signed-in page.
+pub(crate) async fn browser_link(
+    State(auth): State<Arc<Auth>>,
+) -> Result<Json<BrowserLink>, ApiError> {
+    let launch = auth.launch().map_err(random_failed)?;
+    Ok(Json(BrowserLink {
+        url: format!("http://127.0.0.1:{}/?launch={launch}", auth.port()),
+    }))
 }
 
 fn random_failed(e: getrandom::Error) -> ApiError {

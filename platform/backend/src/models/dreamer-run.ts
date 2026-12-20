@@ -185,6 +185,26 @@ class DreamerRunModel {
     await fenced(lease, async () => {});
   }
 
+  /**
+   * `admit`, and which of `recordIds` still stand, as a checkpoint checks
+   * them: a call that sends what the run read of a record sends nothing of
+   * one taken back since. The run's state may not quote them yet, so a
+   * retraction need not have taken the claim.
+   */
+  static async admitRecords(
+    lease: DreamerRunLease,
+    recordIds: readonly string[],
+  ): Promise<Set<string>> {
+    return fenced(lease, async (tx, run) => {
+      const standing = await standingRecords(tx, {
+        organizationId: run.organizationId,
+        recordIds: [...new Set(recordIds)],
+        evidence: null,
+      });
+      return new Set(standing.keys());
+    });
+  }
+
   /** Count one more session the Miner went through, by how it ended. */
   static async addMined(
     params: DreamerRunLease & {

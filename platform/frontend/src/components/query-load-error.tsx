@@ -10,11 +10,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import {
-  getApiErrorMessage,
-  getApiErrorType,
-  getApiRefusal,
-} from "@/lib/utils/api";
+import { getApiRefusal, getServerExplanation } from "@/lib/utils/api";
 
 const CONNECTION_HINT = "Check your internet connection and try again.";
 
@@ -71,7 +67,7 @@ export function QueryLoadError({
         <EmptyDescription>
           {refusal === "signed-out"
             ? "Your session ended. Sign in again to continue."
-            : (description ?? serverExplanation(error) ?? CONNECTION_HINT)}
+            : (description ?? getServerExplanation(error) ?? CONNECTION_HINT)}
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
@@ -82,12 +78,4 @@ export function QueryLoadError({
       </EmptyContent>
     </Empty>
   );
-}
-
-/** The server's message for an error it answered, if any. */
-function serverExplanation(error: unknown): string | undefined {
-  const cause = error instanceof Error ? error.cause : undefined;
-  if (getApiErrorType(error) !== undefined) return getApiErrorMessage(error);
-  if (getApiErrorType(cause) !== undefined) return getApiErrorMessage(cause);
-  return undefined;
 }

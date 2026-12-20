@@ -296,7 +296,7 @@ fn body_of(r: &Routed) -> Value {
         })).collect::<Vec<_>>(),
         "grounding": r.grounding,
         "weight": r.weight.value(),
-        "budget": r.budget.0,
+        "budget_tokens": r.budget_tokens.0,
         "fit": r.fit,
         "handoff": r.handoff,
         "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({

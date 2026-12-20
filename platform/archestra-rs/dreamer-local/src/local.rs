@@ -541,6 +541,7 @@ pub fn personal_setup(home: &Path) -> (PersonalInventory, Vec<FrozenTarget>) {
         settings,
         skills,
         skill_root: personal("skills"),
+        repo_skills: BTreeSet::new(),
     };
     (inventory, frozen)
 }

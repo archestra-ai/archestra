@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
+import { PageBackLink } from "@/components/page-back-link";
+import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { notFound, useSearchParams } from "@/lib/navigation";
@@ -9,44 +12,47 @@ import { ApplyStatus } from "../../_parts/apply-status";
 import { ChangeDiff } from "../../_parts/change-diff";
 import {
   DreamerCard,
-  DreamerSection,
   Fact,
   FactList,
+  ProposalSection,
 } from "../../_parts/dreamer-ui";
 import {
   type DreamerProposalDetail,
-  useDreamerProposal,
+  type DreamerRun,
   useDreamerPeople,
+  useDreamerProposal,
   useDreamerProposals,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
 import {
   budgetLabel,
   CHANGE_KIND_LABELS,
-  netLinesLabel,
+  changeLabel,
+  listProposals,
+  ofLabel,
+  parseKindFilter,
+  piecesHint,
   proposalTitle,
+  SCOPE_LABELS,
   sizeLabel,
-  sortProposals,
   weightLabel,
 } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
 import { HandoffBrief } from "../../_parts/handoff-brief";
-import { ItemPageLayout } from "../../_parts/item-page-layout";
+import { ItemStepper } from "../../_parts/item-stepper";
 import { RatingCard } from "../../_parts/rating-card";
+import { RunLink } from "../../_parts/run-link";
 
+/**
+ * A proposal: why, the change and its rating on the left, what can be done
+ * with it and its facts on the right, then the sessions it comes from.
+ */
 export function ProposalPage({ id }: { id: string }) {
   const proposal = useDreamerProposal(id);
   const runs = useDreamerRuns();
   const people = useDreamerPeople();
   const local = useLocalMode();
-  // The list it was opened from: a run's, or (without one) what is up for
-  // review.
-  const searchParams = useSearchParams();
-  const list = useDreamerProposals({
-    runId: searchParams.get("run") ?? undefined,
-    owner: searchParams.get("owner") ?? undefined,
-    enabled: true,
-  });
+  const ids = useListedIds(id);
 
   if (proposal.isPending) return <LoadingState />;
   if (proposal.isLoadingError) {
@@ -60,95 +66,186 @@ export function ProposalPage({ id }: { id: string }) {
   if (!proposal.data) notFound();
 
   const data = proposal.data;
-  const title = proposalTitle(data);
-  const run = runs.data?.find((item) => item.id === data.runId);
+  const { handoff, rationale } = data.body;
 
   return (
-    <ItemPageLayout
-      kind={CHANGE_KIND_LABELS[data.changeKind].toLowerCase()}
-      scope={data.scope}
-      people={data.people.map((person) => person.name)}
-      repos={data.repos}
-      run={run}
-      runHint="The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran."
-      admin={people.data?.admin === true}
-      repo={data.repo}
-      sessions={null}
-      pieces={data.supportPieces}
-      corpusPieces={data.corpusPieces}
-      ids={sortProposals(list.data ?? []).map((item) => item.id)}
-      currentId={data.id}
-      basePath="/dreamer/proposals"
-      documentTitle={title}
+    <PageLayout
+      // Only a handoff has a title of its own; the rationale is on the page.
+      title={handoff?.title || <span className="sr-only">Proposal</span>}
+      documentTitle={proposalTitle(data)}
+      backLink={<PageBackLink href="/dreamer">Back to Nocturne</PageBackLink>}
+      actionButton={
+        <ItemStepper
+          ids={ids}
+          currentId={data.id}
+          basePath="/dreamer/proposals"
+        />
+      }
     >
-      <div className="flex flex-col gap-6">
-        <DreamerSection label="Change">
-          <BudgetFacts proposal={data} />
-          {data.body.handoff ? (
-            <HandoffBrief handoff={data.body.handoff} />
-          ) : (
-            <>
+      <div className="grid grid-cols-1 gap-x-10 gap-y-8 text-sm xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex min-w-0 flex-col gap-8">
+          {rationale ? (
+            <ProposalSection title="Rationale">
+              <p className="max-w-3xl text-pretty">{rationale}</p>
+            </ProposalSection>
+          ) : null}
+          <ProposalSection title="Change">
+            {handoff ? (
+              <HandoffBrief handoff={handoff} />
+            ) : (
               <ChangeDiff proposal={data} />
-              <ApplyStatus proposal={data} variant="detail" />
-              {local && data.scope === "team" ? (
-                <p className="text-sm text-muted-foreground">
-                  A repository change is not applied from here: make it in the
-                  repository.
-                </p>
-              ) : null}
-            </>
-          )}
-        </DreamerSection>
-        <DreamerSection label="Rating">
+            )}
+          </ProposalSection>
           <RatingCard
+            key={data.id}
             targetType="proposal"
             targetId={data.id}
             label={data.label}
           />
-        </DreamerSection>
-        <DreamerSection label="Where it comes from">
-          {data.insights.map((insight) => (
-            <InsightSource key={insight.id} insight={insight} />
-          ))}
-        </DreamerSection>
+        </div>
+        <aside className="flex min-w-0 flex-col gap-7">
+          {handoff ? null : <ApplyStatus proposal={data} />}
+          {local && !handoff && data.scope === "team" ? (
+            <p className="text-sm text-muted-foreground">
+              A repository change is not applied from here: make it in the
+              repository.
+            </p>
+          ) : null}
+          <ProposalSection title="Details">
+            <ProposalFacts
+              proposal={data}
+              run={runs.data?.find((item) => item.id === data.runId)}
+              admin={people.data?.admin === true}
+            />
+          </ProposalSection>
+        </aside>
+        <div className="min-w-0 xl:col-span-2">
+          <ProposalSection title="Where it comes from">
+            {data.insights.map((insight) => (
+              <InsightSource key={insight.id} insight={insight} />
+            ))}
+          </ProposalSection>
+        </div>
       </div>
-    </ItemPageLayout>
+    </PageLayout>
   );
 }
 
 // === internal ===
 
-/** How much the proposal may change, and how its file fits that. */
-function BudgetFacts({ proposal }: { proposal: DreamerProposalDetail }) {
-  const { weight, budget, fit } = proposal.body;
+/**
+ * The ids of the list the proposal was opened from (a run's, or without one
+ * what is up for review), in its order when the proposal was opened. Rating
+ * or applying it moves it in the list; the steps from it stay the same.
+ */
+function useListedIds(id: string): string[] {
+  const searchParams = useSearchParams();
+  const list = useDreamerProposals({
+    runId: searchParams.get("run") ?? undefined,
+    owner: searchParams.get("owner") ?? undefined,
+    enabled: true,
+  });
+  const [opened, setOpened] = useState<{ id: string; ids: string[] }>();
+  if (opened?.id === id) return opened.ids;
+  if (!list.data) return [];
+  const ids = listProposals(
+    list.data,
+    parseKindFilter(searchParams.get("kind")),
+  ).map((item) => item.id);
+  setOpened({ id, ids });
+  return ids;
+}
+
+function ProposalFacts({
+  proposal,
+  run,
+  admin,
+}: {
+  proposal: DreamerProposalDetail;
+  run: DreamerRun | undefined;
+  admin: boolean;
+}) {
+  // The local app has one person: their name on every proposal says nothing.
+  const local = useLocalMode();
+  const { weight, budget_tokens: budget, fit } = proposal.body;
   return (
     <FactList>
+      <Fact label="Type" hint="What it changes.">
+        {CHANGE_KIND_LABELS[proposal.changeKind]}
+      </Fact>
+      <Fact
+        label="For"
+        hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
+      >
+        {SCOPE_LABELS[proposal.scope]}
+      </Fact>
+      {local ? null : (
+        <Fact
+          label="People"
+          hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
+        >
+          <Lines values={proposal.people.map((person) => person.name)} />
+        </Fact>
+      )}
+      <Fact label="Repo" hint="The repos those sessions were in.">
+        <Lines values={proposal.repos} />
+      </Fact>
+      <Fact
+        label="Pieces"
+        hint={piecesHint(proposal.supportPieces, proposal.corpusPieces)}
+      >
+        {ofLabel(proposal.supportPieces, proposal.corpusPieces)}
+      </Fact>
+      <Fact
+        label="Run"
+        hint="The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran."
+      >
+        <RunLink
+          run={run}
+          admin={admin}
+          scope={proposal.scope}
+          repo={proposal.repo}
+        />
+      </Fact>
       <Fact
         label="Weight"
-        hint="How much the insights it rests on weigh, from 0 to 1. The list shows the heaviest first."
+        hint="How much the insights it rests on weigh, from 0 to 1. The list shows the heaviest new ones first."
       >
         {weightLabel(weight)}
       </Fact>
-      <Fact label="Budget" hint="How many lines it may change.">
+      <Fact
+        label="Budget"
+        hint="How many tokens it may change: a token is about four characters."
+      >
         {budgetLabel(budget)}
       </Fact>
-      {fit ? (
-        <>
-          <Fact
-            label="Net lines"
-            hint="How many lines the file grows by; negative when it shrinks."
-          >
-            {netLinesLabel(fit)}
-          </Fact>
-          <Fact
-            label="Size"
-            hint="The file's lines before the change, of the most an agent loads into its context."
-          >
-            {sizeLabel(fit)}
-          </Fact>
-        </>
-      ) : null}
+      <Fact
+        label="Change"
+        hint="Tokens it changes of its budget, and how many tokens the file grows by; negative when it shrinks."
+      >
+        {fit ? changeLabel(fit, budget) : "—"}
+      </Fact>
+      <Fact
+        label="Size"
+        hint="The file's tokens before the change, of the most an agent loads into its context."
+      >
+        {fit ? sizeLabel(fit) : "—"}
+      </Fact>
     </FactList>
+  );
+}
+
+/** Values one under another; a dash when there are none. */
+function Lines({ values }: { values: string[] }) {
+  if (values.length === 0) return <span>—</span>;
+  return (
+    <ul>
+      {values.map((value) => (
+        <li key={value} className="wrap-anywhere">
+          {value}
+        </li>
+      ))}
+    </ul>
   );
 }
 

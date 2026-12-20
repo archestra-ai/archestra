@@ -28,6 +28,7 @@ import {
   ExecTerminalProgress,
   ExecTerminalStatus,
 } from "./exec-terminal-progress";
+import { attachTerminalTouchScroll } from "./exec-terminal-touch-scroll";
 import styles from "./exec-terminal.module.css";
 import {
   disposeTerminal,
@@ -298,6 +299,16 @@ export function ExecTerminal({
       if (terminal.textarea) {
         terminal.textarea.disabled = !focusTerminalRef.current;
       }
+      // A finger drag scrolls the terminal (tmux's history inside an agent
+      // run) the way a wheel does on desktop.
+      const detachTouchScroll = attachTerminalTouchScroll({
+        element: terminalRef.current,
+        wheelTarget: () =>
+          terminal.element?.querySelector<HTMLElement>(".xterm-screen") ??
+          terminal.element ??
+          null,
+        enabled: () => focusTerminalRef.current,
+      });
       const copyTerminalText = (text: string) => {
         void copyToClipboard(text).catch(() => {
           toast.error("Could not copy terminal text to clipboard");
@@ -490,6 +501,7 @@ export function ExecTerminal({
       });
 
       return () => {
+        detachTouchScroll();
         resizeObserver.disconnect();
         closeSession?.();
       };
@@ -626,8 +638,9 @@ export function ExecTerminal({
             {!compactControls && <span>Type</span>}
           </Button>
         </TooltipTrigger>
-        <TooltipContent>
-          Click inside the terminal to type and use the running app's controls.
+        <TooltipContent className="max-w-52">
+          <p className="font-medium">Type</p>
+          <p className="opacity-80">Keys and clicks go to the app.</p>
         </TooltipContent>
       </Tooltip>
       <Tooltip>
@@ -646,9 +659,11 @@ export function ExecTerminal({
             {!compactControls && <span>Select text</span>}
           </Button>
         </TooltipTrigger>
-        <TooltipContent>
-          Select and copy text with the browser. Typing and clicks are not sent
-          to the running app.
+        <TooltipContent className="max-w-52">
+          <p className="font-medium">Select text</p>
+          <p className="opacity-80">
+            Copy with the browser. The app gets no input.
+          </p>
         </TooltipContent>
       </Tooltip>
     </ButtonGroup>

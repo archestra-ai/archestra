@@ -1,4 +1,4 @@
-import { copyFileSync, renameSync } from "node:fs";
+import { copyFileSync, mkdirSync, renameSync } from "node:fs";
 import path from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -20,6 +20,11 @@ const PUBLIC_FILES = [
   "default-favicon.ico",
   "logo-icon.svg",
   "logo-icon-dark.svg",
+  // The sidebar's wordmark.
+  "logo.svg",
+  // The logos the Connect page's agents show as images.
+  "icons/codex.png",
+  "icons/cursor.png",
 ];
 
 export default defineConfig({
@@ -64,6 +69,7 @@ function localDocument(): Plugin {
         path.join(outDir, "index.html"),
       );
       for (const file of PUBLIC_FILES) {
+        mkdirSync(path.dirname(path.join(outDir, file)), { recursive: true });
         copyFileSync(
           path.resolve(root, "public", file),
           path.join(outDir, file),

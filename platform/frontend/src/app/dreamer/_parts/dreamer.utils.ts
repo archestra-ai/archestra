@@ -1,13 +1,15 @@
-import type {
-  DreamerChangeKind,
-  DreamerEntry,
-  DreamerHandoff,
-  DreamerHandoffOwner,
-  DreamerInsightKind,
-  DreamerProposalBody,
-  DreamerProposalFit,
-  DreamerScope,
-  DreamerSkipReason,
+import {
+  type DreamerChangeKind,
+  DreamerChangeKindSchema,
+  type DreamerEntry,
+  type DreamerHandoff,
+  type DreamerHandoffOwner,
+  type DreamerInsightKind,
+  type DreamerProposalBody,
+  type DreamerProposalFit,
+  DreamerProposalFitSchema,
+  type DreamerScope,
+  type DreamerSkipReason,
 } from "@archestra/shared/dreamer";
 import { format } from "date-fns/format";
 import { parseISO } from "date-fns/parseISO";
@@ -108,6 +110,13 @@ export function ofLabel(n: number, m: number | null): string {
   return m === null ? `${n}` : `${n} of ${m}`;
 }
 
+/** What an item's pieces are, and how many of the run's it comes from. */
+export function piecesHint(pieces: number, corpus: number | null): string {
+  const of = corpus === null ? "" : ` of the ${corpus}`;
+  const looked = corpus === null ? "" : " the run looked at";
+  return `It comes from ${pieces}${of} pieces${looked}: session records, one per stretch of a session between compactions.`;
+}
+
 /** "3 problems · 1 task"; a kind with none is left out. */
 export function entryCountsLabel(item: {
   problemCount: number;
@@ -188,13 +197,72 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 }
 
 /**
- * The order proposals are listed and stepped through: the heaviest first;
- * equal weights keep the server's order (the sort is stable).
+ * The proposals of the kind (undefined for all): those still to decide on,
+ * then the decided ones, each in the server's order, the heaviest first. A
+ * proposal's page steps through them in this order.
  */
-export function sortProposals<T extends Pick<DreamerProposal, "body">>(
-  proposals: T[],
-): T[] {
-  return [...proposals].sort((a, b) => b.body.weight - a.body.weight);
+export function listProposals<
+  T extends Pick<DreamerProposal, "apply" | "label" | "changeKind">,
+>(proposals: T[], kind: DreamerChangeKind | undefined): T[] {
+  const listed = proposals.filter(
+    (proposal) => kind === undefined || proposal.changeKind === kind,
+  );
+  return [
+    ...listed.filter((proposal) => !isDecided(proposal)),
+    ...listed.filter(isDecided),
+  ];
+}
+
+/** Whether something became of the proposal: it was applied or dismissed. */
+export function isDecided(
+  proposal: Pick<DreamerProposal, "apply" | "label">,
+): boolean {
+  return proposalStatusLabel(proposal) !== "New";
+}
+
+/**
+ * What became of the proposal, in a word or two. An apply that waits or
+ * failed changed nothing yet; the proposal's page says where it is.
+ */
+export function proposalStatusLabel({
+  apply,
+  label,
+}: Pick<DreamerProposal, "apply" | "label">): string {
+  // A change being undone is still there until the computer says otherwise.
+  if (apply?.state === "done" || apply?.state === "undoing") {
+    return apply.sink === "pull_request" && apply.pullRequestState !== "merged"
+      ? "PR opened"
+      : "Applied";
+  }
+  return label?.label === "bad" ? "Dismissed" : "New";
+}
+
+/**
+ * The proposal with its budget and fits read as the server reads a stored
+ * body: without `budget_tokens` it was made before budgets were in tokens, so
+ * its budget and every fit are unknown; a fit not in tokens is unknown too.
+ * The local app's server passes stored bodies through as they are, so one
+ * stored there before keeps its line counts.
+ */
+export function withTokenBudget<T extends Pick<DreamerProposal, "body">>(
+  proposal: T,
+): T {
+  const { body } = proposal;
+  const inTokens = typeof body.budget_tokens === "number";
+  const fitOf = (fit: unknown): DreamerProposalFit | null =>
+    (inTokens && DreamerProposalFitSchema.safeParse(fit).data) || null;
+  return {
+    ...proposal,
+    body: {
+      ...body,
+      budget_tokens: inTokens ? body.budget_tokens : null,
+      fit: fitOf(body.fit),
+      additional_files: body.additional_files.map((file) => ({
+        ...file,
+        fit: fitOf(file.fit),
+      })),
+    },
+  };
 }
 
 /** "0.42" */
@@ -202,21 +270,25 @@ export function weightLabel(weight: number): string {
   return weight.toFixed(2);
 }
 
-/** "12 lines" */
-export function budgetLabel(budget: number): string {
-  return countLabel(budget, "line", "lines");
+/** "576 tokens"; "—" for a proposal made before budgets were in tokens. */
+export function budgetLabel(budget: number | null): string {
+  return budget === null ? "—" : countLabel(budget, "token", "tokens");
 }
 
-/** "+3", "-2", "0" */
-export function netLinesLabel(fit: DreamerProposalFit): string {
-  return fit.net_lines > 0 ? `+${fit.net_lines}` : `${fit.net_lines}`;
+/** Tokens changed of the budget, and the file's net growth: "12/576 · +4 tok". */
+export function changeLabel(
+  fit: DreamerProposalFit,
+  budget: number | null,
+): string {
+  const net = fit.net_tokens > 0 ? `+${fit.net_tokens}` : `${fit.net_tokens}`;
+  return `${fit.changed_tokens}/${budget ?? "—"} · ${net} tok`;
 }
 
-/** The file's lines against its context cap: "120 / 200", or "unbounded". */
+/** The file's tokens against its context cap: "120 / 2000", or "unbounded". */
 export function sizeLabel(fit: DreamerProposalFit): string {
-  return fit.context_cap === null
+  return fit.context_cap_tokens === null
     ? "unbounded"
-    : `${fit.base_lines} / ${fit.context_cap}`;
+    : `${fit.base_tokens} / ${fit.context_cap_tokens}`;
 }
 
 /** A handoff as a plain-text prompt to paste into a coding agent. */
@@ -225,6 +297,9 @@ export function handoffPrompt(handoff: DreamerHandoff): string {
     handoff.title,
     `Problem:\n${handoff.problem}`,
     `Recommended action:\n${handoff.recommended_action}`,
+    ...(handoff.done_condition
+      ? [`Done when:\n${handoff.done_condition}`]
+      : []),
   ].join("\n\n");
 }
 
@@ -244,10 +319,12 @@ export function trajectoriesHref(runId: string, scopeKey?: string): string {
 export function listQuery(params: {
   runId: string | undefined;
   owner: string | undefined;
+  kind?: DreamerChangeKind;
 }): string {
   const query = new URLSearchParams();
   if (params.runId) query.set("run", params.runId);
   if (params.owner) query.set("owner", params.owner);
+  if (params.kind) query.set("kind", params.kind);
   const text = query.toString();
   return text ? `?${text}` : "";
 }
@@ -306,6 +383,18 @@ export function ownerQuery(
 
 /** The owner select's value for all, which the URL leaves out. */
 export const OWNER_ALL = "all";
+
+// === The kind filter ===
+
+/** The `kind` URL parameter of the proposals; undefined for all kinds. */
+export function parseKindFilter(
+  raw: string | null,
+): DreamerChangeKind | undefined {
+  return DreamerChangeKindSchema.safeParse(raw).data;
+}
+
+/** The kind select's value for all, which the URL leaves out. */
+export const KIND_ALL = "all";
 
 // === The run filter ===
 

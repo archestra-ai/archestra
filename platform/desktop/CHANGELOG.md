@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.8](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.7...archestra-desktop-v0.5.8) (2026-12-19)
+
+
+### Features
+
+* **local:** Connect page and the app's sidebar in the local app ([#12672](https://github.com/archestra-ai/archestra/issues/12672)) ([191ed0f](https://github.com/archestra-ai/archestra/commit/191ed0f6aeb92d23560ab1eaa675b4ba88033fb0))
+
+
+### Bug Fixes
+
+* **desktop:** use the macOS Keychain only in team-signed builds ([#12595](https://github.com/archestra-ai/archestra/issues/12595)) ([c4ce62a](https://github.com/archestra-ai/archestra/commit/c4ce62a8ab28b58abf0a401577a58bc6206baf1a))
+
+## [0.5.7](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.6...archestra-desktop-v0.5.7) (2026-12-19)
+
+
+### Features
+
+* **desktop:** name the local app line Open Archestra and put it at the top of the tray menu ([#12651](https://github.com/archestra-ai/archestra/issues/12651)) ([7ee97c7](https://github.com/archestra-ai/archestra/commit/7ee97c73d611c86e88f2c4f02ba7c22d141d13f2))
+
 ## [0.5.6](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.5...archestra-desktop-v0.5.6) (2026-12-19)
 
 

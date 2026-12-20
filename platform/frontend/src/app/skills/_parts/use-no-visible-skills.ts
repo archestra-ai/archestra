@@ -38,7 +38,7 @@ export function useNoVisibleSkills(): {
     !pluginSkillsEnabled &&
     (pluginReadPermission.isPending || scopedCapabilities.isPending);
   // One row is enough: only the total is read. No access filter, unlike the
-  // list, which opens on "Mine · Shared with me".
+  // list, which opens on "Mine, Shared with me".
   const standalone = useSkillsPaginated(
     { limit: 1, offset: 0, includeContent: false },
     { toastOnError: false },

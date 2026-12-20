@@ -47,6 +47,7 @@ const StackedContext = createContext(false);
  */
 export function SettingsSection({
   title,
+  titleExtra,
   description,
   headerExtra,
   children,
@@ -62,6 +63,11 @@ export function SettingsSection({
    * every other section's.
    */
   title?: ReactNode;
+  /**
+   * A short reading beside the title, such as a count. Kept out of the
+   * heading so the heading still names only the section.
+   */
+  titleExtra?: ReactNode;
   /** One line on what the section decides. Omit when the title says it all. */
   description?: ReactNode;
   /** Controls that belong to the section as a whole, under its description. */
@@ -103,9 +109,17 @@ export function SettingsSection({
         >
           {/* `h3` throughout: these sit under the page's `h1`, and every
               section of a panel is a peer of every other. */}
-          {title && (
-            <h3 className="text-base font-semibold leading-none">{title}</h3>
-          )}
+          {title &&
+            (titleExtra ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <h3 className="text-base font-semibold leading-none">
+                  {title}
+                </h3>
+                {titleExtra}
+              </div>
+            ) : (
+              <h3 className="text-base font-semibold leading-none">{title}</h3>
+            ))}
           {description && (
             <p className="text-sm text-muted-foreground">{description}</p>
           )}

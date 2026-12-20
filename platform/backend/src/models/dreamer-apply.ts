@@ -1,9 +1,18 @@
 import type {
   DreamerApplyState,
+  DreamerChangeKind,
+  DreamerProposalBody,
   DreamerSinkId,
 } from "@archestra/shared/dreamer";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
+import type { DreamerPieceRef } from "@/types/dreamer";
+import {
+  proposalCanonicalRepo,
+  proposalCitesOnly,
+  proposalPieces,
+  proposalRecordIds,
+} from "./dreamer-visibility";
 
 type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
 
@@ -111,7 +120,11 @@ class DreamerApplyModel {
       state: params.result.state,
       url: null,
       error: params.result.state === "failed" ? params.result.error : null,
-      ref: null,
+      // When the change landed: `updatedAt` moves on a failed undo too.
+      ref:
+        params.result.state === "done"
+          ? { appliedAt: new Date().toISOString() }
+          : null,
       userId: params.userId,
     };
     const [saved] = await db
@@ -199,6 +212,91 @@ class DreamerApplyModel {
         and(
           eq(table.organizationId, params.organizationId),
           inArray(table.proposalId, params.proposalIds),
+        ),
+      );
+  }
+
+  /**
+   * The done applies of one scope's own proposals: a
+   * repository's team proposals whose live citations bind to it, opened as
+   * pull requests; or a person's personal proposals whose live citations are
+   * all theirs, applied on their computer. Nothing of another scope: a
+   * repository's list never holds a person's own change.
+   */
+  static async findDoneOfScope(params: {
+    organizationId: string;
+    scope: { repo: string } | { owner: string };
+    /** Only the applies of these proposals, when given. */
+    proposalIds?: string[];
+  }): Promise<ApplyRow[]> {
+    const applies = schema.dreamerAppliesTable;
+    const proposals = schema.dreamerProposalsTable;
+    const ofScope =
+      "repo" in params.scope
+        ? and(
+            eq(proposals.scope, "team"),
+            eq(applies.sink, "pull_request"),
+            sql`${proposalCanonicalRepo()} = ${params.scope.repo}`,
+          )
+        : and(
+            eq(proposals.scope, "personal"),
+            eq(applies.sink, "archestra_cli"),
+            // Applied on this person's computer, not only cited by them now.
+            eq(applies.userId, params.scope.owner),
+            proposalCitesOnly(params.scope.owner),
+          );
+    if (params.proposalIds?.length === 0) return [];
+    const rows = await db
+      .select({ apply: applies })
+      .from(applies)
+      .innerJoin(proposals, eq(proposals.id, applies.proposalId))
+      .where(
+        and(
+          eq(applies.organizationId, params.organizationId),
+          eq(proposals.organizationId, params.organizationId),
+          eq(applies.state, "done"),
+          params.proposalIds
+            ? inArray(applies.proposalId, params.proposalIds)
+            : undefined,
+          ofScope,
+        ),
+      );
+    return rows.map((row) => row.apply);
+  }
+
+  /**
+   * What each of the proposals says and rests on, for a scope's landed
+   * proposals once they are chosen: the aggregates are read for these alone.
+   */
+  static async findLandedBasis(params: {
+    organizationId: string;
+    proposalIds: string[];
+  }): Promise<
+    Array<{
+      proposalId: string;
+      changeKind: DreamerChangeKind;
+      body: DreamerProposalBody;
+      /** The records the proposal rests on (`proposalRecordIds`). */
+      recordIds: string[];
+      /** Its live citations' pieces, of which a superseded cut has no record. */
+      pieces: DreamerPieceRef[];
+    }>
+  > {
+    if (params.proposalIds.length === 0) return [];
+    const proposals = schema.dreamerProposalsTable;
+    return db
+      .select({
+        proposalId: proposals.id,
+        changeKind: proposals.changeKind,
+        body: proposals.body,
+        recordIds: proposalRecordIds(),
+        pieces: proposalPieces(),
+      })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.organizationId, params.organizationId),
+          inArray(proposals.id, params.proposalIds),
         ),
       );
   }

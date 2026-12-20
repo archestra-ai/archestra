@@ -30,16 +30,14 @@ import {
 import { pullRequestLabel } from "./dreamer.utils";
 
 /**
- * Where a proposal's apply is, and its next action; `row` is a list cell's
- * compact form. A change on a person's computer is theirs alone to apply or
- * undo: others see where it is, with no action.
+ * Where a proposal's apply is, and its next action. A change on a person's
+ * computer is theirs alone to apply or undo: others see where it is, with no
+ * action.
  */
 export function ApplyStatus({
   proposal,
-  variant,
 }: {
   proposal: Pick<DreamerProposal, "id" | "sink" | "apply" | "fromViewer">;
-  variant: "row" | "detail";
 }) {
   const applyProposal = useApplyDreamerProposal();
   const undoProposal = useUndoDreamerProposal();
@@ -51,8 +49,7 @@ export function ApplyStatus({
     undo: () => undoProposal.mutate(proposal.id),
     undoing: undoProposal.isPending,
   };
-  const Status = variant === "row" ? RowStatus : DetailStatus;
-  return <Status view={view} actions={actions} local={local} />;
+  return <DetailStatus view={view} actions={actions} local={local} />;
 }
 
 // === internal ===
@@ -152,71 +149,6 @@ type Actions = {
 };
 
 type StatusProps = { view: ApplyView; actions: Actions; local: boolean };
-
-function RowStatus({ view, actions, local }: StatusProps) {
-  const button = (label: string, onClick: () => void, outline: boolean) => (
-    <Button
-      size="sm"
-      variant={outline ? "outline" : "default"}
-      disabled={actions.applying || actions.undoing}
-      onClick={onClick}
-    >
-      {!outline && actions.applying ? (
-        <Loader2 className="size-4 animate-spin" />
-      ) : null}
-      <span>{label}</span>
-    </Button>
-  );
-  switch (view.kind) {
-    case "none":
-      return null;
-    case "ready":
-      return button("Apply", actions.apply, false);
-    case "waiting":
-      return (
-        <span className="text-muted-foreground">
-          {local
-            ? view.undoing
-              ? "Undoing…"
-              : "Applying…"
-            : view.sink === "archestra_cli"
-              ? `Waiting for ${view.whose} computer`
-              : "Opening…"}
-        </span>
-      );
-    case "unconfirmed":
-      return (
-        <span className="text-muted-foreground">
-          Unconfirmed on {view.whose} computer
-        </span>
-      );
-    case "on_computer":
-      return (
-        <>
-          <span>On {view.whose} computer</span>
-          {view.canUndo ? button("Undo", actions.undo, true) : null}
-        </>
-      );
-    case "pull_request":
-      return (
-        <>
-          <PullRequestLink url={view.url} />
-          {view.state === "open" ? null : (
-            <span className="text-muted-foreground">
-              {view.state === "merged" ? "Merged" : "Closed"}
-            </span>
-          )}
-        </>
-      );
-    case "failed":
-      return (
-        <>
-          <span className="text-destructive">Failed</span>
-          {view.canApply ? button("Try again", actions.apply, true) : null}
-        </>
-      );
-  }
-}
 
 function DetailStatus({ view, actions, local }: StatusProps) {
   const button = (

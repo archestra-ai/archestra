@@ -108,11 +108,17 @@ class ClassificationTests(unittest.TestCase):
         file.with_name("new.ts").unlink()
         self.classify(backend="full")
 
+    def test_shared_typescript_selects_related_tests_in_the_queue(self):
+        file = self.root / "platform/shared/consts.ts"
+        file.parent.mkdir(parents=True)
+        file.write_text("changed")
+        self.classify(backend="related")
+
     def test_mixed_changes_widen_backend_coverage_only_for_shared_inputs(self):
         source = self.root / "platform/backend/src/feature.unit.test.ts"
         source.parent.mkdir(parents=True)
         source.write_text("changed")
-        for path in ("platform/shared/index.ts", "platform/pnpm-lock.yaml", "platform/backend/vitest.config.ts",
+        for path in ("platform/shared/package.json", "platform/pnpm-lock.yaml", "platform/backend/vitest.config.ts",
                      "platform/backend/src/test/setup.ts", "platform/backend/src/database/migrations/0001.sql",
                      "platform/e2e-tests/fixtures/app.json", ".github/workflows/on-pull-requests.yml"):
             with self.subTest(path=path):
@@ -317,7 +323,7 @@ for (const [event_name, platform, desktop, ci = false, action = 'synchronize', l
   const context = {github: {event_name, event: {action, label: {name: label}}},
     steps: {scope: {outputs: {should_run: String(migration)}}, release: {outputs: {platform: pr ? '' : String(platform)}}},
     runner: {os: 'Linux'}, always: () => true, cancelled: () => false,
-    needs: {'changed-inputs': input, 'platform-e2e-inputs': input, detect: input}};
+    needs: {'changed-inputs': input, 'platform-e2e-inputs': input, 'backend-test-dependencies': input, detect: input}};
   const evaluate = guard => vm.runInNewContext(
     guard.replace(/^\$\{\{ (.*) \}\}$/, '$1').replace(/needs\.([\w-]+)/g, "needs['$1']"), context);
   outputs.run = event_name === 'merge_group' ? outputs.platform : String(evaluate(requested));

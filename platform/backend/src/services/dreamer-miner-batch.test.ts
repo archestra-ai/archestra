@@ -11,6 +11,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
@@ -451,6 +452,7 @@ async function setup(fixtures: Fixtures) {
     minerModelId: miner.id,
     runLlmApiKeyId: null,
     runModelId: null,
+    grouperLlmApiKeyId: null,
     grouperModelId: null,
     minerBatch: true,
     thresholds: (await getDreamerSettings(organization.id)).defaultThresholds,
@@ -877,6 +879,29 @@ describe("the Miner in batches", () => {
     expect(await runRow(runId)).toMatchObject({ status: "failed" });
   });
 
+  test("a deleted run still has its batch cancelled and deleted, by a task of the organization", async ({
+    world,
+  }) => {
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress"],
+      cancel: "ok",
+    });
+    const runId = await world.createRun();
+    const organizationId = world.organization.id;
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    await DreamerRunModel.markFailed({ id: runId, error: "stopped" });
+    await dreamerEvidence.clean({ organizationId, records: false });
+
+    const sweep = () =>
+      handleDreamerRun({ organizationId }, { taskId: "task" });
+    await expect(sweep()).rejects.toBeInstanceOf(TaskReschedule);
+    expect(openRouter.cancelled).toEqual(["batch-1"]);
+    await sweep();
+
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await batchesLeft()).toEqual([]);
+  });
+
   test("a stale run's batch is deleted when the next run starts", async ({
     world,
   }) => {
@@ -960,6 +985,7 @@ describe("the Miner in batches", () => {
       minerModelId: model.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: true,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1076,6 +1102,7 @@ describe("the Miner in batches", () => {
       minerModelId: world.miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: true,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1613,6 +1640,7 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
       minerModelId: world.miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: false,
       thresholds: (await getDreamerSettings(world.organization.id))

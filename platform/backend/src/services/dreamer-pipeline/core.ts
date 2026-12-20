@@ -7,6 +7,12 @@ import type * as Wire from "@archestra/dreamer-rs/wire";
  */
 export type EncodedPiece = string & { readonly __brand: "EncodedPiece" };
 
+/** The lane plan's input, but which pass it is. */
+type LanesInput = Omit<Wire.LanesRequest, "embeddings">;
+
+/** A pool item's vector, as the embedding model gave it. */
+export type ItemVector = { id: Wire.PoolId; vector: Float32Array };
+
 /**
  * The dreamer core (`@archestra/dreamer-rs`) typed by its generated wire
  * types (`wire.d.ts`): each call stringifies its input and parses its output
@@ -65,8 +71,33 @@ export const dreamerCore = {
     parsed<Wire.Entry[]>(
       napi.recordEntries(JSON.stringify(record), JSON.stringify(origin)),
     ),
-  lanesPlan: (input: Wire.LanesPlanRequest) =>
-    parsed<Wire.LanesPlanOutcome>(napi.lanesPlan(JSON.stringify(input))),
+  /**
+   * Throws `ARCHESTRA_DREAMER_LANE_TOO_LARGE` for an item too large for a call alone. The
+   * final pass's vectors go packed in one `Float32Array` beside the JSON: as JSON numbers,
+   * a run's vectors would outgrow the longest string V8 builds.
+   */
+  lanesPlan: (input: LanesInput, embeddings: "pending" | ItemVector[]) => {
+    if (embeddings === "pending") {
+      return parsed<Wire.LanesOutcome>(napi.lanesPlan(JSON.stringify(input)));
+    }
+    const values = new Float32Array(
+      embeddings.reduce((sum, { vector }) => sum + vector.length, 0),
+    );
+    let offset = 0;
+    for (const { vector } of embeddings) {
+      values.set(vector, offset);
+      offset += vector.length;
+    }
+    const request: Wire.LanesRequest = {
+      ...input,
+      embeddings: {
+        final: embeddings.map(({ id, vector }) => ({ id, len: vector.length })),
+      },
+    };
+    return parsed<Wire.LanesOutcome>(
+      napi.lanesPlan(JSON.stringify(request), values),
+    );
+  },
   /** A lane's core state stays the core's JSON string: the run stores it as is. */
   grouperStart: (input: Wire.GrouperLaneInput): string =>
     napi.grouperStart(JSON.stringify(input)),

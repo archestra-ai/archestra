@@ -30,16 +30,21 @@ use crate::eligibility::{
     eligibility,
 };
 use crate::fit::{
-    ContextCap, Edit, FitOutcome, FitRejection, TargetLedger, allowed_growth, saturate,
+    ContextCap, Edit, FitOutcome, FitRejection, Spent, TargetLedger, estimate_tokens, remaining,
+    saturate,
 };
 use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
 use crate::repo::{CanonicalRepo, canonical_repo};
 use crate::text::variant_name;
-use crate::weight::{LineBudget, PieceFriction, Support, Weight, WeightConfig, weight};
+use crate::weight::{PieceFriction, Support, TokenBudget, Weight, WeightConfig, weight};
 
 /// How many symlink hops an alias may take to its physical file.
 const MAX_ALIAS_HOPS: usize = 8;
+
+/// A new skill joins the skill index every session loads: one insight it rests on recurred on at
+/// least this many days, so a burst of one short-lived task does not mint one.
+const NEW_SKILL_DAYS: usize = 3;
 
 // ---------------------------------------------------------------------------------------------
 // Identifiers
@@ -249,13 +254,10 @@ pub enum TargetRef {
     PersonalRule {
         owner: OwnerId,
     },
-    /// A handoff for the repository's team: no file.
+    /// A handoff for the repository's team: no file. A handoff is always bound to the scope's
+    /// repository; one for a person alone is no longer made.
     RepoHandoff {
         repo: CanonicalRepo,
-    },
-    /// A handoff for one person: no file.
-    PersonalHandoff {
-        owner: OwnerId,
     },
 }
 
@@ -344,6 +346,8 @@ pub struct HandoffBrief {
     pub problem: String,
     /// The concrete next step, or the brief a coding agent starts from.
     pub recommended_action: String,
+    /// What the recipient observes once the problem is gone.
+    pub done_condition: String,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -405,9 +409,21 @@ pub struct DismissedIntent {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub prompts: Option<BTreeSet<PromptHash>>,
-    /// Who a dismissed handoff was for: a handoff for someone else is another intent.
+    /// For a dismissed handoff: what identifies it. Such a dismissal holds only for a handoff of
+    /// the same issue (or, for one dismissed before handoffs had one, the very same brief), never
+    /// by its evidence, so a sibling handoff of another problem on the same sessions stays open.
     #[serde(default)]
-    pub recipient: Option<HandoffOwner>,
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub handoff: Option<DismissedHandoff>,
+}
+
+/// A dismissed handoff's identity, as the host stored it with the proposal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct DismissedHandoff {
+    /// Its `intent_key`: the issue key of a handoff, or the older topic key of one made before.
+    pub issue_key: Option<IntentKey>,
+    pub fingerprint: Option<Fingerprint>,
 }
 
 /// A prompt of an uploaded session, as the host hashes it: the same wherever the session is cut.
@@ -474,6 +490,11 @@ pub struct PersonalInventory {
     pub skills: BTreeMap<SkillName, PersonalPath>,
     /// Where new personal skills go, such as `~/.claude/skills`.
     pub skill_root: Option<PersonalPath>,
+    /// The names of the repository skills this person uploaded, of the repositories they worked
+    /// in: a new personal skill must not shadow one. Never a target: no edit resolves to them.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub repo_skills: BTreeSet<String>,
 }
 
 /// A destination's text at batch start; edits anchor on it.
@@ -508,7 +529,7 @@ pub struct BatchContext {
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
-    pub batch_budget: LineBudget,
+    pub batch_budget_tokens: TokenBudget,
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub dismissals: Vec<DismissedIntent>,
@@ -592,7 +613,7 @@ impl TargetRole {
     pub fn context_cap(self, config: &WeightConfig) -> ContextCap {
         match self {
             Self::RepoRuleFile | Self::PersonalRule | Self::ExistingSkill | Self::NewSkill => {
-                ContextCap(Some(config.context_cap))
+                ContextCap(Some(config.context_cap_tokens))
             }
             Self::RepoFile | Self::PersonalSettings | Self::SkillReference => ContextCap(None),
         }
@@ -681,16 +702,16 @@ pub struct Resolved {
     /// The repo every citation binds to; `None` for personal evidence across repos.
     pub canonical_repo: Option<CanonicalRepo>,
     pub weight: Weight,
-    pub budget: LineBudget,
-    /// `min(B, batch cap - lines this batch already changed here)`.
-    pub remaining_budget: LineBudget,
-    /// `L`: lines of the frozen base.
-    pub base_lines: u32,
+    pub budget_tokens: TokenBudget,
+    /// `min(B, batch cap - tokens this batch already changed here)`.
+    pub remaining_budget_tokens: u32,
+    /// `T`: estimated tokens of the frozen base.
+    pub base_tokens: u32,
     /// `E`, or `None` for a file no agent loads.
-    pub context_cap: Option<u32>,
-    /// How much the file may still grow: the proposal's own allowance, less what the batch
-    /// already grew it by.
-    pub allowed_growth: u32,
+    pub context_cap_tokens: Option<u32>,
+    /// How many tokens the file may still grow by: the proposal's own allowance, or what the
+    /// batch's allowance has left, whichever is less.
+    pub remaining_growth_tokens: u32,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
     /// The skill a skill destination belongs to: its folder's name.
@@ -708,7 +729,7 @@ pub struct Routed {
     /// The skill a skill destination belongs to: its folder's name.
     pub skill: Option<SkillName>,
     pub weight: Weight,
-    pub budget: LineBudget,
+    pub budget_tokens: TokenBudget,
     /// `N` of `M`.
     pub support: Support,
     /// Of the primary file; `None` for a handoff, which edits nothing.
@@ -746,7 +767,7 @@ pub struct ResolvedScope {
     pub scope: ScopeKey,
     pub canonical_repo: Option<CanonicalRepo>,
     pub weight: Weight,
-    pub budget: LineBudget,
+    pub budget_tokens: TokenBudget,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
 }
@@ -779,6 +800,10 @@ pub enum Abstain {
     ForeignEvidence,
     #[error("{path:?} is not a personal file this person has")]
     PersonalPathNotAllowed { path: String },
+    #[error(
+        "this person already has a repository skill named {name:?}: name a new skill otherwise"
+    )]
+    SkillNameTaken { name: String },
     #[error("the host gave no text for the existing file")]
     BaseNotFrozen,
     #[error("not eligible: {reason:?}")]
@@ -821,8 +846,12 @@ pub enum Rejected {
     UnresolvedCommand { command: String, reason: String },
     #[error("the added line {line:?} already stands in {file}")]
     DuplicatesExisting { line: String, file: String },
-    #[error("this batch already proposed this new skill")]
+    #[error("this run already proposed a new skill of this name for this repository")]
     SkillAlreadyProposed,
+    #[error(
+        "a new skill rests on an insight seen on at least {NEW_SKILL_DAYS} days: extend an existing skill or rule instead"
+    )]
+    NewSkillTooFewDays,
     #[error("the target changed since this batch's earlier edits")]
     StaleBase,
     #[error("the batch's earlier edits no longer fit: the ledger or config changed")]
@@ -862,9 +891,9 @@ pub enum Rejected {
     #[error("the handoff's {field} is blank")]
     BlankHandoffField { field: String },
     #[error(
-        "a handoff for a coding agent needs a repository: a person's own setup has no checkout"
+        "a person dismissed a handoff of this same problem: hand off a different problem, or nothing"
     )]
-    CodingAgentNeedsRepo,
+    HandoffDismissed,
     #[error(
         "a handoff for a coding agent rests on at least one fact of the repository checkout, not only on session evidence"
     )]
@@ -894,11 +923,15 @@ pub struct LedgerTarget {
     pub destination: Destination,
     pub base_hash: Option<ContentHash>,
     pub accepted: Vec<AcceptedFit>,
-    pub changed: u32,
-    /// The sum of each accepted proposal's own positive growth: one proposal's deletions never
-    /// pay for another's growth.
+    /// What `accepted` spent, as replaying them counts it; only `resolve` reads it. A ledger
+    /// an older version wrote has none.
     #[serde(default)]
-    pub grown: u32,
+    pub spent: Spent,
+    /// For a new personal skill: the repository its evidence is bound to, whose new skills
+    /// share its name space.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub skill_repo: Option<CanonicalRepo>,
 }
 
 /// What a batch accepted per physical destination. Serializable, so it can live in the run's
@@ -919,7 +952,7 @@ impl SinkLedger {
 // Phase 1
 
 /// Bind the citations, weigh them, check eligibility and dismissals, and validate the
-/// destination. `ledger` only feeds `remaining_budget`. Without the draft's insights the prompts
+/// destination. `ledger` only feeds the remaining budgets. Without the draft's insights the prompts
 /// behind the citations are not known: a dismissal compared by prompts waits for `submit`.
 pub fn resolve(
     target: &TargetRef,
@@ -980,6 +1013,14 @@ fn resolve_for(
                 (Some(path), _) => {
                     Place::personal(owner, path.clone(), TargetRole::ExistingSkill, Some(skill))
                 }
+                (None, Some(_))
+                    if inventory
+                        .repo_skills
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(name)) =>
+                {
+                    return Err(Abstain::SkillNameTaken { name: name.clone() });
+                }
                 (None, Some(root)) => {
                     let path = root.join(&format!("{name}/SKILL.md")).ok_or_else(invalid)?;
                     Place::personal(owner, path, TargetRole::NewSkill, Some(skill))
@@ -987,33 +1028,24 @@ fn resolve_for(
                 (None, None) => return Err(Abstain::SkillNotFound { path: name.clone() }),
             }
         }
-        TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
-            return Err(Abstain::ScopeTarget);
-        }
+        TargetRef::RepoHandoff { .. } => return Err(Abstain::ScopeTarget),
     };
     let base = frozen_base(&place, ctx)?;
     let admits = |kind| place.role.admits(kind);
-    let weighed = weigh(
-        &place.destination,
-        &admits,
-        None,
-        &pieces,
-        insights,
-        ctx,
-        floor,
-    )?;
+    let weighed = weigh(&place.destination, &admits, &pieces, insights, ctx, floor)?;
     let cap = place.role.context_cap(&ctx.weight);
-    let lines = crate::fit::line_count(base.text());
     let budget = weighed.budget;
-    let (spent, grown) = ledger
+    let spent = ledger
         .get(&place.destination)
-        .map_or((0, 0), |t| (t.changed, t.grown));
-    let batch = ctx.batch_budget.0;
-    let remaining = LineBudget(budget.0.min(batch.saturating_sub(spent)));
-    let allowed = allowed_growth(budget.0, lines, cap)
-        .min(allowed_growth(batch, lines, cap).saturating_sub(grown))
-        // Every added line is a changed line too.
-        .min(remaining.0);
+        .map_or_else(Spent::default, |t| t.spent);
+    let base_tokens = estimate_tokens(base.text());
+    let left = remaining(
+        budget,
+        ctx.batch_budget_tokens,
+        base.text().chars().count(),
+        cap,
+        spent,
+    );
     Ok(Resolved {
         target: target.clone(),
         destination: place.destination,
@@ -1023,11 +1055,11 @@ fn resolve_for(
         scope: weighed.scope,
         canonical_repo: weighed.canonical_repo,
         weight: weighed.weight,
-        budget,
-        remaining_budget: remaining,
-        base_lines: saturate(lines),
-        context_cap: cap.0,
-        allowed_growth: allowed,
+        budget_tokens: budget,
+        remaining_budget_tokens: left.budget_tokens,
+        base_tokens,
+        context_cap_tokens: cap.0,
+        remaining_growth_tokens: left.growth_tokens,
         support: weighed.support,
         citations: weighed.citations,
         skill: place.skill,
@@ -1040,19 +1072,17 @@ struct Weighed {
     scope: ScopeKey,
     canonical_repo: Option<CanonicalRepo>,
     weight: Weight,
-    budget: LineBudget,
+    budget: TokenBudget,
     support: Support,
     citations: Vec<CitationSnapshot>,
 }
 
 /// Weigh the cited pieces, apply the team floor, dismissals and eligibility for `destination`.
-/// `admits` is the kinds the destination takes, which a dismissal must be of; `recipient` is
-/// whom a handoff is for, `None` until its draft says so, when only dismissals of no particular
-/// recipient hold.
+/// `admits` is the kinds the destination takes, which a dismissal must be of. A dismissed
+/// handoff holds by its issue, not its evidence: `submit_handoff` checks it.
 fn weigh(
     destination: &Destination,
     admits: &dyn Fn(ChangeKind) -> bool,
-    recipient: Option<HandoffOwner>,
     pieces: &[(&PieceKey, &LivePiece)],
     insights: Option<&[InsightId]>,
     ctx: &BatchContext,
@@ -1105,7 +1135,7 @@ fn weigh(
         let here = d.destination.as_ref() == Some(destination);
         d.canonical_repo == canonical
             && admits(d.kind)
-            && (d.recipient.is_none() || d.recipient == recipient)
+            && d.handoff.is_none()
             && match (&cited_prompts, &d.prompts) {
                 (Provenance::Known(cited), Some(prompts)) => holds(here, cited, prompts),
                 (Provenance::Pending, Some(_)) => false,
@@ -1500,56 +1530,64 @@ pub fn submit(
         check_added_text(edits, &[], other, ctx)?;
     }
 
-    if let (ChangeKind::NewSkill, Some(e)) = (draft.change, ledger.get(&fresh.destination))
-        && !e.accepted.is_empty()
-    {
-        return Err(Rejected::SkillAlreadyProposed);
+    if draft.change == ChangeKind::NewSkill {
+        if !recurring_insight(draft, ctx) {
+            return Err(Rejected::NewSkillTooFewDays);
+        }
+        if skill_proposed(&fresh, ledger) {
+            return Err(Rejected::SkillAlreadyProposed);
+        }
     }
     let mut scratch = ledger.clone();
-    let outcome = fit_file(&mut scratch, &fresh, &draft.edits, ctx, |rejection| {
-        Rejected::Fit { rejection }
-    })?;
+    let (outcome, mut changed_chars) =
+        fit_file(&mut scratch, &fresh, &draft.edits, ctx, |rejection| {
+            Rejected::Fit { rejection }
+        })?;
     let mut files = Vec::with_capacity(others.len());
     for (other, edits) in &others {
-        let fit = fit_file(&mut scratch, other, edits, ctx, |rejection| {
+        let (fit, chars) = fit_file(&mut scratch, other, edits, ctx, |rejection| {
             Rejected::FitFile {
                 file: other.destination.to_string(),
                 rejection,
             }
         })?;
+        changed_chars = changed_chars.saturating_add(chars);
         files.push(RoutedFile {
             destination: other.destination.clone(),
             edits: edits.to_vec(),
             fit,
         });
     }
-    // One budget for the whole change, however many files it spans.
-    let changed = files.iter().fold(outcome.changed_lines, |sum, f| {
-        sum.saturating_add(f.fit.changed_lines)
-    });
-    if changed > fresh.budget.0 {
+    // One budget for the whole change, however many files it spans, rounded once on the sum.
+    let changed = crate::fit::tokens(changed_chars as usize);
+    if changed > fresh.budget_tokens.0 {
         return Err(Rejected::Fit {
             rejection: FitRejection::ChangedOverCap {
                 changed,
-                cap: fresh.budget.0,
+                cap: fresh.budget_tokens.0,
             },
         });
     }
     // Growing an always-on file must say something new; trimming or compressing it need not.
-    if always_on(fresh.role) && outcome.net_lines > 0 && !novel {
+    if always_on(fresh.role) && outcome.net_tokens > 0 && !novel {
         return Err(Rejected::AlreadyDocumented);
     }
+    // A reference file is read on demand, not loaded: only its own budget holds it. The pull
+    // request writes its text as given, so that text is what it costs.
     for (name, r) in &references {
-        let edits = [Edit::Append {
-            text: r.text.clone(),
-        }];
-        // A reference file is read on demand, not loaded: only its own budget holds it.
-        TargetLedger::new(String::new(), &[], ContextCap(None), fresh.budget)
-            .fit(fresh.budget, &edits)
-            .map_err(|rejection| Rejected::FitReference {
-                file: name.clone(),
-                rejection,
-            })?;
+        let changed = estimate_tokens(&r.text);
+        let rejection = match (r.text.trim().is_empty(), changed > fresh.budget_tokens.0) {
+            (true, _) => FitRejection::NoOpEdit { edit: 0 },
+            (false, true) => FitRejection::ChangedOverCap {
+                changed,
+                cap: fresh.budget_tokens.0,
+            },
+            (false, false) => continue,
+        };
+        return Err(Rejected::FitReference {
+            file: name.clone(),
+            rejection,
+        });
     }
     *ledger = scratch;
 
@@ -1606,7 +1644,7 @@ pub fn submit(
         canonical_repo: fresh.canonical_repo,
         skill: fresh.skill,
         weight: fresh.weight,
-        budget: fresh.budget,
+        budget_tokens: fresh.budget_tokens,
         support: fresh.support,
         fit: Some(outcome),
         edits: draft.edits.clone(),
@@ -1619,6 +1657,60 @@ pub fn submit(
         rationale: draft.rationale.clone(),
         normalized_delta,
         fingerprint,
+    })
+}
+
+/// Whether one named insight's own cited pieces span `NEW_SKILL_DAYS` days.
+fn recurring_insight(draft: &ProposalDraft, ctx: &BatchContext) -> bool {
+    let cited: BTreeSet<&PieceKey> = draft.citations.iter().collect();
+    draft.insight_ids.iter().any(|id| {
+        let days: BTreeSet<Day> = ctx
+            .insights
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter(|piece| cited.contains(piece))
+            .filter_map(|piece| ctx.citations.get(piece).map(|p| p.day))
+            .collect();
+        days.len() >= NEW_SKILL_DAYS
+    })
+}
+
+/// Whether the run already accepted a new skill at this destination, or a new skill of the same
+/// name (in any case) that shares its repository's name space: a repository skill against
+/// another one or a person's of that repository, in either order. The ledger is the run's: a
+/// new skill's entry is the one with no base.
+fn skill_proposed(fresh: &Resolved, ledger: &SinkLedger) -> bool {
+    let Some(name) = &fresh.skill else {
+        return false;
+    };
+    let named = |path: &str| {
+        path.strip_suffix("/SKILL.md")
+            .and_then(|folder| folder.rsplit('/').next())
+            .is_some_and(|folder| folder.eq_ignore_ascii_case(&name.0))
+    };
+    ledger.targets.iter().any(|t| {
+        let same_name = || {
+            t.base_hash.is_none()
+                && match (&t.destination, &fresh.destination) {
+                    (Destination::Repo { repo, path }, _) => {
+                        fresh.canonical_repo.as_ref() == Some(repo) && named(path.as_str())
+                    }
+                    (Destination::Personal { path, .. }, Destination::Repo { repo, .. }) => {
+                        t.skill_repo.as_ref() == Some(repo) && named(path.as_str())
+                    }
+                    (
+                        Destination::Personal { .. },
+                        Destination::Personal { .. }
+                        | Destination::RepoScope { .. }
+                        | Destination::PersonalScope { .. },
+                    )
+                    | (Destination::RepoScope { .. } | Destination::PersonalScope { .. }, _) => {
+                        false
+                    }
+                }
+        };
+        !t.accepted.is_empty() && (t.destination == fresh.destination || same_name())
     })
 }
 
@@ -1699,7 +1791,7 @@ fn fit_file(
     edits: &[Edit],
     ctx: &BatchContext,
     rejected: impl Fn(FitRejection) -> Rejected,
-) -> Result<FitOutcome, Rejected> {
+) -> Result<(FitOutcome, u32), Rejected> {
     let protected = ctx
         .frozen
         .iter()
@@ -1711,7 +1803,7 @@ fn fit_file(
         fresh.base.text().to_owned(),
         protected,
         cap,
-        ctx.batch_budget,
+        ctx.batch_budget_tokens,
     );
     let entry = ledger
         .targets
@@ -1727,7 +1819,9 @@ fn fit_file(
                 .map_err(|_| Rejected::LedgerReplay)?;
         }
     }
-    let outcome = target.fit(fresh.budget, edits).map_err(rejected)?;
+    let before = target.spent().changed_chars;
+    let outcome = target.fit(fresh.budget_tokens, edits).map_err(rejected)?;
+    let changed_chars = target.spent().changed_chars.saturating_sub(before);
     let accepted = AcceptedFit {
         weight: fresh.weight,
         edits: edits.to_vec(),
@@ -1735,18 +1829,22 @@ fn fit_file(
     match entry {
         Some(e) => {
             e.accepted.push(accepted);
-            e.changed = e.changed.saturating_add(outcome.changed_lines);
-            e.grown = e.grown.saturating_add(outcome.positive_net);
+            e.spent = target.spent();
         }
         None => ledger.targets.push(LedgerTarget {
             destination: fresh.destination.clone(),
             base_hash: fresh.base.hash().cloned(),
             accepted: vec![accepted],
-            changed: outcome.changed_lines,
-            grown: outcome.positive_net,
+            spent: target.spent(),
+            skill_repo: match (fresh.role, &fresh.destination) {
+                (TargetRole::NewSkill, Destination::Personal { .. }) => {
+                    fresh.canonical_repo.clone()
+                }
+                _ => None,
+            },
         }),
     }
-    Ok(outcome)
+    Ok((outcome, changed_chars))
 }
 
 /// The draft acts on named insights of the scope, with their evidence only: every cited piece
@@ -2379,7 +2477,7 @@ mod tests {
                 uploaders: 2,
             },
             weight: WeightConfig::default(),
-            batch_budget: LineBudget(60),
+            batch_budget_tokens: TokenBudget(1_500),
             dismissals: vec![],
             checkout: Some(Checkout {
                 repo: repo(),
@@ -2404,6 +2502,7 @@ mod tests {
                     settings: BTreeSet::from([pp("~/.claude/settings.json")]),
                     skills: BTreeMap::new(),
                     skill_root: Some(pp("~/.claude/skills")),
+                    repo_skills: BTreeSet::new(),
                 },
             )]),
             documented: BTreeSet::from(["pnpm install".to_owned()]),
@@ -2578,7 +2677,7 @@ mod tests {
                 path: rp(".gitignore")
             }
         );
-        assert_eq!(routed.fit.unwrap().changed_lines, 1);
+        assert_eq!(routed.fit.unwrap().changed_tokens, 3);
 
         let empty = ProposalDraft {
             target: repo_file(""),
@@ -2724,7 +2823,7 @@ mod tests {
     #[test]
     fn aliases_share_one_cumulative_budget() {
         let ctx = BatchContext {
-            batch_budget: LineBudget(4),
+            batch_budget_tokens: TokenBudget(7),
             ..ctx()
         };
         let mut ledger = SinkLedger::default();
@@ -2746,7 +2845,8 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        assert_eq!(r.remaining_budget, LineBudget(1));
+        // 17 scalars spent 5 of 7 tokens.
+        assert_eq!(r.remaining_budget_tokens, 2);
         assert!(matches!(
             route(&rule("CLAUDE.md", "pnpm enqueue\ne\n"), &mut ledger, &ctx),
             Err(Rejected::Fit {
@@ -2946,8 +3046,8 @@ mod tests {
         let mut ledger = SinkLedger::default();
         let routed = route(&new, &mut ledger, &ctx).unwrap();
         assert_eq!(
-            routed.fit.unwrap().context_cap,
-            Some(ctx.weight.context_cap)
+            routed.fit.unwrap().context_cap_tokens,
+            Some(ctx.weight.context_cap_tokens)
         );
         assert_eq!(
             route(&new, &mut ledger, &ctx),
@@ -2968,7 +3068,7 @@ mod tests {
         let long_ref = ProposalDraft {
             references: vec![SkillReference {
                 file: "long.md".into(),
-                text: "line\n".repeat(500),
+                text: "line\n".repeat(2_000),
             }],
             ..new.clone()
         };
@@ -2976,10 +3076,24 @@ mod tests {
             route(&long_ref, &mut SinkLedger::default(), &ctx),
             Err(Rejected::FitReference { .. })
         ));
-        // A new SKILL.md grows from nothing toward the ceiling: at most `min(E, B)` lines.
+        // A reference costs its text as written, with no newline it does not have.
+        let full_ref = |chars: usize| ProposalDraft {
+            references: vec![SkillReference {
+                file: "full.md".into(),
+                text: "x".repeat(chars),
+            }],
+            ..new.clone()
+        };
+        let budget = routed.budget_tokens.0 as usize;
+        assert!(route(&full_ref(4 * budget), &mut SinkLedger::default(), &ctx).is_ok());
+        assert!(matches!(
+            route(&full_ref(4 * budget + 1), &mut SinkLedger::default(), &ctx),
+            Err(Rejected::FitReference { .. })
+        ));
+        // A new SKILL.md grows from nothing toward the ceiling: at most `min(E, B)` tokens.
         let tight = BatchContext {
             weight: WeightConfig {
-                context_cap: 1,
+                context_cap_tokens: 1,
                 ..WeightConfig::default()
             },
             ..ctx.clone()
@@ -2987,7 +3101,7 @@ mod tests {
         assert_eq!(
             route(&new, &mut SinkLedger::default(), &tight),
             Err(Rejected::Fit {
-                rejection: FitRejection::GrowthOverCap { net: 2, allowed: 1 }
+                rejection: FitRejection::GrowthOverCap { net: 7, allowed: 1 }
             })
         );
         // A skill edit cannot create a skill.
@@ -3022,7 +3136,7 @@ mod tests {
                 // Jaccard {a1,a2,b1} vs {a1,a2,x9} = 2/4.
                 pieces: BTreeSet::from([key("a1"), key("a2"), key("x9")]),
                 prompts: None,
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3364,8 +3478,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            removed.fit.map(|f| (f.changed_lines, f.net_lines)),
-            Some((0, -1))
+            removed.fit.map(|f| (f.changed_tokens, f.net_tokens)),
+            Some((0, -9))
         );
         assert!(
             route(
@@ -3413,7 +3527,7 @@ mod tests {
                 destination,
                 pieces: keyset(pieces),
                 prompts: None,
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3514,7 +3628,7 @@ mod tests {
                 destination: None,
                 pieces: keyset(&["a1", "b1"]),
                 prompts: dismissed,
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3582,7 +3696,7 @@ mod tests {
                 destination: None,
                 pieces: keyset(&["a1", "b1"]),
                 prompts: Some(prompts(&["a:7", "b:5"])),
-                recipient: None,
+                handoff: None,
             }],
             ..ctx()
         };
@@ -3774,9 +3888,10 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        assert_eq!(r.context_cap, None);
-        assert_eq!(r.remaining_budget, r.budget.min(ctx.batch_budget));
-        assert_eq!(r.allowed_growth, r.remaining_budget.0);
+        let whole = r.budget_tokens.0.min(ctx.batch_budget_tokens.0);
+        assert_eq!(r.context_cap_tokens, None);
+        assert_eq!(r.remaining_budget_tokens, whole);
+        assert_eq!(r.remaining_growth_tokens, whole);
         // A rule file answers to `E`.
         let r = resolve(
             &repo_file("AGENTS.md"),
@@ -3786,7 +3901,7 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        assert_eq!(r.context_cap, Some(ctx.weight.context_cap));
+        assert_eq!(r.context_cap_tokens, Some(ctx.weight.context_cap_tokens));
         // A skill's SKILL.md is loaded with it; its references are read on demand.
         let skill = resolve(
             &repo_file(SKILL),
@@ -3797,7 +3912,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(skill.role, TargetRole::ExistingSkill);
-        assert_eq!(skill.context_cap, Some(ctx.weight.context_cap));
+        assert_eq!(
+            skill.context_cap_tokens,
+            Some(ctx.weight.context_cap_tokens)
+        );
         let reference = resolve(
             &repo_file(REFERENCE),
             &keys(&["a1", "a2", "b1"]),
@@ -3807,21 +3925,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(reference.role, TargetRole::SkillReference);
-        assert_eq!(reference.context_cap, None);
-        let e = ContextCap(Some(ctx.weight.context_cap));
-        let lines = r.base_lines as usize;
+        assert_eq!(reference.context_cap_tokens, None);
+        let e = ContextCap(Some(ctx.weight.context_cap_tokens));
+        assert_eq!(r.base_tokens, 9);
         assert_eq!(
-            r.allowed_growth,
-            crate::fit::allowed_growth(r.budget.0, lines, e).min(crate::fit::allowed_growth(
-                ctx.batch_budget.0,
-                lines,
+            r.remaining_growth_tokens,
+            crate::fit::allowed_growth(r.budget_tokens.0, 9, e).min(crate::fit::allowed_growth(
+                ctx.batch_budget_tokens.0,
+                9,
                 e
             ))
         );
     }
 
     #[test]
-    fn resolve_never_offers_growth_past_the_lines_left_to_change() {
+    fn resolve_reports_what_is_left_to_change_and_to_grow_apart() {
         let ctx = ctx();
         let keys = keys(&["a1", "a2", "b1"]);
         let fresh = resolve(
@@ -3832,19 +3950,67 @@ mod tests {
             hosted(),
         )
         .unwrap();
-        // Replacements spent all but one changed line of the batch and grew nothing.
+        // Replacements spent all but one token of the batch's change and grew nothing.
         let ledger = SinkLedger {
             targets: vec![LedgerTarget {
                 destination: fresh.destination.clone(),
                 base_hash: None,
                 accepted: vec![],
-                changed: ctx.batch_budget.0 - 1,
-                grown: 0,
+                spent: Spent {
+                    changed_chars: (ctx.batch_budget_tokens.0 - 1) * 4,
+                    grown_chars: 0,
+                },
+                skill_repo: None,
             }],
         };
         let after = resolve(&repo_file(".gitignore"), &keys, &ledger, &ctx, hosted()).unwrap();
-        assert_eq!(after.remaining_budget, LineBudget(1));
-        assert_eq!(after.allowed_growth, 1);
+        assert_eq!(after.remaining_budget_tokens, 1);
+        assert_eq!(after.remaining_growth_tokens, fresh.remaining_growth_tokens);
+    }
+
+    #[test]
+    fn the_ceiling_follows_the_file_not_the_label() {
+        // AGENTS.md is 36 scalars, 9 tokens: at a ceiling of 9 it may not grow.
+        let ctx = BatchContext {
+            weight: WeightConfig {
+                context_cap_tokens: 9,
+                ..WeightConfig::default()
+            },
+            ..ctx()
+        };
+        let text = "Run pnpm enqueue to merge, never the merge button.\n";
+        for target in ["AGENTS.md", "CLAUDE.md"] {
+            assert!(
+                matches!(
+                    route(
+                        &draft(ChangeKind::Rule, repo_file(target), append(text)),
+                        &mut SinkLedger::default(),
+                        &ctx
+                    ),
+                    Err(Rejected::Fit {
+                        rejection: FitRejection::GrowthOverCap { allowed: 0, .. }
+                    })
+                ),
+                "{target}"
+            );
+        }
+        // A setup label does not lift it onto a rule file.
+        assert!(matches!(
+            route(
+                &draft(ChangeKind::Setup, repo_file("AGENTS.md"), append(text)),
+                &mut SinkLedger::default(),
+                &ctx
+            ),
+            Err(Rejected::KindTargetMismatch { .. })
+        ));
+        // A file no agent loads takes the same text within its budget.
+        let routed = route(
+            &draft(ChangeKind::Setup, repo_file(".gitignore"), append(text)),
+            &mut SinkLedger::default(),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(routed.fit.map(|f| f.context_cap_tokens), Some(None));
     }
 
     #[test]
@@ -4244,9 +4410,9 @@ mod tests {
         let mut ledger = SinkLedger::default();
         let routed = route(&multi(".gitignore", "package.json", 2), &mut ledger, &ctx).unwrap();
         assert_eq!(routed.additional_files.len(), 1);
-        assert_eq!(routed.additional_files[0].fit.changed_lines, 2);
+        assert_eq!(routed.additional_files[0].fit.changed_tokens, 4);
         assert_eq!(
-            routed.fit.map(|f| f.context_cap),
+            routed.fit.map(|f| f.context_cap_tokens),
             Some(None),
             "a plain file has no ceiling"
         );
@@ -4260,18 +4426,31 @@ mod tests {
         .unwrap();
         assert_eq!(swapped.fingerprint, routed.fingerprint);
         assert_eq!(swapped.intent_key, routed.intent_key);
-        // One budget for all files: 2 x 50 lines is over B, though each file fits alone.
-        let budget = routed.budget.0;
-        assert!((50..100).contains(&budget), "{budget}");
+        // One budget for all files, rounded once: 4a + 1 and 4b + 1 scalars cost a + 1 and b + 1
+        // tokens alone, a + b + 2 = B + 1 together file by file, but a + b + 1 = B on the sum.
+        let budget = routed.budget_tokens.0;
+        let (a, b) = ((budget - 1) / 2, budget - 1 - (budget - 1) / 2);
+        let line = |tokens: u32| format!("{}\n", "x".repeat(4 * tokens as usize));
+        let sized = |a: u32, b: u32| ProposalDraft {
+            edits: append(&line(a)),
+            additional_files: vec![FileEdits {
+                target: repo_file("package.json"),
+                edits: append(&line(b)),
+            }],
+            ..multi(".gitignore", "package.json", 1)
+        };
+        let joint = route(&sized(a, b), &mut SinkLedger::default(), &ctx).unwrap();
         assert_eq!(
-            route(
-                &multi(".gitignore", "package.json", 50),
-                &mut SinkLedger::default(),
-                &ctx
-            ),
+            joint.fit.map(|f| f.changed_tokens).unwrap_or_default()
+                + joint.additional_files[0].fit.changed_tokens,
+            budget + 1
+        );
+        // One more token on the sum is over B, though each file fits alone.
+        assert_eq!(
+            route(&sized(a, b + 1), &mut SinkLedger::default(), &ctx),
             Err(Rejected::Fit {
                 rejection: FitRejection::ChangedOverCap {
-                    changed: 100,
+                    changed: budget + 1,
                     cap: budget
                 }
             })
@@ -4387,6 +4566,7 @@ mod tests {
             owner,
             problem: "PRs wait two days for a review.".into(),
             recommended_action: "Add a second release reviewer.".into(),
+            done_condition: "A pull request gets its first review within a day.".into(),
         }
     }
 
@@ -4525,79 +4705,309 @@ mod tests {
     }
 
     #[test]
-    fn a_personal_handoff_is_the_owners_and_for_a_person() {
+    fn a_handoffs_issue_is_its_repository_owner_and_problem() {
         let ctx = handoff_ctx();
-        let mine = TargetRef::PersonalHandoff {
-            owner: owner("alice"),
-        };
-        let alone = |recipient, cited: &[&str]| ProposalDraft {
-            citations: keys(cited),
-            ..handoff(mine.clone(), recipient, slow_review())
-        };
-        let routed = route_handoff(&alone(HandoffOwner::Human, &["a1", "a2"]), &ctx).unwrap();
-        assert_eq!(routed.audience, Audience::Personal);
-        assert_eq!(
-            routed.destination,
-            Destination::PersonalScope {
-                owner: owner("alice")
+        let base =
+            route_handoff(&handoff(team(), HandoffOwner::Human, slow_review()), &ctx).unwrap();
+        let with = |f: &dyn Fn(&mut HandoffBrief)| {
+            let mut d = handoff(team(), HandoffOwner::Human, slow_review());
+            if let Some(b) = d.handoff.as_mut() {
+                f(b);
             }
-        );
+            route_handoff(&d, &ctx).unwrap()
+        };
+        // A reworded brief of the same problem is the same issue, another handoff.
+        let reworded = with(&|b| {
+            b.title = "Slow reviews".into();
+            b.problem = "  prs WAIT two days for a   review!".into();
+            b.recommended_action = "Rotate a reviewer each week.".into();
+            b.done_condition = "Median time to first review is under a day.".into();
+        });
+        assert_eq!(reworded.intent_key, base.intent_key);
+        assert_ne!(reworded.fingerprint, base.fingerprint);
+        // Another problem on the very same evidence is another issue.
+        let sibling = with(&|b| b.problem = "Release notes are written by hand.".into());
+        assert_eq!(sibling.citations, base.citations);
+        assert_ne!(sibling.intent_key, base.intent_key);
+        // One owner, one problem, one observable done condition: none is left blank.
+        let blank = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                done_condition: " \n".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..handoff(team(), HandoffOwner::Human, slow_review())
+        };
         assert_eq!(
-            route_handoff(&alone(HandoffOwner::CodingAgent, &["a1", "a2"]), &ctx),
-            Err(Rejected::CodingAgentNeedsRepo)
-        );
-        assert_eq!(
-            route_handoff(&alone(HandoffOwner::Human, &["a1", "b1"]), &ctx),
-            Err(Rejected::Abstained {
-                abstain: Abstain::ForeignEvidence
-            })
-        );
-        // One day of one person's sessions is no pattern yet.
-        assert_eq!(
-            route_handoff(&alone(HandoffOwner::Human, &["a1"]), &ctx),
-            Err(Rejected::Abstained {
-                abstain: Abstain::Ineligible {
-                    reason: IneligibleReason::TooFewDays
-                }
+            route_handoff(&blank, &ctx),
+            Err(Rejected::BlankHandoffField {
+                field: "done_condition".into()
             })
         );
     }
 
     #[test]
-    fn a_dismissed_handoff_holds_for_its_recipient_only() {
+    fn a_dismissed_handoff_holds_for_its_issue_only() {
         let mut ctx = handoff_ctx();
-        ctx.dismissals = vec![DismissedIntent {
-            canonical_repo: Some(repo()),
-            kind: ChangeKind::Handoff,
-            destination: Some(Destination::RepoScope { repo: repo() }),
-            pieces: keyset(&["a1", "a2", "b1"]),
-            prompts: None,
-            recipient: Some(HandoffOwner::Human),
-        }];
         let grounding = [
             slow_review(),
             ground(GroundingKind::Command, "pnpm enqueue"),
         ]
         .concat();
+        let human = handoff(team(), HandoffOwner::Human, grounding.clone());
+        let routed = route_handoff(&human, &ctx).unwrap();
+        let dismissed = |handoff| DismissedIntent {
+            canonical_repo: Some(repo()),
+            kind: ChangeKind::Handoff,
+            destination: Some(Destination::RepoScope { repo: repo() }),
+            pieces: keyset(&["a1", "a2", "b1"]),
+            prompts: None,
+            handoff: Some(handoff),
+        };
+        ctx.dismissals = vec![dismissed(DismissedHandoff {
+            issue_key: Some(routed.intent_key.clone()),
+            fingerprint: Some(Fingerprint("another brief".into())),
+        })];
+        let reworded = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                recommended_action: "Rotate a reviewer each week.".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..human.clone()
+        };
         assert_eq!(
+            route_handoff(&reworded, &ctx),
+            Err(Rejected::HandoffDismissed)
+        );
+        // The same evidence for another owner or another problem is another issue.
+        assert!(
             route_handoff(
-                &handoff(team(), HandoffOwner::Human, grounding.clone()),
+                &handoff(team(), HandoffOwner::CodingAgent, grounding.clone()),
                 &ctx
-            ),
+            )
+            .is_ok()
+        );
+        let sibling = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                problem: "Release notes are written by hand.".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..human.clone()
+        };
+        assert!(route_handoff(&sibling, &ctx).is_ok());
+        // One dismissed before handoffs had an issue holds for its very brief alone.
+        ctx.dismissals = vec![dismissed(DismissedHandoff {
+            issue_key: Some(IntentKey("an older topic key".into())),
+            fingerprint: Some(routed.fingerprint.clone()),
+        })];
+        assert_eq!(route_handoff(&human, &ctx), Err(Rejected::HandoffDismissed));
+        assert!(route_handoff(&reworded, &ctx).is_ok());
+        // A dismissed insight still holds for every kind by its evidence.
+        ctx.dismissals = vec![DismissedIntent {
+            handoff: None,
+            ..dismissed(DismissedHandoff {
+                issue_key: None,
+                fingerprint: None,
+            })
+        }];
+        assert_eq!(
+            route_handoff(&sibling, &ctx),
             Err(Rejected::Abstained {
                 abstain: Abstain::Ineligible {
                     reason: IneligibleReason::Dismissed
                 }
             })
         );
-        assert!(
-            route_handoff(&handoff(team(), HandoffOwner::CodingAgent, grounding), &ctx).is_ok()
-        );
         // A handoff dismissal says nothing of a file change on the same evidence.
+        ctx.dismissals = vec![dismissed(DismissedHandoff {
+            issue_key: Some(routed.intent_key),
+            fingerprint: None,
+        })];
         let setup = ProposalDraft {
             grounding: ground(GroundingKind::Command, "pnpm install"),
             ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
         };
         assert!(route(&setup, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_handoffs_issue_ignores_only_the_punctuation_that_ends_a_sentence() {
+        let ctx = handoff_ctx();
+        let issue = |problem: &str| {
+            let mut d = handoff(team(), HandoffOwner::Human, slow_review());
+            if let Some(b) = d.handoff.as_mut() {
+                b.problem = problem.into();
+            }
+            route_handoff(&d, &ctx).unwrap().intent_key
+        };
+        assert_eq!(issue("X fails."), issue("X fails"));
+        assert_eq!(issue("X fails?!"), issue("x  fails;"));
+        assert_ne!(
+            issue("The build breaks in C++"),
+            issue("The build breaks in C#")
+        );
+    }
+
+    #[test]
+    fn a_handoff_dismissed_before_done_conditions_holds_for_its_brief() {
+        let mut ctx = handoff_ctx();
+        let human = handoff(team(), HandoffOwner::Human, slow_review());
+        let routed = route_handoff(&human, &ctx).unwrap();
+        // The fingerprint a handoff of this brief had before briefs carried a done condition.
+        let b = brief(HandoffOwner::Human);
+        let legacy_brief =
+            String::from_utf8_lossy(&preimage(&[&b.title, &b.problem, &b.recommended_action]))
+                .into_owned();
+        let legacy = Fingerprint(sha256_hex(&preimage(&[
+            &ctx.org.0,
+            &ScopeKey::Team.to_string(),
+            repo().as_str(),
+            &routed.destination.to_string(),
+            &variant_name(&ChangeKind::Handoff),
+            "human",
+            &legacy_brief,
+        ])));
+        assert_ne!(legacy, routed.fingerprint);
+        ctx.dismissals = vec![DismissedIntent {
+            canonical_repo: Some(repo()),
+            kind: ChangeKind::Handoff,
+            destination: Some(Destination::RepoScope { repo: repo() }),
+            pieces: keyset(&["a1", "a2", "b1"]),
+            prompts: None,
+            handoff: Some(DismissedHandoff {
+                issue_key: Some(IntentKey("an older topic key".into())),
+                fingerprint: Some(legacy),
+            }),
+        }];
+        assert_eq!(route_handoff(&human, &ctx), Err(Rejected::HandoffDismissed));
+        let reworded = ProposalDraft {
+            handoff: Some(HandoffBrief {
+                recommended_action: "Rotate a reviewer each week.".into(),
+                ..brief(HandoffOwner::Human)
+            }),
+            ..human
+        };
+        assert!(route_handoff(&reworded, &ctx).is_ok());
+    }
+
+    /// Alice's sessions on three days of the repository: one insight, or split in two.
+    fn three_days_of_alice() -> BatchContext {
+        let mut ctx = ctx();
+        ctx.citations
+            .insert(key("a3"), piece("alice", "2026-12-13", REPO_REMOTE));
+        for k in ["a1", "a2", "a3"] {
+            if let Some(p) = ctx.citations.get_mut(&key(k)) {
+                p.evidence = "The deploy login expired; ran make deploy-login again".into();
+            }
+        }
+        ctx.insights.extend([
+            (InsightId("i-a".into()), keyset(&["a1", "a2", "a3"])),
+            (InsightId("i-early".into()), keyset(&["a1", "a2"])),
+            (InsightId("i-late".into()), keyset(&["a3"])),
+        ]);
+        ctx
+    }
+
+    fn own_skill(change: ChangeKind, name: &str, insights: &[&str]) -> ProposalDraft {
+        ProposalDraft {
+            citations: keys(&["a1", "a2", "a3"]),
+            insight_ids: insights.iter().map(|i| InsightId((*i).into())).collect(),
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..draft(
+                change,
+                TargetRef::PersonalSkill {
+                    owner: owner("alice"),
+                    name: name.into(),
+                },
+                append("# Deploy\n\nRun `make deploy-login` first.\n"),
+            )
+        }
+    }
+
+    #[test]
+    fn a_new_skill_rests_on_one_insight_seen_on_three_days() {
+        let ctx = three_days_of_alice();
+        let one = own_skill(ChangeKind::NewSkill, "deploy", &["i-a"]);
+        assert!(route(&one, &mut SinkLedger::default(), &ctx).is_ok());
+        // Three days of two insights together are no insight that recurred.
+        let split = own_skill(ChangeKind::NewSkill, "deploy", &["i-early", "i-late"]);
+        assert_eq!(
+            route(&split, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::NewSkillTooFewDays)
+        );
+        // A rule needs no such span.
+        let rule = ProposalDraft {
+            citations: keys(&["a1", "a2"]),
+            insight_ids: vec![InsightId("i-early".into())],
+            ..draft(
+                ChangeKind::Rule,
+                TargetRef::PersonalRule {
+                    owner: owner("alice"),
+                },
+                append("Run `make deploy-login` before a release.\n"),
+            )
+        };
+        let rule = ProposalDraft {
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..rule
+        };
+        assert!(route(&rule, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_new_personal_skill_never_shadows_its_owners_repository_skill() {
+        // A repository scope: the person's uploaded repository skills reach the sink here too.
+        let mut ctx = three_days_of_alice();
+        if let Some(inventory) = ctx.personal.get_mut(&owner("alice")) {
+            inventory.repo_skills = BTreeSet::from(["Deploy".to_owned()]);
+        }
+        let taken = Abstain::SkillNameTaken {
+            name: "deploy".into(),
+        };
+        for change in [ChangeKind::NewSkill, ChangeKind::SkillEdit] {
+            let d = own_skill(change, "deploy", &["i-a"]);
+            assert_eq!(
+                abstained(route(&d, &mut SinkLedger::default(), &ctx)),
+                taken.clone()
+            );
+        }
+        let other = own_skill(ChangeKind::NewSkill, "deploy-login", &["i-a"]);
+        assert!(route(&other, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_run_proposes_a_new_skill_name_once_per_repository() {
+        let ctx = three_days_of_alice();
+        let mut ledger = SinkLedger::default();
+        let team = draft(
+            ChangeKind::NewSkill,
+            TargetRef::RepoSkill {
+                repo: repo(),
+                skill_path: ".agents/skills/deploy".into(),
+            },
+            append("# Deploy\n\nRun `pnpm enqueue` first.\n"),
+        );
+        route(&team, &mut ledger, &ctx).unwrap();
+        // The same name for one person of the same repository, in any case.
+        let own = own_skill(ChangeKind::NewSkill, "DEPLOY", &["i-a"]);
+        assert_eq!(
+            route(&own, &mut ledger, &ctx),
+            Err(Rejected::SkillAlreadyProposed)
+        );
+        let other = own_skill(ChangeKind::NewSkill, "deploy-login", &["i-a"]);
+        assert!(route(&other, &mut ledger, &ctx).is_ok());
+        // And the other way round: a person's new skill first holds the name for the team.
+        let mut ledger = SinkLedger::default();
+        route(&own, &mut ledger, &ctx).unwrap();
+        let team_upper = ProposalDraft {
+            target: TargetRef::RepoSkill {
+                repo: repo(),
+                skill_path: ".agents/skills/Deploy".into(),
+            },
+            ..team
+        };
+        assert_eq!(
+            route(&team_upper, &mut ledger, &ctx),
+            Err(Rejected::SkillAlreadyProposed)
+        );
     }
 }

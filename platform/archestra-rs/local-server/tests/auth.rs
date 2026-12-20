@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{HOST, Local, ORIGIN, request, send};
+use common::{HOST, Local, ORIGIN, PORT, request, send};
 use serde_json::json;
 
 fn session(launch: &str) -> Request<Body> {
@@ -216,12 +216,14 @@ async fn the_page_loads_without_a_session() {
 async fn a_bound_server_answers_on_127_0_0_1_only() {
     let local = Local::new(Duration::ZERO);
     let applier: std::sync::Arc<dyn local_server::Applier> = local.applier.clone();
+    let clients: std::sync::Arc<dyn local_server::Clients> = local.agents.clone();
     let server = local_server::Server::bind(
         local_server::Options {
             data_dir: local.dir.path().join("other"),
             home: local.home.clone(),
             model: local_server::ModelAccess::fake(Default::default()),
             applier,
+            clients,
             sessions: None,
         },
         None,
@@ -252,4 +254,42 @@ async fn a_bound_server_answers_on_127_0_0_1_only() {
     assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_signed_in_page_gets_a_link_that_signs_in_one_browser_tab() {
+    let local = Local::new(Duration::ZERO);
+    let router = local.app.router();
+    let (status, _) = send(
+        &router,
+        request("POST", "/api/local/browser-link", None, Some(json!({}))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "not signed in");
+
+    let client = local.client().await;
+    let (status, body) = client.post("/api/local/browser-link", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let url = body["url"].as_str().unwrap();
+    let launch = url
+        .strip_prefix(&format!("http://127.0.0.1:{PORT}/?launch="))
+        .unwrap_or_else(|| panic!("{url}"));
+    // The link's token signs in a tab of its own, once.
+    let (status, _) = send(&router, session(launch)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(&router, session(launch)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // From another origin it is refused, as every change is.
+    let mut from_elsewhere = request(
+        "POST",
+        "/api/local/browser-link",
+        Some(&client.token),
+        Some(json!({})),
+    );
+    from_elsewhere
+        .headers_mut()
+        .insert("origin", "http://evil.example".parse().unwrap());
+    let (status, _) = send(&router, from_elsewhere).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

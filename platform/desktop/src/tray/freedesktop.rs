@@ -6,9 +6,7 @@
 //!   ([`menu_icon`]);
 //! - the icon as the pixmaps of a StatusNotifierItem ([`pixmaps`]);
 //! - the dialogs of the desktop's own helper, `zenity` or `kdialog`
-//!   ([`Helper`]);
-//! - the terminals that a link opens where nothing else can ask
-//!   ([`TERMINALS`]).
+//!   ([`Helper`]).
 //!
 //! `linux` puts them on the session bus.
 
@@ -851,21 +849,6 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
     let utf8 = decides.contains("utf-8") || decides.contains("utf8");
     (!utf8).then_some("C.UTF-8")
 }
-
-/// The terminals a link opens where nothing else can show the run, in
-/// the order they are tried, with the words before the command.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const TERMINALS: &[(&str, &[&str])] = &[
-    ("xdg-terminal-exec", &[]),
-    ("x-terminal-emulator", &["-e"]),
-    ("kgx", &["--"]),
-    ("gnome-terminal", &["--"]),
-    ("konsole", &["-e"]),
-    ("xfce4-terminal", &["-x"]),
-    ("mate-terminal", &["-x"]),
-    ("lxterminal", &["-e"]),
-    ("xterm", &["-e"]),
-];
 
 #[cfg(test)]
 mod tests {

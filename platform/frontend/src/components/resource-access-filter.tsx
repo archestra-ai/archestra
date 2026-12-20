@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils/tailwind";
  * The access filters of a grant-governed list, as three boxes:
  *
  * 1. Access: how the viewer reaches an object, labelled with the picked
- *    options ("Mine · Shared with me"). Mine and Shared
+ *    options ("Mine, Shared with me"). Mine and Shared
  *    with me are on by default. "Admin access" (objects nobody shared with the
  *    viewer) is off, and offered only to a viewer who reads every object of
  *    the type through a `*` grant, because nobody else can see such objects.
@@ -476,5 +476,5 @@ function summarize({
       ACCESS_OPTIONS[id].relations.some((relation) => selected.has(relation)),
   )
     .map((id) => ACCESS_OPTIONS[id].label)
-    .join(" · ");
+    .join(", ");
 }

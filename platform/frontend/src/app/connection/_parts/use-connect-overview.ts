@@ -232,7 +232,7 @@ export function useConnectOverview(): ConnectOverview {
  * its gateway sign-in, shows under the name it registered, with an initial
  * for its logo.
  */
-function clientOf(record: ConnectedClient): ConnectClient {
+export function clientOf(record: ConnectedClient): ConnectClient {
   const listed = CONNECT_CLIENTS.find((c) => c.id === record.clientId);
   if (listed) return listed;
   return {

@@ -455,7 +455,7 @@ function pr(number, login, ref, extra = {}) {
     for (const actor of ['maintainer', 'archestra-automation-prs[bot]']) {
       const prs = [
         pr(1, 'archestra-automation-prs[bot]', 'backport/release-1.4/pr-42', {base: {ref: 'release/1.4'}}),
-        pr(2, 'archestra-releaser[bot]', 'release-please--branches--main'),
+        pr(2, 'archestra-platform-releaser[bot]', 'release-please--branches--main'),
         pr(3, 'archestra-automation-prs[bot]', 'other/change'),
         pr(4, 'contributor', 'fix/example'),
         pr(5, 'contributor', 'backport/manual', {base: {ref: 'release/1.4'}}),

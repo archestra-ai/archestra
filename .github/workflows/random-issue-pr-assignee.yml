@@ -25,7 +25,7 @@ env:
   CORE_TEAM_LOGINS: '["joeyorlando","iskhakov","Konstantinov-Innokentii","Matvey-Kuk","piercypixel","arsenyinfo"]'
   # These bot accounts already have an owner shepherding their PRs, so skip
   # reviewer auto-assignment on every branch, including backports.
-  REVIEW_REQUEST_EXEMPT_LOGINS: '["archestra-task-envs[bot]", "archestra-automation-prs[bot]", "archestra-releaser[bot]", "archestra-automation-bot[bot]", "archestra-backport-bot[bot]", "archestra-desktop-releaser[bot]"]'
+  REVIEW_REQUEST_EXEMPT_LOGINS: '["archestra-task-envs[bot]", "archestra-automation-prs[bot]", "archestra-platform-releaser[bot]", "archestra-automation-bot[bot]", "archestra-backport-bot[bot]", "archestra-desktop-releaser[bot]"]'
 
 concurrency:
   group: random-issue-pr-assignee-${{ github.event.issue.number || github.ref }}

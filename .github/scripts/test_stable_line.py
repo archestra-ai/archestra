@@ -339,9 +339,9 @@ class CutTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         writes = fake.writes()
         # The new line's release runs sign in only once its policies exist.
-        for policy in ("archestra-releaser: archestra-release-please-release-1.5 trusts .github/workflows/release-please.yml "
+        for policy in ("archestra-platform-releaser: archestra-release-please-release-1.5 trusts .github/workflows/release-please.yml "
                        "on release/1.5 (push, workflow_dispatch)",
-                       "archestra-releaser: archestra-release-finalize-release-1.5 trusts .github/workflows/release-finalize.yml "
+                       "archestra-platform-releaser: archestra-release-finalize-release-1.5 trusts .github/workflows/release-finalize.yml "
                        "on release/1.5 (workflow_dispatch)",
                        "archestra-automation-bot: archestra-docs-refresh-release-1.5 trusts .github/workflows/docs-refresh.yml "
                        "on release/1.5 (workflow_dispatch)"):
@@ -645,7 +645,7 @@ class HandoffTest(unittest.TestCase):
                 result = fake.run("handoff", "--line", "1.5")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("release/1.4 is read-only", result.stdout)
-                self.assertIn("archestra-releaser: archestra-release-please-release-1.4 trusts "
+                self.assertIn("archestra-platform-releaser: archestra-release-please-release-1.4 trusts "
                               ".github/workflows/release-please.yml on release/1.4", result.stdout)
                 self.assertEqual([(m, p) for m, p, _ in fake.writes()], [
                     ("POST", api("issues/3/comments")), ("PATCH", api("pulls/3")),

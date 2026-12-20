@@ -809,7 +809,7 @@ const WORKSPACE_SETUP = [
   "Add two top-level strings to the service account key JSON: subject (a Directory admin's primary email) and customer_id (the Workspace customer ID). In Settings → Credentials, save it as an organization secret with a name of your choice.",
   `In Batteries → Google Workspace → Credentials, bind ${WORKSPACE_DIRECTORY} to that secret.`,
   "In Guardrails → Policy, leave self unset under [policy.audience]. If you added a [[policy.authority]] with permits.audience_missing, add google-workspace to its except_tags.",
-  "Each member connects or reconnects their own Drive using their primary work email. Choose personal scope in Archestra. Only reads in private sessions are available.",
+  "Each member connects or reconnects their own Drive using their primary work email. Choose personal scope when connecting. Only reads in private sessions are available.",
 ].join("\n");
 // SPDX-SnippetEnd
 

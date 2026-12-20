@@ -13,12 +13,18 @@ name: Publish Docs Screenshots
 # Only manual runs of this repository's Docs workflow publish (people with
 # write access), and only .webp and .svg files under docs/assets are taken
 # from the artifact.
-on:
+on: # zizmor: ignore[dangerous-triggers] see above: only manual runs by people with write access publish, no code from the run executes, and only docs/assets images are taken from its artifact.
   workflow_run:
     workflows: [Docs]
     types: [completed]
 
 permissions: {}
+
+# One publication per Docs run; a redelivered event waits and finds the
+# branch already pushed.
+concurrency:
+  group: docs-screenshots-publish-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
 
 jobs:
   publish:

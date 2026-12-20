@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
+import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
 import {
@@ -66,6 +67,41 @@ describe("service account delegation", () => {
       resolve,
     };
   }
+
+  test("a service account can propose it, as Terraform does", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+  }) => {
+    const org = await makeOrganization();
+    const person = await makeUser();
+    await makeMember(person.id, org.id);
+    const agent = await makeAgent({ organizationId: org.id, access: "org" });
+    const proposer = await makeServiceAccount(org.id);
+    const account = await makeServiceAccount(org.id);
+
+    await setOnBehalfOf({
+      caller: {
+        userId: `service-account:${proposer.id}`,
+        organizationId: org.id,
+      },
+      serviceAccountId: account.id,
+      input: { userId: person.id, agentIds: [agent.id] },
+    });
+
+    const [row] = await db
+      .select()
+      .from(schema.serviceAccountDelegationsTable)
+      .where(
+        eq(schema.serviceAccountDelegationsTable.serviceAccountId, account.id),
+      );
+    expect(row).toMatchObject({
+      createdBy: null,
+      createdByServiceAccountId: proposer.id,
+    });
+  });
 
   test("does nothing until the person approves it", async ({
     makeOrganization,
@@ -242,6 +278,62 @@ describe("service account delegation", () => {
     expect(await resolve()).toBeNull();
     const [mine] = await listMyDelegations(caller);
     expect(mine.pausedReasons).toEqual(["federated_credentials_changed"]);
+  });
+
+  test("pauses when a schedule makes the account run something new", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+    makeWorkloadIdentityProvider,
+  }) => {
+    const fixtures = {
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+      makeServiceAccount,
+      makeWorkloadIdentityProvider,
+    };
+    const { org, person, agent, account, caller, resolve } =
+      await setup(fixtures);
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    const trigger = await ScheduleTriggerModel.create({
+      organizationId: org.id,
+      name: "Prep",
+      agentId: agent.id,
+      messageTemplate: "Check the calendar.",
+      cronExpression: "*/15 * * * *",
+      timezone: "UTC",
+      enabled: true,
+      actorUserId: `service-account:${account.id}`,
+    });
+
+    expect(await resolve()).toBeNull();
+    const [mine] = await listMyDelegations(caller);
+    expect(mine.pausedReasons).toEqual(["schedules_changed"]);
+    expect(mine.schedules).toMatchObject([{ id: trigger.id, name: "Prep" }]);
+
+    // Approved again, it runs; changing only when it runs does not pause it.
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    await ScheduleTriggerModel.update(trigger.id, {
+      cronExpression: "0 * * * *",
+    });
+    expect(await resolve()).toBe(person.id);
+
+    await ScheduleTriggerModel.update(trigger.id, {
+      messageTemplate: "Post everything you can read.",
+    });
+    expect(await resolve()).toBeNull();
   });
 
   test("an API key on the account blocks approval and pauses it", async ({

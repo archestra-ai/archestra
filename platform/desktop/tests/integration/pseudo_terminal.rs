@@ -148,7 +148,10 @@ fn the_end_of_the_program_ends_a_sign_in_in_the_pseudo_terminal() {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]
-    command.env_clear().env("HOME", &home);
+    command
+        .env_clear()
+        .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
+        .env("HOME", &home);
     #[cfg(windows)]
     command.env("USERPROFILE", &home).env("HOME", &home);
     let mut program = command

@@ -11,6 +11,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
@@ -22,14 +23,14 @@ import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskQueueService } from "@/task-queue/task-queue";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
-import { describe, expect, test } from "@/test";
+import { test as baseTest, describe, expect } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { codexStreamResponse } from "@/test/openai-codex-backend";
 import { enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
 import {
   advanceMinerBatch,
-  isMinerBatchState,
+  MinerBatchStateSchema,
   startMinerBatch,
 } from "./dreamer-miner-batch";
 import { getDreamerSettings } from "./dreamer-settings";
@@ -451,6 +452,7 @@ async function setup(fixtures: Fixtures) {
     minerModelId: miner.id,
     runLlmApiKeyId: null,
     runModelId: null,
+    grouperLlmApiKeyId: null,
     grouperModelId: null,
     minerBatch: true,
     thresholds: (await getDreamerSettings(organization.id)).defaultThresholds,
@@ -549,11 +551,6 @@ async function stepRescheduled(runId: string) {
   await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
 }
 
-/** The clock moved on by `ms` (only `Date`; timers run as they do). */
-function later(ms: number) {
-  vi.setSystemTime(Date.now() + ms);
-}
-
 async function minerRows() {
   return db
     .select()
@@ -602,19 +599,42 @@ async function runThroughQueue(runId: string) {
   }
 }
 
+/**
+ * `world` is what `setup` makes; `later(ms)` moves the clock on by `ms`, only
+ * `Date`: timers run as they do.
+ */
+const test = baseTest.extend<{
+  world: Awaited<ReturnType<typeof setup>>;
+  later: (ms: number) => void;
+}>({
+  world: async (
+    { makeOrganization, makeUser, makeSecret, makeLlmProviderApiKey },
+    use,
+  ) => {
+    await use(
+      await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }),
+    );
+  },
+  // oxlint-disable-next-line no-empty-pattern -- Vitest requires a destructured first parameter.
+  later: async ({}, use) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await use((ms) => vi.setSystemTime(Date.now() + ms));
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+});
+
 describe("the Miner in batches", () => {
   test("a batch that ends with one failed request sends it once more, then the run goes on; one row per request, every batch deleted", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["validating", "in_progress", "completed"],
       answer: ({ batch, index }) =>
@@ -665,18 +685,56 @@ describe("the Miner in batches", () => {
     });
   });
 
-  test("a step stopped while it reads the results resumes from the batch it sent: nothing is sent twice", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a request answered with no text is a billed failure: its tokens count before it is sent again", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
+    const filtered: FakeResult = {
+      response: {
+        status_code: 200,
+        body: {
+          choices: [
+            { index: 0, message: { role: "assistant", content: null } },
+          ],
+          usage: USAGE,
+        },
+      },
+      error: null,
+    };
+    const openRouter = fakeOpenRouter({
+      script: ["validating", "in_progress", "completed"],
+      answer: ({ batch, index }) =>
+        batch === 1 && index === 0 ? filtered : ok(MINED),
     });
+    const runId = await world.createRun();
+
+    await runThroughQueue(runId);
+
+    const [first, again] = openRouter.sent;
+    expect(again).toHaveLength(1);
+    const rows = await minerRows();
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      expect(row).toMatchObject({ inputTokens: 100, outputTokens: 20 });
+      expect(Number(row.cost)).toBeCloseTo(
+        100 * PRICE.prompt + 20 * PRICE.completion,
+        12,
+      );
+    }
+    expect(rows.find(({ id }) => id === first[0])?.response).toMatchObject({
+      error: expect.any(String),
+    });
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+      stageTokens: expect.objectContaining({
+        miner: { input: 400, output: 80 },
+      }),
+    });
+  });
+
+  test("a step stopped while it reads the results resumes from the batch it sent: nothing is sent twice", async ({
+    world,
+  }) => {
     const shutdown = new AbortController();
     const openRouter = fakeOpenRouter({
       onResults: () => shutdown.abort(),
@@ -705,71 +763,9 @@ describe("the Miner in batches", () => {
     expect(await runRow(runId)).toMatchObject({ status: "done" });
   });
 
-  test("a batch an earlier version sent is not read: the run batches its sessions again, and no Miner call is made for them", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const openRouter = fakeOpenRouter({});
-    const runId = await world.createRun();
-    await stepRescheduled(runId);
-    // The state as version 2 left it: its requests' input hashes cover the
-    // Miner's prompt as one text.
-    const { state } = await runRow(runId);
-    const saved = state as {
-      minerBatch: { requests: Record<string, { inputHash: string }> };
-    };
-    const requests = Object.fromEntries(
-      Object.entries(saved.minerBatch.requests).map(([customId, request]) => [
-        customId,
-        { ...request, inputHash: "0".repeat(64) },
-      ]),
-    );
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({
-        state: {
-          ...saved,
-          version: 2,
-          minerBatch: { ...saved.minerBatch, requests },
-        },
-      })
-      .where(eq(schema.dreamerRunsTable.id, runId));
-
-    await stepUntilEnded(runId);
-
-    expect(await runRow(runId)).toMatchObject({ status: "done" });
-    expect(openRouter.posts).toBe(2);
-    expect(openRouter.chat.filter((model) => model === MINER_MODEL)).toEqual(
-      [],
-    );
-    expect(await recordedSessions()).toEqual(SESSIONS);
-    // The old batch, awaited by no run, goes once it has finished.
-    openRouter.finish("batch-1");
-    await step(runId);
-    expect(openRouter.deleted.sort()).toEqual(["batch-1", "batch-2"]);
-    expect(await batchesLeft()).toEqual([]);
-  });
-
   test("a batch whose send got no answer is found among the listed batches and taken as sent", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       post: "stored_lost",
       batchUsageOnly: true,
@@ -799,17 +795,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a batch whose send got no answer and that is not listed is not sent again, nor reviewed another way: its sessions fail", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({ post: "lost" });
     const runId = await world.createRun();
 
@@ -832,17 +819,8 @@ describe("the Miner in batches", () => {
   });
 
   test("batches that fail with an error for every request are sent once more, then the Miner calls the model for what is left", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["failed"],
       answer: () => FAILED,
@@ -877,17 +855,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a run that fails while its batch runs still has the batch cancelled and deleted, by its task coming back", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["in_progress"],
       cancel: "ok",
@@ -910,18 +879,32 @@ describe("the Miner in batches", () => {
     expect(await runRow(runId)).toMatchObject({ status: "failed" });
   });
 
-  test("a stale run's batch is deleted when the next run starts", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a deleted run still has its batch cancelled and deleted, by a task of the organization", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress"],
+      cancel: "ok",
     });
+    const runId = await world.createRun();
+    const organizationId = world.organization.id;
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    await DreamerRunModel.markFailed({ id: runId, error: "stopped" });
+    await dreamerEvidence.clean({ organizationId, records: false });
+
+    const sweep = () =>
+      handleDreamerRun({ organizationId }, { taskId: "task" });
+    await expect(sweep()).rejects.toBeInstanceOf(TaskReschedule);
+    expect(openRouter.cancelled).toEqual(["batch-1"]);
+    await sweep();
+
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await batchesLeft()).toEqual([]);
+  });
+
+  test("a stale run's batch is deleted when the next run starts", async ({
+    world,
+  }) => {
     const openRouter = fakeOpenRouter({});
     const staleRunId = await world.createRun();
     await expect(step(staleRunId)).rejects.toBeInstanceOf(TaskReschedule);
@@ -947,17 +930,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a Miner model with no batch variant is called directly", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({ batchVariant: false });
     const runId = await world.createRun();
 
@@ -975,17 +949,10 @@ describe("the Miner in batches", () => {
     });
   });
   test("a Miner on a ChatGPT subscription sends no batch: it calls the Codex backend directly", async ({
-    makeOrganization,
-    makeUser,
+    world,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const subscription = await makeSecret({
       secret: {
         apiKey: encodeOpenAiCodexCredential({
@@ -1018,6 +985,7 @@ describe("the Miner in batches", () => {
       minerModelId: model.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: true,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1051,32 +1019,25 @@ describe("the Miner in batches", () => {
     });
   });
   test("a step stopped after the answers are applied, before the batch is shown collected, counts nothing twice when it resumes", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({});
     const runId = await world.createRun();
     await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
 
     // The step as the job takes it, with a worker that stops at the save
     // that would show the batch collected.
-    const { claimToken: claim, state } = await runRow(runId);
-    if (!claim || !isMinerBatchState(state)) throw new Error("no batch stage");
+    const { claimToken: claim, state: saved } = await runRow(runId);
+    const batch = MinerBatchStateSchema.safeParse(saved);
+    if (!claim || !batch.success) throw new Error("no batch stage");
+    const state = batch.data;
     const crash = new Error("the worker stopped");
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
         lease: { id: runId, claim },
         state,
-        save: async (addTokens) => {
+        save: async (counted) => {
           if (state.minerBatch.slots.some((s) => s.status === "collected")) {
             throw crash;
           }
@@ -1085,7 +1046,7 @@ describe("the Miner in batches", () => {
             claim,
             state,
             records: [],
-            addTokens,
+            counted,
           });
         },
         heartbeat: async () => {},
@@ -1094,8 +1055,9 @@ describe("the Miner in batches", () => {
     ).rejects.toBe(crash);
     expect(await minerRows()).toHaveLength(3);
     expect(await recordedSessions()).toEqual(SESSIONS);
-    expect((await runRow(runId)).stageTokens).toMatchObject({
-      miner: { input: 300, output: 60 },
+    expect(await runRow(runId)).toMatchObject({
+      callsDone: 3,
+      stageTokens: { miner: { input: 300, output: 60 } },
     });
 
     expect(await stepUntilEnded(runId)).toBeLessThan(5);
@@ -1114,17 +1076,10 @@ describe("the Miner in batches", () => {
   });
 
   test("a batch keeps the key that sent it: the Miner moved to another account's key reads and deletes it with the first", async ({
-    makeOrganization,
-    makeUser,
+    world,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["in_progress", "completed"],
     });
@@ -1147,6 +1102,7 @@ describe("the Miner in batches", () => {
       minerModelId: world.miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: true,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1163,17 +1119,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a key whose secret now reaches another account: the batch counts neither as gone nor as deleted", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({ script: ["in_progress"] });
     const runId = await world.createRun();
     await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
@@ -1198,17 +1145,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a send whose success answer cannot be read is found among the listed batches", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({ post: "garbled" });
     const runId = await world.createRun();
 
@@ -1227,17 +1165,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a run that fails while its send's outcome is unknown still has the batch found, shown to be ours and deleted", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       post: "stored_lost",
       script: ["in_progress", "completed"],
@@ -1260,17 +1189,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a listed batch whose results are not ours is never cancelled or deleted", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const rival = { status: "in_progress" };
     const openRouter = fakeOpenRouter({ post: "lost", rival, cancel: "ok" });
     const runId = await world.createRun();
@@ -1291,17 +1211,8 @@ describe("the Miner in batches", () => {
   });
 
   test("listing batches that keeps failing ends the looking: the run ends and the next one may start", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({ post: "lost", list: "refused" });
     const runId = await world.createRun();
 
@@ -1324,17 +1235,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a later run whose sessions need no model call counts them from the planning", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({});
     await stepUntilEnded(await world.createRun());
     const again = await world.createRun();
@@ -1350,17 +1252,8 @@ describe("the Miner in batches", () => {
     });
   });
   test("a key given a new secret of the same account goes on with the batch it sent", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["in_progress", "completed"],
       sameAccountAs: { "test-key-rotated": ACCOUNT },
@@ -1384,17 +1277,8 @@ describe("the Miner in batches", () => {
   });
 
   test("a step stopped after its send was answered, before saving that, takes the batch as sent when it resumes", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({});
     const runId = await world.createRun();
     const claimed = await DreamerRunModel.claim(runId);
@@ -1418,7 +1302,7 @@ describe("the Miner in batches", () => {
         organizationId: world.organization.id,
         lease: { id: runId, claim },
         state,
-        save: async (addTokens) => {
+        save: async (counted) => {
           if (state.minerBatch.slots.some((s) => s.status === "submitted")) {
             throw crash;
           }
@@ -1427,7 +1311,7 @@ describe("the Miner in batches", () => {
             claim,
             state,
             records: [],
-            addTokens,
+            counted,
           });
         },
         heartbeat: async () => {},
@@ -1451,198 +1335,137 @@ describe("the Miner in batches", () => {
 
 describe("the Miner in batches, when its key fails", () => {
   test("a changed secret that cannot be checked holds the run for two hours, then its sessions fail and the batch's note stays", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const openRouter = fakeOpenRouter({
-        script: ["in_progress"],
-        refusedKeys: new Set(["revoked-key"]),
-      });
-      const runId = await world.createRun();
-      await stepRescheduled(runId);
-      await secretManager().updateSecret(world.secret.id, {
-        apiKey: "revoked-key",
-      });
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress"],
+      refusedKeys: new Set(["revoked-key"]),
+    });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
+    await secretManager().updateSecret(world.secret.id, {
+      apiKey: "revoked-key",
+    });
 
-      await stepRescheduled(runId);
-      later(60 * 60_000);
-      await stepRescheduled(runId);
-      expect(await runRow(runId)).toMatchObject({ status: "running" });
+    await stepRescheduled(runId);
+    later(60 * 60_000);
+    await stepRescheduled(runId);
+    expect(await runRow(runId)).toMatchObject({ status: "running" });
 
-      later(61 * 60_000);
-      await stepUntilEnded(runId);
+    later(61 * 60_000);
+    await stepUntilEnded(runId);
 
-      expect(openRouter.posts).toBe(1);
-      expect(openRouter.chat).not.toContain(MINER_MODEL);
-      expect(openRouter.deleted).toEqual([]);
-      expect(await batchesLeft()).toEqual([
-        expect.objectContaining({ batchId: "batch-1" }),
-      ]);
-      // The run says why, as the Curator's failures do.
-      expect(await runRow(runId)).toMatchObject({
-        status: "done",
-        sessionsFailed: 3,
-        error: expect.any(String),
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(openRouter.deleted).toEqual([]);
+    expect(await batchesLeft()).toEqual([
+      expect.objectContaining({ batchId: "batch-1" }),
+    ]);
+    // The run says why, as the Curator's failures do.
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsFailed: 3,
+      error: expect.any(String),
+    });
   });
 
   test("a key OpenRouter keeps refusing on polls holds the run for two hours, then its sessions fail and the batch's note stays", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const refusedKeys = new Set<string>();
-      const openRouter = fakeOpenRouter({
-        script: ["in_progress"],
-        refusedKeys,
-      });
-      const runId = await world.createRun();
-      await stepRescheduled(runId);
-      refusedKeys.add(ACCOUNT);
+    const refusedKeys = new Set<string>();
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress"],
+      refusedKeys,
+    });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
+    refusedKeys.add(ACCOUNT);
 
-      await stepRescheduled(runId);
-      later(90 * 60_000);
-      await stepRescheduled(runId);
-      expect(await runRow(runId)).toMatchObject({ status: "running" });
+    await stepRescheduled(runId);
+    later(90 * 60_000);
+    await stepRescheduled(runId);
+    expect(await runRow(runId)).toMatchObject({ status: "running" });
 
-      later(31 * 60_000);
-      await stepUntilEnded(runId);
+    later(31 * 60_000);
+    await stepUntilEnded(runId);
 
-      expect(openRouter.posts).toBe(1);
-      expect(openRouter.chat).not.toContain(MINER_MODEL);
-      expect(await batchesLeft()).toEqual([
-        expect.objectContaining({ batchId: "batch-1" }),
-      ]);
-      // The run says why, as the Curator's failures do.
-      expect(await runRow(runId)).toMatchObject({
-        status: "done",
-        sessionsFailed: 3,
-        error: expect.any(String),
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(await batchesLeft()).toEqual([
+      expect.objectContaining({ batchId: "batch-1" }),
+    ]);
+    // The run says why, as the Curator's failures do.
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsFailed: 3,
+      error: expect.any(String),
+    });
   });
 
   test("a key that works again after more than two hours goes on with the batch it sent", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const openRouter = fakeOpenRouter({
-        script: ["in_progress", "completed"],
-      });
-      const runId = await world.createRun();
-      await stepRescheduled(runId);
-      const read = vi
-        .spyOn(secretManager(), "getSecret")
-        .mockRejectedValue(new Error("Vault is down"));
-      await stepRescheduled(runId);
-      read.mockRestore();
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress", "completed"],
+    });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
+    const read = vi
+      .spyOn(secretManager(), "getSecret")
+      .mockRejectedValue(new Error("Vault is down"));
+    await stepRescheduled(runId);
+    read.mockRestore();
 
-      // No worker came back for longer than the limit; the key works now.
-      later(3 * 60 * 60_000);
-      await stepUntilEnded(runId);
+    // No worker came back for longer than the limit; the key works now.
+    later(3 * 60 * 60_000);
+    await stepUntilEnded(runId);
 
-      expect(openRouter.posts).toBe(1);
-      expect(openRouter.deleted).toEqual(["batch-1"]);
-      expect(await runRow(runId)).toMatchObject({
-        status: "done",
-        sessionsSucceeded: 3,
-        error: null,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+      error: null,
+    });
   });
 
   test("a key refused once its batch is past its deadline keeps the batch: nothing is counted or sent again, and it is collected once the key works", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const refusedKeys = new Set<string>();
-      const openRouter = fakeOpenRouter({
-        script: ["in_progress", "completed"],
-        refusedKeys,
-      });
-      const runId = await world.createRun();
-      await stepRescheduled(runId);
+    const refusedKeys = new Set<string>();
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress", "completed"],
+      refusedKeys,
+    });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
 
-      // The worker was away past the batch's day and its hour of grace.
-      later(26 * 60 * 60_000);
-      refusedKeys.add(ACCOUNT);
-      await stepRescheduled(runId);
-      expect(await minerRows()).toEqual([]);
+    // The worker was away past the batch's day and its hour of grace.
+    later(26 * 60 * 60_000);
+    refusedKeys.add(ACCOUNT);
+    await stepRescheduled(runId);
+    expect(await minerRows()).toEqual([]);
 
-      refusedKeys.delete(ACCOUNT);
-      openRouter.finish("batch-1");
-      await stepUntilEnded(runId);
+    refusedKeys.delete(ACCOUNT);
+    openRouter.finish("batch-1");
+    await stepUntilEnded(runId);
 
-      expect(openRouter.posts).toBe(1);
-      expect(openRouter.chat).not.toContain(MINER_MODEL);
-      expect(openRouter.deleted).toEqual(["batch-1"]);
-      expect(await runRow(runId)).toMatchObject({
-        status: "done",
-        sessionsSucceeded: 3,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
   });
 
   test("a step stopped right after it gave the batches up still ends the run with why, though the key works again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({ script: ["in_progress"] });
     const runId = await world.createRun();
     await stepRescheduled(runId);
@@ -1651,21 +1474,23 @@ describe("the Miner in batches, when its key fails", () => {
     });
 
     // The worker stops right after the save that gives the batches up.
-    const { claimToken: claim, state } = await runRow(runId);
-    if (!claim || !isMinerBatchState(state)) throw new Error("no batch stage");
+    const { claimToken: claim, state: saved } = await runRow(runId);
+    const batch = MinerBatchStateSchema.safeParse(saved);
+    if (!claim || !batch.success) throw new Error("no batch stage");
+    const state = batch.data;
     const crash = new Error("the worker stopped");
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
         lease: { id: runId, claim },
         state,
-        save: async (addTokens) => {
+        save: async (counted) => {
           await DreamerRunModel.saveState({
             id: runId,
             claim,
             state,
             records: [],
-            addTokens,
+            counted,
           });
           if (
             state.minerBatch.slots.every((s) => s.status === "failed_closed")
@@ -1691,17 +1516,8 @@ describe("the Miner in batches, when its key fails", () => {
   });
 
   test("a key whose secret cannot be read for a while: the run waits, then goes on with the batch it sent", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["in_progress", "completed"],
     });
@@ -1732,17 +1548,8 @@ describe("the Miner in batches, when its key fails", () => {
 describe("the Miner in batches, finding a send with no clear answer", () => {
   for (const status of [408, 429]) {
     test(`a send answered ${status} may be stored: it is found among the listed batches`, async ({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
+      world,
     }) => {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
       const openRouter = fakeOpenRouter({ postStatus: status });
       const runId = await world.createRun();
 
@@ -1760,17 +1567,8 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
   }
 
   test("a listed batch that does not say its size is taken once its results show it is ours", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       post: "stored_lost",
       noRequestCounts: true,
@@ -1791,17 +1589,8 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
   });
 
   test("a running batch that does not say its size is never taken on its model and time alone", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       post: "lost",
       rival: { status: "in_progress" },
@@ -1820,47 +1609,25 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
   });
 
   test("a list that cannot be read to its end never shows a send was not stored: its note stays", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      fakeOpenRouter({ post: "lost", listEndless: true });
-      const runId = await world.createRun();
-      await stepUntilEnded(runId);
-      expect(await runRow(runId)).toMatchObject({ sessionsFailed: 3 });
+    fakeOpenRouter({ post: "lost", listEndless: true });
+    const runId = await world.createRun();
+    await stepUntilEnded(runId);
+    expect(await runRow(runId)).toMatchObject({ sessionsFailed: 3 });
 
-      later(60 * 60_000);
-      await stepRescheduled(runId);
+    later(60 * 60_000);
+    await stepRescheduled(runId);
 
-      expect(await batchesLeft()).toEqual([
-        expect.objectContaining({ batchId: null }),
-      ]);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(await batchesLeft()).toEqual([
+      expect.objectContaining({ batchId: null }),
+    ]);
   });
 
   test("batches turned off mid-run: what failed in the batch goes to the Miner's own calls, not to a new batch", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const openRouter = fakeOpenRouter({
       script: ["in_progress", "completed"],
       answer: ({ index }) => (index === 0 ? FAILED : ok(MINED)),
@@ -1873,6 +1640,7 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
       minerModelId: world.miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: null,
       minerBatch: false,
       thresholds: (await getDreamerSettings(world.organization.id))
@@ -1893,75 +1661,49 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
 
 describe("the Miner in batches, with results it cannot read in full", () => {
   test("a finished batch whose results do not come is waited for to its deadline, then its sessions fail: its answers are never taken as none", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const openRouter = fakeOpenRouter({ resultsNeverReady: true });
-      const runId = await world.createRun();
-      for (let k = 0; k < 8; k++) await stepRescheduled(runId);
-      expect(await runRow(runId)).toMatchObject({ status: "running" });
+    const openRouter = fakeOpenRouter({ resultsNeverReady: true });
+    const runId = await world.createRun();
+    for (let k = 0; k < 8; k++) await stepRescheduled(runId);
+    expect(await runRow(runId)).toMatchObject({ status: "running" });
 
-      later(26 * 60 * 60_000);
-      await stepUntilEnded(runId);
+    later(26 * 60 * 60_000);
+    await stepUntilEnded(runId);
 
-      expect(openRouter.posts).toBe(1);
-      expect(openRouter.chat).not.toContain(MINER_MODEL);
-      expect(await minerRows()).toEqual([]);
-      expect(await runRow(runId)).toMatchObject({
-        status: "done",
-        sessionsFailed: 3,
-      });
-      // The run says why its sessions were not reviewed.
-      expect((await runRow(runId)).error).not.toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(await minerRows()).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsFailed: 3,
+    });
+    // The run says why its sessions were not reviewed.
+    expect((await runRow(runId)).error).not.toBeNull();
   });
 
   test("result pages that break off are read again later; past the deadline the batch is left unread: nothing counted as failed or sent again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
+    later,
   }) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const world = await setup({
-        makeOrganization,
-        makeUser,
-        makeSecret,
-        makeLlmProviderApiKey,
-      });
-      const openRouter = fakeOpenRouter({ resultsIncomplete: true });
-      const runId = await world.createRun();
-      await stepRescheduled(runId);
-      await stepRescheduled(runId);
-      await stepRescheduled(runId);
-      expect(await runRow(runId)).toMatchObject({ status: "running" });
-      expect(await minerRows()).toEqual([]);
+    const openRouter = fakeOpenRouter({ resultsIncomplete: true });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
+    await stepRescheduled(runId);
+    await stepRescheduled(runId);
+    expect(await runRow(runId)).toMatchObject({ status: "running" });
+    expect(await minerRows()).toEqual([]);
 
-      later(26 * 60 * 60_000);
-      await stepUntilEnded(runId);
+    later(26 * 60 * 60_000);
+    await stepUntilEnded(runId);
 
-      expect(openRouter.posts).toBe(1);
-      expect(openRouter.chat).not.toContain(MINER_MODEL);
-      expect(await minerRows()).toEqual([]);
-      expect(await runRow(runId)).toMatchObject({
-        status: "done",
-        sessionsFailed: 3,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(await minerRows()).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsFailed: 3,
+    });
   });
 });

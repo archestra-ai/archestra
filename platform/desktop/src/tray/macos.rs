@@ -181,6 +181,12 @@ define_class!(
             refresh(self.mtm());
         }
 
+        /// The beat of the pulse of a connection in work.
+        #[unsafe(method(pulse:))]
+        fn pulse_timer(&self, _timer: &NSTimer) {
+            pulse(self.mtm());
+        }
+
         /// A click on a line of the menu.
         #[unsafe(method(picked:))]
         fn picked(&self, sender: &NSMenuItem) {
@@ -396,6 +402,9 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
+    // The local app: its line opens it. One that does not start greys
+    // its line; the tray icon goes on.
+    crate::local::tray::start(home);
     match show(mtm, &app, home) {
         Ok(()) => {
             app.run();
@@ -462,6 +471,15 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
             true,
         );
         NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        // The beat of a pulse, as often as its frames change.
+        let beat = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            super::pulse::BEAT.as_secs_f64(),
+            &controller,
+            sel!(pulse:),
+            None,
+            true,
+        );
+        NSRunLoop::mainRunLoop().addTimer_forMode(&beat, NSRunLoopCommonModes);
     }
     // A link that came with the start.
     take_links();
@@ -546,10 +564,31 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            // A new app on this computer, signed in: it connects on its own.
-            if let Some(due) =
+            // A computer connected and signed in before a connect linked
+            // the MCP bridge: it links itself with the sign-in. First, so
+            // that an app that waits for its connect does not hold it back;
+            // it waits between its tries, and the connect comes then.
+            if let Some(due) = super::auto_link_due(
+                &shared.home,
+                check.as_ref(),
+                shared.runs.quiet(),
+                &shared.auto,
+            ) {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
+            } else if let Some(due) =
                 super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
             {
+                // A new app on this computer, signed in: it connects on its
+                // own.
                 let worker = Arc::clone(&shared);
                 work(&shared, move |seams| {
                     actions::auto_connect(&due, &worker.auto, seams);
@@ -594,6 +633,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     });
 }
 
+/// The next frame of a pulse, while a run that the menu shows is in work:
+/// the badge of the item and the signs of the open menu fade and come back.
+/// Nothing pulses otherwise, and the beat does nothing.
+fn pulse(mtm: MainThreadMarker) {
+    if with_shared(|shared| shared.runs.busy()) == Some(true) {
+        refresh(mtm);
+    }
+}
+
 /// Brings the picture and the tooltip of the item up to date, and wakes
 /// the check when the current context changed (a switch in a terminal, or
 /// from the menu). The picture is made again for another face, another
@@ -607,8 +655,14 @@ fn refresh(mtm: MainThreadMarker) {
     hosts_window::refresh(mtm);
     menu_changed();
     let check = lock(&shared.check).clone();
-    let leaving = shared.runs.leaving();
-    let face = snapshot::face(&shared.home, check.as_ref(), leaving.as_deref());
+    let host_run = shared.runs.host();
+    let face = snapshot::face(
+        &shared.home,
+        check.as_ref(),
+        host_run
+            .as_ref()
+            .map(|(base_url, run)| (base_url.as_str(), *run)),
+    );
     let base_url = current_base_url(&shared.home);
     let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
@@ -632,7 +686,7 @@ fn refresh(mtm: MainThreadMarker) {
             return;
         }
         let (face, _, _) = &wanted;
-        let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark)
+        let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark, face.faded)
             .into_iter()
             .map(|image| (image.size, image.rgba))
             .collect();
@@ -1081,6 +1135,15 @@ fn line_of(
 fn titled(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
     let item = NSMenuItem::new(mtm);
     item.setTitle(&NSString::from_str(title));
+    // macOS 27 can hide menu images by default. They carry connection
+    // status, including on rows that gain an image during a refresh.
+    if item.respondsToSelector(sel!(setPreferredImageVisibility:)) {
+        // SAFETY: NSMenuItemImageVisibilityVisible is an NSInteger in AppKit.
+        const VISIBLE: isize = 1;
+        unsafe {
+            let _: () = msg_send![&*item, setPreferredImageVisibility: VISIBLE];
+        }
+    }
     item
 }
 
@@ -1174,9 +1237,12 @@ fn picked(tag: isize) {
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
+    // Counted before the thread starts: the check that dispatched it sees
+    // it at once, and no restart or update comes in between.
+    shared.runs.reserve();
     std::thread::spawn(move || {
         // The restart after an update waits for it ([`Runs::quiet`]).
-        let _working = shared.runs.work();
+        let _working = shared.runs.adopt();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = MacDesktop {
@@ -1238,6 +1304,8 @@ fn restart() {
 /// on as their own processes.
 fn quit() {
     info!("the tray icon ends");
+    // `terminate` ends the process: server.json goes first.
+    crate::local::tray::forget();
     if let Some(mtm) = MainThreadMarker::new() {
         NSApplication::sharedApplication(mtm).terminate(None);
     }

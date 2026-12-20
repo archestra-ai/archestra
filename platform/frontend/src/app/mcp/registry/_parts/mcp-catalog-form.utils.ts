@@ -87,6 +87,9 @@ export function transformFormToApiData(
       serverType: "desktop_mcp",
       labels: values.labels ?? [],
       environmentId: values.environmentId ?? null,
+      // Only a self-hosted or remote server can be shared, so a server that
+      // becomes a desktop one stops being shared.
+      sharedEnvironmentIds: [],
       desktopConfig: desktopMcpTargetToApi({
         kind: values.desktopConfig?.kind ?? "command",
         value: values.desktopConfig?.value ?? "",
@@ -340,6 +343,11 @@ export function transformFormToApiData(
 
   // Deployment environment assignment (null = the default environment)
   data.environmentId = values.environmentId ?? null;
+  // A server is always available in its own environment, so that one is
+  // never among the ones it is shared with.
+  data.sharedEnvironmentIds = (values.sharedEnvironmentIds ?? []).filter(
+    (environmentId) => environmentId !== values.environmentId,
+  );
 
   return data;
 }
@@ -635,6 +643,7 @@ export function transformCatalogItemToFormValues(
     teams: item.teams?.map((t) => ({ id: t.id, level: t.level })) ?? [],
     // Deployment environment (null = the default environment)
     environmentId: item.environmentId ?? null,
+    sharedEnvironmentIds: item.sharedEnvironmentIds ?? [],
   } as McpCatalogFormValues;
 }
 

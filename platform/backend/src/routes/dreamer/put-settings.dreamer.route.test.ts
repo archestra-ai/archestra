@@ -34,6 +34,7 @@ describe("PUT /api/dreamer/settings", () => {
     minerModelId: null,
     runLlmApiKeyId: null,
     runModelId: null,
+    grouperLlmApiKeyId: null,
     grouperModelId: null,
     minerBatch: false,
     thresholds: {
@@ -156,6 +157,69 @@ describe("PUT /api/dreamer/settings", () => {
       keyId,
       model: expect.objectContaining({ id: runModel.id }),
     });
+  });
+
+  test("the Grouper runs on its own key, and on the run's once that key no longer has its model", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const makers = { makeSecret, makeLlmProviderApiKey };
+    const run = await keyWith(makers, "Run key", ["run-model"]);
+    const own = await keyWith(makers, "Grouper key", ["grouper-model"]);
+
+    const response = await put(
+      ctx.member,
+      body({
+        runLlmApiKeyId: run.keyId,
+        runModelId: run.models[0].id,
+        grouperLlmApiKeyId: own.keyId,
+        grouperModelId: own.models[0].id,
+      }),
+    );
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await settings(ctx.alice)).toMatchObject({
+      grouperLlmApiKeyId: own.keyId,
+      grouperModelId: own.models[0].id,
+    });
+    expect(await resolveDreamerModel(ctx.organizationId, "grouper")).toEqual({
+      keyId: own.keyId,
+      model: expect.objectContaining({ id: own.models[0].id }),
+    });
+    expect(await resolveDreamerModel(ctx.organizationId, "run")).toEqual({
+      keyId: run.keyId,
+      model: expect.objectContaining({ id: run.models[0].id }),
+    });
+
+    await link(own.keyId, []);
+    expect(await resolveDreamerModel(ctx.organizationId, "grouper")).toEqual({
+      keyId: run.keyId,
+      model: expect.objectContaining({ id: run.models[0].id }),
+    });
+  });
+
+  test("refuses a Grouper key without a model, or with a model of another key", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const makers = { makeSecret, makeLlmProviderApiKey };
+    const run = await keyWith(makers, "Run key", ["run-model"]);
+    const own = await keyWith(makers, "Grouper key", ["grouper-model"]);
+    const payload = {
+      runLlmApiKeyId: run.keyId,
+      runModelId: run.models[0].id,
+      grouperLlmApiKeyId: own.keyId,
+    };
+
+    const modelless = await put(ctx.alice, body(payload));
+    const foreign = await put(
+      ctx.alice,
+      body({ ...payload, grouperModelId: run.models[0].id }),
+    );
+
+    expect(modelless.statusCode, modelless.body).toBe(400);
+    expect(foreign.statusCode, foreign.body).toBe(400);
+    expect(await DreamerSettingsModel.find(ctx.organizationId)).toBeNull();
   });
 
   test("refuses a Grouper model the run's key does not have, or with no key at all", async ({

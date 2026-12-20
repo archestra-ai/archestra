@@ -115,6 +115,31 @@ Deprecated review summary variables:
   Once the setting shows your model, remove these variables.
 {{- end }}
 
+{{- /* Deprecated in 1.6.0, removed in 1.7.0. */}}
+{{- $fileStorageVars := list }}
+{{- range $name := list "ARCHESTRA_FILE_STORAGE_PROVIDER" "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT" "ARCHESTRA_FILE_STORAGE_S3_BUCKET" "ARCHESTRA_FILE_STORAGE_S3_REGION" "ARCHESTRA_FILE_STORAGE_S3_ENDPOINT" "ARCHESTRA_FILE_STORAGE_S3_FORCE_PATH_STYLE" "ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID" "ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY" "ARCHESTRA_FILE_STORAGE_S3_KEY_PREFIX" }}
+{{- if index $.Values.archestra.env $name }}
+{{- $fileStorageVars = append $fileStorageVars (printf "archestra.env.%s" $name) }}
+{{- end }}
+{{- end }}
+{{- if $fileStorageVars }}
+
+Deprecated file storage variables:
+{{- range $fileStorageVars }}
+  - {{ . }}
+{{- end }}
+  These are removed in 1.7.0. Uploaded files are stored in a blob provider picked in Settings > Agents > File Storage.
+  On startup, this release creates a blob provider from these variables and selects it there.
+  Once the setting shows that blob provider, remove these variables.
+{{- end }}
+{{- if and (eq .Values.archestra.fileStorage.provider "filesystem") (ne .Values.archestra.fileStorage.filesystem.mountPath "/data/archestra_results") }}
+
+File storage volume path:
+  archestra.fileStorage.filesystem.mountPath is {{ .Values.archestra.fileStorage.filesystem.mountPath | quote }}.
+  From 1.7.0, filesystem blob providers only use /data/archestra_results.
+  Mount the volume there before upgrading to 1.7.0.
+{{- end }}
+
 {{- /* Remove after 1.5.0, when the Artifact Registry chart stops getting versions. */}}
 {{- if semverCompare "<1.5.1-0" .Chart.Version }}
 

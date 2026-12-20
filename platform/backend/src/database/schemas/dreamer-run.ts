@@ -1,3 +1,7 @@
+import type {
+  DreamerRunStage,
+  DreamerRunStatus,
+} from "@archestra/shared/dreamer";
 import {
   index,
   integer,
@@ -8,17 +12,13 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerRunStage,
-  DreamerRunStatus,
-  DreamerStageTokens,
-} from "@/types/dreamer";
+import type { DreamerStageTokens } from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
  * Dreamer: one pass of the server job over the organization's records, which
- * groups their entries into insights and writes lessons and proposals.
+ * groups their entries into insights and writes proposals.
  */
 const dreamerRunsTable = pgTable(
   "dreamer_runs",

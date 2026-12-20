@@ -1,20 +1,31 @@
+import {
+  type DreamerChangeKind,
+  DreamerChangeKindSchema,
+  type DreamerEntry,
+  type DreamerHandoff,
+  type DreamerHandoffOwner,
+  type DreamerInsightKind,
+  type DreamerProposalBody,
+  type DreamerProposalFit,
+  DreamerProposalFitSchema,
+  type DreamerScope,
+  type DreamerSkipReason,
+} from "@archestra/shared/dreamer";
 import { format } from "date-fns/format";
 import { parseISO } from "date-fns/parseISO";
-import type {
-  DreamerChangeKind,
-  DreamerEntry,
-  DreamerInsightKind,
-  DreamerProposal,
-  DreamerRun,
-  DreamerScope,
-  DreamerSkipReason,
-} from "./dreamer.query";
+import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 
 export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
   rule: "Rule",
   skill_edit: "Skill edit",
   new_skill: "New skill",
   setup: "Setup change",
+  handoff: "Handoff",
+};
+
+export const HANDOFF_OWNER_LABELS: Record<DreamerHandoffOwner, string> = {
+  coding_agent: "Coding agent",
+  human: "Human",
 };
 
 export const SKIP_REASON_LABELS: Record<DreamerSkipReason, string> = {
@@ -58,7 +69,12 @@ export function runStatusLabel(run: DreamerRun): string {
   if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
   if (run.status === "queued") return "Queued";
   if (run.status === "running" && run.stage === "miner") {
-    return `Miner ${run.sessionsMined}/${run.sessions ?? 0}`;
+    return [
+      `Miner ${run.sessionsMined}/${run.sessions ?? 0}`,
+      costLabel(run.costUsd),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   const step =
     run.status === "done"
@@ -68,12 +84,20 @@ export function runStatusLabel(run: DreamerRun): string {
         : run.stage === "grouper"
           ? "Grouper"
           : "Reading sessions";
-  const calls = `${run.callsDone} ${run.callsDone === 1 ? "call" : "calls"}`;
+  const calls = countLabel(run.callsDone, "call", "calls");
   const pieces =
     run.sessions === null ? null : countLabel(run.sessions, "piece", "pieces");
   // A done run keeps a note of what it could not finish.
   const notice = run.status === "done" ? run.error : null;
-  return [step, calls, pieces, notice].filter(Boolean).join(" · ");
+  return [step, calls, pieces, costLabel(run.costUsd), notice]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** "$0.0090", "$1.24": what a local run spent; null when it is not known. */
+export function costLabel(costUsd: number | null | undefined): string | null {
+  if (costUsd === null || costUsd === undefined) return null;
+  return `$${costUsd.toFixed(costUsd < 0.1 ? 4 : 2)}`;
 }
 
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */
@@ -84,6 +108,13 @@ export function formatDay(day: string): string {
 /** "4 of 243"; just "4" when the total is not known. */
 export function ofLabel(n: number, m: number | null): string {
   return m === null ? `${n}` : `${n} of ${m}`;
+}
+
+/** What an item's pieces are, and how many of the run's it comes from. */
+export function piecesHint(pieces: number, corpus: number | null): string {
+  const of = corpus === null ? "" : ` of the ${corpus}`;
+  const looked = corpus === null ? "" : " the run looked at";
+  return `It comes from ${pieces}${of} pieces${looked}: session records, one per stretch of a session between compactions.`;
 }
 
 /** "3 problems · 1 task"; a kind with none is left out. */
@@ -119,61 +150,160 @@ export function entrySources(entries: DreamerEntry[]) {
   };
 }
 
-/**
- * The proposal's name: the sentences of its lessons, as the curator joined
- * them. A body without them is named by what it changes.
- */
+/** The proposal's name: a handoff's title, the curator's rationale, or what it changes. */
 export function proposalTitle(proposal: DreamerProposal): string {
-  const lesson = textField(proposal.body, "lesson");
-  return lesson || proposal.target;
+  return (
+    proposal.body.handoff?.title || proposal.body.rationale || proposal.target
+  );
 }
 
-export type DiffLine = { kind: "add" | "remove"; text: string };
+type DiffLine = { kind: "add" | "remove"; text: string };
+
+/** One file of a change, as a diff. */
+export type DiffFile = { path: string; lines: DiffLine[] };
 
 /**
- * The change as a diff: the file it goes to, and the lines it removes and
- * adds. A rule, a setup fix and a new skill only add; a skill edit replaces
- * each `old` part with its `new` one.
+ * The change as a diff per file: the file it goes to, with each edit's `old`
+ * lines removed and its `new` lines added, in order (an edit with an empty
+ * `old` only adds, one with an empty `new` only removes); then each other
+ * file of a multi-file setup; then each reference file of a new skill, added
+ * whole in `references/` beside its SKILL.md, where apply writes it. A
+ * handoff goes to no file, so it has no diff.
  */
-export function proposalDiff(proposal: DreamerProposal): {
-  path: string;
-  lines: DiffLine[];
-} {
-  const { body } = proposal;
-  const to = recordField(body, "to");
-  const path = (to && textField(to, "path")) || proposal.target;
-  const added = (text: string): DiffLine[] =>
-    splitLines(text).map((line) => ({ kind: "add", text: line }));
-  const removed = (text: string): DiffLine[] =>
-    splitLines(text).map((line) => ({ kind: "remove", text: line }));
+export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
+  const lines = (kind: DiffLine["kind"], text: string): DiffLine[] =>
+    splitLines(text).map((line) => ({ kind, text: line }));
+  const editLines = (edits: DreamerProposalBody["edits"]): DiffLine[] =>
+    edits.flatMap((edit) => [
+      ...lines("remove", edit.old),
+      ...lines("add", edit.new),
+    ]);
+  const { to, edits, additional_files, new_skill } = proposal.body;
+  if (to.path === null) return [];
+  const skillFolder = to.path.split("/").slice(0, -1).join("/");
+  const references =
+    proposal.changeKind === "new_skill" ? (new_skill?.references ?? []) : [];
+  return [
+    { path: to.path, lines: editLines(edits) },
+    ...additional_files.map((file) => ({
+      path: file.path,
+      lines: editLines(file.edits),
+    })),
+    ...references.map((reference) => ({
+      path: `${skillFolder}/references/${reference.file.trim()}`,
+      lines: lines("add", reference.text),
+    })),
+  ];
+}
 
-  switch (proposal.changeKind) {
-    case "skill_edit": {
-      const edits = Array.isArray(body.edits) ? body.edits : [];
-      return {
-        path,
-        lines: edits.flatMap((edit) =>
-          isRecord(edit)
-            ? [
-                ...removed(textField(edit, "old")),
-                ...added(textField(edit, "new")),
-              ]
-            : [],
-        ),
-      };
-    }
-    case "new_skill": {
-      const skill = recordField(body, "new_skill");
-      return { path, lines: added(skill ? textField(skill, "text") : "") };
-    }
-    default:
-      return { path, lines: added(textField(body, "text")) };
+/**
+ * The proposals of the kind (undefined for all): those still to decide on,
+ * then the decided ones, each in the server's order, the heaviest first. A
+ * proposal's page steps through them in this order.
+ */
+export function listProposals<
+  T extends Pick<DreamerProposal, "apply" | "label" | "changeKind">,
+>(proposals: T[], kind: DreamerChangeKind | undefined): T[] {
+  const listed = proposals.filter(
+    (proposal) => kind === undefined || proposal.changeKind === kind,
+  );
+  return [
+    ...listed.filter((proposal) => !isDecided(proposal)),
+    ...listed.filter(isDecided),
+  ];
+}
+
+/** Whether something became of the proposal: it was applied or dismissed. */
+export function isDecided(
+  proposal: Pick<DreamerProposal, "apply" | "label">,
+): boolean {
+  return proposalStatusLabel(proposal) !== "New";
+}
+
+/**
+ * What became of the proposal, in a word or two. An apply that waits or
+ * failed changed nothing yet; the proposal's page says where it is.
+ */
+export function proposalStatusLabel({
+  apply,
+  label,
+}: Pick<DreamerProposal, "apply" | "label">): string {
+  // A change being undone is still there until the computer says otherwise.
+  if (apply?.state === "done" || apply?.state === "undoing") {
+    return apply.sink === "pull_request" && apply.pullRequestState !== "merged"
+      ? "PR opened"
+      : "Applied";
   }
+  return label?.label === "bad" ? "Dismissed" : "New";
 }
 
 /**
- * A pull request's link as `owner/repo#12`; another link as it is.
+ * The proposal with its budget and fits read as the server reads a stored
+ * body: without `budget_tokens` it was made before budgets were in tokens, so
+ * its budget and every fit are unknown; a fit not in tokens is unknown too.
+ * The local app's server passes stored bodies through as they are, so one
+ * stored there before keeps its line counts.
  */
+export function withTokenBudget<T extends Pick<DreamerProposal, "body">>(
+  proposal: T,
+): T {
+  const { body } = proposal;
+  const inTokens = typeof body.budget_tokens === "number";
+  const fitOf = (fit: unknown): DreamerProposalFit | null =>
+    (inTokens && DreamerProposalFitSchema.safeParse(fit).data) || null;
+  return {
+    ...proposal,
+    body: {
+      ...body,
+      budget_tokens: inTokens ? body.budget_tokens : null,
+      fit: fitOf(body.fit),
+      additional_files: body.additional_files.map((file) => ({
+        ...file,
+        fit: fitOf(file.fit),
+      })),
+    },
+  };
+}
+
+/** "0.42" */
+export function weightLabel(weight: number): string {
+  return weight.toFixed(2);
+}
+
+/** "576 tokens"; "—" for a proposal made before budgets were in tokens. */
+export function budgetLabel(budget: number | null): string {
+  return budget === null ? "—" : countLabel(budget, "token", "tokens");
+}
+
+/** Tokens changed of the budget, and the file's net growth: "12/576 · +4 tok". */
+export function changeLabel(
+  fit: DreamerProposalFit,
+  budget: number | null,
+): string {
+  const net = fit.net_tokens > 0 ? `+${fit.net_tokens}` : `${fit.net_tokens}`;
+  return `${fit.changed_tokens}/${budget ?? "—"} · ${net} tok`;
+}
+
+/** The file's tokens against its context cap: "120 / 2000", or "unbounded". */
+export function sizeLabel(fit: DreamerProposalFit): string {
+  return fit.context_cap_tokens === null
+    ? "unbounded"
+    : `${fit.base_tokens} / ${fit.context_cap_tokens}`;
+}
+
+/** A handoff as a plain-text prompt to paste into a coding agent. */
+export function handoffPrompt(handoff: DreamerHandoff): string {
+  return [
+    handoff.title,
+    `Problem:\n${handoff.problem}`,
+    `Recommended action:\n${handoff.recommended_action}`,
+    ...(handoff.done_condition
+      ? [`Done when:\n${handoff.done_condition}`]
+      : []),
+  ].join("\n\n");
+}
+
+/** A pull request's link as `owner/repo#12`; another link as it is. */
 export function pullRequestLabel(url: string): string {
   const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
   return match ? `${match[1]}#${match[2]}` : url;
@@ -185,48 +315,143 @@ export function trajectoriesHref(runId: string, scopeKey?: string): string {
   return scopeKey ? `${base}?scope=${encodeURIComponent(scopeKey)}` : base;
 }
 
+/** The query a list adds to an item's link, so its page steps over that list. */
+export function listQuery(params: {
+  runId: string | undefined;
+  owner: string | undefined;
+  kind?: DreamerChangeKind;
+}): string {
+  const query = new URLSearchParams();
+  if (params.runId) query.set("run", params.runId);
+  if (params.owner) query.set("owner", params.owner);
+  if (params.kind) query.set("kind", params.kind);
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
 // === The owner filter ===
 
 /**
- * Which items a Dreamer list shows: all, "mine" (only mine, not the team's),
- * the team's ("shared"), or the user id of one person (a dreamer admin's pick).
+ * Which items a Dreamer list shows: all, mine (only mine, not the team's),
+ * the team's, or one person's (a dreamer admin's pick).
  */
-export const OWNER_ALL = "all";
+export type OwnerFilter =
+  | { kind: "all" }
+  | { kind: "mine" }
+  | { kind: "team" }
+  | { kind: "person"; userId: string };
 
 /** The `owner` URL parameter; missing is all. */
-export function parseOwnerFilter(raw: string | null): string {
-  return raw || OWNER_ALL;
+export function parseOwnerFilter(raw: string | null): OwnerFilter {
+  switch (raw) {
+    case null:
+    case "":
+    case OWNER_ALL:
+      return { kind: "all" };
+    case OWNER_MINE:
+      return { kind: "mine" };
+    case OWNER_TEAM:
+      return { kind: "team" };
+    default:
+      return { kind: "person", userId: raw };
+  }
+}
+
+/** The filter as the URL and the server spell it; null for all. */
+export function serializeOwnerFilter(owner: OwnerFilter): string | null {
+  switch (owner.kind) {
+    case "all":
+      return null;
+    case "mine":
+      return OWNER_MINE;
+    case "team":
+      return OWNER_TEAM;
+    case "person":
+      return owner.userId;
+  }
 }
 
 /** The owner a list asks the server for; undefined for all. */
 export function ownerQuery(
-  owner: string,
+  owner: OwnerFilter,
   tab: "records" | "items",
 ): string | undefined {
-  if (owner === OWNER_ALL) return undefined;
   // A record is never the team's: that pick shows all records.
-  if (tab === "records" && owner === "shared") return undefined;
-  return owner;
+  if (tab === "records" && owner.kind === "team") return undefined;
+  return serializeOwnerFilter(owner) ?? undefined;
+}
+
+/** The owner select's value for all, which the URL leaves out. */
+export const OWNER_ALL = "all";
+
+// === The kind filter ===
+
+/** The `kind` URL parameter of the proposals; undefined for all kinds. */
+export function parseKindFilter(
+  raw: string | null,
+): DreamerChangeKind | undefined {
+  return DreamerChangeKindSchema.safeParse(raw).data;
+}
+
+/** The kind select's value for all, which the URL leaves out. */
+export const KIND_ALL = "all";
+
+// === The run filter ===
+
+/** Which run a list shows: what is up for review, or one run's items. */
+export type RunFilter = { kind: "review" } | { kind: "run"; id: string };
+
+/** The lists that a run filter narrows. */
+export type RunTab = "proposals" | "insights";
+
+/**
+ * The `run` URL parameter: one of `runIds` (newest first), or else the tab's
+ * default.
+ */
+export function parseRunFilter(
+  raw: string | null,
+  tab: RunTab,
+  runIds: string[],
+): RunFilter {
+  if (raw !== null && runIds.includes(raw)) return { kind: "run", id: raw };
+  return defaultRunFilter(tab, runIds);
+}
+
+/**
+ * Proposals default to what is up for review, which the server works out
+ * (the last finished run's, and those still unlabeled from before). Insights
+ * default to the newest run; before the first run, the list asks for no run.
+ */
+export function defaultRunFilter(tab: RunTab, runIds: string[]): RunFilter {
+  const [latest] = runIds;
+  if (tab === "proposals" || latest === undefined) return { kind: "review" };
+  return { kind: "run", id: latest };
+}
+
+/** The `run` URL parameter of a filter; null for the tab's default. */
+export function serializeRunFilter(
+  run: RunFilter,
+  tab: RunTab,
+  runIds: string[],
+): string | null {
+  const fallback = defaultRunFilter(tab, runIds);
+  return runQuery(run) === runQuery(fallback) ? null : (runQuery(run) ?? null);
+}
+
+/** The run a list asks the server for; undefined for what is up for review. */
+export function runQuery(run: RunFilter): string | undefined {
+  switch (run.kind) {
+    case "review":
+      return undefined;
+    case "run":
+      return run.id;
+  }
 }
 
 // === internal ===
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function recordField(
-  value: Record<string, unknown>,
-  key: string,
-): Record<string, unknown> | null {
-  const field = value[key];
-  return isRecord(field) ? field : null;
-}
-
-function textField(value: Record<string, unknown>, key: string): string {
-  const field = value[key];
-  return typeof field === "string" ? field : "";
-}
+const OWNER_MINE = "mine";
+const OWNER_TEAM = "shared";
 
 function splitLines(text: string): string[] {
   if (text === "") return [];

@@ -170,7 +170,7 @@ function PluginsList() {
   } = usePlugins(!isDeletedViewUndecided, {
     labels: labelsFilter,
     // The trash is every deleted plugin, for the reader who manages every
-    // plugin: the live list's "Mine · Shared with me" would leave out the
+    // plugin: the live list's "Mine, Shared with me" would leave out the
     // ones other people deleted, which are the ones an admin comes here for.
     ...(isDeletedView
       ? {}
@@ -507,7 +507,7 @@ function PluginsList() {
 
   const listIsEmpty =
     !isFetching && (plugins?.length ?? 0) === 0 && !hasActiveFilters;
-  // The list opens on "Mine · Shared with me", so an empty list is not yet
+  // The list opens on "Mine, Shared with me", so an empty list is not yet
   // "no plugins": the question is asked again without that filter. Only when
   // the viewer can see no plugin at all is there nothing to list.
   const everyPlugin = usePlugins(listIsEmpty);

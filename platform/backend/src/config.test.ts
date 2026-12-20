@@ -51,7 +51,7 @@ import config, {
   parseDatabasePoolMax,
   parseDatabaseStatementTimeoutMillis,
   parseSandboxDeniedCidrs,
-  parseFileStorageFilesystemRoot,
+  parseFilesystemBlobProviderVolume,
   parseFileStorageProvider,
   parseFileStorageS3Config,
   parseFrontendBaseUrl,
@@ -2535,25 +2535,28 @@ describe("parseFileStorageS3Config", () => {
   });
 });
 
-describe("parseFileStorageFilesystemRoot", () => {
-  test("ignores the root when provider is db", () => {
-    expect(parseFileStorageFilesystemRoot({ provider: "db", value: "" })).toBe(
-      "",
-    );
+describe("parseFilesystemBlobProviderVolume", () => {
+  test("is the fixed volume path unless the filesystem provider is set", () => {
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "db", value: "/mnt/x" }),
+    ).toBe("/data/archestra_results");
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "s3", value: undefined }),
+    ).toBe("/data/archestra_results");
   });
 
-  test("trims a configured absolute root for the filesystem provider", () => {
+  test("is the deprecated root while the filesystem provider is set", () => {
     expect(
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
-        value: "  /data/archestra_results  ",
+        value: "  /mnt/files/  ",
       }),
-    ).toBe("/data/archestra_results");
+    ).toBe("/mnt/files");
   });
 
   test("requires a root when provider is filesystem", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({ provider: "filesystem", value: " " }),
+      parseFilesystemBlobProviderVolume({ provider: "filesystem", value: " " }),
     ).toThrow(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
     );
@@ -2561,7 +2564,7 @@ describe("parseFileStorageFilesystemRoot", () => {
 
   test("rejects a relative root for the filesystem provider", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
         value: "relative/dir",
       }),

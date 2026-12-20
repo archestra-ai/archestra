@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import config from "@/config";
+import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import {
   OAuthAccessTokenModel,
@@ -260,7 +261,69 @@ export async function dropRevokedRefreshToken(params: {
   await OAuthRefreshTokenModel.deleteByIds([row.id]);
 }
 
+/**
+ * Check a pair better-auth issued for a `refresh_token` grant against an end
+ * of the user's grant for that client that ran while it rotated:
+ * better-auth reads the presented token, then writes the new pair, and the
+ * end can delete every token in between. Under the end's lock, the pair
+ * stands only while the presented token is still there; otherwise it goes.
+ *
+ * `false`: the grant ended, and the pair is gone (the caller answers
+ * `invalid_grant`). `true` for anything else: a pair that the end deleted
+ * itself, after it was written, is dead already, and a response with no
+ * refresh token of this server is not this check's.
+ */
+export async function keepRefreshedPairOfLiveGrant(params: {
+  presentedRefreshToken: string | undefined;
+  responseBody: string | null;
+}): Promise<boolean> {
+  if (!params.presentedRefreshToken) return true;
+  const issued = readIssuedRefreshToken(params.responseBody);
+  if (!issued) return true;
+  const issuedHash = OAuthRefreshTokenModel.hashTokenForLookup(issued);
+  const presentedHash = OAuthRefreshTokenModel.hashTokenForLookup(
+    params.presentedRefreshToken,
+  );
+  const issuedRow = await OAuthRefreshTokenModel.getByTokenHash(issuedHash);
+  if (!issuedRow) return true;
+  return withDbTransaction(async (tx) => {
+    await OAuthClientModel.lockUserGrant({
+      clientId: issuedRow.clientId,
+      userId: issuedRow.userId,
+      tx,
+    });
+    const presented = await OAuthRefreshTokenModel.getByTokenHash(
+      presentedHash,
+      tx,
+    );
+    if (presented) return true;
+    // Access rows first: their refresh_id FK is ON DELETE SET NULL.
+    await OAuthAccessTokenModel.deleteByRefreshIds([issuedRow.id], tx);
+    await OAuthRefreshTokenModel.deleteByIds([issuedRow.id], tx);
+    return false;
+  });
+}
+
 // === Internal helpers ===
+
+/** The refresh token in a token endpoint's JSON response, if any. */
+function readIssuedRefreshToken(responseBody: string | null): string | null {
+  if (!responseBody) return null;
+  try {
+    const body: unknown = JSON.parse(responseBody);
+    if (
+      body &&
+      typeof body === "object" &&
+      "refresh_token" in body &&
+      typeof body.refresh_token === "string"
+    ) {
+      return body.refresh_token;
+    }
+  } catch {
+    // Not JSON: an error page, with no token in it.
+  }
+  return null;
+}
 
 type RefreshTokenRow = NonNullable<
   Awaited<ReturnType<typeof OAuthRefreshTokenModel.getByTokenHash>>
@@ -276,38 +339,55 @@ const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
  * scopes, resource binding, session) from the revoked row. The revoked row
  * itself stays revoked; repeated replays keep working only while the grace
  * window lasts.
+ *
+ * `null`: the grant ended meanwhile. The pair is written under the lock its
+ * end takes, and only while the replayed row is still there.
  */
 async function reissueTokenPair(
   row: RefreshTokenRow,
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> | null> {
   const now = Date.now();
   const accessToken = generateOpaqueToken();
   const refreshToken = generateOpaqueToken();
   const scopes = row.scopes ?? [];
   const expiresAtSeconds = Math.floor(now / 1000) + ACCESS_TOKEN_TTL_SECONDS;
 
-  const refreshRow = await OAuthRefreshTokenModel.create({
-    tokenHash: OAuthRefreshTokenModel.hashTokenForLookup(refreshToken),
-    clientId: row.clientId,
-    userId: row.userId,
-    sessionId: row.sessionId,
-    referenceId: row.referenceId,
-    authTime: row.authTime,
-    scopes,
-    expiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
-    grantId: row.authorizationCodeId,
+  const written = await withDbTransaction(async (tx) => {
+    await OAuthClientModel.lockUserGrant({
+      clientId: row.clientId,
+      userId: row.userId,
+      tx,
+    });
+    if (!(await OAuthRefreshTokenModel.existsById({ id: row.id, tx }))) {
+      return false;
+    }
+    const refreshRow = await OAuthRefreshTokenModel.create({
+      tokenHash: OAuthRefreshTokenModel.hashTokenForLookup(refreshToken),
+      clientId: row.clientId,
+      userId: row.userId,
+      sessionId: row.sessionId,
+      referenceId: row.referenceId,
+      authTime: row.authTime,
+      scopes,
+      expiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
+      grantId: row.authorizationCodeId,
+      tx,
+    });
+    await OAuthAccessTokenModel.create({
+      tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
+      clientId: row.clientId,
+      userId: row.userId,
+      sessionId: row.sessionId,
+      referenceId: row.referenceId,
+      refreshId: refreshRow.id,
+      scopes,
+      expiresAt: new Date(expiresAtSeconds * 1000),
+      grantId: row.authorizationCodeId,
+      tx,
+    });
+    return true;
   });
-  await OAuthAccessTokenModel.create({
-    tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
-    clientId: row.clientId,
-    userId: row.userId,
-    sessionId: row.sessionId,
-    referenceId: row.referenceId,
-    refreshId: refreshRow.id,
-    scopes,
-    expiresAt: new Date(expiresAtSeconds * 1000),
-    grantId: row.authorizationCodeId,
-  });
+  if (!written) return null;
 
   return {
     access_token: accessToken,

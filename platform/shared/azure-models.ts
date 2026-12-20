@@ -105,10 +105,14 @@ export function azureModelEvidence(params: {
           ? "text"
           : null;
   if (!kind) return null;
+  // Vendor families Foundry serves on Chat Completions and Responses. Meta's
+  // Muse models (muse-ember, muse-spark, muse-wonder) are "chat-completion,
+  // responses":
+  // https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners#meta
   if (
     kind === "text" &&
     !enabled("chat_completion") &&
-    !/^(?:gpt-|o[134](?:-|$)|deepseek|phi-|llama|meta-|mistral|ministral|codestral|grok-|kimi-|qwen|mai-|model-router$|cohere-command)/i.test(
+    !/^(?:gpt-|o[134](?:-|$)|deepseek|phi-|llama|meta-|muse-|mistral|ministral|codestral|grok-|kimi-|qwen|mai-|model-router$|cohere-command)/i.test(
       name ?? "",
     )
   )

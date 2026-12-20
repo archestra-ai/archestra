@@ -22,6 +22,7 @@ export * from "./consts";
 export * from "./created-by";
 export * from "./desktop-mcp";
 export * from "./docs";
+export * from "./dreamer";
 export * from "./e2e-test-ids";
 export * from "./encrypted-chat-content";
 export * from "./environment-defaults";

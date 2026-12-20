@@ -124,6 +124,7 @@ import {
   APP_BASE_CSS_PATH,
   APP_SDK_PATH,
 } from "@/services/apps/app-sdk-injection";
+import { latestReleaseFollower } from "@/services/archestra-cli/latest-release";
 import { instanceAnalyticsService } from "@/services/instance-analytics";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -133,6 +134,10 @@ import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { mcpGatewayTaskReaper } from "@/services/mcp-gateway-task-reaper";
 import { mcpImageUpdateChecker } from "@/services/mcp-image-update-checker";
+import {
+  startSharedEnvironmentReplicaSweep,
+  stopSharedEnvironmentReplicaSweep,
+} from "@/services/mcp-shared-environment-replicas";
 import { reconcileCatalogToolPrefixes } from "@/services/mcp-tool-names";
 import { mcpToolsRefreshManager } from "@/services/mcp-tools-refresh";
 import { initializeManagedPlaywrightRuntime } from "@/services/playwright-runtime";
@@ -796,6 +801,10 @@ const startMcpServerRuntime = async (
       // Set up callbacks for runtime initialization
       McpServerRuntimeManager.onRuntimeStartupSuccess = () => {
         fastify.log.info("MCP Server Runtime initialized successfully");
+        // Copies of shared self-hosted servers in their shared environments:
+        // created or removed now for shares changed while this was down, and
+        // swept periodically after.
+        startSharedEnvironmentReplicaSweep();
         void initializeManagedPlaywrightRuntime().catch((error) =>
           fastify.log.error(
             { err: error },
@@ -1054,6 +1063,10 @@ const startWebServer = async () => {
     // registry (ARCHESTRA_ORCHESTRATOR_MCP_IMAGE_UPDATE_CHECK_INTERVAL_MINUTES,
     // 0 disables).
     mcpImageUpdateChecker.start();
+
+    // Serve the newest desktop release from GitHub instead of the pinned one
+    // (ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE, staging only).
+    latestReleaseFollower.start();
 
     // Post-TTL lifecycle for gateway-minted MCP tasks: mark expired orphans
     // failed, purge rows past the retention grace (the two steps the Tasks
@@ -1431,7 +1444,11 @@ function registerWebServerShutdown(
 
       mcpToolsRefreshManager.stop();
 
+      stopSharedEnvironmentReplicaSweep();
+
       mcpImageUpdateChecker.stop();
+
+      latestReleaseFollower.stop();
 
       mcpGatewayTaskReaper.stop();
 

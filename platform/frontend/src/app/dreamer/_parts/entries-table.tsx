@@ -1,29 +1,46 @@
 "use client";
 
+import {
+  DREAMER_LOCAL_OWNER,
+  type DreamerEntry,
+} from "@archestra/shared/dreamer";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo } from "react";
 import Link from "@/components/link";
 import { DataTable } from "@/components/ui/data-table";
 import { useSession } from "@/lib/auth/auth.query";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { MonoChip } from "./dreamer-ui";
-import type { DreamerEntry } from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
 /**
- * The tasks and problems an insight or lesson cites. A session links to its
- * record when the record is the reader's. `showAll` lists every row on one
- * page, with no pagination.
+ * The tasks and problems an insight or a proposal cites, every row on one page. A session
+ * links to its record when the record is the reader's.
  */
-export function EntriesTable({
+export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
+  // The local app has no sign-in: its one person owns every record.
+  return useLocalMode() ? (
+    <EntriesTableOf entries={entries} userId={DREAMER_LOCAL_OWNER} />
+  ) : (
+    <SignedInEntriesTable entries={entries} />
+  );
+}
+
+// === internal ===
+
+function SignedInEntriesTable({ entries }: { entries: DreamerEntry[] }) {
+  const { data: session } = useSession();
+  return <EntriesTableOf entries={entries} userId={session?.user.id} />;
+}
+
+function EntriesTableOf({
   entries,
-  showAll = false,
+  userId,
 }: {
   entries: DreamerEntry[];
-  showAll?: boolean;
+  /** The reader: their sessions link to their records. */
+  userId: string | undefined;
 }) {
-  const { data: session } = useSession();
-  const userId = session?.user.id;
-
   const columns = useMemo<ColumnDef<DreamerEntry>[]>(
     () => [
       {
@@ -92,19 +109,15 @@ export function EntriesTable({
     <DataTable
       columns={columns}
       data={entries}
+      fixedWidthColumnIds={["kind", "session", "repo", "day"]}
       flexibleColumnIds={["what"]}
       hideSelectedCount
       hidePaginationWhenSinglePage
-      pagination={
-        showAll
-          ? {
-              pageIndex: 0,
-              pageSize: Math.max(entries.length, 1),
-              total: entries.length,
-            }
-          : undefined
-      }
-      resetPageKey={entries.length}
+      pagination={{
+        pageIndex: 0,
+        pageSize: Math.max(entries.length, 1),
+        total: entries.length,
+      }}
       emptyMessage="No tasks or problems"
     />
   );

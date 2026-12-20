@@ -66,7 +66,7 @@ Run at least two of everything that serves traffic, spread across zones, and put
 Nothing needs a leader. Pods coordinate through PostgreSQL locks, so you can add or remove web and worker pods at any time, and migrations run once however many pods start together. No Redis or other shared store is needed.
 
 - The PodDisruptionBudget covers web pods only. Node drains can evict workers at any time; their jobs resume on another worker.
-- Uploaded files live in PostgreSQL by default. With [`ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER), every web and worker pod needs the same ReadWriteMany volume; use `s3` instead to keep pods free of shared disks.
+- Uploaded files live in PostgreSQL by default. With a [filesystem blob provider](/docs/admin/blob-providers#set-up-a-mounted-volume), every web and worker pod needs the same ReadWriteMany volume; pick a bucket instead to keep pods free of shared disks.
 - Each self-hosted MCP server runs as one pod. Kubernetes restarts it on another node if its node fails, and tool calls to it fail until it is back.
 
 ### Database Failover

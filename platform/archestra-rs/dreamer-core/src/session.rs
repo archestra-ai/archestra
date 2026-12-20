@@ -10,6 +10,7 @@ use crate::text::{between, strip, truthy};
 
 /// What an event of a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// A prompt the person typed.
@@ -29,16 +30,19 @@ pub enum Role {
 
 /// One event of a session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Event {
     pub role: Role,
     pub text: String,
     /// The tool's name, for a tool call and a recovery; "" for the rest.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub tool: String,
 }
 
 /// One session, read from the agent's session file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Session {
     pub id: String,
     /// The folder the session ran in.
@@ -52,15 +56,18 @@ pub struct Session {
     pub events: Vec<Event>,
     /// Where the agent compacted its context, in order.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub compactions: Vec<Compaction>,
     /// The position in the whole session of this piece's first prompt: the prompts of the
     /// pieces before it. A prompt is labeled by its position wherever the session is cut.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub first_prompt: usize,
 }
 
 /// A compaction of the agent's context: the events before `at` were summed up.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Compaction {
     /// The index of the first event after the compaction.
     pub at: usize,
@@ -112,21 +119,11 @@ impl Session {
         }
         out
     }
-}
 
-/// A format of session files. The host reads the file and passes its bytes.
-pub trait SessionSource {
-    /// The session in `bytes`; `id` is the session's id, such as the file name without extension.
-    /// Lines that cannot be read are left out.
-    fn read(&self, id: &str, bytes: &[u8]) -> Session;
-}
-
-/// Claude Code's session files: `~/.claude/projects/*/<session id>.jsonl`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ClaudeCode;
-
-impl SessionSource for ClaudeCode {
-    fn read(&self, id: &str, bytes: &[u8]) -> Session {
+    /// The session in the bytes of a Claude Code session file
+    /// (`~/.claude/projects/*/<session id>.jsonl`), which the host reads; `id` is the session's
+    /// id, such as the file name without extension. Lines that cannot be read are left out.
+    pub fn read_claude_code(id: &str, bytes: &[u8]) -> Session {
         let mut t = Session {
             id: id.to_owned(),
             ..Session::default()
@@ -528,7 +525,7 @@ mod tests {
         ]
         .concat();
 
-        let s = ClaudeCode.read("abc", file.as_bytes());
+        let s = Session::read_claude_code("abc", file.as_bytes());
 
         assert_eq!(s.title, "Fix the build");
         assert_eq!(s.cwd, "/work/demo");
@@ -583,7 +580,7 @@ mod tests {
         ]
         .concat();
 
-        let s = ClaudeCode.read("abc", file.as_bytes());
+        let s = Session::read_claude_code("abc", file.as_bytes());
 
         let got: Vec<(Role, &str)> = s
             .events
@@ -615,7 +612,7 @@ mod tests {
         ]
         .concat();
 
-        let s = ClaudeCode.read("abc", file.as_bytes());
+        let s = Session::read_claude_code("abc", file.as_bytes());
         let pieces = s.pieces();
 
         assert_eq!(s.prompts, 3);

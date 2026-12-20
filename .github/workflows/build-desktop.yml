@@ -83,15 +83,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Releases are rare and the release profile (one codegen unit, LTO)
+          # compiles slowly, so the builds take larger runners where the
+          # organization has them.
           # macOS: both CPUs on the arm64 runner; x86_64 is a cross build with
           # the same Apple toolchain.
           - target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: macos-latest-xlarge
             file: archestra-darwin-arm64
             runs-here: true
             app: Archestra-darwin-arm64.dmg
           - target: x86_64-apple-darwin
-            runner: macos-latest
+            runner: macos-latest-xlarge
             file: archestra-darwin-x86_64
             runs-here: false
             app: Archestra-darwin-x86_64.dmg
@@ -99,7 +102,7 @@ jobs:
           # Each CPU builds on a runner of that CPU: musl-tools provides
           # musl-gcc for the runner's own CPU only.
           - target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
+            runner: ubuntu-24.04-16core
             file: archestra-linux-x86_64
             runs-here: true
           - target: aarch64-unknown-linux-musl
@@ -155,6 +158,22 @@ jobs:
           workspaces: platform/desktop
           targets: ${{ matrix.target }}
           cache: "false"
+
+      # The pages of the local app (macOS and Linux), built before the
+      # program, which embeds them (ARCHESTRA_LOCAL_UI_DIR). Windows has no
+      # local app.
+      - name: Setup node and pnpm for the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Build the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        working-directory: ./platform
+        run: |
+          pnpm --dir frontend build:local
+          echo "ARCHESTRA_LOCAL_UI_DIR=$PWD/frontend/dist-local" >> "$GITHUB_ENV"
 
       - name: Build release binary
         env:
@@ -608,7 +627,7 @@ jobs:
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
-            --title "Archestra Desktop v${VERSION}" \
+            --title "desktop: v${VERSION}" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             --draft
           gh release upload "${TAG}" dist/archestra-* dist/Archestra-* dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}"

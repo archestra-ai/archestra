@@ -4,8 +4,8 @@
 //! ```text
 //! repo_eligible   = canonical_repo != None AND U_repo > 0 AND distinct_users >= min(2, U_repo)
 //! audience        = team iff NOT personal_only_workflow AND canonical_repo != None
-//!                   AND distinct_users >= max(2, teamPeople)
-//! spread_eligible = team: distinct_users >= max(2, teamPeople); personal: distinct_days >= 2
+//!                   AND distinct_users >= team_floor
+//! spread_eligible = team: distinct_users >= team_floor; personal: distinct_days >= 2
 //! eligible        = (personal_only_workflow OR repo_eligible) AND spread_eligible
 //!                   AND w >= w_min AND NOT dismissed
 //! ```
@@ -19,6 +19,7 @@ use crate::weight::{Weight, WeightConfig};
 
 /// The repository the cited evidence is bound to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RepoEvidence {
     /// Every citation is in one canonical repository, which `uploaders` people (`U_repo`)
@@ -29,6 +30,7 @@ pub enum RepoEvidence {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Workflow {
     RepoScoped,
@@ -37,13 +39,14 @@ pub enum Workflow {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Dismissal {
     Active,
     Dismissed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EligibilityInput {
     pub repo: RepoEvidence,
     pub workflow: Workflow,
@@ -51,22 +54,32 @@ pub struct EligibilityInput {
     pub distinct_days: u32,
     pub weight: Weight,
     pub dismissal: Dismissal,
-    /// `Thresholds::team_people`; read as at least 2, so one person is never a team.
-    pub team_people: u32,
-    /// `BatchContext::local_team_floor`: a local replay's own floor, never from the host's JSON.
-    #[serde(skip)]
-    pub local_team_floor: Option<NonZeroU32>,
+    pub team_floor: TeamFloor,
 }
 
-/// The people a team change needs: at least 2, unless a local replay set its own floor.
-pub fn team_floor(team_people: u32, local: Option<NonZeroU32>) -> u32 {
-    match local {
-        Some(floor) => floor.get(),
-        None => team_people.max(2),
+/// The people a team (repository) change needs. Not deserializable: a host passes
+/// `Thresholds::team_people` and gets the hosted floor, so only a local replay lowers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamFloor(u32);
+
+impl TeamFloor {
+    /// `team_people`, read as at least 2: one person is never a team.
+    pub fn hosted(team_people: u32) -> Self {
+        Self(team_people.max(2))
+    }
+
+    /// A local replay's own floor (`dreamer-local --min-people`), which may be one person.
+    pub fn local(people: NonZeroU32) -> Self {
+        Self(people.get())
+    }
+
+    pub fn people(self) -> u32 {
+        self.0
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum IneligibleReason {
     /// No canonical repository, and not a personal-only workflow.
@@ -82,6 +95,7 @@ pub enum IneligibleReason {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Eligibility {
     Eligible(Audience),
@@ -90,7 +104,7 @@ pub enum Eligibility {
 
 /// Reasons are checked in the order of the equation; the first failing one is returned.
 pub fn eligibility(input: &EligibilityInput, config: &WeightConfig) -> Eligibility {
-    let team_floor = team_floor(input.team_people, input.local_team_floor);
+    let team_floor = input.team_floor.people();
     // Personal setup is never shared, whoever else hit the same habit.
     let audience = match (input.workflow, input.repo) {
         (Workflow::RepoScoped, RepoEvidence::Bound { .. })
@@ -136,8 +150,7 @@ mod tests {
             distinct_days: 3,
             weight: Weight::new(0.5).unwrap(),
             dismissal: Dismissal::Active,
-            team_people: 2,
-            local_team_floor: None,
+            team_floor: TeamFloor::hosted(2),
         }
     }
 
@@ -219,7 +232,7 @@ mod tests {
             (
                 "team_people 3: two people are personal",
                 EligibilityInput {
-                    team_people: 3,
+                    team_floor: TeamFloor::hosted(3),
                     ..base()
                 },
                 Eligible(Audience::Personal),
@@ -229,10 +242,20 @@ mod tests {
                 EligibilityInput {
                     repo: RepoEvidence::Bound { uploaders: 1 },
                     distinct_users: 1,
-                    team_people: 1,
+                    team_floor: TeamFloor::hosted(1),
                     ..base()
                 },
                 Eligible(Audience::Personal),
+            ),
+            (
+                "a local replay's floor of one: one person is a team",
+                EligibilityInput {
+                    repo: RepoEvidence::Bound { uploaders: 1 },
+                    distinct_users: 1,
+                    team_floor: TeamFloor::local(NonZeroU32::MIN),
+                    ..base()
+                },
+                Eligible(Audience::Team),
             ),
             (
                 "personal-only workflow is never team, even bound with many users",

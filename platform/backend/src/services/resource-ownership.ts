@@ -114,6 +114,7 @@ export async function handOffResourceOwnership(params: {
         name: catalog.name,
         organizationId,
         environmentId: catalog.environmentId,
+        sharedEnvironmentIds: catalog.sharedEnvironmentIds,
         audience: { kind: "personal", authorId: ownerId },
         excludeId: id,
         toolPrefix: catalog.toolPrefix,

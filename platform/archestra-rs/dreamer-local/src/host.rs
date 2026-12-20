@@ -6,16 +6,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout;
+use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::fit::Edit;
 use dreamer_core::sink::{
     self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
     PieceKey, ProposalDraft, Resolved, Routed, SinkLedger, TargetRef,
 };
-use dreamer_core::{CanonicalRepo, sha256_hex};
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
-    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
+    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, TurnPurpose,
+    WireMessage, WireUsage,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -23,8 +25,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::llm::{ChatRequest, Llm, Metered, Stage};
+use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage};
 use crate::local::Snapshot;
+use crate::store::Store;
+use crate::store::types::NewTurn;
 
 /// A frame larger than this is not read: a model turn with the whole history stays far below.
 const MAX_FRAME: u64 = 64 << 20;
@@ -52,12 +56,20 @@ pub struct ScopeLog {
     pub failures: Vec<String>,
 }
 
+/// What `resolve_target` answered for one target.
+#[derive(Clone)]
+enum Receipt {
+    File(Box<Resolved>),
+    Scope(Box<sink::ResolvedScope>),
+}
+
 /// One scope's sink state across the agent's tool calls.
 pub struct ScopeHost {
     ctx: BatchContext,
+    floor: TeamFloor,
     ledger: SinkLedger,
     /// What `resolve_target` returned per target, which `submit` must match.
-    resolved: BTreeMap<String, Resolved>,
+    resolved: BTreeMap<String, Receipt>,
     repo: Option<CanonicalRepo>,
     owner: OwnerId,
     snapshot: Option<Arc<Snapshot>>,
@@ -67,10 +79,16 @@ pub struct ScopeHost {
 }
 
 impl ScopeHost {
-    pub fn new(ctx: BatchContext, owner: OwnerId, snapshot: Option<Arc<Snapshot>>) -> Self {
+    pub fn new(
+        ctx: BatchContext,
+        floor: TeamFloor,
+        owner: OwnerId,
+        snapshot: Option<Arc<Snapshot>>,
+    ) -> Self {
         Self {
             repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
             ctx,
+            floor,
             ledger: SinkLedger::default(),
             resolved: BTreeMap::new(),
             owner,
@@ -97,6 +115,7 @@ impl ScopeHost {
             }
             ipc::TargetRef::PersonalSkill { name } => TargetRef::PersonalSkill { owner, name },
             ipc::TargetRef::PersonalRule => TargetRef::PersonalRule { owner },
+            ipc::TargetRef::RepoHandoff => TargetRef::RepoHandoff { repo: repo()? },
         })
     }
 
@@ -120,7 +139,7 @@ impl ScopeHost {
         if let Some(text) = snapshot.base(&path).transpose()? {
             self.ctx.frozen.push(FrozenTarget {
                 destination,
-                hash: ContentHash(sha256_hex(text.as_bytes())),
+                hash: ContentHash::of_text(&text),
                 text,
                 protected: Vec::new(),
             });
@@ -134,7 +153,7 @@ impl ScopeHost {
         let Some(snapshot) = self.snapshot.clone() else {
             return;
         };
-        for value in checkout::lookups(&draft.grounding) {
+        for checkout::Lookup { value, .. } in checkout::lookups(&draft.grounding) {
             if !self.looked_up.insert(value.clone()) {
                 continue;
             }
@@ -150,11 +169,10 @@ impl ScopeHost {
 
     pub fn resolve_target(&mut self, args: ResolveTargetArgs) -> ResolveTargetResult {
         let shown = json!(args.target);
-        let abstain = |host: &mut Self, abstain: sink::Abstain| {
-            let reason = abstain.to_string();
+        let abstain = |host: &mut Self, code: String, reason: String| {
             host.log.abstained.push(Turned {
                 target: shown.clone(),
-                code: code_of(&abstain),
+                code,
                 reason: reason.clone(),
                 insight_ids: Vec::new(),
                 edits: Vec::new(),
@@ -163,35 +181,52 @@ impl ScopeHost {
         };
         let target = match self.sink_target(&args.target) {
             Ok(target) => target,
-            Err(a) => return abstain(self, a),
+            Err(a) => return abstain(self, code_of(&a), a.to_string()),
         };
         if let Err(unreadable) = self.freeze(&target) {
             let reason = unreadable.to_string();
-            self.log.abstained.push(Turned {
-                target: shown,
-                code: reason.split(':').next().unwrap_or_default().to_owned(),
-                reason: reason.clone(),
-                insight_ids: Vec::new(),
-                edits: Vec::new(),
-            });
-            return ResolveTargetResult::Abstain { reason };
+            let code = reason.split(':').next().unwrap_or_default().to_owned();
+            return abstain(self, code, reason);
         }
         let citations = piece_keys(&args.citations);
-        match sink::resolve(&target, &citations, &self.ledger, &self.ctx) {
-            Ok(resolved) => {
-                let result = ResolveTargetResult::Resolved {
-                    destination: resolved.destination.to_string(),
-                    base_text: resolved.base.text().to_owned(),
-                    base_hash: match &resolved.base {
-                        sink::Base::Existing { hash, .. } => hash.0.clone(),
-                        sink::Base::New | sink::Base::Unread => String::new(),
+        let resolved = match &target {
+            TargetRef::RepoHandoff { .. } => {
+                sink::resolve_scope(&target, &citations, &self.ctx, self.floor)
+                    .map(|r| Receipt::Scope(Box::new(r)))
+            }
+            TargetRef::RepoFile { .. }
+            | TargetRef::RepoSkill { .. }
+            | TargetRef::PersonalSettings { .. }
+            | TargetRef::PersonalSkill { .. }
+            | TargetRef::PersonalRule { .. } => {
+                sink::resolve(&target, &citations, &self.ledger, &self.ctx, self.floor)
+                    .map(|r| Receipt::File(Box::new(r)))
+            }
+        };
+        match resolved {
+            Ok(receipt) => {
+                let result = match &receipt {
+                    Receipt::File(resolved) => ResolveTargetResult::Resolved {
+                        destination: resolved.destination.to_string(),
+                        base_text: resolved.base.text().to_owned(),
+                        base_hash: match &resolved.base {
+                            sink::Base::Existing { hash, .. } => hash.0.clone(),
+                            sink::Base::New | sink::Base::Unread => String::new(),
+                        },
+                        base_tokens: resolved.base_tokens,
+                        context_cap_tokens: resolved.context_cap_tokens,
+                        remaining_budget_tokens: resolved.remaining_budget_tokens,
+                        remaining_growth_tokens: resolved.remaining_growth_tokens,
                     },
-                    remaining_budget_lines: resolved.remaining_budget.0,
+                    Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
+                        destination: resolved.destination.to_string(),
+                        budget_tokens: resolved.budget_tokens.0,
+                    },
                 };
-                self.resolved.insert(target_key(&target), resolved);
+                self.resolved.insert(target_key(&target), receipt);
                 result
             }
-            Err(a) => abstain(self, a),
+            Err(a) => abstain(self, code_of(&a), a.to_string()),
         }
     }
 
@@ -209,20 +244,67 @@ impl ScopeHost {
             });
             SubmitProposalResult::Rejected { reason }
         };
-        let target = match self.sink_target(&args.target) {
-            Ok(target) => target,
+        let targets = self.sink_target(&args.target).and_then(|primary| {
+            let additional = args
+                .additional_files
+                .iter()
+                .map(|f| self.sink_target(&f.target))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((primary, additional))
+        });
+        let (primary, additional) = match targets {
+            Ok(targets) => targets,
             Err(a) => return reject(self, code_of(&a), a.to_string()),
         };
-        let draft = draft_of(args, target);
-        let Some(resolved) = self.resolved.get(&target_key(&draft.target)).cloned() else {
+        let receipts: Option<Vec<Receipt>> = std::iter::once(&primary)
+            .chain(&additional)
+            .map(|t| self.resolved.get(&target_key(t)).cloned())
+            .collect();
+        let Some(receipts) = receipts else {
             return reject(
                 self,
                 "not_resolved".into(),
-                "call resolve_target for this target first".into(),
+                "call resolve_target for every target first, each additional file too".into(),
             );
         };
+        let draft = draft_of(args, primary, additional);
         self.index_grounding(&draft);
-        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx) {
+        let additional: Vec<Resolved> = receipts[1..]
+            .iter()
+            .filter_map(|r| match r {
+                Receipt::File(resolved) => Some(resolved.as_ref().clone()),
+                Receipt::Scope(_) => None,
+            })
+            .collect();
+        let routed = match &receipts[0] {
+            Receipt::File(resolved) => sink::submit(
+                &draft,
+                resolved,
+                &additional,
+                &mut self.ledger,
+                &self.ctx,
+                self.floor,
+            ),
+            Receipt::Scope(resolved) => {
+                sink::submit_handoff(&draft, resolved, &self.ctx, self.floor)
+            }
+        };
+        // A handoff takes no ledger room, so only its issue keeps a run from handing the same
+        // problem to the same owner twice; as the hosted Curator does.
+        let repeated = |r: &sink::Routed| {
+            r.change == ChangeKind::Handoff
+                && self
+                    .log
+                    .routed
+                    .iter()
+                    .any(|p| p.change == ChangeKind::Handoff && p.intent_key == r.intent_key)
+        };
+        match routed {
+            Ok(routed) if repeated(&routed) => reject(
+                self,
+                "duplicate_handoff".into(),
+                "this run already handed this problem off to the same owner".into(),
+            ),
             Ok(routed) => {
                 let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
                 self.log.routed.push(routed);
@@ -243,16 +325,41 @@ fn edit_of(e: ipc::EditPart) -> Edit {
     }
 }
 
-fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
+/// `additional` are the sink targets of `args.additional_files`, in order.
+fn draft_of(
+    args: SubmitProposalArgs,
+    target: TargetRef,
+    additional: Vec<TargetRef>,
+) -> ProposalDraft {
     ProposalDraft {
         change: match args.change {
             ipc::Change::Rule => ChangeKind::Rule,
             ipc::Change::SkillEdit => ChangeKind::SkillEdit,
             ipc::Change::NewSkill => ChangeKind::NewSkill,
             ipc::Change::Setup => ChangeKind::Setup,
+            ipc::Change::Handoff => ChangeKind::Handoff,
         },
         target,
         edits: args.edits.into_iter().map(edit_of).collect(),
+        additional_files: args
+            .additional_files
+            .into_iter()
+            .zip(additional)
+            .map(|(f, target)| sink::FileEdits {
+                target,
+                edits: f.edits.into_iter().map(edit_of).collect(),
+            })
+            .collect(),
+        handoff: args.handoff.map(|h| sink::HandoffBrief {
+            title: h.title,
+            owner: match h.owner {
+                ipc::HandoffOwner::CodingAgent => sink::HandoffOwner::CodingAgent,
+                ipc::HandoffOwner::Human => sink::HandoffOwner::Human,
+            },
+            problem: h.problem,
+            recommended_action: h.recommended_action,
+            done_condition: h.done_condition,
+        }),
         references: args
             .references
             .into_iter()
@@ -275,6 +382,7 @@ fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
                     ipc::GroundingKind::Skill => GroundingKind::Skill,
                     ipc::GroundingKind::Table => GroundingKind::Table,
                     ipc::GroundingKind::Route => GroundingKind::Route,
+                    ipc::GroundingKind::Evidence => GroundingKind::Evidence,
                 },
                 value: g.value,
             })
@@ -307,11 +415,13 @@ fn code_of(error: &impl Serialize) -> String {
 // ---------------------------------------------------------------------------------------------
 // The socket
 
-/// A scope's Curator turns and sink outcomes under `curator/<scope>/`, written as each comes.
+/// A scope's Curator turns and sink outcomes under `curator/<scope>/`, written as each comes;
+/// with a store, each turn and host answer also goes to the scope's trajectory there.
 pub struct TurnLog {
     artifacts: Artifacts,
     dir: String,
     turns: AtomicUsize,
+    trajectory: Option<(Arc<dyn Store>, String)>,
 }
 
 impl TurnLog {
@@ -320,6 +430,85 @@ impl TurnLog {
             artifacts,
             dir,
             turns: AtomicUsize::new(0),
+            trajectory: None,
+        }
+    }
+
+    /// The same log, also writing to the trajectory with this id in this store.
+    pub fn storing(self, trajectory: Option<(Arc<dyn Store>, String)>) -> Self {
+        Self { trajectory, ..self }
+    }
+
+    /// A turn as `DreamerTrajectoryTurnSchema` keeps it: what it added after the agent's last
+    /// answer, and what the model answered. A store that fails loses only the trajectory.
+    fn store_turn(
+        &self,
+        purpose: TurnPurpose,
+        messages: &[WireMessage],
+        result: &Result<ChatReply, LlmError>,
+    ) {
+        let Some((store, id)) = &self.trajectory else {
+            return;
+        };
+        let since = messages
+            .iter()
+            .rposition(|m| matches!(m, WireMessage::Assistant { .. }))
+            .map_or(0, |i| i + 1);
+        let input: Vec<Value> = messages[since..]
+            .iter()
+            .filter_map(|m| match m {
+                WireMessage::User { content } => Some(json!({"role": "user", "content": content})),
+                WireMessage::Tool {
+                    tool_call_id,
+                    name,
+                    content,
+                    is_error,
+                } => Some(json!({
+                    "role": "tool",
+                    "toolCallId": tool_call_id,
+                    "name": name,
+                    "content": content,
+                    "isError": is_error,
+                })),
+                WireMessage::System { .. } | WireMessage::Assistant { .. } => None,
+            })
+            .collect();
+        let output = match result {
+            Ok(reply) => json!({
+                "kind": "answered",
+                "content": reply.content,
+                "toolCalls": reply.tool_calls.iter().map(|c| json!({
+                    "id": c.id,
+                    "name": c.name,
+                    "arguments": c.arguments,
+                })).collect::<Vec<_>>(),
+                "usage": {
+                    "inputTokens": reply.usage.input_tokens,
+                    "outputTokens": reply.usage.output_tokens,
+                },
+            }),
+            Err(_) => json!({"kind": "failed", "reason": "model_failed"}),
+        };
+        let turn = NewTurn {
+            purpose: match purpose {
+                TurnPurpose::Agent => "agent",
+                TurnPurpose::Compaction => "compaction",
+            }
+            .to_owned(),
+            input: (!input.is_empty()).then_some(Value::Array(input)),
+            output,
+        };
+        if let Err(e) = store.add_turn(id, &turn) {
+            eprintln!("\ncannot keep a curator turn: {e}");
+        }
+    }
+
+    fn store_host_result(&self, call_id: &str, result: &Value) {
+        let Some((store, id)) = &self.trajectory else {
+            return;
+        };
+        if let Err(e) = store.add_host_result(id, call_id, result) {
+            eprintln!("\ncannot keep a host tool's answer: {e}");
         }
     }
 
@@ -400,7 +589,7 @@ impl<L: Llm> Relay<L> {
         };
         let reply = reply.unwrap_or_else(|error| {
             lock(&self.host).log.failures.push(error.clone());
-            json!({ "error": error })
+            json!(ipc::ErrorReply { error })
         });
         let mut frame = reply.to_string();
         frame.push('\n');
@@ -419,12 +608,19 @@ impl<L: Llm> Relay<L> {
         }
         match frame.get("hostTool").is_some() {
             true => {
+                let call_id = frame
+                    .get("toolCallId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 // The sink is pure, but grounding lookups run `git grep`: off the runtime.
                 let host = Arc::clone(&self.host);
                 let reply = tokio::task::spawn_blocking(move || host_tool(&host, frame))
                     .await
                     .map_err(|e| format!("the host tool panicked: {e}"))?;
                 self.log.sink(&lock(&self.host).log);
+                if let (Some(call_id), Ok(reply)) = (&call_id, &reply) {
+                    self.log.store_host_result(call_id, &reply["result"]);
+                }
                 reply
             }
             false => self.model_turn(frame).await,
@@ -435,6 +631,7 @@ impl<L: Llm> Relay<L> {
         let request: ChatTurnRequest =
             serde_json::from_value(frame).map_err(|_| "invalid model turn frame".to_owned())?;
         let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
+        let (purpose, messages) = (request.purpose, request.messages.clone());
         let mut turn = json!({
             "messages": request.messages,
             "tools": tools,
@@ -453,6 +650,7 @@ impl<L: Llm> Relay<L> {
             Err(e) => json!({ "error": e.to_string() }),
         };
         self.log.turn(&turn);
+        self.log.store_turn(purpose, &messages, &result);
         let reply = result.map_err(|e| format!("the model call failed: {e}"))?;
         let reply = ChatTurnReply {
             content: reply.content,

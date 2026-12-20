@@ -1,6 +1,18 @@
+import type {
+  DreamerApplyState,
+  DreamerChangeKind,
+  DreamerProposalBody,
+  DreamerSinkId,
+} from "@archestra/shared/dreamer";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type { DreamerApplyState, DreamerSinkId } from "@/types/dreamer";
+import type { DreamerPieceRef } from "@/types/dreamer";
+import {
+  proposalCanonicalRepo,
+  proposalCitesOnly,
+  proposalPieces,
+  proposalRecordIds,
+} from "./dreamer-visibility";
 
 type ApplyRow = typeof schema.dreamerAppliesTable.$inferSelect;
 
@@ -9,18 +21,18 @@ class DreamerApplyModel {
   /**
    * Take the proposal for an apply: a new row, or the row of a failed apply,
    * or of one that stopped inside its Sink (running, with no link, not
-   * touched since `staleBefore`). Null when another apply holds it: it is
-   * running or done, and a second click must not apply it twice.
+   * touched since `staleBefore`). When another apply holds it (running or
+   * done: a second click must not apply it twice), that apply as it is now.
    */
-  static async claim(params: {
+  static async claimOrCurrent(params: {
     organizationId: string;
     proposalId: string;
     sink: DreamerSinkId;
     userId: string;
     staleBefore: Date;
-  }): Promise<ApplyRow | null> {
+  }): Promise<DreamerApplyClaim> {
     const table = schema.dreamerAppliesTable;
-    const [row] = await db
+    const [claimed] = await db
       .insert(table)
       .values({
         organizationId: params.organizationId,
@@ -50,7 +62,10 @@ class DreamerApplyModel {
         ),
       })
       .returning();
-    return row ?? null;
+    if (claimed) return { claimed: true, apply: claimed };
+    const current = await DreamerApplyModel.findForProposal(params);
+    if (!current) throw new Error(`No apply of proposal ${params.proposalId}`);
+    return { claimed: false, apply: current };
   }
 
   /**
@@ -84,6 +99,51 @@ class DreamerApplyModel {
     await db
       .delete(table)
       .where(and(eq(table.id, id), eq(table.state, "undoing")));
+  }
+
+  /**
+   * Keep how the person's computer applied the proposal, in one write that
+   * never replaces a done or undoing apply: two reports of one apply race,
+   * and a late failure must not reopen an applied change. Such an apply is
+   * returned as it is.
+   */
+  static async saveDeviceResult(params: {
+    organizationId: string;
+    proposalId: string;
+    sink: DreamerSinkId;
+    userId: string;
+    result: { state: "done" } | { state: "failed"; error: string };
+  }): Promise<ApplyRow> {
+    const table = schema.dreamerAppliesTable;
+    const fields = {
+      sink: params.sink,
+      state: params.result.state,
+      url: null,
+      error: params.result.state === "failed" ? params.result.error : null,
+      // When the change landed: `updatedAt` moves on a failed undo too.
+      ref:
+        params.result.state === "done"
+          ? { appliedAt: new Date().toISOString() }
+          : null,
+      userId: params.userId,
+    };
+    const [saved] = await db
+      .insert(table)
+      .values({
+        ...fields,
+        organizationId: params.organizationId,
+        proposalId: params.proposalId,
+      })
+      .onConflictDoUpdate({
+        target: table.proposalId,
+        set: { ...fields, updatedAt: new Date() },
+        setWhere: inArray(table.state, ["running", "failed"]),
+      })
+      .returning();
+    if (saved) return saved;
+    const current = await DreamerApplyModel.findForProposal(params);
+    if (!current) throw new Error(`No apply of proposal ${params.proposalId}`);
+    return current;
   }
 
   /**
@@ -155,8 +215,96 @@ class DreamerApplyModel {
         ),
       );
   }
+
+  /**
+   * The done applies of one scope's own proposals: a
+   * repository's team proposals whose live citations bind to it, opened as
+   * pull requests; or a person's personal proposals whose live citations are
+   * all theirs, applied on their computer. Nothing of another scope: a
+   * repository's list never holds a person's own change.
+   */
+  static async findDoneOfScope(params: {
+    organizationId: string;
+    scope: { repo: string } | { owner: string };
+    /** Only the applies of these proposals, when given. */
+    proposalIds?: string[];
+  }): Promise<ApplyRow[]> {
+    const applies = schema.dreamerAppliesTable;
+    const proposals = schema.dreamerProposalsTable;
+    const ofScope =
+      "repo" in params.scope
+        ? and(
+            eq(proposals.scope, "team"),
+            eq(applies.sink, "pull_request"),
+            sql`${proposalCanonicalRepo()} = ${params.scope.repo}`,
+          )
+        : and(
+            eq(proposals.scope, "personal"),
+            eq(applies.sink, "archestra_cli"),
+            // Applied on this person's computer, not only cited by them now.
+            eq(applies.userId, params.scope.owner),
+            proposalCitesOnly(params.scope.owner),
+          );
+    if (params.proposalIds?.length === 0) return [];
+    const rows = await db
+      .select({ apply: applies })
+      .from(applies)
+      .innerJoin(proposals, eq(proposals.id, applies.proposalId))
+      .where(
+        and(
+          eq(applies.organizationId, params.organizationId),
+          eq(proposals.organizationId, params.organizationId),
+          eq(applies.state, "done"),
+          params.proposalIds
+            ? inArray(applies.proposalId, params.proposalIds)
+            : undefined,
+          ofScope,
+        ),
+      );
+    return rows.map((row) => row.apply);
+  }
+
+  /**
+   * What each of the proposals says and rests on, for a scope's landed
+   * proposals once they are chosen: the aggregates are read for these alone.
+   */
+  static async findLandedBasis(params: {
+    organizationId: string;
+    proposalIds: string[];
+  }): Promise<
+    Array<{
+      proposalId: string;
+      changeKind: DreamerChangeKind;
+      body: DreamerProposalBody;
+      /** The records the proposal rests on (`proposalRecordIds`). */
+      recordIds: string[];
+      /** Its live citations' pieces, of which a superseded cut has no record. */
+      pieces: DreamerPieceRef[];
+    }>
+  > {
+    if (params.proposalIds.length === 0) return [];
+    const proposals = schema.dreamerProposalsTable;
+    return db
+      .select({
+        proposalId: proposals.id,
+        changeKind: proposals.changeKind,
+        body: proposals.body,
+        recordIds: proposalRecordIds(),
+        pieces: proposalPieces(),
+      })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.organizationId, params.organizationId),
+          inArray(proposals.id, params.proposalIds),
+        ),
+      );
+  }
 }
 
 export default DreamerApplyModel;
 
 export type { ApplyRow as DreamerApplyRow };
+
+/** Whether this call took the proposal for its apply, and that apply. */
+type DreamerApplyClaim = { claimed: boolean; apply: ApplyRow };

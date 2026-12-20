@@ -1,6 +1,10 @@
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import ConnectionSetupModel from "@/models/connection-setup";
-import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import {
+  authenticateArchestraCliConnectToken,
+  issueArchestraCliGrantForSetups,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import { desktopTunnelService } from "@/services/desktop-mcp/desktop-tunnel";
 import { sessionUploadService } from "@/services/session-upload";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -74,6 +78,69 @@ describe("POST /api/desktop-devices/grant", () => {
     expect(again.statusCode).toBe(200);
     await expect(
       desktopTunnelService.authenticate({ tunnelId, deviceKey }),
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  test("without a key, the connect tokens of the grant authenticate the device: one credential", async () => {
+    const token = await connectToken();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/desktop-devices/grant",
+      payload: {
+        token,
+        deviceName: "MBP-0142",
+        platform: "macos",
+        withoutKey: true,
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    const body = response.json<{ deviceKey?: string; tunnelId: string }>();
+    expect(body.deviceKey).toBeUndefined();
+    // The tunnel and the session uploads take the grant's connect token.
+    const device = await desktopTunnelService.authenticate({
+      tunnelId: body.tunnelId,
+      deviceKey: token,
+    });
+    expect(device).toMatchObject({ userId: user.id, organizationId });
+    const caller = await sessionUploadService.caller(`Bearer ${token}`);
+    expect(caller.desktopDeviceId).toBe(device.id);
+    // Another person's tunnel is not this token's.
+    await expect(
+      desktopTunnelService.authenticate({
+        tunnelId: desktopTunnelService.tunnelIdForDevice(crypto.randomUUID()),
+        deviceKey: token,
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    // A token of another grant of the same person (another computer) is
+    // not the device's: the device is bound to the grant that registered it.
+    const other = await connectToken();
+    await expect(
+      sessionUploadService.caller(`Bearer ${other}`),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    // The grant revoked (the Connect page's Revoke): the device stops too.
+    const subject = await authenticateArchestraCliConnectToken(token);
+    await revokeArchestraCliGrant(subject.grantId);
+    await expect(
+      desktopTunnelService.authenticate({
+        tunnelId: body.tunnelId,
+        deviceKey: token,
+      }),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    await expect(
+      sessionUploadService.caller(`Bearer ${token}`),
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  test("a grant token does not authenticate a device that has a key", async () => {
+    const token = await connectToken();
+    const response = await register(token);
+    expect(response.statusCode).toBe(200);
+    const { tunnelId } = response.json<{ tunnelId: string }>();
+    await expect(
+      desktopTunnelService.authenticate({ tunnelId, deviceKey: token }),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    await expect(
+      sessionUploadService.caller(`Bearer ${token}`),
     ).rejects.toMatchObject({ statusCode: 401 });
   });
 

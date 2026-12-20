@@ -559,6 +559,9 @@ export function useUpdateSecuritySettings(
       if (!updatedOrganization) return;
       queryClient.setQueryData(organizationKeys.details(), updatedOrganization);
       queryClient.invalidateQueries({ queryKey: ["config"] });
+      // Each blob provider reports whether file storage writes to it.
+      // The literal key: blob-provider.query imports this module.
+      queryClient.invalidateQueries({ queryKey: ["blob-providers"] });
       toast.success(onSuccessMessage);
     },
   });

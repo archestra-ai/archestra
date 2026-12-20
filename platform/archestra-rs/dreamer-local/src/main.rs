@@ -12,10 +12,14 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use dreamer_local::artifacts::Artifacts;
+use dreamer_local::job::{PIPELINE_VERSION, StoreProgress, run_end};
 use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
 use dreamer_local::local::{RepoRef, SessionQuery};
-use dreamer_local::pipeline::{self, Config, Models};
+use dreamer_local::pipeline::{self, Config, Hooks, Models};
 use dreamer_local::report;
+use dreamer_local::store::types::NewRun;
+use dreamer_local::store::{SqliteStore, Store};
+use dreamer_local::writer::RunStore;
 
 /// Run the Dreamer over local Claude Code sessions and print the paths of its report.
 #[derive(Parser)]
@@ -88,16 +92,16 @@ struct RunArgs {
     /// Proposals shown in proposals.md
     #[arg(long, default_value_t = 20)]
     top: usize,
+    /// A SQLite database to keep the run in as each stage ends (runs, records, insights,
+    /// proposals, trajectories), created if missing [default: the run folder only]
+    #[arg(long, value_name = "PATH")]
+    db: Option<PathBuf>,
     /// Model turns per curator scope
     #[arg(long, default_value = "200")]
     curator_max_turns: NonZeroUsize,
     /// Seconds per curator scope
     #[arg(long, default_value = "2400")]
     curator_timeout: NonZeroU64,
-}
-
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 const KEY_ENV: &str = "OPENROUTER_API_KEY";
@@ -124,6 +128,21 @@ fn client(cli: &RunArgs) -> Result<OpenRouter, String> {
     // SAFETY: as above.
     unsafe { std::env::remove_var(KEY_FILE_ENV) };
     client.map_err(|e| e.to_string())
+}
+
+/// The database at `path` with a new run in it.
+fn open_run(path: &std::path::Path, limit: Option<NonZeroUsize>) -> Result<RunStore, String> {
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(path).map_err(|e| e.to_string())?);
+    let run = store
+        .start_run(NewRun {
+            pipeline_version: PIPELINE_VERSION.to_owned(),
+            sessions_limit: limit.and_then(|n| i64::try_from(n.get()).ok()),
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(RunStore {
+        store,
+        run_id: run.id,
+    })
 }
 
 fn render(report: PathBuf, out: Option<PathBuf>) -> ExitCode {
@@ -153,26 +172,19 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Some(home) = home() else {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         eprintln!("HOME is not set");
         return ExitCode::from(2);
     };
-    let llm = match client(&cli) {
-        Ok(llm) => llm,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
+    let Ok(llm) = client(&cli).inspect_err(|e| eprintln!("{e}")) else {
+        return ExitCode::from(2);
     };
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
+    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-    {
-        Ok(runtime) => runtime,
-        Err(e) => {
-            eprintln!("cannot start the runtime: {e}");
-            return ExitCode::FAILURE;
-        }
+        .inspect_err(|e| eprintln!("cannot start the runtime: {e}"))
+    else {
+        return ExitCode::FAILURE;
     };
     runtime.block_on(run(cli, home, llm))
 }
@@ -181,19 +193,13 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
     // Before any paid call: a model OpenRouter does not list, or lists without a fixed price,
     // fails the run for free.
     let ids = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);
-    let listed = match models(&ids).await {
-        Ok(listed) => listed,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
+    let Ok(listed) = models(&ids).await.inspect_err(|e| eprintln!("{e}")) else {
+        return ExitCode::from(2);
     };
-    let artifacts = match Artifacts::fresh_run(&cli.out) {
-        Ok(artifacts) => artifacts,
-        Err(e) => {
-            eprintln!("cannot write to {}: {e}", cli.out.display());
-            return ExitCode::FAILURE;
-        }
+    let Ok(artifacts) = Artifacts::fresh_run(&cli.out)
+        .inspect_err(|e| eprintln!("cannot write to {}: {e}", cli.out.display()))
+    else {
+        return ExitCode::FAILURE;
     };
     eprintln!("writing to {}", artifacts.root().display());
     let curator_context_window = listed
@@ -201,27 +207,40 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
         .and_then(|m| m.context_length)
         .and_then(NonZeroU64::new);
     let prices = listed.into_iter().map(|(id, m)| (id, m.price)).collect();
-    let llm = Arc::new(Metered::new(llm.priced(prices)));
+    let stored = match &cli.db {
+        None => None,
+        Some(path) => match open_run(path, cli.limit) {
+            Ok(stored) => Some(stored),
+            Err(e) => {
+                eprintln!("cannot keep the run in {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let llm = Metered::new(llm.priced(prices));
+    let llm = Arc::new(match &stored {
+        Some(s) => llm.reporting(Arc::new(StoreProgress::new(
+            Arc::clone(&s.store),
+            &s.run_id,
+        ))),
+        None => llm,
+    });
     let config = Config {
         sessions: SessionQuery {
             dir: cli
                 .sessions
-                .clone()
                 .unwrap_or_else(|| home.join(".claude/projects")),
-            project: cli.project.clone(),
+            project: cli.project,
             limit: cli.limit.map(NonZeroUsize::get),
             window_days: cli.days,
         },
-        repos: cli.repos.clone(),
-        repo_ref: cli
-            .repo_ref
-            .clone()
-            .map_or(RepoRef::OriginDefault, RepoRef::Local),
+        repos: cli.repos,
+        repo_ref: cli.repo_ref.map_or(RepoRef::OriginDefault, RepoRef::Local),
         home,
         models: Models {
-            miner: cli.miner_model.clone(),
-            grouper: cli.grouper_model.clone(),
-            curator: cli.curator_model.clone(),
+            miner: cli.miner_model,
+            grouper: cli.grouper_model,
+            curator: cli.curator_model,
         },
         jobs: cli.jobs,
         curator_max_turns: cli.curator_max_turns,
@@ -230,15 +249,22 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
         min_people: cli.min_people,
         artifacts,
     };
-    let result = pipeline::run(&config, Arc::clone(&llm)).await;
+    let hooks = Hooks {
+        store: stored.clone(),
+        ..Hooks::default()
+    };
+    let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
     let stages = llm.stats();
-    let run = match result {
-        Ok(run) => run,
-        Err(e) => {
-            let spent = total_cost(&stages);
-            eprintln!("the run failed: {e} (spent ${spent:.4})");
-            return ExitCode::FAILURE;
-        }
+    if let Some(s) = &stored
+        && let Err(e) = s.store.end_run(&s.run_id, &run_end(&result, &stages))
+    {
+        eprintln!("cannot keep the run's end: {e}");
+    }
+    let Ok(run) = result.inspect_err(|e| {
+        let spent = total_cost(&stages);
+        eprintln!("the run failed: {e} (spent ${spent:.4})");
+    }) else {
+        return ExitCode::FAILURE;
     };
     let out = config.artifacts.root();
     match report::write(out, &config.models, &stages, &run, cli.top) {

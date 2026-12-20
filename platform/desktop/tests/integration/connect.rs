@@ -949,3 +949,171 @@ fn crash_and_recover(name: &str, plan: &Plan, step: usize) {
         "{name}: the recovery left a change"
     );
 }
+
+/// What of the setup of `plan` is still in the files of the app: each key
+/// it sets and each plugin it installs that does not hold what the person
+/// had `before`, and each line that names the deployment, the program, the
+/// marketplace, or a value the plan adds to a list or a text. The launch
+/// check (the profile files and `.archestra`) aside.
+fn marks_left(
+    computer: &Computer,
+    plan: &Plan,
+    before: &BTreeMap<String, Option<Vec<u8>>>,
+) -> Vec<String> {
+    let host = reqwest::Url::parse(&plan.base_url)
+        .expect("the address of the plan")
+        .host_str()
+        .expect("a host")
+        .to_owned();
+    let mut marks = vec![host, ".archestra/bin/archestra".to_owned()];
+    for step in &plan.steps {
+        match &step.action {
+            Action::ClaudeCodeMarketplace(marketplace) | Action::CodexMarketplace(marketplace) => {
+                marks.push(format!("@{}", marketplace.name))
+            }
+            Action::JsonListAdd(list) => marks.extend(list.values.iter().cloned()),
+            Action::JsonStringLines(lines) => marks.extend(lines.lines.iter().cloned()),
+            _ => {}
+        }
+    }
+    let mut hits = Vec::new();
+    let file_of = |file: &archestra_desktop::connect::plan::PathRef| {
+        use archestra_desktop::connect::Base;
+        let home = computer.home();
+        let base = match file.base {
+            Base::Home | Base::ClaudeConfigHome => home,
+            Base::ArchestraDir => home.join(".archestra"),
+            Base::ClaudeConfigDir => home.join(".claude"),
+            Base::CodexHome => home.join(".codex"),
+        };
+        base.join(&file.rel)
+    };
+    for step in &plan.steps {
+        let (file, at) = match &step.action {
+            Action::JsonSet(set) | Action::TomlSet(set) => (&set.file, &set.at),
+            Action::JsonSetProgramCommand(set) => (&set.file, &set.at),
+            Action::Command(command) => match &command.present {
+                Some(present) => (&present.file, &present.at),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let path = file_of(file);
+        let name = path
+            .strip_prefix(computer.home())
+            .expect("inside")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let now = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| parse_at(&path, &bytes, at));
+        let had = before
+            .get(&name)
+            .and_then(Option::as_ref)
+            .and_then(|bytes| parse_at(&path, bytes, at));
+        if let Some(now) = now.filter(|now| Some(now) != had.as_ref()) {
+            hits.push(format!("{name}: {} = {now}", at.join(".")));
+        }
+    }
+    for (path, bytes) in computer.tree() {
+        let Some(bytes) = bytes else { continue };
+        if path.starts_with(".archestra/")
+            || [".bashrc", ".profile", ".zshrc"].contains(&path.as_str())
+            || path.ends_with(".ps1")
+        {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for line in text.lines() {
+            if marks.iter().any(|mark| line.contains(mark.as_str())) {
+                hits.push(format!("{path}: {}", line.trim()));
+            }
+        }
+        if path.contains("/marketplaces/") {
+            hits.push(format!("{path}: (marketplace file)"));
+        }
+    }
+    hits
+}
+
+/// The value at `at` in a JSON or TOML file.
+fn parse_at(path: &Path, bytes: &[u8], at: &[String]) -> Option<Value> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension == "toml")
+    {
+        return archestra_desktop::connect::toml_text::TomlDoc::parse(bytes)
+            .ok()?
+            .get(at);
+    }
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    at.iter()
+        .try_fold(&value, |value, key| value.get(key))
+        .cloned()
+}
+
+/// An earlier setup that no receipt keeps (its receipt is gone): a connect
+/// takes it over, and the disconnect leaves nothing of either, in every
+/// part of every plan.
+#[test]
+fn an_earlier_setup_that_no_receipt_keeps_goes_with_the_disconnect() {
+    let mut failures = String::new();
+    for (name, plan) in plans() {
+        let computer = Computer::for_plan(&plan, false);
+        let before = computer.tree();
+        let run = Run::new(&computer, true);
+        run.connect(&plan)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        std::fs::remove_file(
+            computer
+                .home()
+                .join(format!(".archestra/connections/{}.json", plan.client_id)),
+        )
+        .expect("receipt");
+        run.connect(&plan)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        run.disconnect(&plan.client_id);
+        let hits = marks_left(&computer, &plan, &before);
+        if !hits.is_empty() {
+            failures.push_str(&format!("===== {name}\n{}\n", hits.join("\n")));
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// An earlier setup that no receipt keeps, and a connect with every part
+/// the person chooses off: the connect takes out what that setup left of
+/// them.
+#[test]
+fn an_earlier_setup_of_the_parts_that_are_off_goes_with_a_connect() {
+    use archestra_desktop::connect::plan::Part;
+    let off = vec![Part::Proxy, Part::Tools, Part::Skills, Part::Plugins];
+    let mut failures = String::new();
+    for (name, plan) in plans() {
+        let receipt = format!(".archestra/connections/{}.json", plan.client_id);
+        let computer = Computer::for_plan(&plan, false);
+        let before = computer.tree();
+        let run = Run::new(&computer, true);
+        run.connect(&plan)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        std::fs::remove_file(computer.home().join(&receipt)).expect("receipt");
+        let engine = run.engine();
+        let mut session = engine.open(app_for(&plan.client_id)).expect("open");
+        session
+            .connect(
+                &plan.without_parts(&off),
+                &ConnectRequest {
+                    base_url: plan.base_url.clone(),
+                    adopted: Vec::new(),
+                    off: off.clone(),
+                },
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        drop(session);
+        let hits = marks_left(&computer, &plan, &before);
+        if !hits.is_empty() {
+            failures.push_str(&format!("===== {name}\n{}\n", hits.join("\n")));
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
+}

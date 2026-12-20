@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
+import { DreamerProposalBodySchema } from "@archestra/shared/dreamer";
 import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
@@ -16,10 +18,12 @@ import {
 } from "@/models";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
+import DreamerApplyModel from "@/models/dreamer-apply";
+import { dreamerEvidence, dreamerPromptHash } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import TaskModel from "@/models/task";
 import {
@@ -27,11 +31,14 @@ import {
   signedInDevice,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
-import { afterAll, beforeAll, describe, expect, test } from "@/test";
+import { afterAll, test as base, beforeAll, describe, expect } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
-import { handleDreamerRun, handleLegacyDreamerRun } from "./dreamer-job";
+import { handleDreamerRun } from "./dreamer-job";
+import { LANE_TOO_LARGE_MESSAGE } from "./dreamer-pipeline/stages/prepare";
 import { getDreamerSettings } from "./dreamer-settings";
 
 const BASE_URL = "https://llm.test/v1";
@@ -217,6 +224,7 @@ type AgentBrief = {
   canonical_repo: string | null;
   evidence_root?: string;
   rejected_feedback: Array<{ feedback: string | null }>;
+  merged_proposals: Array<{ change: string; path: string | null }>;
   insights: Array<{
     insight_id: string;
     what: string;
@@ -557,6 +565,7 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
       minerModelId: miner.id,
       runLlmApiKeyId: null,
       runModelId: null,
+      grouperLlmApiKeyId: null,
       grouperModelId: grouper.id,
       minerBatch: false,
       thresholds: (await getDreamerSettings(organization.id)).defaultThresholds,
@@ -632,53 +641,83 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
     sessionId: string;
     day: string;
     what: string;
+    quote?: string;
     prompts?: number;
     repo?: string;
   }) => {
     await upload(params);
-    await dreamerEvidence.publishRecords({
-      organizationId: organization.id,
-      userId: params.user.id,
-      records: [
-        {
-          sessionId: params.sessionId,
-          repo: params.repo ?? REPO,
-          project: "demo",
-          day: params.day,
-          title: params.what,
-          promptsReviewed: 3,
-          minerVersion: "0.1.0",
-          tasks: [],
-          problems: [
-            {
-              id: "p0",
-              what: params.what,
-              quote: "the deploy login again",
-              skill: null,
-              needed: "Renew the login first",
-            },
-          ],
-        },
-      ],
+    await publishOver({
+      piece: {
+        organizationId: organization.id,
+        userId: params.user.id,
+        pieceKey: params.sessionId,
+      },
+      record: {
+        repo: params.repo ?? REPO,
+        project: "demo",
+        day: params.day,
+        title: params.what,
+        promptsReviewed: 3,
+        minerVersion: "0.1.0",
+        friction: 0,
+        promptHashes: Array.from({ length: params.prompts ?? 1 }, (_, n) =>
+          dreamerPromptHash({
+            sessionId: params.sessionId,
+            position: n,
+            text: `prompt ${n}`,
+          }),
+        ),
+        tasks: [],
+        problems: [
+          {
+            id: "p0",
+            what: params.what,
+            quote: params.quote ?? "the deploy login again",
+            skill: null,
+            needed: "Renew the login first",
+          },
+        ],
+      },
     });
   };
 
-  const run = async (
-    context: { shutdownSignal?: AbortSignal } = {},
-    sessionsLimit?: number,
-  ) => {
-    const { id } = await DreamerRunModel.create({
-      organizationId: organization.id,
-      startedByUserId: alice.id,
-      pipelineVersion: "test",
-      sessionsLimit,
-    });
-    await handleDreamerRun({ runId: id }, { taskId: "task", ...context });
+  /** A run, not yet handled. */
+  const create = async (sessionsLimit?: number) =>
+    (
+      await DreamerRunModel.create({
+        organizationId: organization.id,
+        startedByUserId: alice.id,
+        pipelineVersion: "test",
+        sessionsLimit,
+      })
+    ).id;
+
+  const run = async (sessionsLimit?: number) => {
+    const id = await create(sessionsLimit);
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
     return id;
   };
 
-  return { organization, alice, bob, upload, record, run };
+  return { organization, alice, bob, upload, record, create, run };
 }
+
+type World = Awaited<ReturnType<typeof setup>>;
+
+const test = base.extend<{ world: World }>({
+  world: async (
+    { makeOrganization, makeUser, makeSecret, makeLlmProviderApiKey },
+    use,
+  ) => {
+    await use(
+      await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      }),
+    );
+  },
+});
 
 /** The UTC day `days` before today, `YYYY-MM-DD`: the run's day is today. */
 function daysAgo(days: number): string {
@@ -693,7 +732,147 @@ async function runRow(id: string) {
   return row;
 }
 
-async function threeSessions(world: Awaited<ReturnType<typeof setup>>) {
+/** Alice's own deploy skill, of `text`. */
+async function ownDeploySkill(world: World, text: string) {
+  await AgentSetupItemModel.replace({
+    owner: { organizationId: world.organization.id, userId: world.alice.id },
+    items: [
+      {
+        kind: "skill",
+        path: "~/.claude/skills/deploy/SKILL.md",
+        label: "deploy",
+        name: "deploy",
+        scope: "personal",
+        description: "",
+        sha256: sha256(text),
+        text,
+      },
+    ],
+  });
+}
+
+/** A first run's proposal, which Alice then dismisses. */
+async function dismissedProposal(world: World) {
+  serveModel();
+  await world.run();
+  const [first] = await db.select().from(schema.dreamerProposalsTable);
+  await DreamerLabelModel.upsert({
+    organizationId: world.organization.id,
+    targetType: "proposal",
+    targetId: first.id,
+    label: "bad",
+    feedback: "Not how we release",
+    userId: world.alice.id,
+  });
+  return first;
+}
+
+/** A session after {@link threeSessions}, Bob's unless `user` is given. */
+async function fourthSession(world: World, user: { id: string } = world.bob) {
+  await world.record({
+    user,
+    sessionId: "dddd4444-0004",
+    day: daysAgo(13),
+    what: "The deploy login expired on Friday",
+  });
+}
+
+/** An active insight of `what`, with the record's one entry. */
+async function insightOf(world: World, record: { id: string }, what: string) {
+  const [insight] = await db
+    .insert(schema.dreamerInsightsTable)
+    .values({ organizationId: world.organization.id, what, kind: "problem" })
+    .returning();
+  await dreamerTransaction((tx) =>
+    tx.insert(schema.dreamerInsightEntriesTable).values({
+      insightId: insight.id,
+      recordId: record.id,
+      entryId: "p0",
+    }),
+  );
+}
+
+/** Deletes Bob's one record, as he would. */
+async function retractor(world: World) {
+  const [bobs] = await db
+    .select()
+    .from(schema.dreamerRecordsTable)
+    .where(eq(schema.dreamerRecordsTable.userId, world.bob.id));
+  return () =>
+    dreamerService.deleteRecord({
+      caller: { organizationId: world.organization.id, userId: world.bob.id },
+      id: bobs.id,
+    });
+}
+
+type Task = NonNullable<Awaited<ReturnType<typeof TaskModel.dequeue>>>;
+
+/** A run whose queued task worker A has taken. */
+async function queuedRun(world: World) {
+  const id = await world.create();
+  await enqueueDreamerRun(id);
+  const task = await TaskModel.dequeue(["dreamer_run_v2"]);
+  if (!task) throw new Error("the task was not queued");
+  return { id, workerA: { taskId: task.id, claim: task.claim } };
+}
+
+/** The sweep finds the worker's task stalled and puts it back in the queue. */
+async function sweep({ taskId }: { taskId: string }) {
+  await db.execute(sql`
+    update tasks set heartbeat_at = now() - interval '1 hour'
+    where id = ${taskId}`);
+  expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
+}
+
+/** Worker B takes the swept task, without waiting out its backoff. */
+async function takeSwept({ taskId }: { taskId: string }): Promise<Task> {
+  await db.execute(sql`
+    update tasks set scheduled_for = now() - interval '1 minute'
+    where id = ${taskId}`);
+  const task = await TaskModel.dequeue(["dreamer_run_v2"]);
+  if (!task) throw new Error("the task was not swept");
+  return task;
+}
+
+/** Handles run `id` until `shutdown` stops its worker. */
+async function runUntilShutdown(id: string, shutdown: AbortController) {
+  await expect(
+    handleDreamerRun(
+      { runId: id },
+      { taskId: "task", shutdownSignal: shutdown.signal },
+    ),
+  ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+}
+
+/** Five of Alice's sessions, each long enough for the Miner to review. */
+async function fiveLongSessions(world: World) {
+  for (const [k, session] of ENTRIES.slice(0, 5).entries()) {
+    await world.upload({
+      user: world.alice,
+      sessionId: `${session.split(":")[0]}-000${k + 1}`,
+      day: daysAgo(10 + k),
+      prompts: 3,
+    });
+  }
+}
+
+/** Resolves once `condition` holds, or after three seconds. */
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let k = 0; k < 150 && !condition(); k++) await tick();
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+/** Time for a worker that kept going to show it: a call, or a write. */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 500));
+}
+
+const BOBS_PROBLEM = "The deploy login expired in the release";
+
+async function threeSessions(world: World) {
   await world.record({
     user: world.alice,
     sessionId: "aaaa1111-0001",
@@ -710,24 +889,81 @@ async function threeSessions(world: Awaited<ReturnType<typeof setup>>) {
     user: world.bob,
     sessionId: "cccc3333-0003",
     day: daysAgo(14),
-    what: "The deploy login expired in the release",
+    what: BOBS_PROBLEM,
   });
 }
 
+const MANY_QUOTE = "my own words about the flaky step";
+
+/** What the entry of the `k`th of {@link manySessions} says it is. */
+function stepOf(k: number): string {
+  return `flaky step ${k} failed`;
+}
+
+/**
+ * The organization's embedding model, which places the even sessions'
+ * entries and the odd ones' on two topics. The inputs of each provider
+ * batch, in order; `arrived` runs as a batch arrives, before it is answered.
+ */
+async function embeddingTopics(
+  world: World,
+  fixtures: Pick<Fixtures, "makeSecret" | "makeLlmProviderApiKey">,
+  arrived?: (inputs: string[]) => Promise<void>,
+): Promise<string[][]> {
+  const secret = await fixtures.makeSecret({ secret: { apiKey: "test-key" } });
+  const key = await fixtures.makeLlmProviderApiKey(
+    world.organization.id,
+    secret.id,
+    { provider: "openai", baseUrl: BASE_URL },
+  );
+  await OrganizationModel.patch(world.organization.id, {
+    embeddingChatApiKeyId: key.id,
+    embeddingModel: "text-embedding-3-small",
+    embeddingDimensions: 2,
+  });
+  const embedded: string[][] = [];
+  server.use(
+    http.post(`${BASE_URL}/embeddings`, async ({ request }) => {
+      const body = (await request.json()) as { input: string[] };
+      embedded.push(body.input);
+      await arrived?.(body.input);
+      const floats = new Float32Array(
+        body.input.flatMap((text) => (/even/.test(text) ? [1, 0] : [0, 1])),
+      );
+      return HttpResponse.json({
+        object: "list",
+        data: body.input.map((_, index) => ({
+          object: "embedding",
+          embedding: Buffer.from(floats.buffer, index * 8, 8).toString(
+            "base64",
+          ),
+          index,
+        })),
+        model: "text-embedding-3-small",
+        usage: { prompt_tokens: 10, total_tokens: 10 },
+      });
+    }),
+  );
+  return embedded;
+}
+
+/** `n` sessions of Alice's in one repository, each with its record of one problem. */
+async function manySessions(world: World, n: number) {
+  for (let k = 0; k < n; k++) {
+    await world.record({
+      user: world.alice,
+      sessionId: `m${String(k).padStart(7, "0")}-${k}`,
+      day: daysAgo(10 + (k % 5)),
+      what: `The ${k % 2 === 0 ? "even" : "odd"} ${stepOf(k)}`,
+      quote: MANY_QUOTE,
+    });
+  }
+}
+
 describe("handleDreamerRun", () => {
-  test("stores insights, lessons and proposals, and a second run adds to the same insight", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("stores insights and proposals, and a second run adds to the same insight", async ({
+    world,
   }) => {
-    const fixtures = {
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    };
-    const world = await setup(fixtures);
     await threeSessions(world);
     serveModel();
 
@@ -794,8 +1030,10 @@ describe("handleDreamerRun", () => {
       fingerprint: expect.any(String),
       intentKey: expect.any(String),
       body: expect.objectContaining({
+        rationale: "Renew the deploy login before a release",
         to: expect.objectContaining({ path: "AGENTS.md" }),
         edits: [{ old: "", new: RULE_LINE }],
+        new_skill: null,
       }),
     });
     expect(
@@ -811,48 +1049,18 @@ describe("handleDreamerRun", () => {
         ["cccc3333-0003", world.bob.id, CANONICAL],
       ]),
     );
-    for (const citation of proposal.citations ?? []) {
-      // The evidence version of the record it cites.
-      expect(citation.contentHash).toMatch(
-        new RegExp(`^${recordIds.get(citation.pieceKey)}:`),
-      );
-    }
-    const [link] = await db
-      .select()
-      .from(schema.dreamerProposalLessonsTable)
-      .where(eq(schema.dreamerProposalLessonsTable.proposalId, proposal.id));
-    const lessons = await db.select().from(schema.dreamerLessonsTable);
-    expect(lessons).toEqual([
-      expect.objectContaining({
-        id: link.lessonId,
-        text: "Renew the deploy login before a release",
-        changeKind: "rule",
-        scope: "team",
-        whyNone: null,
-      }),
-    ]);
     expect(
       await db
-        .select({ insightId: schema.dreamerLessonInsightsTable.insightId })
-        .from(schema.dreamerLessonInsightsTable)
-        .where(eq(schema.dreamerLessonInsightsTable.lessonId, link.lessonId)),
+        .select({ insightId: schema.dreamerProposalInsightsTable.insightId })
+        .from(schema.dreamerProposalInsightsTable)
+        .where(eq(schema.dreamerProposalInsightsTable.proposalId, proposal.id)),
     ).toEqual([{ insightId: insight.id }]);
-    expect(
-      await db
-        .select()
-        .from(schema.dreamerLessonEntriesTable)
-        .where(eq(schema.dreamerLessonEntriesTable.lessonId, link.lessonId)),
-    ).toHaveLength(3);
+    expect(insight.noChange).toBeNull();
 
     // A fourth session. The second run replays only it; its first answer
     // holds no JSON and is asked again. The Grouper revises the insight
     // with it.
-    await world.record({
-      user: world.bob,
-      sessionId: "dddd4444-0004",
-      day: daysAgo(13),
-      what: "The deploy login expired on Friday",
-    });
+    await fourthSession(world);
     let noJson = true;
     const model = serveModel((_, model) => {
       if (model !== GROUPER_MODEL) return undefined;
@@ -918,26 +1126,23 @@ describe("handleDreamerRun", () => {
     ).toEqual([]);
     const repeat = model.turns.at(-1)?.results.at(-1);
     expect(repeat).toMatchObject({ status: "rejected" });
+    // The curator says why it made no change, on the insight.
     expect(
-      await db
-        .select({ whyNone: schema.dreamerLessonsTable.whyNone })
-        .from(schema.dreamerLessonsTable)
-        .where(eq(schema.dreamerLessonsTable.runId, second)),
-    ).toEqual([{ whyNone: expect.any(String) }]);
+      (
+        await db
+          .select({ noChange: schema.dreamerInsightsTable.noChange })
+          .from(schema.dreamerInsightsTable)
+          .where(eq(schema.dreamerInsightsTable.id, insight.id))
+      )[0].noChange,
+    ).toEqual(
+      expect.objectContaining({ reason: expect.any(String), runId: second }),
+    );
   });
 
   test("a run takes each person's newest sessions, mines them first, reads only their records, and measures support against the whole window", async ({
-    makeOrganization,
+    world,
     makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     // Bob's session from before the window: neither taken nor counted.
     await world.record({
@@ -964,7 +1169,7 @@ describe("handleDreamerRun", () => {
       model === MINER_MODEL ? MINED : undefined,
     );
 
-    const id = await world.run({}, 1);
+    const id = await world.run(1);
 
     const row = await runRow(id);
     expect(row).toMatchObject({
@@ -987,6 +1192,8 @@ describe("handleDreamerRun", () => {
       },
       curator: { input: 10 * calls(MODEL), output: 5 * calls(MODEL) },
     });
+    // One call counted for each answer of each step.
+    expect(row.callsDone).toBe(model.models.length);
     const records = new Map(
       (await db.select().from(schema.dreamerRecordsTable)).map((record) => [
         record.id,
@@ -1003,18 +1210,133 @@ describe("handleDreamerRun", () => {
     expect(proposal).toMatchObject({ sessionsN: 3, sessionsM: 5 });
   });
 
+  test("a session whose review fails counts as failed and the run goes on; every answer the Miner paid for is counted", async ({
+    world,
+  }) => {
+    await world.upload({
+      user: world.alice,
+      sessionId: "aaaa1111-0001",
+      day: daysAgo(3),
+      prompts: 3,
+    });
+    await world.upload({
+      user: world.bob,
+      sessionId: "bbbb2222-0002",
+      day: daysAgo(3),
+    });
+    const model = serveModel((_, model) =>
+      model === MINER_MODEL ? "I would rather not." : undefined,
+    );
+
+    const id = await world.run();
+
+    // Asked once more after its first answer held no JSON, then given up.
+    expect(model.models).toEqual([MINER_MODEL, MINER_MODEL]);
+    const row = await runRow(id);
+    expect(row).toMatchObject({
+      status: "done",
+      sessions: 2,
+      sessionsMined: 2,
+      sessionsSucceeded: 0,
+      sessionsSkipped: 1,
+      sessionsFailed: 1,
+      callsDone: 2,
+    });
+    expect(row.stageTokens).toEqual({ miner: { input: 20, output: 10 } });
+  });
+
+  test("a Miner write that fails stops the Miner: no session starts after it, and the reviews out are stopped and write nothing", async ({
+    world,
+  }) => {
+    await fiveLongSessions(world);
+    serveModel();
+    let asked = 0;
+    let out = 0;
+    let stopped = 0;
+    // Once four reviews are out, the first answer comes back to a run whose
+    // count can take no more, so the write after its review fails; the
+    // others wait for their stop.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MINER_MODEL) return undefined;
+        asked += 1;
+        if (asked === 1) {
+          await waitFor(() => asked === 4);
+          await db.execute(sql`
+            update dreamer_runs set sessions_mined = 2147483647
+            where organization_id = ${world.organization.id}`);
+          return completion(MINED);
+        }
+        out += 1;
+        await waitFor(() => request.signal.aborted);
+        if (request.signal.aborted) stopped += 1;
+        out -= 1;
+        return completion(MINED);
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^The run failed unexpectedly/),
+    });
+    // Whatever the answers still out say, nothing takes them any more.
+    await waitFor(() => out === 0);
+    await settle();
+    // Every review out was stopped, the fifth session was never sent, and
+    // no stopped review wrote a record.
+    expect(stopped).toBe(3);
+    expect(asked).toBe(4);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toHaveLength(1);
+  });
+
+  test("a worker that loses the run while the Miner's calls are out makes no further call and leaves the run to the worker that took it", async ({
+    world,
+  }) => {
+    await fiveLongSessions(world);
+    serveModel();
+    let asked = 0;
+    let out = 0;
+    const taker = crypto.randomUUID();
+    // Another worker takes the run while the first answer is out; the
+    // others wait for their stop.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MINER_MODEL) return undefined;
+        asked += 1;
+        if (asked === 1) {
+          await db.execute(sql`
+            update dreamer_runs set claim_token = ${taker}
+            where organization_id = ${world.organization.id}`);
+          return completion(MINED);
+        }
+        out += 1;
+        await waitFor(() => request.signal.aborted);
+        out -= 1;
+        return completion(MINED);
+      }),
+    );
+
+    const id = await world.run();
+    await waitFor(() => out === 0);
+    await settle();
+
+    expect(asked).toBeLessThan(5);
+    expect(await runRow(id)).toMatchObject({
+      status: "running",
+      claimToken: taker,
+      sessionsMined: 0,
+      callsDone: 0,
+    });
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+  });
+
   test("a Grouper call marks only its instructions, the system prompt, for the provider's cache", async ({
-    makeOrganization,
-    makeUser,
+    world,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const organizationId = world.organization.id;
     const secret = await makeSecret({ secret: { apiKey: "test-key" } });
@@ -1045,6 +1367,7 @@ describe("handleDreamerRun", () => {
       minerModelId: null,
       runLlmApiKeyId: key.id,
       runModelId: run.id,
+      grouperLlmApiKeyId: null,
       grouperModelId: grouper.id,
       minerBatch: false,
       thresholds: (await getDreamerSettings(organizationId)).defaultThresholds,
@@ -1066,18 +1389,8 @@ describe("handleDreamerRun", () => {
   });
 
   test("an answer with no JSON twice fails the run, and stores nothing", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const fixtures = {
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    };
-    const world = await setup(fixtures);
     await threeSessions(world);
     serveModel(() => "I would rather not.");
 
@@ -1088,23 +1401,16 @@ describe("handleDreamerRun", () => {
       error: expect.stringMatching(
         /^The model answered grouper:\S+ twice with no JSON object$/,
       ),
+      // Both answers were paid for: each is counted.
+      callsDone: 2,
+      stageTokens: { grouper: { input: 20, output: 10 } },
     });
     expect(await db.select().from(schema.dreamerInsightsTable)).toEqual([]);
   });
 
   test("a run stopped by a shutdown mid-scope resumes where it was: no answered turn is asked again, no proposal is stored twice", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const fixtures = {
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    };
-    const world = await setup(fixtures);
     await threeSessions(world);
     const shutdown = new AbortController();
     // The worker stops while the agent waits for its third turn: the
@@ -1114,17 +1420,8 @@ describe("handleDreamerRun", () => {
       return undefined;
     });
 
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    const id = await world.create();
+    await runUntilShutdown(id, shutdown);
     expect(await runRow(id)).toMatchObject({
       status: "running",
       state: expect.objectContaining({ stage: "curator" }),
@@ -1195,17 +1492,8 @@ describe("handleDreamerRun", () => {
   });
 
   test("a proposal accepted before a compaction is published once, and a restart after it asks the provider nothing again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const shutdown = new AbortController();
     const curator: ProviderRequest[] = [];
@@ -1252,17 +1540,8 @@ describe("handleDreamerRun", () => {
       }),
     );
 
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    const id = await world.create();
+    await runUntilShutdown(id, shutdown);
     // turn, turn, summary, and the turn after it, which starts from the
     // summary alone.
     expect(curator).toHaveLength(4);
@@ -1280,38 +1559,94 @@ describe("handleDreamerRun", () => {
     expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
   });
 
-  test("a run whose piece is retracted while it curates starts again without it, and ends done", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a summary cut at its output limit counts in the scope's trajectory as the run counted it", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
+    await threeSessions(world);
+    let brief: AgentBrief | undefined;
+    let agentTurns = 0;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.json()) as ProviderRequest & {
+          tools?: unknown[];
+        };
+        if (body.model === GROUPER_MODEL) return completion(GROUPED);
+        if (!body.tools?.length) {
+          const cut = (await completion("<summary>Proposed").json()) as {
+            choices: Array<{ finish_reason: string }>;
+          };
+          cut.choices[0].finish_reason = "length";
+          return HttpResponse.json(cut);
+        }
+        const turn = agentTurn(body);
+        brief ??= turn.brief;
+        agentTurns += 1;
+        switch (agentTurns) {
+          case 1:
+            return toolCalls(0, [resolve(brief)]);
+          case 2: {
+            // Past the compaction threshold: the agent summarizes next.
+            const answer = (await toolCalls(1, [
+              ruleProposal(brief),
+            ]).json()) as Record<string, unknown>;
+            return HttpResponse.json({
+              ...answer,
+              usage: {
+                prompt_tokens: 300_000,
+                completion_tokens: 5,
+                total_tokens: 300_005,
+              },
+            });
+          }
+          default:
+            return toolCalls(2, [FINISH]);
+        }
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done" });
+    const [trajectory] = await DreamerTrajectoryModel.findForRun({
+      organizationId: world.organization.id,
+      runId: id,
     });
+    const kept = await DreamerTrajectoryModel.findById({
+      organizationId: world.organization.id,
+      id: trajectory.id,
+    });
+    // The cut summaries are kept failed, the scope going on uncompacted.
+    expect(
+      kept?.turns
+        .filter(({ purpose }) => purpose === "compaction")
+        .map(({ output }) => output),
+    ).toContainEqual(
+      expect.objectContaining({ kind: "failed", reason: "truncated" }),
+    );
+    expect({
+      input: trajectory.inputTokens,
+      output: trajectory.outputTokens,
+    }).toEqual(row.stageTokens?.curator);
+    expect(kept).toMatchObject({
+      inputTokens: trajectory.inputTokens,
+      outputTokens: trajectory.outputTokens,
+    });
+  });
+
+  test("a run whose piece is retracted while it curates starts again without it, and ends done", async ({
+    world,
+    makeUser,
+  }) => {
     await threeSessions(world);
     // Enough people for a rule without Bob.
-    await world.record({
-      user: await makeUser({ name: "Carol" }),
-      sessionId: "dddd4444-0004",
-      day: daysAgo(13),
-      what: "The deploy login expired on Friday",
-    });
+    await fourthSession(world, await makeUser({ name: "Carol" }));
     const [bobs] = await db
       .select()
       .from(schema.dreamerRecordsTable)
       .where(eq(schema.dreamerRecordsTable.userId, world.bob.id));
+    const retract = await retractor(world);
     let retracted = false;
-    const retractBobs = async () => {
-      retracted = true;
-      await dreamerService.deleteRecord({
-        caller: { organizationId: world.organization.id, userId: world.bob.id },
-        id: bobs.id,
-      });
-    };
     let curatorCalls = 0;
     serveModel((_, model) => {
       if (model === MODEL) curatorCalls++;
@@ -1321,7 +1656,8 @@ describe("handleDreamerRun", () => {
     server.use(
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
         if (!retracted && (await modelOf(request)) === MODEL) {
-          await retractBobs();
+          retracted = true;
+          await retract();
         }
         return undefined;
       }),
@@ -1350,74 +1686,131 @@ describe("handleDreamerRun", () => {
     ).toEqual([]);
   });
 
-  test("a run whose model call fails after a retraction scrubbed it starts again, and ends done", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  // A 400 fails the call; a 429 is retried. Either way the worker no longer
+  // holds the run it would mark failed, and sends nothing of Bob's again.
+  test.for([
+    { status: 400, message: "Bad request" },
+    { status: 429, message: "Slow down" },
+  ])(
+    "a Grouper call the provider answers $status after a retraction scrubbed the run is not sent again: the run starts again without the withdrawn record",
+    async ({ status, message }, { world }) => {
+      await threeSessions(world);
+      const retract = await retractor(world);
+      serveModel();
+      // Bob deletes his session while the Grouper is asked.
+      let retracted = false;
+      let sentWithBobs = 0;
+      server.use(
+        http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+          const body = JSON.stringify(await request.clone().json());
+          if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+          if (body.includes(BOBS_PROBLEM)) sentWithBobs += 1;
+          if (retracted) return undefined;
+          retracted = true;
+          await retract();
+          return HttpResponse.json({ error: { message } }, { status });
+        }),
+      );
+
+      const id = await world.run();
+
+      expect(retracted).toBe(true);
+      expect(sentWithBobs).toBe(1);
+      expect(await runRow(id)).toMatchObject({
+        status: "done",
+        claimToken: null,
+      });
+    },
+  );
+
+  test("every answer the provider billed is counted, one it ended with an error and the retry after it too", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const [bobs] = await db
-      .select()
-      .from(schema.dreamerRecordsTable)
-      .where(eq(schema.dreamerRecordsTable.userId, world.bob.id));
     serveModel();
-    // Bob deletes his session while the Grouper is asked, and the call then
-    // fails: the worker no longer holds the run it would mark failed.
-    let failed = false;
+    let asked = 0;
+    let grouperAsked = 0;
+    let ended = false;
     server.use(
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
-        if (failed || (await modelOf(request)) !== GROUPER_MODEL) {
-          return undefined;
-        }
-        failed = true;
-        await dreamerService.deleteRecord({
-          caller: {
-            organizationId: world.organization.id,
-            userId: world.bob.id,
-          },
-          id: bobs.id,
-        });
-        return HttpResponse.json(
-          { error: { message: "Bad request" } },
-          { status: 400 },
-        );
+        asked += 1;
+        if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+        grouperAsked += 1;
+        if (ended) return undefined;
+        ended = true;
+        const answer = (await completion("half an ans").json()) as {
+          choices: Array<{ finish_reason: string }>;
+        };
+        answer.choices[0].finish_reason = "error";
+        return HttpResponse.json(answer);
       }),
     );
 
     const id = await world.run();
 
-    expect(failed).toBe(true);
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done", callsDone: asked });
+    expect(row.stageTokens?.grouper).toEqual({
+      input: 10 * grouperAsked,
+      output: 5 * grouperAsked,
+    });
+  });
+
+  test("a Grouper call the provider refuses fails the run without the provider's words", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    serveModel();
+    const said = `Your prompt says: ${BOBS_PROBLEM}`;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+        return HttpResponse.json({ error: { message: said } }, { status: 400 });
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row.status).toBe("failed");
+    expect(row.error).not.toContain(BOBS_PROBLEM);
+  });
+
+  test("a Miner answer the run cannot count fails the run, not the session", async ({
+    world,
+  }) => {
+    await world.upload({
+      user: world.alice,
+      sessionId: "aaaa1111-0001",
+      day: daysAgo(3),
+      prompts: 3,
+    });
+    serveModel();
+    // The count of calls can take no more when the answer comes back.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MINER_MODEL) return undefined;
+        await db.execute(sql`
+          update dreamer_runs set calls_done = 2147483647
+          where organization_id = ${world.organization.id}`);
+        return completion(MINED);
+      }),
+    );
+
+    const id = await world.run();
+
     expect(await runRow(id)).toMatchObject({
-      status: "done",
-      claimToken: null,
+      status: "failed",
+      error: expect.stringMatching(/^The run failed unexpectedly/),
+      sessionsFailed: 0,
     });
   });
 
   test("a worker whose run another worker took leaves it to that worker", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const id = await world.create();
     let other: string | null = null;
     serveModel();
     // Another worker claims the run while the Curator answers.
@@ -1445,44 +1838,18 @@ describe("handleDreamerRun", () => {
   });
 
   test("a worker whose task was swept and taken by another takes no run from that worker", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    await enqueueDreamerRun(id);
-    const workerA = await TaskModel.dequeue(["dreamer_run_v2"]);
-    if (!workerA) throw new Error("the task was not queued");
+    const { id, workerA } = await queuedRun(world);
     // A stalls before it takes the run; the sweep hands its task to B.
-    await db.execute(sql`
-      update tasks set heartbeat_at = now() - interval '1 hour'
-      where id = ${workerA.id}`);
-    expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
-    await db.execute(sql`
-      update tasks set scheduled_for = now() - interval '1 minute'
-      where id = ${workerA.id}`);
-    const workerB = await TaskModel.dequeue(["dreamer_run_v2"]);
-    if (!workerB) throw new Error("the task was not swept");
+    await sweep(workerA);
+    const workerB = await takeSwept(workerA);
     const heldByB = await DreamerRunModel.claim(id, { task: workerB.claim });
     if (!heldByB) throw new Error("B did not take the run");
     const model = serveModel();
 
-    await handleDreamerRun(
-      { runId: id },
-      { taskId: workerA.id, claim: workerA.claim },
-    );
+    await handleDreamerRun({ runId: id }, workerA);
 
     expect(model.prompts).toEqual([]);
     expect(await runRow(id)).toMatchObject({
@@ -1493,26 +1860,10 @@ describe("handleDreamerRun", () => {
   });
 
   test("a worker whose task was swept fails nothing when its call fails before another worker claims: the run stays resumable", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    await enqueueDreamerRun(id);
-    const workerA = await TaskModel.dequeue(["dreamer_run_v2"]);
-    if (!workerA) throw new Error("the task was not queued");
+    const { id, workerA } = await queuedRun(world);
     let swept = false;
     serveModel();
     // A stalls in the Curator's call; the sweep hands its task back to the
@@ -1521,109 +1872,60 @@ describe("handleDreamerRun", () => {
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
         if ((await modelOf(request)) !== MODEL) return undefined;
         if (!swept) {
-          await db.execute(sql`
-            update tasks set heartbeat_at = now() - interval '1 hour'
-            where id = ${workerA.id}`);
-          expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
+          await sweep(workerA);
           swept = true;
         }
         return completion("No JSON here.");
       }),
     );
 
-    await handleDreamerRun(
-      { runId: id },
-      { taskId: workerA.id, claim: workerA.claim },
-    );
+    await handleDreamerRun({ runId: id }, workerA);
 
     const left = await runRow(id);
     expect(left).toMatchObject({ status: "running", error: null });
     expect(left.state).not.toBeNull();
-    await db.execute(sql`
-      update tasks set scheduled_for = now() - interval '1 minute'
-      where id = ${workerA.id}`);
-    const workerB = await TaskModel.dequeue(["dreamer_run_v2"]);
-    if (!workerB) throw new Error("the task was not swept");
+    const workerB = await takeSwept(workerA);
     expect(
       await DreamerRunModel.claim(id, { task: workerB.claim }),
     ).toMatchObject({ state: left.state });
   });
 
   test("a worker whose task is swept and taken mid-run while its call is out writes nothing more and makes no further call, though it still holds the run", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    await enqueueDreamerRun(id);
-    const workerA = await TaskModel.dequeue(["dreamer_run_v2"]);
-    if (!workerA) throw new Error("the task was not queued");
+    const { id, workerA } = await queuedRun(world);
     const model = serveModel();
     let taken: Awaited<ReturnType<typeof runRow>> | undefined;
-    const sweptTo: Array<
-      NonNullable<Awaited<ReturnType<typeof TaskModel.dequeue>>>
-    > = [];
+    let workerB: Task | undefined;
     // A holds the run and is in its first Curator call when the sweep hands
     // its task to B, who has not taken the run yet. The call then answers A.
     server.use(
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
         if ((await modelOf(request)) !== MODEL || taken) return undefined;
-        await db.execute(sql`
-          update tasks set heartbeat_at = now() - interval '1 hour'
-          where id = ${workerA.id}`);
-        expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
-        await db.execute(sql`
-          update tasks set scheduled_for = now() - interval '1 minute'
-          where id = ${workerA.id}`);
-        const workerB = await TaskModel.dequeue(["dreamer_run_v2"]);
-        if (!workerB) throw new Error("the task was not swept");
-        sweptTo.push(workerB);
+        await sweep(workerA);
+        workerB = await takeSwept(workerA);
         taken = await runRow(id);
         return undefined;
       }),
     );
 
-    await handleDreamerRun(
-      { runId: id },
-      { taskId: workerA.id, claim: workerA.claim },
-    );
+    await handleDreamerRun({ runId: id }, workerA);
 
-    if (!taken) throw new Error("A made no Curator call");
+    if (!taken || !workerB) throw new Error("A made no Curator call");
     // The one call out when the task went, and none after it.
     expect(model.models.filter((m) => m === MODEL)).toHaveLength(1);
     expect(await runRow(id)).toEqual(taken);
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
     // B goes on from what A last kept.
-    const [workerB] = sweptTo;
     expect(
       await DreamerRunModel.claim(id, { task: workerB.claim }),
     ).toMatchObject({ state: taken.state });
   });
 
   test("a re-mine keeps every proposal that cites the piece, whatever its label, though the run then fails", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const sessionId = "aaaa1111-0001";
     await world.record({
       user: world.alice,
@@ -1633,31 +1935,16 @@ describe("handleDreamerRun", () => {
       prompts: 3,
     });
     const [record] = await db.select().from(schema.dreamerRecordsTable);
-    const [insight] = await db
-      .insert(schema.dreamerInsightsTable)
-      .values({ organizationId: world.organization.id, what: "Logins expire" })
-      .returning();
-    await dreamerTransaction((tx) =>
-      tx.insert(schema.dreamerInsightEntriesTable).values({
-        insightId: insight.id,
-        recordId: record.id,
-        entryId: "p0",
-      }),
-    );
+    await insightOf(world, record, "Logins expire");
     const citations = [
       {
         pieceKey: sessionId,
         userId: world.alice.id,
         canonicalRepo: CANONICAL,
         day: "2026-12-01",
-        contentHash: null,
       },
     ];
-    const { id: earlierRun } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const earlierRun = await world.create();
     const proposals = await db
       .insert(schema.dreamerProposalsTable)
       .values(
@@ -1667,7 +1954,7 @@ describe("handleDreamerRun", () => {
           changeKind: "rule" as const,
           scope: "personal" as const,
           target,
-          body: {},
+          body: dreamerProposalBody(),
           sessionsN: 1,
           sessionsM: 1,
           citations,
@@ -1680,6 +1967,7 @@ describe("handleDreamerRun", () => {
         targetType: "proposal",
         targetId: proposals[0].id,
         label: "good",
+        pieces: [{ userId: world.alice.id, pieceKey: sessionId }],
       },
       {
         organizationId: world.organization.id,
@@ -1687,6 +1975,7 @@ describe("handleDreamerRun", () => {
         targetId: proposals[1].id,
         label: "bad",
         feedback: "Not for this repo",
+        pieces: [{ userId: world.alice.id, pieceKey: sessionId }],
       },
     ]);
     // The Miner reads the session anew and words the problem differently;
@@ -1741,17 +2030,8 @@ describe("handleDreamerRun", () => {
   });
 
   test("a session its person deleted is not sent to the Miner again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await world.record({
       user: world.alice,
       sessionId: "aaaa1111-0001",
@@ -1774,17 +2054,8 @@ describe("handleDreamerRun", () => {
   });
 
   test("a run stopped while the Grouper's lanes run resumes from its lane plan, and asks no lane's answered call again", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     for (const [user, sessionId, days] of [
       [world.alice, "gggg8888-0008", 16],
@@ -1799,11 +2070,7 @@ describe("handleDreamerRun", () => {
         repo: OTHER_REPO,
       });
     }
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const id = await world.create();
     const shutdown = new AbortController();
     const model = serveModel();
     // Each lane has one call. The worker stops while the second lane waits
@@ -1832,12 +2099,7 @@ describe("handleDreamerRun", () => {
       }),
     );
 
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    await runUntilShutdown(id, shutdown);
     const stopped = (await runRow(id)).state as {
       stage: string;
       plan: { lanes: Array<{ id: string }> };
@@ -1866,18 +2128,9 @@ describe("handleDreamerRun", () => {
     expect(entries).toHaveLength(6);
   });
 
-  test("insights over the prompt budget without an embedding model fail the run, and say what to set", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("an insight too long for one Grouper call alone fails the run, and says so plainly", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await world.record({
       user: world.alice,
       sessionId: "jjjj1111-0011",
@@ -1886,20 +2139,7 @@ describe("handleDreamerRun", () => {
     });
     const [record] = await db.select().from(schema.dreamerRecordsTable);
     // An active insight of the repo far past the Grouper's prompt budget.
-    const [insight] = await db
-      .insert(schema.dreamerInsightsTable)
-      .values({
-        organizationId: world.organization.id,
-        what: "Logins expire. ".repeat(30_000),
-      })
-      .returning();
-    await dreamerTransaction((tx) =>
-      tx.insert(schema.dreamerInsightEntriesTable).values({
-        insightId: insight.id,
-        recordId: record.id,
-        entryId: "p0",
-      }),
-    );
+    await insightOf(world, record, "Logins expire. ".repeat(30_000));
     await threeSessions(world);
     const model = serveModel();
 
@@ -1907,30 +2147,223 @@ describe("handleDreamerRun", () => {
 
     expect(await runRow(id)).toMatchObject({
       status: "failed",
-      error: expect.stringContaining("Choose an embedding model"),
+      error: LANE_TOO_LARGE_MESSAGE,
       state: null,
     });
     expect(model.grouper()).toEqual([]);
   });
 
-  test("a worker whose run went stale while it waited writes nothing more: the run stays failed", async ({
-    makeOrganization,
-    makeUser,
+  test("more unseen entries than one Grouper call takes, without an embedding model: the run goes on, one call per lane split by id", async ({
+    world,
+  }) => {
+    await manySessions(world, 61);
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    // 61 entries halve into lanes of 31 and 30, each one call.
+    expect(model.grouper()).toHaveLength(2);
+  });
+
+  test("more unseen entries than one Grouper call takes are embedded by their compact texts, and every lane is one call", async ({
+    world,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
+    await manySessions(world, 61);
+    const embedded = await embeddingTopics(world, {
       makeSecret,
       makeLlmProviderApiKey,
     });
-    await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(embedded.flat()).toHaveLength(61);
+    // The person's own words are never sent to embed.
+    expect(embedded.flat().some((text) => text.includes(MANY_QUOTE))).toBe(
+      false,
+    );
+    // One lane, one call, per topic: 31 even entries and 30 odd ones.
+    expect(model.grouper()).toHaveLength(2);
+  });
+
+  test("an entry whose record is taken back while an earlier batch is embedded is not sent to embed", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const sessions = EMBEDDING_BATCH_SIZE + 1;
+    await manySessions(world, sessions);
+    const records = await db.select().from(schema.dreamerRecordsTable);
+    let withdrawn: string | null = null;
+    const embedded = await embeddingTopics(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      async (inputs) => {
+        if (withdrawn !== null) return;
+        // Alice deletes the one entry the first batch leaves for the next.
+        const k = [...Array(sessions).keys()].find(
+          (k) => !inputs.some((text) => text.includes(stepOf(k))),
+        );
+        if (k === undefined) throw new Error("every entry is in one batch");
+        withdrawn = stepOf(k);
+        const record = records.find(({ title }) => title.includes(stepOf(k)));
+        if (!record) throw new Error("no record of the entry");
+        await dreamerService.deleteRecord({
+          caller: {
+            organizationId: world.organization.id,
+            userId: world.alice.id,
+          },
+          id: record.id,
+        });
+      },
+    );
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(withdrawn).not.toBeNull();
+    const sent = embedded.flat();
+    expect(sent.length).toBeGreaterThan(EMBEDDING_BATCH_SIZE);
+    expect(sent.filter((text) => text.includes(withdrawn ?? ""))).toEqual([]);
+  });
+
+  test("the embedding model is resolved once for the lane plan: a change while a batch is embedded does not reach the next", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    const embedded = await embeddingTopics(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      async () => {
+        await OrganizationModel.patch(world.organization.id, {
+          embeddingChatApiKeyId: null,
+          embeddingModel: null,
+        });
+      },
+    );
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(embedded.map((batch) => batch.length)).toEqual([
+      EMBEDDING_BATCH_SIZE,
+      1,
+    ]);
+  });
+
+  test("with a model that takes one text per request, an entry withdrawn while the first wave is embedded is not sent", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    // Titan on Bedrock: one InvokeModel request per text, eight at a time.
+    const wave = 8;
+    // More than one Grouper call takes, so the lanes need embeddings.
+    const sessions = 61;
+    await manySessions(world, sessions);
+    const records = await db.select().from(schema.dreamerRecordsTable);
+    const host = "https://bedrock-runtime.us-east-1.amazonaws.com";
+    const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+    const key = await makeLlmProviderApiKey(world.organization.id, secret.id, {
+      provider: "bedrock",
+      baseUrl: host,
     });
+    await OrganizationModel.patch(world.organization.id, {
+      embeddingChatApiKeyId: key.id,
+      embeddingModel: "amazon.titan-embed-text-v2:0",
+      embeddingDimensions: 2,
+    });
+    const sent: string[] = [];
+    let withdrawn: string | null = null;
+    let release = () => {};
+    const waveSent = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(`${host}/model/:modelId/invoke`, async ({ request }) => {
+        const { inputText } = (await request.json()) as { inputText: string };
+        sent.push(inputText);
+        if (sent.length === wave) {
+          // Alice deletes an entry the first wave leaves for a later one.
+          const k = [...Array(sessions).keys()].find(
+            (k) => !sent.some((text) => text.includes(stepOf(k))),
+          );
+          if (k === undefined) throw new Error("every entry is in one wave");
+          withdrawn = stepOf(k);
+          const record = records.find(({ title }) => title.includes(stepOf(k)));
+          if (!record) throw new Error("no record of the entry");
+          await dreamerService.deleteRecord({
+            caller: {
+              organizationId: world.organization.id,
+              userId: world.alice.id,
+            },
+            id: record.id,
+          });
+          release();
+        }
+        await waveSent;
+        return HttpResponse.json({
+          embedding: /even/.test(inputText) ? [1, 0] : [0, 1],
+          inputTextTokenCount: 3,
+        });
+      }),
+    );
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(withdrawn).not.toBeNull();
+    expect(sent).toHaveLength(sessions - 1);
+    expect(sent.filter((text) => text.includes(withdrawn ?? ""))).toEqual([]);
+  });
+
+  test("a worker that loses the run while a batch is embedded sends no further batch", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    const id = await world.create();
+    let other: string | null = null;
+    const embedded = await embeddingTopics(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      async () => {
+        other ??= (await DreamerRunModel.claim(id))?.claim ?? null;
+      },
+    );
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(embedded).toHaveLength(1);
+    expect(model.grouper()).toEqual([]);
+    expect(await runRow(id)).toMatchObject({
+      status: "running",
+      claimToken: other,
+    });
+  });
+
+  test("a worker whose run went stale while it waited writes nothing more: the run stays failed", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    const id = await world.create();
     let swept: Awaited<ReturnType<typeof runRow>> | null = null;
     serveModel();
     // While the Curator answers, a new start finds the run stale.
@@ -1962,40 +2395,6 @@ describe("handleDreamerRun", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 
-  test("a dreamer_run task an older version queued goes on as a dreamer_run_v2 task", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-
-    await handleLegacyDreamerRun({ runId: id });
-
-    expect(
-      await db
-        .select({
-          taskType: schema.tasksTable.taskType,
-          payload: schema.tasksTable.payload,
-          status: schema.tasksTable.status,
-        })
-        .from(schema.tasksTable),
-    ).toEqual([
-      { taskType: "dreamer_run_v2", payload: { runId: id }, status: "pending" },
-    ]);
-    expect(await runRow(id)).toMatchObject({ status: "queued" });
-  });
-
   test("without a default model the run fails and says what to set", async ({
     makeOrganization,
     makeUser,
@@ -2022,37 +2421,10 @@ describe("handleDreamerRun", () => {
 
 describe("the Curator stage", () => {
   test("a repo scope routes a grounded skill edit, stored with its skill", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
-    const model = serveModel(undefined, ({ n, brief }) =>
-      n === 0
-        ? [resolve(brief, skill)]
-        : n === 1
-          ? [
-              submit(brief, {
-                change: "skill_edit",
-                target: skill,
-                edits: [
-                  {
-                    old: "Run `make deploy`.",
-                    new: "Run `make deploy-login`, then `make deploy`.",
-                  },
-                ],
-              }),
-            ]
-          : [FINISH],
-    );
+    const model = serveModel(undefined, proposeSkillEdit);
 
     const id = await world.run();
 
@@ -2074,23 +2446,11 @@ describe("the Curator stage", () => {
       sessionsM: 3,
     });
     expect(proposal.citations).toHaveLength(3);
-    expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
-      expect.objectContaining({ changeKind: "skill_edit", skill: "deploy" }),
-    ]);
   });
 
   test("the prompts an entry comes from reach the citations of its proposal, piece by piece", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     // What the Miner names on the entries it mines: here one prompt each.
     const records = await db
@@ -2115,25 +2475,7 @@ describe("the Curator stage", () => {
           .where(eq(schema.dreamerRecordsTable.id, record.id));
       }
     });
-    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
-    serveModel(undefined, ({ n, brief }) =>
-      n === 0
-        ? [resolve(brief, skill)]
-        : n === 1
-          ? [
-              submit(brief, {
-                change: "skill_edit",
-                target: skill,
-                edits: [
-                  {
-                    old: "Run `make deploy`.",
-                    new: "Run `make deploy-login`, then `make deploy`.",
-                  },
-                ],
-              }),
-            ]
-          : [FINISH],
-    );
+    serveModel(undefined, proposeSkillEdit);
 
     const id = await world.run();
 
@@ -2148,17 +2490,8 @@ describe("the Curator stage", () => {
   });
 
   test("two people's sessions of one name are two pieces: both count, and each is cited as its own", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await world.record({
       user: world.alice,
       sessionId: "aaaa1111-0001",
@@ -2177,7 +2510,6 @@ describe("the Curator stage", () => {
       day: daysAgo(14),
       what: "The deploy login expired in the release",
     });
-    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
     // The second "aaaa1111" session's entry is told apart by a number.
     const ids = ["aaaa1111:p0", "aaaa1111~2:p0", "bbbb2222:p0"];
     serveModel(
@@ -2187,23 +2519,7 @@ describe("the Curator stage", () => {
               new: [{ kind: "problem", what: "The deploy login expires", ids }],
             })
           : undefined,
-      ({ n, brief }) =>
-        n === 0
-          ? [resolve(brief, skill)]
-          : n === 1
-            ? [
-                submit(brief, {
-                  change: "skill_edit",
-                  target: skill,
-                  edits: [
-                    {
-                      old: "Run `make deploy`.",
-                      new: "Run `make deploy-login`, then `make deploy`.",
-                    },
-                  ],
-                }),
-              ]
-            : [FINISH],
+      proposeSkillEdit,
     );
 
     const id = await world.run();
@@ -2226,17 +2542,8 @@ describe("the Curator stage", () => {
   });
 
   test("an ungrounded draft is rejected, and the agent's grounded one in a later turn is stored", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const model = serveModel(
       undefined,
@@ -2260,17 +2567,8 @@ describe("the Curator stage", () => {
   });
 
   test("a pnpm script the repository's package does not have is rejected; one it has grounds the rule", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const pnpmRule = (brief: AgentBrief, command: string) =>
       submit(brief, {
@@ -2300,17 +2598,8 @@ describe("the Curator stage", () => {
   });
 
   test("the agent is told an index of its insights; their entries are in files it reads under /evidence, gone after the scope", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     // Alice's session and its continuation after a compaction, and Bob's.
     await world.record({
       user: world.alice,
@@ -2377,7 +2666,7 @@ describe("the Curator stage", () => {
         what: "The deploy login expires",
         description: "It expires before releases.",
         weight: expect.any(Number),
-        budget_lines: expect.any(Number),
+        budget_tokens: expect.any(Number),
         // The continuation is a piece of its own, of the same session.
         sessions: 2,
         pieces: 3,
@@ -2403,17 +2692,8 @@ describe("the Curator stage", () => {
   });
 
   test("a fact is a whole token outside lockfiles, and a rule that a doc states is no rule", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     /** A rule that states its grounding: only a doc that has it makes it no news. */
     const stating = (brief: AgentBrief, value: string): AgentCall => {
@@ -2452,17 +2732,8 @@ describe("the Curator stage", () => {
   });
 
   test("a proposal for a target the agent did not resolve writes nothing", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const model = serveModel(undefined, ({ n, brief }) =>
       n === 0 ? [ruleProposal(brief)] : [FINISH],
@@ -2478,35 +2749,11 @@ describe("the Curator stage", () => {
   });
 
   test("a dismissed proposal's intent is held back in a later run", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    serveModel();
-    await world.run();
-    const [first] = await db.select().from(schema.dreamerProposalsTable);
-    await DreamerLabelModel.upsert({
-      organizationId: world.organization.id,
-      targetType: "proposal",
-      targetId: first.id,
-      label: "bad",
-      feedback: "Not how we release",
-      userId: world.alice.id,
-    });
-    await world.record({
-      user: world.bob,
-      sessionId: "dddd4444-0004",
-      day: daysAgo(13),
-      what: "The deploy login expired on Friday",
-    });
+    await dismissedProposal(world);
+    await fourthSession(world);
     const model = serveModel();
 
     const second = await world.run();
@@ -2524,17 +2771,8 @@ describe("the Curator stage", () => {
   });
 
   test("citing a few of a dismissed proposal's pieces for its own target is still dismissed", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const sessions = [
       [world.alice, "aaaa1111-0001", 16],
       [world.alice, "bbbb2222-0002", 15],
@@ -2550,18 +2788,8 @@ describe("the Curator stage", () => {
         what: "The deploy login expired",
       });
     }
-    serveModel();
-    await world.run();
-    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    const first = await dismissedProposal(world);
     expect(first.citations).toHaveLength(5);
-    await DreamerLabelModel.upsert({
-      organizationId: world.organization.id,
-      targetType: "proposal",
-      targetId: first.id,
-      label: "bad",
-      feedback: "Not how we release",
-      userId: world.alice.id,
-    });
     await world.record({
       user: world.bob,
       sessionId: "ffff7777-0006",
@@ -2600,33 +2828,10 @@ describe("the Curator stage", () => {
   });
 
   test("one person's finding in a repository stays out of it: the repository's agent can only take it to their own setup", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const text = "# Deploy\n\nRun deploy.sh.\n";
-    await AgentSetupItemModel.replace({
-      owner: { organizationId: world.organization.id, userId: world.alice.id },
-      items: [
-        {
-          kind: "skill",
-          path: "~/.claude/skills/deploy/SKILL.md",
-          label: "deploy",
-          name: "deploy",
-          scope: "personal",
-          description: "",
-          sha256: sha256(text),
-          text,
-        },
-      ],
-    });
+    await ownDeploySkill(world, text);
     // Alice alone works in the repository.
     for (const [sessionId, days] of [
       ["aaaa1111-0001", 16],
@@ -2684,33 +2889,10 @@ describe("the Curator stage", () => {
   });
 
   test("one person's findings in two repositories keep their setup once in the run's state, and each repository's agent can take an edit to it", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const text = "# Deploy\n\nRun the one deploy script of this setup.\n";
-    await AgentSetupItemModel.replace({
-      owner: { organizationId: world.organization.id, userId: world.alice.id },
-      items: [
-        {
-          kind: "skill",
-          path: "~/.claude/skills/deploy/SKILL.md",
-          label: "deploy",
-          name: "deploy",
-          scope: "personal",
-          description: "",
-          sha256: sha256(text),
-          text,
-        },
-      ],
-    });
+    await ownDeploySkill(world, text);
     for (const [sessionId, days, repo] of [
       ["aaaa1111-0001", 16, REPO],
       ["bbbb2222-0002", 15, REPO],
@@ -2725,23 +2907,14 @@ describe("the Curator stage", () => {
         repo,
       });
     }
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const id = await world.create();
     // The worker stops at the agent's first call, the plan saved.
     const shutdown = new AbortController();
     serveModel((_, used) => {
       if (used === MODEL) shutdown.abort();
       return undefined;
     });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    await runUntilShutdown(id, shutdown);
     const { curator } = (await runRow(id)).state as {
       curator: {
         scopes: Array<{ key: string; owners: string[]; context: object }>;
@@ -2772,18 +2945,204 @@ describe("the Curator stage", () => {
     ]);
   });
 
-  test("two people's finding in a repository goes to the repository, and one agent reads a repository's insights whatever their people", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a person's uploaded repository skills of the window keep their names from a new personal skill, and stay out of a shared repository brief", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
+    const skill = (repo: string, itemPath: string, name: string) => ({
+      kind: "skill" as const,
+      path: itemPath,
+      label: name,
+      name,
+      scope: { repo },
+      description: "",
+      sha256: sha256(itemPath),
+      text: "# A skill\n",
     });
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        skill(CANONICAL, "~/dev/app/.agents/skills/deploy/SKILL.md", "Deploy"),
+        // Unnamed: its folder names it; its repo is a remote.
+        skill(REPO, "~/dev/app/.claude/skills/release-notes/SKILL.md", ""),
+        // A repository she did not work in this window.
+        skill(OTHER_REPO, "~/dev/other/.agents/skills/lint/SKILL.md", "lint"),
+      ],
+    });
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+      ["cccc3333-0003", 14],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+      });
+    }
+    const id = await world.create();
+    // The worker stops at the agent's first call, the plan saved.
+    const shutdown = new AbortController();
+    serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    const { curator } = (await runRow(id)).state as {
+      curator: {
+        scopes: Array<{ key: string }>;
+        setups: Record<string, { inventory: { repo_skills: string[] } }>;
+      };
+    };
+    expect(curator.scopes.map(({ key }) => key)).toEqual([`repo:${CANONICAL}`]);
+    expect(curator.setups[world.alice.id].inventory.repo_skills).toEqual([
+      "Deploy",
+      "release-notes",
+    ]);
+    const ownSkill = { kind: "personal_skill", name: "DEPLOY" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0 ? [resolve(brief, ownSkill)] : [FINISH],
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    // The repository's brief is shared: no person's skill names are in it.
+    expect(model.turns[0]?.brief.canonical_repo).toBe(CANONICAL);
+    expect(model.turns[0]?.brief).not.toHaveProperty("repo_skill_names");
+    // A name the agent never typed reaches the model in no request.
+    expect(JSON.stringify(model.bodies)).not.toContain("release-notes");
+    // Yet her own new skill of such a name is turned away from it.
+    const [resolved] = model.turns[1]?.results ?? [];
+    expect(resolved).toMatchObject({ status: "abstain" });
+    expect(String(resolved?.reason)).toMatch(/^skill_name_taken\b/);
+  });
+
+  test("a person's own brief names the repository skills they uploaded", async ({
+    world,
+  }) => {
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        {
+          kind: "skill",
+          path: "~/dev/app/.agents/skills/deploy/SKILL.md",
+          label: "deploy",
+          name: "deploy",
+          scope: { repo: CANONICAL },
+          description: "",
+          sha256: sha256("# Deploy\n"),
+          text: "# Deploy\n",
+        },
+      ],
+    });
+    // Her finding spans the repository and work outside any: her own scope.
+    for (const [sessionId, days, repo] of [
+      ["aaaa1111-0001", 16, REPO],
+      ["bbbb2222-0002", 15, ""],
+      ["cccc3333-0003", 14, ""],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo,
+      });
+    }
+    const model = serveModel(undefined, () => [FINISH]);
+
+    await world.run();
+
+    expect(model.turns[0]?.brief.canonical_repo).toBeNull();
+    expect(model.turns[0]?.brief).toMatchObject({
+      repo_skill_names: ["deploy"],
+    });
+  });
+
+  test("a dismissed handoff holds back its own problem only, and a run hands each problem off once", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    const target = { kind: "repo_handoff" };
+    const handOff = (
+      brief: AgentBrief,
+      problem: string,
+      recommended_action = "Renew the login in `make deploy-login` before every release.",
+    ) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        handoff: {
+          title: problem,
+          owner: "coding_agent",
+          problem,
+          recommended_action,
+          done_condition: "A release finishes without a login prompt.",
+        },
+      });
+    const LOGIN = "The deploy login expires during releases.";
+    serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [[resolve(brief, target)], [handOff(brief, LOGIN)]][n] ?? [FINISH],
+    );
+    await world.run();
+    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: first.id,
+      label: "bad",
+      feedback: "Not this",
+      userId: world.alice.id,
+    });
+    await fourthSession(world);
+    const OTHER = "The release script leaves the old build running.";
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief, target)],
+          // The dismissed problem in other words.
+          [
+            handOff(
+              brief,
+              "the deploy login expires during releases!",
+              "Refresh the login token first.",
+            ),
+          ],
+          [handOff(brief, OTHER)],
+          [handOff(brief, OTHER, "Stop the old build before deploying.")],
+        ][n] ?? [FINISH],
+    );
+
+    const second = await world.run();
+
+    const [, reworded, other, again] = model.turns.at(-1)?.results ?? [];
+    expect(reworded).toMatchObject({ status: "rejected" });
+    expect(String(reworded.reason)).toMatch(/^handoff_dismissed\b/);
+    expect(other).toMatchObject({ status: "accepted" });
+    expect(again).toMatchObject({ status: "rejected" });
+    expect(
+      await db
+        .select({ body: schema.dreamerProposalsTable.body })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([
+      {
+        body: expect.objectContaining({
+          handoff: expect.objectContaining({ problem: OTHER }),
+        }),
+      },
+    ]);
+  });
+
+  test("two people's finding in a repository goes to the repository, and one agent reads a repository's insights whatever their people", async ({
+    world,
+    makeUser,
+  }) => {
     const carol = await makeUser({ name: "Carol" });
     const dave = await makeUser({ name: "Dave" });
     const pairs = [
@@ -2808,29 +3167,14 @@ describe("the Curator stage", () => {
         ids: sessions.map((session) => `${session}:p0`),
       })),
     });
-    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
-    const first = (brief: AgentBrief) => ({
-      ...brief,
-      insights: brief.insights.slice(0, 1),
-    });
     const model = serveModel(
       (_, modelName) => (modelName === GROUPER_MODEL ? grouped : undefined),
-      ({ n, brief }) =>
-        [
-          [resolve(first(brief), skill)],
-          [
-            submit(first(brief), {
-              change: "skill_edit",
-              target: skill,
-              edits: [
-                {
-                  old: "Run `make deploy`.",
-                  new: "Run `make deploy-login`, then `make deploy`.",
-                },
-              ],
-            }),
-          ],
-        ][n] ?? [FINISH],
+      // The agent works on the first insight alone.
+      (turn) =>
+        proposeSkillEdit({
+          ...turn,
+          brief: { ...turn.brief, insights: turn.brief.insights.slice(0, 1) },
+        }),
     );
 
     const id = await world.run();
@@ -2848,17 +3192,8 @@ describe("the Curator stage", () => {
   });
 
   test("a repository the organization does not allow is not cloned: its scope abstains", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await DreamerSettingsModel.putRepoAccess({
       organizationId: world.organization.id,
       githubAppConfigId: null,
@@ -2872,42 +3207,25 @@ describe("the Curator stage", () => {
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(model.turns).toEqual([]);
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
-    expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
-      expect.objectContaining({
-        changeKind: "none",
-        whyNone: expect.any(String),
-      }),
+    expect(
+      await db
+        .select({ noChange: schema.dreamerInsightsTable.noChange })
+        .from(schema.dreamerInsightsTable),
+    ).toEqual([
+      {
+        noChange: expect.objectContaining({
+          reason: expect.any(String),
+          runId: id,
+        }),
+      },
     ]);
   });
 
   test("one person's habit outside any repository goes to their own skill", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     const text = "# Deploy\n\nRun deploy.sh.\n";
-    await AgentSetupItemModel.replace({
-      owner: { organizationId: world.organization.id, userId: world.alice.id },
-      items: [
-        {
-          kind: "skill",
-          path: "~/.claude/skills/deploy/SKILL.md",
-          label: "deploy",
-          name: "deploy",
-          scope: "personal",
-          description: "",
-          sha256: sha256(text),
-          text,
-        },
-      ],
-    });
+    await ownDeploySkill(world, text);
     for (const [sessionId, days] of [
       ["aaaa1111-0001", 16],
       ["bbbb2222-0002", 15],
@@ -2958,17 +3276,8 @@ describe("the Curator stage", () => {
   });
 
   test("a new skill's reference files keep to the budget", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const target = { kind: "repo_skill", skill_path: ".agents/skills/release" };
     const entry =
@@ -2981,7 +3290,7 @@ describe("the Curator stage", () => {
         references: [{ file: "steps.md", text: "- a step\n".repeat(lines) }],
       });
     const model = serveModel(undefined, ({ n, brief, results }) => {
-      const budget = Number(results[0]?.remaining_budget_lines ?? 0);
+      const budget = Number(results[0]?.remaining_budget_tokens ?? 0);
       return (
         [
           [resolve(brief, target)],
@@ -3002,9 +3311,9 @@ describe("the Curator stage", () => {
       changeKind: "new_skill",
       target: ".agents/skills/release/SKILL.md",
       body: expect.objectContaining({
+        edits: [{ old: "", new: entry }],
         new_skill: {
           name: "release",
-          text: entry,
           references: [{ file: "steps.md", text: "- a step\n".repeat(3) }],
         },
       }),
@@ -3012,31 +3321,28 @@ describe("the Curator stage", () => {
   });
 
   test("two valid edits of one file over the batch's budget: the second is rejected", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    // Exactly `k` tokens: 4k characters, the last a newline.
     const lines = (k: number, word: string) =>
-      Array.from({ length: k }, (_, i) => `- ${word} ${i}\n`).join("");
+      `${Array.from({ length: k }, (_, i) => `- ${word} ${i}\n`)
+        .join("")
+        .slice(0, 4 * k - 1)}\n`;
     const model = serveModel(undefined, ({ n, brief, results }) => {
-      // Each edit alone fits; together they exceed the budget.
-      const each = Number(results[0]?.remaining_budget_lines ?? 0) - 2;
+      // Each edit alone fits, its growth too; together they exceed the budget.
+      const each =
+        Math.min(
+          Number(results[0]?.remaining_budget_tokens ?? 0),
+          Number(results[0]?.remaining_growth_tokens ?? 0),
+        ) - 2;
       return (
         [
-          [resolve(brief, skill)],
+          [resolve(brief, DEPLOY_SKILL)],
           [
             submit(brief, {
               change: "skill_edit",
-              target: skill,
+              target: DEPLOY_SKILL,
               edits: [
                 { old: "# Deploy\n", new: `# Deploy\n${lines(each, "check")}` },
               ],
@@ -3045,7 +3351,7 @@ describe("the Curator stage", () => {
           [
             submit(brief, {
               change: "skill_edit",
-              target: skill,
+              target: DEPLOY_SKILL,
               edits: [{ old: "", new: lines(each, "then") }],
             }),
           ],
@@ -3063,7 +3369,147 @@ describe("the Curator stage", () => {
       1,
     );
   });
+
+  test("a setup change of two files and a handoff go through the hosted sink and read back typed", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const makefile = { kind: "repo_file", rel_path: "Makefile" };
+    const script = { kind: "repo_file", rel_path: "scripts/release.sh" };
+    const handoff = { kind: "repo_handoff" };
+    const setupChange = (brief: AgentBrief, extra: object[]) =>
+      submit(brief, {
+        change: "setup",
+        target: makefile,
+        edits: [{ old: "deploy:\n", new: "deploy: deploy-login\n" }],
+        additional_files: extra,
+      });
+    const model = serveModel(undefined, ({ n, brief }) => {
+      const scriptEdit = {
+        target: script,
+        edits: [{ old: "make deploy\n", new: "make deploy || exit 1\n" }],
+      };
+      return (
+        [
+          [resolve(brief, makefile), resolve(brief, handoff)],
+          [setupChange(brief, [scriptEdit])],
+          [resolve(brief, script)],
+          [setupChange(brief, [scriptEdit])],
+          // Asked again in other words: the same call twice is answered once.
+          [
+            {
+              ...resolve(brief, script),
+              args: { target: script, citations: piecesOf(brief).toReversed() },
+            },
+          ],
+          [
+            submit(brief, {
+              change: "handoff",
+              target: handoff,
+              edits: [],
+              handoff: {
+                title: "Deploy login expires mid-release",
+                owner: "coding_agent",
+                problem: "The deploy login expires during releases.",
+                recommended_action:
+                  "Renew the login in `make deploy-login` before every release.",
+                done_condition: "A release finishes without a login prompt.",
+              },
+            }),
+          ],
+        ][n] ?? [FINISH]
+      );
+    });
+
+    await world.run();
+
+    const [
+      makefileReceipt,
+      handoffReceipt,
+      withoutReceipt,
+      before,
+      accepted,
+      after,
+      handedOff,
+    ] = model.turns.at(-1)?.results ?? [];
+    expect(makefileReceipt).toMatchObject({ status: "resolved" });
+    expect(handoffReceipt).toMatchObject({ status: "resolved_scope" });
+    // Without a receipt for the second file, nothing of it is taken.
+    expect(withoutReceipt).toMatchObject({ status: "rejected" });
+    expect(accepted).toMatchObject({ status: "accepted" });
+    // The second file's budget answers for what the setup spent of it:
+    // " || exit 1", 10 characters, 3 tokens.
+    expect(Number(after.remaining_budget_tokens)).toBe(
+      Number(before.remaining_budget_tokens) - 3,
+    );
+    expect(handedOff).toMatchObject({ status: "accepted" });
+
+    const rows = await db.select().from(schema.dreamerProposalsTable);
+    const byKind = new Map(
+      rows.map((row) => [
+        row.changeKind,
+        DreamerProposalBodySchema.parse(row.body),
+      ]),
+    );
+    expect(byKind.get("setup")).toMatchObject({
+      weight: expect.any(Number),
+      budget_tokens: expect.any(Number),
+      // " deploy-login": 13 characters.
+      fit: { changed_tokens: 4, context_cap_tokens: null },
+      additional_files: [
+        {
+          path: "scripts/release.sh",
+          edits: [{ old: "make deploy\n", new: "make deploy || exit 1\n" }],
+          fit: { changed_tokens: 3, net_tokens: 3 },
+        },
+      ],
+      handoff: null,
+    });
+    expect(byKind.get("handoff")).toMatchObject({
+      weight: expect.any(Number),
+      budget_tokens: expect.any(Number),
+      fit: null,
+      additional_files: [],
+      handoff: {
+        owner: "coding_agent",
+        title: "Deploy login expires mid-release",
+        done_condition: "A release finishes without a login prompt.",
+      },
+    });
+  });
 });
+
+const DEPLOY_SKILL = {
+  kind: "repo_skill",
+  skill_path: ".agents/skills/deploy",
+};
+
+/** An edit of the repo's deploy skill: the login before the deploy. */
+function deploySkillEdit(brief: AgentBrief): AgentCall {
+  return submit(brief, {
+    change: "skill_edit",
+    target: DEPLOY_SKILL,
+    edits: [
+      {
+        old: "Run `make deploy`.",
+        new: "Run `make deploy-login`, then `make deploy`.",
+      },
+    ],
+  });
+}
+
+/** Resolves the repo's deploy skill, edits it, finishes. */
+const proposeSkillEdit: AgentScript = ({ n, brief }) =>
+  [[resolve(brief, DEPLOY_SKILL)], [deploySkillEdit(brief)]][n] ?? [FINISH];
 
 /** A submission from the brief's insights and pieces, grounded on `make deploy-login`. */
 function submit(
@@ -3074,6 +3520,8 @@ function submit(
     edits: Array<{ old: string; new: string }>;
     references?: Array<{ file: string; text: string }>;
     grounding?: Array<{ kind: string; value: string }>;
+    additional_files?: object[];
+    handoff?: object;
   },
 ): AgentCall {
   return {
@@ -3090,17 +3538,8 @@ function submit(
 
 describe("the Curator stage, failing", () => {
   test("a file too large or not text is no base: its target abstains", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const file = (rel_path: string) => ({ kind: "repo_file", rel_path });
     const model = serveModel(undefined, ({ n, brief }) =>
@@ -3123,17 +3562,8 @@ describe("the Curator stage, failing", () => {
   });
 
   test("evidence older than the window adds no piece, day or person", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     await world.record({
       user: world.bob,
@@ -3162,17 +3592,8 @@ describe("the Curator stage, failing", () => {
   });
 
   test("when no scope's agent finishes, the run fails and says why", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     serveModel((_, model) => {
       if (model === MODEL) throw new Error("the provider is down");
@@ -3188,17 +3609,8 @@ describe("the Curator stage, failing", () => {
   });
 
   test("a model answer cut at its output limit runs none of its calls", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
     const model = serveModel();
     server.use(
@@ -3222,57 +3634,35 @@ describe("the Curator stage, failing", () => {
       "The curator could not finish: a model answer was cut short",
     );
     expect(model.turns).toHaveLength(1);
+    // The cut answer was paid for, and the scope's trajectory says so.
+    expect(row.stageTokens?.curator).toEqual({ input: 10, output: 5 });
+    const [trajectory] = await DreamerTrajectoryModel.findForRun({
+      organizationId: world.organization.id,
+      runId: id,
+    });
+    expect(trajectory).toMatchObject({
+      turnCount: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+    });
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });
 
 describe("the Curator stage, resumed", () => {
   test("a resumed scope whose rejected proposal is no longer rejected is told nothing of it, from its first call, and no longer holds its intent back", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    serveModel();
-    await world.run();
-    const [first] = await db.select().from(schema.dreamerProposalsTable);
-    await DreamerLabelModel.upsert({
-      organizationId: world.organization.id,
-      targetType: "proposal",
-      targetId: first.id,
-      label: "bad",
-      feedback: "Not how we release",
-      userId: world.alice.id,
-    });
-    await world.record({
-      user: world.bob,
-      sessionId: "dddd4444-0004",
-      day: daysAgo(13),
-      what: "The deploy login expired on Friday",
-    });
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const first = await dismissedProposal(world);
+    await fourthSession(world);
+    const id = await world.create();
     const shutdown = new AbortController();
     const model = serveModel((_, used) => {
       if (used === MODEL) shutdown.abort();
       return undefined;
     });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    await runUntilShutdown(id, shutdown);
     expect(model.turns.map(({ brief }) => brief.rejected_feedback)).toEqual([
       [expect.objectContaining({ feedback: "Not how we release" })],
     ]);
@@ -3307,44 +3697,312 @@ describe("the Curator stage, resumed", () => {
     expect(resolved).toMatchObject({ status: "resolved" });
   });
 
-  test("a resumed scope whose dismissal still stands keeps its turns and its accepted proposal, and still holds the dismissed intent back", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a resumed scope whose landed change rests on a record taken back since is told nothing of it, and the trajectory that may quote it goes", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    await threeSessions(world);
-    serveModel();
-    await world.run();
-    const [first] = await db.select().from(schema.dreamerProposalsTable);
-    await DreamerLabelModel.upsert({
-      organizationId: world.organization.id,
-      targetType: "proposal",
-      targetId: first.id,
-      label: "bad",
-      feedback: "Not how we release",
-      userId: world.alice.id,
-    });
+    // Alice's habit outside any repository goes to her own setup.
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    // An older session of hers, which the run does not read, is all that a
+    // change her computer applied rests on.
     await world.record({
-      user: world.bob,
-      sessionId: "dddd4444-0004",
-      day: daysAgo(13),
-      what: "The deploy login expired on Friday",
+      user: world.alice,
+      sessionId: "0000aaaa-0000",
+      day: daysAgo(20),
+      what: "The release notes went stale",
+      repo: "",
     });
-    const { id } = await DreamerRunModel.create({
+    const [older] = await db
+      .select()
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.sessionId, "0000aaaa-0000"));
+    const path = "~/.claude/CLAUDE.md";
+    const [change] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId: world.organization.id,
+        runId: await world.create(),
+        changeKind: "rule",
+        scope: "personal",
+        repo: null,
+        target: path,
+        body: dreamerProposalBody({
+          to: {
+            scope: "personal",
+            path,
+            destination: `personal:${world.alice.id}:${path}`,
+          },
+        }),
+        sessionsN: 1,
+        sessionsM: 1,
+        citations: [
+          {
+            userId: world.alice.id,
+            pieceKey: older.sessionId,
+            promptHashes: older.promptHashes,
+            canonicalRepo: null,
+            day: older.day,
+          },
+        ],
+      })
+      .returning();
+    await DreamerApplyModel.saveDeviceResult({
       organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
+      proposalId: change.id,
+      sink: "archestra_cli",
+      userId: world.alice.id,
+      result: { state: "done" },
     });
+    // The run reads her two newest sessions, not the older one.
+    const id = await world.create(2);
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    expect(model.turns.map(({ brief }) => brief.merged_proposals)).toEqual([
+      [expect.objectContaining({ change: "rule", path })],
+    ]);
+    const trajectories = () =>
+      db
+        .select()
+        .from(schema.dreamerCuratorTrajectoriesTable)
+        .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(await trajectories()).toHaveLength(1);
+
+    // Alice deletes the older session while the run is stopped.
+    await dreamerService.deleteRecord({
+      caller: { organizationId: world.organization.id, userId: world.alice.id },
+      id: older.id,
+    });
+
+    expect(await trajectories()).toEqual([]);
+    const calls = model.turns.length;
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const resumed = model.turns.slice(calls);
+    expect(resumed.length).toBeGreaterThan(0);
+    expect(resumed.map(({ brief }) => brief.merged_proposals)).toEqual(
+      resumed.map(() => []),
+    );
+  });
+
+  test("a resumed scope whose landed change lost a cited piece with no record is told nothing of it, and the trajectory that may quote it goes", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    // A change her computer applied cites two cuts superseded since: no
+    // record is left of either, so none pins the run.
+    const cut = (pieceKey: string) => ({
+      userId: world.alice.id,
+      pieceKey,
+      promptHashes: [],
+      canonicalRepo: null,
+      day: daysAgo(20),
+    });
+    const path = "~/.claude/CLAUDE.md";
+    const [change] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId: world.organization.id,
+        runId: await world.create(),
+        changeKind: "rule",
+        scope: "personal",
+        repo: null,
+        target: path,
+        body: dreamerProposalBody({
+          to: {
+            scope: "personal",
+            path,
+            destination: `personal:${world.alice.id}:${path}`,
+          },
+        }),
+        sessionsN: 2,
+        sessionsM: 2,
+        citations: [cut("2222cccc-0000-c1"), cut("3333dddd-0000-c1")],
+      })
+      .returning();
+    await DreamerApplyModel.saveDeviceResult({
+      organizationId: world.organization.id,
+      proposalId: change.id,
+      sink: "archestra_cli",
+      userId: world.alice.id,
+      result: { state: "done" },
+    });
+    const id = await world.create(2);
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    expect(model.turns.map(({ brief }) => brief.merged_proposals)).toEqual([
+      [expect.objectContaining({ change: "rule", path })],
+    ]);
+    const trajectories = () =>
+      db
+        .select()
+        .from(schema.dreamerCuratorTrajectoriesTable)
+        .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(await trajectories()).toHaveLength(1);
+
+    // Alice takes one cut back while the run is stopped; the change still
+    // stands on the other.
+    await dreamerEvidence.retract({
+      organizationId: world.organization.id,
+      userId: world.alice.id,
+      pieceKey: "2222cccc-0000-c1",
+      reason: "deleted",
+    });
+
+    expect(await trajectories()).toEqual([]);
+    // Nothing scrubbed the run: it resumes its curator.
+    expect(await runRow(id)).toMatchObject({
+      state: expect.objectContaining({ stage: "curator" }),
+    });
+    const calls = model.turns.length;
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const resumed = model.turns.slice(calls);
+    expect(resumed.length).toBeGreaterThan(0);
+    expect(resumed.map(({ brief }) => brief.merged_proposals)).toEqual(
+      resumed.map(() => []),
+    );
+  });
+
+  test("a landed change that loses a cited piece between two turns is never sent again: the scope starts over without it", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    // A change her computer applied cites two cuts superseded since: no
+    // record is left of either, so none pins the run.
+    const cut = (pieceKey: string) => ({
+      userId: world.alice.id,
+      pieceKey,
+      promptHashes: [],
+      canonicalRepo: null,
+      day: daysAgo(20),
+    });
+    const path = "~/.claude/CLAUDE.md";
+    const [change] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId: world.organization.id,
+        runId: await world.create(),
+        changeKind: "rule",
+        scope: "personal",
+        repo: null,
+        target: path,
+        body: dreamerProposalBody({
+          to: {
+            scope: "personal",
+            path,
+            destination: `personal:${world.alice.id}:${path}`,
+          },
+        }),
+        sessionsN: 2,
+        sessionsM: 2,
+        citations: [cut("2222cccc-0000-c1"), cut("3333dddd-0000-c1")],
+      })
+      .returning();
+    await DreamerApplyModel.saveDeviceResult({
+      organizationId: world.organization.id,
+      proposalId: change.id,
+      sink: "archestra_cli",
+      userId: world.alice.id,
+      result: { state: "done" },
+    });
+    const model = serveModel();
+    // Alice takes one cut back while the agent's first turn is answered.
+    let retracted = false;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if (!retracted && (await modelOf(request)) === MODEL) {
+          retracted = true;
+          await dreamerEvidence.retract({
+            organizationId: world.organization.id,
+            userId: world.alice.id,
+            pieceKey: "2222cccc-0000-c1",
+            reason: "deleted",
+          });
+        }
+        return undefined;
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [first, ...later] = model.turns;
+    expect(first.brief.merged_proposals).toEqual([
+      expect.objectContaining({ change: "rule", path }),
+    ]);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.map(({ brief }) => brief.merged_proposals)).toEqual(
+      later.map(() => []),
+    );
+    // The scope started over from its first turn, and its trajectory holds
+    // only the turns after it.
+    expect(later[0].n).toBe(0);
+    const [trajectory] = await db
+      .select()
+      .from(schema.dreamerCuratorTrajectoriesTable)
+      .where(eq(schema.dreamerCuratorTrajectoriesTable.runId, id));
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerCuratorTurnsTable)
+        .where(eq(schema.dreamerCuratorTurnsTable.trajectoryId, trajectory.id)),
+    ).toHaveLength(later.length);
+  });
+
+  test("a resumed scope whose dismissal still stands keeps its turns and its accepted proposal, and still holds the dismissed intent back", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    await dismissedProposal(world);
+    await fourthSession(world);
+    const id = await world.create();
     // A skill edit (the dismissal holds back rules) is accepted, then the
     // run stops; the dismissed rule is asked for once it is back.
-    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
     const shutdown = new AbortController();
     const model = serveModel(
       (_, used) => {
@@ -3354,20 +4012,9 @@ describe("the Curator stage, resumed", () => {
       ({ n, brief }) => {
         switch (n) {
           case 0:
-            return [resolve(brief, skill)];
+            return [resolve(brief, DEPLOY_SKILL)];
           case 1:
-            return [
-              submit(brief, {
-                change: "skill_edit",
-                target: skill,
-                edits: [
-                  {
-                    old: "Run `make deploy`.",
-                    new: "Run `make deploy-login`, then `make deploy`.",
-                  },
-                ],
-              }),
-            ];
+            return [deploySkillEdit(brief)];
           case 2:
             return [resolve(brief)];
           default:
@@ -3375,12 +4022,7 @@ describe("the Curator stage, resumed", () => {
         }
       },
     );
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    await runUntilShutdown(id, shutdown);
 
     await handleDreamerRun({ runId: id }, { taskId: "task" });
 
@@ -3409,34 +4051,16 @@ describe("the Curator stage, resumed", () => {
   });
 
   test("a run stopped between resolving a target and proposing for it proposes against the same base", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const id = await world.create();
     const shutdown = new AbortController();
     const model = serveModel((_, used) => {
       if (used === MODEL && model.turns.length === 1) shutdown.abort();
       return undefined;
     });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    await runUntilShutdown(id, shutdown);
     // The run's state keeps the resolved base by its hash, not its text.
     const { state } = await runRow(id);
     expect(JSON.stringify(state)).toContain("base_hash");
@@ -3458,159 +4082,50 @@ describe("the Curator stage, resumed", () => {
     );
   });
 
-  test("a run an older job stopped while its pure Curator ran starts the Curator over and ends done", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a finished run saved by the previous version still tells the next run what it saw", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    const shutdown = new AbortController();
-    const model = serveModel((_, used) => {
-      if (used === MODEL) shutdown.abort();
-      return undefined;
-    });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
-    // The state as the older job left it: the core's Curator state, a string.
-    const { state } = await runRow(id);
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+    const first = await world.run();
+    const { state } = await runRow(first);
+    expect(state).toMatchObject({ stage: "done" });
     await db
       .update(schema.dreamerRunsTable)
-      .set({ state: { ...(state as object), curator: "{}" } })
-      .where(eq(schema.dreamerRunsTable.id, id));
-    const grouperCalls = model.grouper().length;
+      .set({ state: { ...(state as object), version: 6 } })
+      .where(eq(schema.dreamerRunsTable.id, first));
+    await fourthSession(world);
 
-    await handleDreamerRun({ runId: id }, { taskId: "task" });
+    const second = await world.run();
 
-    expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(model.grouper()).toHaveLength(grouperCalls);
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
+    expect(await runRow(second)).toMatchObject({ status: "done" });
   });
 
-  test("a run an earlier version stopped while its Curator ran starts over from its records: its evidence versions are of another format", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
+  test("a run whose saved state is of another version fails, and says nothing of its contents", async ({
+    world,
   }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
     await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
+    const id = await world.create();
     const shutdown = new AbortController();
     const model = serveModel((_, used) => {
       if (used === MODEL) shutdown.abort();
       return undefined;
     });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
-    // The state as version 2 left it: each record's evidence version was
-    // hashed without the entries' prompts.
-    const { state } = await runRow(id);
-    const saved = state as { evidence: Record<string, string> };
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({
-        state: {
-          ...saved,
-          version: 2,
-          evidence: Object.fromEntries(
-            Object.keys(saved.evidence).map((recordId) => [
-              recordId,
-              `${recordId}:${"0".repeat(64)}`,
-            ]),
-          ),
-        },
-      })
-      .where(eq(schema.dreamerRunsTable.id, id));
-    const grouperCalls = model.grouper().length;
-
-    await handleDreamerRun({ runId: id }, { taskId: "task" });
-
-    expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(model.grouper().length).toBeGreaterThan(grouperCalls);
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
-  });
-
-  test("a run version 3 stopped while its Curator ran groups again from its records, and its agent is told an index of evidence files", async ({
-    makeOrganization,
-    makeUser,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const world = await setup({
-      makeOrganization,
-      makeUser,
-      makeSecret,
-      makeLlmProviderApiKey,
-    });
-    await threeSessions(world);
-    const { id } = await DreamerRunModel.create({
-      organizationId: world.organization.id,
-      startedByUserId: null,
-      pipelineVersion: "test",
-    });
-    const shutdown = new AbortController();
-    const model = serveModel((_, used) => {
-      if (used === MODEL) shutdown.abort();
-      return undefined;
-    });
-    await expect(
-      handleDreamerRun(
-        { runId: id },
-        { taskId: "task", shutdownSignal: shutdown.signal },
-      ),
-    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    await runUntilShutdown(id, shutdown);
     const { state } = await runRow(id);
     await db
       .update(schema.dreamerRunsTable)
-      .set({ state: { ...(state as object), version: 3 } })
+      .set({ state: { ...(state as object), version: 6 } })
       .where(eq(schema.dreamerRunsTable.id, id));
-    const grouperCalls = model.grouper().length;
-    const turns = model.turns.length;
+    const calls = [model.prompts.length, model.turns.length];
 
     await handleDreamerRun({ runId: id }, { taskId: "task" });
 
-    expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(model.grouper().length).toBeGreaterThan(grouperCalls);
-    for (const { brief } of model.turns.slice(turns)) {
-      for (const insight of brief.insights) {
-        expect(insight.evidence_file).toMatch(/^\/evidence\//);
-      }
-    }
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
+    expect(await runRow(id)).toMatchObject({
+      status: "failed",
+      error: "The run failed unexpectedly (DreamerUnknownStateError)",
+    });
+    expect([model.prompts.length, model.turns.length]).toEqual(calls);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });

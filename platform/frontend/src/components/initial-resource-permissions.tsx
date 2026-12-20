@@ -8,8 +8,17 @@ import {
   resourcePermissionPresetsFor,
   type ScopedResource,
 } from "@archestra/shared";
-import { X } from "lucide-react";
-import { AccessAudienceHeader } from "@/components/audience-chip";
+import { UserStar, X } from "lucide-react";
+import {
+  AccessAudienceAside,
+  AccessAudienceHeader,
+} from "@/components/audience-chip";
+import {
+  ROW_SELECT_CLASS,
+  RowList,
+  RowListItem,
+} from "@/components/kit/row-list";
+import { Section } from "@/components/kit/section";
 import { PermissionLevelSelect } from "@/components/permission-level-select";
 import { PermissionsSettingsSection } from "@/components/permissions-settings-section";
 import {
@@ -22,6 +31,7 @@ import {
   PermissionsPanel,
   presetFor,
   showsAudience,
+  subjectIcons,
   subjectLabels,
   YouPill,
 } from "@/components/resource-permissions";
@@ -31,7 +41,11 @@ import {
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
-import { useResourcePermissions } from "@/lib/resource-permissions.query";
+import {
+  type PermissionRecipient,
+  useResourcePermissions,
+} from "@/lib/resource-permissions.query";
+import { cn } from "@/lib/utils/tailwind";
 
 export type InitialPermissionGrant = ResourcePermissionGrant & { name: string };
 
@@ -44,6 +58,7 @@ export function InitialResourcePermissions({
   standalone,
   layout = "default",
   showAudience = true,
+  variant = "default",
 }: {
   resource: ScopedResource;
   scope?: string;
@@ -58,6 +73,8 @@ export function InitialResourcePermissions({
    * own, so they say nothing about the result's audience.
    */
   showAudience?: boolean;
+  /** `kit`: the grant list and add row drawn with the kit's RowList (/next). */
+  variant?: "default" | "kit";
 }) {
   // The author gets Full access to what they create, so every preset up to it
   // can be handed on. Anything above it (the MCP registry's deployment
@@ -101,93 +118,193 @@ export function InitialResourcePermissions({
     "*",
     !!canReadGlobal,
   );
-  const grantList = (
-    <div className="divide-y divide-border/60 overflow-hidden rounded-lg border bg-card text-[13px]">
-      {author && (
-        <div
-          data-testid="author-grant"
-          className="flex min-h-9 items-center gap-2 px-2.5 py-2 sm:py-0"
-        >
-          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-            <span className="w-full break-words font-medium sm:w-auto">
-              {author.name || author.email}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {subjectLabels.user}
-            </span>
-            <YouPill />
-          </div>
-          {/* Lines up with the editable rows' level, beside the remove column. */}
-          <span className="shrink-0 text-muted-foreground sm:px-2">
-            {resourcePermissionPresets.manage.label}
-          </span>
-          <span className="hidden size-7 shrink-0 sm:block" />
-        </div>
-      )}
-      {grants.map((grant, index) => (
-        <div
-          key={`${grant.subject.type}:${grant.subject.id}`}
-          className="grid min-h-9 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2.5 py-2 sm:flex sm:py-0"
-        >
-          <div className="col-span-2 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-            <span className="min-w-0 max-w-full break-words font-medium">
-              {grant.name}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {subjectLabels[grant.subject.type]}
-            </span>
-          </div>
-          <PermissionLevelSelect
-            value={presetFor(grant.actions, resource)}
-            onValueChange={(value) => {
-              const preset = presets[value];
-              if (!preset) return;
-              onChange(
-                grants.map((entry, entryIndex) =>
-                  entryIndex === index
-                    ? { ...entry, actions: [...preset.actions] }
-                    : entry,
-                ),
-              );
-            }}
-            options={levelOptions}
-            ariaLabel={`Permission for ${grant.name}`}
-            inline
+  const existingSubjects = [
+    ...grants.map((grant) => grant.subject),
+    ...(author ? [{ type: "user" as const, id: author.id }] : []),
+  ];
+  const addGrant = (recipient: PermissionRecipient) => {
+    const preset = defaultAddedPreset(levelOptions);
+    if (preset)
+      onChange([...grants, { ...recipient, actions: [...preset.actions] }]);
+  };
+  const setLevel = (index: number, value: string) => {
+    const preset = presets[value];
+    if (!preset) return;
+    onChange(
+      grants.map((entry, entryIndex) =>
+        entryIndex === index
+          ? { ...entry, actions: [...preset.actions] }
+          : entry,
+      ),
+    );
+  };
+  const removeGrant = (index: number) =>
+    onChange(grants.filter((_, entryIndex) => entryIndex !== index));
+  const grantList =
+    variant === "kit" ? (
+      <RowList
+        aria-label="People with access"
+        add={
+          <ResourceAccessAddField
+            resource={resource}
+            scope={scope}
+            existingSubjects={existingSubjects}
+            onPick={addGrant}
+            variant="kit"
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            className="shrink-0 text-muted-foreground"
-            aria-label={`Remove access for ${grant.name}`}
-            onClick={() =>
-              onChange(grants.filter((_, entryIndex) => entryIndex !== index))
+        }
+      >
+        {author && (
+          <RowListItem
+            data-testid="author-grant"
+            pinned
+            // The author becomes the owner: the same starred glyph and
+            // "(you)" the saved key's list shows.
+            icon={
+              <span className="flex">
+                <UserStar aria-hidden="true" />
+                <span className="sr-only">Owner</span>
+              </span>
             }
+            title={
+              <>
+                {author.name || author.email}
+                <span className="font-normal text-muted-foreground">
+                  {" "}
+                  (you)
+                </span>
+              </>
+            }
+            description="Owner, can't be removed"
+            trailing={
+              // The same minimum width as the selects, so the levels line up.
+              <span className="min-w-32 whitespace-nowrap border border-transparent pr-7 pl-2 text-muted-foreground">
+                {resourcePermissionPresets.manage.label}
+              </span>
+            }
+            holdRemove
+          />
+        )}
+        {grants.map((grant, index) => {
+          const SubjectIcon = subjectIcons[grant.subject.type];
+          return (
+            <RowListItem
+              key={`${grant.subject.type}:${grant.subject.id}`}
+              icon={
+                <span className="flex">
+                  <SubjectIcon aria-hidden="true" />
+                  <span className="sr-only">
+                    {subjectLabels[grant.subject.type]}
+                  </span>
+                </span>
+              }
+              title={grant.name}
+              trailing={
+                <PermissionLevelSelect
+                  value={presetFor(grant.actions, resource)}
+                  onValueChange={(value) => setLevel(index, value)}
+                  options={levelOptions}
+                  ariaLabel={`Permission for ${grant.name}`}
+                  inline
+                  className={cn(
+                    "h-8 min-h-8 min-w-32 text-sm",
+                    ROW_SELECT_CLASS,
+                  )}
+                />
+              }
+              onRemove={() => removeGrant(index)}
+              removeLabel={`Remove access for ${grant.name}`}
+            />
+          );
+        })}
+      </RowList>
+    ) : (
+      <div className="divide-y divide-border/60 overflow-hidden rounded-lg border bg-card text-[13px]">
+        {author && (
+          <div
+            data-testid="author-grant"
+            className="flex min-h-9 items-center gap-2 px-2.5 py-2 sm:py-0"
           >
-            <X className="size-3.5" />
-          </Button>
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              <span className="w-full break-words font-medium sm:w-auto">
+                {author.name || author.email}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {subjectLabels.user}
+              </span>
+              <YouPill />
+            </div>
+            {/* Lines up with the editable rows' level, beside the remove column. */}
+            <span className="shrink-0 text-muted-foreground sm:px-2">
+              {resourcePermissionPresets.manage.label}
+            </span>
+            <span className="hidden size-7 shrink-0 sm:block" />
+          </div>
+        )}
+        {grants.map((grant, index) => (
+          <div
+            key={`${grant.subject.type}:${grant.subject.id}`}
+            className="grid min-h-9 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2.5 py-2 sm:flex sm:py-0"
+          >
+            <div className="col-span-2 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              <span className="min-w-0 max-w-full break-words font-medium">
+                {grant.name}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {subjectLabels[grant.subject.type]}
+              </span>
+            </div>
+            <PermissionLevelSelect
+              value={presetFor(grant.actions, resource)}
+              onValueChange={(value) => {
+                const preset = presets[value];
+                if (!preset) return;
+                onChange(
+                  grants.map((entry, entryIndex) =>
+                    entryIndex === index
+                      ? { ...entry, actions: [...preset.actions] }
+                      : entry,
+                  ),
+                );
+              }}
+              options={levelOptions}
+              ariaLabel={`Permission for ${grant.name}`}
+              inline
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="shrink-0 text-muted-foreground"
+              aria-label={`Remove access for ${grant.name}`}
+              onClick={() =>
+                onChange(grants.filter((_, entryIndex) => entryIndex !== index))
+              }
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        ))}
+        <div className="p-1.5">
+          <ResourceAccessAddField
+            resource={resource}
+            scope={scope}
+            existingSubjects={[
+              ...grants.map((grant) => grant.subject),
+              ...(author ? [{ type: "user" as const, id: author.id }] : []),
+            ]}
+            onPick={(recipient) => {
+              const preset = defaultAddedPreset(levelOptions);
+              if (preset)
+                onChange([
+                  ...grants,
+                  { ...recipient, actions: [...preset.actions] },
+                ]);
+            }}
+          />
         </div>
-      ))}
-      <div className="p-1.5">
-        <ResourceAccessAddField
-          resource={resource}
-          scope={scope}
-          existingSubjects={[
-            ...grants.map((grant) => grant.subject),
-            ...(author ? [{ type: "user" as const, id: author.id }] : []),
-          ]}
-          onPick={(recipient) => {
-            const preset = defaultAddedPreset(levelOptions);
-            if (preset)
-              onChange([
-                ...grants,
-                { ...recipient, actions: [...preset.actions] },
-              ]);
-          }}
-        />
       </div>
-    </div>
-  );
+    );
   const accessRows = (
     <>
       {grantList}
@@ -197,6 +314,27 @@ export function InitialResourcePermissions({
       />
     </>
   );
+  // On /next the block is a kit Section, like the saved object's.
+  if (variant === "kit" && layout !== "settings")
+    return (
+      <Section
+        title="Who can use it"
+        aside={
+          audienceShown && (
+            <AccessAudienceAside audience={audience} variant="kit" />
+          )
+        }
+        description={
+          <InheritedAccessNote
+            resource={resource}
+            grants={organizationPolicy.data?.grants ?? []}
+            variant="kit"
+          />
+        }
+      >
+        {grantList}
+      </Section>
+    );
   return (
     <>
       {layout === "settings" ? (

@@ -1,0 +1,16 @@
+# cargo-nextest runs each test in a process of its own. With `cargo test`
+# the tests of a binary share one process: a test that starts a child forks
+# every open descriptor of the others into it until the child execs, so a
+# program another test has just written cannot run ("Text file busy") and a
+# lock it has just let go of is still held. CI runs the suites with nextest;
+# `cargo test` stays fine for a single test.
+
+[profile.ci]
+# A failure is a bug to fix, never retried away.
+retries = 0
+fail-fast = false
+# Name the tests that make the suite slow.
+slow-timeout = { period = "15s" }
+status-level = "slow"
+final-status-level = "slow"
+failure-output = "immediate-final"

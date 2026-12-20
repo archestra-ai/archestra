@@ -2,13 +2,14 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { jsonSchema, type ModelMessage, tool } from "ai";
 import { asc, eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
-import { describe, expect, test } from "vitest";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
 import { InteractionModel, ModelModel } from "@/models";
+import DreamerRunModel from "@/models/dreamer-run";
+import { beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { codexStreamResponse } from "@/test/openai-codex-backend";
-import { dreamerChatTurn } from "./dreamer-llm";
+import { type DreamerModelParams, dreamerChatTurn } from "./dreamer-llm";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
@@ -16,6 +17,20 @@ const CODEX_URL = "https://codex.test/backend-api/codex";
 const CODEX_MODEL = "gpt-5";
 const SECRET = "what the person did in the session";
 const server = useMswServer();
+
+/** The run every turn is for: it admits each provider attempt and counts it. */
+let run: DreamerModelParams["run"];
+
+beforeEach(async ({ makeOrganization }) => {
+  const { id } = await DreamerRunModel.create({
+    organizationId: (await makeOrganization()).id,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  const claimed = await DreamerRunModel.claim(id);
+  if (!claimed) throw new Error("the run was not claimed");
+  run = { id, claim: claimed.claim, stage: "grouper" };
+});
 
 describe("dreamerChatTurn", () => {
   test("retries a provider 500 as a new attempt, one redacted row each", async () => {
@@ -470,7 +485,7 @@ describe("dreamerChatTurn", () => {
 
     await expect(
       dreamerChatTurn(turnParams([userMessage()])),
-    ).rejects.toMatchObject({ statusCode: 400 });
+    ).rejects.toMatchObject({ cause: { statusCode: 400 } });
     const [row] = await dreamerRows();
 
     // The write of a commit that was not acknowledged, sent again.
@@ -591,6 +606,7 @@ function turnParams(
 ) {
   return {
     source: "dreamer:run" as const,
+    run,
     provider: route.provider,
     model: createDirectLLMModel({
       provider: route.provider,
@@ -618,6 +634,7 @@ function turnParams(
 function codexTurnParams(messages: ModelMessage[]) {
   return {
     source: "dreamer:run" as const,
+    run,
     provider: "openai" as const,
     model: createOpenAI({ apiKey: "test-key", baseURL: CODEX_URL }).responses(
       CODEX_MODEL,

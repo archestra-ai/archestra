@@ -4,8 +4,9 @@
 //!
 //! 1. Miner: `plan_review` of a `Session` from its last `MinerCheckpoint`, a `miner_prompt` for
 //!    the part, `parse_miner_answer` into the session's `Record`.
-//! 2. Grouper: `lanes::plan_lanes` splits the run into lanes; a `GrouperState` per lane puts the
-//!    unseen `Entry`s into insights, one call at a time; `grouper::merge` reconciles the lanes.
+//! 2. Grouper: `lanes::plan_lanes` splits the run into lanes that each fit one call; a
+//!    `GrouperState` per lane puts its unseen `Entry`s into insights; `grouper::merge`
+//!    reconciles the lanes.
 //! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose proposals go through
 //!    `sink`; `checkout` indexes the scope's repository for it, and `evidence` renders the
 //!    insights' evidence files it reads.
@@ -19,7 +20,6 @@ mod miner;
 mod prompts;
 mod render;
 mod repo;
-mod search;
 mod session;
 mod text;
 
@@ -31,6 +31,7 @@ pub mod fit;
 pub mod grouper;
 pub mod lanes;
 pub mod partition;
+pub mod person;
 pub mod sink;
 pub mod weight;
 
@@ -45,12 +46,13 @@ pub use miner::{
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
-pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
+pub use session::{Compaction, Event, Role, Session};
 
 use serde::{Deserialize, Serialize};
 
 /// Who a proposal is for: its one person, or the team of its repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     Personal,
@@ -64,6 +66,7 @@ const TEAM_PEOPLE: usize = 2;
 /// A field the host leaves out keeps its default, the numbers of the pipeline; one it no longer
 /// knows (settings stored by an older version) is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Thresholds {
     /// A session gets a record from this many typed prompts,
@@ -89,7 +92,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "b3d2696c105e";
+pub const PIPELINE_VERSION: &str = "731b511cdad0";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -98,6 +101,7 @@ pub const MINER_VERSION: &str = "8b8d5794a4f2";
 /// A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
 /// with `id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Call {
     pub id: String,
     pub prompt: Prompt,
@@ -125,9 +129,7 @@ impl DreamerError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grouper::{
-        CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL, QUOTES_MAX,
-    };
+    use crate::grouper::{INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL, QUOTES_MAX};
     use crate::miner::{CHECKPOINT_FORMAT, MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{
         CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER, SYSTEM,
@@ -170,8 +172,6 @@ mod tests {
             ("MIN_MINUTES", MIN_MINUTES),
             ("INSIGHT_SESSIONS", INSIGHT_SESSIONS),
             ("PER_CALL", PER_CALL),
-            ("CLOSEST", CLOSEST),
-            ("EARLIER_MAX", EARLIER_MAX),
             ("NEEDED_CHARS", NEEDED_CHARS),
             ("QUOTES_MAX", QUOTES_MAX),
             ("TEAM_PEOPLE", TEAM_PEOPLE),

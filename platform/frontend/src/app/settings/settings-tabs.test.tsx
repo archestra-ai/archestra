@@ -366,6 +366,7 @@ describe("useSettingsTabs", () => {
         "Apps",
         "Skills",
         "Knowledge",
+        "Files",
         "Users",
         "Teams",
         "Roles",

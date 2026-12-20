@@ -4,6 +4,7 @@
 //! insights it skipped.
 
 pub mod ipc;
+mod model_args;
 mod relay;
 mod tools;
 
@@ -18,8 +19,10 @@ use nitpicker_agent::llm::{CacheBreakpoints, LLMClient};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ipc::{CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, InsightId, JsonObject};
-use crate::relay::{HostLink, RelayClient};
+use crate::ipc::{
+    CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, InsightId, JsonObject, MergedProposal,
+};
+use crate::relay::{HostLink, RelayClient, lock};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
 
 /// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
@@ -71,6 +74,10 @@ struct Brief<'a> {
     budgets: &'a JsonObject,
     rejected_feedback: &'a [Value],
     dismissed_insight_keys: &'a [String],
+    merged_proposals: &'a [MergedProposal],
+    /// Left out when there is none: every repository scope's brief.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    repo_skill_names: &'a [String],
 }
 
 fn checkout(input: &CuratorInput) -> Result<Option<Checkout>, CuratorError> {
@@ -144,10 +151,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         evidence_dir,
         insight_ids,
     } = validate(&input)?;
-    let link = Arc::new(HostLink::new(
-        input.socket_path.clone(),
-        input.token.clone(),
-    ));
+    let link = Arc::new(HostLink::new(input.socket_path, input.token));
     let result = Arc::new(Mutex::new(None));
     let tools = build_tools(
         checkout.as_ref(),
@@ -167,6 +171,8 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         budgets: &input.budgets,
         rejected_feedback: &input.rejected_feedback,
         dismissed_insight_keys: &input.dismissed_insight_keys,
+        merged_proposals: &input.merged_proposals,
+        repo_skill_names: &input.repo_skill_names,
     };
     let message = format!(
         "Curation input:\n```json\n{}\n```",
@@ -179,8 +185,8 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());
     let mut config = AgentBuilder::new(
         "dreamer-curator",
-        input.model.clone(),
-        input.system_prompt.clone(),
+        input.model,
+        input.system_prompt,
         RelayClient::new(Arc::clone(&link)).into_arc(),
     )
     .max_turns(input.max_turns.get())
@@ -202,11 +208,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     match outcome {
         Err(_) => Err(CuratorError::TimedOut(input.timeout_secs.get())),
         Ok(Err(report)) => Err(CuratorError::Agent(report)),
-        Ok(Ok(_)) => result
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take()
-            .ok_or(CuratorError::NoResult),
+        Ok(Ok(_)) => lock(&result).take().ok_or(CuratorError::NoResult),
     }
 }
 

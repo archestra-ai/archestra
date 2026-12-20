@@ -1,49 +1,41 @@
-//! The Grouper: one lane of `lanes::plan_lanes` at a time, it replays the lane's unseen entries
-//! call by call and puts the ones that repeat across sessions into the lane's insights or new
-//! ones. `merge` then reconciles the lanes of a run. The host makes the calls of a lane one
-//! after the other; lanes are independent.
+//! The Grouper: one lane of `lanes::plan_lanes` makes one call, which puts the lane's unseen
+//! entries that repeat across sessions into the lane's insights or new ones. `merge` then
+//! reconciles the lanes of a run; lanes are independent.
 //!
 //! Insights are named by the host's stable ids; an insight of this run is `New { lane, n }`
-//! until the host stores it. The prompt shows `G<k>` labels, positions in the lane's own list,
-//! which only grows, so a label means the same insight in every call and after a resume.
+//! until the host stores it. The prompt shows `G<k>` labels, positions in the lane's list.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::entry::{Entry, EntryKind, line, words};
+use crate::entry::{Entry, EntryKind, line};
 use crate::evidence::{InsightKind, InsightQuote};
 use crate::lanes::{LaneError, LanePlan};
-use crate::partition::{InsightId, LaneId, LaneOutput, ProblemId};
+use crate::partition::{Chars, InsightId, LaneId, LaneOutput, ProblemId};
 use crate::prompts::{GROUPER, Prompt};
-use crate::search::Search;
-use crate::text::{flat, json_object, objects, raw_str, str_list};
+use crate::text::{flat, json_object, objects, or_none, raw_str, str_list, variant_name};
 use crate::{Call, DreamerError, Thresholds};
 
 // Threshold of the Grouper: a new insight needs entries from 2 sessions, and at least one of the entries is new.
 // It is checked in apply, over the entries the model lists for the insight, and again in merge. From the experiment.
 pub(crate) const INSIGHT_SESSIONS: usize = 2;
-// Sizes of one call of the Grouper: new entries, earlier entries shown for each new one, earlier entries in all,
-// and the characters of `needed` shown for a task. Chosen for the experiment; other values were not compared.
+// Sizes of one call of the Grouper: new entries, and the characters of `needed` shown for a task. Chosen for the
+// experiment; other values were not compared.
 pub(crate) const PER_CALL: usize = 60;
-pub(crate) const CLOSEST: usize = 6;
-pub(crate) const EARLIER_MAX: usize = 90;
 pub(crate) const NEEDED_CHARS: usize = 400;
 // Quotes an insight keeps: enough to show its variants, few enough for the Curator's index.
 pub(crate) const QUOTES_MAX: usize = 3;
 
 /// An insight of the host, as one lane sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LaneInsight {
     pub id: InsightId,
-    /// `None` for an insight stored before kinds existed.
-    #[serde(default)]
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub quotes: Vec<InsightQuote>,
     /// The ids of its entries; those the lane's input does not have are left out.
     pub entries: Vec<String>,
@@ -51,21 +43,29 @@ pub struct LaneInsight {
 
 /// What one lane of the plan starts from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GrouperLaneInput {
     pub lane: LaneId,
-    /// The lane's active insights (`Lane::insights`).
+    /// The insights the lane owns (`Lane::insights`): it may revise them.
     pub insights: Vec<LaneInsight>,
-    /// Entries earlier runs went through: the members of `insights`, and the repo's entries in
-    /// no insight at all, which the Grouper may still pair with a new one.
+    /// The insights it shows but another lane owns (`Lane::secondary_insights`): it may only
+    /// add entries to them.
+    pub secondary_insights: Vec<LaneInsight>,
+    /// The entries of the insights, for their counts and quotes; never shown as entries.
+    pub members: Vec<Entry>,
+    /// Entries earlier runs went through and left in no insight (`Lane::earlier`), which the
+    /// Grouper may still pair with a new one.
     pub earlier: Vec<Entry>,
-    /// The lane's unseen entries, one call per chunk (`Lane::calls`).
-    pub calls: Vec<Vec<Entry>>,
+    /// The lane's unseen entries (`Lane::unseen`), all in its one call.
+    pub unseen: Vec<Entry>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub thresholds: Thresholds,
 }
 
 /// An insight the host stores already, or one this run made.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InsightKey {
     Existing {
@@ -79,19 +79,16 @@ pub enum InsightKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GroupedInsight {
     pub key: InsightKey,
-    /// `None` only for an existing insight stored before kinds existed: every new one has one.
-    #[serde(default)]
-    pub kind: Option<InsightKind>,
+    pub kind: InsightKind,
     pub what: String,
     /// What the insight is, self-standing: the variants seen and, for a problem, its trigger,
     /// failure and the fix that worked; for a chore, the task, how it is done and what could be
     /// automated.
-    #[serde(default)]
     pub description: String,
     /// At most `QUOTES_MAX` of its entries, verbatim.
-    #[serde(default)]
     pub quotes: Vec<InsightQuote>,
     /// All its entries.
     pub entries: Vec<String>,
@@ -99,16 +96,15 @@ pub struct GroupedInsight {
     pub added: Vec<String>,
     /// This run rewrote `description` and `quotes`: what the host updates of an existing
     /// insight besides `added`.
-    #[serde(default)]
     pub revised: bool,
 }
 
 /// What `merge` needs to know of an entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EntryFacts {
     pub session: String,
-    /// Whose session: two people may name a session alike. Empty in output of an older lane.
-    #[serde(default)]
+    /// Whose session: two people may name a session alike.
     pub person: String,
     pub kind: EntryKind,
     /// One of this run's unseen entries.
@@ -117,6 +113,7 @@ pub struct EntryFacts {
 
 /// A finished lane.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct GrouperLaneOutput {
     pub lane: LaneId,
     pub insights: Vec<GroupedInsight>,
@@ -124,45 +121,53 @@ pub struct GrouperLaneOutput {
     pub entries: BTreeMap<String, EntryFacts>,
 }
 
-/// One lane of the Grouper between its calls.
+/// One lane of the Grouper, before and after its call.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GrouperState {
     lane: LaneId,
     entries: BTreeMap<String, Entry>,
-    /// Shown as `G<k + 1>`; only ever appended to.
+    /// Shown as `G<k + 1>`: the owned insights, then the secondary ones, then the new ones.
     insights: Vec<GroupedInsight>,
-    calls: Vec<Vec<String>>,
-    /// How many calls are applied.
-    done: usize,
+    /// How many of `insights`, from the first, the lane owns and may revise.
+    owned: usize,
+    earlier: Vec<String>,
+    unseen: Vec<String>,
+    /// The call is applied.
+    done: bool,
     next_new: u32,
     thresholds: Thresholds,
 }
 
 impl GrouperState {
     /// An entry listed twice keeps its last copy; an unseen entry the lane also has as an
-    /// earlier one is replayed.
+    /// earlier one or a member is grouped as unseen.
     pub fn new(input: GrouperLaneInput) -> Self {
         let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
-        for e in input.earlier {
+        for e in input
+            .members
+            .into_iter()
+            .chain(input.earlier.iter().cloned())
+        {
             entries.insert(e.id.clone(), e);
         }
-        let mut queued: BTreeSet<String> = BTreeSet::new();
-        let mut calls = Vec::new();
-        for chunk in input.calls {
-            let mut ids = Vec::new();
-            for e in chunk {
-                if queued.insert(e.id.clone()) {
-                    ids.push(e.id.clone());
-                }
-                entries.insert(e.id.clone(), e);
+        let mut unseen: Vec<String> = Vec::new();
+        for e in input.unseen {
+            if !unseen.contains(&e.id) {
+                unseen.push(e.id.clone());
             }
-            if !ids.is_empty() {
-                calls.push(ids);
+            entries.insert(e.id.clone(), e);
+        }
+        let mut earlier: Vec<String> = Vec::new();
+        for e in input.earlier {
+            if !unseen.contains(&e.id) && !earlier.contains(&e.id) {
+                earlier.push(e.id);
             }
         }
+        let owned = input.insights.len();
         let insights = input
             .insights
             .into_iter()
+            .chain(input.secondary_insights)
             .map(|i| GroupedInsight {
                 key: InsightKey::Existing { id: i.id },
                 kind: i.kind,
@@ -172,7 +177,7 @@ impl GrouperState {
                 entries: i
                     .entries
                     .into_iter()
-                    .filter(|x| entries.contains_key(x) && !queued.contains(x))
+                    .filter(|x| entries.contains_key(x) && !unseen.contains(x))
                     .collect(),
                 added: Vec::new(),
                 revised: false,
@@ -182,83 +187,63 @@ impl GrouperState {
             lane: input.lane,
             entries,
             insights,
-            calls,
-            done: 0,
+            owned,
+            earlier,
+            unseen,
+            done: false,
             next_new: 0,
             thresholds: input.thresholds,
         }
     }
 
-    /// The next call to make, or None when every unseen entry of the lane is grouped.
+    /// The lane's call, or None when it is applied or the lane has no unseen entry.
     pub fn next_call(&self) -> Option<Call> {
-        let new = self.calls.get(self.done)?;
-        let listing = self
-            .insights
-            .iter()
-            .enumerate()
-            .map(|(k, i)| {
-                let kind = match i.kind {
-                    Some(InsightKind::Problem) => "problem, ",
-                    Some(InsightKind::Chore) => "chore, ",
-                    None => "",
-                };
-                let mut s = format!(
-                    "- G{} ({kind}{} entries, {} sessions): {}",
-                    k + 1,
-                    i.entries.len(),
-                    self.sessions(&i.entries),
-                    i.what
-                );
-                // Shown so that a revise keeps the variants the description already has.
-                if !i.description.trim().is_empty() {
-                    s += &format!("\n  description: {}", flat(&i.description));
-                }
-                s
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let listing = or_none(listing, "(none yet)");
-        let earlier = self
-            .shortlist(new)
-            .iter()
-            .map(|i| line(&self.entries[i]))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let earlier = or_none(earlier, "(none)");
-        let new = new
-            .iter()
-            .map(|i| line(&self.entries[i]))
-            .collect::<Vec<_>>()
-            .join("\n");
+        if !self.waiting() {
+            return None;
+        }
+        let rendered = |lines: Vec<String>| lines.join("\n");
+        let listing = rendered(
+            self.insights
+                .iter()
+                .enumerate()
+                .map(|(k, i)| {
+                    listing_line(
+                        k + 1,
+                        &i.kind,
+                        i.entries.len(),
+                        self.sessions(&i.entries),
+                        &i.what,
+                        &i.description,
+                    )
+                })
+                .collect(),
+        );
+        let entries = |ids: &[String]| {
+            rendered(
+                ids.iter()
+                    .filter_map(|i| self.entries.get(i))
+                    .map(line)
+                    .collect(),
+            )
+        };
         Some(Call {
             id: self.call_id(),
-            prompt: Prompt::of(
-                GROUPER,
-                format!(
-                    "INSIGHTS SO FAR:\n{listing}\n\nEARLIER, IN NONE:\n{earlier}\n\nNEW:\n{new}"
-                ),
-            ),
+            prompt: prompt(listing, entries(&self.earlier), entries(&self.unseen)),
         })
     }
 
     /// Applies the answer to the call `call_id`. A problem goes into one insight at most; a new
-    /// insight needs a kind and entries from `insight_sessions` sessions, one of them from this
-    /// call. A revise rewrites the description or the quotes of an insight the call listed.
-    /// Quotes name entries of their insight, `QUOTES_MAX` at most. On an error the state is
-    /// unchanged and the call is still waiting.
+    /// insight needs a kind and entries from `insight_sessions` sessions, one of them unseen,
+    /// and takes only the call's unseen and earlier entries. A revise rewrites the description
+    /// or the quotes of an insight the lane owns. Quotes name entries of their insight,
+    /// `QUOTES_MAX` at most. On an error the state is unchanged and the call is still waiting.
     pub fn apply(&mut self, call_id: &str, answer: &str) -> Result<(), DreamerError> {
-        let Some(batch) = self
-            .calls
-            .get(self.done)
-            .filter(|_| call_id == self.call_id())
-            .cloned()
-        else {
+        if !self.waiting() || call_id != self.call_id() {
             return Err(DreamerError::UnknownCall(call_id.to_owned()));
-        };
+        }
         let d = json_object(answer).ok_or_else(|| DreamerError::no_json(answer))?;
-        let new_ids: BTreeSet<&String> = batch.iter().collect();
-        let short = self.shortlist(&batch);
-        let listed = self.insights.len();
+        let new_ids: BTreeSet<String> = self.unseen.iter().cloned().collect();
+        let allowed: BTreeSet<String> = new_ids.iter().chain(&self.earlier).cloned().collect();
         let mut grouped: BTreeSet<String> = self
             .insights
             .iter()
@@ -272,11 +257,15 @@ impl GrouperState {
             let Some(i) = x
                 .get("id")
                 .and_then(Value::as_str)
-                .filter(|i| new_ids.contains(&i.to_string()))
+                .filter(|i| new_ids.contains(*i))
             else {
                 continue;
             };
-            if self.entries[i].kind == EntryKind::Problem && grouped.contains(i) {
+            let is_problem = self
+                .entries
+                .get(i)
+                .is_some_and(|e| e.kind == EntryKind::Problem);
+            if is_problem && grouped.contains(i) {
                 continue; // a problem is in one insight
             }
             let insight = &mut self.insights[k];
@@ -287,7 +276,8 @@ impl GrouperState {
             }
         }
         for x in objects(d.get("revise")) {
-            let Some(k) = label(x.get("insight")).filter(|k| *k < listed) else {
+            // Another lane owns a secondary insight and revises it there.
+            let Some(k) = label(x.get("insight")).filter(|k| *k < self.owned) else {
                 continue;
             };
             let description = raw_str(x.get("description")).trim().to_owned();
@@ -305,11 +295,10 @@ impl GrouperState {
         for x in objects(d.get("new")) {
             let mut ids: Vec<String> = Vec::new();
             for i in str_list(x.get("ids")) {
-                let known = new_ids.contains(&i) || short.contains(&i);
                 let free = self.entries.get(&i).is_some_and(|e| {
                     e.kind == EntryKind::Task || !grouped.contains(&i) // a problem is in one insight
                 });
-                if known && free && !ids.contains(&i) {
+                if allowed.contains(&i) && free && !ids.contains(&i) {
                     ids.push(i);
                 }
             }
@@ -328,7 +317,7 @@ impl GrouperState {
                     lane: self.lane.clone(),
                     n: self.next_new,
                 },
-                kind: Some(kind),
+                kind,
                 what: raw_str(x.get("what")),
                 description: raw_str(x.get("description")).trim().to_owned(),
                 quotes,
@@ -338,16 +327,16 @@ impl GrouperState {
             });
             self.next_new += 1;
         }
-        self.done += 1;
+        self.done = true;
         Ok(())
     }
 
-    /// The lane's insights, its own first, then the new ones in the order they were made.
+    /// The lane's insights, its own first, then the secondary ones, then the new ones in the
+    /// order they were made.
     pub fn finish(&self) -> Result<GrouperLaneOutput, DreamerError> {
-        if self.done < self.calls.len() {
+        if self.waiting() {
             return Err(DreamerError::NotFinished);
         }
-        let unseen: BTreeSet<&String> = self.calls.iter().flatten().collect();
         let entries = self
             .insights
             .iter()
@@ -360,7 +349,7 @@ impl GrouperState {
                         session: e.session.clone(),
                         person: e.person.clone(),
                         kind: e.kind,
-                        unseen: unseen.contains(id),
+                        unseen: self.unseen.contains(id),
                     },
                 ))
             })
@@ -372,8 +361,12 @@ impl GrouperState {
         })
     }
 
+    fn waiting(&self) -> bool {
+        !self.done && !self.unseen.is_empty()
+    }
+
     fn call_id(&self) -> String {
-        format!("grouper:{}:{}", self.lane.0, self.done)
+        format!("grouper:{}:0", self.lane.0)
     }
 
     /// The distinct sessions, each of its person, the entries come from.
@@ -406,28 +399,51 @@ impl GrouperState {
             .take(QUOTES_MAX)
             .collect()
     }
+}
 
-    /// The earlier entries in no insight of the lane that are closest to the entries of `batch`.
-    fn shortlist(&self, batch: &[String]) -> Vec<String> {
-        let pending: BTreeSet<&String> = self.calls[self.done..].iter().flatten().collect();
-        let grouped: BTreeSet<&String> = self.insights.iter().flat_map(|i| &i.entries).collect();
-        let mut search = Search::new();
-        for (id, e) in &self.entries {
-            if !pending.contains(id) && !grouped.contains(id) {
-                search.add(id, &words(e));
-            }
-        }
-        let mut short: Vec<String> = Vec::new();
-        for i in batch {
-            for x in search.top(&words(&self.entries[i]), CLOSEST) {
-                if !short.contains(&x) {
-                    short.push(x);
-                }
-            }
-        }
-        short.truncate(EARLIER_MAX);
-        short
+/// A Grouper call's prompt from its rendered listing, earlier entries and new entries.
+fn prompt(listing: String, earlier: String, new: String) -> Prompt {
+    let listing = or_none(listing, "(none yet)");
+    let earlier = or_none(earlier, "(none)");
+    Prompt::of(
+        GROUPER,
+        format!("INSIGHTS SO FAR:\n{listing}\n\nEARLIER, IN NONE:\n{earlier}\n\nNEW:\n{new}"),
+    )
+}
+
+/// The characters of a prompt the budget counts.
+pub(crate) fn prompt_chars(p: &Prompt) -> u64 {
+    (p.system.len() + p.user.len()) as u64
+}
+
+/// A call's prompt with no item: what every call costs besides its items. It holds both
+/// placeholders, so with each item's line and its newline it bounds a rendered prompt.
+pub(crate) fn prompt_overhead() -> Chars {
+    Chars(prompt_chars(&prompt(
+        String::new(),
+        String::new(),
+        String::new(),
+    )))
+}
+
+/// An insight as the Grouper's listing shows it.
+pub(crate) fn listing_line(
+    label: usize,
+    kind: &InsightKind,
+    entries: usize,
+    sessions: usize,
+    what: &str,
+    description: &str,
+) -> String {
+    let mut s = format!(
+        "- G{label} ({}, {entries} entries, {sessions} sessions): {what}",
+        variant_name(kind),
+    );
+    // Shown so that a revise keeps the variants the description already has.
+    if !description.trim().is_empty() {
+        s += &format!("\n  description: {}", flat(description));
     }
+    s
 }
 
 /// Reconciles the finished lanes of `plan`. Lanes go in sorted lane-id order: the first lane
@@ -577,19 +593,15 @@ fn label(value: Option<&Value>) -> Option<usize> {
     digits.parse::<usize>().ok()?.checked_sub(1)
 }
 
-fn or_none(listing: String, none: &str) -> String {
-    match listing.is_empty() {
-        true => none.to_owned(),
-        false => listing,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::entry::project;
-    use crate::lanes::{EntryKey, InsightFacts, LaneConfig, UnseenEntry, plan_lanes};
-    use crate::partition::Tokens;
+    use crate::lanes::{
+        Embeddings, EntryKey, InsightFacts, ItemVector, LaneConfig, LanesInput, LanesOutcome,
+        plan_lanes,
+    };
+    use crate::partition::{PoolId, Tokens};
 
     const LANE: &str = "github.com/org/demo#e";
 
@@ -623,7 +635,7 @@ mod tests {
     fn insight(id: &str, entries: &[&str]) -> LaneInsight {
         LaneInsight {
             id: InsightId(id.into()),
-            kind: None,
+            kind: InsightKind::Chore,
             what: format!("insight {id}"),
             description: String::new(),
             quotes: Vec::new(),
@@ -631,17 +643,24 @@ mod tests {
         }
     }
 
+    /// A lane that owns `insights`; the entries of `read` an insight lists are its members, the
+    /// others earlier entries.
     fn input(
         lane: &str,
         insights: Vec<LaneInsight>,
-        earlier: Vec<Entry>,
-        calls: Vec<Vec<Entry>>,
+        read: Vec<Entry>,
+        unseen: Vec<Entry>,
     ) -> GrouperLaneInput {
+        let (members, earlier) = read
+            .into_iter()
+            .partition(|e| insights.iter().any(|i| i.entries.contains(&e.id)));
         GrouperLaneInput {
             lane: LaneId(lane.into()),
             insights,
+            secondary_insights: Vec::new(),
+            members,
             earlier,
-            calls,
+            unseen,
             thresholds: Thresholds::default(),
         }
     }
@@ -690,11 +709,11 @@ mod tests {
                 insight("0190-uuid-b", &["aaaa:p1"]),
             ],
             earlier,
-            vec![vec![
+            vec![
                 problem("bbbb:p0", "bbbb", "2026-01-02"),
                 task("bbbb:t0", "bbbb", "2026-01-02"),
                 task("cccc:t0", "cccc", "2026-01-02"),
-            ]],
+            ],
         ));
 
         run(
@@ -737,10 +756,10 @@ mod tests {
             LANE,
             vec![],
             vec![],
-            vec![vec![
+            vec![
                 task("aaaa:t0", "aaaa", "2026-01-01"),
                 task("bbbb:t0", "bbbb", "2026-01-05"),
-            ]],
+            ],
         ));
         let call = state.next_call().unwrap();
         assert!(call.prompt.user.contains("aaaa:t0") && call.prompt.user.contains("bbbb:t0"));
@@ -753,11 +772,11 @@ mod tests {
             LANE,
             vec![],
             vec![],
-            vec![vec![
+            vec![
                 task("aaaa:t0", "aaaa", "2026-01-01"),
                 task("aaaa:t1", "aaaa", "2026-01-01"),
                 task("bbbb:t0", "bbbb", "2026-01-01"),
-            ]],
+            ],
         ));
         run(
             &mut state,
@@ -782,7 +801,7 @@ mod tests {
             LANE,
             vec![],
             vec![],
-            vec![vec![theirs("same:t0", "ann"), theirs("same~2:t0", "bob")]],
+            vec![theirs("same:t0", "ann"), theirs("same~2:t0", "bob")],
         ));
         run(
             &mut state,
@@ -799,7 +818,7 @@ mod tests {
             LANE,
             vec![],
             vec![problem("aaaa:p0", "aaaa", "2026-01-01")],
-            vec![vec![problem("bbbb:p0", "bbbb", "2026-01-03")]],
+            vec![problem("bbbb:p0", "bbbb", "2026-01-03")],
         ));
         let call = state.next_call().unwrap();
         assert!(call.prompt.user.contains("EARLIER, IN NONE:\n- aaaa:p0"));
@@ -825,22 +844,24 @@ mod tests {
     }
 
     #[test]
-    fn finish_waits_for_every_call_and_the_state_round_trips() {
+    fn finish_waits_for_the_call_and_the_state_round_trips() {
         let mut state = GrouperState::new(input(
             LANE,
             vec![],
             vec![],
             vec![
-                vec![task("aaaa:t0", "aaaa", "2026-01-01")],
-                vec![task("bbbb:t0", "bbbb", "2026-01-02")],
+                task("aaaa:t0", "aaaa", "2026-01-01"),
+                task("bbbb:t0", "bbbb", "2026-01-02"),
             ],
         ));
         assert_eq!(state.finish(), Err(DreamerError::NotFinished));
-        run(&mut state, "{}");
         let back: GrouperState =
             serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
         assert_eq!(back, state);
         assert_eq!(back.next_call(), state.next_call());
+        run(&mut state, "{}");
+        assert_eq!(state.next_call(), None);
+        assert!(state.finish().is_ok());
     }
 
     #[test]
@@ -849,34 +870,47 @@ mod tests {
         assert!(serde_json::from_str::<GrouperState>(legacy).is_err());
     }
 
+    /// Two lanes of one repository, each with an unseen entry: the insights x and z go with
+    /// k1, y with k2.
     fn two_leaf_plan() -> LanePlan {
-        let unseen = |k: &str| UnseenEntry {
-            key: EntryKey(k.into()),
-            day: crate::corpus::Day::try_from("2026-12-15").unwrap(),
-            canonical_repo: crate::canonical_repo("github.com/org/demo"),
-        };
-        let facts = |id: &str, v: Vec<f64>| InsightFacts {
+        let unseen = |k: &str| task(k, k, "2026-12-15");
+        let facts = |id: &str| InsightFacts {
             id: InsightId(id.into()),
-            canonical_repo: crate::canonical_repo("github.com/org/demo"),
+            canonical_repo: crate::canonical_repo("git@github.com:org/demo.git"),
             newest_day: crate::corpus::Day::try_from("2026-12-10").unwrap(),
-            tokens: Tokens(100),
+            kind: InsightKind::Chore,
+            what: format!("insight {id}"),
+            description: String::new(),
+            entries: 1,
+        };
+        let vector = |id: PoolId, v: Vec<f64>| ItemVector {
+            id,
             vector: Some(v),
         };
-        let config = LaneConfig {
-            insights_budget: Tokens(250),
-            ..LaneConfig::default()
+        let insight = |id: &str| PoolId::Insight(InsightId(id.into()));
+        let entry = |k: &str| PoolId::Unseen(EntryKey(k.into()));
+        let input = LanesInput {
+            unseen: vec![unseen("k1"), unseen("k2")],
+            earlier: Vec::new(),
+            insights: vec![facts("x"), facts("y"), facts("z")],
+            now: crate::corpus::Day::try_from("2026-12-16").unwrap(),
+            embeddings: Embeddings::Final(vec![
+                vector(insight("x"), vec![1.0, 0.0]),
+                vector(insight("y"), vec![0.0, 1.0]),
+                vector(insight("z"), vec![0.9, 0.1]),
+                vector(entry("k1"), vec![1.0, 0.0]),
+                vector(entry("k2"), vec![0.0, 1.0]),
+            ]),
+            // Room for about 200 characters of items: less than the five together.
+            config: LaneConfig {
+                insights_budget: Tokens((prompt_overhead().0 + 200) / 4),
+                ..LaneConfig::default()
+            },
         };
-        plan_lanes(
-            vec![unseen("k1")],
-            vec![
-                facts("x", vec![1.0, 0.0]),
-                facts("y", vec![0.0, 1.0]),
-                facts("z", vec![0.9, 0.1]),
-            ],
-            crate::corpus::Day::try_from("2026-12-16").unwrap(),
-            &config,
-        )
-        .unwrap()
+        match plan_lanes(input).unwrap() {
+            LanesOutcome::Plan(plan) => plan,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn facts(kind: EntryKind, session: &str, unseen: bool) -> EntryFacts {
@@ -891,7 +925,7 @@ mod tests {
     fn grouped(key: InsightKey, entries: &[&str], added: &[&str]) -> GroupedInsight {
         GroupedInsight {
             key,
-            kind: Some(InsightKind::Chore),
+            kind: InsightKind::Chore,
             what: "w".into(),
             description: String::new(),
             quotes: Vec::new(),
@@ -952,10 +986,10 @@ mod tests {
             LANE,
             vec![],
             vec![],
-            vec![vec![
+            vec![
                 problem("aaaa:p0", "aaaa", "2026-01-01"),
                 problem("bbbb:p0", "bbbb", "2026-01-02"),
-            ]],
+            ],
         ));
         run(
             &mut state,
@@ -974,7 +1008,7 @@ mod tests {
                 vec!["aaaa:p0", "bbbb:p0"]
             )]
         );
-        assert_eq!(out.insights[0].kind, Some(InsightKind::Problem));
+        assert_eq!(out.insights[0].kind, InsightKind::Problem);
     }
 
     #[test]
@@ -987,13 +1021,13 @@ mod tests {
             LANE,
             vec![],
             vec![],
-            vec![vec![
+            vec![
                 task("aaaa:t0", "aaaa", "2026-01-01"),
                 quoted,
                 task("cccc:t0", "cccc", "2026-01-03"),
                 task("dddd:t0", "dddd", "2026-01-03"),
                 task("eeee:t0", "eeee", "2026-01-03"),
-            ]],
+            ],
         ));
         run(
             &mut state,
@@ -1025,7 +1059,7 @@ mod tests {
             LANE,
             vec![
                 LaneInsight {
-                    kind: Some(InsightKind::Chore),
+                    kind: InsightKind::Chore,
                     description: "OLD-DESCRIPTION".into(),
                     ..insight("0190-uuid-a", &["aaaa:t0"])
                 },
@@ -1035,10 +1069,10 @@ mod tests {
                 task("aaaa:t0", "aaaa", "2026-01-01"),
                 task("aaaa:t1", "aaaa", "2026-01-01"),
             ],
-            vec![vec![
+            vec![
                 task("bbbb:t0", "bbbb", "2026-01-02"),
                 task("cccc:t0", "cccc", "2026-01-02"),
-            ]],
+            ],
         ));
         let call = state.next_call().unwrap();
         // The listing shows the description a revise rewrites.
@@ -1061,7 +1095,7 @@ mod tests {
         };
         assert_eq!(
             (a.description.as_str(), a.revised, a.kind),
-            ("new variant", true, Some(InsightKind::Chore))
+            ("new variant", true, InsightKind::Chore)
         );
         assert_eq!(
             a.quotes
@@ -1072,29 +1106,6 @@ mod tests {
         );
         assert!(!b.revised && b.description.is_empty());
         assert!(!fresh.revised && fresh.description.is_empty());
-    }
-
-    #[test]
-    fn a_stored_insight_without_kind_description_or_quotes_parses() {
-        let stored: LaneInsight =
-            serde_json::from_str(r#"{"id": "0190-uuid-a", "what": "w", "entries": ["a:t0"]}"#)
-                .unwrap();
-        assert_eq!(stored, insight_with_what("0190-uuid-a", "w", &["a:t0"]));
-        let grouped: GroupedInsight = serde_json::from_str(
-            r#"{"key": {"kind": "existing", "id": "x"}, "what": "w", "entries": [], "added": []}"#,
-        )
-        .unwrap();
-        assert_eq!((grouped.kind, grouped.revised), (None, false));
-        let back: LaneInsight =
-            serde_json::from_str(&serde_json::to_string(&stored).unwrap()).unwrap();
-        assert_eq!(back, stored);
-    }
-
-    fn insight_with_what(id: &str, what: &str, entries: &[&str]) -> LaneInsight {
-        LaneInsight {
-            what: what.into(),
-            ..insight(id, entries)
-        }
     }
 
     #[test]
@@ -1206,5 +1217,135 @@ mod tests {
             merge(&plan, vec![only], &Thresholds::default()),
             Err(LaneError::MissingLane(_))
         ));
+    }
+
+    #[test]
+    fn a_secondary_insight_takes_entries_but_only_its_owner_revises_it() {
+        let shared = LaneInsight {
+            description: "OLD".into(),
+            ..insight("0190-shared", &["aaaa:t0"])
+        };
+        let lane = |name: &str, owns: bool| {
+            let (insights, secondary_insights) = match owns {
+                true => (vec![shared.clone()], Vec::new()),
+                false => (Vec::new(), vec![shared.clone()]),
+            };
+            GrouperState::new(GrouperLaneInput {
+                lane: LaneId(name.into()),
+                insights,
+                secondary_insights,
+                members: vec![task("aaaa:t0", "aaaa", "2026-01-01")],
+                earlier: Vec::new(),
+                unseen: vec![task(&format!("{name}:t0"), name, "2026-01-02")],
+                thresholds: Thresholds::default(),
+            })
+        };
+        let answer = |name: &str| {
+            format!(
+                r#"{{"into": [{{"id": "{name}:t0", "insight": "G1"}}],
+                "revise": [{{"insight": "G1", "description": "by {name}"}}]}}"#
+            )
+        };
+        let mut owner = lane("own", true);
+        run(&mut owner, &answer("own"));
+        let mut guest = lane("guest", false);
+        run(&mut guest, &answer("guest"));
+        let (owner, guest) = (owner.finish().unwrap(), guest.finish().unwrap());
+        assert_eq!(
+            (
+                owner.insights[0].description.as_str(),
+                owner.insights[0].revised
+            ),
+            ("by own", true)
+        );
+        assert_eq!(
+            (
+                guest.insights[0].description.as_str(),
+                guest.insights[0].revised
+            ),
+            ("OLD", false)
+        );
+        assert_eq!(guest.insights[0].added, ["guest:t0"]);
+    }
+
+    #[test]
+    fn a_new_insight_takes_earlier_entries_but_never_an_insight_s_members() {
+        let mut state = GrouperState::new(input(
+            LANE,
+            vec![insight("0190-uuid-a", &["aaaa:t0"])],
+            vec![
+                task("aaaa:t0", "aaaa", "2026-01-01"),
+                task("bbbb:t0", "bbbb", "2026-01-01"),
+            ],
+            vec![task("cccc:t0", "cccc", "2026-01-02")],
+        ));
+        run(
+            &mut state,
+            r#"{"new": [
+                {"kind": "chore", "what": "member", "ids": ["aaaa:t0", "cccc:t0"]},
+                {"kind": "chore", "what": "earlier", "ids": ["bbbb:t0", "cccc:t0"]}
+            ]}"#,
+        );
+        let out = state.finish().unwrap();
+        assert_eq!(
+            view(&out.insights[1..]),
+            [(
+                new_key(LANE, 0),
+                vec!["bbbb:t0", "cccc:t0"],
+                vec!["bbbb:t0", "cccc:t0"]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_stored_insight_shared_by_two_lanes_gets_both_lanes_entries_and_its_owner_s_revision() {
+        let plan = two_leaf_plan();
+        let x = InsightId("x".into());
+        let owner = plan.lanes.iter().find(|l| l.insights.contains(&x)).unwrap();
+        let guest = plan.lanes.iter().find(|l| l.id != owner.id).unwrap();
+        let stored = LaneInsight {
+            description: "OLD".into(),
+            ..insight("x", &["aaaa:t0"])
+        };
+        let start = |lane: &crate::lanes::Lane, owns: bool| {
+            let (insights, secondary_insights) = match owns {
+                true => (vec![stored.clone()], Vec::new()),
+                false => (Vec::new(), vec![stored.clone()]),
+            };
+            GrouperState::new(GrouperLaneInput {
+                lane: lane.id.clone(),
+                insights,
+                secondary_insights,
+                members: vec![task("aaaa:t0", "aaaa", "2026-01-01")],
+                earlier: Vec::new(),
+                unseen: lane
+                    .unseen
+                    .iter()
+                    .map(|k| task(&k.0, &k.0, "2026-12-15"))
+                    .collect(),
+                thresholds: Thresholds::default(),
+            })
+        };
+        let answer = |lane: &crate::lanes::Lane| {
+            format!(
+                r#"{{"into": [{{"id": "{}", "insight": "G1"}}],
+                "revise": [{{"insight": "G1", "description": "by {}"}}]}}"#,
+                lane.unseen[0].0, lane.id.0
+            )
+        };
+        let mut outputs = Vec::new();
+        for (lane, owns) in [(guest, false), (owner, true)] {
+            let mut state = start(lane, owns);
+            run(&mut state, &answer(lane));
+            outputs.push(state.finish().unwrap());
+        }
+        let merged = merge(&plan, outputs, &Thresholds::default()).unwrap();
+        let [x] = merged.as_slice() else {
+            panic!("{merged:?}");
+        };
+        assert_eq!(x.description, format!("by {}", owner.id.0));
+        let mut added = x.added.clone();
+        added.sort();
+        assert_eq!(added, ["k1", "k2"]);
     }
 }

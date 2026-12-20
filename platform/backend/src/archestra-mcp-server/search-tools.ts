@@ -775,6 +775,8 @@ function connectionGuidance(
       return "Authenticate with a gateway token to use this tool.";
     case "reconnect_required":
       return "Reconnect the MCP server to use this tool.";
+    case "environment_replica_unavailable":
+      return "The MCP server is still being deployed in this environment. Try again in a minute.";
     case "no_install":
       return catalog?.serverType === "desktop_mcp"
         ? `${catalog.name} runs on the user's own computer, and the user has not added it to their computer yet. Ask them to add it from the MCP registry.`

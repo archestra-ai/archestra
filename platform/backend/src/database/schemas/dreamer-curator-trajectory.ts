@@ -1,3 +1,10 @@
+import type {
+  DreamerCuratorHostResult,
+  DreamerCuratorScopeOutcome,
+  DreamerCuratorTurnInput,
+  DreamerCuratorTurnOutput,
+  DreamerCuratorTurnPurpose,
+} from "@archestra/shared/dreamer";
 import {
   index,
   integer,
@@ -8,14 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type {
-  DreamerCuratorHostResult,
-  DreamerCuratorScopeOutcome,
-  DreamerCuratorTurnInput,
-  DreamerCuratorTurnOutput,
-  DreamerCuratorTurnPurpose,
-  DreamerPieceSnapshot,
-} from "@/types/dreamer";
+import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 

@@ -95,39 +95,107 @@ assert.equal(entries[0].content_hash, outcome.record.tasks[0].content_hash);
 
 // --- Grouper: plan the lanes, run the one lane, reconcile
 const lanesOutcome = dreamer.lanesPlan(
-  JSON.stringify({
-    entries: [{ key: "rec-1:t3:h", day: "2026-01-02", canonical_repo: null }],
-    insights: [],
-    now: "2026-01-03",
-  }),
+  JSON.stringify({ unseen: entries, earlier: [], insights: [], now: "2026-01-03" }),
 );
 const planned = JSON.parse(lanesOutcome).plan;
 const lanePlan = JSON.stringify(planned);
 const lanes = planned.lanes;
-// Over the budget with no vectors: the insights to embed, not a failure.
-assert.deepEqual(
-  JSON.parse(
-    dreamer.lanesPlan(
-      JSON.stringify({
-        entries: [{ key: "rec-1:t3:h", day: "2026-01-02", canonical_repo: null }],
-        insights: ["b", "a"].map((id) => ({
-          id,
-          canonical_repo: null,
-          newest_day: "2026-01-02",
-          tokens: 90000,
-          vector: null,
-        })),
-        now: "2026-01-03",
-      }),
-    ),
-  ),
-  { embeddings_required: ["a", "b"] },
-);
 assert.equal(lanes.length, 1);
 assert.equal(lanes[0].repo, "cross_repo");
+assert.deepEqual(lanes[0].unseen, [entries[0].id]);
+// More unseen entries than one call takes: the first pass asks for the texts to embed, the
+// final pass without any vector splits them by id.
+const many = Array.from({ length: 61 }, (_, k) => ({ ...entries[0], id: `aaaa1111:t${k}` }));
+const firstPass = JSON.parse(
+  dreamer.lanesPlan(JSON.stringify({ unseen: many, earlier: [], insights: [], now: "2026-01-03" })),
+);
+assert.equal(firstPass.embeddings_required.length, 61);
+assert.deepEqual(firstPass.embeddings_required[0].id, { unseen: "aaaa1111:t0" });
+const finalPass = JSON.parse(
+  dreamer.lanesPlan(
+    JSON.stringify({
+      unseen: many,
+      earlier: [],
+      insights: [],
+      now: "2026-01-03",
+      embeddings: { final: [] },
+    }),
+  ),
+);
+assert.equal(finalPass.plan.lanes.length, 2);
+assert.equal(finalPass.plan.lanes.flatMap((lane) => lane.unseen).length, 61);
+// The final pass's vectors travel packed beside the JSON, here from a view into a larger
+// buffer: two topics by parity of the entry, so each lane is one topic.
+const backing = new Float32Array(1 + 61 * 2);
+const packed = backing.subarray(1);
+many.forEach((_, k) => packed.set(k % 2 === 0 ? [1, 0] : [0, 1], k * 2));
+const embedded = JSON.parse(
+  dreamer.lanesPlan(
+    JSON.stringify({
+      unseen: many,
+      earlier: [],
+      insights: [],
+      now: "2026-01-03",
+      embeddings: { final: many.map(({ id }) => ({ id: { unseen: id }, len: 2 })) },
+    }),
+    packed,
+  ),
+);
+const topicOf = (id) => Number(id.split(":t")[1]) % 2;
+assert.equal(embedded.plan.lanes.length, 2);
+for (const lane of embedded.plan.lanes) {
+  assert.equal(new Set(lane.unseen.map(topicOf)).size, 1);
+}
+// Values that do not match the items they name are refused.
+assert.throws(
+  () =>
+    dreamer.lanesPlan(
+      JSON.stringify({
+        unseen: many,
+        earlier: [],
+        insights: [],
+        now: "2026-01-03",
+        embeddings: { final: [{ id: { unseen: many[0].id }, len: 2 }] },
+      }),
+      new Float32Array(3),
+    ),
+  { code: "ARCHESTRA_DREAMER_INVALID_INPUT" },
+);
+
+// An insight too large for a call on its own fails the plan with its own code.
+assert.throws(
+  () =>
+    dreamer.lanesPlan(
+      JSON.stringify({
+        unseen: entries,
+        earlier: [],
+        insights: [
+          {
+            id: "huge",
+            canonical_repo: null,
+            newest_day: "2026-01-02",
+            kind: "problem",
+            what: "huge",
+            description: "x".repeat(400_000),
+            entries: 1,
+          },
+        ],
+        now: "2026-01-03",
+        embeddings: { final: [] },
+      }),
+    ),
+  { code: "ARCHESTRA_DREAMER_LANE_TOO_LARGE" },
+);
 
 let grouper = dreamer.grouperStart(
-  JSON.stringify({ lane: lanes[0].id, insights: [], earlier: [], calls: [entries] }),
+  JSON.stringify({
+    lane: lanes[0].id,
+    insights: [],
+    secondary_insights: [],
+    members: [],
+    earlier: [],
+    unseen: entries,
+  }),
 );
 const call = JSON.parse(dreamer.grouperNextCall(grouper));
 assert.equal(call.id, `grouper:${lanes[0].id}:0`);
@@ -177,7 +245,7 @@ const [answer] = JSON.parse(
 );
 assert.deepEqual(answer.support, { supporting: 1, eligible: 2 });
 assert.equal(answer.stats.users, 2);
-assert.equal(answer.mean_friction, 3);
+assert.deepEqual(answer.frictions, [friction]);
 
 const weighed = JSON.parse(
   dreamer.weigh(
@@ -187,12 +255,11 @@ const weighed = JSON.parse(
       distinct_days: 3,
       age_days: 2,
       frictions: [friction],
-      severities: ["major"],
     }),
   ),
 );
 assert.ok(weighed.weight > 0 && weighed.weight <= 1);
-assert.ok(Number.isInteger(weighed.budget));
+assert.ok(Number.isInteger(weighed.budget_tokens));
 assert.deepEqual(
   JSON.parse(
     dreamer.eligibility(
@@ -217,9 +284,7 @@ const live = (owner, day) => ({
   owner,
   day,
   repo: "git@github.com:archestra-ai/archestra.git",
-  content_hash: `h-${owner}-${day}`,
   friction,
-  severities: ["major"],
 });
 const context = {
   org: "org-1",
@@ -232,8 +297,7 @@ const context = {
   insights: { "i-1": ["a1", "a2", "b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
-  team_people: 2,
-  batch_budget: 60,
+  batch_budget_tokens: 600,
   checkout: {
     repo: REPO,
     files: ["AGENTS.md", "README.md", SKILL],
@@ -254,9 +318,9 @@ const target = { kind: "repo_skill", repo: REPO, skill_path: SKILL };
 const citations = ["a1", "a2", "b1"];
 const ledger = JSON.parse(dreamer.sinkLedgerNew());
 assert.deepEqual(ledger, { targets: [] });
-const resolved = JSON.parse(
-  dreamer.sinkResolve(JSON.stringify({ target, citations, ledger, context })),
-).resolved;
+const sink = (name, request) =>
+  JSON.parse(dreamer[name](JSON.stringify({ ledger, context, team_people: 2, ...request })));
+const { resolved } = sink("sinkResolve", { target, citations });
 assert.equal(resolved.audience, "team");
 const draft = {
   change: "skill_edit",
@@ -274,24 +338,14 @@ const draft = {
   insight_ids: ["i-1"],
   rationale: "seen three times",
 };
-const submitted = JSON.parse(
-  dreamer.sinkSubmit(JSON.stringify({ draft, resolved, ledger, context })),
-);
+const submitted = sink("sinkSubmit", { draft, receipt: { file: { resolved } } });
 assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
 assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
 assert.equal(submitted.ledger.targets.length, 1);
-const ungrounded = JSON.parse(
-  dreamer.sinkSubmit(
-    JSON.stringify({ draft: { ...draft, grounding: [] }, resolved, ledger, context }),
-  ),
-);
+const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, receipt: { file: { resolved } } });
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
-assert.equal(
-  JSON.parse(dreamer.sinkResolve(JSON.stringify({ target, citations: [], ledger, context })))
-    .abstain.code,
-  "no_citations",
-);
+assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
 
 // --- Checkout index, base path and grounding lookups
 const index = JSON.parse(
@@ -373,6 +427,50 @@ assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
 assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
 assert.equal(dreamer.evidenceFiles(evidenceInput), evidenceJson);
 
+// --- Applying edits: each anchor on the file as it is, not on another edit's text
+const applyEdits = (file, edits) => JSON.parse(dreamer.applyEdits(JSON.stringify({ file, edits })));
+const alphaBeta = [
+  { replace: { anchor: "Alpha one", with: "Alpha Beta" } },
+  { replace: { anchor: "Beta", with: "Gamma" } },
+];
+assert.deepEqual(applyEdits("Alpha one\nBeta two\n", alphaBeta), {
+  applied: { text: "Alpha Beta\nGamma two\n", stale: [] },
+});
+assert.deepEqual(applyEdits("Alpha one, Beta two\n", alphaBeta), {
+  rejected: { overlapping_edits: { first: 0, second: 1 } },
+});
+
+// --- Canonical repos, frozen-target hashes and person aliases
+const repoCases = require("../dreamer-core/src/canonical_repo_cases.json");
+const canonicalRepo = (request) => JSON.parse(dreamer.canonicalRepo(JSON.stringify(request)));
+for (const { raw, expected } of repoCases) {
+  assert.equal(canonicalRepo({ remote: raw }), expected, raw);
+  if (expected !== null) {
+    assert.equal(canonicalRepo({ canonical: expected }), expected, expected);
+  }
+}
+// A stored value is checked, not parsed again: a raw remote or another spelling is no value.
+for (const stored of ["git@github.com:archestra-ai/archestra.git", "GitHub.com/archestra-ai/archestra"]) {
+  assert.equal(canonicalRepo({ canonical: stored }), null, stored);
+}
+// Expected values from Node's `createHash("sha256")`.
+assert.equal(
+  dreamer.frozenTargetHash("zażółć gęślą jaźń\r\n"),
+  "d4e24117580060d7f62aef89f6abd1c2af797135389eef842278d4e523c01d65",
+);
+for (const [raw, personal, path] of [
+  [" ~/a/b ", true, "~/a/b"],
+  ["~/a/../b", true, null],
+  ["./a/b", false, "a/b"],
+  ["~/a", false, null],
+]) {
+  assert.equal(dreamer.sinkPath(raw, personal), path, raw);
+}
+assert.deepEqual(JSON.parse(dreamer.personAlias("Łukasz Ćwik 日本")), {
+  pseudonym: "person-e1f639",
+  display_name: "Person e1f639",
+});
+
 // --- Prompts and versions
 const repoPrompt = dreamer.curatorAgentSystemPrompt("repo");
 const personalPrompt = dreamer.curatorAgentSystemPrompt("personal");
@@ -396,7 +494,14 @@ assert.throws(
   () =>
     dreamer.grouperFinish(
       dreamer.grouperStart(
-        JSON.stringify({ lane: "x#e", insights: [], earlier: [], calls: [entries] }),
+        JSON.stringify({
+          lane: "x#e",
+          insights: [],
+          secondary_insights: [],
+          members: [],
+          earlier: [],
+          unseen: entries,
+        }),
       ),
     ),
   { code: "ARCHESTRA_DREAMER_NOT_FINISHED" },

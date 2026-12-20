@@ -816,13 +816,14 @@ Chat streams, A2A task streams and LLM proxy settings stay in sync across replic
 
 ## MCP Servers
 
-- **`ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION`** - Enables optional hardening for backend requests to upstream MCP OAuth providers, for both remote and self-hosted MCP servers.
-  - Default: `false`. Set exactly `true` to enforce validation. With the default, existing HTTP and private endpoints, redirects, discovery fallbacks and token refresh behavior remain unchanged. This protection is not active by default.
-  - Enforcement covers metadata and scope discovery, dynamic client registration, authorization-code exchange (including proxy servers), refresh and client-credentials grants. Each destination must pass URL and DNS validation and the catalog's environment egress policy; the remote MCP server's base host must also be permitted. Missing organization context or a missing or foreign environment fails closed.
-  - Production requires HTTPS and public unicast addresses; private, loopback, link-local and reserved addresses are rejected, including mixed DNS answers. Connections use the validated address while retaining the original hostname for TLS. Development and test deployments retain the shared validator's HTTP and loopback exceptions.
-  - Metadata GETs may follow up to three redirects, validating every destination. Requests carrying credentials cannot follow redirects. Each fetch, including redirects and response reading, has a 30-second deadline and a 1 MiB response limit.
-  - Before enabling, check that your providers use supported endpoints and that the environment permits their metadata, registration and token hosts. HTTP/private production providers and providers redirecting token POSTs require compatibility mode. Disabling restores compatibility without rotating tokens, clearing credentials or forcing reconnection.
-  - This setting does not change incoming OAuth authentication to Archestra, the Connection page, LLM provider networking or other outbound URL consumers.
+- **`ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION`** - Hardens the backend's requests to MCP OAuth providers (discovery, client registration, token exchange and refresh).
+  - Default: `false`. Set `true` to require HTTPS and public addresses in production, apply the environment's egress policy, and refuse redirects on requests that carry credentials.
+  - Providers on private addresses are refused unless listed in [`ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS`](/docs/admin/deployment/configuration#ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS).
+
+- **`ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS`** - Private hosts that MCP OAuth may still reach while enforcement is on.
+  - Default: empty. Has no effect when [`ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION`](/docs/admin/deployment/configuration#ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION) is `false`.
+  - Values: comma-separated hostnames, `*.domain` wildcards or CIDRs, for example `auth.corp.internal,*.svc.cluster.local,10.20.0.0/16`.
+  - Loopback and link-local addresses, including `169.254.169.254`, are always refused.
 
 - **`ARCHESTRA_MCP_SERVER_TOOLS_REFRESH_INTERVAL_MINUTES`** - Re-syncs every installed MCP server's tools and Skills from the live server at this interval, in minutes.
   - Default: unset (no periodic refresh)
@@ -1294,40 +1295,50 @@ These configure the OAuth client for the Google Drive connector's [individual au
 
 ## File Storage
 
-A change of [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER) applies to new files only. Existing files stay readable where they were written.
+Uploaded files are stored in the database, or in the [blob provider](/docs/admin/blob-providers#file-storage) an organization picks in **Settings → Files → File Storage**. No variable is needed: a [filesystem blob provider](/docs/admin/blob-providers#set-up-a-mounted-volume) stores files in the volume mounted at `/data/archestra_results`.
 
 - **`ARCHESTRA_FILE_STORAGE_PROVIDER`** - Storage backend for My Files contents.
+  - Deprecated, and removed in v1.7.0. Pick where uploaded files are stored in **Settings → Files → File Storage** instead; see [File storage](/docs/admin/blob-providers#file-storage). On startup, a deployment that sets this variable gets a blob provider with the same destination, selected in that setting. Remove the `ARCHESTRA_FILE_STORAGE_*` variables once the setting shows it.
   - Default: `db`
   - Values: `db` (PostgreSQL), `filesystem` (a mounted volume), `s3` (an S3-compatible object store)
 
 - **`ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT`** - Absolute path of the directory that stores files, for example a persistent volume mount.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
+  - While set, every filesystem blob provider uses this directory in place of `/data/archestra_results`. If it names another path, make that directory available at `/data/archestra_results` before you remove it, or the stored files can't be found.
   - Required when: [`ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER)
   - Example: `/var/archestra/files`
 
 - **`ARCHESTRA_FILE_STORAGE_S3_BUCKET`** - Bucket that stores files.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Required when: [`ARCHESTRA_FILE_STORAGE_PROVIDER=s3`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER)
 
 - **`ARCHESTRA_FILE_STORAGE_S3_REGION`** - Region of the bucket.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: `us-east-1`
 
 - **`ARCHESTRA_FILE_STORAGE_S3_ENDPOINT`** - Endpoint of an S3-compatible store such as MinIO or Cloudflare R2.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset (AWS S3)
   - Example: `http://minio:9000`
 
 - **`ARCHESTRA_FILE_STORAGE_S3_FORCE_PATH_STYLE`** - Uses path-style bucket addressing instead of virtual-hosted style.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: `false`
   - Values: `true`, `false`
   - MinIO requires `true`.
 
 - **`ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID`** - Access key ID for the bucket.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset (the AWS default credential chain, including instance profiles and IRSA)
   - Startup fails if it is set without [`ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY).
 
 - **`ARCHESTRA_FILE_STORAGE_S3_SECRET_ACCESS_KEY`** - Secret access key for the bucket.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset
   - Startup fails if it is set without [`ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_S3_ACCESS_KEY_ID).
 
 - **`ARCHESTRA_FILE_STORAGE_S3_KEY_PREFIX`** - Folder inside the bucket that stores files.
+  - Deprecated, and removed in v1.7.0, with [`ARCHESTRA_FILE_STORAGE_PROVIDER`](/docs/admin/deployment/configuration#ARCHESTRA_FILE_STORAGE_PROVIDER).
   - Default: unset (bucket root)
   - Example: `archestra-prod/`
   - To share one bucket between instances, give each its own prefix.

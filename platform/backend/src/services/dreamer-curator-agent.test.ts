@@ -3,13 +3,23 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import { asc, eq, sql } from "drizzle-orm";
 import { delay, HttpResponse, http } from "msw";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
+import DreamerRunModel from "@/models/dreamer-run";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "@/test";
 import { useMswServer } from "@/test/msw";
 import {
+  type CuratorScopeInput,
   resolveCuratorAgentBinary,
   runCuratorAgent,
   startCuratorRelay,
@@ -17,16 +27,29 @@ import {
 import type {
   AskedTurn,
   CuratorHostTools,
-  CuratorScopeInput,
   CuratorTurnStore,
   HostToolCall,
-  ResolveTargetArgs,
   StoredTurn,
 } from "./dreamer-curator-ipc";
+import type { DreamerModelParams } from "./dreamer-llm";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "curator-model";
 const server = useMswServer();
+
+/** The run every turn is for: it admits each provider attempt and counts it. */
+let run: DreamerModelParams["run"];
+
+beforeEach(async ({ makeOrganization }) => {
+  const { id } = await DreamerRunModel.create({
+    organizationId: (await makeOrganization()).id,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  const claimed = await DreamerRunModel.claim(id);
+  if (!claimed) throw new Error("the run was not claimed");
+  run = { id, claim: claimed.claim, stage: "curator" };
+});
 
 let binaryPath: string;
 let fixture: { dir: string; repo: string; commit: string };
@@ -79,7 +102,7 @@ describe("runCuratorAgent", () => {
   });
 
   test("a multi-turn tool loop: repo tools, a host tool, one row per provider attempt", async () => {
-    const resolveArgs: ResolveTargetArgs = {
+    const resolveArgs: Wire.ResolveTargetArgs = {
       target: { kind: "repo_file", rel_path: "AGENTS.md" },
       citations: ["p1"],
     };
@@ -251,11 +274,7 @@ describe("startCuratorRelay", () => {
   test("a frame with a wrong token is refused before any model or host call", async () => {
     const provider = serveAnswers();
     const hostTools = stubHostTools();
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools,
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay({ hostTools });
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: `${relay.token}x`,
@@ -338,11 +357,7 @@ describe("startCuratorRelay, cache breakpoints", () => {
     "$route.modelName, $purpose frame with cache $cache: markers $marked",
     async ({ route, purpose, cache, marked }) => {
       const provider = serveAnswers(() => summaryAnswer("done", "stop"));
-      const relay = await startCuratorRelay({
-        chat: chatParams(route),
-        hostTools: stubHostTools(),
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ route });
       try {
         await sendFrame(relay.socketPath, {
           token: relay.token,
@@ -370,11 +385,7 @@ describe("startCuratorRelay, cache breakpoints", () => {
     "a frame with cache %o is refused before any model call",
     async (field) => {
       const provider = serveAnswers();
-      const relay = await startCuratorRelay({
-        chat: chatParams(anthropic),
-        hostTools: stubHostTools(),
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ route: anthropic });
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
@@ -403,11 +414,7 @@ describe("startCuratorRelay, turn by turn", () => {
       () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
       () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
     );
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay();
     const opening = [
       { role: "system", content: "You curate." },
       { role: "user", content: "the brief" },
@@ -482,10 +489,11 @@ describe("startCuratorRelay, turn by turn", () => {
         const kept = stored.get(ordinal);
         return kept?.hash === hash ? kept.turn : undefined;
       },
-      admit: async () => {},
+      admit: async () => true,
       record: async (ordinal, hash, turn, asked) => {
         stored.set(ordinal, { hash, turn, asked });
       },
+      logFailed: async () => {},
     };
     const opening = [
       { role: "system", content: "You curate." },
@@ -532,12 +540,7 @@ describe("startCuratorRelay, turn by turn", () => {
       },
     ];
     const replies = async () => {
-      const relay = await startCuratorRelay({
-        chat: chatParams(),
-        hostTools: stubHostTools(),
-        turns: store,
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ turns: store });
       try {
         const out: unknown[] = [];
         for (const frame of conversation(relay.token)) {
@@ -576,7 +579,6 @@ describe("startCuratorRelay, turn by turn", () => {
     expect(stored.get(1)?.turn).toEqual({
       kind: "failed",
       reason: "model_failed",
-      usage: null,
     });
 
     // Started again, the agent gets every turn back, the failed summary
@@ -610,17 +612,10 @@ describe("startCuratorRelay, turn by turn", () => {
       () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
     );
     const recorded: number[] = [];
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        admit: async () => {},
-        record: async (ordinal) => {
-          recorded.push(ordinal);
-        },
+    const relay = await startRelay({
+      record: async (ordinal) => {
+        recorded.push(ordinal);
       },
-      abortSignal: new AbortController().signal,
     });
     try {
       const opening = [{ role: "user", content: "the brief" }];
@@ -657,20 +652,13 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
-  test("a summary cut at its output limit is kept failed with what the provider billed for it", async () => {
+  test("a summary cut at its output limit is kept failed with what the provider billed for it, which the run counts", async () => {
     serveAnswers(() => summaryAnswer("<summary>cut", "length"));
     const stored: StoredTurn[] = [];
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        admit: async () => {},
-        record: async (_, __, turn) => {
-          stored.push(turn);
-        },
+    const relay = await startRelay({
+      record: async (_, __, turn) => {
+        stored.push(turn);
       },
-      abortSignal: new AbortController().signal,
     });
     try {
       const reply = await sendFrame(relay.socketPath, {
@@ -690,6 +678,17 @@ describe("startCuratorRelay, turn by turn", () => {
           usage: expect.objectContaining({ inputTokens: 10, outputTokens: 5 }),
         },
       ]);
+      const [counted] = await db
+        .select({
+          callsDone: schema.dreamerRunsTable.callsDone,
+          stageTokens: schema.dreamerRunsTable.stageTokens,
+        })
+        .from(schema.dreamerRunsTable)
+        .where(eq(schema.dreamerRunsTable.id, run.id));
+      expect(counted).toEqual({
+        callsDone: 1,
+        stageTokens: { curator: { input: 10, output: 5 } },
+      });
     } finally {
       await relay.close();
     }
@@ -705,16 +704,7 @@ describe("startCuratorRelay, turn by turn", () => {
       create trigger dreamer_test_refuse_row before insert on interactions
       for each row execute function dreamer_test_refuse_row()
     `);
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        admit: async () => {},
-        record: async () => {},
-      },
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay({ record: async () => {} });
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
@@ -735,13 +725,42 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
+  test("a turn the store no longer admits goes to no model, is kept nowhere, and ends the attempt as withdrawn", async () => {
+    const provider = serveAnswers(() => toolCalls([]));
+    const kept: string[] = [];
+    const relay = await startRelay({
+      turns: {
+        replay: () => undefined,
+        admit: async () => false,
+        record: async () => {
+          kept.push("record");
+        },
+        logFailed: async () => {
+          kept.push("logFailed");
+        },
+      },
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "agent",
+        cache: "none",
+        messages: [{ role: "user", content: "the brief" }],
+        tools: [],
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toEqual({ kind: "brief_withdrawn" });
+      expect(provider.bodies).toEqual([]);
+      expect(kept).toEqual([]);
+    } finally {
+      await relay.close();
+    }
+  });
+
   test("an answer the relay did not give is refused", async () => {
     const provider = serveAnswers();
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay();
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
@@ -773,17 +792,10 @@ describe("startCuratorRelay, turn by turn", () => {
         toolCalls([call("call-1", "read_file", { path: `READ${bad}ME.md` })]),
       );
       const recorded: number[] = [];
-      const relay = await startCuratorRelay({
-        chat: chatParams(),
-        hostTools: stubHostTools(),
-        turns: {
-          replay: () => undefined,
-          admit: async () => {},
-          record: async (slot) => {
-            recorded.push(slot);
-          },
+      const relay = await startRelay({
+        record: async (slot) => {
+          recorded.push(slot);
         },
-        abortSignal: new AbortController().signal,
       });
       try {
         const reply = await sendFrame(relay.socketPath, {
@@ -810,11 +822,7 @@ describe("startCuratorRelay, turn by turn", () => {
     "%s in a host tool's arguments fails the scope before the host tool runs",
     async (_, bad) => {
       const hostTools = stubHostTools();
-      const relay = await startCuratorRelay({
-        chat: chatParams(),
-        hostTools,
-        abortSignal: new AbortController().signal,
-      });
+      const relay = await startRelay({ hostTools });
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
@@ -856,11 +864,7 @@ describe("startCuratorRelay, turn by turn", () => {
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       }),
     );
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      abortSignal: new AbortController().signal,
-    });
+    const relay = await startRelay();
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
@@ -927,12 +931,38 @@ function scopeInput(): CuratorScopeInput {
     budgets: { rule_lines: 3 },
     rejected_feedback: [],
     dismissed_insight_keys: [],
+    merged_proposals: [],
+    repo_skill_names: [],
     system_prompt: "You curate.",
     model: MODEL,
     max_turns: 6,
     timeout_secs: 60,
     context_window_tokens: null,
   };
+}
+
+/** A relay of `chatParams(route)`; given `record`, it keeps turns there and replays none. */
+function startRelay(
+  params: {
+    route?: Parameters<typeof chatParams>[0];
+    hostTools?: CuratorHostTools;
+    record?: CuratorTurnStore["record"];
+    turns?: CuratorTurnStore;
+  } = {},
+) {
+  return startCuratorRelay({
+    chat: chatParams(params.route),
+    hostTools: params.hostTools ?? stubHostTools(),
+    turns:
+      params.turns ??
+      (params.record && {
+        replay: () => undefined,
+        admit: async () => true,
+        record: params.record,
+        logFailed: async () => {},
+      }),
+    abortSignal: new AbortController().signal,
+  });
 }
 
 function chatParams(
@@ -943,6 +973,7 @@ function chatParams(
 ) {
   return {
     source: "dreamer:run" as const,
+    run,
     provider: route.provider,
     model: createDirectLLMModel({
       provider: route.provider,
@@ -981,11 +1012,13 @@ function markedMessages(body: ProviderBody) {
 
 /** Host tools that abstain and remember what they were asked. */
 function stubHostTools(onResolve?: () => void) {
-  const resolveCalls: Array<{ args: ResolveTargetArgs; call: HostToolCall }> =
-    [];
+  const resolveCalls: Array<{
+    args: Wire.ResolveTargetArgs;
+    call: HostToolCall;
+  }> = [];
   return {
     resolveCalls,
-    async resolveTarget(args: ResolveTargetArgs, call: HostToolCall) {
+    async resolveTarget(args: Wire.ResolveTargetArgs, call: HostToolCall) {
       resolveCalls.push({ args, call });
       onResolve?.();
       return { status: "abstain" as const, reason: "no such target" };

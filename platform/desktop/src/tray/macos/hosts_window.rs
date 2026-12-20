@@ -1,7 +1,9 @@
 //! The hosts window, laid out as a list of System Settings: the hosts in
 //! one rounded group, a hairline between two of them. A row has the sign
-//! of its host, its name over its address, and on the right a trash
-//! button that removes it. A host connects and
+//! of its host, its name over its address, and on the right, for a host
+//! this computer is signed in to, when it last used the sign-in and
+//! "Revoke", which signs it out (the devices table of the Connect page,
+//! from this side); then a trash button that removes it. A host connects and
 //! disconnects from its line in the menu, not here. Under the group, where
 //! a new host comes from on the left and "Done" on the right. With no host
 //! the group says so. It draws [`HostsView`], which it reads again on the
@@ -49,7 +51,7 @@ use crate::tray::model::{self, Action, HostRow, HostsView, Icon};
 use crate::tray::snapshot;
 
 /// The width of the group of hosts, in points.
-const WIDTH: f64 = 480.0;
+const WIDTH: f64 = 560.0;
 /// The space around everything.
 const MARGIN: f64 = 20.0;
 /// The space inside a row of the group, on the sides and above and under.
@@ -91,6 +93,19 @@ struct Open {
     view: Option<HostsView>,
     /// The name of each row, as `view.hosts`: its part and its field.
     names: Vec<(Retained<Hover>, Retained<NSTextField>)>,
+    /// The last use of each row, as `view.hosts`: a label for a host this
+    /// computer is signed in to. Its words change every minute and with
+    /// each token, and are written in place, so that the window keeps its
+    /// focus and its tip.
+    last_used: Vec<Option<Retained<NSTextField>>>,
+}
+
+/// What [`content`] keeps of each row, as `view.hosts`: its name, and its
+/// label of the last use.
+#[derive(Default)]
+struct Rows {
+    names: Vec<(Retained<Hover>, Retained<NSTextField>)>,
+    last_used: Vec<Option<Retained<NSTextField>>>,
 }
 
 thread_local! {
@@ -130,6 +145,12 @@ define_class!(
         #[unsafe(method(remove:))]
         fn remove(&self, sender: &NSButton) {
             remove(sender.tag());
+        }
+
+        /// A click on "Revoke" of a row.
+        #[unsafe(method(revoke:))]
+        fn revoke(&self, sender: &NSButton) {
+            revoke(sender.tag());
         }
 
         /// The pointer rested on a part long enough: its tip shows.
@@ -428,6 +449,7 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
                     window: Retained::clone(&window),
                     view: None,
                     names: Vec::new(),
+                    last_used: Vec::new(),
                 });
             });
             window
@@ -486,14 +508,32 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     if before.as_ref() == Some(&view) {
         return;
     }
+    // Only the words of a last use changed: they are written in place.
+    if before
+        .as_ref()
+        .is_some_and(|before| before.same_but_last_used_words(&view))
+    {
+        OPEN.with_borrow_mut(|open| {
+            if let Some(open) = open {
+                for (label, host) in open.last_used.iter().zip(&view.hosts) {
+                    if let (Some(label), Some(words)) = (label, &host.last_used) {
+                        label.setStringValue(&NSString::from_str(words));
+                    }
+                }
+                open.view = Some(view);
+            }
+        });
+        return;
+    }
     // The parts under the pointer go: so does a tip of one of them.
     hide_tip();
-    let mut names = Vec::new();
-    let content = content(mtm, &view, &mut names);
+    let mut rows = Rows::default();
+    let content = content(mtm, &view, &mut rows);
     OPEN.with_borrow_mut(|open| {
         if let Some(open) = open {
             open.view = Some(view);
-            open.names = names;
+            open.names = rows.names;
+            open.last_used = rows.last_used;
         }
     });
     let mut size = content.fittingSize();
@@ -511,13 +551,9 @@ fn render(mtm: MainThreadMarker, shown: bool) {
 }
 
 /// The note when the hosts cannot be read, the group of hosts, then the
-/// footer, on a view that ends an edit when it is clicked. `names` takes
-/// the name of each row.
-fn content(
-    mtm: MainThreadMarker,
-    view: &HostsView,
-    names: &mut Vec<(Retained<Hover>, Retained<NSTextField>)>,
-) -> Retained<NSView> {
+/// footer, on a view that ends an edit when it is clicked. `rows` takes
+/// the name and the label of the last use of each row.
+fn content(mtm: MainThreadMarker, view: &HostsView, rows: &mut Rows) -> Retained<NSView> {
     let stack = vertical(mtm, 16.0);
     stack.setEdgeInsets(NSEdgeInsets {
         top: MARGIN,
@@ -529,13 +565,13 @@ fn content(
         Some(_) if view.empty => stack.addArrangedSubview(&group(mtm, &[empty_state(mtm)])),
         Some(note) => stack.addArrangedSubview(&problem(mtm, note)),
         None => {
-            let rows: Vec<Retained<NSView>> = view
+            let lines: Vec<Retained<NSView>> = view
                 .hosts
                 .iter()
                 .enumerate()
-                .map(|(index, host)| host_row(mtm, host, (index as isize, view.busy), names))
+                .map(|(index, host)| host_row(mtm, host, (index as isize, view.busy), rows))
                 .collect();
-            stack.addArrangedSubview(&group(mtm, &rows));
+            stack.addArrangedSubview(&group(mtm, &lines));
         }
     }
     stack.addArrangedSubview(&footer(mtm, !view.empty));
@@ -611,13 +647,14 @@ fn hairline(mtm: MainThreadMarker) -> Retained<NSView> {
 }
 
 /// The row of the host at `index`: its sign, its name over its address,
-/// and the trash button on the right. While a run is in work (`busy`) the
-/// name cannot be edited and the button does nothing.
+/// and on the right when the sign-in was last used, "Revoke" and the trash
+/// button. While a run is in work (`busy`) the name cannot be edited and
+/// the buttons do nothing.
 fn host_row(
     mtm: MainThreadMarker,
     host: &HostRow,
     (index, busy): (isize, bool),
-    names: &mut Vec<(Retained<Hover>, Retained<NSTextField>)>,
+    rows: &mut Rows,
 ) -> Retained<NSView> {
     let row = NSStackView::new(mtm);
     row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -661,7 +698,7 @@ fn host_row(
             right: NAME_PAD,
         },
     );
-    names.push((Retained::clone(&name), field));
+    rows.names.push((Retained::clone(&name), field));
     let address = label(
         mtm,
         &host.address,
@@ -696,6 +733,24 @@ fn host_row(
         NSLayoutConstraintOrientation::Horizontal,
     );
     row.addView_inGravity(&texts, NSStackViewGravity::Leading);
+    let last_used = host.last_used.as_ref().map(|words| {
+        label(
+            mtm,
+            words,
+            &NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
+            Some(&NSColor::secondaryLabelColor()),
+        )
+    });
+    if let Some(last_used) = &last_used {
+        row.addView_inGravity(last_used, NSStackViewGravity::Trailing);
+    }
+    rows.last_used.push(last_used);
+    if host.revoke.is_some() {
+        row.addView_inGravity(
+            &revoke_button(mtm, host, (index, !busy)),
+            NSStackViewGravity::Trailing,
+        );
+    }
     let remove = icon_button(
         mtm,
         ("trash", sel!(remove:)),
@@ -727,6 +782,38 @@ fn name_field(mtm: MainThreadMarker, host: &HostRow, index: isize) -> Retained<N
     // the field, which only keeps a weak reference to it.
     unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*target))) };
     field
+}
+
+/// "Revoke" of the host at `index`: a small push button, as the outline
+/// button of the devices table of the Connect page.
+fn revoke_button(
+    mtm: MainThreadMarker,
+    host: &HostRow,
+    (index, enabled): (isize, bool),
+) -> Retained<Hover> {
+    let target = target(mtm);
+    // SAFETY: `revoke:` is a method of the target that takes the button; a
+    // thread-local keeps the target for the life of the process.
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(model::REVOKE),
+            Some(&target),
+            Some(sel!(revoke:)),
+            mtm,
+        )
+    };
+    button.setControlSize(NSControlSize::Small);
+    button.setFont(Some(&NSFont::systemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    button.setTag(index);
+    button.setEnabled(enabled);
+    let tip = if enabled {
+        format!("Sign this computer out of {}", host.shown)
+    } else {
+        "Can't revoke while a connection is changing".to_owned()
+    };
+    Hover::new(mtm, &button, Kind::Plain, (index, enabled), &tip, NO_INSETS)
 }
 
 /// A borderless icon of the system, `symbol_name`, whose click sends
@@ -1157,6 +1244,19 @@ fn remove(tag: isize) {
         return;
     };
     work(&shared, move |seams| actions::perform(&host.remove, seams));
+}
+
+/// A click on "Revoke" of the host with the tag `tag`: this computer
+/// signs out of it, and the row loses its last use and its "Revoke".
+fn revoke(tag: isize) {
+    hide_tip();
+    let (Some(host), Some((shared, _))) = (host(tag), open()) else {
+        return;
+    };
+    let Some(action) = host.revoke else {
+        return;
+    };
+    work(&shared, move |seams| actions::perform(&action, seams));
 }
 
 /// "Done": the window hides. Esc while a name is edited only ends the

@@ -2939,3 +2939,54 @@ fn entries_of_an_earlier_build_still_read() {
         serde_json::from_value(json!({"value": "x", "index": 2})).expect("element");
     assert_eq!(item.index, 2);
 }
+
+/// The gateway entry of a grant setup: the entry with the helper line that
+/// fetches its token.
+fn gateway_with_helper() -> Value {
+    json!([{"id": "claude-code.mcp", "type": "jsonSetProgramCommand", "part": "tools",
+        "file": claude_json(), "at": ["mcpServers", "archestra"],
+        "args": ["token", "--for", "mcp"],
+        "within": {"value": {"type": "http", "url": "https://archestra.example/v1/mcp/g"},
+                   "key": "headersHelper"}}])
+}
+
+/// An earlier setup of the same gateway, with no helper line, that no
+/// receipt keeps any more: the setup takes it as its own, and a disconnect
+/// does not bring the gateway back.
+#[test]
+fn the_same_gateway_without_its_helper_is_not_put_back() {
+    let home = Home::new();
+    let earlier = json!({"type": "http", "url": "https://archestra.example/v1/mcp/g"});
+    home.edit_json(
+        ".claude.json",
+        &["mcpServers"],
+        Some(json!({"archestra": earlier})),
+    );
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(gateway_with_helper())).expect("connect");
+    let entry = &home.json(".claude.json")["mcpServers"]["archestra"];
+    assert!(entry["headersHelper"].is_string(), "{entry}");
+    run.disconnect().expect("disconnect");
+    let servers = &home.json(".claude.json")["mcpServers"];
+    assert_eq!(servers.get("archestra"), None, "{servers}");
+}
+
+/// A server of another address in the place stays the person's: a
+/// disconnect puts it back. (Another gateway of the same deployment is an
+/// earlier setup's, and goes.)
+#[test]
+fn another_server_in_the_place_is_put_back() {
+    let home = Home::new();
+    let theirs = json!({"type": "http", "url": "https://mcp.internal.example/v1/mcp/other"});
+    home.edit_json(
+        ".claude.json",
+        &["mcpServers"],
+        Some(json!({"archestra": theirs.clone()})),
+    );
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(gateway_with_helper())).expect("connect");
+    run.disconnect().expect("disconnect");
+    assert_eq!(home.json(".claude.json")["mcpServers"]["archestra"], theirs);
+}

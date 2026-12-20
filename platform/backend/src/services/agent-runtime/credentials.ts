@@ -384,7 +384,7 @@ export async function preflightAgentRuntimeCredentials(params: {
         missing.push(toMissing(declaration));
       }
     }
-    const usable = await CredentialAccess.usableKeys({
+    const usable = await CredentialAccess.personallyConnectableKeys({
       organizationId: params.organizationId,
       userId: params.userId,
       keys: missing.flatMap((entry) =>
@@ -543,11 +543,10 @@ export async function validateEphemeralRuntimeCredential(params: {
       required: false,
     });
   } else if (existing.credentialId) {
-    await CredentialAccess.requireOnKey({
+    await CredentialAccess.requirePersonalConnect({
       organizationId: params.organizationId,
       userId: params.userId,
       key: existing.credentialId,
-      action: "use",
       message: `You don't have access to the "${existing.label}" credential. Ask an admin to share it with you.`,
     });
   }
@@ -626,16 +625,24 @@ export async function setAgentRuntimeCredential(params: {
   }
   const declaration = requireDeclaration(params.runtime, params.key);
 
-  // A value stored here is a value of the saved credential, so it takes the
-  // same grant the Credentials page asks for: `use` to add your own,
-  // `update` to set the organization's.
-  if (declaration.credentialId)
+  // A value stored here is a value of the saved credential. Your own takes
+  // what the Credentials page asks for, or an agent you may use that asks
+  // each person for it; the organization's takes `update`.
+  const refusal = `You don't have access to the "${declaration.label}" credential. Ask an admin to share it with you.`;
+  if (declaration.credentialId && declaration.scope === "per_user")
+    await CredentialAccess.requirePersonalConnect({
+      organizationId: params.organizationId,
+      userId: params.userId,
+      key: declaration.credentialId,
+      message: refusal,
+    });
+  else if (declaration.credentialId)
     await CredentialAccess.requireOnKey({
       organizationId: params.organizationId,
       userId: params.userId,
       key: declaration.credentialId,
-      action: declaration.scope === "per_user" ? "use" : "update",
-      message: `You don't have access to the "${declaration.label}" credential. Ask an admin to share it with you.`,
+      action: "update",
+      message: refusal,
     });
 
   if (declaration.scope === "per_user") {
@@ -857,8 +864,8 @@ function unavailableEntry(
 
 /**
  * The unavailable credentials the person can set up themselves. A saved
- * credential they may not use is one only an administrator can share with
- * them, so a link to set it up would lead nowhere.
+ * credential they may not connect a value of their own for is one only an
+ * administrator can share with them, so a link to set it up would lead nowhere.
  */
 async function settableByUser(params: {
   unavailable: Array<AgentRunUnavailableCredential & { credentialId?: string }>;
@@ -870,7 +877,7 @@ async function settableByUser(params: {
   );
   const usable =
     params.userId && saved.length > 0
-      ? await CredentialAccess.usableKeys({
+      ? await CredentialAccess.personallyConnectableKeys({
           organizationId: params.organizationId,
           userId: params.userId,
           keys: saved,

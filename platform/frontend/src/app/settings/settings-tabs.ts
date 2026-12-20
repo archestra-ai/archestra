@@ -7,6 +7,7 @@ import {
   Brain,
   Cable,
   Fingerprint,
+  FolderOpen,
   HardDrive,
   KeyRound,
   Library,
@@ -97,6 +98,9 @@ export function useSettingsTabs({
       : []),
     ...(permissionMap?.["/settings/knowledge"]
       ? [{ label: "Knowledge", href: "/settings/knowledge", Icon: Library }]
+      : []),
+    ...(permissionMap?.["/settings/files"]
+      ? [{ label: "Files", href: "/settings/files", Icon: FolderOpen }]
       : []),
     ...(permissionMap?.["/settings/environments"]
       ? [{ label: "Environments", href: "/settings/environments", Icon: Boxes }]

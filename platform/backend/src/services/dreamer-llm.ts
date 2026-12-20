@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createOpenAI } from "@ai-sdk/openai";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import type { SupportedProvider } from "@archestra/shared";
+import type { DreamerRunStage } from "@archestra/shared/dreamer";
 import {
   APICallError,
   generateText,
@@ -21,11 +23,12 @@ import {
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import { InteractionModel, LlmProviderApiKeyModel } from "@/models";
+import DreamerRunModel from "@/models/dreamer-run";
+import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
 import { metrics } from "@/observability";
 import { startActiveLlmSpan } from "@/observability/tracing/llm";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
-import type { DreamerCacheBreakpoints } from "@/services/dreamer-curator-ipc";
 import {
   decodeOpenAiCodexCredential,
   type OpenAiCodexCredential,
@@ -38,7 +41,7 @@ import {
 } from "@/utils/llm-resolution";
 import { uuidv7 } from "@/utils/uuid";
 
-type DreamerSource = "dreamer:miner" | "dreamer:run";
+export type DreamerSource = "dreamer:miner" | "dreamer:run";
 
 /** The model of a dreamer step (Miner, Grouper, Curator) and how it is reached. */
 export interface DreamerModel {
@@ -66,6 +69,8 @@ export type DreamerRoute =
 
 export interface DreamerModelParams extends DreamerModel {
   source: DreamerSource;
+  /** The run the turn is for, and its step that pays for it. */
+  run: DreamerRunLease & { stage: DreamerRunStage };
   system: string;
   abortSignal: AbortSignal;
 }
@@ -123,14 +128,12 @@ export interface DreamerTurnInput {
   messages: ModelMessage[];
   tools?: ToolSet;
   toolChoice?: ToolChoice<ToolSet>;
-  cache: DreamerCacheBreakpoints;
+  /**
+   * Breakpoints at the 5-minute TTL: calls follow within minutes and each
+   * read refreshes the entry, so a 1-hour write (2x input) buys nothing.
+   */
+  cache: Wire.ChatTurnRequest["cache"];
 }
-
-/**
- * The core's `Prompt` of a one-shot stage: its instructions as the system
- * prompt, the same for every call, and the call's data as the user message.
- */
-export type DreamerPrompt = { system: string; user: string };
 
 export interface DreamerToolCall {
   toolCallId: string;
@@ -164,15 +167,26 @@ export interface DreamerTurn {
  * Every provider attempt is one `interactions` row, written before this
  * returns or throws, failed attempts included. The SDK does not retry; this
  * does, on 429, 5xx and network errors, and on an answer the provider ended
- * with an error, each time as a new attempt.
+ * with an error, each time as a new attempt. Each attempt is admitted by the
+ * run first (`DreamerLostClaim`: a worker that lost it sends none of its
+ * evidence again), and each answer the provider billed is counted in the run.
+ * A failed call throws `DreamerModelFailed`, never the provider's own words.
  */
 export async function dreamerChatTurn(
   params: DreamerModelParams & DreamerTurnInput,
 ): Promise<DreamerTurn> {
   for (let attempt = 1; ; attempt++) {
+    await runWrite(() => DreamerRunModel.admit(params.run));
     const attemptId = uuidv7();
     const outcome = await callProvider(attemptId, params);
-    await storeDreamerAttempt(attemptId, params, attemptOf(outcome));
+    const stored = attemptOf(outcome);
+    await storeDreamerAttempt(attemptId, params, stored);
+    const billed = stored.ok ? stored.usage : stored.billed?.usage;
+    if (billed) {
+      await runWrite(() =>
+        DreamerRunModel.addCall({ ...params.run, usage: billed }),
+      );
+    }
     const finishReason = outcome.ok ? finishReasonOf(outcome.result) : null;
     if (outcome.ok && finishReason !== null) {
       const { result } = outcome;
@@ -198,7 +212,7 @@ export async function dreamerChatTurn(
       attempt >= MAX_PROVIDER_ATTEMPTS ||
       !(error instanceof DreamerModelStopped || isTransient(error))
     ) {
-      throw error;
+      throw new DreamerModelFailed(error);
     }
     await sleep(RETRY_BASE_MS * 2 ** (attempt - 1), undefined, {
       signal: params.abortSignal,
@@ -207,13 +221,25 @@ export async function dreamerChatTurn(
 }
 
 /**
- * A model call's log row could not be written: the call happened (and may be
- * billed) but is not accounted for, so it is never taken as the model failing.
+ * A model call's log row or its count in the run could not be written (or
+ * the run not read to admit it): the call may be billed but is not accounted
+ * for, so it is the run's failure, never the model's.
  */
 export class DreamerStoreFailed extends Error {
   constructor(cause: unknown) {
-    super("The log row of a model call could not be written", { cause });
+    super("A model call could not be accounted for", { cause });
     this.name = "DreamerStoreFailed";
+  }
+}
+
+/**
+ * The model call failed: its message says how (HTTP status, finish reason,
+ * error name), never the provider's words, which may echo the prompt.
+ */
+export class DreamerModelFailed extends Error {
+  constructor(cause: unknown) {
+    super(failureOf(cause), { cause });
+    this.name = "DreamerModelFailed";
   }
 }
 
@@ -289,6 +315,16 @@ export async function storeDreamerAttempt(
       );
       await sleep(RETRY_BASE_MS * write);
     }
+  }
+}
+
+/** A write of the run's: a lost claim stays one, any other failure is `DreamerStoreFailed`. */
+async function runWrite(write: () => Promise<void>): Promise<void> {
+  try {
+    await write();
+  } catch (error) {
+    if (error instanceof DreamerLostClaim) throw error;
+    throw new DreamerStoreFailed(error);
   }
 }
 
@@ -416,7 +452,6 @@ async function chatgptTurn(
       failure = error;
     },
   });
-  let answer: ProviderResult;
   try {
     const [text, toolCalls, finishReason, usage, providerMetadata, response] =
       await Promise.all([
@@ -427,7 +462,8 @@ async function chatgptTurn(
         result.providerMetadata,
         result.response,
       ]);
-    answer = {
+    if (failure !== undefined) throw failure;
+    return {
       text,
       toolCalls,
       finishReason,
@@ -438,8 +474,6 @@ async function chatgptTurn(
   } catch (error) {
     throw failure ?? error;
   }
-  if (failure !== undefined) throw failure;
-  return answer;
 }
 
 /**
@@ -603,22 +637,18 @@ function uncachedInputTokens(
 function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
   if (!outcome.ok) return { ok: false, failure: failureOf(outcome.error) };
   const finishReason = finishReasonOf(outcome.result);
+  const billed = {
+    usage: { ...usageOf(outcome.result), cache: outcome.cache },
+    cost: outcome.cost,
+  };
   if (finishReason === null) {
     return {
       ok: false,
       failure: failureOf(new DreamerModelStopped(outcome.result.finishReason)),
-      billed: {
-        usage: { ...usageOf(outcome.result), cache: outcome.cache },
-        cost: outcome.cost,
-      },
+      billed,
     };
   }
-  return {
-    ok: true,
-    usage: { ...usageOf(outcome.result), cache: outcome.cache },
-    cost: outcome.cost,
-    finishReason,
-  };
+  return { ok: true, ...billed, finishReason };
 }
 
 /** `null` when the answer did not end normally: `error`, or `other` (unknown to the SDK). */

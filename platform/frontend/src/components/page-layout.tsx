@@ -449,7 +449,7 @@ export function PageLayout({
                         // Only this copy carries the test id — see the `tabs` prop.
                         data-testid={tab.testId}
                         className={cn(
-                          "relative cursor-pointer pb-3 text-sm font-medium transition-colors hover:text-foreground",
+                          "relative cursor-pointer rounded-sm pb-3 text-sm font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                           isSelected
                             ? "text-foreground"
                             : "text-muted-foreground",
@@ -485,7 +485,7 @@ export function PageLayout({
                         aria-current={isSelected ? "page" : undefined}
                         data-tab-selected={isSelected || undefined}
                         className={cn(
-                          "relative cursor-pointer pb-3 text-sm font-medium transition-colors hover:text-foreground",
+                          "relative cursor-pointer rounded-sm pb-3 text-sm font-medium outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
                           isSelected
                             ? "text-foreground"
                             : "text-muted-foreground",

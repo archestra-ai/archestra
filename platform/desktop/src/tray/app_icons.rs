@@ -92,21 +92,23 @@ pub fn picture(icon: Icon, size: u32) -> Option<Logo> {
         Icon {
             app: Some(app),
             sign,
+            faded,
             ..
         } => {
             let mut logo = logo(app, size)?.fitted(size);
             if let Some(sign) = sign {
-                badge::draw_sign(&mut logo.rgba, logo.size as usize, sign);
+                badge::draw_sign(&mut logo.rgba, logo.size as usize, sign, faded);
             }
             Some(logo)
         }
         Icon {
             app: None,
             sign: Some(sign),
+            faded,
             ..
         } if sign != Sign::Missing => Some(Logo {
             size,
-            rgba: badge::sign_image(size as usize, sign),
+            rgba: badge::sign_image(size as usize, sign, faded),
         }),
         Icon { app: None, .. } => None,
     }
@@ -434,12 +436,13 @@ mod tests {
     /// sign has none.
     #[test]
     fn the_picture_of_a_line_is_its_logo_with_the_sign_of_its_state() {
-        const SIGNS: [Sign; 7] = [
+        // One sign for each colour: [`Sign::Reached`] looks as
+        // [`Sign::Off`], [`Sign::ConnectFailed`] as [`Sign::Failed`], and
+        // [`Sign::Needs`] as [`Sign::Working`] in its full frame.
+        const SIGNS: [Sign; 5] = [
             Sign::On,
             Sign::Off,
-            Sign::Reached,
             Sign::Working,
-            Sign::Needs,
             Sign::Failed,
             Sign::Missing,
         ];
@@ -466,7 +469,7 @@ mod tests {
                 } else {
                     let alone = alone.expect("the sign alone");
                     assert_eq!(alone.size, size);
-                    assert_eq!(alone.rgba, badge::sign_image(size as usize, sign));
+                    assert_eq!(alone.rgba, badge::sign_image(size as usize, sign, false));
                     assert!(!seen.contains(&alone.rgba), "{sign:?} alone at {size}");
                     seen.push(alone.rgba);
                 }
@@ -476,6 +479,7 @@ mod tests {
             glyph: None,
             app: None,
             sign: None,
+            faded: false,
         };
         assert_eq!(picture(none, 16), None);
         assert_eq!(picture(Icon::app("no-such-app"), 16), None);

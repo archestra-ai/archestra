@@ -19,6 +19,7 @@ fn options(mock: &MockControlPlane, dir: &TestDir) -> StartOptions {
         config_path: dir.config_path(),
         open_browser: false,
         setup_code: None,
+        background: false,
     }
 }
 
@@ -239,6 +240,51 @@ async fn a_rejected_key_at_the_start_signs_in_again_and_syncs() {
         Config::load(&dir.config_path()).expect("load"),
         Some(prepared.config)
     );
+}
+
+/// `archestra` in the background, at a deployment that signs this computer
+/// in with `archestra login`: a rejected key (the person revoked this
+/// computer) opens no approval page of the device. The connect that the
+/// person starts opens the one approval, and the next start signs the
+/// device in with its sign-in. A deployment from before the sign-in still
+/// gets the device's own approval.
+#[tokio::test]
+async fn a_rejected_key_in_the_background_waits_for_the_login() {
+    let mock = MockControlPlane::start().await;
+    mock.reject_the_key();
+    let dir = TestDir::new();
+    let mut existing = Config {
+        control_plane: mock.control_plane_config(),
+        synced_at: None,
+        mcp: McpConfig::default(),
+    };
+    existing.control_plane.api_key = "archestra_dev_old".to_owned();
+    existing.save(&dir.config_path()).expect("save");
+    let background = StartOptions {
+        url: None,
+        background: true,
+        ..options(&mock, &dir)
+    };
+
+    mock.offer_login();
+    let error = archestra_desktop::bridge::prepare(&background)
+        .await
+        .expect_err("no sign-in of its own");
+    assert!(error.to_string().contains("archestra login"), "{error}");
+    assert!(mock.sign_in_starts().is_empty());
+    assert_eq!(
+        Config::load(&dir.config_path()).expect("load"),
+        Some(existing)
+    );
+
+    // A terminal (`archestra bridge start`) asks for the approval.
+    archestra_desktop::bridge::prepare(&StartOptions {
+        url: None,
+        ..options(&mock, &dir)
+    })
+    .await
+    .expect("prepare");
+    assert_eq!(mock.sign_in_starts().len(), 1);
 }
 
 #[tokio::test]

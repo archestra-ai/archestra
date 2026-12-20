@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
+import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerEvidence } from "./dreamer-evidence";
 import DreamerRunModel from "./dreamer-run";
 import DreamerTrajectoryModel from "./dreamer-trajectory";
@@ -13,7 +14,7 @@ describe("DreamerTrajectoryModel", () => {
     userId: string;
     pieceKey: string;
   }) =>
-    dreamerEvidence.publish({
+    publishOver({
       piece,
       record: {
         repo: "git@github.com:Acme/App.git",
@@ -24,6 +25,8 @@ describe("DreamerTrajectoryModel", () => {
         minerVersion: "v2",
         tasks: [{ id: "t0", did: "a", skill: null, steps: "" }],
         problems: [],
+        friction: 0,
+        promptHashes: [],
       },
     });
 
@@ -85,12 +88,14 @@ describe("DreamerTrajectoryModel", () => {
       scopeKey: "repo:github.com/acme/app",
       recordIds: [await recordOf(alice, "s1"), await recordOf(bob, "b1")],
       labels: [],
+      proposalIds: [],
     });
     const other = await DreamerTrajectoryModel.open({
       lease,
       scopeKey: `personal:${bob}`,
       recordIds: [await recordOf(bob, "b1")],
       labels: [],
+      proposalIds: [],
     });
     if (!quoting || !other) throw new Error("a trajectory was not opened");
     await turn(quoting, 0);
@@ -139,6 +144,7 @@ describe("DreamerTrajectoryModel", () => {
           scopeKey: "repo:github.com/acme/app",
           recordIds: [await recordOf(userId, pieceKey)],
           labels: [],
+          proposalIds: [],
         }),
       );
     }
@@ -175,6 +181,7 @@ describe("DreamerTrajectoryModel", () => {
         scopeKey: "repo:github.com/acme/app",
         recordIds: [recordId],
         labels: [],
+        proposalIds: [],
       }),
     ).toBeNull();
     expect(await trajectoryIds()).toEqual([]);
@@ -194,6 +201,7 @@ describe("DreamerTrajectoryModel", () => {
       lease,
       scopeKey: "repo:github.com/acme/app",
       labels: [],
+      proposalIds: [],
     };
     const first = await DreamerTrajectoryModel.open({
       ...scope,
@@ -246,6 +254,7 @@ describe("DreamerTrajectoryModel", () => {
       scopeKey: "repo:github.com/acme/app",
       recordIds: [],
       labels: [{ targetType: "proposal", targetId }],
+      proposalIds: [],
     });
     expect(await trajectoryIds()).toHaveLength(1);
 
@@ -276,6 +285,7 @@ describe("DreamerTrajectoryModel", () => {
         scopeKey,
         recordIds,
         labels: [],
+        proposalIds: [],
       });
       if (!id) throw new Error("a trajectory was not opened");
       return id;
@@ -326,6 +336,7 @@ describe("DreamerTrajectoryModel", () => {
       scopeKey: "repo:github.com/acme/app",
       recordIds: [],
       labels: [],
+      proposalIds: [],
     });
     if (!id) throw new Error("a trajectory was not opened");
     const asks = (ordinal: number, callId: string) =>

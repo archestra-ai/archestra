@@ -1310,7 +1310,8 @@ function inferAzureCapabilities(
  * Named Gemini releases whose id says nothing about their limits, with the
  * limits and modalities from each model page. Function calling and the
  * thinking level are not supported on Nano Banana, and Robotics ER takes no
- * documented thinking level, so neither offers a reasoning effort.
+ * documented thinking level, so neither offers a reasoning effort. Helium takes
+ * a thinking level.
  */
 const NAMED_GEMINI_MODEL_CAPABILITIES: Record<
   string,
@@ -1345,6 +1346,19 @@ const NAMED_GEMINI_MODEL_CAPABILITIES: Record<
     outputModalities: ["text"],
     supportsToolCalling: true,
     supportsReasoningEffort: false,
+  },
+  // A 1,048,576-token window shared by input, thinking and output. A request
+  // returns up to 65,536 output tokens; only long decodes go past that.
+  // https://docs.cloud.google.com/gemini/platform/models/gemini/helium
+  // https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium
+  "gemini-helium": {
+    description: "Gemini Helium",
+    contextLength: 1_048_576,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "audio", "video", "pdf"],
+    outputModalities: ["text"],
+    supportsToolCalling: true,
+    supportsReasoningEffort: true,
   },
 };
 

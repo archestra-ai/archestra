@@ -16,6 +16,10 @@ One program on a computer serves several Archestras of several versions. Every c
 
 Installed programs, operators and infra depend on these: `/api/archestra-cli/*`, `ARCHESTRA_CLI_DIR` and `/app/archestra-cli`, the `archestra-cli/<version>` User-Agent, the Dreamer sink id `archestra_cli`, and the `archestra-cli-release` environment. Do not rename them.
 
+## Keychain on macOS
+
+Only a program signed by an Apple-issued team certificate puts a new sign-in in the Keychain (`src/grant/secrets.rs`); an unsigned build puts it in the 0600 file. The ad-hoc-signed `~/Applications/Archestra.app` follows a link through the installed program, so a sign-in it makes goes to the Keychain. Every build reads a sign-in where its grant file says it is, as before. To test Keychain behaviour with a dev build, the Mac needs the setup in README.md, "Keychain access for macOS dev builds". Without it, `scripts/sign-macos-dev.sh` says so and the build uses the file. macOS finds the login keychain under `$HOME`, so a run with a temporary `HOME` has no Keychain, but launchd jobs are the user's, not the home folder's: `install`, `connect` or `bridge start` with a scratch `HOME` replace the real `ai.archestra.mcp-bridge` job, and a tray started with a scratch `HOME` inside the real one registers its app with LaunchServices, where it can take `archestra://` links. Keep scratch homes outside the real home, or clean up after (`launchctl bootstrap` the real LaunchAgent, `lsregister -u` the app).
+
 ## Checks
 
 Run from this folder: `cargo test --locked`, `cargo clippy --all-targets --locked` (also with `--target x86_64-pc-windows-gnu` when you touch Windows code), `cargo fmt --check`.

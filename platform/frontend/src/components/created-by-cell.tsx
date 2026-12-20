@@ -87,7 +87,7 @@ export function CreatedByCell({
   return (
     <Tooltip>
       <TooltipTrigger asChild>{content}</TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="max-w-64 break-words">
         {isServiceAccount || label === detail ? detail : `${label} · ${detail}`}
       </TooltipContent>
     </Tooltip>

@@ -1,9 +1,14 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 
 /**
@@ -25,94 +30,99 @@ export function ItemStepper({
   const router = useRouter();
   const query = useSearchParams().toString();
   const index = ids.indexOf(currentId);
-  const previousId = index > 0 ? ids[index - 1] : undefined;
-  const nextId = index >= 0 ? ids[index + 1] : undefined;
+  const hrefOf = (id: string | undefined) =>
+    id && `${basePath}/${id}${query ? `?${query}` : ""}`;
+  const previousHref = index > 0 ? hrefOf(ids[index - 1]) : undefined;
+  const nextHref = index >= 0 ? hrefOf(ids[index + 1]) : undefined;
 
   useEffect(() => {
-    const hrefOf = (id: string) =>
-      `${basePath}/${id}${query ? `?${query}` : ""}`;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
       if (isTyping(event.target)) return;
-      const id =
+      const href =
         event.key === "ArrowLeft"
-          ? previousId
+          ? previousHref
           : event.key === "ArrowRight"
-            ? nextId
+            ? nextHref
             : undefined;
-      if (!id) return;
+      if (!href) return;
       event.preventDefault();
-      router.push(hrefOf(id));
+      router.push(href);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [basePath, query, previousId, nextId, router]);
+  }, [previousHref, nextHref, router]);
 
   if (index < 0) return null;
-  const hrefOf = (id: string) => `${basePath}/${id}${query ? `?${query}` : ""}`;
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
-      <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="icon-lg"
-          disabled={!previousId}
-          onClick={() => previousId && router.push(hrefOf(previousId))}
-          aria-label="Previous"
-          title="Previous (Shift+←)"
-        >
-          <ChevronLeft className="size-5" />
-        </Button>
-        <span className="min-w-16 text-center text-sm text-muted-foreground tabular-nums">
-          {index + 1} of {ids.length}
-        </span>
-        <Button
-          variant="outline"
-          size="icon-lg"
-          disabled={!nextId}
-          onClick={() => nextId && router.push(hrefOf(nextId))}
-          aria-label="Next"
-          title="Next (Shift+→)"
-        >
-          <ChevronRight className="size-5" />
-        </Button>
-      </div>
-      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-        <Kbd>⇧</Kbd>
-        <Kbd>←</Kbd>
-        <span className="mr-2">previous</span>
-        <Kbd>⇧</Kbd>
-        <Kbd>→</Kbd>
-        <span>next</span>
-      </div>
+    <div className="flex items-center gap-2">
+      <span className="mr-1 text-sm text-muted-foreground tabular-nums">
+        {index + 1} of {ids.length}
+      </span>
+      <StepButton
+        label="Previous"
+        shortcut="←"
+        icon={ChevronLeft}
+        href={previousHref}
+      />
+      <StepButton
+        label="Next"
+        shortcut="→"
+        icon={ChevronRight}
+        href={nextHref}
+      />
     </div>
   );
 }
 
-/** The query a list adds to an item's link, so its page steps over that list. */
-export function listQuery(params: {
-  runId: string | undefined;
-  owner: string | undefined;
-}): string {
-  const query = new URLSearchParams();
-  if (params.runId) query.set("run", params.runId);
-  if (params.owner) query.set("owner", params.owner);
-  const text = query.toString();
-  return text ? `?${text}` : "";
-}
-
 // === internal ===
 
-/** Shift+arrow selects text in a field; leave it to the field. */
+/** A step to another item; its keys show on hover. */
+function StepButton({
+  label,
+  shortcut,
+  icon: Icon,
+  href,
+}: {
+  label: string;
+  shortcut: string;
+  icon: LucideIcon;
+  /** Undefined at the end of the list. */
+  href: string | undefined;
+}) {
+  const router = useRouter();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          disabled={!href}
+          onClick={() => href && router.push(href)}
+          aria-label={label}
+        >
+          <Icon className="size-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="flex items-center gap-1">
+        <span>{label}</span>
+        <Kbd>⇧</Kbd>
+        <Kbd>{shortcut}</Kbd>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Shift+arrow selects text in a field; leave it to the field. An empty text
+ * area has nothing to select: rating an item puts the cursor in one, and the
+ * keys still step on from there.
+ */
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
+  if (target instanceof HTMLTextAreaElement) return target.value !== "";
+  return target.isContentEditable || target.matches("input, select");
 }

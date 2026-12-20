@@ -51,3 +51,34 @@ function validatedDestination(destination: string | null): string {
   }
   return personalCredentials;
 }
+
+/**
+ * A GitHub sign-in that runs in a popup, so the page that started it keeps
+ * its unsaved edits. The popup's callback finds the flag by the sign-in's
+ * state (in localStorage, which the popup shares with its opener) and reports
+ * back on {@link GITHUB_CONNECTION_CHANNEL} instead of navigating.
+ */
+export const GITHUB_CONNECTION_CHANNEL = "archestra:github-connection";
+
+export function rememberGitHubConnectionPopup(state: string) {
+  try {
+    window.localStorage.setItem(`${popupPrefix}${state}`, "1");
+  } catch {
+    // Without storage the popup falls back to the full-page return.
+  }
+}
+
+/** True once, for a sign-in started in a popup. */
+export function consumeGitHubConnectionPopup(state: string | null): boolean {
+  if (!state) return false;
+  try {
+    const key = `${popupPrefix}${state}`;
+    const popup = window.localStorage.getItem(key) === "1";
+    window.localStorage.removeItem(key);
+    return popup;
+  } catch {
+    return false;
+  }
+}
+
+const popupPrefix = "github-connection-popup:";

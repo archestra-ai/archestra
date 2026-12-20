@@ -20,8 +20,8 @@ import organizationsTable from "./organization";
 import usersTable from "./user";
 
 /**
- * Dreamer: what a person's CLI found in one of their Claude Code sessions.
- * One row per session of a person; sending the session again replaces it.
+ * Dreamer: what the Miner found in one piece of a person's uploaded session.
+ * One row per piece; mining it again replaces it.
  */
 const dreamerRecordsTable = pgTable(
   "dreamer_records",
@@ -41,27 +41,27 @@ const dreamerRecordsTable = pgTable(
     title: text("title").notNull(),
     promptsReviewed: integer("prompts_reviewed").notNull(),
     minerVersion: text("miner_version").notNull(),
-    /** Each with an id (`t0`, `t1`, ...) that insights and lessons cite. */
+    /** Each with an id (`t0`, `t1`, ...) that insights cite. */
     tasks: jsonb("tasks").$type<DreamerStoredTask[]>().notNull().default([]),
-    /** Each with an id (`p0`, `p1`, ...) that insights and lessons cite. */
+    /** Each with an id (`p0`, `p1`, ...) that insights cite. */
     problems: jsonb("problems")
       .$type<DreamerStoredProblem[]>()
       .notNull()
       .default([]),
-    /**
-     * The piece's friction (`dreamer_core::PieceFriction`'s value); null for
-     * records mined before it was kept.
-     * Each entry's content hash lives in its `tasks`/`problems` element.
-     */
-    friction: integer("friction"),
-    /** Null for records written before it was kept. */
-    entryIdFloor: jsonb("entry_id_floor").$type<DreamerEntryIdFloor>(),
+    /** The piece's friction (`dreamer_core::PieceFriction`'s value). */
+    friction: integer("friction").notNull(),
+    /** The next free entry numbers, past every id the record ever gave. */
+    entryIdFloor: jsonb("entry_id_floor")
+      .$type<DreamerEntryIdFloor>()
+      .notNull(),
     /**
      * Each prompt of the piece the Miner reviewed, so its tombstone covers
-     * those prompts however the session is cut later; null for a CLI's
-     * record or one written before they were kept.
+     * those prompts however the session is cut later.
      */
-    promptHashes: text("prompt_hashes").array().$type<DreamerPromptHash[]>(),
+    promptHashes: text("prompt_hashes")
+      .array()
+      .$type<DreamerPromptHash[]>()
+      .notNull(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

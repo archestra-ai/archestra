@@ -456,6 +456,7 @@ mod tests {
             base_url: base_url.to_owned(),
             tunnel_id: "tunnel_abc".to_owned(),
             api_key: "archestra_dev_key".to_owned(),
+            grant: false,
         })
         .save(&layout::bridge_config_path(home))
         .expect("bridge config");

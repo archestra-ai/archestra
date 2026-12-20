@@ -22,7 +22,8 @@ use crate::ipc::{
     CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, ResolveTargetArgs,
     ResolveTargetResult, SkipReason, SubmitProposalArgs, SubmitProposalResult,
 };
-use crate::relay::HostLink;
+use crate::model_args::{ModelResolveTargetArgs, ModelSubmitProposalArgs};
+use crate::relay::{HostLink, lock};
 
 pub const FINISH_TOOL: &str = "finish_curation";
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -541,9 +542,8 @@ impl Tool for GrepTool {
                     (root.clone(), root.resolve(relative, path)?)
                 }
                 None => {
-                    let root = roots.default_root().clone();
-                    let base = root.path.clone();
-                    (root, base)
+                    let root = roots.default_root();
+                    (root.clone(), root.path.clone())
                 }
             };
             tokio::task::spawn_blocking(move || {
@@ -726,10 +726,6 @@ fn glob_in(root: &Root, pattern: &glob::Pattern, raw: &str) -> eyre::Result<Stri
     })
 }
 
-fn is_shallow(checkout: &Checkout) -> bool {
-    checkout.root.join(".git").join("shallow").exists()
-}
-
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GitLogArgs {
@@ -787,7 +783,7 @@ impl Tool for GitLogTool {
             if out.trim().is_empty() {
                 out = "No commits.\n".to_owned();
             }
-            if is_shallow(&checkout) {
+            if checkout.root.join(".git").join("shallow").exists() {
                 out.push_str(SHALLOW_NOTE);
             }
             Ok(out)
@@ -853,29 +849,17 @@ impl Tool for GitShowTool {
     }
 }
 
-async fn relay_host_tool<A, R>(
-    link: &HostLink,
-    host_tool: HostToolName,
-    tool_name: &str,
-    args: Value,
-) -> eyre::Result<String>
-where
-    A: Serialize + DeserializeOwned + Clone,
-    R: Serialize + DeserializeOwned,
-{
-    let (_, result) = relay_host_call::<A, R>(link, host_tool, tool_name, args).await?;
-    Ok(serde_json::to_string_pretty(&result)?)
-}
-
-/// One host-tool call: the arguments as the model gave them, and the host's typed answer.
-async fn relay_host_call<A, R>(
+/// One host-tool call: the arguments the model gave, normalized from its form `M` into the host's
+/// strict `A`, and the host's typed answer.
+async fn relay_host_call<M, A, R>(
     link: &HostLink,
     host_tool: HostToolName,
     tool_name: &str,
     args: Value,
 ) -> eyre::Result<(A, R)>
 where
-    A: Serialize + DeserializeOwned + Clone,
+    M: DeserializeOwned,
+    A: Serialize + TryFrom<M, Error = String> + Clone,
     R: DeserializeOwned,
 {
     let raw = match &args {
@@ -883,7 +867,8 @@ where
         _ => JsonObject::new(),
     };
     // Bad arguments are the model's to fix; a failed exchange is the host's and ends the run.
-    let typed: A = parse_args(args)?;
+    let typed = A::try_from(parse_args::<M>(args)?)
+        .map_err(|err| eyre::eyre!("invalid arguments: {err}"))?;
     match link
         .call_host_tool::<A, R>(host_tool, tool_name, &raw, typed.clone())
         .await
@@ -908,7 +893,7 @@ impl Tool for ResolveTargetTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "resolve_target",
-            "Resolve where a change for the cited evidence would land. Returns the destination, its current text and hash, and the remaining line budget, or an abstain reason. Call it before submit_proposal for that target.",
+            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (T), context_cap_tokens (E, null for scripts and configs), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; your own deletions in the same change free room). For repo_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
             json!({
                 "type": "object",
                 "properties": {
@@ -924,13 +909,15 @@ impl Tool for ResolveTargetTool {
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
         Box::pin(async move {
-            relay_host_tool::<ResolveTargetArgs, ResolveTargetResult>(
-                &link,
-                HostToolName::ResolveTarget,
-                "resolve_target",
-                args,
+            let (_, result) = relay_host_call::<
+                ModelResolveTargetArgs,
+                ResolveTargetArgs,
+                ResolveTargetResult,
+            >(
+                &link, HostToolName::ResolveTarget, "resolve_target", args
             )
-            .await
+            .await?;
+            Ok(serde_json::to_string_pretty(&result)?)
         })
     }
 }
@@ -949,28 +936,17 @@ impl Tool for SubmitProposalTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "submit_proposal",
-            "Submit one proposal for a resolved target. The host validates it and answers accepted or rejected with a reason.",
+            "Submit one proposal for a resolved target: once per file target, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_tokens.",
             json!({
                 "type": "object",
                 "properties": {
                     "insight_ids": {"type": "array", "items": {"type": "string"}, "description": "The insights this proposal acts on; citations are pieces of their evidence, at least one of each."},
-                    "change": {"type": "string", "enum": ["rule", "skill_edit", "new_skill", "setup"]},
+                    "change": {"type": "string", "enum": ["rule", "skill_edit", "new_skill", "setup", "handoff"]},
                     "target": target_schema(),
-                    "edits": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "old": {"type": "string", "description": "Exact text of the target to replace, unique in it; empty to append."},
-                                "new": {"type": "string"}
-                            },
-                            "required": ["old", "new"],
-                            "additionalProperties": false
-                        }
-                    },
+                    "edits": edits_schema(),
                     "references": {
-                        "type": "array",
-                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same line budget.",
+                        "type": ["array", "null"],
+                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same token budget.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -981,14 +957,40 @@ impl Tool for SubmitProposalTool {
                             "additionalProperties": false
                         }
                     },
-                    "citations": {"type": "array", "items": {"type": "string"}},
-                    "grounding": {
-                        "type": "array",
-                        "description": "Concrete facts of this repo or tool the change rests on.",
+                    "additional_files": {
+                        "type": ["array", "null"],
+                        "description": "Only for a repository setup: more repo_file targets of the same repository, each resolved first, changed in the same pull request.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "kind": {"type": "string", "enum": ["path", "command", "script", "env", "flag", "skill", "table", "route"]},
+                                "target": target_schema(),
+                                "edits": edits_schema()
+                            },
+                            "required": ["target", "edits"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "handoff": {
+                        "type": ["object", "null"],
+                        "description": "Required for change handoff, absent otherwise. One owner, one problem, one done_condition; hand off unrelated failures separately. owner coding_agent: a product or multi-module bug that needs code and tests. owner human: a process, review, permission, ownership or external infrastructure decision.",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "owner": {"type": "string", "enum": ["coding_agent", "human"]},
+                            "problem": {"type": "string", "description": "The observed symptoms and their impact."},
+                            "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
+                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, a permission granted."}
+                        },
+                        "required": ["title", "owner", "problem", "recommended_action", "done_condition"],
+                        "additionalProperties": false
+                    },
+                    "citations": {"type": "array", "items": {"type": "string"}},
+                    "grounding": {
+                        "type": "array",
+                        "description": "Concrete facts of this repo or tool the change rests on, one fact per entry, each value exactly as the source has it. evidence: a fact the cited sessions show, only for a handoff; its value is a short phrase copied verbatim from the evidence file, not a paraphrase.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"type": "string", "enum": ["path", "command", "script", "env", "flag", "skill", "table", "route", "evidence"]},
                                 "value": {"type": "string"}
                             },
                             "required": ["kind", "value"],
@@ -1007,7 +1009,11 @@ impl Tool for SubmitProposalTool {
         let link = Arc::clone(&self.link);
         let covered = Arc::clone(&self.covered);
         Box::pin(async move {
-            let (submitted, result) = relay_host_call::<SubmitProposalArgs, SubmitProposalResult>(
+            let (submitted, result) = relay_host_call::<
+                ModelSubmitProposalArgs,
+                SubmitProposalArgs,
+                SubmitProposalResult,
+            >(
                 &link,
                 HostToolName::SubmitProposal,
                 "submit_proposal",
@@ -1015,10 +1021,7 @@ impl Tool for SubmitProposalTool {
             )
             .await?;
             if let SubmitProposalResult::Accepted { .. } = result {
-                covered
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .extend(submitted.insight_ids);
+                lock(&covered).extend(submitted.insight_ids);
             }
             Ok(serde_json::to_string_pretty(&result)?)
         })
@@ -1030,16 +1033,31 @@ impl Tool for SubmitProposalTool {
     }
 }
 
+fn edits_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "old": {"type": "string", "description": "Exact text of the target to replace, unique in it; empty to append. new empty deletes it."},
+                "new": {"type": "string"}
+            },
+            "required": ["old", "new"],
+            "additionalProperties": false
+        }
+    })
+}
+
 fn target_schema() -> Value {
     json!({
         "type": "object",
-        "description": "kind is one of repo_file {rel_path}, repo_skill {skill_path}, personal_settings {path}, personal_skill {name}, personal_rule {}.",
+        "description": "kind is one of repo_file {rel_path}, repo_skill {skill_path}, personal_settings {path}, personal_skill {name}, personal_rule {}, repo_handoff {}. Give only the selector of the kind; leave the others out, empty or null.",
         "properties": {
-            "kind": {"type": "string", "enum": ["repo_file", "repo_skill", "personal_settings", "personal_skill", "personal_rule"]},
-            "rel_path": {"type": "string"},
-            "skill_path": {"type": "string"},
-            "path": {"type": "string"},
-            "name": {"type": "string"}
+            "kind": {"type": "string", "enum": ["repo_file", "repo_skill", "personal_settings", "personal_skill", "personal_rule", "repo_handoff"]},
+            "rel_path": {"type": ["string", "null"]},
+            "skill_path": {"type": ["string", "null"]},
+            "path": {"type": ["string", "null"]},
+            "name": {"type": ["string", "null"]}
         },
         "required": ["kind"],
         "additionalProperties": false
@@ -1061,7 +1079,7 @@ impl FinishTool {
     /// cannot are dropped, and the host records an insight left without an outcome with no category.
     fn settle(&self, output: CuratorOutput) -> eyre::Result<CuratorOutput> {
         let last_turn = self.link.agent_turns() >= self.max_turns;
-        let covered = self.covered.lock().unwrap_or_else(|p| p.into_inner());
+        let covered = lock(&self.covered);
         let mut seen = BTreeSet::new();
         let mut kept = Vec::with_capacity(output.skipped.len());
         for skipped in output.skipped {
@@ -1121,7 +1139,7 @@ impl Tool for FinishTool {
                                 "category": {
                                     "type": "string",
                                     "enum": SkipReason::ALL,
-                                    "description": "already_covered: the setup already states it. no_matching_sink: a real pattern no target can carry. not_actionable: no concrete, grounded fix. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
+                                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
                                 },
                                 "detail": {"type": "string"}
                             },
@@ -1141,7 +1159,7 @@ impl Tool for FinishTool {
         let result = Arc::clone(&self.result);
         Box::pin(async move {
             let output = parsed?;
-            *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(output);
+            *lock(&result) = Some(output);
             Ok("ok".to_owned())
         })
     }

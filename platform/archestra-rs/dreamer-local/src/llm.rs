@@ -103,8 +103,6 @@ pub enum LlmError {
     Transport(String),
     #[error("the model call ran past {0:?}")]
     TimedOut(Duration),
-    #[error("malformed provider reply: {0}")]
-    Malformed(String),
     #[error("cannot send the conversation: {0}")]
     Unsupported(String),
 }
@@ -177,10 +175,52 @@ pub struct ModelInfo {
 struct Listed {
     id: String,
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     pricing: BTreeMap<String, Value>,
     /// Kept loose: one odd entry must not fail the whole listing.
     #[serde(default)]
     context_length: Value,
+}
+
+/// A model a step can run on, for the model selects of the local app's settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ListedModel {
+    pub id: String,
+    /// Its name as OpenRouter shows it; the id where it has none.
+    pub name: String,
+}
+
+/// Every model OpenRouter lists, by id. The listing needs no key.
+async fn listed_models() -> Result<Vec<ListedModel>, String> {
+    #[derive(Deserialize)]
+    struct Listing {
+        data: Vec<Listed>,
+    }
+    let listing: Listing = reqwest::Client::new()
+        .get(MODELS_URL)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("cannot list OpenRouter's models: {}", e.without_url()))?
+        .json()
+        .await
+        .map_err(|e| format!("cannot read OpenRouter's model list: {}", e.without_url()))?;
+    let mut models: Vec<ListedModel> = listing
+        .data
+        .into_iter()
+        .map(|listed| ListedModel {
+            name: if listed.name.trim().is_empty() {
+                listed.id.clone()
+            } else {
+                listed.name
+            },
+            id: listed.id,
+        })
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(models)
 }
 
 /// What OpenRouter lists for each of `models`, by id. Fetched before any paid call: an id it does
@@ -271,6 +311,25 @@ impl OpenRouter {
             client,
             prices: BTreeMap::new(),
         })
+    }
+
+    /// Connects with `key` in a program that is already running threads, such as a server:
+    /// nitpicker reads a key only from the environment, so the key stays there for the moment of
+    /// the read, under a name of its own, and is removed at once: a child process started later
+    /// does not inherit it.
+    pub fn with_key(key: &ApiKey) -> Result<Self, LlmError> {
+        static ENV: Mutex<()> = Mutex::new(());
+        let _held = ENV.lock().unwrap_or_else(|p| p.into_inner());
+        let name = format!("DREAMER_LOCAL_OPENROUTER_KEY_{}", std::process::id());
+        // SAFETY: Rust's own environment reads and writes, process spawns included, take the
+        // standard library's environment lock, so none of them sees this write half done. Code
+        // outside Rust that reads the environment on another thread at this moment is the
+        // remaining risk; this program calls none on purpose.
+        unsafe { std::env::set_var(&name, key.expose()) };
+        let client = Self::connect(&name);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(&name) };
+        client
     }
 
     pub fn priced(self, prices: BTreeMap<String, Price>) -> Self {
@@ -424,6 +483,146 @@ fn reply(response: CompletionResponse) -> Result<ChatReply, LlmError> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// How the local app reaches its models
+
+/// The file, in the local app's folder, that holds the OpenRouter key: never in the database.
+pub const KEY_FILE: &str = "openrouter.key";
+
+/// How a local run reaches its models: OpenRouter with the key in a file of its own, or (for
+/// tests of the programs that embed a run) a scripted model with no network and no spend.
+#[derive(Clone, Debug)]
+pub enum ModelAccess {
+    OpenRouter {
+        key_file: std::path::PathBuf,
+    },
+    /// The scripted model. With a key file, the key is saved and read there as for OpenRouter
+    /// (the scripted model itself never reads it); with none, a key is always there.
+    #[cfg(feature = "fake-model")]
+    Fake {
+        options: crate::fake::FakeOptions,
+        key_file: Option<std::path::PathBuf>,
+    },
+}
+
+/// The model of a local run, as `ModelAccess::open` makes it.
+pub enum Model {
+    OpenRouter(OpenRouter),
+    #[cfg(feature = "fake-model")]
+    Fake(crate::fake::FakeModel),
+}
+
+impl Llm for Model {
+    async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
+        match self {
+            Self::OpenRouter(m) => m.chat(stage, request).await,
+            #[cfg(feature = "fake-model")]
+            Self::Fake(m) => m.chat(stage, request).await,
+        }
+    }
+}
+
+/// An opened model and the Curator model's context window, when known.
+pub struct Opened {
+    pub model: Model,
+    pub curator_context_window: Option<std::num::NonZeroU64>,
+}
+
+impl ModelAccess {
+    /// The scripted model with no key file: a key is always there.
+    #[cfg(feature = "fake-model")]
+    pub fn fake(options: crate::fake::FakeOptions) -> Self {
+        Self::Fake {
+            options,
+            key_file: None,
+        }
+    }
+
+    /// Where the key is kept; none for a scripted model that needs no key.
+    fn key_file(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::OpenRouter { key_file } => Some(key_file),
+            #[cfg(feature = "fake-model")]
+            Self::Fake { key_file, .. } => key_file.as_deref(),
+        }
+    }
+
+    /// The models a step can run on: OpenRouter's list, or the scripted model's ids.
+    pub async fn models(&self) -> Result<Vec<ListedModel>, String> {
+        match self {
+            Self::OpenRouter { .. } => listed_models().await,
+            #[cfg(feature = "fake-model")]
+            Self::Fake { .. } => Ok(crate::fake::MODELS
+                .iter()
+                .map(|id| ListedModel {
+                    id: (*id).to_owned(),
+                    name: (*id).to_owned(),
+                })
+                .collect()),
+        }
+    }
+
+    /// Whether a key is saved: a run needs one.
+    pub fn has_key(&self) -> bool {
+        match self.key_file() {
+            Some(key_file) => std::fs::read_to_string(key_file)
+                .ok()
+                .and_then(|k| ApiKey::parse(&k))
+                .is_some(),
+            None => true,
+        }
+    }
+
+    /// Saves `raw` as the key, readable by its owner alone (mode 0600). A key with whitespace
+    /// inside, a control character, or none at all is refused.
+    pub fn save_key(&self, raw: &str) -> Result<(), String> {
+        let key = ApiKey::parse(raw).ok_or("the key is empty or malformed")?;
+        match self.key_file() {
+            // A temp file is created with mode 0600, and the rename keeps it.
+            Some(key_file) => crate::artifacts::write_atomic(key_file, key.expose().as_bytes())
+                .map_err(|e| format!("cannot save the key: {e}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Removes the saved key, if any.
+    pub fn forget_key(&self) -> Result<(), String> {
+        match self.key_file().map(std::fs::remove_file) {
+            None | Some(Ok(())) => Ok(()),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Some(Err(e)) => Err(format!("cannot remove the key: {e}")),
+        }
+    }
+
+    /// The model for a run of `models`. Before any paid call: a model OpenRouter does not list,
+    /// or lists without a fixed price, fails here for free.
+    pub async fn open(&self, models: [&str; 3]) -> Result<Opened, String> {
+        match self {
+            Self::OpenRouter { key_file } => {
+                let raw = std::fs::read_to_string(key_file)
+                    .map_err(|_| "no key is saved: save one in Settings".to_owned())?;
+                let key = ApiKey::parse(&raw).ok_or("the saved key is empty or malformed")?;
+                let listed = self::models(&models).await?;
+                let curator_context_window = listed
+                    .get(models[2])
+                    .and_then(|m| m.context_length)
+                    .and_then(std::num::NonZeroU64::new);
+                let prices = listed.into_iter().map(|(id, m)| (id, m.price)).collect();
+                let client = OpenRouter::with_key(&key).map_err(|e| e.to_string())?;
+                Ok(Opened {
+                    model: Model::OpenRouter(client.priced(prices)),
+                    curator_context_window,
+                })
+            }
+            #[cfg(feature = "fake-model")]
+            Self::Fake { options, .. } => Ok(Opened {
+                model: Model::Fake(crate::fake::FakeModel::new(options.clone())),
+                curator_context_window: None,
+            }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The meter
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -447,13 +646,35 @@ pub fn total_cost(stages: &BTreeMap<Stage, StageStats>) -> f64 {
     stages.values().fold(0.0, |sum, s| sum + s.cost_usd)
 }
 
+/// Where a run is, as the meter counts it: told to a `ProgressSink` at every step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageProgress {
+    pub stage: Stage,
+    /// Units of the stage done, of `total`: pieces mined, Grouper calls, Curator scopes.
+    pub done: usize,
+    pub total: usize,
+    /// Model calls of the whole run so far.
+    pub calls: u64,
+    /// The run's spend so far; none while no call had a known price.
+    pub cost_usd: Option<f64>,
+}
+
+/// Hears where a run is, under the meter's lock: keep it short.
+pub trait ProgressSink: Send + Sync {
+    fn progress(&self, progress: &StageProgress);
+}
+
 /// Every model call of the run goes through here, so the report and the progress line see it.
 pub struct Metered<L> {
     llm: L,
     meter: Mutex<Meter>,
     progress: Progress,
+    /// A trait object: the observer is the embedding program's (a store writer, a test), and
+    /// a type parameter for it would spread into every function that takes the meter.
+    sink: Option<Arc<dyn ProgressSink>>,
 }
 
+#[derive(Default)]
 struct Meter {
     stages: BTreeMap<Stage, StageStats>,
     step: Option<Step>,
@@ -485,16 +706,38 @@ impl<L: Llm> Metered<L> {
         let dumb = std::env::var_os("TERM").is_some_and(|t| t == "dumb");
         Self {
             llm,
-            meter: Mutex::new(Meter {
-                stages: BTreeMap::new(),
-                step: None,
-                painted: None,
-            }),
+            meter: Mutex::default(),
             progress: Progress {
                 redraw: std::io::stderr().is_terminal() && !dumb,
                 started: Instant::now(),
             },
+            sink: None,
         }
+    }
+
+    /// The same meter, telling `sink` where the run is at each step.
+    pub fn reporting(self, sink: Arc<dyn ProgressSink>) -> Self {
+        Self {
+            sink: Some(sink),
+            ..self
+        }
+    }
+
+    fn tell(&self, meter: &Meter) {
+        let (Some(sink), Some(step)) = (&self.sink, &meter.step) else {
+            return;
+        };
+        let priced = meter
+            .stages
+            .values()
+            .any(|s| s.calls > s.failed_calls + s.calls_without_cost);
+        sink.progress(&StageProgress {
+            stage: step.stage,
+            done: step.done,
+            total: step.total,
+            calls: meter.stages.values().map(|s| s.calls).sum(),
+            cost_usd: priced.then(|| total_cost(&meter.stages)),
+        });
     }
 
     /// A stage starts: `total` units of `unit` to do.
@@ -507,6 +750,7 @@ impl<L: Llm> Metered<L> {
             total,
             calls: 0,
         });
+        self.tell(&meter);
         self.paint(&mut meter, true);
     }
 
@@ -519,6 +763,7 @@ impl<L: Llm> Metered<L> {
         step.done += 1;
         step.calls = 0;
         let last = step.done >= step.total;
+        self.tell(&meter);
         self.paint(&mut meter, last);
     }
 
@@ -558,6 +803,7 @@ impl<L: Llm> Metered<L> {
         if let Some(step) = meter.step.as_mut().filter(|step| step.stage == stage) {
             step.calls += 1;
         }
+        self.tell(&meter);
         self.paint(&mut meter, false);
         result
     }

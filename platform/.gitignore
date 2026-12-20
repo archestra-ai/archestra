@@ -1,5 +1,6 @@
 # compiled output
 dist
+dist-local
 # dev/run-backend-dev.sh build staging (moved over backend/dist on success)
 .dist-old.*
 .dist-swap.lock*

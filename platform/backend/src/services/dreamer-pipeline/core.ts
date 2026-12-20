@@ -1,0 +1,161 @@
+import * as napi from "@archestra/dreamer-rs";
+import type * as Wire from "@archestra/dreamer-rs/wire";
+
+/**
+ * A session piece as the core reads it, encoded once for every call about
+ * the piece: its events may run to megabytes.
+ */
+export type EncodedPiece = string & { readonly __brand: "EncodedPiece" };
+
+/** The lane plan's input, but which pass it is. */
+type LanesInput = Omit<Wire.LanesRequest, "embeddings">;
+
+/** A pool item's vector, as the embedding model gave it. */
+export type ItemVector = { id: Wire.PoolId; vector: Float32Array };
+
+/**
+ * The dreamer core (`@archestra/dreamer-rs`) typed by its generated wire
+ * types (`wire.d.ts`): each call stringifies its input and parses its output
+ * here, once.
+ */
+export const dreamerCore = {
+  encodePiece: (piece: Wire.Session) => JSON.stringify(piece) as EncodedPiece,
+  readSession: (sessionId: string, file: Buffer) =>
+    parsed<Wire.Session[]>(
+      napi.sessionPieces(napi.readClaudeCodeSession(sessionId, file)),
+    ),
+  defaultThresholds: () => parsed<Wire.Thresholds>(napi.defaultThresholds()),
+  minerVersion: napi.minerVersion,
+  minerPlan: (
+    piece: EncodedPiece,
+    thresholds: Wire.Thresholds,
+    checkpoint: Wire.MinerCheckpoint | null,
+  ) =>
+    parsed<Wire.MinerPlan>(
+      napi.minerPlan(
+        piece,
+        JSON.stringify(thresholds),
+        checkpoint ? JSON.stringify(checkpoint) : undefined,
+      ),
+    ),
+  minerPrompt: (
+    piece: EncodedPiece,
+    part: Wire.Part,
+    prev: Wire.Record | null,
+  ) =>
+    parsed<Wire.Prompt>(
+      napi.minerPrompt(
+        piece,
+        JSON.stringify(part),
+        prev ? JSON.stringify(prev) : undefined,
+      ),
+    ),
+  /** Throws when the answer holds no JSON object. */
+  parseMinerAnswer: (
+    answer: string,
+    piece: EncodedPiece,
+    part: Wire.Part,
+    prev: Wire.Record | null,
+    idFloor: Wire.NextIds | null,
+  ) =>
+    parsed<Wire.MinerOutcome>(
+      napi.parseMinerAnswer(
+        answer,
+        piece,
+        JSON.stringify(part),
+        prev ? JSON.stringify(prev) : undefined,
+        idFloor ? JSON.stringify(idFloor) : undefined,
+      ),
+    ),
+  recordEntries: (record: Wire.Record, origin: Wire.EntryOrigin) =>
+    parsed<Wire.Entry[]>(
+      napi.recordEntries(JSON.stringify(record), JSON.stringify(origin)),
+    ),
+  /**
+   * Throws `ARCHESTRA_DREAMER_LANE_TOO_LARGE` for an item too large for a call alone. The
+   * final pass's vectors go packed in one `Float32Array` beside the JSON: as JSON numbers,
+   * a run's vectors would outgrow the longest string V8 builds.
+   */
+  lanesPlan: (input: LanesInput, embeddings: "pending" | ItemVector[]) => {
+    if (embeddings === "pending") {
+      return parsed<Wire.LanesOutcome>(napi.lanesPlan(JSON.stringify(input)));
+    }
+    const values = new Float32Array(
+      embeddings.reduce((sum, { vector }) => sum + vector.length, 0),
+    );
+    let offset = 0;
+    for (const { vector } of embeddings) {
+      values.set(vector, offset);
+      offset += vector.length;
+    }
+    const request: Wire.LanesRequest = {
+      ...input,
+      embeddings: {
+        final: embeddings.map(({ id, vector }) => ({ id, len: vector.length })),
+      },
+    };
+    return parsed<Wire.LanesOutcome>(
+      napi.lanesPlan(JSON.stringify(request), values),
+    );
+  },
+  /** A lane's core state stays the core's JSON string: the run stores it as is. */
+  grouperStart: (input: Wire.GrouperLaneInput): string =>
+    napi.grouperStart(JSON.stringify(input)),
+  grouperNextCall: (state: string) =>
+    parsed<Wire.Call | null>(napi.grouperNextCall(state)),
+  grouperApply: napi.grouperApply,
+  grouperFinish: (state: string) =>
+    parsed<Wire.GrouperLaneOutput>(napi.grouperFinish(state)),
+  lanesReconcile: (
+    plan: Wire.LanePlan,
+    outputs: Wire.GrouperLaneOutput[],
+    thresholds: Wire.Thresholds,
+  ) =>
+    parsed<Wire.GroupedInsight[]>(
+      napi.lanesReconcile(
+        JSON.stringify(plan),
+        JSON.stringify(outputs),
+        JSON.stringify(thresholds),
+      ),
+    ),
+  corpusEvaluate: (input: Wire.CorpusRequest) =>
+    parsed<Wire.CorpusAnswer[]>(napi.corpusEvaluate(JSON.stringify(input))),
+  weigh: (input: Wire.WeightInputs) =>
+    parsed<Wire.WeighAnswer>(napi.weigh(JSON.stringify(input))),
+  eligibility: (input: Wire.EligibilityRequest) =>
+    parsed<Wire.Eligibility>(napi.eligibility(JSON.stringify(input))),
+  evidenceFiles: (input: Wire.EvidenceInput) =>
+    parsed<Wire.EvidenceOutput>(napi.evidenceFiles(JSON.stringify(input))),
+  checkoutIndex: (input: Wire.CheckoutIndexRequest) =>
+    parsed<Wire.CheckoutIndex>(napi.checkoutIndex(JSON.stringify(input))),
+  checkoutBasePath: (input: Wire.CheckoutBasePathRequest) =>
+    parsed<Wire.RepoPath | null>(napi.checkoutBasePath(JSON.stringify(input))),
+  groundingLookups: (grounding: Wire.Grounding[]) =>
+    parsed<Wire.Lookup[]>(napi.groundingLookups(JSON.stringify(grounding))),
+  sinkLedgerNew: () => parsed<Wire.SinkLedger>(napi.sinkLedgerNew()),
+  sinkResolve: (input: Wire.SinkResolveRequest) =>
+    parsed<Wire.SinkResolveOutcome>(napi.sinkResolve(JSON.stringify(input))),
+  sinkSubmit: (input: Wire.SinkSubmitRequest) =>
+    parsed<Wire.SinkSubmitAnswer>(napi.sinkSubmit(JSON.stringify(input))),
+  canonicalRepo: (input: Wire.CanonicalRepoRequest) =>
+    parsed<Wire.CanonicalRepo | null>(
+      napi.canonicalRepo(JSON.stringify(input)),
+    ),
+  frozenTargetHash: napi.frozenTargetHash,
+  sinkPath: napi.sinkPath,
+  applyEdits: (input: Wire.ApplyEditsRequest) =>
+    parsed<Wire.ApplyEditsOutcome>(napi.applyEdits(JSON.stringify(input))),
+  personAlias: (userId: string) =>
+    parsed<Wire.PersonAlias>(napi.personAlias(userId)),
+};
+
+/** A proposal's edit as the core reads it: an empty `old` adds `new` at the end. */
+export function wireEdit(edit: Wire.EditPart): Wire.Edit {
+  return edit.old === ""
+    ? { append: { text: edit.new } }
+    : { replace: { anchor: edit.old, with: edit.new } };
+}
+
+function parsed<T>(output: string): T {
+  return JSON.parse(output) as T;
+}

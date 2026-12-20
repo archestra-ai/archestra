@@ -4,7 +4,7 @@
 //!   otherwise.
 //! - The Unix socket: one newline-terminated JSON request and one newline-terminated JSON reply per
 //!   connection (camelCase). A request is a [`ChatTurnRequest`] or a [`HostToolRequest`]; a reply
-//!   is the success shape, or `{"error": "..."}`.
+//!   is the success shape, or an [`ErrorReply`].
 
 use std::fmt;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -21,16 +21,19 @@ pub type JsonObject = Map<String, Value>;
 pub const EVIDENCE_ROOT: &str = "/evidence";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorInsightId"))]
 #[serde(transparent)]
 pub struct InsightId(pub String);
 
 /// A cited evidence piece, as the host keys it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorPieceKey"))]
 #[serde(transparent)]
 pub struct PieceKey(pub String);
 
 /// The per-run secret the relay checks on every frame. Debug never prints it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(transparent)]
 pub struct BearerToken(String);
 
@@ -54,6 +57,7 @@ impl fmt::Debug for BearerToken {
 // stdin / stdout
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct CuratorInput {
     pub socket_path: PathBuf,
@@ -64,8 +68,7 @@ pub struct CuratorInput {
     /// The read-only checkout at `commit_sha`. `None` runs the agent without repo tools.
     pub repo_root: Option<PathBuf>,
     /// An existing host dir of per-insight evidence files, read-only, shown to the agent as
-    /// [`EVIDENCE_ROOT`]. Absent from older hosts.
-    #[serde(default)]
+    /// [`EVIDENCE_ROOT`].
     pub evidence_dir: Option<PathBuf>,
     // The next fields are context for the model. Their schema is owned by the host (dreamer-core
     // builds them); this binary forwards them verbatim and only needs each insight's id.
@@ -74,16 +77,45 @@ pub struct CuratorInput {
     pub budgets: JsonObject,
     pub rejected_feedback: Vec<Value>,
     pub dismissed_insight_keys: Vec<String>,
+    /// Earlier proposals of this scope that landed, so the agent can tell guidance that came too
+    /// late from guidance that did not work.
+    pub merged_proposals: Vec<MergedProposal>,
+    /// A personal scope's only: the names of the repository skills its person already has, which
+    /// a new personal skill must not take. Never set for a repository scope, whose brief is
+    /// shared.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub repo_skill_names: Vec<String>,
     pub system_prompt: String,
     pub model: String,
     #[serde(default = "default_max_turns")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub max_turns: NonZeroUsize,
     #[serde(default = "default_timeout_secs")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub timeout_secs: NonZeroU64,
     /// The model's context window, `None` when unknown. The agent compacts its history at
     /// [`crate::compact_threshold`] of it; the host keeps the value fixed for the scope, so a
     /// resumed agent compacts at the same turn as the first one did.
     pub context_window_tokens: Option<NonZeroU64>,
+}
+
+/// A proposal that landed: its pull request merged, or its change applied on the person's
+/// computer and not undone. The excerpt is the Curator's own rationale, not the text that landed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(rename = "CuratorMergedProposal")
+)]
+#[serde(deny_unknown_fields)]
+pub struct MergedProposal {
+    pub change: Change,
+    /// The file it changed; `None` for a handoff.
+    pub path: Option<String>,
+    /// When it landed, as an ISO 8601 time.
+    pub merged_at: String,
+    pub rationale_excerpt: String,
 }
 
 fn default_max_turns() -> NonZeroUsize {
@@ -95,6 +127,7 @@ fn default_timeout_secs() -> NonZeroU64 {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InsightBrief {
     pub insight_id: InsightId,
     #[serde(flatten)]
@@ -102,12 +135,14 @@ pub struct InsightBrief {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct CuratorOutput {
     pub skipped: Vec<Skipped>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct Skipped {
     pub insight_id: InsightId,
@@ -118,6 +153,7 @@ pub struct Skipped {
 /// Why an insight got no accepted proposal. Typed so a strong pattern with no sink yet
 /// (`no_matching_sink`) stays apart from one the setup already states and from noise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorSkipReason"))]
 #[serde(rename_all = "snake_case")]
 pub enum SkipReason {
     /// The setup already states it.
@@ -148,21 +184,24 @@ impl SkipReason {
 // Socket: model turns
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatTurnRequest {
     pub token: BearerToken,
     pub purpose: TurnPurpose,
     /// Where the turn's prompt-cache breakpoints go, as nitpicker chose them for this request.
+    #[cfg_attr(feature = "ts", ts(type = r#""none" | "system" | "system_and_last""#))]
     pub cache: CacheBreakpoints,
     pub messages: Vec<WireMessage>,
     pub tools: Vec<WireTool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<WireToolChoice>,
 }
 
 /// What a model turn is for. A failed compaction turn does not end the run: the agent goes on
 /// with its history uncompacted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum TurnPurpose {
     Agent,
@@ -170,6 +209,7 @@ pub enum TurnPurpose {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "role", rename_all = "lowercase", deny_unknown_fields)]
 pub enum WireMessage {
     System {
@@ -194,6 +234,7 @@ pub enum WireMessage {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct WireToolCall {
     pub id: String,
@@ -202,6 +243,7 @@ pub struct WireToolCall {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WireTool {
     pub name: String,
     pub description: String,
@@ -209,6 +251,7 @@ pub struct WireTool {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum WireToolChoice {
     Auto,
@@ -221,6 +264,7 @@ pub enum WireToolChoice {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatTurnReply {
     pub content: String,
@@ -229,11 +273,13 @@ pub struct ChatTurnReply {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WireUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub cached_input_tokens: u64,
 }
 
@@ -241,6 +287,7 @@ pub struct WireUsage {
 // Socket: host tools
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum HostToolName {
     ResolveTarget,
@@ -248,6 +295,7 @@ pub enum HostToolName {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HostToolRequest<A> {
     pub token: BearerToken,
@@ -263,19 +311,38 @@ pub struct HostToolReply<R> {
     pub result: R,
 }
 
+/// The reply to any socket request the host could not serve; it ends the agent's run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorReply {
+    pub error: String,
+}
+
 /// Where a change would land. The host fills in the repo from the scope, and a personal
 /// target's owner from the scope or from the one person the citations come from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorTargetRef"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetRef {
-    RepoFile { rel_path: String },
-    RepoSkill { skill_path: String },
-    PersonalSettings { path: String },
-    PersonalSkill { name: String },
+    RepoFile {
+        rel_path: String,
+    },
+    RepoSkill {
+        skill_path: String,
+    },
+    PersonalSettings {
+        path: String,
+    },
+    PersonalSkill {
+        name: String,
+    },
     PersonalRule,
+    /// A handoff for the repository's team: no file.
+    RepoHandoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct ResolveTargetArgs {
     pub target: TargetRef,
@@ -283,6 +350,7 @@ pub struct ResolveTargetArgs {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResolveTargetResult {
     Resolved {
@@ -290,7 +358,20 @@ pub enum ResolveTargetResult {
         /// The target's text at the pinned commit; edits anchor on it.
         base_text: String,
         base_hash: String,
-        remaining_budget_lines: u32,
+        /// `T`: estimated tokens of `base_text`.
+        base_tokens: u32,
+        /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
+        /// config.
+        context_cap_tokens: Option<u32>,
+        /// How many tokens the change may insert or rewrite; deletions cost nothing.
+        remaining_budget_tokens: u32,
+        /// How many tokens the file may grow by, net; deletions in the same change free room.
+        remaining_growth_tokens: u32,
+    },
+    /// A handoff target: a scope, with no file to edit.
+    ResolvedScope {
+        destination: String,
+        budget_tokens: u32,
     },
     Abstain {
         reason: String,
@@ -298,17 +379,21 @@ pub enum ResolveTargetResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Change {
     Rule,
     SkillEdit,
     NewSkill,
-    /// A fix for a coding agent to make: a script, a hook, a config.
+    /// A fix for a coding agent to make: a script, a hook, a config, a CI workflow.
     Setup,
+    /// Friction no file edit fixes here: a brief for a coding agent or a person.
+    Handoff,
 }
 
 /// Replace `old` (unique in the base) with `new`; `old` empty appends `new`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct EditPart {
     pub old: String,
@@ -316,6 +401,7 @@ pub struct EditPart {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum GroundingKind {
     Path,
@@ -326,10 +412,13 @@ pub enum GroundingKind {
     Skill,
     Table,
     Route,
+    /// A fact the cited sessions show; only a handoff rests on one.
+    Evidence,
 }
 
 /// A concrete fact of the repo or tool the proposal rests on; the host verifies each one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorGrounding"))]
 #[serde(deny_unknown_fields)]
 pub struct Grounding {
     pub kind: GroundingKind,
@@ -338,6 +427,11 @@ pub struct Grounding {
 
 /// One `references/<file>` of a new skill: detail its compact `SKILL.md` routes to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(rename = "CuratorSkillReference")
+)]
 #[serde(deny_unknown_fields)]
 pub struct SkillReference {
     /// `<name>.md`, placed in the new skill's `references/` folder.
@@ -346,6 +440,7 @@ pub struct SkillReference {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct SubmitProposalArgs {
     pub insight_ids: Vec<InsightId>,
@@ -355,12 +450,49 @@ pub struct SubmitProposalArgs {
     /// Only for a new skill; the host caps each file like the entry point.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<SkillReference>,
+    /// Only for a repository setup: more files of the repository, changed together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_files: Vec<FileEdits>,
+    /// Required for a handoff, absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<HandoffBrief>,
     pub citations: Vec<PieceKey>,
     pub grounding: Vec<Grounding>,
     pub rationale: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorFileEdits"))]
+#[serde(deny_unknown_fields)]
+pub struct FileEdits {
+    pub target: TargetRef,
+    pub edits: Vec<EditPart>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorHandoffOwner"))]
+#[serde(rename_all = "snake_case")]
+pub enum HandoffOwner {
+    /// Needs code and tests in an agent runtime.
+    CodingAgent,
+    /// Needs a person's decision: process, reviews, permissions, ownership, external infra.
+    Human,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorHandoffBrief"))]
+#[serde(deny_unknown_fields)]
+pub struct HandoffBrief {
+    pub title: String,
+    pub owner: HandoffOwner,
+    pub problem: String,
+    pub recommended_action: String,
+    /// What the recipient observes once the problem is gone.
+    pub done_condition: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SubmitProposalResult {
     Accepted { proposal_ref: String },
@@ -381,9 +513,10 @@ mod tests {
             "repo_root": "/work/checkout",
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
-            "budgets": {"rule_lines": 4},
+            "budgets": {"batch_budget_tokens": 40},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
+            "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],
             "system_prompt": "curate",
             "model": "m",
         })
@@ -518,6 +651,46 @@ mod tests {
         assert_eq!(args.references[0].file, "rollback.md");
         with["references"][0]["path"] = json!("x");
         assert!(serde_json::from_value::<SubmitProposalArgs>(with).is_err());
+    }
+
+    #[test]
+    fn submit_args_take_additional_files_and_a_handoff_brief() {
+        let setup: SubmitProposalArgs = serde_json::from_value(json!({
+            "insight_ids": ["i-1"],
+            "change": "setup",
+            "target": {"kind": "repo_file", "rel_path": ".github/workflows/ci.yml"},
+            "edits": [{"old": "TZ: ''", "new": "TZ: UTC"}],
+            "additional_files": [{
+                "target": {"kind": "repo_file", "rel_path": "package.json"},
+                "edits": [{"old": "\"test\": \"vitest\"", "new": "\"test\": \"TZ=UTC vitest\""}],
+            }],
+            "citations": ["p1"],
+            "grounding": [{"kind": "path", "value": "package.json"}],
+            "rationale": "r",
+        }))
+        .unwrap();
+        assert_eq!(setup.additional_files.len(), 1);
+        let handoff = json!({
+            "insight_ids": ["i-1"],
+            "change": "handoff",
+            "target": {"kind": "repo_handoff"},
+            "edits": [],
+            "handoff": {
+                "title": "Reviews block merges",
+                "owner": "human",
+                "problem": "PRs wait two days",
+                "recommended_action": "Add a reviewer",
+                "done_condition": "A pull request is reviewed within a day",
+            },
+            "citations": ["p1"],
+            "grounding": [{"kind": "evidence", "value": "waits for review"}],
+            "rationale": "r",
+        });
+        let args: SubmitProposalArgs = serde_json::from_value(handoff.clone()).unwrap();
+        assert_eq!(args.handoff.map(|h| h.owner), Some(HandoffOwner::Human));
+        let mut unknown = handoff;
+        unknown["handoff"]["owner"] = json!("robot");
+        assert!(serde_json::from_value::<SubmitProposalArgs>(unknown).is_err());
     }
 
     #[test]

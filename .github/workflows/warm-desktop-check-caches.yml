@@ -66,4 +66,9 @@ jobs:
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
           cargo check --all-targets --locked --features dev-commands
-          cargo test --locked --no-run
+          # Linux runs the tests with the dev commands, the others without.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cargo test --locked --no-run --features dev-commands
+          else
+            cargo test --locked --no-run
+          fi

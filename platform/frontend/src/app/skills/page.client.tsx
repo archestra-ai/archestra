@@ -694,7 +694,7 @@ function SkillsList() {
     !hasVisibleSkills &&
     !hasActiveFilters;
   // `showEmptyState` already says no MCP or plugin skill is visible and the
-  // list's own skills are empty. But the list opens on "Mine · Shared with
+  // list's own skills are empty. But the list opens on "Mine, Shared with
   // me", so that is not yet "no skills": the question is asked again without
   // the access filter. Only when the viewer can see no skill at all is there
   // nothing to list.

@@ -105,6 +105,13 @@ fn main() -> ExitCode {
         _ => archestra_desktop::windowless::open_console_for_a_person(),
     }
 
+    // Who signed the program is settled before an update can replace it on
+    // disk. The hook of the rooms, which runs at each step of an agent,
+    // checks only if it needs it.
+    if !matches!(&command, Command::Rooms(_)) {
+        archestra_desktop::grant::secrets::settle();
+    }
+
     // `archestra` in the background writes to the log file of the MCP
     // bridge. launchd sends the output there on macOS; on Windows and Linux
     // the program does it.
@@ -270,6 +277,7 @@ fn main() -> ExitCode {
             }
             result => or_report(result),
         },
+        Command::App => or_report(archestra_desktop::local::app()),
         Command::Dreamer(command) => match dreamer::run(&command) {
             Err(dreamer::DreamerError::Context(error)) => {
                 eprintln!("{error}");

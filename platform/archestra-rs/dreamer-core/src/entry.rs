@@ -8,6 +8,7 @@ use crate::sink::ContentHash;
 use crate::text::{flat, head};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Task,
@@ -16,6 +17,7 @@ pub enum EntryKind {
 
 /// A task or a problem of one session's record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Entry {
     /// `<first 8 characters of the session id>:<id in the record>`, such as `0a1b2c3d:p0`.
     pub id: String,
@@ -38,8 +40,7 @@ pub struct Entry {
     pub needed: String,
     pub skill: String,
     /// The hash of the record entry's normalized text: a re-mined entry with other text is
-    /// another piece of evidence. Left out by entries made before it existed.
-    #[serde(default)]
+    /// another piece of evidence.
     pub content_hash: ContentHash,
     /// The positions in the session of the prompts it comes from; none when unknown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -48,6 +49,7 @@ pub struct Entry {
 
 /// Where a record comes from: what its entries carry besides their text.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EntryOrigin {
     pub session: String,
     /// The date of the session's last message, `YYYY-MM-DD`.
@@ -90,13 +92,12 @@ pub(crate) fn line(e: &Entry) -> String {
     s
 }
 
-/// The text the Grouper's search finds an entry by.
-pub(crate) fn words(e: &Entry) -> String {
-    let more = match e.kind {
-        EntryKind::Task => head(&e.needed, NEEDED_CHARS),
-        EntryKind::Problem => &e.quote,
-    };
-    format!("{} {more}", e.text)
+/// The text an entry is embedded by: what was done or went wrong, and its steps or what it
+/// needs; never the person's own words.
+pub(crate) fn embedding_text(e: &Entry) -> String {
+    format!("{} {}", flat(&e.text), head(&flat(&e.needed), NEEDED_CHARS))
+        .trim_end()
+        .to_owned()
 }
 
 #[cfg(test)]

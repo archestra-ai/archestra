@@ -16,8 +16,8 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
   /** A shared insight of Alice's session, which everyone sees. */
   /** A shared insight: its entries come from two people. */
   async function seedInsight() {
-    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     return ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
@@ -27,7 +27,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
     });
   }
 
-  test("Bad without feedback is refused", async () => {
+  test("Bad is saved without feedback", async () => {
     const insightId = await seedInsight();
 
     for (const feedback of [undefined, "", "   "]) {
@@ -37,25 +37,9 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
         label: "bad",
         feedback,
       });
-      expect(response.statusCode, response.body).toBe(400);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ label: "bad", feedback: "" });
     }
-  });
-
-  test("only insights and proposals take a label, not lessons", async () => {
-    const insightId = await seedInsight();
-    const lessonId = await ctx.makeLesson({
-      runId: await ctx.makeRun(),
-      scope: "team",
-      insightIds: [insightId],
-    });
-
-    const response = await put(ctx.alice, {
-      targetType: "lesson",
-      targetId: lessonId,
-      label: "good",
-    });
-
-    expect(response.statusCode).toBe(400);
   });
 
   test("an item has one label, shared by everyone: the last one set", async () => {
@@ -97,7 +81,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
   });
 
   test("anyone in the organization may label one person's insight or clear its label; an unknown item is not found", async () => {
-    await ctx.send(ctx.alice, [
+    await ctx.publish(ctx.alice, [
       { sessionId: "s1", repo: "archestra" },
       { sessionId: "s2", repo: "docs" },
     ]);

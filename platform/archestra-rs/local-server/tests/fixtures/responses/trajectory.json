@@ -1,0 +1,164 @@
+{
+  "id": "00000000-0000-4000-8000-000000000009",
+  "scopeKey": "personal:me",
+  "turnCount": 3,
+  "inputTokens": 300,
+  "outputTokens": 30,
+  "outcome": {
+    "kind": "done",
+    "skipped": []
+  },
+  "createdAt": "2026-12-18T09:00:00.000Z",
+  "runId": "00000000-0000-4000-8000-000000000001",
+  "turns": [
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "ordinal": 1,
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "user",
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": null,\n  \"commit_sha\": null,\n  \"repo_checkout\": false,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"I002\",\n      \"evidence_lines\": 18,\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/I002.md\",\n      \"weight\": 0.5697159968434247,\n      \"budget_tokens\": 645\n    }\n  ],\n  \"budgets\": {\n    \"batch_budget_tokens\": 645,\n    \"max_tokens\": 1500,\n    \"context_cap_tokens\": 2000\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "p1",
+            "name": "resolve_target",
+            "arguments": {
+              "target": {
+                "kind": "personal_rule"
+              },
+              "citations": [
+                "nocturne-demo-a",
+                "nocturne-demo-b"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10
+        }
+      },
+      "hostResults": [
+        {
+          "callId": "p1",
+          "tool": "resolve_target",
+          "result": {
+            "status": "resolved",
+            "destination": "personal:me:~/.claude/CLAUDE.md",
+            "base_text": "# Notes\n",
+            "base_hash": "365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee",
+            "base_tokens": 2,
+            "context_cap_tokens": 2000,
+            "remaining_budget_tokens": 645,
+            "remaining_growth_tokens": 644
+          }
+        }
+      ],
+      "createdAt": "2026-12-18T09:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "ordinal": 2,
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "tool",
+          "toolCallId": "p1",
+          "name": "resolve_target",
+          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"personal:me:~/.claude/CLAUDE.md\",\n  \"base_text\": \"# Notes\\n\",\n  \"base_hash\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n  \"base_tokens\": 2,\n  \"context_cap_tokens\": 2000,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 644\n}",
+          "isError": false
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "p2",
+            "name": "submit_proposal",
+            "arguments": {
+              "insight_ids": [
+                "I002"
+              ],
+              "change": "rule",
+              "target": {
+                "kind": "personal_rule"
+              },
+              "edits": [
+                {
+                  "old": "",
+                  "new": "- Before a rerun, set `DEMO_STRICT_MODE=1` in your shell.\n"
+                }
+              ],
+              "citations": [
+                "nocturne-demo-a",
+                "nocturne-demo-b"
+              ],
+              "grounding": [
+                {
+                  "kind": "env",
+                  "value": "DEMO_STRICT_MODE"
+                }
+              ],
+              "rationale": "Both sessions reran the suite in strict mode by hand."
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10
+        }
+      },
+      "hostResults": [
+        {
+          "callId": "p2",
+          "tool": "submit_proposal",
+          "result": {
+            "status": "accepted",
+            "proposal_ref": "a41b22ed8805"
+          }
+        }
+      ],
+      "createdAt": "2026-12-18T09:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "ordinal": 3,
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "tool",
+          "toolCallId": "p2",
+          "name": "submit_proposal",
+          "content": "{\n  \"status\": \"accepted\",\n  \"proposal_ref\": \"a41b22ed8805\"\n}",
+          "isError": false
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "p3",
+            "name": "finish_curation",
+            "arguments": {
+              "skipped": []
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10
+        }
+      },
+      "hostResults": [],
+      "createdAt": "2026-12-18T09:00:00.000Z"
+    }
+  ]
+}

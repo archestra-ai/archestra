@@ -925,6 +925,15 @@ pub enum Rejected {
         "a handoff goes to a repository team or a person, not a file; a file change is not a handoff"
     )]
     ScopeTargetMismatch,
+    #[error(
+        "{file}: commit {commit} edited lines this change rewrites on {committed}, after the newest failure it cites ({evidence}); that edit may already address it"
+    )]
+    TouchedLinesEditedAfterEvidence {
+        file: String,
+        commit: String,
+        committed: Day,
+        evidence: Day,
+    },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -5271,5 +5280,52 @@ mod tests {
             route(&team_upper, &mut ledger, &ctx),
             Err(Rejected::SkillAlreadyProposed)
         );
+    }
+    /// Blame asks about a replace's rewritten lines only, from the newest problem it cites.
+    #[test]
+    fn later_edit_plans_the_rewritten_lines_against_the_newest_cited_problem() {
+        let mut ctx = ctx();
+        let replace = ProposalDraft {
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                vec![Edit::Replace {
+                    anchor: "dist/\n".into(),
+                    with: "build/\n".into(),
+                }],
+            )
+        };
+        let plan_of = |d: &ProposalDraft, ctx: &BatchContext| {
+            let routed = route(d, &mut SinkLedger::default(), ctx).unwrap();
+            crate::later_edit::plan(&routed, ctx).unwrap()
+        };
+        let line2 = std::num::NonZeroU32::new(2).unwrap();
+        assert_eq!(
+            plan_of(&replace, &ctx),
+            Some(crate::later_edit::BlamePlan {
+                evidence_day: Day::try_from("2026-12-14").unwrap(),
+                files: vec![crate::later_edit::BlameFile {
+                    path: rp(".gitignore"),
+                    ranges: vec![crate::fit::LineRange {
+                        start: line2,
+                        end: line2
+                    }],
+                }],
+            })
+        );
+        // Only problem pieces date the evidence.
+        ctx.insight_problems = BTreeMap::from([(InsightId("i-1".into()), keyset(&["a1"]))]);
+        assert_eq!(
+            plan_of(&replace, &ctx).map(|p| p.evidence_day),
+            Some(Day::try_from("2026-12-10").unwrap())
+        );
+        let appended = ProposalDraft {
+            edits: append(".worktrees/\n"),
+            ..replace.clone()
+        };
+        assert_eq!(plan_of(&appended, &ctx), None);
+        ctx.insight_problems = BTreeMap::new();
+        assert_eq!(plan_of(&replace, &ctx), None);
     }
 }

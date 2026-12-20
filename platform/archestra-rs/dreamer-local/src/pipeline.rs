@@ -1324,6 +1324,9 @@ async fn curate<L: Llm>(
         merged_proposals: Vec::new(),
         // A local run knows of no repository skill its person uploaded.
         repo_skill_names: Vec::new(),
+        // Steering flags come with the CLI's parity with the hosted run.
+        org_instructions: None,
+        personal_instructions: None,
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,

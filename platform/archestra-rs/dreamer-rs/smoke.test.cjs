@@ -355,6 +355,18 @@ const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, rece
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
 assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
+
+// --- Later edits: blame's porcelain of a routed draft's lines
+const blamed = `${"a".repeat(40)} 1 1 1\ncommitter-time 1772411400\nfilename AGENTS.md\n\trule\n`;
+const laterEdit = (evidence_day, porcelain) =>
+  JSON.parse(
+    dreamer.laterEditCheck(
+      JSON.stringify({ evidence_day, shallow: [], blames: [{ path: "AGENTS.md", porcelain }] }),
+    ),
+  );
+assert.equal(laterEdit("2026-03-01", blamed).code, "touched_lines_edited_after_evidence");
+assert.equal(laterEdit("2026-03-02", blamed), null);
+assert.equal(laterEdit("2026-01-01", null), null);
 // A host that does not say which pieces hold problems is refused, not trusted.
 const { insight_problems: _, ...unknownProblems } = context;
 assert.throws(

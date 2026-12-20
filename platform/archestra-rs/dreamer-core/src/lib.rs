@@ -30,6 +30,7 @@ pub mod evidence;
 pub mod fit;
 pub mod grouper;
 pub mod lanes;
+pub mod later_edit;
 pub mod partition;
 pub mod person;
 pub mod sink;

@@ -9,6 +9,7 @@ use dreamer_core::eligibility::Eligibility;
 use dreamer_core::evidence::{EvidenceInput, EvidenceOutput};
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LanesInput, LanesOutcome};
+use dreamer_core::later_edit::BlameCheck;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::weight::WeightInputs;
 use dreamer_core::{
@@ -100,6 +101,7 @@ fn generate() -> String {
     d.visit::<SinkResolveOutcome>();
     d.visit::<SinkSubmitRequest>();
     d.visit::<SinkSubmitAnswer>();
+    d.visit::<BlameCheck>();
     d.visit::<CheckoutIndexRequest>();
     d.visit::<CheckoutIndex>();
     d.visit::<CheckoutBasePathRequest>();

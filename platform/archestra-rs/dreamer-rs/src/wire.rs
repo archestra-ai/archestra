@@ -8,6 +8,7 @@ use dreamer_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window}
 use dreamer_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
 use dreamer_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
 use dreamer_core::lanes::{Embeddings, ItemVector, LanesInput};
+use dreamer_core::later_edit::BlamePlan;
 use dreamer_core::partition::PoolId;
 use dreamer_core::sink::{
     Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
@@ -246,6 +247,11 @@ pub struct SinkSubmitAnswer {
     #[serde(flatten)]
     pub outcome: SinkSubmitOutcome,
     pub ledger: SinkLedger,
+    /// A routed draft's lines to blame before the host keeps the ledger; absent when nothing
+    /// needs it (`later_edit::plan`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub later_edit: Option<BlamePlan>,
 }
 
 /// `checkoutIndex`'s input: the `git ls-files -s` listing of the scope's checkout.

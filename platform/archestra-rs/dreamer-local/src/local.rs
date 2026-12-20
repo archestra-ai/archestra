@@ -3,12 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dreamer_core::checkout::{self, CheckoutIndex, TrackedFile};
 use dreamer_core::corpus::Day;
+use dreamer_core::fit::LineRange;
+use dreamer_core::later_edit::CommitId;
 use dreamer_core::sink::{
     self, ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath,
     RepoPath, SkillName,
@@ -387,6 +390,9 @@ pub struct Snapshot {
     pub index: sink::Checkout,
     /// Markdown docs: README files, docs folders, skills and rule files.
     doc_paths: Vec<RepoPath>,
+    /// The commits at the clone's shallow boundary: blame stops there, so their dates are not
+    /// when a line changed. Empty for a full history.
+    pub shallow: Vec<CommitId>,
     _dir: tempfile::TempDir,
 }
 
@@ -443,12 +449,32 @@ impl Snapshot {
             checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
             index: checkout,
+            shallow: shallow_commits(&root)?,
             root,
             commit,
             pin,
             doc_paths: docs,
             _dir: dir,
         })
+    }
+
+    /// `git blame --line-porcelain` of `lines` of `path` at the pinned commit; `None` when blame
+    /// fails, runs past its time or its output past its bound: those lines are unknown.
+    pub fn blame(&self, path: &RepoPath, lines: LineRange) -> Option<String> {
+        let range = lines.to_string();
+        bounded_git(
+            &self.root,
+            &[
+                "blame",
+                "--line-porcelain",
+                "--root",
+                "-L",
+                &range,
+                &self.commit,
+                "--",
+                path.as_str(),
+            ],
+        )
     }
 
     /// The text of a tracked file at the commit as a target's base: `None` for a missing file,
@@ -475,6 +501,74 @@ impl Snapshot {
         let in_docs = in_repo && docs.chunks(500).any(found);
         (in_repo, in_docs)
     }
+}
+
+/// The most a blame may print or take: a range of a base no larger than a base may be is far
+/// below either.
+const BLAME_MAX_BYTES: usize = 8 << 20;
+const BLAME_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Local git's stdout, or `None` when it fails, prints more than [`BLAME_MAX_BYTES`] or runs past
+/// [`BLAME_TIMEOUT`]; then it is killed.
+fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Read aside, to the end: a child blocked on a full pipe would never exit. What passes the
+    // bound is dropped, and the timeout bounds the rest.
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 64 << 10];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => return Some(out),
+                Ok(n) if out.len() <= BLAME_MAX_BYTES => out.extend_from_slice(&chunk[..n]),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    });
+    let deadline = Instant::now() + BLAME_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    // Killed or exited, the child closed its end: the reader ends too.
+    let out = reader.join().ok()??;
+    match status {
+        Some(status) if status.success() && out.len() <= BLAME_MAX_BYTES => {
+            String::from_utf8(out).ok()
+        }
+        _ => None,
+    }
+}
+
+/// The commits listed as the repository's shallow boundary; none for a full clone.
+fn shallow_commits(root: &Path) -> Result<Vec<CommitId>, InputError> {
+    let file = root.join(git(root, &["rev-parse", "--git-path", "shallow"])?.trim());
+    Ok(std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| CommitId::parse(line.trim()))
+        .collect())
 }
 
 /// A file's text when it is bounded UTF-8 text: a manifest or doc too large or binary is left out
@@ -731,6 +825,81 @@ mod tests {
         assert_eq!(scripts, ["check"]);
         let agents = RepoPath::parse("AGENTS.md").unwrap();
         assert!(snapshot.index.doc_lines.contains_key(&agents));
+    }
+
+    /// Commits `text` as `AGENTS.md` with its committer date at `date`.
+    fn commit_at(dir: &Path, text: &str, date: &str) {
+        std::fs::write(dir.join("AGENTS.md"), text).unwrap();
+        run(dir, &["add", "."]);
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["commit", "--quiet", "-m", date])
+            .env("GIT_COMMITTER_DATE", date)
+            .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+
+    fn snapshot_of(path: &Path) -> Snapshot {
+        let remote = "https://github.com/acme/demo.git".to_owned();
+        let local = LocalRepo {
+            path: path.canonicalize().unwrap(),
+            canonical: canonical_repo(&remote).unwrap(),
+            remote,
+        };
+        Snapshot::take(&local, &RepoRef::Local("HEAD".into())).unwrap()
+    }
+
+    fn later_than(snapshot: &Snapshot, line: u32, evidence: &str) -> bool {
+        let at = std::num::NonZeroU32::new(line).unwrap();
+        let path = RepoPath::parse("AGENTS.md").unwrap();
+        let porcelain = snapshot.blame(&path, LineRange { start: at, end: at });
+        assert!(porcelain.is_some());
+        dreamer_core::later_edit::check(&dreamer_core::later_edit::BlameCheck {
+            evidence_day: Day::try_from(evidence).unwrap(),
+            shallow: snapshot.shallow.clone(),
+            blames: vec![dreamer_core::later_edit::RangeBlame { path, porcelain }],
+        })
+        .is_err()
+    }
+
+    #[test]
+    fn blame_dates_a_line_by_its_commit_in_utc_and_a_shallow_boundary_is_unknown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seed = tmp.path().join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        run(&seed, &["init", "--quiet"]);
+        commit_at(&seed, "# Agents\nold rule\n", "2026-01-10T12:00:00+00:00");
+        // 2026-03-02 in UTC, though still March 1st where it was committed.
+        commit_at(&seed, "# Agents\nnew rule\n", "2026-03-01T23:30:00-01:00");
+
+        let full = snapshot_of(&seed);
+        assert!(full.shallow.is_empty());
+        assert!(later_than(&full, 2, "2026-03-01"));
+        assert!(!later_than(&full, 2, "2026-03-02"));
+        // The first commit is a root of the history, not a boundary: its date is known.
+        assert!(later_than(&full, 1, "2026-01-09"));
+
+        let shallow = tmp.path().join("shallow");
+        let url = format!("file://{}", seed.display());
+        run(
+            tmp.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                &url,
+                shallow.to_str().unwrap(),
+            ],
+        );
+        let cut = snapshot_of(&shallow);
+        assert_eq!(cut.shallow.len(), 1);
+        // Every line blames to the boundary commit, whose date is not the line's.
+        assert!(!later_than(&cut, 2, "2026-01-01"));
     }
 
     #[test]

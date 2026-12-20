@@ -29,6 +29,7 @@ module.exports.eligibility = wrapSync(nativeBinding, "eligibility");
 module.exports.sinkLedgerNew = wrapSync(nativeBinding, "sinkLedgerNew");
 module.exports.sinkResolve = wrapSync(nativeBinding, "sinkResolve");
 module.exports.sinkSubmit = wrapSync(nativeBinding, "sinkSubmit");
+module.exports.laterEditCheck = wrapSync(nativeBinding, "laterEditCheck");
 module.exports.checkoutIndex = wrapSync(nativeBinding, "checkoutIndex");
 module.exports.checkoutBasePath = wrapSync(nativeBinding, "checkoutBasePath");
 module.exports.groundingLookups = wrapSync(nativeBinding, "groundingLookups");

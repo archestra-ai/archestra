@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout;
 use dreamer_core::eligibility::TeamFloor;
-use dreamer_core::fit::Edit;
+use dreamer_core::fit::{Edit, LineRange};
+use dreamer_core::later_edit::{self, BlameCheck, RangeBlame};
 use dreamer_core::sink::{
     self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
-    PieceKey, ProposalDraft, Resolved, Routed, SinkLedger, TargetRef,
+    PieceKey, ProposalDraft, RepoPath, Resolved, Routed, SinkLedger, TargetRef,
 };
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
@@ -75,6 +76,8 @@ pub struct ScopeHost {
     snapshot: Option<Arc<Snapshot>>,
     /// Grounding values already looked up in the snapshot.
     looked_up: BTreeSet<String>,
+    /// Blame's answer per range of a file at the pinned commit; `None` when it had none.
+    blamed: BTreeMap<(RepoPath, LineRange), Option<String>>,
     pub log: ScopeLog,
 }
 
@@ -94,6 +97,7 @@ impl ScopeHost {
             owner,
             snapshot,
             looked_up: BTreeSet::new(),
+            blamed: BTreeMap::new(),
             log: ScopeLog::default(),
         }
     }
@@ -218,6 +222,7 @@ impl ScopeHost {
                         context_cap_tokens: resolved.context_cap_tokens,
                         remaining_budget_tokens: resolved.remaining_budget_tokens,
                         remaining_growth_tokens: resolved.remaining_growth_tokens,
+                        base_mtime: None,
                     },
                     Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
                         destination: resolved.destination.to_string(),
@@ -277,12 +282,14 @@ impl ScopeHost {
                 Receipt::Scope(_) => None,
             })
             .collect();
+        // Into a scratch ledger: the scope's own takes the edits only once every check passed.
+        let mut ledger = self.ledger.clone();
         let routed = match &receipts[0] {
             Receipt::File(resolved) => sink::submit(
                 &draft,
                 resolved,
                 &additional,
-                &mut self.ledger,
+                &mut ledger,
                 &self.ctx,
                 self.floor,
             ),
@@ -306,13 +313,49 @@ impl ScopeHost {
                 "duplicate_handoff".into(),
                 "this run already handed this problem off to the same owner".into(),
             ),
-            Ok(routed) => {
-                let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
-                self.log.routed.push(routed);
-                SubmitProposalResult::Accepted { proposal_ref }
-            }
+            Ok(routed) => match self.later_edit(&routed) {
+                Err(rejected) => reject(self, code_of(&rejected), rejected.to_string()),
+                Ok(()) => {
+                    self.ledger = ledger;
+                    let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
+                    self.log.routed.push(routed);
+                    SubmitProposalResult::Accepted { proposal_ref }
+                }
+            },
             Err(rejected) => reject(self, code_of(&rejected), rejected.to_string()),
         }
+    }
+
+    /// Whether a commit edited lines the routed draft rewrites after the newest failure it
+    /// cites; blamed at the pinned commit, each range once per scope.
+    fn later_edit(&mut self, routed: &Routed) -> Result<(), sink::Rejected> {
+        let Some(snapshot) = &self.snapshot else {
+            return Ok(());
+        };
+        // Edits the fit accepted always locate their anchors; were one not to, its lines would be
+        // unknown, which blames nothing.
+        let Ok(Some(plan)) = later_edit::plan(routed, &self.ctx) else {
+            return Ok(());
+        };
+        let mut blames = Vec::new();
+        for file in plan.files {
+            for range in file.ranges {
+                let porcelain = self
+                    .blamed
+                    .entry((file.path.clone(), range))
+                    .or_insert_with(|| snapshot.blame(&file.path, range))
+                    .clone();
+                blames.push(RangeBlame {
+                    path: file.path.clone(),
+                    porcelain,
+                });
+            }
+        }
+        later_edit::check(&BlameCheck {
+            evidence_day: plan.evidence_day,
+            shallow: snapshot.shallow.clone(),
+            blames,
+        })
     }
 }
 

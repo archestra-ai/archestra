@@ -10,6 +10,7 @@ use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LaneError, LanePlan};
+use dreamer_core::later_edit::{self, BlameCheck};
 use dreamer_core::partition::PartitionError;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
@@ -429,14 +430,30 @@ pub fn sink_submit(input_json: String) -> napi::Result<String> {
                 dreamer_core::sink::submit_handoff(&input.draft, resolved, &input.context, floor)
             }
         };
-        let outcome = match routed {
-            Ok(routed) => SinkSubmitOutcome::Routed(Box::new(routed)),
-            Err(rejected) => SinkSubmitOutcome::Rejected(rejected),
+        let (outcome, later_edit) = match routed {
+            // Edits the fit accepted always locate their anchors; were one not to, its lines
+            // would be unknown, which blames nothing.
+            Ok(routed) => {
+                let plan = later_edit::plan(&routed, &input.context).ok().flatten();
+                (SinkSubmitOutcome::Routed(Box::new(routed)), plan)
+            }
+            Err(rejected) => (SinkSubmitOutcome::Rejected(rejected), None),
         };
         to_json(&SinkSubmitAnswer {
             outcome,
             ledger: input.ledger,
+            later_edit,
         })
+    })
+}
+
+/// `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
+/// blame said of a routed draft's `later_edit` lines.
+#[napi]
+pub fn later_edit_check(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: BlameCheck = parse(&input_json, "later edit check input")?;
+        to_json(&later_edit::check(&input).err())
     })
 }
 

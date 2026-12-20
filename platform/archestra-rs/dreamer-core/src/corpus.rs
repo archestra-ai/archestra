@@ -30,6 +30,11 @@ impl Day {
         Self(self.0 - i64::from(days))
     }
 
+    /// The UTC day of a Unix time in seconds.
+    pub fn of_unix_seconds(seconds: i64) -> Self {
+        Self(seconds.div_euclid(86_400))
+    }
+
     /// Whole days from `earlier` to this day; negative when `earlier` is later.
     pub fn days_since(self, earlier: Day) -> i64 {
         self.0 - earlier.0

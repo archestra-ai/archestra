@@ -360,6 +360,20 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
             "this run already handed this problem off to the same owner: hand off a different problem or owner, or nothing",
           );
         }
+        // A person's issue is theirs in every repository, its fingerprint is
+        // not: a pending handoff of it from another one is the same handoff.
+        if (
+          routed.change === "handoff" &&
+          routed.audience === "personal" &&
+          (await dreamerFeedback.hasPendingPersonalHandoff({
+            organizationId: this.params.run.organizationId,
+            intentKey: routed.intent_key,
+          }))
+        ) {
+          return reject(
+            "this person's handoff of this problem from an earlier run is still pending: hand off a different problem, or nothing",
+          );
+        }
         if (await this.proposedBefore(routed)) {
           return reject(
             "exactly this change was proposed before: propose something else or nothing",

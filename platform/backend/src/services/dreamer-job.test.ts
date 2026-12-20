@@ -56,6 +56,8 @@ const REPO = "https://github.com/acme/app.git";
 const CANONICAL = "github.com/acme/app";
 /** A repository with no fixture: its clone fails. */
 const OTHER_REPO = "https://github.com/acme/other.git";
+/** A repository whose deploy skill changed the day before the run. */
+const LATER_REPO = "https://github.com/acme/later.git";
 
 const server = useMswServer();
 
@@ -3421,6 +3423,89 @@ describe("the Curator stage", () => {
     ).toEqual([]);
   });
 
+  test("a person's handoff still pending from one repository is not handed off again from another; another problem is", async ({
+    world,
+  }) => {
+    const LATER = "github.com/acme/later";
+    const record = async (repo: string, sessions: Array<[string, number]>) => {
+      for (const [sessionId, days] of sessions)
+        await world.record({
+          user: world.alice,
+          sessionId,
+          day: daysAgo(days),
+          what: "The deploy login expired",
+          repo,
+        });
+    };
+    const target = { kind: "personal_handoff" };
+    const handOff = (brief: AgentBrief, problem: string) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        grounding: [{ kind: "evidence", value: "login" }],
+        handoff: {
+          title: problem,
+          owner: "human",
+          problem,
+          recommended_action: "Renew the login before every release.",
+          done_condition: "A release finishes without a login prompt.",
+        },
+      });
+    const LOGIN = "The deploy login expires during releases.";
+    await record(REPO, [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ]);
+    serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [[resolve(brief, target)], [handOff(brief, LOGIN)]][n] ?? [FINISH],
+    );
+    await world.run();
+    expect(
+      await db
+        .select({ scope: schema.dreamerProposalsTable.scope })
+        .from(schema.dreamerProposalsTable),
+    ).toEqual([{ scope: "personal" }]);
+    await record(LATER_REPO, [
+      ["gggg8888-0008", 14],
+      ["hhhh9999-0009", 13],
+    ]);
+    const OTHER = "The release script leaves the old build running.";
+    // Only the other repository's agent hands anything off.
+    const model = serveModel(undefined, ({ n, brief }) =>
+      brief.canonical_repo === LATER
+        ? ([
+            [resolve(brief, target)],
+            [handOff(brief, LOGIN)],
+            [handOff(brief, OTHER)],
+          ][n] ?? [FINISH])
+        : [FINISH],
+    );
+
+    const second = await world.run();
+
+    const later = model.turns.findLast(
+      ({ brief }) => brief.canonical_repo === LATER,
+    );
+    const [, same, other] = later?.results ?? [];
+    expect(same).toMatchObject({ status: "rejected" });
+    expect(other).toMatchObject({ status: "accepted" });
+    expect(
+      await db
+        .select({ body: schema.dreamerProposalsTable.body })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([
+      {
+        body: expect.objectContaining({
+          handoff: expect.objectContaining({ problem: OTHER }),
+        }),
+      },
+    ]);
+  });
+
   test("a new skill's reference files keep to the budget", async ({
     world,
   }) => {
@@ -3832,8 +3917,6 @@ describe("the Curator stage, later edits", () => {
       }),
     ]);
   });
-
-  const LATER_REPO = "https://github.com/acme/later.git";
 
   test("a replacement of lines a commit changed after the cited failures is turned away and leaves nothing; an append to the file still goes", async ({
     world,

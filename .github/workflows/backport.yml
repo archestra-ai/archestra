@@ -3,12 +3,10 @@ name: Open Backport PRs
 on:
   push:
     branches: [main]
-  # Label events only for PRs from branches in this repository: fork PR events
-  # carry no secrets, so the scheduled poll backports merged fork PRs instead.
-  pull_request:
-    branches: [main]
-    types: [labeled]
-  # Recover after event/API failures. GitHub can delay scheduled runs.
+  # No pull_request trigger: the Archestra Backport Bot signs in through
+  # workload federation, which trusts this file on main only, and a pull
+  # request run's ref is never main. Labels added after a merge are picked up
+  # by the scheduled scan. GitHub can delay scheduled runs.
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -39,11 +37,14 @@ concurrency:
 jobs:
   backport:
     name: Open requested backport PRs
-    if: github.repository == 'archestra-ai/archestra' && (github.event_name != 'pull_request' || (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == github.event.repository.default_branch && startsWith(github.event.label.name, 'backport ')))
+    if: github.repository == 'archestra-ai/archestra'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       agent_requests: ${{ steps.backport.outputs.agent_requests }}
+    permissions:
+      contents: read # Check out the trusted automation.
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       # Only run automation from the trusted default branch. Cherry-picked code
       # is never executed and no dependencies or repository hooks are installed.
@@ -58,13 +59,14 @@ jobs:
       # would suppress those events and leave the backport without its checks.
       # Cherry-picks can change .github/workflows, which needs the workflows
       # permission; the shared wrapper cannot request it, so this calls the
-      # upstream action it wraps (same pin, token revoked at job end).
+      # upstream action it wraps (token revoked at job end). The Archestra
+      # Backport Bot has no private key: its workload federation policy
+      # trusts this file on main.
       - name: Generate a backport token
         id: token
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_BACKPORT_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write # push backport branches
           permission-pull-requests: write # open backport PRs, comment on the source PR
           permission-workflows: write # push cherry-picks that touch .github/workflows
@@ -82,10 +84,8 @@ jobs:
           TARGET_BRANCH: ${{ inputs.target_branch }}
           RESTART_AGENT: ${{ inputs.restart_agent }}
           # Conflicts go to the Backport Fixer agent (start-fixer below) only
-          # from runs that can sign in for it. Label events run on a pull
-          # request ref, which its credential refuses; the next scheduled scan
-          # hands their conflicts over.
-          BACKPORT_FIXER: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT != '' }}
+          # from runs on main, the only ref its credential accepts.
+          BACKPORT_FIXER: ${{ github.ref == 'refs/heads/main' && vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT != '' }}
         run: python3 ../.github/scripts/backport.py
 
   # Starts one Backport Fixer agent run (archestra-ai/infra,
@@ -100,7 +100,7 @@ jobs:
   start-fixer:
     name: Start the Backport Fixer agent
     needs: backport
-    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT != '' && needs.backport.outputs.agent_requests != '' && needs.backport.outputs.agent_requests != '[]'
+    if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && vars.BACKPORT_FIXER_GCP_SERVICE_ACCOUNT != '' && needs.backport.outputs.agent_requests != '' && needs.backport.outputs.agent_requests != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -119,13 +119,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The status comment belongs to the releaser App, so the same App edits it.
+      # The status comment belongs to the Archestra Backport Bot, so the same App edits it.
       - name: Generate a comment token
         id: token
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_BACKPORT_BOT_GITHUB_APP_CLIENT_ID }}
           permission-pull-requests: write # edit the backport status comment
 
       # The staging API is private: the action opens an IAP tunnel to it and

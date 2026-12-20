@@ -244,7 +244,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.177.3 \
+RUN pnpm add --global @openai/codex@0.177.4 \
  && codex --version \
  && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
@@ -287,8 +287,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=1.0.2 \
- && hermes_commit=750c82d8c6ea29fe0d431cd71d4baef86692eb64 \
+    hermes_version=1.0.3 \
+ && hermes_commit=0d1146454c1f98757ec420f14ab480c29dc8367e \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \

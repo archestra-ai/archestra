@@ -701,8 +701,10 @@ const layerTable = [
     name: "services-support",
     files: [
       // The CLI grant and the connection setups it builds, which the client
-      // connection service and the refresh shield use.
+      // connection service and the refresh shield use, and the agents' own
+      // gateway sign-ins that end with it.
       "src/services/archestra-cli-grant.ts",
+      "src/services/agent-own-sign-ins.ts",
       "src/services/connection-base-urls.ts",
       "src/services/connection-setup-access.ts",
       "src/services/connection-setup-create.ts",

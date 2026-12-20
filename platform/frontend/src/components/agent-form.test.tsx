@@ -4277,6 +4277,36 @@ describe("AgentForm save payload and failure handling", () => {
     ]);
   });
 
+  it("saves a rename of a copy that kept its source's model but not its key", async () => {
+    // A copy keeps the source's model and drops its key. The rename leaves
+    // that pair alone, so it is not sent and must not hold the save back.
+    const user = userEvent.setup();
+    render(
+      <AgentForm
+        agentType="agent"
+        agent={{
+          ...baseAgent,
+          name: "Copy of Existing Agent",
+          llmApiKeyId: null,
+          modelId: "openai-model",
+        }}
+        sections={["configuration"]}
+      />,
+    );
+
+    const name = await screen.findByDisplayValue("Copy of Existing Agent");
+    await user.clear(name);
+    await user.type(name, "Renamed Copy");
+    const save = screen.getByRole("button", { name: /update/i });
+    expect(save).toBeEnabled();
+    await user.click(save);
+
+    await waitFor(() => expect(updateAgent).toHaveBeenCalled());
+    expect(savedBody().name).toBe("Renamed Copy");
+    expect(savedBody()).not.toHaveProperty("modelId");
+    expect(savedBody()).not.toHaveProperty("llmApiKeyId");
+  });
+
   it("blocks saving an existing model that is incompatible with its dedicated runtime", async () => {
     useLlmModelsByProviderMock.mockReturnValue({
       modelsByProvider: {

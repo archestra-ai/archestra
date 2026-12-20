@@ -80,7 +80,7 @@ model = "openai/gpt-oss-120b"
 [[lane]]
 name = "spark"
 provider = "openrouter"
-model = "meta/muse-spark-1.2-contributor"
+model = "meta/muse-spark-1.2"
 
 [[lane]]
 name = "kimi"

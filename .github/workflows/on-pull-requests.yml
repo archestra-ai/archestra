@@ -1066,10 +1066,57 @@ jobs:
   # Use the same runner image as the main-branch native cache publisher;
   # a cold cache must not compile the same four addons on every shard.
   # Keep this on Ubuntu 24.04 x64, matching the consumers' glibc/architecture.
+  # The nightly full run records which functions each test file ran
+  # (backend/src/test/coverage-map.ts). Fetch the latest complete set from
+  # main's scheduled runs and pass it on as an artifact of this run. Merge
+  # groups only, and this job runs nothing it downloads and saves no cache.
+  backend-coverage-map:
+    name: Fetch Backend Coverage Map
+    needs: [changed-inputs]
+    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend == 'related'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # Download artifacts of main's scheduled runs.
+    outputs:
+      available: ${{ steps.fetch.outputs.available }}
+    steps:
+      - name: Download the latest complete nightly records
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAP_DIR: ${{ runner.temp }}/backend-coverage-map
+        run: |
+          set -uo pipefail
+          runs=$(gh run list --repo "$REPO" --workflow on-pull-requests.yml --event schedule \
+            --branch main --limit 5 --json databaseId --jq '.[].databaseId') || runs=""
+          for run in $runs; do
+            rm -rf "$MAP_DIR"
+            if gh run download "$run" --repo "$REPO" --pattern 'backend-coverage-shard-*' --dir "$MAP_DIR" 2>/dev/null &&
+               [ "$(find "$MAP_DIR" -name '*.jsonl' | wc -l)" -eq 4 ]; then
+              echo "Coverage map from scheduled run $run"
+              echo "available=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning::No complete nightly coverage map; selecting backend tests by imports."
+          echo "available=false" >> "$GITHUB_OUTPUT"
+
+      - name: Pass the records on to this run
+        if: steps.fetch.outputs.available == 'true'
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: backend-coverage-map
+          path: ${{ runner.temp }}/backend-coverage-map
+          if-no-files-found: error
+          retention-days: 1
+
   backend-test-dependencies:
     name: Prepare Backend Test Dependencies
-    needs: [changed-inputs]
-    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')
+    needs: [changed-inputs, backend-coverage-map]
+    # The coverage map is optional: without it selection falls back to imports.
+    if: ${{ !cancelled() && needs.changed-inputs.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')) }}
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 30
     permissions:
@@ -1125,12 +1172,20 @@ jobs:
           # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
           (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
 
+      - name: Download the nightly backend coverage map
+        if: needs.backend-coverage-map.outputs.available == 'true'
+        uses: $/.github/actions/github-download-artifact
+        with:
+          name: backend-coverage-map
+          path: ${{ runner.temp }}/backend-coverage-map
+
       - name: Select backend test files and shard count
         id: selection
         working-directory: ./platform/backend
         env:
           SCOPE: ${{ needs.changed-inputs.outputs.backend }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          COVERAGE_MAP_DIR: ${{ runner.temp }}/backend-coverage-map
         run: |
           set -euo pipefail
           case "$SCOPE" in
@@ -1138,8 +1193,7 @@ jobs:
               : > ../backend-test-files
               echo 'shards=[1,2,3,4]' >> "$GITHUB_OUTPUT" ;;
             related)
-              git diff --relative --name-only --no-renames -z "$BASE_SHA" "$GITHUB_SHA" -- src/ |
-                node src/test/ci-affected-tests.ts ;;
+              pnpm exec tsx src/test/ci-affected-tests.ts ;;
             *) echo "::error::Invalid backend test scope"; exit 1 ;;
           esac
 
@@ -1170,7 +1224,8 @@ jobs:
   backend-usage-limits-tests:
     name: Backend Usage Limits Tests (PostgreSQL)
     needs: [changed-inputs, backend-test-dependencies]
-    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')
+    # Explicit: a skipped coverage-map fetch upstream would otherwise skip this.
+    if: ${{ !cancelled() && needs.backend-test-dependencies.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.platform == 'true')) }}
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-8core-spot' || 'ubuntu-24.04-8core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     timeout-minutes: 15
     permissions:
@@ -1240,7 +1295,8 @@ jobs:
   backend-unit-tests:
     name: Backend Unit Tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [changed-inputs, backend-test-dependencies]
-    if: github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')
+    # Explicit: a skipped coverage-map fetch upstream would otherwise skip this.
+    if: ${{ !cancelled() && needs.backend-test-dependencies.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend != 'skip')) }}
     runs-on: ${{ vars.GCE_RUNNERS == 'on' && !github.event.pull_request.head.repo.fork && 'archestra-gce-16core-spot' || 'ubuntu-24.04-16core' }} # zizmor: ignore[self-hosted-runner] single-use GCE runners (archestra-ai/infra gcp/ci-runners), behind the GCE_RUNNERS kill switch; never for fork PRs.
     # A merge-queue shard can take about 15 minutes, including setup and
     # cleanup. Leave room for cold caches while bounding hung test workers.
@@ -1347,14 +1403,30 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # No query string: the native runtime's driver rejects `?schema=`.
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
+          # The nightly run records the coverage map's input.
+          ARCHESTRA_TEST_COVERAGE_MAP: ${{ github.event_name == 'schedule' && format('{0}/backend-coverage-shard-{1}.jsonl', runner.temp, matrix.shard) || '' }}
         run: |
           set -euo pipefail
           files=()
           if [ "$SCOPE" = related ]; then
             mapfile -d '' -t files < ../backend-test-files
-            (( ${#files[@]} > 0 )) || { echo "::error::Empty affected test list"; exit 1; }
+            if (( ${#files[@]} == 0 )); then
+              # Only comments, imports or types changed, or code no test runs.
+              echo "No backend test ran the changed code."
+              exit 0
+            fi
           fi
           pnpm exec vitest run --shard="$SHARD" "${files[@]}"
+
+      # Failed tests still record what they ran, so upload either way.
+      - name: Upload the coverage map's records
+        if: always() && github.event_name == 'schedule'
+        uses: $/.github/actions/github-upload-artifact
+        with:
+          name: backend-coverage-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/backend-coverage-shard-${{ matrix.shard }}.jsonl
+          if-no-files-found: error
+          retention-days: 14
 
   # Claude Code's setup tests on the archestra program (platform/desktop)
   # as well as on today's installer script, with a parity test of the two:

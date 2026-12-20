@@ -8,6 +8,22 @@ import {
 import { cn } from "@/lib/utils/tailwind";
 import type { DreamerLabel } from "./dreamer.query";
 
+/** A part of a proposal's page, under its name. */
+export function ProposalSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3">
+      <h2 className="text-base font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
 /** A part of a detail page, under its small uppercase name. */
 export function DreamerSection({
   label,
@@ -74,11 +90,7 @@ export function SourceChips({
   );
 }
 
-/**
- * A detail page's facts, one per row: a label with a hint, then its value.
- * Labels share one width, so a fact in the title row (HeaderFact) lines up
- * with these.
- */
+/** A detail page's facts, one per row: a label with a hint, then its value. */
 export function FactList({ children }: { children: ReactNode }) {
   return (
     <dl className="grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-y-2 text-sm text-foreground">
@@ -106,32 +118,6 @@ export function Fact({
     </>
   );
 }
-
-/**
- * The first fact, in the page's title row beside the back arrow. The rest go
- * in a FactList in the description, indented to line up under it.
- */
-export function HeaderFact({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <span className="flex min-h-7 items-center text-sm font-normal tracking-normal sm:min-h-8">
-      <span className="w-20 shrink-0">
-        <FactLabel label={label} hint={hint} />
-      </span>
-      <span>{children}</span>
-    </span>
-  );
-}
-
-/** How far a FactList under a HeaderFact is indented: the back arrow's width. */
-export const FACTS_UNDER_BACK_LINK = "pl-9 sm:pl-10";
 
 /**
  * Two lines in a table cell: the name in bold, a muted line below it. With
@@ -196,7 +182,7 @@ export function RatingCell({ label }: { label: DreamerLabel | null }) {
 
 // === internal ===
 
-/** A fact's name, dotted to say it has a hint, which hover or focus shows. */
+/** A fact's name; hover or focus shows its hint. */
 function FactLabel({ label, hint }: { label: string; hint: ReactNode }) {
   return (
     <Tooltip>
@@ -204,7 +190,7 @@ function FactLabel({ label, hint }: { label: string; hint: ReactNode }) {
         <span
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the hint must open from the keyboard too
           tabIndex={0}
-          className="cursor-help text-muted-foreground underline decoration-dotted underline-offset-4"
+          className="cursor-help text-muted-foreground"
         >
           {label}
         </span>

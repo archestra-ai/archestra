@@ -5,16 +5,19 @@ import type {
   DreamerLabelValue,
 } from "@archestra/shared/dreamer";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils/tailwind";
 import { DreamerCard } from "./dreamer-ui";
 import type { DreamerLabel } from "./dreamer.query";
-import { type LabelFormValues, useLabelForm } from "./use-label-form";
+import { useLabelForm } from "./use-label-form";
 
-/** The one rating of an insight or proposal, the last one set. */
+/**
+ * The one rating of an insight or proposal, the last one set. Good and Bad
+ * save on the click and open a field for feedback, which saves itself.
+ */
 export function RatingCard({
   targetType,
   targetId,
@@ -25,13 +28,18 @@ export function RatingCard({
   label: DreamerLabel | null;
 }) {
   const feedbackId = useId();
-  const { form, choice, canSave, submit, isPending } = useLabelForm({
-    targetType,
-    targetId,
-    initial: valuesOf(label),
-  });
-  const { reset } = form;
-  useEffect(() => reset(valuesOf(label)), [label, reset]);
+  const feedbackRef = useRef<HTMLTextAreaElement>(null);
+  const clicked = useRef(false);
+  const { choice, choose, feedback, setFeedback, saveFeedback, status } =
+    useLabelForm({ targetType, targetId, label });
+
+  // The field opens with the first rating: put the cursor in it after a
+  // click, not when the page opens on an item rated before.
+  useEffect(() => {
+    if (choice === null || !clicked.current) return;
+    clicked.current = false;
+    feedbackRef.current?.focus();
+  }, [choice]);
 
   const choiceButton = (value: DreamerLabelValue) => {
     const selected = choice === value;
@@ -43,7 +51,10 @@ export function RatingCard({
         size="sm"
         aria-pressed={selected}
         className={cn(selected && "border-foreground bg-accent")}
-        onClick={() => form.setValue("label", value, { shouldDirty: true })}
+        onClick={() => {
+          clicked.current = true;
+          choose(value);
+        }}
       >
         <Icon className="size-4" />
         <span>{value === "good" ? "Good" : "Bad"}</span>
@@ -52,33 +63,38 @@ export function RatingCard({
   };
 
   return (
-    <DreamerCard className="p-4">
-      <form className="flex flex-col gap-3" onSubmit={submit}>
+    <DreamerCard className="flex flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-base font-semibold">
+          Is this a good {targetType}?
+        </h2>
         <div className="flex items-center gap-2">
           {choiceButton("good")}
           {choiceButton("bad")}
         </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={feedbackId}>Feedback</Label>
+      </div>
+      {choice === null ? null : (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={feedbackId}>
+            {choice === "bad"
+              ? "What is wrong? (optional)"
+              : "Comment (optional)"}
+          </Label>
           <Textarea
+            ref={feedbackRef}
             id={feedbackId}
-            rows={3}
-            placeholder={`Why is this ${targetType} bad? Needed for Bad.`}
-            {...form.register("feedback")}
+            className="max-h-56 min-h-20 resize-none"
+            value={feedback}
+            onChange={(event) => setFeedback(event.target.value)}
+            onBlur={saveFeedback}
           />
+          <output className="min-h-4 text-xs text-muted-foreground">
+            {status === null ? null : (
+              <span>{status === "saving" ? "Saving…" : "Saved"}</span>
+            )}
+          </output>
         </div>
-        <div className="flex justify-end">
-          <Button type="submit" size="sm" disabled={!canSave}>
-            {isPending ? "Saving…" : "Save"}
-          </Button>
-        </div>
-      </form>
+      )}
     </DreamerCard>
   );
-}
-
-// === internal ===
-
-function valuesOf(label: DreamerLabel | null): LabelFormValues {
-  return { label: label?.label ?? null, feedback: label?.feedback ?? "" };
 }

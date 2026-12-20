@@ -124,6 +124,7 @@ import {
   APP_BASE_CSS_PATH,
   APP_SDK_PATH,
 } from "@/services/apps/app-sdk-injection";
+import { latestReleaseFollower } from "@/services/archestra-cli/latest-release";
 import { instanceAnalyticsService } from "@/services/instance-analytics";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -1063,6 +1064,10 @@ const startWebServer = async () => {
     // 0 disables).
     mcpImageUpdateChecker.start();
 
+    // Serve the newest desktop release from GitHub instead of the pinned one
+    // (ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE, staging only).
+    latestReleaseFollower.start();
+
     // Post-TTL lifecycle for gateway-minted MCP tasks: mark expired orphans
     // failed, purge rows past the retention grace (the two steps the Tasks
     // extension sanctions).
@@ -1442,6 +1447,8 @@ function registerWebServerShutdown(
       stopSharedEnvironmentReplicaSweep();
 
       mcpImageUpdateChecker.stop();
+
+      latestReleaseFollower.stop();
 
       mcpGatewayTaskReaper.stop();
 

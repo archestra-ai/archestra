@@ -10,6 +10,7 @@ use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LaneError, LanePlan};
+use dreamer_core::partition::PartitionError;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
@@ -17,7 +18,7 @@ use dreamer_core::{
     AgentScope, CanonicalRepo, DreamerError, EntryOrigin, GrouperLaneInput, GrouperState,
     MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, Thresholds,
 };
-use napi::bindgen_prelude::Buffer;
+use napi::bindgen_prelude::{Buffer, Float32Array};
 use napi_derive::napi;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -26,9 +27,9 @@ mod wire;
 
 use wire::{
     ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest, CheckoutBasePathRequest,
-    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
-    LanesPlanOutcome, LanesPlanRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
-    SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
+    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode, LanesRequest,
+    SinkReceipt, SinkResolveOutcome, SinkResolveRequest, SinkSubmitAnswer, SinkSubmitOutcome,
+    SinkSubmitRequest, WeighAnswer, WireError,
 };
 
 impl WireError {
@@ -63,8 +64,20 @@ impl From<DreamerError> for WireError {
 
 impl From<LaneError> for WireError {
     fn from(error: LaneError) -> Self {
+        let code = match &error {
+            LaneError::Partition {
+                source: PartitionError::Oversized(_),
+                ..
+            } => ErrorCode::LaneTooLarge,
+            LaneError::DuplicateEntry(_)
+            | LaneError::DuplicateInsight(_)
+            | LaneError::Partition { .. }
+            | LaneError::UnknownLane(_)
+            | LaneError::MissingLane(_)
+            | LaneError::Reconcile(_) => ErrorCode::Lanes,
+        };
         Self {
-            code: ErrorCode::Lanes,
+            code,
             message: error.to_string(),
         }
     }
@@ -203,23 +216,18 @@ pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<
     })
 }
 
-/// `LanesPlanRequest` JSON to `LanesPlanOutcome` JSON: the run's `LanePlan`, or the insights to
-/// embed when a repository's insights exceed the budget and carry no vectors.
+/// `LanesRequest` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
+/// the texts to embed when a repository's pool does not fit one call. On the final pass,
+/// `vectors` holds the values of the request's packed vectors, end to end.
 #[napi]
-pub fn lanes_plan(input_json: String) -> napi::Result<String> {
+pub fn lanes_plan(input_json: String, vectors: Option<Float32Array>) -> napi::Result<String> {
     guarded(|| {
-        let input: LanesPlanRequest = parse(&input_json, "lanes input")?;
-        let outcome = match dreamer_core::lanes::plan_lanes(
-            input.entries,
-            input.insights,
-            input.now,
-            &input.config,
-        ) {
-            Ok(plan) => LanesPlanOutcome::Plan(plan),
-            Err(LaneError::EmbeddingsRequired(ids)) => LanesPlanOutcome::EmbeddingsRequired(ids),
-            Err(error) => return Err(error.into()),
-        };
-        to_json(&outcome)
+        let LanesRequest {
+            mut input,
+            embeddings,
+        } = parse(&input_json, "lanes input")?;
+        input.embeddings = embeddings.unpack(vectors.as_deref().unwrap_or_default())?;
+        to_json(&dreamer_core::lanes::plan_lanes(input)?)
     })
 }
 
@@ -302,7 +310,7 @@ pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
     })
 }
 
-/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`.
+/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`.
 #[napi]
 pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<String> {
     guarded(|| {
@@ -311,7 +319,7 @@ pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<S
         let weight = dreamer_core::weight::weight(&inputs, &config)?;
         to_json(&WeighAnswer {
             weight,
-            budget: config.budget(weight),
+            budget_tokens: config.budget(weight),
         })
     })
 }
@@ -360,7 +368,7 @@ pub fn sink_resolve(input_json: String) -> napi::Result<String> {
         let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
         let floor = TeamFloor::hosted(input.team_people);
         let outcome = match &input.target {
-            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
+            TargetRef::RepoHandoff { .. } => {
                 match dreamer_core::sink::resolve_scope(
                     &input.target,
                     &input.citations,
@@ -498,7 +506,11 @@ pub fn canonical_repo(input_json: String) -> napi::Result<String> {
 pub fn apply_edits(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: ApplyEditsRequest = parse(&input_json, "apply edits input")?;
-        to_json(&match dreamer_core::fit::apply(&input.file, &input.edits) {
+        let applied = match input.limit {
+            Some(limit) => dreamer_core::fit::apply_within(&input.file, &input.edits, limit),
+            None => dreamer_core::fit::apply(&input.file, &input.edits),
+        };
+        to_json(&match applied {
             Ok(applied) => ApplyEditsOutcome::Applied(applied),
             Err(rejection) => ApplyEditsOutcome::Rejected(rejection),
         })

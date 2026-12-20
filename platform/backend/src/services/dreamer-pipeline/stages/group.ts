@@ -7,8 +7,8 @@ import { pool } from "../run/pool";
 import type { CuratorStage, GrouperStage, RunInsight } from "../run/state";
 
 /**
- * The Grouper's lanes, up to GROUPER_CONCURRENCY at a time, each one call
- * after the other; then their reconciliation, which the Curator starts from.
+ * The Grouper's lanes, up to GROUPER_CONCURRENCY at a time, each one call;
+ * then their reconciliation, which the Curator starts from.
  */
 export async function group(params: {
   run: RunContext;

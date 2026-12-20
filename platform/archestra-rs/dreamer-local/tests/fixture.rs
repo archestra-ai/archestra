@@ -369,7 +369,6 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
         ("entries", 2),
         ("lanes", 1),
         ("grouper_calls", 1),
-        ("grouper_waves", 1),
         ("insights", 1),
         ("scopes", 1),
         ("scope_failures", 0),

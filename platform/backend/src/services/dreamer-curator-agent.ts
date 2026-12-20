@@ -60,6 +60,8 @@ export type CuratorRunFailure =
   | { kind: "host_tool_failed"; tool: string; cause: unknown }
   /** The turn store did not keep an answered turn. */
   | { kind: "store_failed"; cause: unknown }
+  /** What the brief quotes no longer stands: the scope starts over without it. */
+  | { kind: "brief_withdrawn" }
   | { kind: "timed_out" }
   | { kind: "aborted" }
   | {
@@ -350,6 +352,17 @@ export async function startCuratorRelay(params: {
       fail(failure);
       return errorReply(message);
     };
+    // Checked right before the call: what the brief quotes may have been
+    // taken back since the agent started, and the model must not read it.
+    try {
+      if (params.turns && !(await params.turns.admit())) {
+        fail({ kind: "brief_withdrawn" });
+        return errorReply("the run has ended");
+      }
+    } catch (error) {
+      fail({ kind: "store_failed", cause: error });
+      return errorReply("the turn was not kept");
+    }
     let turn: CuratorTurnRecord;
     try {
       turn = await relayChatTurn(

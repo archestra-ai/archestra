@@ -8,6 +8,7 @@ import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
 import ModelModel from "@/models/model";
 import {
   type CuratorChatParams,
+  type CuratorRunResult,
   resolveCuratorAgentBinary,
   runCuratorAgent,
 } from "../../../dreamer-curator-agent";
@@ -186,6 +187,9 @@ async function openTrajectory(
           targetId: from.targetId,
         })),
       ),
+      proposalIds: (state.curator?.scopes ?? []).flatMap((each) =>
+        each.landed.map((item) => item.proposalId),
+      ),
     });
   } catch (error) {
     logger.warn(
@@ -200,7 +204,7 @@ async function runScopeAgent(
   params: ScopeParams,
   repo: ScopeCheckout | null,
 ): Promise<void> {
-  const { run, state, scope, chat, save } = params;
+  const { scope, chat } = params;
   // `null` (unknown) is pinned too: only `undefined` is "not looked up yet".
   if (scope.contextWindow === undefined) {
     const model = await ModelModel.findByProviderAndModelId(
@@ -211,6 +215,22 @@ async function runScopeAgent(
       ? ModelModel.resolveEffectiveContextLength(model)
       : null;
   }
+  const contextWindow = scope.contextWindow;
+  // A landed proposal taken back while the agent runs starts the scope over
+  // without it: each start has one fewer, so this ends.
+  for (;;) {
+    const { host, result } = await startScopeAgent(params, repo, contextWindow);
+    if (!result.ok && result.failure.kind === "brief_withdrawn") continue;
+    return endScopeAgent(params, host, result);
+  }
+}
+
+async function startScopeAgent(
+  params: ScopeParams,
+  repo: ScopeCheckout | null,
+  contextWindow: number | null,
+): Promise<{ host: ScopeHost; result: CuratorRunResult }> {
+  const { run, state, scope, chat } = params;
   const host = new ScopeHost({
     ...params,
     repo,
@@ -231,6 +251,12 @@ async function runScopeAgent(
     input: {
       ...scope.input,
       rejected_feedback: scope.rejected.map((item) => item.wire),
+      merged_proposals: scope.landed.map((item) => item.wire),
+      // A repository scope's brief is shared: only a person's own brief
+      // names the repository skills they uploaded.
+      repo_skill_names: scope.owner
+        ? (params.progress.setups[scope.owner]?.inventory.repo_skills ?? [])
+        : [],
       canonical_repo: scope.repo,
       commit_sha: repo?.commitSha ?? null,
       repo_root: repo?.root ?? null,
@@ -239,7 +265,7 @@ async function runScopeAgent(
       model: chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,
-      context_window_tokens: scope.contextWindow,
+      context_window_tokens: contextWindow,
     },
     chat,
     hostTools: host,
@@ -248,6 +274,15 @@ async function runScopeAgent(
   }).finally(() => rm(evidenceDir, { recursive: true, force: true }));
   // A write the run lost its claim for ends the attempt, not the scope.
   if (host.lost) throw host.lost;
+  return { host, result };
+}
+
+async function endScopeAgent(
+  params: ScopeParams,
+  host: ScopeHost,
+  result: CuratorRunResult,
+): Promise<void> {
+  const { run, scope, save } = params;
   if (!result.ok) {
     if (params.signal.aborted) throw params.signal.reason;
     // The deployment's binary or sandbox is broken: no scope would run.

@@ -109,6 +109,7 @@ function EntriesTableOf({
     <DataTable
       columns={columns}
       data={entries}
+      fixedWidthColumnIds={["kind", "session", "repo", "day"]}
       flexibleColumnIds={["what"]}
       hideSelectedCount
       hidePaginationWhenSinglePage

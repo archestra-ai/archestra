@@ -228,7 +228,12 @@ const DreamerSettingsFieldsSchema = z.object({
   minerModelId: z.string().uuid().nullable(),
   runLlmApiKeyId: z.string().uuid().nullable(),
   runModelId: z.string().uuid().nullable(),
-  /** One of the run's key's models; null for the run's model. */
+  /** Null: the Grouper uses the run's key. */
+  grouperLlmApiKeyId: z.string().uuid().nullable(),
+  /**
+   * A model of the Grouper's key or, when that is null, of the run's key; null
+   * with a null key is the run's model.
+   */
   grouperModelId: z.string().uuid().nullable(),
   /** Mine through OpenRouter's Batch API, where OpenRouter serves the Miner's model. */
   minerBatch: z.boolean(),
@@ -238,7 +243,8 @@ const DreamerSettingsFieldsSchema = z.object({
 export const PutDreamerSettingsBodySchema = DreamerSettingsFieldsSchema.refine(
   (body) =>
     !!body.minerLlmApiKeyId === !!body.minerModelId &&
-    !!body.runLlmApiKeyId === !!body.runModelId,
+    !!body.runLlmApiKeyId === !!body.runModelId &&
+    (!body.grouperLlmApiKeyId || !!body.grouperModelId),
   "Choose a model with each LLM API key",
 );
 export type PutDreamerSettingsBody = z.infer<
@@ -493,22 +499,26 @@ export const DreamerHandoffSchema = z.object({
   owner: DreamerHandoffOwnerSchema,
   problem: z.string(),
   recommended_action: z.string(),
+  /** What anyone observes once the problem is gone; null for a brief made before briefs had one. */
+  done_condition: z.string().nullable(),
 });
 export type DreamerHandoff = z.infer<typeof DreamerHandoffSchema>;
 
-/** How a file's edits fit its line budget, as the sink counted them. */
+/**
+ * How a file's edits fit its token budget, as the sink counted them. Tokens
+ * are estimated: a quarter of the characters, rounded up.
+ */
 export const DreamerProposalFitSchema = z.object({
-  /** Lines added or rewritten: what the budget pays for. */
-  changed_lines: z.number().int(),
-  positive_net: z.number().int(),
-  /** Lines the file grows by; negative when it shrinks. */
-  net_lines: z.number().int(),
+  /** Tokens added or rewritten: what the budget pays for. */
+  changed_tokens: z.number().int(),
+  /** Tokens the file grows by; negative when it shrinks. */
+  net_tokens: z.number().int(),
   /** How much the file could grow. */
-  allowed_growth: z.number().int(),
-  /** The file's lines before the edits. */
-  base_lines: z.number().int(),
+  allowed_growth_tokens: z.number().int(),
+  /** The file's tokens before the edits. */
+  base_tokens: z.number().int(),
   /** The ceiling of a file an agent loads into its context; null for any other file. */
-  context_cap: z.number().int().nullable(),
+  context_cap_tokens: z.number().int().nullable(),
 });
 export type DreamerProposalFit = z.infer<typeof DreamerProposalFitSchema>;
 
@@ -534,14 +544,18 @@ export const DreamerProposalBodySchema = z.object({
       path: z.string(),
       destination: z.string(),
       edits: z.array(DreamerProposalEditSchema),
-      fit: DreamerProposalFitSchema,
+      /** Null for a proposal made before budgets were in tokens. */
+      fit: DreamerProposalFitSchema.nullable(),
     }),
   ),
   grounding: z.array(DreamerGroundingSchema),
   weight: z.number(),
-  /** How many lines the proposal may change, over all its files. */
-  budget: z.number().int(),
-  /** Null for a handoff, which changes no file. */
+  /**
+   * How many tokens the proposal may change, over all its files; null for a
+   * proposal made before budgets were in tokens.
+   */
+  budget_tokens: z.number().int().nullable(),
+  /** Null for a handoff, which changes no file, or a proposal made before budgets were in tokens. */
   fit: DreamerProposalFitSchema.nullable(),
   /** Only for a handoff. */
   handoff: DreamerHandoffSchema.nullable(),
@@ -853,7 +867,7 @@ export type DreamerTrajectory = z.infer<typeof DreamerTrajectorySchema>;
 /**
  * Which items a list keeps: "mine" (with an entry of the caller, and not the
  * team's), "shared" (the team's), or the user id of one person (with an entry
- * of theirs). Missing: all.
+ * of theirs; a proposal, only when it is not the team's). Missing: all.
  */
 export const DreamerOwnerFilterSchema = z.union([
   z.enum(["mine", "shared"]),
@@ -869,6 +883,10 @@ export const ListDreamerRunItemsQuerySchema = z.object({
   runId: z.string().uuid().optional(),
   owner: DreamerOwnerFilterSchema.optional(),
 });
+
+/** Deletes all runs' data for everyone; with `records`, the mined records too. */
+export const CleanDreamerDataBodySchema = z.object({ records: z.boolean() });
+export type CleanDreamerDataBody = z.infer<typeof CleanDreamerDataBodySchema>;
 
 /**
  * Whether the caller is a dreamer admin, and the people the owner filter

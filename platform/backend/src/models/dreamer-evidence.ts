@@ -4,7 +4,7 @@ import type {
   DreamerRecordFields,
   DreamerTask,
 } from "@archestra/shared/dreamer";
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction } from "@/database";
 import type {
@@ -28,6 +28,7 @@ import {
   holdRunTask,
 } from "./dreamer-write";
 import { idArrayCondition } from "./id-array-condition";
+import TaskModel from "./task";
 
 /**
  * The one door evidence goes through: every write of a record (an upload's
@@ -53,6 +54,8 @@ import { idArrayCondition } from "./id-array-condition";
  *   is one goes with it (`enforceWithdrawals`). Prompts unknown on the
  *   tombstone withdraw the whole session: every cut of it, its every
  *   snapshot piece, and every later cut.
+ * - `clean` deletes all runs, and on demand every record, of the organization
+ *   to start over: no tombstone, so the next run mines the sessions again.
  *
  * A piece is always named with its person (`DreamerPieceRef`): two people
  * may name a session alike.
@@ -306,6 +309,72 @@ export const dreamerEvidence = {
       });
       await saveMinerState(tx, minerState);
       return "retracted";
+    });
+  },
+
+  /**
+   * Delete all the organization's runs with their insights, proposals and
+   * labels and, with `records`, every record, whose sessions the Miner then
+   * reviews from scratch. What people took back stays so: the tombstones and
+   * the Miner's privacy skips are kept. Nothing changes while a run is queued
+   * or running; none starts before this commits.
+   */
+  async clean(params: {
+    organizationId: string;
+    records: boolean;
+  }): Promise<"cleaned" | "run_in_progress"> {
+    const { organizationId } = params;
+    const runs = schema.dreamerRunsTable;
+    const insights = schema.dreamerInsightsTable;
+    const labels = schema.dreamerLabelsTable;
+    const batches = schema.dreamerMinerBatchesTable;
+    const records = schema.dreamerRecordsTable;
+    return dreamerTransaction(async (tx) => {
+      await lockDreamerOrganization(tx, organizationId);
+      const active = await tx.$count(
+        runs,
+        and(
+          eq(runs.organizationId, organizationId),
+          inArray(runs.status, ["queued", "running"]),
+        ),
+      );
+      if (active > 0) return "run_in_progress";
+      // Proposals, with their applies, and trajectories cascade.
+      await tx.delete(runs).where(eq(runs.organizationId, organizationId));
+      await tx
+        .delete(insights)
+        .where(eq(insights.organizationId, organizationId));
+      await tx.delete(labels).where(eq(labels.organizationId, organizationId));
+      // Batches still at OpenRouter: the runs' own tasks no longer can.
+      if (
+        (await tx.$count(batches, eq(batches.organizationId, organizationId))) >
+        0
+      ) {
+        await TaskModel.create(
+          {
+            taskType: "dreamer_run_v2",
+            payload: { organizationId },
+            maxAttempts: 3,
+          },
+          tx,
+        );
+      }
+      if (params.records) {
+        // First: a record taken back by another cut's tombstone leaves its
+        // own, as nothing would tell once it is gone.
+        await enforceWithdrawals(tx, { organizationId });
+        const rows = await tx
+          .select({ id: records.id })
+          .from(records)
+          .where(eq(records.organizationId, organizationId));
+        const ids = rows.map(({ id }) => id);
+        await lockRecords(tx, ids);
+        await deleteRecords(tx, ids, { superseded: false });
+        // In the same transaction: a state whose record is gone reads as
+        // up to date, and its session would never be mined again.
+        await CodingSessionModel.resetMinerStates(tx, organizationId);
+      }
+      return "cleaned";
     });
   },
 };

@@ -1,11 +1,13 @@
 import {
   type DreamerChangeKind,
   type DreamerHandoffOwner,
+  DreamerHandoffSchema,
   type DreamerProposalBody,
   DreamerProposalBodySchema,
   type DreamerScope,
 } from "@archestra/shared/dreamer";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { z } from "zod";
 import db, { schema } from "@/database";
 import type { DreamerPieceSnapshot } from "@/types/dreamer";
 import {
@@ -85,6 +87,7 @@ class DreamerProposalModel {
         citedPeople: proposalPeople(),
         intentKey: table.intentKey,
         fingerprint: table.fingerprint,
+        issueKeyed: sql<boolean>`(${table.body} -> 'handoff' ->> 'done_condition') is not null`,
         pieces: proposalPieces({ intentPrompts: true }),
         ownerKept: sql<boolean>`coalesce(${
           dreamerVisibility.proposalOwner(params.viewer, params.owner) ??
@@ -183,6 +186,11 @@ export type DreamerProposalIdentity = {
   citedPeople: string[];
   intentKey: string | null;
   fingerprint: string | null;
+  /**
+   * A handoff whose intent key is its issue: one with a done condition. One
+   * stored before has a topic key only.
+   */
+  issueKeyed: boolean;
   /** Its live citations' pieces, sorted, with the prompts behind them. */
   pieces: DreamerPieceSnapshot[];
 };
@@ -211,11 +219,53 @@ function asRead<
   return {
     ...row,
     repo: canonicalRepo === null ? null : row.repo,
-    body: DreamerProposalBodySchema.parse(row.body),
+    body: StoredBodySchema.parse(row.body),
     peopleCount: citedPeople.length,
     fromViewer: citedPeople.includes(viewer.userId),
   };
 }
+
+/**
+ * A handoff brief made before briefs had a done condition reads with none.
+ * Handoffs for one person alone were made then too; they parse as any other.
+ */
+const StoredHandoffSchema = DreamerHandoffSchema.extend({
+  done_condition: z.string().nullable().default(null),
+}).nullable();
+
+/**
+ * A body without `budget_tokens` was made before budgets were in tokens, or
+ * published by a run that curated before: whatever it counted, its budget and
+ * fit read as unknown, never as tokens. Zod drops the fields it counted them in.
+ */
+const LegacyBodySchema = DreamerProposalBodySchema.omit({
+  budget_tokens: true,
+  fit: true,
+  additional_files: true,
+})
+  .extend({
+    handoff: StoredHandoffSchema,
+    budget_tokens: z.undefined().optional(),
+    additional_files: z.array(
+      DreamerProposalBodySchema.shape.additional_files.element.omit({
+        fit: true,
+      }),
+    ),
+  })
+  .transform(({ additional_files, ...body }): DreamerProposalBody => ({
+    ...body,
+    budget_tokens: null,
+    fit: null,
+    additional_files: additional_files.map((file) => ({
+      ...file,
+      fit: null,
+    })),
+  }));
+
+const StoredBodySchema = z.union([
+  DreamerProposalBodySchema.extend({ handoff: StoredHandoffSchema }),
+  LegacyBodySchema,
+]);
 
 function proposalColumns() {
   const table = schema.dreamerProposalsTable;

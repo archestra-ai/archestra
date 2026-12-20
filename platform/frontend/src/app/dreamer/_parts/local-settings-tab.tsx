@@ -62,14 +62,14 @@ const MODELS: { field: ModelField; label: string; description: string }[] = [
     description: "Reviews each session and writes its record.",
   },
   {
-    field: "curatorModel",
-    label: "Run",
-    description: "Writes the proposals from the insights (the Curator).",
-  },
-  {
     field: "grouperModel",
     label: "Grouper",
     description: "Groups the records into insights.",
+  },
+  {
+    field: "curatorModel",
+    label: "Curator",
+    description: "Writes the proposals from the insights.",
   },
 ];
 

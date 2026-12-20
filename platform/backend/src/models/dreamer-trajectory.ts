@@ -35,9 +35,10 @@ const DREAMER_TRAJECTORY_RETENTION_DAYS = 14;
 const DreamerTrajectoryModel = {
   /**
    * Open the scope's trajectory, or the one an earlier attempt opened, with
-   * every piece its turns may quote as sources: those of `recordIds`, and
-   * those the `labels` (the rejected feedback its brief quotes) were given
-   * on, which may outlive their records. Sources only grow: an earlier
+   * every piece its turns may quote as sources: those of `recordIds`, those
+   * the `labels` (the rejected feedback its brief quotes) were given on, and
+   * those the proposals of `proposalIds` (the landed ones it quotes) cite:
+   * the last two may outlive their records. Sources only grow: an earlier
    * attempt's turns stay. Null when the run is no longer the lease's: a
    * retraction took its claim, so nothing may quote its records again.
    */
@@ -46,6 +47,7 @@ const DreamerTrajectoryModel = {
     scopeKey: string;
     recordIds: string[];
     labels: Array<{ targetType: DreamerLabelTarget; targetId: string }>;
+    proposalIds: string[];
   }): Promise<string | null> {
     const { lease, labels } = params;
     try {
@@ -74,6 +76,12 @@ const DreamerTrajectoryModel = {
             cross join jsonb_array_elements(case when jsonb_typeof(l.pieces) = 'array'
               then l.pieces else '[]'::jsonb end) lp(e)
             where l.organization_id = ${organizationId}
+            union all
+            select pc.e ->> 'userId', pc.e ->> 'pieceKey', pc.e -> 'promptHashes'
+            from dreamer_proposals p
+            cross join jsonb_array_elements(p.citations) pc(e)
+            where p.id = any(${sql.param(params.proposalIds)}::uuid[])
+              and p.organization_id = ${organizationId}
           ) src`,
         });
         const opened = await tx.execute<{ id: string }>(sql`

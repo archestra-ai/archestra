@@ -35,10 +35,12 @@ export type ScopeProgress = {
   teamPeople: number;
   /** Whose own setups (in `CuratorProgress.setups`) the sink sees. */
   owners: string[];
-  /** What the agent is told, pinned at planning, but its rejected feedback. */
+  /** What the agent is told, pinned at planning, but its rejected feedback and landed proposals. */
   input: PinnedInput;
   /** The rejected feedback the agent is told, each with what it rests on. */
   rejected: RejectedFeedback[];
+  /** The landed proposals the agent is told, each with what it rests on. */
+  landed: LandedProposal[];
   /** By ordinal: the model turns the agent asked for, in order. */
   turns: Array<
     | { hash: string; turn: CuratorTurnRecord }
@@ -82,7 +84,7 @@ export type Receipt =
 type PinnedInput = {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
-  budgets: { batch_lines: number };
+  budgets: { batch_budget_tokens: number };
   dismissed_insight_keys: string[];
 };
 
@@ -102,12 +104,25 @@ export type RejectedFeedback = {
 };
 
 /**
+ * A landed proposal the agent reads, and what it rests on: its rationale may
+ * quote its records, so they are checked and withdrawn with the run's
+ * evidence, and its cited pieces, which a superseded cut outlives its record
+ * in, so a resumed scope drops it once one is withdrawn.
+ */
+export type LandedProposal = {
+  wire: Wire.CuratorMergedProposal;
+  proposalId: string;
+  recordIds: string[];
+  pieces: DreamerPieceId[];
+};
+
+/**
  * An insight as the agent's first message lists it: the core's index item,
  * with its weight and budget. Its entries are only in its evidence file.
  */
 export type InsightBrief = Wire.InsightIndexFacts & {
   weight: number;
-  budget_lines: number;
+  budget_tokens: number;
 };
 
 /** A scope's pinned sink context: the owners' setups come from the progress. */
@@ -140,16 +155,18 @@ export type KeptResolved = Omit<Wire.Resolved, "base"> & {
 
 /**
  * The records the curator's state quotes beyond the run's evidence: those
- * each scope's rejected feedback rests on. A checkpoint checks them as it
- * checks the evidence, and taking one back scrubs the run.
+ * each scope's rejected feedback and landed proposals rest on. A checkpoint
+ * checks them as it checks the evidence, taking one back scrubs the run,
+ * and the scope's trajectory counts them among its sources.
  */
 export function curatorDependencies(
   progress: CuratorProgress | undefined,
 ): string[] {
   return unique(
-    (progress?.scopes ?? []).flatMap((scope) =>
-      scope.rejected.flatMap((item) => item.from.recordIds),
-    ),
+    (progress?.scopes ?? []).flatMap((scope) => [
+      ...scope.rejected.flatMap((item) => item.from.recordIds),
+      ...scope.landed.flatMap((item) => item.recordIds),
+    ]),
   );
 }
 
@@ -169,6 +186,15 @@ export function destinationName(destination: Wire.Destination): string {
     case "personal_scope":
       return `personal:${destination.owner}`;
   }
+}
+
+/**
+ * The scope asks the model from its first turn again: what it was told
+ * changed, so no kept turn or tool answer is this conversation's.
+ */
+export function startOver(scope: ScopeProgress): void {
+  scope.turns = [];
+  scope.receipts = [];
 }
 
 export function unique<T>(items: T[]): T[] {

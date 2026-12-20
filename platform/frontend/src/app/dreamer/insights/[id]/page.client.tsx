@@ -2,11 +2,20 @@
 
 import { Lightbulb } from "lucide-react";
 import { LoadingState } from "@/components/loading";
+import { PageBackLink } from "@/components/page-back-link";
+import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
+import { useLocalMode } from "@/lib/local-mode.context";
 import { notFound, useRouter, useSearchParams } from "@/lib/navigation";
-import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
+import {
+  DreamerCard,
+  DreamerSection,
+  Fact,
+  FactList,
+  SourceChips,
+} from "../../_parts/dreamer-ui";
 import {
   useDreamerInsight,
   useDreamerInsights,
@@ -16,22 +25,24 @@ import {
 import {
   entrySources,
   INSIGHT_KIND_LABELS,
+  ofLabel,
+  piecesHint,
+  SCOPE_LABELS,
   SKIP_REASON_LABELS,
 } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
-import { ItemPageLayout } from "../../_parts/item-page-layout";
-import {
-  goesToColumn,
-  proposalColumn,
-  ratingColumn,
-} from "../../_parts/proposal-columns";
+import { ItemStepper } from "../../_parts/item-stepper";
+import { INSIGHT_PROPOSAL_COLUMNS } from "../../_parts/proposal-columns";
 import { RatingCard } from "../../_parts/rating-card";
+import { RunLink } from "../../_parts/run-link";
 
 export function InsightPage({ id }: { id: string }) {
   const router = useRouter();
   const insight = useDreamerInsight(id);
   const runs = useDreamerRuns();
   const people = useDreamerPeople();
+  // The local app has one person: their name on every insight says nothing.
+  const local = useLocalMode();
   // The list it was opened from; opened from elsewhere, every insight.
   const searchParams = useSearchParams();
   const list = useDreamerInsights({
@@ -55,30 +66,64 @@ export function InsightPage({ id }: { id: string }) {
   const sources = entrySources(data.entries);
 
   return (
-    <ItemPageLayout
-      kind="insight"
-      scope={data.scope}
-      people={sources.people}
-      repos={sources.repos}
-      run={runs.data?.find((item) => item.id === data.updatedRunId)}
-      runHint="The Dreamer run that last changed this insight: its number, its day and the version of Dreamer it ran."
-      admin={people.data?.admin === true}
-      repo={data.repo}
-      sessions={data.sessions}
-      pieces={data.pieces}
-      corpusPieces={data.corpusPieces}
-      ids={list.data?.map((item) => item.id) ?? []}
-      currentId={data.id}
-      basePath="/dreamer/insights"
-      documentTitle={data.what}
+    <PageLayout
+      title={data.what}
+      backLink={<PageBackLink href="/dreamer">Back to Nocturne</PageBackLink>}
+      actionButton={
+        <ItemStepper
+          ids={list.data?.map((item) => item.id) ?? []}
+          currentId={data.id}
+          basePath="/dreamer/insights"
+        />
+      }
+      stackHeaderOnMobile
     >
       <div className="flex flex-col gap-6">
+        <FactList>
+          <Fact
+            label="Type"
+            hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
+          >
+            {SCOPE_LABELS[data.scope]} insight
+          </Fact>
+          {local ? null : (
+            <Fact
+              label="People"
+              hint="The people whose sessions it comes from. A dreamer admin sees other people as Person and a code."
+            >
+              <SourceChips people={sources.people} />
+            </Fact>
+          )}
+          <Fact label="Repos" hint="The repos those sessions were in.">
+            <SourceChips repos={sources.repos} />
+          </Fact>
+          <Fact
+            label="Run"
+            hint="The Dreamer run that last changed this insight: its number, its day and the version of Dreamer it ran."
+          >
+            <RunLink
+              run={runs.data?.find((item) => item.id === data.updatedRunId)}
+              admin={people.data?.admin === true}
+              scope={data.scope}
+              repo={data.repo}
+            />
+          </Fact>
+          <Fact
+            label="Sessions"
+            hint="The sessions it comes from. A session cut at its compactions is one session of several pieces."
+          >
+            {data.sessions}
+          </Fact>
+          <Fact
+            label="Pieces"
+            hint={piecesHint(data.pieces, data.corpusPieces)}
+          >
+            {ofLabel(data.pieces, data.corpusPieces)}
+          </Fact>
+        </FactList>
         <DreamerSection label="Insight">
           <DreamerCard className="flex flex-col gap-2 p-4">
-            <p className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">{INSIGHT_KIND_LABELS[data.kind]}</Badge>
-              <span>{data.what}</span>
-            </p>
+            <Badge variant="outline">{INSIGHT_KIND_LABELS[data.kind]}</Badge>
             {data.description ? (
               <p className="text-sm text-muted-foreground">
                 {data.description}
@@ -110,16 +155,15 @@ export function InsightPage({ id }: { id: string }) {
             </DreamerCard>
           </DreamerSection>
         ) : null}
-        <DreamerSection label="Rating">
-          <RatingCard
-            targetType="insight"
-            targetId={data.id}
-            label={data.label}
-          />
-        </DreamerSection>
+        <RatingCard
+          key={data.id}
+          targetType="insight"
+          targetId={data.id}
+          label={data.label}
+        />
         <DreamerSection label="Proposals from this insight">
           <DataTable
-            columns={PROPOSAL_COLUMNS}
+            columns={INSIGHT_PROPOSAL_COLUMNS}
             data={data.proposals}
             flexibleColumnIds={["proposal"]}
             hideSelectedCount
@@ -136,10 +180,6 @@ export function InsightPage({ id }: { id: string }) {
           <EntriesTable entries={data.entries} />
         </DreamerSection>
       </div>
-    </ItemPageLayout>
+    </PageLayout>
   );
 }
-
-// === internal ===
-
-const PROPOSAL_COLUMNS = [proposalColumn(), goesToColumn, ratingColumn];

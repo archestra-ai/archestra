@@ -63,6 +63,21 @@ export class GeminiPartialEmbeddingError extends PartialEmbeddingError {
  * Gemini's native embedding API does not report token usage, so `prompt_tokens`
  * and `total_tokens` are always 0.
  */
+/**
+ * How many texts one wave of requests carries for `model`: Vertex AI's
+ * publisher models and gemini-embedding-2 on Vertex take one text per
+ * request, `VERTEX_EMBEDDING_MAX_PARALLEL` at a time. Null for no per-text
+ * fan-out.
+ */
+export function geminiTextsPerWave(model: string): number | null {
+  const perText =
+    findVertexMultimodalEmbeddingModel(model) !== undefined ||
+    (isVertexAiEnabled() &&
+      getGeminiEmbeddingModelId(model).split("/").at(-1) ===
+        "gemini-embedding-2");
+  return perText ? VERTEX_EMBEDDING_MAX_PARALLEL : null;
+}
+
 export async function callGeminiEmbedding(params: {
   inputs: EmbeddingInput[];
   model: string;

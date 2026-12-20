@@ -1,3 +1,5 @@
+import type { DreamerProposalBody } from "@archestra/shared/dreamer";
+import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
@@ -223,7 +225,7 @@ describe("GET /api/dreamer/proposals", () => {
     },
   );
 
-  test("mine keeps the caller's own proposals, shared the team's, a person's filter those that cite them", async () => {
+  test("mine keeps the caller's own proposals, shared the team's, a person's filter only their own", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "s2" }]);
     const runId = await ctx.makeRun();
@@ -237,7 +239,8 @@ describe("GET /api/dreamer/proposals", () => {
     for (const [user, query, expected] of [
       [ctx.alice, "mine", [alone]],
       [ctx.bob, "mine", []],
-      [ctx.carol, ctx.bob.id, [together]],
+      [ctx.carol, ctx.alice.id, [alone]],
+      [ctx.carol, ctx.bob.id, []],
       [ctx.carol, "mine", []],
       [ctx.alice, "shared", [together]],
     ] as const) {
@@ -258,6 +261,57 @@ describe("GET /api/dreamer/proposals", () => {
     expect(ids(await list(ctx.carol, "?owner=shared"))).toEqual([id]);
   });
 
+  test("a proposal stored before budgets were in tokens reads no budget and no fit, never its lines as tokens", async () => {
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    const runId = await ctx.makeRun();
+    const id = await propose(runId, "team", [[await entry(ctx.alice, "s1")]]);
+    const { budget_tokens: _, fit: __, ...current } = dreamerProposalBody();
+    const lineFit = {
+      changed_lines: 1,
+      positive_net: 1,
+      net_lines: 1,
+      allowed_growth: 20,
+      base_lines: 10,
+      context_cap: 150,
+    };
+    const stored = {
+      ...current,
+      weight: 0,
+      budget: 20,
+      fit: lineFit,
+      additional_files: [
+        {
+          path: "scripts/release.sh",
+          destination:
+            "repo:github.com/archestra-ai/archestra:scripts/release.sh",
+          edits: [{ old: "make deploy\n", new: "make deploy || exit 1\n" }],
+          fit: { ...lineFit, context_cap: null },
+        },
+      ],
+    };
+    const expected = {
+      ...current,
+      weight: 0,
+      budget_tokens: null,
+      fit: null,
+      additional_files: [{ ...stored.additional_files[0], fit: null }],
+    };
+    const { budget: ___, ...unbudgeted } = stored;
+    // What an older version wrote, and what a run it curated published after
+    // the upgrade: line counts and no budget of either kind.
+    for (const body of [stored, unbudgeted]) {
+      await db
+        .update(schema.dreamerProposalsTable)
+        // The column's type is today's body.
+        .set({ body: body as unknown as DreamerProposalBody })
+        .where(eq(schema.dreamerProposalsTable.id, id));
+
+      expect((await read(ctx.carol, id)).body).toEqual(expected);
+      const [listed] = await list(ctx.carol);
+      expect(listed.body).toEqual(expected);
+    }
+  });
+
   test("citations from a known repo and an unknown one leave a proposal no repo", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.publish(ctx.bob, [{ sessionId: "b1", repo: "archestra" }]);
@@ -275,11 +329,12 @@ describe("GET /api/dreamer/proposals", () => {
     const id = await propose(await ctx.makeRun(), "team", [], {
       citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
     });
-    expect(ids(await list(ctx.carol, `?owner=${ctx.bob.id}`))).toEqual([id]);
+    expect(await list(ctx.carol)).toEqual([
+      expect.objectContaining({ id, scope: "team", peopleCount: 2 }),
+    ]);
 
     await tombstone(ctx.bob, "b1");
 
-    expect(ids(await list(ctx.carol, `?owner=${ctx.bob.id}`))).toEqual([]);
     expect(await list(ctx.carol)).toEqual([
       expect.objectContaining({ id, scope: "team", peopleCount: 1 }),
     ]);

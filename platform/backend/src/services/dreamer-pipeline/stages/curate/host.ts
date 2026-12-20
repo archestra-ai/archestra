@@ -21,6 +21,7 @@ import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
 import { FrozenBases, GroundingFacts, type ScopeCheckout } from "./checkout";
 import { withEvidence } from "./evidence";
+import { standingLanded } from "./landed";
 import {
   type CuratorProgress,
   destinationName,
@@ -28,6 +29,7 @@ import {
   type KeptResolveResult,
   type Receipt,
   type ScopeProgress,
+  startOver,
   unique,
 } from "./progress";
 
@@ -89,6 +91,25 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       scope.receipts = scope.receipts.filter((r) => r.turn < ordinal);
     }
     return undefined;
+  }
+
+  /**
+   * A landed proposal the brief quotes is checked again before each call: one
+   * no longer done, or that lost a cited piece, is dropped and the scope
+   * starts over, as a resumed one would.
+   */
+  async admit(): Promise<boolean> {
+    const { run, scope } = this.params;
+    const landed = await standingLanded(run.organizationId, scope);
+    if (landed.length === scope.landed.length) return true;
+    scope.landed = landed;
+    startOver(scope);
+    await this.save();
+    logger.info(
+      { runId: run.runId, scope: scope.key },
+      "[dreamer] The curator starts the scope over without a landed proposal taken back",
+    );
+    return false;
   }
 
   async record(
@@ -209,7 +230,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         result = {
           status: "resolved_scope",
           destination: destinationName(resolvedScope.destination),
-          budget_lines: resolvedScope.budget,
+          budget_tokens: resolvedScope.budget_tokens,
         };
       } else if ("resolved" in outcome) {
         const base = outcome.resolved.base;
@@ -225,10 +246,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           destination: destinationName(outcome.resolved.destination),
           base_text: base.state === "existing" ? base.text : "",
           base_hash: base.state === "existing" ? base.hash : "",
-          base_lines: outcome.resolved.base_lines,
-          context_cap: outcome.resolved.context_cap,
-          remaining_budget_lines: outcome.resolved.remaining_budget,
-          allowed_growth_lines: outcome.resolved.allowed_growth,
+          base_tokens: outcome.resolved.base_tokens,
+          context_cap_tokens: outcome.resolved.context_cap_tokens,
+          remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
+          remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
         };
       } else {
         result = { status: "abstain", reason: describe(outcome.abstain) };
@@ -319,11 +340,11 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
 
         const { routed } = outcome;
-        // A handoff takes no ledger room, so only its intent keeps a run
-        // from handing the same thing to the same recipient twice.
+        // A handoff takes no ledger room, so only its issue keeps a run
+        // from handing the same problem to the same owner twice.
         if (routed.change === "handoff" && this.handedOffInRun(routed)) {
           return reject(
-            "this run already handed this off to the same recipient: extend that handoff's insights or propose something else",
+            "this run already handed this problem off to the same owner: hand off a different problem or owner, or nothing",
           );
         }
         if (await this.proposedBefore(routed)) {
@@ -543,8 +564,6 @@ function sinkTargetOf(
       return inRepo
         ? { kind: "repo_handoff", repo: inRepo }
         : "no_checkout: this scope has no repository";
-    case "personal_handoff":
-      return owner ? { kind: "personal_handoff", owner } : noOwner;
   }
 }
 
@@ -583,8 +602,7 @@ function mergedLedger(ledgers: Wire.SinkLedger[]): Wire.SinkLedger {
           ? {
               ...seen,
               accepted: [...seen.accepted, ...target.accepted],
-              changed: seen.changed + target.changed,
-              grown: (seen.grown ?? 0) + (target.grown ?? 0),
+              spent: spentOf(seen, target, 1),
             }
           : target,
       );
@@ -614,13 +632,29 @@ function ownLedgerAfter(
           {
             ...now,
             accepted: now.accepted.slice(was?.accepted.length ?? 0),
-            changed: now.changed - (was?.changed ?? 0),
-            grown: (now.grown ?? 0) - (was?.grown ?? 0),
+            spent: spentOf(now, was, -1),
           },
         ]
       : [];
   });
   return mergedLedger([own, { targets: added }]);
+}
+
+/**
+ * `a`'s spend plus (`sign` 1) or less (`sign` -1) `b`'s, in raw characters,
+ * which add up exactly; a ledger an older version wrote has none.
+ */
+function spentOf(
+  a: Wire.LedgerTarget,
+  b: Wire.LedgerTarget | undefined,
+  sign: 1 | -1,
+): Wire.Spent {
+  return {
+    changed_chars:
+      (a.spent?.changed_chars ?? 0) + sign * (b?.spent?.changed_chars ?? 0),
+    grown_chars:
+      (a.spent?.grown_chars ?? 0) + sign * (b?.spent?.grown_chars ?? 0),
+  };
 }
 
 /** A sink error as the agent reads it: its code, then its details. */

@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import { throwOnApiError } from "@/lib/utils/api";
+import { withTokenBudget } from "./dreamer.utils";
 
 // The dreamer endpoints are not in the API reference, so the generated client
 // has no functions or types for them: the types are those of their schemas,
@@ -74,10 +75,12 @@ export function useDreamerProposals(params: {
   return useQuery({
     queryKey: [...dreamerKeys.proposals, params.runId, params.owner],
     queryFn: async () =>
-      (await read<DreamerProposal[]>({
-        url: "/api/dreamer/proposals",
-        query: runItemsQuery(params),
-      })) ?? [],
+      (
+        (await read<DreamerProposal[]>({
+          url: "/api/dreamer/proposals",
+          query: runItemsQuery(params),
+        })) ?? []
+      ).map(withTokenBudget),
     enabled: params.enabled,
     refetchInterval: (query) =>
       query.state.data?.some(waitsForComputer) ? WAIT_CHECK_MS : false,
@@ -106,11 +109,13 @@ export function waitsForComputer({
 export function useDreamerProposal(id: string) {
   return useQuery({
     queryKey: [...dreamerKeys.proposals, "detail", id],
-    queryFn: async () =>
-      (await read<DreamerProposalDetail>({
+    queryFn: async () => {
+      const proposal = await read<DreamerProposalDetail>({
         url: `/api/dreamer/proposals/${id}`,
         allowNotFound: true,
-      })) ?? null,
+      });
+      return proposal ? withTokenBudget(proposal) : null;
+    },
     refetchInterval: (query) =>
       query.state.data && waitsForComputer(query.state.data)
         ? WAIT_CHECK_MS
@@ -219,14 +224,18 @@ export function useUndoDreamerProposal() {
   });
 }
 
-/** Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. */
+/**
+ * Mark an insight or proposal Good or Bad for everyone, with feedback when
+ * there is any. Its form says when it is saved, so a success has no toast.
+ */
 export function useSetDreamerLabel() {
   const queryClient = useQueryClient();
   return useMutation({
+    // One at a time: the last label set stands, so they go in order.
+    scope: { id: "dreamer-label" },
     mutationFn: (body: z.input<typeof shared.PutDreamerLabelBodySchema>) =>
       put<DreamerLabel>("/api/dreamer/labels", body),
     onSuccess: () => {
-      toast.success("Rating saved");
       queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
       queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
     },
@@ -254,6 +263,19 @@ export function useDeleteDreamerRecord() {
           JSON.stringify(query.queryKey) !== JSON.stringify(detail),
       });
     },
+  });
+}
+
+/** Delete all runs' data and, on demand, the mined records, for everyone. */
+export function useCleanDreamerData() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: shared.CleanDreamerDataBody) =>
+      post<{ success: boolean }>({ url: "/api/dreamer/clean", body }),
+    onSuccess: () => toast.success("Data deleted"),
+    // A 409 means someone started a run meanwhile.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.all }),
   });
 }
 
@@ -353,15 +375,37 @@ export function useDreamerSettings() {
   });
 }
 
+/**
+ * Saves the parts of the settings page that are given. Each is cached once
+ * stored, so when the second fails only that one is left to save.
+ */
 export function useSaveDreamerSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: shared.PutDreamerSettingsBody) =>
-      put<DreamerSettings>("/api/dreamer/settings", body),
-    onSuccess: (data) => {
-      toast.success("Settings saved");
-      queryClient.setQueryData(dreamerKeys.settings, data);
+    mutationFn: async ({
+      settings,
+      repoAccess,
+    }: {
+      settings?: shared.PutDreamerSettingsBody;
+      repoAccess?: shared.DreamerRepoAccess;
+    }) => {
+      if (settings) {
+        queryClient.setQueryData(
+          dreamerKeys.settings,
+          await put<DreamerSettings>("/api/dreamer/settings", settings),
+        );
+      }
+      if (repoAccess) {
+        queryClient.setQueryData(
+          dreamerKeys.repoAccess,
+          await put<shared.DreamerRepoAccess>(
+            "/api/dreamer/settings/repo-access",
+            repoAccess,
+          ),
+        );
+      }
     },
+    onSuccess: () => toast.success("Settings saved"),
   });
 }
 
@@ -404,25 +448,14 @@ export function useSaveDreamerLocalSettings() {
   });
 }
 
-export function useDreamerRepoAccess() {
+export function useDreamerRepoAccess({ enabled }: { enabled: boolean }) {
   return useQuery({
+    enabled,
     queryKey: dreamerKeys.repoAccess,
     queryFn: async () =>
       (await read<shared.DreamerRepoAccess>({
         url: "/api/dreamer/settings/repo-access",
       })) ?? null,
-  });
-}
-
-export function useSaveDreamerRepoAccess() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: shared.DreamerRepoAccess) =>
-      put<shared.DreamerRepoAccess>("/api/dreamer/settings/repo-access", body),
-    onSuccess: (data) => {
-      toast.success("Repository access saved");
-      queryClient.setQueryData(dreamerKeys.repoAccess, data);
-    },
   });
 }
 

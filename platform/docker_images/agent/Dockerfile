@@ -297,10 +297,10 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  # compromised intermediate certificates. Same python-build-standalone
  # install_only build, a newer release. Digests from its SHA256SUMS.
  && case "${TARGETARCH}" in \
-      amd64) set -- x86_64 3fe0d7c0538eb5d190c34582992d26230532551355cbd789fabc6591621cfc07 ;; \
-      arm64) set -- aarch64 e59f83159984a55e719bb3805a0b2b5b281f645769222218084b78b92eedc07f ;; \
+      amd64) set -- x86_64 f6950575f0de7fd0ef59a93842fbaa104d1261b72c5264e03ca36bd5ffb08b09 ;; \
+      arm64) set -- aarch64 5416bb5c6e1cb853ef869b20773c46a42ae5b89c32b3d5290b2b897d908311b1 ;; \
     esac \
- && set -- "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10+20261110-$1-unknown-linux-gnu-install_only.tar.gz" "$2" \
+ && set -- "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-$1-unknown-linux-gnu-install_only.tar.gz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-python.tgz \
  && echo "$2  /tmp/hermes-python.tgz" | sha256sum -c - \
  && mkdir -p /opt/hermes-python \
@@ -326,7 +326,7 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && mkdir -p /tmp/hermes-pnpm \
  && tar -xzf /tmp/hermes-pnpm.tgz -C /tmp/hermes-pnpm --strip-components=1 \
  && rm /tmp/hermes-pnpm.tgz \
- && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 10); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
+ && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 11); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
  && cd /opt/hermes \
  # Upstream's source package uses 0.0.0; stamp the verified release into its metadata.
  && python3 /tmp/agent-image-patches/hermes-release-version.py /opt/hermes "${hermes_version}" \
@@ -383,9 +383,11 @@ ENV OPENCLAW_NO_AUTO_UPDATE=1
 # Beam (receiving shared sessions on a Gateway) is off by default and never
 # enabled here. Its native helper, beam-clean, is built with a Go whose stdlib
 # has known vulnerabilities, so the image does not ship it; Beam looks for it
-# only when it is enabled.
+# only when it is enabled. pnpm's store keeps its own copy of every installed
+# file (node_modules holds hard links to it), so the store goes too.
 RUN pnpm --dir /opt/agent-openclaw install --frozen-lockfile \
  && rm -r /opt/agent-openclaw/node_modules/openclaw/dist/extensions/beam/native \
+ && rm -rf /usr/local/share/pnpm/store \
  && ln -s /opt/agent-openclaw/node_modules/.bin/openclaw /usr/local/bin/openclaw \
  && openclaw --version \
  && chown -R 1000:1000 /home/node

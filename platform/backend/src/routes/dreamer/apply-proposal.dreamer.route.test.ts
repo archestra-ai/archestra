@@ -6,6 +6,7 @@ import type {
 import { vi } from "vitest";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
+import { landedProposals } from "@/services/dreamer-pipeline/stages/curate/landed";
 import { beforeEach, describe, expect, test } from "@/test";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
@@ -411,6 +412,52 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     }
   });
 
+  test("a repo's landed proposals hold a pull request once it merged, checked on GitHub, with when it merged", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await chooseGithubApp();
+      const id = await propose({
+        target: "AGENTS.md",
+        edits: [{ old: "", new: "- Ask before pushing.\n" }],
+      });
+      expect((await apply(ctx.member, id)).json()).toMatchObject({
+        state: "done",
+        pullRequestState: "open",
+      });
+      const landedLater = () => {
+        vi.setSystemTime(Date.now() + 60_000);
+        return landedProposals({
+          organizationId: ctx.organizationId,
+          scope: { repo: REPO, owner: null },
+        });
+      };
+
+      expect(await landedLater()).toEqual([]);
+      github.pullState = { state: "closed", merged: false, merged_at: null };
+      expect(await landedLater()).toEqual([]);
+
+      // Reopened and merged since it was last seen closed.
+      const mergedAt = "2026-12-10T12:00:00Z";
+      github.pullState = { state: "closed", merged: true, merged_at: mergedAt };
+      expect(await landedLater()).toMatchObject([
+        { wire: { change: "rule", path: "AGENTS.md", merged_at: mergedAt } },
+      ]);
+      // A merged one is not checked again, and keeps its time.
+      github.pullState = null;
+      expect(await landedLater()).toMatchObject([
+        { wire: { merged_at: mergedAt } },
+      ]);
+      expect(
+        await landedProposals({
+          organizationId: ctx.organizationId,
+          scope: { repo: "github.com/archestra-ai/other", owner: null },
+        }),
+      ).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a failure is kept with its reason and tried again on the next click", async () => {
     const id = await propose({
       target: "AGENTS.md",
@@ -440,7 +487,11 @@ class FakeGithub {
   pulls: Array<{ title: string; body: string; head: string; base: string }> =
     [];
   /** Where every pull request is now; null when GitHub fails to say. */
-  pullState: { state: string; merged: boolean } | null = {
+  pullState: {
+    state: string;
+    merged: boolean;
+    merged_at?: string | null;
+  } | null = {
     state: "open",
     merged: false,
   };

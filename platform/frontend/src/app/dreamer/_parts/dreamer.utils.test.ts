@@ -5,18 +5,22 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
 import {
+  listProposals,
   ownerQuery,
   parseOwnerFilter,
   parseRunFilter,
   proposalDiff,
+  proposalStatusLabel,
   proposalTitle,
   pullRequestLabel,
   runQuery,
   runStatusLabel,
   serializeOwnerFilter,
+  budgetLabel,
+  changeLabel,
   serializeRunFilter,
   sizeLabel,
-  sortProposals,
+  withTokenBudget,
 } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
@@ -112,31 +116,148 @@ describe("proposalDiff", () => {
   });
 });
 
-describe("sortProposals", () => {
-  it("puts the heaviest first, keeping equal weights in the server's order", () => {
-    const sorted = sortProposals(
-      [
-        ["light", 0.1],
-        ["heavy-a", 0.9],
-        ["mid", 0.5],
-        ["heavy-b", 0.9],
-      ].map(([id, weight]) => ({ id, body: body({ weight: Number(weight) }) })),
+describe("proposalStatusLabel", () => {
+  const at = {
+    error: null,
+    createdAt: "2026-12-16T00:00:00Z",
+    updatedAt: "2026-12-16T00:00:00Z",
+  };
+  const bad = {
+    label: "bad",
+    feedback: "Too broad.",
+    userId: null,
+    userName: null,
+    updatedAt: "2026-12-16T00:00:00Z",
+  } as const;
+  const onComputer = (state: "running" | "done" | "failed" | "undoing") =>
+    ({
+      ...at,
+      sink: "archestra_cli",
+      state,
+      url: null,
+      pullRequestState: null,
+    }) as const;
+  const pullRequest = (pullRequestState: "open" | "merged" | "closed") =>
+    ({
+      ...at,
+      sink: "pull_request",
+      state: "done",
+      url: "https://github.com/acme/tools/pull/7",
+      pullRequestState,
+    }) as const;
+
+  it.each([
+    ["untouched", null, null, "New"],
+    ["waiting for the computer", onComputer("running"), null, "New"],
+    ["failed", onComputer("failed"), null, "New"],
+    ["on the computer", onComputer("done"), null, "Applied"],
+    ["being undone", onComputer("undoing"), null, "Applied"],
+    ["its pull request open", pullRequest("open"), null, "PR opened"],
+    ["its pull request merged", pullRequest("merged"), null, "Applied"],
+    ["its pull request closed", pullRequest("closed"), null, "PR opened"],
+    ["labeled bad", null, bad, "Dismissed"],
+    ["failed, then labeled bad", onComputer("failed"), bad, "Dismissed"],
+    ["applied, then labeled bad", onComputer("done"), bad, "Applied"],
+  ] as const)("%s", (_name, apply, label, expected) => {
+    expect(proposalStatusLabel({ apply, label })).toBe(expected);
+  });
+});
+
+describe("listProposals", () => {
+  const bad = { label: "bad" } as DreamerProposal["label"];
+  const proposals = (
+    [
+      ["dismissed", "rule", bad],
+      ["heavy", "setup", null],
+      ["mid", "rule", null],
+      ["light", "handoff", null],
+    ] as const
+  ).map(([id, changeKind, label]) => ({ id, changeKind, label, apply: null }));
+  const listed = (kind?: DreamerProposal["changeKind"]) =>
+    listProposals(proposals, kind).map((item) => item.id);
+
+  it("puts the decided ones last, and keeps the server's order otherwise", () => {
+    expect(listed()).toEqual(["heavy", "mid", "light", "dismissed"]);
+  });
+
+  it("keeps only the proposals of the kind picked", () => {
+    expect(listed("rule")).toEqual(["mid", "dismissed"]);
+  });
+});
+
+describe("withTokenBudget", () => {
+  it("keeps a body counted in tokens as it is", () => {
+    const counted = proposal({
+      changeKind: "setup",
+      body: body({
+        additional_files: [
+          { path: "docs/setup.md", destination: "d", edits: [], fit: FIT },
+        ],
+      }),
+    });
+    expect(withTokenBudget(counted)).toEqual(counted);
+  });
+
+  it("reads a body the local app stored in lines as having no budget and no fit", () => {
+    const lineFit = {
+      changed_lines: 3,
+      positive_net: 2,
+      net_lines: 2,
+      allowed_growth: 10,
+      base_lines: 40,
+      context_cap: 200,
+    };
+    const { budget_tokens: _, ...current } = body({});
+    const stored = {
+      ...current,
+      budget: 12,
+      fit: lineFit,
+      additional_files: [
+        { path: "docs/setup.md", destination: "d", edits: [], fit: lineFit },
+      ],
+    } as unknown as DreamerProposalBody;
+
+    const { body: read } = withTokenBudget(
+      proposal({ changeKind: "setup", body: stored }),
     );
-    expect(sorted.map((item) => item.id)).toEqual([
-      "heavy-a",
-      "heavy-b",
-      "mid",
-      "light",
-    ]);
+
+    expect(read.budget_tokens).toBeNull();
+    expect(read.fit).toBeNull();
+    expect(read.additional_files.map((file) => file.fit)).toEqual([null]);
+    expect(read.weight).toBe(1);
+  });
+
+  it("reads a fit not in tokens as unknown even beside a token budget", () => {
+    const stored = body({
+      fit: { changed_lines: 3 } as unknown as DreamerProposalFit,
+    });
+    const { body: read } = withTokenBudget(
+      proposal({ changeKind: "rule", body: stored }),
+    );
+    expect(read.budget_tokens).toBe(250);
+    expect(read.fit).toBeNull();
   });
 });
 
 describe("sizeLabel", () => {
-  it("shows the file's lines against its context cap, or unbounded", () => {
-    expect(sizeLabel({ ...FIT, base_lines: 120, context_cap: 200 })).toBe(
-      "120 / 200",
-    );
-    expect(sizeLabel({ ...FIT, context_cap: null })).toBe("unbounded");
+  it("shows the file's tokens against its context cap, or unbounded", () => {
+    expect(
+      sizeLabel({ ...FIT, base_tokens: 120, context_cap_tokens: 2000 }),
+    ).toBe("120 / 2000");
+    expect(sizeLabel({ ...FIT, context_cap_tokens: null })).toBe("unbounded");
+  });
+});
+
+describe("budgetLabel and changeLabel", () => {
+  it("show tokens, and a dash where a proposal made before tokens has none", () => {
+    expect(budgetLabel(576)).toBe("576 tokens");
+    expect(budgetLabel(null)).toBe("—");
+    expect(
+      changeLabel({ ...FIT, changed_tokens: 12, net_tokens: 4 }, 576),
+    ).toBe("12/576 · +4 tok");
+    expect(
+      changeLabel({ ...FIT, changed_tokens: 0, net_tokens: -9 }, 576),
+    ).toBe("0/576 · -9 tok");
   });
 });
 
@@ -268,12 +389,11 @@ describe("run filter", () => {
 // === internal ===
 
 const FIT: DreamerProposalFit = {
-  changed_lines: 1,
-  positive_net: 1,
-  net_lines: 1,
-  allowed_growth: 5,
-  base_lines: 40,
-  context_cap: 200,
+  changed_tokens: 1,
+  net_tokens: 1,
+  allowed_growth_tokens: 60,
+  base_tokens: 400,
+  context_cap_tokens: 2000,
 };
 
 function handoffProposal(): DreamerProposal {
@@ -292,6 +412,7 @@ function handoffProposal(): DreamerProposal {
           owner: "coding_agent",
           problem: "It fails one run in five.\nOnly on CI.",
           recommended_action: "Wait for the session cookie.",
+          done_condition: "The login test passes ten runs in a row.",
         },
       }),
     }),
@@ -307,7 +428,7 @@ function body(fields: Partial<DreamerProposalBody>): DreamerProposalBody {
     edits: [],
     grounding: [],
     weight: 1,
-    budget: 20,
+    budget_tokens: 250,
     fit: FIT,
     additional_files: [],
     handoff: null,

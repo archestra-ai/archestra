@@ -116,7 +116,6 @@ impl ScopeHost {
             ipc::TargetRef::PersonalSkill { name } => TargetRef::PersonalSkill { owner, name },
             ipc::TargetRef::PersonalRule => TargetRef::PersonalRule { owner },
             ipc::TargetRef::RepoHandoff => TargetRef::RepoHandoff { repo: repo()? },
-            ipc::TargetRef::PersonalHandoff => TargetRef::PersonalHandoff { owner },
         })
     }
 
@@ -191,7 +190,7 @@ impl ScopeHost {
         }
         let citations = piece_keys(&args.citations);
         let resolved = match &target {
-            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
+            TargetRef::RepoHandoff { .. } => {
                 sink::resolve_scope(&target, &citations, &self.ctx, self.floor)
                     .map(|r| Receipt::Scope(Box::new(r)))
             }
@@ -214,14 +213,14 @@ impl ScopeHost {
                             sink::Base::Existing { hash, .. } => hash.0.clone(),
                             sink::Base::New | sink::Base::Unread => String::new(),
                         },
-                        base_lines: resolved.base_lines,
-                        context_cap: resolved.context_cap,
-                        remaining_budget_lines: resolved.remaining_budget.0,
-                        allowed_growth_lines: resolved.allowed_growth,
+                        base_tokens: resolved.base_tokens,
+                        context_cap_tokens: resolved.context_cap_tokens,
+                        remaining_budget_tokens: resolved.remaining_budget_tokens,
+                        remaining_growth_tokens: resolved.remaining_growth_tokens,
                     },
                     Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
                         destination: resolved.destination.to_string(),
-                        budget_lines: resolved.budget.0,
+                        budget_tokens: resolved.budget_tokens.0,
                     },
                 };
                 self.resolved.insert(target_key(&target), receipt);
@@ -290,8 +289,8 @@ impl ScopeHost {
                 sink::submit_handoff(&draft, resolved, &self.ctx, self.floor)
             }
         };
-        // A handoff takes no ledger room, so only its intent keeps a run from handing the
-        // same thing to the same recipient twice; as the hosted Curator does.
+        // A handoff takes no ledger room, so only its issue keeps a run from handing the same
+        // problem to the same owner twice; as the hosted Curator does.
         let repeated = |r: &sink::Routed| {
             r.change == ChangeKind::Handoff
                 && self
@@ -304,7 +303,7 @@ impl ScopeHost {
             Ok(routed) if repeated(&routed) => reject(
                 self,
                 "duplicate_handoff".into(),
-                "this run already handed this off to the same recipient".into(),
+                "this run already handed this problem off to the same owner".into(),
             ),
             Ok(routed) => {
                 let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
@@ -359,6 +358,7 @@ fn draft_of(
             },
             problem: h.problem,
             recommended_action: h.recommended_action,
+            done_condition: h.done_condition,
         }),
         references: args
             .references

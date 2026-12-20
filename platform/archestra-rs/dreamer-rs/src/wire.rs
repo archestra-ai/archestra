@@ -6,14 +6,14 @@ use dreamer_core::CanonicalRepo;
 use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window};
 use dreamer_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
-use dreamer_core::fit::{Applied, Edit, FitRejection};
-use dreamer_core::lanes::{InsightFacts, LaneConfig, LanePlan, UnseenEntry};
-use dreamer_core::partition::InsightId;
+use dreamer_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
+use dreamer_core::lanes::{Embeddings, ItemVector, LanesInput};
+use dreamer_core::partition::PoolId;
 use dreamer_core::sink::{
     Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
     SinkLedger, TargetRef,
 };
-use dreamer_core::weight::{LineBudget, PieceFriction, Support, Weight};
+use dreamer_core::weight::{PieceFriction, Support, TokenBudget, Weight};
 use serde::{Deserialize, Serialize};
 
 /// What every failed call throws: an `Error` whose message is this JSON.
@@ -38,30 +38,82 @@ pub enum ErrorCode {
     UnknownCall,
     #[serde(rename = "ARCHESTRA_DREAMER_NOT_FINISHED")]
     NotFinished,
+    /// The lanes' outputs are not those of the plan, or the plan's input repeats an item.
     #[serde(rename = "ARCHESTRA_DREAMER_LANES")]
     Lanes,
+    /// An insight or an entry is too large for one Grouper call on its own.
+    #[serde(rename = "ARCHESTRA_DREAMER_LANE_TOO_LARGE")]
+    LaneTooLarge,
 }
 
-/// `lanesPlan`'s input.
+/// `lanesPlan`'s input: the core's `LanesInput`, and which pass this is. The final pass's
+/// vectors travel beside the JSON in one `Float32Array`: as JSON numbers, a run's vectors outgrow
+/// the longest string V8 can build.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct LanesPlanRequest {
-    pub entries: Vec<UnseenEntry>,
-    pub insights: Vec<InsightFacts>,
-    pub now: Day,
-    /// Left out: the pipeline's own.
+pub struct LanesRequest {
+    #[serde(flatten)]
+    pub input: LanesInput,
+    /// Left out: the first pass.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
-    pub config: LaneConfig,
+    pub embeddings: PackedEmbeddings,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Default, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
-pub enum LanesPlanOutcome {
-    Plan(LanePlan),
-    /// A repository's insights exceed the budget and carry no vectors: those to embed.
-    EmbeddingsRequired(Vec<InsightId>),
+pub enum PackedEmbeddings {
+    #[default]
+    Pending,
+    /// The items with a vector, in the order their values are packed end to end. An item left
+    /// out has none; with no embedding model, the list is empty.
+    Final(Vec<PackedVector>),
+}
+
+/// One item's vector in the packed values: the next `len` of them.
+#[derive(Debug, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PackedVector {
+    pub id: PoolId,
+    pub len: u32,
+}
+
+impl PackedEmbeddings {
+    /// The core's `Embeddings` of these items over `values`, which they must cover exactly.
+    pub fn unpack(self, values: &[f32]) -> Result<Embeddings, WireError> {
+        let items = match self {
+            Self::Pending if values.is_empty() => return Ok(Embeddings::Pending),
+            Self::Pending => {
+                return Err(WireError::invalid_input(
+                    "vectors given on the first lane planning pass".into(),
+                ));
+            }
+            Self::Final(items) => items,
+        };
+        let packed = items
+            .iter()
+            .try_fold(0usize, |sum, item| sum.checked_add(item.len as usize));
+        if packed != Some(values.len()) {
+            return Err(WireError::invalid_input(format!(
+                "the packed vectors hold {} values, not the {packed:?} their items name",
+                values.len()
+            )));
+        }
+        let mut rest = values;
+        let vectors = items
+            .into_iter()
+            .map(|item| {
+                let (vector, tail) = rest.split_at(item.len as usize);
+                rest = tail;
+                ItemVector {
+                    id: item.id,
+                    vector: Some(vector.iter().copied().map(f64::from).collect()),
+                }
+            })
+            .collect();
+        Ok(Embeddings::Final(vectors))
+    }
 }
 
 /// `corpusEvaluate`'s input: the corpus of the window, queried per scope.
@@ -96,12 +148,12 @@ pub struct CorpusAnswer {
     pub frictions: Vec<PieceFriction>,
 }
 
-/// `weigh`'s output: `w(I)` and its line budget `B`.
+/// `weigh`'s output: `w(I)` and its token budget `B`.
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WeighAnswer {
     pub weight: Weight,
-    pub budget: LineBudget,
+    pub budget_tokens: TokenBudget,
 }
 
 /// `eligibility`'s input. `team_people` is `Thresholds::team_people`: the hosted team floor.
@@ -221,12 +273,14 @@ pub enum CanonicalRepoRequest {
     Canonical(String),
 }
 
-/// `applyEdits`'s input: a file as it is and a proposal's edits.
+/// `applyEdits`'s input: a file as it is and a proposal's edits, with the growth their fit
+/// allowed; `None` for edits fit before budgets were in tokens.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ApplyEditsRequest {
     pub file: String,
     pub edits: Vec<Edit>,
+    pub limit: Option<GrowthLimit>,
 }
 
 #[derive(Serialize)]
@@ -239,3 +293,66 @@ pub enum ApplyEditsOutcome {
 
 #[cfg(test)]
 mod ts_file;
+
+#[cfg(test)]
+mod tests {
+    use dreamer_core::lanes::EntryKey;
+    use serde_json::json;
+
+    use super::*;
+
+    fn unseen(id: &str) -> PoolId {
+        PoolId::Unseen(EntryKey(id.into()))
+    }
+
+    #[test]
+    fn packed_vectors_unpack_to_the_vectors_they_were_packed_from() {
+        let vectors: [(PoolId, Vec<f32>); 3] = [
+            (unseen("a"), vec![0.1, -0.7, 3.0e-8]),
+            (
+                PoolId::Insight(dreamer_core::partition::InsightId("i".into())),
+                vec![1.0, 0.0, 0.25],
+            ),
+            (unseen("b"), vec![f32::MAX, f32::MIN_POSITIVE, -0.0]),
+        ];
+        let request: LanesRequest = serde_json::from_value(json!({
+            "unseen": [], "earlier": [], "insights": [], "now": "2026-12-01",
+            "embeddings": { "final": vectors.iter().map(|(id, v)| json!({ "id": id, "len": v.len() })).collect::<Vec<_>>() },
+        }))
+        .unwrap();
+        let values: Vec<f32> = vectors.iter().flat_map(|(_, v)| v.clone()).collect();
+
+        let unpacked = request.embeddings.unpack(&values).ok();
+
+        // The core reads the exact f32 values, widened: no run plans from other numbers.
+        let expected = vectors
+            .into_iter()
+            .map(|(id, v)| ItemVector {
+                id,
+                vector: Some(v.into_iter().map(f64::from).collect()),
+            })
+            .collect();
+        assert_eq!(unpacked, Some(Embeddings::Final(expected)));
+    }
+
+    #[test]
+    fn packed_values_must_match_the_items_exactly() {
+        let items = || {
+            PackedEmbeddings::Final(vec![PackedVector {
+                id: unseen("a"),
+                len: 2,
+            }])
+        };
+        assert!(items().unpack(&[1.0]).is_err());
+        assert!(items().unpack(&[1.0, 0.0, 0.0]).is_err());
+        assert!(PackedEmbeddings::Pending.unpack(&[1.0]).is_err());
+        assert_eq!(
+            PackedEmbeddings::Pending.unpack(&[]).ok(),
+            Some(Embeddings::Pending)
+        );
+        assert_eq!(
+            PackedEmbeddings::Final(Vec::new()).unpack(&[]).ok(),
+            Some(Embeddings::Final(Vec::new()))
+        );
+    }
+}

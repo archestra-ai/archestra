@@ -13,7 +13,7 @@ type DeleteConfirmDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description: string | React.ReactNode;
+  description?: string | React.ReactNode;
   isPending: boolean;
   onConfirm: () => unknown;
   confirmLabel?: string;
@@ -28,8 +28,11 @@ type DeleteConfirmDialogProps = {
   /**
    * Text the user must type before confirming, for removals that are hard to
    * undo outside the app — so a stray click cannot delete the wrong thing.
+   * The dialog then has one full-width button, as GitHub's repository deletion.
    */
   confirmationPhrase?: string;
+  /** Options of the removal, above the phrase to type. */
+  children?: React.ReactNode;
   /**
    * Keeps the confirm button disabled for this long after the dialog opens,
    * so a notice about what else goes with the removal gets read first.
@@ -50,6 +53,7 @@ export function DeleteConfirmDialog({
   confirmDisabled = false,
   confirmVariant = "destructive",
   confirmationPhrase,
+  children,
   confirmDelayMs,
   headerClassName,
 }: DeleteConfirmDialogProps) {
@@ -106,12 +110,13 @@ export function DeleteConfirmDialog({
           confirm();
         }}
       >
+        {children ? <DialogBody>{children}</DialogBody> : null}
         {confirmationPhrase !== undefined && (
           <DialogBody className="flex flex-col gap-2">
             <Label htmlFor={inputId}>
               <span>
-                Type <span className="font-mono">{confirmationPhrase}</span> to
-                confirm
+                To confirm, type &quot;{confirmationPhrase}&quot; in the box
+                below
               </span>
             </Label>
             <Input
@@ -125,16 +130,19 @@ export function DeleteConfirmDialog({
           </DialogBody>
         )}
         <DialogStickyFooter className="mt-0 border-t-0 shadow-none">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
+          {confirmationPhrase === undefined ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+          ) : null}
           <Button
             type="submit"
             variant={confirmVariant}
+            className={confirmationPhrase === undefined ? undefined : "w-full"}
             disabled={blocked}
             // `isPending` reaches this button one render after the click
             // that started the request, and the second click of a double

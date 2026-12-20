@@ -96,6 +96,13 @@ fn proposal(scope: &str, intent: &str, insight: &str) -> NewProposal {
     }
 }
 
+fn weighted(proposal: NewProposal, weight: f64) -> NewProposal {
+    NewProposal {
+        body: json!({ "weight": weight }),
+        ..proposal
+    }
+}
+
 fn insight(store: &SqliteStore, run: &str, records: &[String]) -> String {
     store
         .put_insights(
@@ -194,7 +201,7 @@ fn proposals_without_a_run_are_the_last_finished_runs_and_unlabeled_older_ones_n
         .put_proposals(
             &first,
             &[
-                proposal("personal", "kept", &i1),
+                weighted(proposal("personal", "kept", &i1), 0.2),
                 proposal("personal", "redone", &i1),
                 proposal("team", "rated", &i1),
             ],
@@ -207,7 +214,10 @@ fn proposals_without_a_run_are_the_last_finished_runs_and_unlabeled_older_ones_n
     let second = run(&store);
     let i2 = insight(&store, &second, &records);
     let new = store
-        .put_proposals(&second, &[proposal("personal", "redone", &i2)])
+        .put_proposals(
+            &second,
+            &[weighted(proposal("personal", "redone", &i2), 0.6)],
+        )
         .unwrap();
     done(&store, &second);
 
@@ -256,4 +266,61 @@ fn proposals_without_a_run_are_the_last_finished_runs_and_unlabeled_older_ones_n
     let insights = store.insights(None, OwnerFilter::All).unwrap();
     assert_eq!(insights.len(), 1);
     assert_eq!(insights[0].id, i2);
+}
+
+#[test]
+fn proposals_are_listed_heaviest_first_then_by_support_then_by_id() {
+    let store = SqliteStore::in_memory().unwrap();
+    let records = store
+        .put_records(&[record("sess-a", "2026-12-01")])
+        .unwrap();
+    let run_id = run(&store);
+    let i = insight(&store, &run_id, &records);
+    let supported = NewProposal {
+        sessions_n: 3,
+        ..weighted(proposal("personal", "supported", &i), 0.5)
+    };
+    let ids = store
+        .put_proposals(
+            &run_id,
+            &[
+                // Stored before bodies carried a weight.
+                proposal("personal", "legacy", &i),
+                weighted(proposal("personal", "zero-a", &i), 0.0),
+                weighted(proposal("team", "zero-b", &i), 0.0),
+                weighted(proposal("team", "light", &i), 0.5),
+                supported,
+                weighted(proposal("personal", "heavy", &i), 0.9),
+            ],
+        )
+        .unwrap();
+    done(&store, &run_id);
+    let [legacy, zero_a, zero_b, light, supported, heavy] =
+        [0, 1, 2, 3, 4, 5].map(|n| ids[n].clone());
+    let mut zeros = [zero_a, zero_b.clone()];
+    zeros.sort();
+
+    let listed = |run: Option<&str>, owner| -> Vec<String> {
+        store
+            .proposals(run, owner)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect()
+    };
+    let all = [
+        heavy,
+        supported,
+        light.clone(),
+        zeros[0].clone(),
+        zeros[1].clone(),
+        legacy,
+    ];
+    assert_eq!(listed(None, OwnerFilter::All), all);
+    assert_eq!(listed(Some(&run_id), OwnerFilter::All), all);
+    let team: Vec<String> = all
+        .into_iter()
+        .filter(|id| [&light, &zero_b].contains(&id))
+        .collect();
+    assert_eq!(listed(None, OwnerFilter::Shared), team);
 }

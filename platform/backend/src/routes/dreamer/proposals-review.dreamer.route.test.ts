@@ -1,5 +1,6 @@
 import type {
   DreamerChangeKind,
+  DreamerHandoff,
   DreamerProposalBody,
   DreamerRunStatus,
   DreamerScope,
@@ -24,6 +25,20 @@ import type {
 
 const REPO = "github.com/archestra-ai/archestra";
 const OTHER_REPO = "github.com/acme/other";
+
+/**
+ * A handoff's body as a run stored it before budgets were in tokens and
+ * briefs had a done condition: neither field is in it.
+ */
+function legacyHandoffBody(
+  brief: Omit<DreamerHandoff, "done_condition">,
+): DreamerProposalBody {
+  const { budget_tokens: _, ...body } = dreamerProposalBody({
+    edits: [],
+    fit: null,
+  });
+  return { ...body, handoff: brief } as DreamerProposalBody;
+}
 
 describe("proposals up for review, and what their labels feed back", () => {
   const ctx = useDreamerTestApp();
@@ -92,6 +107,7 @@ describe("proposals up for review, and what their labels feed back", () => {
     intentKey?: string;
     fingerprint?: string;
     body?: DreamerProposalBody;
+    supportPieces?: number;
   }) {
     const scope = params.scope ?? "team";
     return ctx.makeProposal({
@@ -282,38 +298,62 @@ describe("proposals up for review, and what their labels feed back", () => {
       ).toEqual([newer]);
     });
 
-    test("a personal handoff is its owner's alone; a team handoff is everyone's", async () => {
+    test("a stored personal handoff stays its owner's alone, its brief without a done condition; a team handoff is everyone's", async () => {
       await sendSessions();
       const runId = await run();
-      const handoff = (owner: "human" | "coding_agent") =>
-        dreamerProposalBody({
-          to: { scope: "personal", path: null, destination: "personal" },
-          edits: [],
-          fit: null,
-          handoff: {
-            title: "Reviews block merges",
-            owner,
-            problem: "PRs wait two days for a review.",
-            recommended_action: "Add a second reviewer.",
-          },
-        });
       const personal = await propose({
         runId,
         scope: "personal",
         changeKind: "handoff",
         target: "personal",
         citations: [cite(ctx.alice, "s1"), cite(ctx.alice, "s2")],
-        body: handoff("human"),
+        intentKey: "topic:reviews",
+        fingerprint: "brief:reviews",
+        body: legacyHandoffBody({
+          title: "Reviews block merges",
+          owner: "human",
+          problem: "PRs wait two days for a review.",
+          recommended_action: "Add a second reviewer.",
+        }),
       });
       const team = await propose({
         runId,
         changeKind: "handoff",
         target: REPO,
         citations: [cite(ctx.alice, "s3"), cite(ctx.bob, "b1")],
-        body: handoff("coding_agent"),
+        intentKey: "issue:flaky-e2e",
+        fingerprint: "brief:flaky-e2e",
+        body: dreamerProposalBody({
+          to: { scope: "team", path: null, destination: `repo:${REPO}` },
+          edits: [],
+          fit: null,
+          handoff: {
+            title: "Flaky e2e",
+            owner: "coding_agent",
+            problem: "The e2e job fails one run in three.",
+            recommended_action: "Quarantine and fix the test.",
+            done_condition: "The e2e job passes ten runs in a row.",
+          },
+        }),
       });
 
       expect(await ids(ctx.alice)).toEqual([personal, team].sort());
+      const mine = await get(ctx.alice, `/api/dreamer/proposals/${personal}`);
+      expect(mine.statusCode, mine.body).toBe(200);
+      expect(mine.json().body).toMatchObject({
+        budget_tokens: null,
+        handoff: {
+          title: "Reviews block merges",
+          owner: "human",
+          problem: "PRs wait two days for a review.",
+          recommended_action: "Add a second reviewer.",
+          done_condition: null,
+        },
+      });
+      const shared = await get(ctx.bob, `/api/dreamer/proposals/${team}`);
+      expect(shared.json().body.handoff.done_condition).toBe(
+        "The e2e job passes ten runs in a row.",
+      );
       for (const user of [ctx.bob, ctx.carol]) {
         expect(await ids(user)).toEqual([team]);
         const detail = await get(user, `/api/dreamer/proposals/${personal}`);
@@ -334,56 +374,198 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(feedback.rejected.map((r) => r.targetId)).toEqual([team]);
       expect(
         feedback.dismissed
-          .map((d) => [d.targetId, d.recipient])
+          .map((d) => [d.targetId, d.intentKey, d.fingerprint])
           .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
       ).toEqual(
         [
-          [personal, "human"],
-          [team, "coding_agent"],
+          [personal, "topic:reviews", "brief:reviews"],
+          [team, "issue:flaky-e2e", "brief:flaky-e2e"],
         ].sort((a, b) => a[0].localeCompare(b[0])),
       );
     });
 
-    test("a newer handoff hides an older one for the same recipient only", async () => {
+    test("a newer handoff hides an older one of its issue only, never a sibling of another problem", async () => {
       await sendSessions();
       const citations = [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")];
-      const body = (owner: "human" | "coding_agent") =>
-        dreamerProposalBody({
+      const handoff = (
+        owner: "human" | "coding_agent",
+        problem: string,
+        recommended_action = "Quarantine and fix the test.",
+      ) => ({
+        changeKind: "handoff" as const,
+        target: REPO,
+        citations,
+        // The issue key: the repository, the owner and the problem.
+        intentKey: `issue:${owner}:${problem}`,
+        fingerprint: `brief:${owner}:${problem}:${recommended_action}`,
+        body: dreamerProposalBody({
           edits: [],
           fit: null,
           handoff: {
-            title: "Flaky e2e",
+            title: problem,
             owner,
-            problem: "The e2e job fails one run in three.",
-            recommended_action: "Quarantine and fix the test.",
+            problem,
+            recommended_action,
+            done_condition: "It stops.",
           },
-        });
+        }),
+      });
       const first = await run();
-      const forAgent = await propose({
+      await propose({
         runId: first,
-        changeKind: "handoff",
-        target: REPO,
-        citations,
-        body: body("coding_agent"),
+        ...handoff("coding_agent", "The e2e job fails one run in three."),
       });
       const forPerson = await propose({
         runId: first,
-        changeKind: "handoff",
-        target: REPO,
-        citations,
-        body: body("human"),
+        ...handoff("human", "The e2e job fails one run in three."),
+      });
+      const sibling = await propose({
+        runId: first,
+        ...handoff("coding_agent", "The lint job runs out of memory."),
       });
       const second = await run();
       const newerForAgent = await propose({
         runId: second,
+        ...handoff(
+          "coding_agent",
+          "The e2e job fails one run in three.",
+          "Retry the login step.",
+        ),
+      });
+
+      expect(await ids(ctx.carol)).toEqual(
+        [forPerson, sibling, newerForAgent].sort(),
+      );
+    });
+
+    test("a stored handoff without an issue is still hidden by a newer handoff on its sessions", async () => {
+      await sendSessions();
+      const citations = [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")];
+      const first = await run();
+      await propose({
+        runId: first,
         changeKind: "handoff",
         target: REPO,
         citations,
-        body: body("coding_agent"),
+        intentKey: "topic:e2e-and-lint",
+        fingerprint: "brief:e2e-and-lint",
+        body: legacyHandoffBody({
+          title: "CI is flaky",
+          owner: "coding_agent",
+          problem: "The e2e job and the lint job fail at random.",
+          recommended_action: "Fix both jobs.",
+        }),
+      });
+      const second = await run();
+      const focused = await propose({
+        runId: second,
+        changeKind: "handoff",
+        target: REPO,
+        citations,
+        intentKey: "issue:e2e",
+        fingerprint: "brief:e2e",
+        body: dreamerProposalBody({
+          edits: [],
+          fit: null,
+          handoff: {
+            title: "Flaky e2e",
+            owner: "coding_agent",
+            problem: "The e2e job fails one run in three.",
+            recommended_action: "Quarantine and fix the test.",
+            done_condition: "The e2e job passes ten runs in a row.",
+          },
+        }),
       });
 
-      expect(await ids(ctx.carol)).toEqual([forPerson, newerForAgent].sort());
-      expect(await ids(ctx.carol)).not.toContain(forAgent);
+      expect(await ids(ctx.carol)).toEqual([focused]);
+    });
+  });
+
+  describe("the order proposals are listed in", () => {
+    /** The ids in the order the list returns them: what the page steps through too. */
+    const order = async (user: { id: string }, url: string) => {
+      const response = await get(user, url);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().map((item: { id: string }) => item.id);
+    };
+
+    test("the heaviest first, then the one more pieces support, then by id; with a run or without, after filtering", async () => {
+      await sendSessions();
+      const first = await run();
+      const superseded = await propose({
+        runId: first,
+        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
+        body: dreamerProposalBody({ weight: 0.99 }),
+      });
+      const carried = await propose({
+        runId: first,
+        changeKind: "skill_edit",
+        target: ".claude/skills/preview/SKILL.md",
+        citations: [cite(ctx.alice, "s2")],
+        body: dreamerProposalBody({ weight: 0.3 }),
+      });
+      const second = await run();
+      const newer = await propose({
+        runId: second,
+        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
+        body: dreamerProposalBody({ weight: 0.5 }),
+      });
+      const mine = await propose({
+        runId: second,
+        scope: "personal",
+        citations: [cite(ctx.alice, "s3")],
+        body: dreamerProposalBody({ weight: 0.5 }),
+        supportPieces: 4,
+      });
+      const legacy = await propose({
+        runId: second,
+        changeKind: "handoff",
+        target: REPO,
+        citations: [cite(ctx.bob, "b2")],
+        body: {
+          ...legacyHandoffBody({
+            title: "Flaky preview stack",
+            owner: "coding_agent",
+            problem: "The preview stack fails to start.",
+            recommended_action: "Pin the chart version.",
+          }),
+          weight: 0.7,
+        },
+      });
+      const weightless = [
+        await propose({
+          runId: second,
+          changeKind: "skill_edit",
+          target: ".claude/skills/a/SKILL.md",
+          citations: [cite(ctx.bob, "b2")],
+          body: dreamerProposalBody({ weight: 0 }),
+        }),
+        await propose({
+          runId: second,
+          changeKind: "skill_edit",
+          target: ".claude/skills/b/SKILL.md",
+          citations: [cite(ctx.bob, "b2")],
+          body: dreamerProposalBody({ weight: 0 }),
+        }),
+      ].sort();
+
+      expect(await order(ctx.alice, "/api/dreamer/proposals")).toEqual([
+        legacy,
+        mine,
+        newer,
+        carried,
+        ...weightless,
+      ]);
+      expect(
+        await order(ctx.alice, "/api/dreamer/proposals?owner=shared"),
+      ).toEqual([legacy, newer, carried, ...weightless]);
+      expect(
+        await order(ctx.alice, `/api/dreamer/proposals?runId=${second}`),
+      ).toEqual([legacy, mine, newer, ...weightless]);
+      // A run's own list keeps what a newer run supersedes, in the same order.
+      expect(
+        await order(ctx.alice, `/api/dreamer/proposals?runId=${first}`),
+      ).toEqual([superseded, carried]);
     });
   });
 
@@ -697,7 +879,8 @@ describe("proposals up for review, and what their labels feed back", () => {
           pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
           prompts: null,
           additionalTargets: [],
-          recipient: null,
+          intentKey: null,
+          fingerprint: null,
         },
         {
           targetType: "proposal",
@@ -707,7 +890,8 @@ describe("proposals up for review, and what their labels feed back", () => {
           pieces: pieces([ctx.alice, "s3"]),
           prompts: null,
           additionalTargets: [],
-          recipient: null,
+          intentKey: null,
+          fingerprint: null,
         },
         {
           targetType: "proposal",
@@ -717,7 +901,8 @@ describe("proposals up for review, and what their labels feed back", () => {
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
           prompts: null,
           additionalTargets: [],
-          recipient: null,
+          intentKey: null,
+          fingerprint: null,
         },
       ]);
     });

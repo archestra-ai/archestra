@@ -8,9 +8,10 @@ import { dreamerSnapshotWithdrawnSql, pieceRefsOf } from "./dreamer-evidence";
 
 /**
  * Which items a list keeps: the team's ("shared"), the viewer's own
- * ("mine"), or those that cite one person (their user id). An insight or a
- * proposal is the team's when it is of the `team` scope, and the viewer's own
- * when it cites them and is not the team's. A record is its person's.
+ * ("mine"), or one person's (their user id). An insight or a proposal is the
+ * team's when it is of the `team` scope, and a person's own when it cites
+ * them and is not the team's; by user id, insights keep the team's that cite
+ * them too. A record is its person's.
  */
 export type DreamerOwnerFilter = "mine" | "shared" | (string & {});
 
@@ -85,13 +86,10 @@ export const dreamerVisibility = {
     if (owner === undefined) return undefined;
     if (owner === "shared")
       return eq(schema.dreamerProposalsTable.scope, "team");
-    if (owner === "mine") {
-      return and(
-        proposalCites(viewer.userId),
-        eq(schema.dreamerProposalsTable.scope, "personal"),
-      );
-    }
-    return proposalCites(owner);
+    return and(
+      proposalCites(owner === "mine" ? viewer.userId : owner),
+      eq(schema.dreamerProposalsTable.scope, "personal"),
+    );
   },
 
   /** A row of the insights table the viewer may see. */
@@ -142,6 +140,14 @@ function proposalCites(userId: string): SQL<boolean> {
   )`;
 }
 
+/** Whether the proposals row has live citations, and all of them are the person's. */
+export function proposalCitesOnly(userId: string): SQL<boolean> {
+  return sql<boolean>`(${proposalCites(userId)} and not exists (
+    select 1 from (${proposalCitations()}) pco
+    where pco.user_id <> ${userId}
+  ))`;
+}
+
 /**
  * Whether one of the proposals row's live citations is the piece: of its
  * person, by its key.
@@ -167,6 +173,28 @@ export function proposalCanonicalRepo(): SQL<string | null> {
       then min(pc.canonical_repo) end
     from (${proposalCitations()}) pc
   )`;
+}
+
+/**
+ * The ids of the records the proposals row rests on: its insights' entries'
+ * and those its citations name. A run that pins what the proposal says pins
+ * these with it, so a withdrawal of one of them finds what may quote it.
+ */
+export function proposalRecordIds(): SQL<string[]> {
+  const proposals = schema.dreamerProposalsTable;
+  return sql<string[]>`coalesce((
+    select array_agg(distinct fpr.record_id::text order by fpr.record_id::text)
+    from (
+      select fpie.record_id from ${schema.dreamerProposalInsightsTable} fpi
+      join ${schema.dreamerInsightEntriesTable} fpie on fpie.insight_id = fpi.insight_id
+      where fpi.proposal_id = ${proposals.id}
+      union all
+      select fcr.id from ${schema.dreamerRecordsTable} fcr
+      join jsonb_array_elements(${proposals.citations}) fce(e)
+        on fcr.organization_id = ${proposals.organizationId}
+        and fcr.user_id = fce.e ->> 'userId'
+        and fcr.session_id = fce.e ->> 'pieceKey'
+    ) fpr(record_id)), '{}'::text[])`;
 }
 
 /**

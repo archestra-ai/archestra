@@ -1,5 +1,6 @@
 import { createPaginatedResponseSchema, RouteId } from "@archestra/shared";
 import {
+  CleanDreamerDataBodySchema,
   DreamerApplySchema,
   DreamerInsightDetailSchema,
   DreamerInsightSummarySchema,
@@ -213,6 +214,28 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
       await dreamerService.deleteRecord({
         caller: callerOf(request),
         id: request.params.id,
+      });
+      return reply.send({ success: true });
+    },
+  );
+
+  fastify.post(
+    "/api/dreamer/clean",
+    {
+      schema: {
+        operationId: RouteId.CleanDreamerData,
+        hide: true,
+        description:
+          "Delete, for everyone, all runs with their insights and proposals and, with `records`, every mined record: the next run mines the uploaded sessions again. Refused while a run is queued or running.",
+        tags: ["Dreamer"],
+        body: CleanDreamerDataBodySchema,
+        response: constructResponseSchema(DeleteObjectResponseSchema),
+      },
+    },
+    async (request, reply) => {
+      await dreamerService.cleanData({
+        caller: callerOf(request),
+        ...request.body,
       });
       return reply.send({ success: true });
     },
@@ -479,7 +502,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PutDreamerLabel,
         hide: true,
         description:
-          "Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. The last label set stands.",
+          "Mark an insight or proposal Good or Bad for everyone; feedback is optional. The last label set stands.",
         tags: ["Dreamer"],
         body: PutDreamerLabelBodySchema,
         response: constructResponseSchema(DreamerLabelWithTargetSchema),

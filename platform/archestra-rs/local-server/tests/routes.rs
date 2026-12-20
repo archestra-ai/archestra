@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use common::Local;
+use common::{Local, request, send};
 use dreamer_local::fake::FakeOptions;
 use dreamer_local::fake::{PERSONAL_LINE, REPO_LINE};
 use dreamer_local::job::{INTERRUPTED, STOPPED};
@@ -205,10 +205,11 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(local.applier.calls.lock().unwrap().len(), 3);
     *local.applier.fail.lock().unwrap() = None;
 
-    // Labels: bad needs a reason, and takes the Sink away.
+    // Labels: bad takes the Sink away, with a reason or without one.
     let label = |label: &str, feedback: &str| json!({"targetType": "proposal", "targetId": personal, "label": label, "feedback": feedback});
-    let (status, _) = client.put("/api/dreamer/labels", label("bad", " ")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, labeled) = client.put("/api/dreamer/labels", label("bad", " ")).await;
+    assert_eq!(status, StatusCode::OK, "{labeled}");
+    assert_eq!(labeled["feedback"], "");
     let (status, labeled) = client
         .put("/api/dreamer/labels", label("bad", "wrong file"))
         .await;
@@ -548,4 +549,39 @@ fn shape(value: &Value) -> Value {
             Value::Object(map.iter().map(|(k, v)| (k.clone(), shape(v))).collect())
         }
     }
+}
+
+#[tokio::test]
+async fn the_connected_agents_are_the_programs_in_the_platforms_shape() {
+    let local = Local::new(Duration::ZERO);
+    let router = local.app.router();
+    let (status, _) = send(
+        &router,
+        request("GET", "/api/connected-clients", None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let client = local.client().await;
+    let body = client.ok("/api/connected-clients").await;
+    assert_eq!(
+        body,
+        json!({
+            "appSignedIn": true,
+            "clients": [{
+                "clientId": "claude-code",
+                "name": "Claude Code",
+                "lastConnectedAt": "2026-12-19T10:00:00Z",
+                "deviceNames": [],
+                "lastSeenAt": null,
+                "parts": [{"part": "tools", "label": "MCP tools", "state": "done"}],
+                "signIn": {"state": "needed", "howTo": "Run /mcp in Claude Code."},
+            }],
+        })
+    );
+
+    *local.agents.fail.lock().unwrap() = Some("a receipt is not JSON".into());
+    let (status, body) = client.get("/api/connected-clients").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"]["message"], "a receipt is not JSON");
 }

@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Folder,
   Loader2,
+  Lock,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -27,10 +28,11 @@ import { groupSidebarTasks } from "@/app/_parts/scheduled-run-sidebar.utils";
 import { AgentIcon } from "@/components/agent-icon";
 import { runActionConfirmCopy } from "@/components/agent-pages/agent-run-actions-copy";
 import { useConversationActions } from "@/components/chat/conversation-actions";
-import { EncryptedChatIcon } from "@/components/chat/encrypted-chat-icon";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { IntentPrefetchLink } from "@/components/intent-prefetch-link";
+import { Spinner } from "@/components/kit/skeleton";
+import { Tooltip as KitTooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { ProjectBadgeButton } from "@/components/project-badge-button";
@@ -67,7 +69,6 @@ import {
 } from "@/components/ui/tooltip";
 import { TypingText } from "@/components/ui/typing-text";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { ATTENTION_DOT_CLASS } from "@/lib/agent-run-status-marks";
 import {
   SIDEBAR_PINNED_RUNS,
   SIDEBAR_RECENT_RUNS,
@@ -119,8 +120,8 @@ const MAX_TITLE_LENGTH = 100;
 const TYPING_TITLE_CLASS = "min-w-0 flex-1 overflow-hidden whitespace-nowrap";
 
 /**
- * Every row's 16px leading slot, empty when the row has no icon, so the
- * titles down the list share one left edge.
+ * The 16px leading icon of a row that has one (a run's state, a project's or
+ * an app's icon). A plain chat has none: its title starts at the padding.
  */
 function LeadingSlot({ children }: { children?: ReactNode }) {
   return (
@@ -231,6 +232,7 @@ export function ChatSidebarSection({
   slots = DEFAULT_SIDEBAR_CHAT_SLOTS,
   flat = false,
   fadeIn,
+  searchAction,
 }: {
   /** How many chats to show before the "More" affordance. */
   slots?: number;
@@ -238,6 +240,8 @@ export function ChatSidebarSection({
   flat?: boolean;
   /** One-shot latch so the list fades in only the first time it's shown this session. */
   fadeIn: Once;
+  /** At the right end of the history's first label: chat search. */
+  searchAction?: ReactNode;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -566,7 +570,6 @@ export function ChatSidebarSection({
       generateTitleMutation.isPending &&
       generateTitleMutation.variables?.id === conv.id;
     const isMenuOpen = openMenuId === conv.id;
-    const hasIndicator = isGenerating || isUnread;
     // Export is open to every reader, so the menu always has something.
     const showChatMenu = editingId !== conv.id;
     // AI title generation is rejected for encrypted chats (the server would
@@ -575,31 +578,56 @@ export function ChatSidebarSection({
       conv,
       "generateTitle",
     );
-    const leading = [
+    // After the title, in this order: what the chat is (encrypted, shared),
+    // a title being written, then its state (running or unread).
+    const marks = [
       conv.encryptedChat && (
-        <TooltipProvider key="encrypted">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <EncryptedChatIcon className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent side="top">Encrypted chat</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <KitTooltip key="encrypted" content="Encrypted chat">
+          <Lock
+            role="img"
+            aria-label="Encrypted"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        </KitTooltip>
       ),
       conv.share && (
-        <TooltipProvider key="shared">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <UsersRound className="size-3.5 shrink-0 text-primary/80" />
-            </TooltipTrigger>
-            <TooltipContent side="top">
-              {getConversationShareTooltip(conv.share.visibility)}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <KitTooltip
+          key="shared"
+          content={getConversationShareTooltip(conv.share.visibility)}
+        >
+          <UsersRound
+            role="img"
+            aria-label="Shared"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+        </KitTooltip>
       ),
       (hasRecentlyGeneratedTitle || isRegenerating) && (
         <AISparkleIcon key="sparkle" isAnimating />
+      ),
+      isGenerating && (
+        <KitTooltip key="running" content="Running">
+          <span
+            role="img"
+            aria-label="Running"
+            data-testid={getChatItemGeneratingIndicatorTestId(conv.id)}
+            className="flex size-4 shrink-0 items-center justify-center"
+          >
+            <Spinner className="size-3" />
+          </span>
+        </KitTooltip>
+      ),
+      isUnread && (
+        <KitTooltip key="unread" content="Unread">
+          <span
+            role="img"
+            aria-label="Unread"
+            data-testid={getChatItemUnreadIndicatorTestId(conv.id)}
+            className="flex size-4 shrink-0 items-center justify-center"
+          >
+            <span className="size-2 rounded-full bg-muted-foreground" />
+          </span>
+        </KitTooltip>
       ),
     ].filter(Boolean);
 
@@ -609,10 +637,10 @@ export function ChatSidebarSection({
           className={cn(
             "relative flex items-center justify-between w-full gap-2 rounded-md pr-2 hover:bg-sidebar-accent focus-within:bg-sidebar-accent",
             isCurrentConversation && "bg-sidebar-accent",
-            // The status indicator and the menu trigger share one right-edge
-            // slot; reserve its gutter while either is visible.
+            // The menu trigger sits inside the row highlight; reserve its
+            // gutter only while the trigger is visible.
             showChatMenu && "hover:pr-7 focus-within:pr-7",
-            showChatMenu && (hasIndicator || isMenuOpen) && "pr-7",
+            showChatMenu && isMenuOpen && "pr-7",
           )}
         >
           {editingId === conv.id ? (
@@ -675,12 +703,9 @@ export function ChatSidebarSection({
                 href={conversationHref(conv)}
                 onClick={handleConversationLinkClick}
               >
+                {/* No leading icon: the title starts at the row's padding,
+                    and its marks follow it. */}
                 <span className="flex items-center gap-2 min-w-0 flex-1">
-                  {/* The leading slot holds the lock of an encrypted chat;
-                      otherwise the shared mark, or the sparkle of a title
-                      being written. Whatever does not fit follows it. */}
-                  <LeadingSlot>{leading[0]}</LeadingSlot>
-                  {leading.slice(1)}
                   {isRegenerating ? (
                     <span
                       key="regenerating"
@@ -702,8 +727,9 @@ export function ChatSidebarSection({
                       />
                     </span>
                   ) : (
-                    <RowTitle>{displayTitle}</RowTitle>
+                    <Truncate className="min-w-0">{displayTitle}</Truncate>
                   )}
+                  {marks}
                 </span>
               </IntentPrefetchLink>
             </SidebarMenuButton>
@@ -719,36 +745,6 @@ export function ChatSidebarSection({
                 router.push(`/projects/${projectId}`);
               }}
             />
-          )}
-          {/* Same slot as the menu trigger, so the spinner, the dot and the
-              "more" button all share one column; the trigger replaces the
-              indicator while it is visible. */}
-          {showChatMenu && hasIndicator && (
-            <span
-              className={cn(
-                "pointer-events-none absolute right-1 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center transition-opacity",
-                "group-hover/menu-sub-item:opacity-0 group-has-[[aria-haspopup=menu]:focus-visible]/menu-sub-item:opacity-0",
-                isMenuOpen && "opacity-0",
-              )}
-            >
-              {isGenerating ? (
-                <Loader2
-                  aria-label="Generating"
-                  data-testid={getChatItemGeneratingIndicatorTestId(conv.id)}
-                  className="size-3.5 animate-spin text-muted-foreground"
-                />
-              ) : (
-                <span
-                  role="img"
-                  aria-label="New messages"
-                  data-testid={getChatItemUnreadIndicatorTestId(conv.id)}
-                  className={cn(
-                    "size-2 rounded-full",
-                    ATTENTION_DOT_CLASS.attention,
-                  )}
-                />
-              )}
-            </span>
           )}
           {showChatMenu && (
             <ConversationRowMenu
@@ -1169,6 +1165,7 @@ export function ChatSidebarSection({
               label={group.label}
               // The first label opens the list when nothing is pinned.
               first={pinnedItems.length === 0 && groupIndex === 0}
+              action={groupIndex === 0 ? searchAction : undefined}
             >
               <SidebarGroupContent>
                 <SidebarMenu>
@@ -1274,11 +1271,14 @@ export function ChatSidebarSection({
 function CollapsibleSidebarGroup({
   label,
   first,
+  action,
   children,
 }: {
   label: string;
   /** Nothing above it in the list, so no space either. */
   first: boolean;
+  /** Right-aligned on the label's row, e.g. chat search. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -1287,7 +1287,7 @@ function CollapsibleSidebarGroup({
         <SidebarGroupLabel
           role="heading"
           aria-level={2}
-          className="mb-1 h-4 px-0"
+          className={cn("relative mb-1 h-4 px-0", action && "pr-7")}
         >
           <CollapsibleTrigger asChild>
             <UnstyledButton
@@ -1301,6 +1301,7 @@ function CollapsibleSidebarGroup({
               />
             </UnstyledButton>
           </CollapsibleTrigger>
+          {action}
         </SidebarGroupLabel>
         <CollapsibleContent>{children}</CollapsibleContent>
       </SidebarGroup>

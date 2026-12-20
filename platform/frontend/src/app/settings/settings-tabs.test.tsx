@@ -430,12 +430,17 @@ describe("the sidebar's settings groups", () => {
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
-  it("group them under Organization, Chat and apps, and Platform, in sentence case", () => {
+  it("group them in five groups of at most six, in sentence case", () => {
     expect(SETTINGS_SIDEBAR_GROUPS.map((group) => group.label)).toEqual([
       "Organization",
+      "People",
       "Chat and apps",
       "Platform",
+      "Infrastructure",
     ]);
+    for (const group of SETTINGS_SIDEBAR_GROUPS) {
+      expect(group.rows.length).toBeLessThanOrEqual(6);
+    }
     for (const row of rows) {
       expect(row.label.slice(1)).toBe(
         row.label.slice(1).replace(/ [A-Z][a-z]/g, (m) => m.toLowerCase()),
@@ -456,7 +461,7 @@ describe("the sidebar's settings groups", () => {
           group.label,
           group.rows.map((row) => row.label),
         ]),
-      ).toEqual([["Organization", ["Users", "Teams"]]]);
+      ).toEqual([["People", ["Users", "Teams"]]]);
     });
   });
 

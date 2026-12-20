@@ -52,23 +52,110 @@ import { RecordsTab } from "./_parts/records-tab";
 import { SettingsTab } from "./_parts/settings-tab";
 
 export default function DreamerPage() {
-  const { searchParams, setFilters } = useDataTableQueryParams();
+  const { searchParams } = useDataTableQueryParams();
+  const local = useLocalMode();
+  const tab = dreamerTabOf(searchParams.get("tab"));
+  return (
+    <PageLayout
+      title="Nocturne"
+      description={
+        local
+          ? "Rules, skills and setup changes found in your Claude Code sessions."
+          : "Rules, skills and setup changes found in the sessions people sent."
+      }
+      tabs={DREAMER_TABS.map(({ id, label }) => ({
+        label,
+        href: dreamerTabHref(searchParams, "/dreamer", id),
+        selected: id === tab,
+      }))}
+      actionButton={<DreamerRunControls />}
+    >
+      <DreamerBody />
+    </PageLayout>
+  );
+}
+
+/**
+ * The page's header controls: what the last run is doing or when it was,
+ * and Run (with how many sessions) or Stop. `plain` writes the run's state
+ * as a phrase ("Run 3: Done, 41 calls") rather than with middle dots.
+ */
+export function DreamerRunControls({ plain = false }: { plain?: boolean }) {
   const runs = useDreamerRuns();
   const startRun = useStartDreamerRun();
   const stopRun = useStopDreamerRun();
+  const local = useLocalMode();
+  const activeRun = runs.data?.find(isRunActive);
+  const lastRun = runs.data?.[0];
+  return (
+    <div className="flex items-center gap-2">
+      {lastRun && (
+        <span
+          className="flex max-w-40 items-center gap-1.5 truncate text-sm text-muted-foreground sm:max-w-80"
+          title={runStatusLabel(lastRun, plain ? ", " : undefined)}
+        >
+          {isRunActive(lastRun) && (
+            <Loader2 className="size-3.5 shrink-0 animate-spin" />
+          )}
+          <span className="truncate">{lastRunLabel(lastRun, plain)}</span>
+        </span>
+      )}
+      {activeRun ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={stopRun.isPending}
+          onClick={() => stopRun.mutate(activeRun.id)}
+        >
+          <Square className="size-4" />
+          <span>Stop</span>
+        </Button>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" disabled={startRun.isPending || runs.isPending}>
+              <Play className="size-4" />
+              <span>Run</span>
+              <ChevronDown className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {(local ? LOCAL_RUN_SESSIONS : RUN_SESSIONS).map((sessions) => (
+              <DropdownMenuItem
+                key={sessions}
+                onSelect={() => startRun.mutate(sessions)}
+              >
+                {local
+                  ? `Last ${sessions} sessions`
+                  : `Last ${sessions} sessions per person`}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The page under its header: the current tab's filters and list, or the
+ * settings. The tab comes from the URL.
+ */
+export function DreamerBody() {
+  const { searchParams, setFilters } = useDataTableQueryParams();
+  const runs = useDreamerRuns();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
   // The local app has one person: nobody else to filter by.
   const local = useLocalMode();
 
-  const tab = tabOf(searchParams.get("tab"));
+  const tab = dreamerTabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
   const kind = parseKindFilter(searchParams.get("kind"));
   const runIds = runs.data?.map((run) => run.id) ?? [];
   const runTab: RunTab | null =
     tab === "proposals" || tab === "insights" ? tab : null;
   const run = runTab && parseRunFilter(searchParams.get("run"), runTab, runIds);
-  const activeRun = runs.data?.find(isRunActive);
   const lastRun = runs.data?.[0];
   const hasActiveFilters =
     owner.kind !== "all" ||
@@ -123,80 +210,8 @@ export default function DreamerPage() {
     />
   );
 
-  // Each tab keeps the filters picked, and starts at its first page.
-  const tabHref = (id: TabId) => {
-    const params = new URLSearchParams(searchParams.toString());
-    for (const key of ["tab", "page", "pageSize"]) params.delete(key);
-    if (id !== "proposals") params.set("tab", id);
-    const query = params.toString();
-    return query ? `/dreamer?${query}` : "/dreamer";
-  };
-
   return (
-    <PageLayout
-      title="Nocturne"
-      description={
-        local
-          ? "Rules, skills and setup changes found in your Claude Code sessions."
-          : "Rules, skills and setup changes found in the sessions people sent."
-      }
-      tabs={TABS.map(({ id, label }) => ({
-        label,
-        href: tabHref(id),
-        selected: id === tab,
-      }))}
-      actionButton={
-        <div className="flex items-center gap-2">
-          {lastRun && (
-            <span
-              className="flex max-w-40 items-center gap-1.5 truncate text-sm text-muted-foreground sm:max-w-80"
-              title={runStatusLabel(lastRun)}
-            >
-              {isRunActive(lastRun) && (
-                <Loader2 className="size-3.5 shrink-0 animate-spin" />
-              )}
-              <span className="truncate">{lastRunLabel(lastRun)}</span>
-            </span>
-          )}
-          {activeRun ? (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={stopRun.isPending}
-              onClick={() => stopRun.mutate(activeRun.id)}
-            >
-              <Square className="size-4" />
-              <span>Stop</span>
-            </Button>
-          ) : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="sm"
-                  disabled={startRun.isPending || runs.isPending}
-                >
-                  <Play className="size-4" />
-                  <span>Run</span>
-                  <ChevronDown className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {(local ? LOCAL_RUN_SESSIONS : RUN_SESSIONS).map((sessions) => (
-                  <DropdownMenuItem
-                    key={sessions}
-                    onSelect={() => startRun.mutate(sessions)}
-                  >
-                    {local
-                      ? `Last ${sessions} sessions`
-                      : `Last ${sessions} sessions per person`}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-      }
-    >
+    <>
       {runTab && run && (
         <CollectionFilters>
           <FilterBar
@@ -284,7 +299,7 @@ export default function DreamerPage() {
       {runList && tab === "insights" && <InsightsTab {...runList} />}
       {tab === "records" && <RecordsTab owner={ownerQuery(owner, "records")} />}
       {tab === "settings" && <SettingsTab />}
-    </PageLayout>
+    </>
   );
 }
 
@@ -294,13 +309,15 @@ export default function DreamerPage() {
  * When the last run was; what it is doing or could not do, while it goes on
  * and when it failed or left something out.
  */
-function lastRunLabel(run: DreamerRun): string {
-  return run.status === "done" && !run.error
-    ? `Last run ${format(new Date(run.startedAt), "d MMM, HH:mm")}`
+function lastRunLabel(run: DreamerRun, plain: boolean): string {
+  if (run.status === "done" && !run.error)
+    return `Last run ${format(new Date(run.startedAt), "d MMM, HH:mm")}`;
+  return plain
+    ? `Run ${run.seq}: ${runStatusLabel(run, ", ")}`
     : `#${run.seq} · ${runStatusLabel(run)}`;
 }
 
-type TabId = "proposals" | "insights" | "records" | "settings";
+export type DreamerTabId = "proposals" | "insights" | "records" | "settings";
 
 /** The run select's value for what is up for review. */
 const RUN_FOR_REVIEW = "review";
@@ -322,13 +339,29 @@ const RUN_SESSIONS = [100, 300, 500];
  */
 const LOCAL_RUN_SESSIONS = [5, 20, 50, 100];
 
-const TABS: { id: TabId; label: string }[] = [
+export const DREAMER_TABS: { id: DreamerTabId; label: string }[] = [
   { id: "proposals", label: "Proposals" },
   { id: "insights", label: "Insights" },
   { id: "records", label: "Records" },
   { id: "settings", label: "Settings" },
 ];
 
-function tabOf(raw: string | null): TabId {
-  return TABS.find((tab) => tab.id === raw)?.id ?? "proposals";
+export function dreamerTabOf(raw: string | null): DreamerTabId {
+  return DREAMER_TABS.find((tab) => tab.id === raw)?.id ?? "proposals";
+}
+
+/**
+ * A tab's address on the page at `path`: it keeps the filters picked, and
+ * starts at its first page.
+ */
+export function dreamerTabHref(
+  searchParams: URLSearchParams,
+  path: string,
+  id: DreamerTabId,
+): string {
+  const params = new URLSearchParams(searchParams.toString());
+  for (const key of ["tab", "page", "pageSize"]) params.delete(key);
+  if (id !== "proposals") params.set("tab", id);
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 }

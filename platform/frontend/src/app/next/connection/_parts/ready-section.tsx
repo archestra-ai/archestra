@@ -44,7 +44,14 @@ export function ReadySection({
   const tiles = tilesOf(overview, canOpenGuardrails === true);
   if (tiles.length === 0) return null;
   return (
-    <Section title={connected ? "What your agents get" : "Ready for you now"}>
+    <Section
+      // Before connecting, say these are what connecting brings.
+      title={
+        connected
+          ? "What your agents get"
+          : "What your agents get once connected"
+      }
+    >
       <RowList>
         {tiles.map((tile) => {
           const status = connected

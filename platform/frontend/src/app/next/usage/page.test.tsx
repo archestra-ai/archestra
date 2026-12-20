@@ -1,12 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -24,7 +18,7 @@ import { useHasPermissions, usePermissionMap } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useTeamLimitAccess } from "@/lib/limits-access";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
-import UsagePage from "./page";
+import NextUsagePage from "./page";
 
 vi.mock("@/lib/navigation");
 vi.mock("@/lib/limits-access");
@@ -39,112 +33,47 @@ vi.mock("@/lib/integration-overrides", () => ({
 }));
 vi.mock("sonner");
 
-describe("Usage dashboard", () => {
-  it("shows the headline figures against the period before", async () => {
+describe("Usage on /next", () => {
+  it("puts the old page's body under the kit's page bar", async () => {
     show();
-    const spend = await tile("Billed spend");
-    await waitFor(() => expect(within(spend).getByText("$8.25")).toBeVisible());
-    // $8.25 now, $5.50 the hour before.
-    expect(within(spend).getByText("50% up on previous period")).toBeVisible();
-    expect(within(await tile("Requests")).getByText("10")).toBeVisible();
-    expect(within(await tile("Active people")).getByText("2")).toBeVisible();
-    const previous = requests.find(
-      (url) =>
-        url.pathname === "/api/statistics/costs" &&
-        url.searchParams.get("timeframe")?.startsWith("custom:"),
-    );
-    expect(previous).toBeDefined();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Usage" }),
+    ).toBeVisible();
+    // The old page's own title and description are not drawn again.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(
+      screen.queryByText(/what your organization spends on models/i),
+    ).toBeNull();
+    // The body: the explorer's view controls and its table.
+    expect(
+      await screen.findByRole("button", { name: "Explore example/model-a" }),
+    ).toBeVisible();
+    // The time range the body puts in the header lands in the bar.
+    const bar = screen.getByRole("banner");
+    expect(
+      within(bar).getByRole("button", { name: "Move range later" }),
+    ).toBeVisible();
   });
 
-  it("lists spend by model, and explores a model's people", async () => {
+  it("keeps the old description's links in the bar's menu", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePermissionMap).mockReturnValue({ "/llm/models": true });
+    show();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(
+      await screen.findByRole("menuitem", { name: /Token prices/ }),
+    ).toHaveAttribute("href", "/llm/models");
+    expect(
+      screen.getByRole("menuitem", { name: /Prometheus metrics/ }),
+    ).toHaveAttribute("target", "_blank");
+  });
+
+  it("offers Token prices only to a reader who can open Model Settings", async () => {
     const user = userEvent.setup();
     show();
-    const row = await screen.findByRole("button", {
-      name: "Explore example/model-a",
-    });
-    expect(screen.getByRole("columnheader", { name: /Model/ })).toBeVisible();
-    await user.click(row);
-    expect(await screen.findByText("Ada")).toBeVisible();
-    expect(
-      requests
-        .find((url) => url.pathname === "/api/statistics/model-usage")
-        ?.searchParams.get("model"),
-    ).toBe("example/model-a");
-    expect(
-      screen.getByRole("button", {
-        name: "View: Billed spend by person, example/model-a",
-      }),
-    ).toBeVisible();
-
-    await user.click(
-      screen.getByRole("button", { name: /^View: Billed spend by person/ }),
-    );
-    await user.click(await screen.findByRole("button", { name: "All models" }));
-    expect(
-      await screen.findByRole("button", {
-        name: "View: Billed spend by model",
-      }),
-    ).toBeVisible();
-  });
-
-  it("switches what it shows from the View panel", async () => {
-    const user = userEvent.setup();
-    models = [model(), { ...model("example/model-b"), cacheReadTokens: 6000 }];
-    show();
-    await screen.findByRole("button", { name: "Explore example/model-b" });
-    await user.click(
-      screen.getByRole("button", { name: "View: Billed spend by model" }),
-    );
-    await user.click(screen.getByRole("combobox", { name: "Show" }));
-    await user.click(
-      await screen.findByRole("option", { name: "Cache reads" }),
-    );
-    expect(
-      await screen.findByRole("button", { name: "View: Cache reads by model" }),
-    ).toBeVisible();
-    // 4,000 + 6,000 cache reads, in the table's foot row.
-    expect(await screen.findByText("10,000")).toBeVisible();
-  });
-
-  it("compares the rows picked in the table", async () => {
-    const user = userEvent.setup();
-    models = [model(), model("example/model-b", 2)];
-    show();
-    await screen.findByRole("button", { name: "Explore example/model-b" });
-    const box = screen.getByRole("checkbox", {
-      name: "Compare example/model-b in the chart",
-    });
-    await user.click(box);
-    expect(box).toBeChecked();
-    expect(
-      screen.getByRole("checkbox", { name: "Compare all in the chart" }),
-    ).toBePartiallyChecked();
-  });
-
-  it("offers a retry when usage can't be loaded", async () => {
-    failing = true;
-    show();
-    expect(
-      await screen.findByText("Could not load usage statistics"),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-  });
-
-  it("shows a team admin their teams' subscription estimate in place of people", async () => {
-    vi.mocked(useHasPermissions).mockImplementation(
-      (permissions) =>
-        ({
-          data: !("usage" in (permissions as object)),
-          isPending: false,
-        }) as ReturnType<typeof useHasPermissions>,
-    );
-    vi.mocked(useTeamLimitAccess).mockReturnValue({
-      ...teamAccess,
-      isTeamAdmin: true,
-    });
-    show();
-    expect(await tile("Subscription estimate")).toBeVisible();
-    expect(screen.queryByText("Active people")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await screen.findByRole("menuitem", { name: /Prometheus metrics/ });
+    expect(screen.queryByRole("menuitem", { name: /Token prices/ })).toBeNull();
   });
 });
 
@@ -184,16 +113,9 @@ function show() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <UsagePage />
+      <NextUsagePage />
     </QueryClientProvider>,
   );
-}
-
-async function tile(label: string) {
-  const term = await screen.findByText(label);
-  const box = term.closest<HTMLElement>('[data-slot="dashboard-tile"]');
-  if (!box) throw new Error(`No tile ${label}`);
-  return box;
 }
 
 const paginated = (data: unknown[]) => ({

@@ -689,12 +689,17 @@ fn pulse(entries: &mut [Entry]) {
 fn lines(state: &State) -> Vec<Entry> {
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
-        Contexts::Ready(_) => return not_set_up(state),
+        Contexts::Ready(_) => {
+            let mut entries = not_set_up(state);
+            switches(&mut entries);
+            return entries;
+        }
         Contexts::Unreadable(reason) => {
             let mut entries = local_app_entries(&state.local);
             entries.extend([Entry::Note(reason.clone()), Entry::Separator]);
             entries.push(version_note());
             entries.push(quit());
+            switches(&mut entries);
             return entries;
         }
     };
@@ -709,7 +714,9 @@ fn lines(state: &State) -> Vec<Entry> {
             .into_iter()
             .chain(first_upload(state).map(|_| Entry::Separator)),
     );
+    let hosts_from = entries.len();
     entries.extend(contexts.iter().map(|context| host_entry(context, state)));
+    let hosts = hosts_from..entries.len();
     entries.push(item(
         MANAGE_HOSTS.to_owned(),
         Action::ManageHosts,
@@ -804,7 +811,37 @@ fn lines(state: &State) -> Vec<Entry> {
     }
     entries.push(version_note());
     entries.push(quit());
+    // Only the lines of the hosts say that a connection is in work, fails
+    // or waits for the person, as the icon does: every other line is on or
+    // off.
+    for (index, entry) in entries.iter_mut().enumerate() {
+        if !hosts.contains(&index) {
+            switches(std::slice::from_mut(entry));
+        }
+    }
     entries
+}
+
+/// Gives each line, and each line under it, the sign of a switch:
+/// [`Sign::On`], or [`Sign::Off`] for every other state. The logo of a
+/// client that is not on this computer stays faint ([`Sign::Missing`]).
+fn switches(entries: &mut [Entry]) {
+    for entry in entries {
+        let icon = match entry {
+            Entry::Item { icon, .. } | Entry::Submenu { icon, .. } => icon.as_mut(),
+            Entry::Stated { icon, .. } => Some(icon),
+            _ => None,
+        };
+        if let Some(icon) = icon {
+            icon.sign = icon.sign.map(|sign| match sign {
+                Sign::On | Sign::Missing => sign,
+                _ => Sign::Off,
+            });
+        }
+        if let Entry::Submenu { entries, .. } = entry {
+            switches(entries);
+        }
+    }
 }
 
 /// This computer is connected to the current host, as far as the menu goes:
@@ -2119,6 +2156,75 @@ mod tests {
             faded: false,
             local: LocalApp::None,
         }
+    }
+
+    /// While a run connects the host, its line says so with the sign of
+    /// work, and pulses. Every other line is a switch, on or off: a client
+    /// in the run, one that waits for its sign-in, a starting or failed MCP
+    /// server.
+    #[test]
+    fn only_the_host_shows_a_connection_in_work() {
+        let mut waits = app("codex", "Codex", AppStatus::Connected);
+        waits.setup = Some(Setup {
+            sign_in_needed: true,
+            ..Setup::default()
+        });
+        let connecting = |faded: bool| State {
+            signs: true,
+            faded,
+            host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+            apps: vec![
+                app("claude-code", "Claude Code", AppStatus::Connecting),
+                waits.clone(),
+                app("opencode", "OpenCode", AppStatus::Connected),
+            ],
+            bridge: Bridge::Running {
+                servers: Some(vec![
+                    server("files", "running"),
+                    server("git", "starting"),
+                    server("web", "failed"),
+                    server("shell", "no_command"),
+                ]),
+            },
+            ..state()
+        };
+        fn signs(entries: &[Entry], found: &mut Vec<(String, Sign, bool)>) {
+            for entry in entries {
+                let (label, icon) = match entry {
+                    Entry::Item { label, icon, .. } | Entry::Submenu { label, icon, .. } => {
+                        (label, icon.as_ref())
+                    }
+                    Entry::Stated { label, icon, .. } => (label, Some(icon)),
+                    _ => continue,
+                };
+                if let Some(Icon {
+                    sign: Some(sign),
+                    faded,
+                    ..
+                }) = icon
+                {
+                    found.push((label.clone(), *sign, *faded));
+                }
+                if let Entry::Submenu { entries, .. } = entry {
+                    signs(entries, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        signs(&menu(&connecting(true)), &mut found);
+        assert_eq!(
+            found,
+            [
+                ("acme.example.com".to_owned(), Sign::Working, true),
+                ("Claude Code".to_owned(), Sign::Off, false),
+                ("Codex".to_owned(), Sign::Off, false),
+                ("OpenCode".to_owned(), Sign::On, false),
+                ("files".to_owned(), Sign::On, false),
+                ("git".to_owned(), Sign::Off, false),
+                ("web".to_owned(), Sign::Off, false),
+                ("shell".to_owned(), Sign::Off, false),
+            ]
+        );
     }
 
     /// The menu as text: one line for each entry, submenus indented, the

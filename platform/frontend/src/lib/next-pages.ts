@@ -81,6 +81,8 @@ function isNextPath(pathname: string) {
 }
 
 function oldPathOf(pathname: string): string | null {
+  // Tests that mock navigation can leave the path out.
+  if (!pathname) return null;
   const moved = MOVED.find(([, next]) => next === pathname);
   if (moved) return moved[0];
   if (!pathname.startsWith(`${NEXT}/`)) return null;

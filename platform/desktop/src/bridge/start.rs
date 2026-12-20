@@ -134,6 +134,7 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
         open_browser: !args.no_open,
         setup_code: args.setup_code,
         background: false,
+        home: None,
     }))?;
     info!(config = %config_path.display(), "the config file is ready");
     if let Some((home, target)) = target {

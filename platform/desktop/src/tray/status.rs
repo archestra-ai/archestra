@@ -10,8 +10,7 @@
 //!
 //! The words follow one rule: each fact once. The title says what the
 //! person does now, or what happened. The body is there only when it adds
-//! a reason or a next step. The code of the approval stands alone under the
-//! body. A row has a note only when its step needs the person or failed,
+//! a reason or a next step. A row has a note only when its step needs the person or failed,
 //! and the body does not say it already. A state word says what happened
 //! to that step.
 //!
@@ -187,27 +186,21 @@ impl StepState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Approval {
     state: StepState,
-    /// The code that the person compares with the browser.
-    code: Option<String>,
     url: Option<String>,
     /// The browser did not open: the person opens the address by hand.
     by_hand: bool,
 }
 
 impl Approval {
-    /// The note of the approval in a menu, which has no body: the code to
-    /// compare, and the address when the browser did not open. The tray icon
-    /// shows no notification, so the menu is the one place that has the
-    /// address: a long line is better than none.
+    /// The note of the approval in a menu, which has no body: the address
+    /// when the browser did not open. The tray icon shows no notification,
+    /// so the menu is the one place that has the address: a long line is
+    /// better than none.
     fn menu_note(&self) -> Option<String> {
-        match (&self.code, self.url.as_ref().filter(|_| self.by_hand)) {
-            (Some(code), Some(url)) => Some(format!(
-                "Open {url} in the browser and check that the page shows the code {code}."
-            )),
-            (Some(code), None) => Some(format!("Check that the page shows the code {code}.")),
-            (None, Some(url)) => Some(format!("Open {url} in the browser.")),
-            (None, None) => None,
-        }
+        self.url
+            .as_ref()
+            .filter(|_| self.by_hand)
+            .map(|url| format!("Open {url} in the browser."))
     }
 }
 
@@ -743,15 +736,11 @@ pub struct View {
     pub title: String,
     /// A reason or a next step. `None`: the title says it all.
     pub body: Option<String>,
-    /// The code that the person compares with the browser, alone on its
-    /// line under the body.
-    pub code: Option<String>,
     /// The address of the approval, when the browser did not open: on its
-    /// line under the code, with a button that copies it.
+    /// line under the body, with a button that copies it.
     pub address: Option<String>,
     /// The body in one style of text, for a notification and a dialog of
-    /// the desktop: the code in its sentence, the address on a line of its
-    /// own.
+    /// the desktop: the address on a line of its own.
     pub plain_body: Option<String>,
     pub rows: Vec<Row>,
     pub running: bool,
@@ -765,7 +754,7 @@ pub struct View {
 pub struct Prompt {
     /// The summary of the notification: the title of the status.
     pub title: String,
-    /// Its text: the body of the status, with the code in its sentence.
+    /// Its text: the body of the status.
     pub body: String,
 }
 
@@ -774,7 +763,6 @@ struct Words {
     title: String,
     body: Option<String>,
     plain_body: Option<String>,
-    code: Option<String>,
     address: Option<String>,
 }
 
@@ -784,7 +772,6 @@ impl Words {
             title,
             body: None,
             plain_body: None,
-            code: None,
             address: None,
         }
     }
@@ -805,7 +792,6 @@ impl RunStatus {
         Self {
             approval: Some(Approval {
                 state: StepState::Waiting,
-                code: None,
                 url: None,
                 by_hand: false,
             }),
@@ -1160,7 +1146,7 @@ impl RunStatus {
             self.closing.clear();
         }
         match event["event"].as_str().unwrap_or_default() {
-            "approval" => self.on_approval(state, field("url"), field("code")),
+            "approval" => self.on_approval(state, field("url")),
             "app" => self.on_app(&event, state),
             "part" => {
                 let detail = field("detail");
@@ -1253,10 +1239,9 @@ impl RunStatus {
         }
     }
 
-    fn on_approval(&mut self, state: &str, url: Option<String>, code: Option<String>) {
+    fn on_approval(&mut self, state: &str, url: Option<String>) {
         let approval = self.approval.get_or_insert(Approval {
             state: StepState::Waiting,
-            code: None,
             url: None,
             by_hand: false,
         });
@@ -1268,9 +1253,6 @@ impl RunStatus {
         };
         if url.is_some() {
             approval.url = url;
-        }
-        if code.is_some() {
-            approval.code = code;
         }
     }
 
@@ -1514,7 +1496,6 @@ impl RunStatus {
                     title: end.title.clone(),
                     plain_body: body.clone(),
                     body,
-                    code: None,
                     address: None,
                 }
             }
@@ -1531,7 +1512,6 @@ impl RunStatus {
         View {
             title: words.title,
             body,
-            code: words.code,
             address: words.address,
             plain_body,
             rows,
@@ -1546,7 +1526,8 @@ impl RunStatus {
 
     /// The rows of one app, for the lines of its menu while the run goes
     /// on: the approval, then the parts and the sign-in of that app. A menu
-    /// has no body: the approval in work has the code as its note.
+    /// has no body: the approval in work has the address as its note when
+    /// the browser did not open.
     pub fn rows_of(&self, app: &str) -> Vec<Row> {
         let mut rows = self.rows(Some(app), None);
         if let (Some(approval), Some(first)) = (&self.approval, rows.first_mut())
@@ -1669,8 +1650,7 @@ impl RunStatus {
     }
 
     /// What the person must do now for the run, for a notification: the
-    /// approval in the browser,
-    /// with the code to compare, or the sign-in to the MCP gateway. `None`:
+    /// approval in the browser, or the sign-in to the MCP gateway. `None`:
     /// nothing waits for the person.
     pub fn prompt(&self) -> Option<Prompt> {
         if !self.is_running() {
@@ -1697,16 +1677,6 @@ impl RunStatus {
             .as_ref()
             .filter(|approval| self.is_running() && approval.state == StepState::Working)
             .and_then(|approval| approval.url.clone())
-    }
-
-    /// The code to compare with the browser while the approval waits for
-    /// the person, as the run said it. `None`: no approval waits, or the
-    /// run did not say its code yet.
-    pub fn waiting_code(&self) -> Option<String> {
-        self.approval
-            .as_ref()
-            .filter(|approval| self.is_running() && approval.state == StepState::Working)
-            .and_then(|approval| approval.code.clone())
     }
 
     /// The app, or the apps of the run: "your apps" before they are known.
@@ -1773,32 +1743,19 @@ impl RunStatus {
         }
     }
 
-    /// The words of the approval in the browser: the code to compare under
-    /// them, and the address when the person opens it by hand.
+    /// The words of the approval in the browser, and the address when the
+    /// person opens it by hand.
     fn approve(&self, approval: &Approval, name: &str) -> Words {
         let address = approval.url.clone().filter(|_| approval.by_hand);
-        let code = approval.code.clone();
-        let (body, plain_body) = match (&address, &code) {
-            (Some(url), Some(code)) => (
-                "The browser did not open. Open the address below in it, check that the page shows this code, then approve there.".to_owned(),
-                format!(
-                    "The browser did not open. Open the address below in it, check that the page shows the code {code}, then approve there.\n{url}"
-                ),
-            ),
-            (Some(url), None) => (
-                "The browser did not open. Open the address below in it, then approve there."
+        let (body, plain_body) = match &address {
+            Some(url) => (
+                "The browser did not open. Open the address below in a browser on this computer, then approve there."
                     .to_owned(),
                 format!(
-                    "The browser did not open. Open the address below in it, then approve there.\n{url}"
+                    "The browser did not open. Open the address below in a browser on this computer, then approve there.\n{url}"
                 ),
             ),
-            (None, Some(code)) => (
-                format!("To connect {name}, check that the page shows this code, then approve there."),
-                format!(
-                    "To connect {name}, check that the page shows the code {code}, then approve there."
-                ),
-            ),
-            (None, None) => {
+            None => {
                 let text = format!("{} opens your browser to connect {name}.", self.product);
                 (text.clone(), text)
             }
@@ -1807,7 +1764,6 @@ impl RunStatus {
             title: APPROVE_TITLE.to_owned(),
             body: Some(body),
             plain_body: Some(plain_body),
-            code,
             address,
         }
     }
@@ -1841,7 +1797,7 @@ pub fn setup_needs_person(setup: &Setup) -> bool {
 }
 
 /// The keys of an event whose values are no text for a person: what kind
-/// of event it is, its state, ids, an address, the code of an approval.
+/// of event it is, its state, ids, an address, the exit code.
 const EVENT_IDS: [&str; 7] = ["event", "state", "level", "app", "part", "url", "code"];
 
 /// Names `product` in every text of an event ([`branded`]).
@@ -1990,25 +1946,24 @@ mod tests {
             .collect()
     }
 
-    /// The title, the body and the code, as the window shows them.
-    /// The title, the body and the code of a window.
+    /// The title, the body and the address, as the window shows them.
     type Shown = (String, Option<String>, Option<String>);
     type Wanted<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
     fn words(view: &View) -> Shown {
-        (view.title.clone(), view.body.clone(), view.code.clone())
+        (view.title.clone(), view.body.clone(), view.address.clone())
     }
 
-    fn owned(title: &str, body: Option<&str>, code: Option<&str>) -> Shown {
+    fn owned(title: &str, body: Option<&str>, address: Option<&str>) -> Shown {
         (
             title.to_owned(),
             body.map(str::to_owned),
-            code.map(str::to_owned),
+            address.map(str::to_owned),
         )
     }
 
     const STARTED: &str = r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"},{"part":"proxy","label":"LLM proxy"},{"part":"skills","label":"Skills"},{"part":"plugins","label":"Plugins"},{"part":"launch","label":"Launch check"}]}"#;
-    const WAITING: &str = r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1","code":"ABCD-1234"}"#;
+    const WAITING: &str = r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1"}"#;
 
     /// The table of the state words: each step says what happened to it,
     /// and no word is "Done".
@@ -2157,7 +2112,7 @@ mod tests {
             status,
             &[
                 r#"{"event":"line","level":"say","text":"Looking for apps on this computer that connect to acme.example.com..."}"#,
-                r#"{"event":"line","level":"say","text":"Approve the connection in the browser:\nhttps://acme.example.com/connection/approve?request=r1\nMake sure the code ABCD-1234 matches the code in the browser.\n\nWaiting for approval..."}"#,
+                r#"{"event":"line","level":"say","text":"Approve the connection in the browser:\nhttps://acme.example.com/connection/approve?request=r1\n\nWaiting for approval..."}"#,
                 WAITING,
             ],
         );
@@ -2166,13 +2121,11 @@ mod tests {
             words(&view),
             owned(
                 "Approve in your browser",
-                Some(
-                    "To connect Claude Code, check that the page shows this code, then approve there."
-                ),
-                Some("ABCD-1234")
+                Some("Acme AI opens your browser to connect Claude Code."),
+                None
             )
         );
-        // The code is under the body, not in a note.
+        // No note: the browser opened the page.
         assert_eq!(rows(&view), ["Approval in the browser | Waiting for you"]);
         assert!(view.rows[0].attention);
         // No address in the window: the browser opened it.
@@ -2264,7 +2217,6 @@ mod tests {
                 "Looking for apps on this computer that connect to acme.example.com...",
                 "Approve the connection in the browser:",
                 "https://acme.example.com/connection/approve?request=r1",
-                "Make sure the code ABCD-1234 matches the code in the browser.",
                 "Waiting for approval...",
                 "Approved.",
                 "Authenticated.",
@@ -2303,18 +2255,16 @@ mod tests {
         let disconnect = || RunStatus::disconnect(CLAUDE, "Acme AI");
         let setup_body = "It is set up, and finishes connecting when you first use it.";
         let table: Vec<(Shown, Wanted)> = vec![
-            // Connect, approval waits, code known.
+            // Connect, approval waits, the page is known.
             (
                 words(&applied(connect(), &[WAITING]).view()),
                 (
                     "Approve in your browser",
-                    Some(
-                        "To connect Claude Code, check that the page shows this code, then approve there.",
-                    ),
-                    Some("ABCD-1234"),
+                    Some("Acme AI opens your browser to connect Claude Code."),
+                    None,
                 ),
             ),
-            // Connect, approval waits, no code yet.
+            // Connect, approval waits, before the page is known.
             (
                 words(&connect().view()),
                 (
@@ -2329,9 +2279,9 @@ mod tests {
                 (
                     "Approve in your browser",
                     Some(
-                        "The browser did not open. Open the address below in it, check that the page shows this code, then approve there.",
+                        "The browser did not open. Open the address below in a browser on this computer, then approve there.",
                     ),
-                    Some("ABCD-1234"),
+                    Some("https://acme.example.com/connection/approve?request=r1"),
                 ),
             ),
             // Connect, after the approval.
@@ -2524,8 +2474,8 @@ mod tests {
                 ),
             ),
         ];
-        for (got, (title, body, code)) in table {
-            assert_eq!(got, owned(title, body, code));
+        for (got, (title, body, address)) in table {
+            assert_eq!(got, owned(title, body, address));
             assert!(
                 !got.0.ends_with('.'),
                 "no title ends with a period: {}",
@@ -2543,7 +2493,7 @@ mod tests {
             words(&applied(several.clone(), &[WAITING]).view())
                 .1
                 .as_deref(),
-            Some("To connect your apps, check that the page shows this code, then approve there.")
+            Some("Acme AI opens your browser to connect your apps.")
         );
         let started = applied(
             several,
@@ -2678,7 +2628,7 @@ mod tests {
                 "Cancelled. Claude Code stays set up, and finishes connecting when you first use it."
             )
         );
-        // The browser did not open, and the program sent no code.
+        // The browser did not open.
         let by_hand = applied(
             RunStatus::connect(Some(CLAUDE), "Acme AI"),
             &[
@@ -2688,18 +2638,15 @@ mod tests {
         );
         let view = by_hand.view();
         assert_eq!(
+            (view.body.as_deref(), view.address.as_deref()),
             (
-                view.body.as_deref(),
-                view.code.as_deref(),
-                view.address.as_deref()
-            ),
-            (
-                Some("The browser did not open. Open the address below in it, then approve there."),
-                None,
+                Some(
+                    "The browser did not open. Open the address below in a browser on this computer, then approve there."
+                ),
                 Some("https://acme.example.com/connection/approve?request=r1")
             )
         );
-        // With no code, the menu has the address.
+        // The menu has the address.
         assert_eq!(
             by_hand.rows_of("claude-code")[0].note.as_deref(),
             Some("Open https://acme.example.com/connection/approve?request=r1 in the browser.")
@@ -2716,9 +2663,9 @@ mod tests {
         );
     }
 
-    /// The browser did not open: the address under the code, with a button
-    /// that copies it; the plain body of a notification has the code in its
-    /// sentence and the address on its own line.
+    /// The browser did not open: the address under the body, with a button
+    /// that copies it; the plain body of a notification has the address on
+    /// its own line.
     #[test]
     fn a_browser_that_did_not_open_shows_the_address_and_a_copy_button() {
         let status = applied(
@@ -2729,35 +2676,31 @@ mod tests {
             ],
         );
         let view = status.view();
-        assert_eq!(view.code.as_deref(), Some("ABCD-1234"));
         assert_eq!(
             view.address.as_deref(),
             Some("https://acme.example.com/connection/approve?request=r1")
         );
         assert_eq!(rows(&view), ["Approval in the browser | Waiting for you"]);
         assert!(view.can_cancel && view.address.is_some());
-        // The menu has the code and the address: no notification carries
-        // the address.
+        // The menu has the address: no notification carries it.
         assert_eq!(
             status.rows_of("claude-code")[0].note.as_deref(),
-            Some(
-                "Open https://acme.example.com/connection/approve?request=r1 in the browser and check that the page shows the code ABCD-1234."
-            )
+            Some("Open https://acme.example.com/connection/approve?request=r1 in the browser.")
         );
         assert_eq!(
             view.plain_body.as_deref(),
             Some(
-                "The browser did not open. Open the address below in it, check that the page shows the code ABCD-1234, then approve there.\nhttps://acme.example.com/connection/approve?request=r1"
+                "The browser did not open. Open the address below in a browser on this computer, then approve there.\nhttps://acme.example.com/connection/approve?request=r1"
             )
         );
         // After the approval the address goes, and its button.
         let view = applied(status, &[r#"{"event":"approval","state":"approved"}"#]).view();
-        assert_eq!((&view.code, &view.address), (&None, &None));
+        assert_eq!(view.address, None);
         assert!(view.can_cancel);
     }
 
     /// A notification asks for the steps of the person: its summary is the title, its text
-    /// the body with the code in the sentence.
+    /// the body.
     #[test]
     fn the_prompt_names_what_the_person_must_do_now() {
         let status = RunStatus::connect(Some(CLAUDE), "Acme AI");
@@ -2776,23 +2719,9 @@ mod tests {
             })
         );
         let status = applied(status, &[WAITING]);
-        // The menu has no body: the approval has the code as its note.
-        assert_eq!(
-            status.rows_of("claude-code")[0].note.as_deref(),
-            Some("Check that the page shows the code ABCD-1234.")
-        );
-        assert_eq!(
-            status.view().rows[0].note,
-            None,
-            "the window has the code under its body"
-        );
-        assert_eq!(
-            status.prompt(),
-            Some(Prompt {
-                title: "Approve in your browser".to_owned(),
-                body: "To connect Claude Code, check that the page shows the code ABCD-1234, then approve there.".to_owned(),
-            })
-        );
+        // The browser opened the page: no note.
+        assert_eq!(status.rows_of("claude-code")[0].note, None);
+        assert_eq!(status.view().rows[0].note, None);
         let status = applied(
             status,
             &[
@@ -3328,22 +3257,20 @@ mod tests {
             on,
             &[
                 r#"{"event":"app","app":"claude-code","state":"connected"}"#,
-                r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#,
+                r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a"}"#,
             ],
         );
         assert_eq!(
             words(&asked.view()),
             owned(
                 "Approve in your browser",
-                Some(
-                    "To connect your clients, check that the page shows this code, then approve there."
-                ),
-                Some("ABCD-1234")
+                Some("Acme AI opens your browser to connect your clients."),
+                None
             )
         );
         assert_eq!(
             asked.prompt().map(|prompt| prompt.body),
-            Some("To connect your clients, check that the page shows the code ABCD-1234, then approve there.".to_owned())
+            Some("Acme AI opens your browser to connect your clients.".to_owned())
         );
         assert_eq!(
             rows(&asked.view())[..2],

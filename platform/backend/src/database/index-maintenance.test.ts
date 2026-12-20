@@ -4,6 +4,7 @@ import db from "@/database";
 import {
   createAgentToolsIndexes,
   createInteractionsIndexes,
+  createMcpToolCallsIndexes,
   createMcpServerIndexes,
   dropLegacyPayloadTrgmIndexes,
   isModelHistoryIndexReady,
@@ -258,6 +259,7 @@ describe("createInteractionsIndexes", () => {
   const passthroughName = "interactions_passthrough_virtual_key_id_idx";
   const modelHistoryName = "interactions_model_created_at_idx";
   const mediaCostName = "interactions_media_cost_unavailable_idx";
+  const userActivityName = "interactions_user_activity_idx";
   const options = {
     concurrently: false,
     client: {
@@ -271,6 +273,7 @@ describe("createInteractionsIndexes", () => {
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${passthroughName}"`));
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${modelHistoryName}"`));
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${mediaCostName}"`));
+    await db.execute(sql.raw(`DROP INDEX IF EXISTS "${userActivityName}"`));
   });
 
   test("creates the missing-preview index, then recognizes it on the next boot", async () => {
@@ -279,6 +282,7 @@ describe("createInteractionsIndexes", () => {
       [passthroughName]: "created",
       [mediaCostName]: "created",
       [modelHistoryName]: "created",
+      [userActivityName]: "created",
     });
     expect(await indexDefinition(name)).toBe(
       `CREATE INDEX ${name} ON public.interactions USING btree (created_at, id) WHERE ((session_preview IS NULL) AND (encrypted_chat_conversation_id IS NULL))`,
@@ -292,6 +296,7 @@ describe("createInteractionsIndexes", () => {
       [passthroughName]: "already_valid",
       [mediaCostName]: "already_valid",
       [modelHistoryName]: "already_valid",
+      [userActivityName]: "already_valid",
     });
     expect(await indexOid(name)).toBe(oid);
     expect(await advisoryLockCount()).toBe(0);
@@ -328,6 +333,48 @@ describe("createInteractionsIndexes", () => {
       "already_valid",
     );
     expect(await indexOid(mediaCostName)).toBe(oid);
+  });
+});
+
+describe("activity indexes", () => {
+  const interactionsName = "interactions_user_activity_idx";
+  const toolCallsName = "mcp_tool_calls_user_activity_idx";
+  const options = {
+    concurrently: false,
+    client: {
+      query: (text: string, values?: unknown[]) =>
+        db.$client.query(text, values),
+    },
+  };
+
+  beforeEach(async () => {
+    await db.execute(sql.raw(`DROP INDEX IF EXISTS "${interactionsName}"`));
+    await db.execute(sql.raw(`DROP INDEX IF EXISTS "${toolCallsName}"`));
+  });
+
+  test("builds a person's LLM calls in time order, with what Last active reads", async () => {
+    expect((await createInteractionsIndexes(options))[interactionsName]).toBe(
+      "created",
+    );
+    expect(await indexDefinition(interactionsName)).toBe(
+      `CREATE INDEX ${interactionsName} ON public.interactions USING btree (user_id, created_at) INCLUDE (external_agent_id, profile_id, source, passthrough_virtual_key_id) WHERE (run_id IS NULL)`,
+    );
+    expect((await createInteractionsIndexes(options))[interactionsName]).toBe(
+      "already_valid",
+    );
+  });
+
+  test("builds a person's gateway calls in time order, then leaves it alone", async () => {
+    expect(await createMcpToolCallsIndexes(options)).toEqual({
+      [toolCallsName]: "created",
+    });
+    expect(await indexDefinition(toolCallsName)).toBe(
+      `CREATE INDEX ${toolCallsName} ON public.mcp_tool_calls USING btree (user_id, created_at) INCLUDE (oauth_client_id, agent_id, source, auth_method) WHERE (run_id IS NULL)`,
+    );
+    expect(await createMcpToolCallsIndexes(options)).toEqual({
+      [toolCallsName]: "already_valid",
+    });
+    expect(await advisoryLockCount()).toBe(0);
   });
 });
 

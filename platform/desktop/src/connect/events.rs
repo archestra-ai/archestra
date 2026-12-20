@@ -7,7 +7,7 @@
 //! them): a field may be added, none renamed.
 //!
 //! ```text
-//! {"event":"approval","state":"waiting","url":"…","code":"ABCD-1234"}   waiting, approved, declined, expired
+//! {"event":"approval","state":"waiting","url":"…"}   waiting, approved, declined, expired
 //! {"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"},…],"signIn":true,"disconnect":true}
 //! {"event":"part","app":"…","part":"tools","state":"working"}   working, done, needs_step, failed (+ "detail")
 //! {"event":"signIn","app":"…","state":"waiting"}       signing_out, signed_out, sign_out_failed, waiting, done, failed, skipped (+ "detail")
@@ -121,9 +121,6 @@ pub enum Event {
     Approval {
         state: ApprovalState,
         url: Option<String>,
-        /// With `waiting`: the code the person compares with the one in
-        /// the browser.
-        code: Option<String>,
     },
     App {
         app: String,
@@ -228,7 +225,7 @@ impl Event {
             fields.push((name, value.to_string()));
         };
         match self {
-            Self::Approval { state, url, code } => {
+            Self::Approval { state, url } => {
                 put("event", json!("approval"));
                 put(
                     "state",
@@ -241,9 +238,6 @@ impl Event {
                 );
                 if let Some(url) = url {
                     put("url", json!(clean(url)));
-                }
-                if let Some(code) = code {
-                    put("code", json!(clean(code)));
                 }
             }
             Self::App {
@@ -443,7 +437,6 @@ mod tests {
         stream.emit(&Event::Approval {
             state: ApprovalState::Waiting,
             url: Some("https://archestra.example.com/connection/approve?request=r1".to_owned()),
-            code: Some("ABCD-1234".to_owned()),
         });
         stream.emit(&Event::started(
             "claude-code",
@@ -495,7 +488,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                r#"{"event":"approval","state":"waiting","url":"https://archestra.example.com/connection/approve?request=r1","code":"ABCD-1234"}"#,
+                r#"{"event":"approval","state":"waiting","url":"https://archestra.example.com/connection/approve?request=r1"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"},{"part":"proxy","label":"LLM proxy"}],"signIn":true}"#,
                 r#"{"event":"app","app":"pi","label":"Pi","state":"started","parts":[{"part":"proxy","label":"LLM proxy"}]}"#,
                 r#"{"event":"part","app":"claude-code","part":"plugins","state":"needs_step","detail":"Run 'claude plugin install x'."}"#,

@@ -3,7 +3,12 @@ import db, { schema } from "@/database";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ConnectionSetupModel from "@/models/connection-setup";
-import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import {
+  authenticateArchestraCliConnectToken,
+  issueArchestraCliGrant,
+  issueArchestraCliGrantForSetups,
+} from "@/services/archestra-cli-grant";
+import { desktopDeviceRegistrationService } from "@/services/desktop-mcp/desktop-device-registration";
 import type { User } from "@/types";
 import connectedDeviceRoutes from "./connected-device.routes";
 
@@ -59,4 +64,34 @@ export async function signInTestApp(params: {
     grantId: attached?.oauthGrantId ?? "",
     connectToken: grant.access_token,
   };
+}
+
+/**
+ * Signs the app in on a computer with nothing to set up, and registers the
+ * device of that sign-in with no key, as the program does.
+ */
+export async function signInWithNoApp(params: {
+  organizationId: string;
+  userId: string;
+  deviceName: string;
+}): Promise<{ grantId: string; connectToken: string; tunnelId: string }> {
+  const granted = await issueArchestraCliGrant({
+    userId: params.userId,
+    organizationId: params.organizationId,
+    deviceName: params.deviceName,
+    platform: "linux",
+    setups: [],
+  });
+  const { grantId } = await authenticateArchestraCliConnectToken(
+    granted.access_token,
+  );
+  const { tunnelId } = await desktopDeviceRegistrationService.registerForGrant({
+    userId: params.userId,
+    organizationId: params.organizationId,
+    grantId,
+    deviceName: params.deviceName,
+    platform: "linux",
+    withoutKey: true,
+  });
+  return { grantId, connectToken: granted.access_token, tunnelId };
 }

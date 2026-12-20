@@ -603,7 +603,7 @@ describe("Connect under /next (the app's sign-in request)", () => {
           gateway: null,
           plugins: null,
           deviceName: "work-laptop",
-          userCode: "WXYZ-2345",
+          startedElsewhere: false,
           expiresAt: "2099-01-01T00:00:00Z",
           kind: "batch",
           signIn: true,
@@ -627,12 +627,16 @@ describe("Connect under /next (the app's sign-in request)", () => {
     );
   });
 
-  it("asks to approve the sign-in, says why until the code is checked, then shows the computer connecting", async () => {
+  it("asks to approve the sign-in, then shows the computer connecting", async () => {
     render(<ConnectionPage />);
 
     const approval = screen.getByRole("region", { name: "Approve sign-in" });
-    expect(await within(approval).findByText("WXYZ-2345")).toBeVisible();
-    expect(within(approval).getByText("work-laptop")).toBeVisible();
+    expect(
+      await within(approval).findByText("Connect work-laptop"),
+    ).toBeVisible();
+    expect(
+      within(approval).queryByText("Started from another network"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
@@ -645,12 +649,6 @@ describe("Connect under /next (the app's sign-in request)", () => {
       name: "Connect this computer",
     });
     await userEvent.click(connect);
-    expect(within(approval).getByRole("alert")).toHaveTextContent(
-      "Check that the code matches",
-    );
-
-    await userEvent.click(within(approval).getByRole("checkbox"));
-    await userEvent.click(connect);
 
     await vi.waitFor(() =>
       expect(routerReplace).toHaveBeenCalledWith("/next/connection"),
@@ -659,6 +657,32 @@ describe("Connect under /next (the app's sign-in request)", () => {
     expect(devices).toHaveTextContent("Connecting…");
     expect(
       screen.getByText("The app is connecting the agents on your computer…"),
+    ).toBeVisible();
+  });
+
+  it("warns when the sign-in started from another network", async () => {
+    api.use(
+      http.get(`${origin}/api/client-connections/request-1`, () =>
+        HttpResponse.json({
+          id: "request-1",
+          clientId: "claude-code",
+          platform: "macos",
+          exclude: [],
+          gateway: null,
+          plugins: null,
+          deviceName: "work-laptop",
+          startedElsewhere: true,
+          expiresAt: "2099-01-01T00:00:00Z",
+          kind: "batch",
+          signIn: true,
+          clients: [],
+        }),
+      ),
+    );
+    render(<ConnectionPage />);
+    const approval = screen.getByRole("region", { name: "Approve sign-in" });
+    expect(
+      await within(approval).findByText("Started from another network"),
     ).toBeVisible();
   });
 

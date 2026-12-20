@@ -4,7 +4,15 @@ import {
 } from "@archestra/shared/connection-setup";
 import { SETUP_STOPPED_EXIT_CODE } from "../types";
 
-/** Public bootstrap: secrets stay in process memory; only the approved script reaches disk. */
+/**
+ * Public bootstrap: secrets stay in process memory; only the approved script
+ * reaches disk.
+ *
+ * No route serves it any more, and it speaks the old protocol: it starts a
+ * request with no loopback redirect and polls `/api/client-connections/poll`,
+ * which answers 410 now. A port to the `archestra` app must move it to the
+ * loopback sign-in (`routes/client-connection/README.md`).
+ */
 export const CLIENT_CONNECTION_INSTALLER = String.raw`#!/usr/bin/env node
 const { spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');

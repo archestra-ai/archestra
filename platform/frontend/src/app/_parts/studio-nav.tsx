@@ -1,13 +1,11 @@
 "use client";
 
-import type { DocumentBoot } from "@archestra/shared/document-boot";
 import {
   AppWindow,
   Bot,
   Boxes,
   CircleDollarSign,
   DoorOpen,
-  FileText,
   FolderKanban,
   Gauge,
   Layers,
@@ -16,7 +14,6 @@ import {
   MessageCircle,
   MessagesSquare,
   Network,
-  Plug,
   Puzzle,
   Route,
   Settings,
@@ -123,19 +120,6 @@ export function isNavItemPermitted(
   return permissionMap[item.url] ?? true;
 }
 
-/**
- * Whether the deployment turns on the page an item opens. Rooms exist only
- * where the deployment turns them on, so elsewhere their rows are not offered
- * at all.
- */
-export function isNavItemTurnedOn(
-  item: NavItem,
-  env: DocumentBoot["env"],
-): boolean {
-  if (item.url === "/rooms") return env.roomsEnabled === true;
-  return true;
-}
-
 // Items of the Chats tab (flat list above Recents)
 export const chatsNavItems: NavItem[] = [
   {
@@ -211,6 +195,14 @@ export const contentNavGroups: NavGroup[] = [
         url: "/plugins",
         icon: Puzzle,
         customIsActive: (pathname: string) => pathname.startsWith("/plugins"),
+      },
+      {
+        // Knowledge Bases, Connectors and Files share a tab bar
+        // (KnowledgePageLayout), so one row covers all three.
+        title: "Knowledge Base",
+        url: "/knowledge/knowledge-bases",
+        icon: Library,
+        customIsActive: (pathname: string) => pathname.startsWith("/knowledge"),
       },
     ],
   },
@@ -298,37 +290,6 @@ export const contentNavGroups: NavGroup[] = [
     ],
   },
   {
-    id: "knowledge",
-    label: "Knowledge",
-    // Three tabs of one page, each a row of its own so each is one click away.
-    items: [
-      {
-        title: "Connectors",
-        url: "/knowledge/connectors",
-        icon: Plug,
-        tooltipLabel: "Knowledge connectors",
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/connectors"),
-      },
-      {
-        title: "Files",
-        url: "/knowledge/files",
-        icon: FileText,
-        tooltipLabel: "Knowledge files",
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/files"),
-      },
-      {
-        title: "Knowledge bases",
-        url: "/knowledge/knowledge-bases",
-        icon: Library,
-        customIsActive: (pathname: string) =>
-          pathname === "/knowledge" ||
-          pathname.startsWith("/knowledge/knowledge-bases"),
-      },
-    ],
-  },
-  {
     // Looking back at what happened: what was used and what it cost, and
     // every event.
     id: "insights",
@@ -351,8 +312,6 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/consults/logs"),
       },
       {
-        // Shown only where the deployment turns dreamer on
-        // (`isNavItemTurnedOn`).
         title: "Nocturne",
         url: "/dreamer",
         icon: NocturneSpinningIcon,

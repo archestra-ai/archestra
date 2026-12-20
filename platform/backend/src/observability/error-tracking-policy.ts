@@ -9,6 +9,7 @@ import { extractVaultErrorMessage } from "@/secrets-manager/utils";
 import {
   ApiError,
   MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+  OPENAPPA_HELPER_BUSY_INTERNAL_CODE,
   SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
 } from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
@@ -220,6 +221,14 @@ function isNonActionableError(error: unknown): boolean {
   if (
     error instanceof ApiError &&
     error.internalCode === MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE
+  ) {
+    return true;
+  }
+  // The battery helper route turning a consult away because every slot is
+  // taken: a 503 the runtime retries. Capacity, not a defect.
+  if (
+    error instanceof ApiError &&
+    error.internalCode === OPENAPPA_HELPER_BUSY_INTERNAL_CODE
   ) {
     return true;
   }

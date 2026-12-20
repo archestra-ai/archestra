@@ -6,6 +6,7 @@ import { openappaFailure } from "@/openappa/failure";
 import {
   ApiError,
   MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+  OPENAPPA_HELPER_BUSY_INTERNAL_CODE,
   SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
 } from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
@@ -51,6 +52,21 @@ describe("classifyErrorForTracking", () => {
       classifyErrorForTracking(
         new ApiError(503, "Gateway authentication is temporarily unavailable"),
       ).report,
+    ).toBe(true);
+  });
+  test("drops the battery helper route's busy refusal, not its other 503s", () => {
+    expect(
+      classifyErrorForTracking(
+        new ApiError(
+          503,
+          "Too many battery helper consults in flight",
+          OPENAPPA_HELPER_BUSY_INTERNAL_CODE,
+        ),
+      ),
+    ).toEqual({ report: false });
+    expect(
+      classifyErrorForTracking(new ApiError(503, "Battery helper failed"))
+        .report,
     ).toBe(true);
   });
   test("reports a genuine server-side bug (generic 500) without grouping", () => {

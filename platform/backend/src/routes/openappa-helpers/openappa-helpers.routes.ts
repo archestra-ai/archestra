@@ -10,7 +10,11 @@ import {
 } from "@/openappa/helper-bridge";
 import { openappaEnabled } from "@/openappa/service";
 import { OPENAPPA_HELPERS_PREFIX } from "@/routes/route-paths";
-import { ApiError, constructResponseSchema } from "@/types";
+import {
+  ApiError,
+  constructResponseSchema,
+  OPENAPPA_HELPER_BUSY_INTERNAL_CODE,
+} from "@/types";
 import { isLoopbackRequest } from "@/utils/network";
 
 const HelperParamsSchema = z.object({
@@ -86,7 +90,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         case "timed_out":
           throw new ApiError(504, "Battery helper timed out");
         case "busy":
-          throw new ApiError(503, "Too many battery helper consults in flight");
+          throw new ApiError(
+            503,
+            "Too many battery helper consults in flight",
+            OPENAPPA_HELPER_BUSY_INTERNAL_CODE,
+          );
       }
     },
   );

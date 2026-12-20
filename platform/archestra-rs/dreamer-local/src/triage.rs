@@ -1,80 +1,49 @@
-//! The pre-Miner triage of a piece, as the backend's `dreamer-triage.ts` runs it: one decision
-//! call on the text the Miner would read. A local run reviews every piece afresh, so there is no
-//! earlier triage to reuse; a record an earlier run stored is the pipeline's to keep from an
-//! empty one.
+//! The pre-Miner triage of a piece (`dreamer_core::decisions::plan_triage`): one decision call
+//! on the text the Miner would read. A local run reviews every piece afresh, so there is no
+//! earlier triage to reuse.
 
-use dreamer_core::sink::ContentHash;
-
-use crate::decision::{Answered, DecisionClient};
-use crate::dreamer_decisions::{
-    DecisionCost, TRIAGE_MAX_CHARS, TRIAGE_QUESTIONS, TRIAGE_SPEC_VERSION, Triage, TriageOutcome,
-    TriageProbabilities, TriageState, TriageVerdict, UnansweredCall, exceeds_chars,
-    triage_skip_threshold, triage_verdict,
+use dreamer_core::decisions::{
+    DecisionCost, PieceTriage, TriageAnswer, TriagePlan, TriageRequest, TriageSettle, plan_triage,
+    settle_triage,
 };
 
-/// What the triage decides for a piece:
-/// - `Private`: skipped as the Miner skips a private piece; nothing of it is kept.
-/// - `LowSignal`: no Miner call; the piece gets an empty record, still part of the corpus.
-/// - `Mine`: the Miner reviews it, as without triage.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PieceTriage {
-    Private,
-    LowSignal(Triage),
-    Mine(Triage),
-}
+use crate::decision::{Answered, DecisionClient};
 
-/// Triage `rendered`, the Miner's user prompt for the piece. A failed call or a malformed
-/// answer mines; so does a text past `TRIAGE_MAX_CHARS`, unasked.
-pub async fn triage_piece(client: &DecisionClient, rendered: &str) -> PieceTriage {
-    let skip_threshold = triage_skip_threshold(client.provider());
-    let triage = |outcome, probabilities, cost| Triage {
+/// Triage `rendered`, the Miner's user prompt for the piece. With `may_leave_empty` false (its
+/// stored record has findings an empty record would erase), low signal mines too.
+pub async fn triage_piece(
+    client: &DecisionClient,
+    rendered: &str,
+    may_leave_empty: bool,
+) -> PieceTriage {
+    let plan = plan_triage(TriageRequest {
         provider: client.provider(),
         model: client.model().to_owned(),
-        spec_version: TRIAGE_SPEC_VERSION.to_owned(),
         render_version: dreamer_core::MINER_VERSION.to_owned(),
-        skip_threshold,
-        content_hash: ContentHash::of_text(rendered).0,
-        outcome,
-        probabilities,
-        cost,
+        rendered: rendered.to_owned(),
+        kept: None,
+        may_leave_empty,
+    });
+    let (identity, questions, state) = match plan {
+        TriagePlan::Decided { piece } => return piece,
+        TriagePlan::Ask {
+            identity,
+            questions,
+            state,
+        } => (identity, questions, state),
     };
-    if exceeds_chars(rendered, TRIAGE_MAX_CHARS) {
-        return PieceTriage::Mine(triage(TriageOutcome::Oversized, None, None));
-    }
-    let state = TriageState {
-        transcript: rendered,
+    let answer = match client.ask(&questions, &state).await {
+        Ok(answered) => TriageAnswer::Answered {
+            cost: cost_of(&answered),
+            answers: answered.answers,
+        },
+        Err(failure) => TriageAnswer::Unanswered(failure.unanswered()),
     };
-    let unanswered = |call: UnansweredCall| {
-        PieceTriage::Mine(triage(TriageOutcome::Unanswered(call), None, None))
-    };
-    let answered = match client.ask(TRIAGE_QUESTIONS, &state).await {
-        Ok(answered) => answered,
-        Err(failure) => return unanswered(UnansweredCall::from(&failure)),
-    };
-    let answers = &answered.answers;
-    let (Some(friction), Some(chore), Some(sensitive)) = (
-        answers.noul("friction"),
-        answers.noul("chore"),
-        answers.noul("sensitive"),
-    ) else {
-        // The client checked every question was answered: a bug if one is missing.
-        return unanswered(UnansweredCall::invalid_response());
-    };
-    let probabilities = TriageProbabilities {
-        friction,
-        chore,
-        sensitive,
-    };
-    let cost = Some(cost_of(&answered));
-    match triage_verdict(probabilities, skip_threshold) {
-        TriageVerdict::Private => PieceTriage::Private,
-        TriageVerdict::LowSignal => {
-            PieceTriage::LowSignal(triage(TriageOutcome::LowSignal, Some(probabilities), cost))
-        }
-        TriageVerdict::Mine => {
-            PieceTriage::Mine(triage(TriageOutcome::Mine, Some(probabilities), cost))
-        }
-    }
+    settle_triage(TriageSettle {
+        identity,
+        may_leave_empty,
+        answer,
+    })
 }
 
 /// What an answered call cost, as triage and scores keep it.

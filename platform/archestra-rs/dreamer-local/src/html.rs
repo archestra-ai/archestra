@@ -10,7 +10,7 @@ use std::fmt::{self, Write};
 use dreamer_core::evidence::base_session;
 use serde_json::Value;
 
-use crate::dreamer_decisions::{ReviewKey, review_order};
+use dreamer_core::decisions::{ReviewKey, review_order};
 
 const STAGES: [&str; 3] = ["miner", "grouper", "curator"];
 const DIFF_CONTEXT: usize = 3;
@@ -343,7 +343,7 @@ fn gather(scopes: &[Value]) -> Gathered<'_> {
         *g.skip_counts.entry(skip.category).or_default() += 1;
     }
     // Gathered in routing order, which breaks the review order's last tie.
-    let mut keyed: Vec<(ReviewKey, &Value)> = g
+    let mut keyed: Vec<(ReviewKey<usize>, &Value)> = g
         .routed
         .iter()
         .enumerate()
@@ -356,15 +356,15 @@ fn gather(scopes: &[Value]) -> Gathered<'_> {
 
 /// What the review order reads of a routed proposal; a report from before review scores, or
 /// with none, has only weights.
-fn review_key(p: &Value, id: usize) -> ReviewKey {
+fn review_key(p: &Value, id: usize) -> ReviewKey<usize> {
     ReviewKey {
         review_score: review_score(p),
-        weight: p.get("weight").and_then(Value::as_f64).unwrap_or(f64::NAN),
+        weight: p.get("weight").and_then(Value::as_f64),
         support_pieces: p
             .get("support")
             .and_then(|s| s.get("supporting"))
             .and_then(Value::as_u64)
-            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+            .unwrap_or(0),
         id,
     }
 }

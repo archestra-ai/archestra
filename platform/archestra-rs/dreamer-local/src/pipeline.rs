@@ -35,7 +35,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
-use crate::dreamer_decisions::{DecisionScore, Triage, TriageOutcome, UnansweredCall};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -45,8 +44,9 @@ use crate::local::{
 use crate::score::score_proposals;
 use crate::store::StoreError;
 use crate::store::types::NoChange;
-use crate::triage::{PieceTriage, triage_piece};
+use crate::triage::triage_piece;
 use crate::writer::{MinedRecord, RunInsight, RunStore, Writer, scope_key};
+use dreamer_core::decisions::{DecisionScore, PieceTriage, Triage, UnansweredCall};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Models {
@@ -1094,12 +1094,13 @@ async fn triage_all<L: Llm>(
     let mut tasks = JoinSet::new();
     for job in jobs {
         let (gate, client) = (Arc::clone(&gate), Arc::clone(client));
+        let may_leave_empty = !populated.contains(&mined[job.index].key.0);
         tasks.spawn(async move {
             let _permit = gate
                 .acquire_owned()
                 .await
                 .expect("the gate is never closed");
-            let triage = triage_piece(&client, &job.prompt.user).await;
+            let triage = triage_piece(&client, &job.prompt.user, may_leave_empty).await;
             (job, triage)
         });
     }
@@ -1114,14 +1115,7 @@ async fn triage_all<L: Llm>(
                 m.outcome = PieceOutcome::Private;
                 private += 1;
             }
-            PieceTriage::LowSignal(triage) if populated.contains(&m.key.0) => {
-                m.triage = Some(Triage {
-                    outcome: TriageOutcome::Mine,
-                    ..triage
-                });
-                left.push(job);
-            }
-            PieceTriage::LowSignal(triage) => {
+            PieceTriage::LowSignal { triage, .. } => {
                 m.outcome = PieceOutcome::Record(Record {
                     tasks: Vec::new(),
                     problems: Vec::new(),
@@ -1130,7 +1124,7 @@ async fn triage_all<L: Llm>(
                 m.triage = Some(triage);
                 low_signal += 1;
             }
-            PieceTriage::Mine(triage) => {
+            PieceTriage::Mine { triage, .. } => {
                 m.triage = Some(triage);
                 left.push(job);
             }

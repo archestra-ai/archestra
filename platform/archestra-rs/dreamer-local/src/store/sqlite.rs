@@ -19,8 +19,8 @@ use super::types::{
     StoredSettings, StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
-use crate::dreamer_decisions::Triage;
 use crate::local::OWNER;
+use dreamer_core::decisions::{self, ReviewKey, Triage};
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
 const MIGRATIONS: &[&str] = &[
@@ -451,25 +451,18 @@ fn proposal_rows(
 
 /// Each proposal's Sink: a personal one may be applied here unless it is labeled bad or a
 /// newer proposal of the same intent supersedes it.
-/// The order proposals are listed and stepped through, as the cloud lists them: the highest
-/// review score first, the weight standing in for a proposal without one (one whose body has
-/// neither last), then the one more pieces support, then by id.
+/// The order proposals are listed and stepped through, the cloud's.
 fn review_order(a: &Proposal, b: &Proposal) -> Ordering {
-    let score = |p: &Proposal| {
-        p.body
+    let key = |p: &Proposal| ReviewKey {
+        review_score: p
+            .body
             .pointer("/decision_score/review_score")
-            .and_then(Value::as_f64)
-            .or_else(|| p.body.get("weight").and_then(Value::as_f64))
+            .and_then(Value::as_f64),
+        weight: p.body.get("weight").and_then(Value::as_f64),
+        support_pieces: u64::try_from(p.support_pieces).unwrap_or(0),
+        id: p.id.clone(),
     };
-    let by_weight = match (score(a), score(b)) {
-        (Some(a), Some(b)) => b.total_cmp(&a),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    };
-    by_weight
-        .then_with(|| b.support_pieces.cmp(&a.support_pieces))
-        .then_with(|| a.id.cmp(&b.id))
+    decisions::review_order(&key(a), &key(b))
 }
 
 fn with_sinks(conn: &Connection, rows: Vec<ProposalRow>) -> Result<Vec<Proposal>, StoreError> {

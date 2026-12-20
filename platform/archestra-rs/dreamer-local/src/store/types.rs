@@ -141,7 +141,7 @@ pub struct NewRecord {
     pub problems: Vec<StoredProblem>,
     pub friction: i64,
     /// The pre-Miner triage of the piece; none when none ran.
-    pub triage: Option<crate::dreamer_decisions::Triage>,
+    pub triage: Option<dreamer_core::decisions::Triage>,
 }
 
 /// `DreamerRecordSummarySchema`.
@@ -193,7 +193,7 @@ pub struct Record {
     pub tasks: Vec<RecordTask>,
     pub problems: Vec<RecordProblem>,
     /// The pre-Miner triage of the piece; none when none ran.
-    pub triage: Option<crate::dreamer_decisions::Triage>,
+    pub triage: Option<dreamer_core::decisions::Triage>,
 }
 
 /// One page of a list, as `createPaginatedResponseSchema` has it.
@@ -691,7 +691,7 @@ pub struct SettingsFields {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionChoice {
-    pub provider: crate::decision::DecisionProvider,
+    pub provider: dreamer_core::decisions::DecisionProvider,
     /// None for the provider's default; only Jev has one.
     pub model: Option<String>,
     /// The provider's endpoint in place of its public one.

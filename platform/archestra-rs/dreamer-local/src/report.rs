@@ -11,10 +11,10 @@ use dreamer_core::fit::Edit;
 use serde::Serialize;
 
 use crate::artifacts::write_atomic;
-use crate::dreamer_decisions::{ReviewKey, review_order};
 use crate::host::Proposal;
 use crate::llm::{Stage, StageStats, run_cost};
 use crate::pipeline::{InsightSummary, Models, RunResult};
+use dreamer_core::decisions::{ReviewKey, review_order};
 
 pub const REPORT_JSON: &str = "report.json";
 pub const REPORT_HTML: &str = "report.html";
@@ -81,7 +81,7 @@ pub fn render(json: &Path, html: &Path) -> std::io::Result<()> {
 }
 
 fn markdown(run: &RunResult, top: usize) -> String {
-    let mut listed: Vec<(ReviewKey, &Proposal)> = run
+    let mut listed: Vec<(ReviewKey<usize>, &Proposal)> = run
         .scopes
         .iter()
         .flat_map(|s| &s.log.routed)
@@ -89,8 +89,8 @@ fn markdown(run: &RunResult, top: usize) -> String {
         .map(|(id, p)| {
             let key = ReviewKey {
                 review_score: p.decision_score.as_ref().map(|s| s.review_score),
-                weight: p.routed.weight.value(),
-                support_pieces: u32::try_from(p.routed.support.supporting).unwrap_or(u32::MAX),
+                weight: Some(p.routed.weight.value()),
+                support_pieces: p.routed.support.supporting,
                 id,
             };
             (key, p)

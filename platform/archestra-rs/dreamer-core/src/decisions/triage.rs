@@ -95,7 +95,34 @@ pub enum TriageOutcome {
     /// Longer than triage reads: mined, privacy left to the Miner.
     Oversized,
     /// The call failed or answered malformed probabilities: mined.
-    Unanswered { reason: String },
+    Unanswered(UnansweredCall),
+}
+
+/// Why a decision call gave no usable answer, as the cloud's triage outcome keeps it. `status`
+/// and `detail` only for an HTTP failure; absent, not null, in older records and other failures.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct UnansweredCall {
+    /// The cloud's `DecisionFailure.reason`.
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub status: Option<u16>,
+    /// The provider's error message, sanitized by the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub detail: Option<String>,
+}
+
+impl UnansweredCall {
+    /// A call answered, but without every question asked.
+    pub fn invalid_response() -> Self {
+        Self {
+            reason: "invalid_response".to_owned(),
+            status: None,
+            detail: None,
+        }
+    }
 }
 
 /// What a triage was asked under: a kept triage with the same identity is the answer again.
@@ -213,9 +240,7 @@ pub enum TriageAnswer {
         answers: Answers,
         cost: DecisionCost,
     },
-    Unanswered {
-        reason: String,
-    },
+    Unanswered(UnansweredCall),
 }
 
 /// A planned call's outcome to settle.
@@ -235,18 +260,16 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
         may_leave_empty,
         answer,
     } = request;
-    let unanswered = |identity, reason: &str| Triage {
+    let unanswered = |identity, call| Triage {
         identity,
-        outcome: TriageOutcome::Unanswered {
-            reason: reason.to_owned(),
-        },
+        outcome: TriageOutcome::Unanswered(call),
         probabilities: None,
         cost: None,
     };
     let (answers, cost) = match answer {
         TriageAnswer::Answered { answers, cost } => (answers, cost),
-        TriageAnswer::Unanswered { reason } => {
-            return settle(unanswered(identity, &reason), true, may_leave_empty);
+        TriageAnswer::Unanswered(call) => {
+            return settle(unanswered(identity, call), true, may_leave_empty);
         }
     };
     let (Some(friction), Some(chore), Some(sensitive)) = (
@@ -255,7 +278,7 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
         answers.noul("sensitive"),
     ) else {
         return settle(
-            unanswered(identity, "invalid_response"),
+            unanswered(identity, UnansweredCall::invalid_response()),
             true,
             may_leave_empty,
         );
@@ -289,7 +312,7 @@ fn settle(triage: Triage, asked: bool, may_leave_empty: bool) -> PieceTriage {
             },
             asked,
         },
-        TriageOutcome::Mine | TriageOutcome::Oversized | TriageOutcome::Unanswered { .. } => {
+        TriageOutcome::Mine | TriageOutcome::Oversized | TriageOutcome::Unanswered(_) => {
             PieceTriage::Mine { triage, asked }
         }
     }
@@ -390,20 +413,25 @@ mod tests {
 
     #[test]
     fn a_failed_or_incomplete_answer_mines() {
-        let failed = settled(
-            true,
-            TriageAnswer::Unanswered {
-                reason: "http".into(),
-            },
-        );
+        let call = UnansweredCall {
+            reason: "http".into(),
+            status: Some(404),
+            detail: Some("No such model".into()),
+        };
+        let failed = settled(true, TriageAnswer::Unanswered(call.clone()));
         let PieceTriage::Mine { triage, .. } = failed else {
             panic!("{failed:?}");
         };
+        assert_eq!(triage.outcome, TriageOutcome::Unanswered(call));
+        let stored = serde_json::to_value(&triage.outcome).unwrap();
         assert_eq!(
-            triage.outcome,
-            TriageOutcome::Unanswered {
-                reason: "http".into()
-            }
+            stored,
+            serde_json::json!({"kind": "unanswered", "reason": "http", "status": 404, "detail": "No such model"})
+        );
+        let plain = TriageOutcome::Unanswered(UnansweredCall::invalid_response());
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            serde_json::json!({"kind": "unanswered", "reason": "invalid_response"})
         );
         let partial = TriageAnswer::Answered {
             answers: Answers::default(),

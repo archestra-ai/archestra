@@ -17,8 +17,8 @@ pub use score::{
 pub use triage::{
     PieceTriage, TRIAGE_MAX_CHARS, TRIAGE_PRIVACY_THRESHOLD, TRIAGE_SPEC_VERSION, Triage,
     TriageAnswer, TriageIdentity, TriageOutcome, TriagePlan, TriageProbabilities, TriageRequest,
-    TriageSettle, TriageState, TriageVerdict, plan_triage, settle_triage, triage_skip_threshold,
-    triage_verdict,
+    TriageSettle, TriageState, TriageVerdict, UnansweredCall, plan_triage, settle_triage,
+    triage_skip_threshold, triage_verdict,
 };
 
 use std::collections::BTreeMap;

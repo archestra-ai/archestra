@@ -1,4 +1,4 @@
-import { isSubscriptionCredential } from "@archestra/shared";
+import { isSubscriptionCredential, JEV_MODEL_IDS } from "@archestra/shared";
 import {
   DREAMER_DECISION_PROVIDERS,
   type DreamerDecisionCost,
@@ -9,50 +9,51 @@ import { askDecisionQuestions, type DecisionAnswers } from "@/decisions/ask";
 import type { DecisionQuestions, DecisionState } from "@/decisions/questions";
 import type { DecisionCallResult } from "@/decisions/transport";
 import logger from "@/logging";
-import { LlmProviderApiKeyModel, ModelModel } from "@/models";
+import {
+  LlmProviderApiKeyModel,
+  LlmProviderApiKeyModelLinkModel,
+  ModelModel,
+} from "@/models";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
+import type { LlmProviderApiKey } from "@/types";
 import { errorName } from "./dreamer-run-support";
 
 /**
  * Dreamer's System-1 decision model for an organization: the shared key and
  * model the admin settings name, and nothing else (never the chat's or the
  * auto-router's key). `disabled` when the settings name none, or the key
- * cannot be used for decisions: then no decision call is made and Dreamer
- * runs as it did before decisions.
+ * cannot be used for decisions (`decisionTarget`): then no decision call is
+ * made and Dreamer runs as it did before decisions. `unavailable` when the
+ * key's secret cannot be read now: the work that needs it is tried again
+ * later, and nothing reads as if decisions were off.
  */
 export async function dreamerDecisions(
   organizationId: string,
 ): Promise<DreamerDecisions> {
   const settings = await DreamerSettingsModel.find(organizationId);
   if (!settings?.decisionLlmApiKeyId) return DISABLED;
-  const key = await LlmProviderApiKeyModel.findById(
-    settings.decisionLlmApiKeyId,
-  );
-  // Checked again on use, not only when saved: a key may have moved since.
-  if (
-    key?.organizationId !== organizationId ||
-    key.userId !== null ||
-    !isDreamerDecisionProvider(key.provider) ||
-    !key.secretId
-  ) {
-    return DISABLED;
+  // Checked again on use, not only when saved: a key may have moved, or
+  // lost its grant to the whole organization, since.
+  const target = await decisionTarget({
+    organizationId,
+    llmApiKeyId: settings.decisionLlmApiKeyId,
+    modelId: settings.decisionModelId,
+  });
+  if (!target.ok || !target.key.secretId) return DISABLED;
+  const { key, provider, model } = target;
+  let apiKey: Awaited<ReturnType<typeof getSecretValueForLlmProviderApiKey>>;
+  try {
+    apiKey = await getSecretValueForLlmProviderApiKey(target.key.secretId);
+  } catch (error) {
+    logger.warn(
+      { organizationId, errorName: errorName(error) },
+      "Dreamer: the decision key's secret could not be read",
+    );
+    return { kind: "unavailable", provider, model };
   }
-  const provider = key.provider;
-  const model = await modelOf(provider, settings.decisionModelId);
-  if (model === null) return DISABLED;
-  const apiKey = await getSecretValueForLlmProviderApiKey(key.secretId).catch(
-    (error: unknown) => {
-      // Decisions are optional: an unreadable secret runs Dreamer without them.
-      logger.warn(
-        { organizationId, errorName: errorName(error) },
-        "Dreamer: the decision key's secret could not be read",
-      );
-      return undefined;
-    },
-  );
   // A subscription's marker is a refresh token, never a bearer to send.
   if (typeof apiKey !== "string" || !apiKey || isSubscriptionCredential(apiKey))
     return DISABLED;
@@ -94,7 +95,59 @@ export async function dreamerDecisions(
 
 export type DreamerDecisions =
   | { kind: "disabled" }
-  | { kind: "enabled"; client: DreamerDecisionClient };
+  | { kind: "enabled"; client: DreamerDecisionClient }
+  /** Configured, but its secret could not be read now. */
+  | {
+      kind: "unavailable";
+      provider: DreamerDecisionProvider;
+      model: string;
+    };
+
+/**
+ * The key and model decisions may run on, as the settings name them: a key of
+ * the organization that the organization at large may use (a run has no user
+ * whose own grants could stand in), of a provider that serves decisions, and
+ * a model that key offers as a decision model. Without a model, only a Jev key
+ * has a default. Saving settings and every run resolve it the same way.
+ */
+export async function decisionTarget(params: {
+  organizationId: string;
+  llmApiKeyId: string;
+  modelId: string | null;
+}): Promise<
+  | {
+      ok: true;
+      key: LlmProviderApiKey;
+      provider: DreamerDecisionProvider;
+      model: string;
+    }
+  | { ok: false; problem: "key" | "model" }
+> {
+  const { organizationId, llmApiKeyId, modelId } = params;
+  const [key, organizationWide] = await Promise.all([
+    LlmProviderApiKeyModel.findById(llmApiKeyId),
+    LlmProviderApiKeyModel.findOrganizationWideKeyIds(organizationId),
+  ]);
+  if (
+    key?.organizationId !== organizationId ||
+    key.userId !== null ||
+    !organizationWide.includes(key.id) ||
+    !isDreamerDecisionProvider(key.provider)
+  ) {
+    return { ok: false, problem: "key" };
+  }
+  const provider = key.provider;
+  const model = await modelOf(provider, modelId);
+  if (model === null) return { ok: false, problem: "model" };
+  const synced = await LlmProviderApiKeyModelLinkModel.findDecisionModelIds(
+    key.id,
+  );
+  // Jev's catalog is fixed, so a Jev key offers it before its first sync.
+  const offered = provider === "jev" ? [...JEV_MODEL_IDS, ...synced] : synced;
+  return offered.includes(model)
+    ? { ok: true, key, provider, model }
+    : { ok: false, problem: "model" };
+}
 
 export interface DreamerDecisionClient {
   provider: DreamerDecisionProvider;
@@ -109,6 +162,11 @@ export interface DreamerDecisionClient {
     lease: DreamerRunLease;
     signal: AbortSignal;
   }): Promise<DecisionCallResult<DecisionAnswers<Qs>>>;
+}
+
+/** Work that needs the decision key's secret, which could not be read now. */
+export class DreamerDecisionsUnavailable extends Error {
+  override name = "DreamerDecisionsUnavailable";
 }
 
 /** What an answered call cost, as triage and scores keep it. */

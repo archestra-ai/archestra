@@ -1,6 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import {
-  DREAMER_DECISION_PROVIDERS,
   type DreamerAdminSettings,
   type DreamerRepoAccess,
   type DreamerSettings,
@@ -11,12 +10,7 @@ import {
   type PutDreamerSettingsBody,
   type PutDreamerUserSettingsBody,
 } from "@archestra/shared/dreamer";
-import {
-  LlmProviderApiKeyModel,
-  LlmProviderApiKeyModelLinkModel,
-  ModelModel,
-  OrganizationModel,
-} from "@/models";
+import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import DreamerSettingsModel, {
   adminSettingsOf,
 } from "@/models/dreamer-settings";
@@ -27,6 +21,7 @@ import { CredentialAccess } from "@/services/credential-access";
 import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
+import { decisionTarget } from "./dreamer-decisions";
 
 /**
  * The organization's settings of the dreamer: the LLM key and the model of
@@ -202,32 +197,31 @@ export async function putDreamerRepoAccess(params: {
   return getDreamerRepoAccess(organizationId);
 }
 
-/**
- * The decision key must be a shared key of the organization (a run has no
- * user to borrow an own key from) of a provider that serves decisions, and
- * the model, when chosen, one of that provider's.
- */
+/** The decision key and model must be ones a run can use (`decisionTarget`). */
 export async function putDreamerAdminSettings(params: {
   organizationId: string;
   body: PutDreamerAdminSettingsBody;
 }): Promise<DreamerAdminSettings> {
   const { organizationId, body } = params;
   if (body.decision) {
-    const { llmApiKeyId, modelId } = body.decision;
-    const key = await LlmProviderApiKeyModel.findById(llmApiKeyId);
-    if (
-      key?.organizationId !== organizationId ||
-      key.userId !== null ||
-      !isDecisionProvider(key.provider)
-    ) {
-      throw new ApiError(
-        400,
-        "Choose a shared Jev, OpenRouter or OpenAI key of this organization.",
-      );
-    }
-    const model = modelId ? await ModelModel.findById(modelId) : null;
-    if (modelId && model?.provider !== key.provider) {
-      throw new ApiError(400, "Choose a model of the decision key's provider.");
+    const target = await decisionTarget({
+      organizationId,
+      llmApiKeyId: body.decision.llmApiKeyId,
+      modelId: body.decision.modelId,
+    });
+    if (!target.ok) {
+      switch (target.problem) {
+        case "key":
+          throw new ApiError(
+            400,
+            "Choose a Jev, OpenRouter or OpenAI key of this organization that is shared with the whole organization.",
+          );
+        case "model":
+          throw new ApiError(
+            400,
+            "Choose a decision model the key serves. Only a Jev key may leave the model unset.",
+          );
+      }
     }
   }
   await DreamerSettingsModel.putAdminSettings({
@@ -300,10 +294,6 @@ function storedThresholds(
 /** Trimmed by the body schema; nothing left is no steering. */
 function storedInstructions(instructions: string | null): string | null {
   return instructions || null;
-}
-
-function isDecisionProvider(provider: string): boolean {
-  return (DREAMER_DECISION_PROVIDERS as readonly string[]).includes(provider);
 }
 
 function pipelineThresholds(): DreamerThresholds {

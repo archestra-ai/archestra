@@ -18,7 +18,11 @@ import type { DreamerRunLease } from "@/models/dreamer-write";
 import { coreThresholds } from "@/services/dreamer-settings";
 import type { DreamerEntryIdFloor, DreamerPromptHash } from "@/types/dreamer";
 import type { CodingSessionMinerState } from "@/types/session-upload";
-import { type DreamerDecisions, dreamerDecisions } from "./dreamer-decisions";
+import {
+  type DreamerDecisions,
+  DreamerDecisionsUnavailable,
+  dreamerDecisions,
+} from "./dreamer-decisions";
 import { dreamerCore, type EncodedPiece } from "./dreamer-pipeline/core";
 import type { Ask } from "./dreamer-pipeline/run/calls";
 import { triagePiece } from "./dreamer-triage";
@@ -191,7 +195,7 @@ type LoadedSession = {
   thresholds: Wire.Thresholds;
   /** The run the review is for: every write of it is fenced by it. */
   lease: DreamerRunLease;
-  decisions: DreamerDecisions;
+  decisions: Exclude<DreamerDecisions, { kind: "unavailable" }>;
 };
 
 async function loadSession(
@@ -211,6 +215,10 @@ async function loadSession(
     coreThresholds(row.organizationId),
     dreamerDecisions(row.organizationId),
   ]);
+  // Not reviewed as if decisions were off: a piece mined below the ordinary
+  // thresholds would read as too short and lose its record. The session
+  // fails, keeping its records, and is reviewed again by a later run.
+  if (decisions.kind === "unavailable") throw new DreamerDecisionsUnavailable();
   return {
     row,
     pieces,

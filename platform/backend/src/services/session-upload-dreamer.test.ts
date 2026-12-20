@@ -22,12 +22,14 @@ import {
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { test as baseTest, describe, expect } from "@/test";
+import type { TestAccess } from "@/test/access-grants";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import { startFakeDecisionServer } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
+import { DreamerDecisionsUnavailable } from "./dreamer-decisions";
 import { askOf, resolveModel } from "./dreamer-pipeline/run/calls";
 import {
   applyMinerAnswers,
@@ -828,6 +830,56 @@ describe("mineSession with a decision model", () => {
     expect(record.tasks).toMatchObject([{ id: "t0", did: "built the page" }]);
   });
 
+  test("a decision key whose secret cannot be read fails the session, keeping a piece mined below the ordinary thresholds", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.friction,
+    );
+    serveModel('{"tasks": [{"id": "", "did": "built the page"}]}');
+    // One prompt: mined only because triage is on.
+    const id = await upload({ ...owner, prompts: 1 });
+    await mine(id);
+    const before = await db.select().from(schema.dreamerRecordsTable);
+    expect(before).toHaveLength(1);
+    const piecesBefore = await piecesOf(id);
+
+    await unreadableDecisionKey(owner, { makeSecret, makeLlmProviderApiKey });
+
+    await expect(mine(id)).rejects.toThrow(DreamerDecisionsUnavailable);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual(before);
+    expect(await piecesOf(id)).toEqual(piecesBefore);
+  });
+
+  test("a decision key shared with a team only, not the whole organization, is never asked", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeTeam,
+  }) => {
+    const team = await makeTeam(owner.organizationId, owner.userId);
+    // Saved before its grant narrowed: each run checks it again.
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+      { access: { teams: [team.id] } },
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    expect(decisions.requests).toEqual([]);
+    expect(model.prompts).toHaveLength(1);
+  });
+
   test("a malformed answer mines the piece", async ({
     owner,
     makeSecret,
@@ -878,11 +930,16 @@ async function serveDecisions(
     makeLlmProviderApiKey: (
       organizationId: string,
       secretId: string,
-      input: { provider: "jev"; baseUrl: string; userId?: string },
+      input: {
+        provider: "jev";
+        baseUrl: string;
+        userId?: string;
+        access?: TestAccess;
+      },
     ) => Promise<{ id: string }>;
   },
   answer: () => TriageAnswers,
-  options: { personalKeyOf?: string } = {},
+  options: { personalKeyOf?: string; access?: TestAccess } = {},
 ) {
   const decisions = await startFakeDecisionServer(() => ({
     kind: "json",
@@ -917,6 +974,7 @@ async function serveDecisions(
       provider: "jev",
       baseUrl: `${decisions.origin}/v1/systemone`,
       ...(options.personalKeyOf ? { userId: options.personalKeyOf } : {}),
+      ...(options.access ? { access: options.access } : {}),
     },
   );
   await DreamerSettingsModel.putAdminSettings({
@@ -926,6 +984,43 @@ async function serveDecisions(
     decisionModelId: null,
   });
   return decisions;
+}
+
+/**
+ * Point the organization's decisions at a Jev key whose secret cannot be
+ * read: stored, but not decryptable, as after a botched key rotation.
+ */
+async function unreadableDecisionKey(
+  owner: { organizationId: string },
+  fixtures: {
+    makeSecret: (input: {
+      secret: Record<string, string>;
+    }) => Promise<{ id: string }>;
+    makeLlmProviderApiKey: (
+      organizationId: string,
+      secretId: string,
+      input: { provider: "jev" },
+    ) => Promise<{ id: string }>;
+  },
+) {
+  const secret = await fixtures.makeSecret({
+    secret: { apiKey: `jev-${crypto.randomUUID()}` },
+  });
+  await db
+    .update(schema.secretsTable)
+    .set({ secret: { __encrypted: "v1:not-a-ciphertext" } })
+    .where(eq(schema.secretsTable.id, secret.id));
+  const key = await fixtures.makeLlmProviderApiKey(
+    owner.organizationId,
+    secret.id,
+    { provider: "jev" },
+  );
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId: owner.organizationId,
+    instructions: null,
+    decisionLlmApiKeyId: key.id,
+    decisionModelId: null,
+  });
 }
 
 /** A claimed run of the organization, as a batch plans its requests under. */

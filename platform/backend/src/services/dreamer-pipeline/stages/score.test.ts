@@ -91,6 +91,42 @@ describe("score", () => {
     expect(Object.keys(state.scores ?? {})).toEqual([keyOf("fp-ok")]);
   });
 
+  test("a kept score of another model is dropped, even when the call replacing it fails", async ({
+    makeOrganization,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const decisions = await serveDecisions(
+      organizationId,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ({ kind: "json", status: 500, body: { error: "down" } }),
+    );
+    const state = curatorStage([routed("fp")], {
+      [keyOf("fp")]: { ...keptScore(0.9), model: "jev-1.13.0" },
+    });
+    const run = await runOf(organizationId);
+
+    await score({ run: run.context, state, signal: NEVER });
+
+    expect(decisions.requests).toHaveLength(1);
+    expect(state.scores).toEqual({});
+  });
+
+  test("with decisions turned off since, kept scores are dropped", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const state = curatorStage([routed("fp")], {
+      [keyOf("fp")]: keptScore(0.9),
+    });
+    const run = await runOf(organizationId);
+
+    await score({ run: run.context, state, signal: NEVER });
+
+    expect(state.scores).toEqual({});
+  });
+
   test("with no decision key, asks nothing and keeps no scores", async ({
     makeOrganization,
   }) => {

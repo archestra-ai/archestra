@@ -13,6 +13,7 @@ import {
 import logger from "@/logging";
 import {
   type DreamerDecisionClient,
+  type DreamerDecisions,
   decisionCostOf,
   dreamerDecisions,
 } from "../../dreamer-decisions";
@@ -37,10 +38,14 @@ export async function score(params: {
   const routed = routedProposals(state);
   if (routed.length === 0) return;
   const decisions = await dreamerDecisions(run.organizationId);
-  if (decisions.kind === "disabled") return;
+  // Only scores of the model asked now are published: a stale one is
+  // dropped, even when no new call replaces it, and its proposal is listed
+  // by its weight.
+  const scores = currentScores(state.scores, decisions);
+  if (state.scores) state.scores = scores;
+  if (decisions.kind !== "enabled") return;
   const { client } = decisions;
-  const scores = state.scores ?? {};
-  const pending = routed.filter(({ key }) => !isCurrent(scores[key], client));
+  const pending = routed.filter(({ key }) => scores[key] === undefined);
   if (pending.length === 0) return;
   const insights = new Map(state.insights.map((i) => [i.id, i]));
   // One save at a time, each of every score so far.
@@ -131,15 +136,32 @@ async function scoreOne(params: {
   };
 }
 
-/** A score from the same spec and model needs no new call. */
-function isCurrent(
-  score: DreamerDecisionScore | undefined,
-  client: DreamerDecisionClient,
-): boolean {
-  return (
-    score?.spec_version === DREAMER_SCORE_SPEC_VERSION &&
-    score.provider === client.provider &&
-    score.model === client.model
+/**
+ * The kept scores from the current spec and the model decisions run on (also
+ * when its key cannot be read now); none when decisions are off.
+ */
+function currentScores(
+  kept: Record<string, DreamerDecisionScore> | undefined,
+  decisions: DreamerDecisions,
+): Record<string, DreamerDecisionScore> {
+  let target: { provider: string; model: string };
+  switch (decisions.kind) {
+    case "disabled":
+      return {};
+    case "enabled":
+      target = decisions.client;
+      break;
+    case "unavailable":
+      target = decisions;
+      break;
+  }
+  return Object.fromEntries(
+    Object.entries(kept ?? {}).filter(
+      ([, score]) =>
+        score.spec_version === DREAMER_SCORE_SPEC_VERSION &&
+        score.provider === target.provider &&
+        score.model === target.model,
+    ),
   );
 }
 

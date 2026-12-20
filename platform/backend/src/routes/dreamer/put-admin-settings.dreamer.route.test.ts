@@ -6,8 +6,10 @@ import {
 } from "@archestra/shared/dreamer";
 import AuditLogModel from "@/models/audit-log";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
 import { describe, expect, type TestFixtures, test, vi } from "@/test";
+import type { TestAccess } from "@/test/access-grants";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 
 describe("PUT /api/dreamer/settings/admin", () => {
@@ -53,31 +55,49 @@ describe("PUT /api/dreamer/settings/admin", () => {
   async function key(
     makers: Makers,
     provider: SupportedProvider,
-    options: { organizationId?: string; userId?: string } = {},
+    options: {
+      organizationId?: string;
+      userId?: string;
+      access?: TestAccess;
+    } = {},
   ) {
     const secret = await makers.makeSecret();
     return makers.makeLlmProviderApiKey(
       options.organizationId ?? ctx.organizationId,
       secret.id,
-      { provider, userId: options.userId },
+      { provider, userId: options.userId, access: options.access },
     );
   }
 
-  const model = (provider: SupportedProvider, modelId: string) =>
-    ModelModel.create({
+  /** A model of `provider`; with `servedBy`, linked to that key as model sync links it. */
+  const model = async (
+    provider: SupportedProvider,
+    modelId: string,
+    options: { servedBy?: { id: string }; decisions?: boolean } = {},
+  ) => {
+    const created = await ModelModel.create({
       externalId: `${provider}/${modelId}`,
       provider,
       modelId,
       inputModalities: ["text"],
-      outputModalities: ["text"],
+      outputModalities: options.decisions ? ["decisions"] : ["text"],
     });
+    if (options.servedBy) {
+      await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(
+        options.servedBy.id,
+        [created.id],
+      );
+    }
+    return created;
+  };
 
   test("an admin sets the steering and a decision key with a model; every member reads them", async ({
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
     const jev = await key({ makeSecret, makeLlmProviderApiKey }, "jev");
-    const jevModel = await model("jev", "jev-1");
+    // Jev's fixed catalog: offered before any model sync.
+    const jevModel = await model("jev", "jev-1.16.0");
 
     const response = await put(ctx.admin, {
       instructions: "  Focus on the build.  ",
@@ -146,13 +166,10 @@ describe("PUT /api/dreamer/settings/admin", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const openrouter = await key(
-      { makeSecret, makeLlmProviderApiKey },
-      "openrouter",
-    );
+    const jev = await key({ makeSecret, makeLlmProviderApiKey }, "jev");
     const expected: DreamerAdminSettings = {
       instructions: "Keep rules short.",
-      decision: { llmApiKeyId: openrouter.id, modelId: null },
+      decision: { llmApiKeyId: jev.id, modelId: null },
     };
     expect((await put(ctx.admin, expected)).statusCode).toBe(200);
 
@@ -172,7 +189,10 @@ describe("PUT /api/dreamer/settings/admin", () => {
     makeLlmProviderApiKey,
   }) => {
     const openai = await key({ makeSecret, makeLlmProviderApiKey }, "openai");
-    const openaiModel = await model("openai", "gpt-decide");
+    const openaiModel = await model("openai", "gpt-decide", {
+      servedBy: openai,
+      decisions: true,
+    });
     expect(
       (
         await put(ctx.admin, {
@@ -223,16 +243,19 @@ describe("PUT /api/dreamer/settings/admin", () => {
     ).toHaveLength(DREAMER_INSTRUCTIONS_MAX);
   });
 
-  test("a key of another organization, someone's own key, or a provider without decisions is refused", async ({
+  test("a key of another organization, someone's own key, a key shared with a team only, or a provider without decisions is refused", async ({
     makeSecret,
     makeLlmProviderApiKey,
     makeOrganization,
+    makeTeam,
   }) => {
     const makers = { makeSecret, makeLlmProviderApiKey };
     const other = await makeOrganization();
+    const team = await makeTeam(ctx.organizationId, ctx.admin.id);
     const refused = [
       await key(makers, "jev", { organizationId: other.id }),
       await key(makers, "openai", { userId: ctx.admin.id }),
+      await key(makers, "jev", { access: { teams: [team.id] } }),
       await key(makers, "anthropic"),
     ];
 
@@ -267,6 +290,32 @@ describe("PUT /api/dreamer/settings/admin", () => {
     });
 
     expect(response.statusCode).toBe(400);
+    expect(
+      (await DreamerSettingsModel.findAdminSettingsForAudit(ctx.organizationId))
+        .decision,
+    ).toBeNull();
+  });
+
+  test("a model the key does not serve as a decision model, or none on a key other than Jev's, is refused", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const makers = { makeSecret, makeLlmProviderApiKey };
+    const openai = await key(makers, "openai");
+    const chatOnly = await model("openai", "gpt-chat", { servedBy: openai });
+    const unlinked = await model("openai", "gpt-elsewhere", {
+      decisions: true,
+    });
+    const openrouter = await key(makers, "openrouter");
+
+    for (const decision of [
+      { llmApiKeyId: openai.id, modelId: chatOnly.id },
+      { llmApiKeyId: openai.id, modelId: unlinked.id },
+      { llmApiKeyId: openrouter.id, modelId: null },
+    ]) {
+      const response = await put(ctx.admin, { instructions: null, decision });
+      expect(response.statusCode, response.body).toBe(400);
+    }
     expect(
       (await DreamerSettingsModel.findAdminSettingsForAudit(ctx.organizationId))
         .decision,

@@ -31,7 +31,9 @@ import { ApiError } from "@/types";
 
 /**
  * A read-only working tree of a repository at its default branch's commit,
- * for the curator agent to read, with the last `HISTORY_DEPTH` commits.
+ * for the curator agent to read, with the last `HISTORY_DEPTH` commits and,
+ * within `HISTORY_MAX_BYTES_SHARE` of its room, every commit since the
+ * clone's `historySince`.
  */
 export type RepoCheckout = {
   kind: "checkout";
@@ -80,6 +82,12 @@ export async function materializeRepoCheckout(
     repo: CanonicalRepo;
     settings: DreamerRepoAccess;
     commitSha?: string;
+    /**
+     * The oldest moment the run's evidence may be from: blame tells a line
+     * edited after the evidence only when the clone's history reaches back
+     * that far. A cached checkout keeps the history it was cloned with.
+     */
+    historySince?: Date;
   },
   options: {
     cacheDir?: string;
@@ -173,6 +181,7 @@ export async function materializeRepoCheckout(
       // now. A pin may predate a lost access or a reused name, whatever the
       // credentials: it is served only once the remote hands out that commit.
       provePin: pinned !== null,
+      historySince: params.historySince ?? null,
       token,
       git,
     });
@@ -195,6 +204,13 @@ const GITHUB_REPO = /^[a-z0-9._-]{1,100}$/;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
 const LS_REMOTE_TIMEOUT_MS = 30_000;
 const FETCH_TIMEOUT_MS = 5 * 60_000;
+/** History past `HISTORY_DEPTH` is a bonus: it may not hold a clone up for long. */
+const DEEPEN_TIMEOUT_MS = 2 * 60_000;
+/**
+ * The share of a clone's room its history past `HISTORY_DEPTH` may grow the
+ * repository to: the rest is the working tree's.
+ */
+const HISTORY_MAX_BYTES_SHARE = 0.5;
 const LOCAL_GIT_TIMEOUT_MS = 60_000;
 const MAX_STDERR_BYTES = 64 * 1024;
 const GROWTH_CHECK_MS = 2_000;
@@ -373,6 +389,7 @@ async function checkoutAt(params: {
   url: string;
   commitSha: string;
   provePin: boolean;
+  historySince: Date | null;
   token: string | null;
   git: GitRun;
 }): Promise<RepoCheckout> {
@@ -487,11 +504,11 @@ const cacheLocks = new Map<string, Promise<unknown>>();
 /** A cached checkout never changes, so its size is measured once. */
 const checkoutBytes = new Map<string, number>();
 /**
- * Older than any clone could take (fetch plus local steps), a staging or
- * evicting directory was left by a process that died, such as this
- * container's process before a restart.
+ * Older than any clone could take (fetches, a deepening that fell back, plus
+ * local steps), a staging or evicting directory was left by a process that
+ * died, such as this container's process before a restart.
  */
-const ABANDONED_AFTER_MS = 3 * FETCH_TIMEOUT_MS;
+const ABANDONED_AFTER_MS = 4 * FETCH_TIMEOUT_MS;
 /** The names the cache gives: repository folders, then what is in them. */
 const REPO_DIR_NAME = /^[0-9a-f]{32}$/;
 const STAGING_NAME = /^\.[0-9a-f]{40}\.[0-9a-f]{12}$/;
@@ -687,23 +704,24 @@ async function removeTree(root: string): Promise<void> {
 }
 
 /**
- * A detached working tree at `commitSha` with the last `HISTORY_DEPTH`
- * commits and all their blobs, so the agent reads history offline. The
- * token travels only in the environment of the fetch, never in the
- * repository's config. A clone that would grow past `maxBytes` stops:
- * the fetch when its objects do, the checkout before it starts.
+ * A detached working tree at `commitSha` with its history (`fetchHistory`)
+ * and all its blobs, so the agent reads history offline. The token travels
+ * only in the environment of the fetch, never in the repository's config.
+ * A clone that would grow past `maxBytes` stops: the fetch when its objects
+ * do, the checkout before it starts.
  */
 async function clone(params: {
   directory: string;
   url: string;
   commitSha: string;
+  historySince: Date | null;
   token: string | null;
   git: GitRun;
   maxBytes: number;
 }): Promise<void> {
   const { directory, git, maxBytes } = params;
   const local = { timeoutMs: LOCAL_GIT_TIMEOUT_MS };
-  await fetchCommit({ ...params, depth: HISTORY_DEPTH });
+  await fetchHistory(params);
   // A listing can dwarf the blobs it sizes: it is tallied as it streams.
   const room = maxBytes - (await treeBytes(directory));
   const tally = new BlobBytesTally();
@@ -734,6 +752,84 @@ async function clone(params: {
     throw new Error("The clone's git config holds a credential");
 }
 
+/**
+ * A new repository in `directory` holding `commitSha` with its last
+ * `HISTORY_DEPTH` commits, deepened to every commit since `historySince`.
+ * A shallow boundary commit's lines blame to it whatever their real date,
+ * so the deepening goes one commit past the first boundary within reach.
+ * The deepening is bounded by its own share of the room and time: past
+ * either, the clone is fetched again to the depth alone, and lines edited
+ * before its boundary stay unknown to blame.
+ */
+async function fetchHistory(params: {
+  directory: string;
+  url: string;
+  commitSha: string;
+  historySince: Date | null;
+  git: GitRun;
+  maxBytes: number;
+}): Promise<void> {
+  const { directory, historySince } = params;
+  await fetchCommit({ ...params, depth: HISTORY_DEPTH });
+  if (historySince === null) return;
+  // `--shallow-since` sets the boundary rather than deepening it: a history
+  // already past the moment is kept as it is.
+  if (await reachesBack({ ...params, since: historySince })) return;
+  const maxBytes = Math.floor(params.maxBytes * HISTORY_MAX_BYTES_SHARE);
+  if ((await treeBytes(directory)) > maxBytes) return;
+  const deepen = { ...params, maxBytes, timeoutMs: DEEPEN_TIMEOUT_MS };
+  try {
+    await fetchMore({
+      ...deepen,
+      shallow: `--shallow-since=${historySince.toISOString()}`,
+    });
+    await fetchMore({ ...deepen, shallow: "--deepen=1" });
+    // The fetch is checked as it grows only now and then: a fast one is
+    // measured once done.
+    if ((await treeBytes(directory)) > maxBytes)
+      throw new Error("The history exceeds its share of the clone's room");
+  } catch (error) {
+    if (error instanceof GitError && error.authRequired) throw error;
+    logger.info(
+      { err: error, since: historySince.toISOString() },
+      "[dreamer] The checkout's history stays at its depth",
+    );
+    // A stopped fetch leaves partial packs: the clone starts over.
+    await removeTree(directory);
+    await fetchCommit({ ...params, depth: HISTORY_DEPTH });
+  }
+}
+
+/**
+ * Whether no shallow boundary commit is from `since` on: the history
+ * already holds every commit since then (a full history has no boundary).
+ */
+async function reachesBack(params: {
+  directory: string;
+  git: GitRun;
+  since: Date;
+}): Promise<boolean> {
+  const { directory, git } = params;
+  let listed: string;
+  try {
+    listed = await readFile(join(directory, ".git", "shallow"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+  const boundary = listed.split("\n").filter((line) => COMMIT_SHA.test(line));
+  if (boundary.length === 0) return true;
+  const times = await git(
+    ["-C", directory, "show", "--no-patch", "--format=%ct", ...boundary],
+    { timeoutMs: LOCAL_GIT_TIMEOUT_MS },
+  );
+  const sinceSeconds = params.since.getTime() / 1000;
+  return times
+    .split("\n")
+    .filter((line) => line !== "")
+    .every((seconds) => Number(seconds) < sinceSeconds);
+}
+
 /** A new repository in `directory` holding `commitSha` to `depth`, from `url`. */
 async function fetchCommit(params: {
   directory: string;
@@ -743,10 +839,30 @@ async function fetchCommit(params: {
   depth: number;
   maxBytes: number;
 }): Promise<void> {
-  const { directory, git, maxBytes } = params;
-  await git(["init", "--quiet", directory], {
+  await params.git(["init", "--quiet", params.directory], {
     timeoutMs: LOCAL_GIT_TIMEOUT_MS,
   });
+  await fetchMore({
+    ...params,
+    shallow: `--depth=${params.depth}`,
+    timeoutMs: FETCH_TIMEOUT_MS,
+  });
+}
+
+/** Fetches `commitSha` into the repository in `directory`, shaped by `shallow`. */
+async function fetchMore(params: {
+  directory: string;
+  url: string;
+  commitSha: string;
+  git: GitRun;
+  shallow:
+    | `--depth=${number}`
+    | `--deepen=${number}`
+    | `--shallow-since=${string}`;
+  maxBytes: number;
+  timeoutMs: number;
+}): Promise<void> {
+  const { directory, git, maxBytes } = params;
   await git(
     [
       "-C",
@@ -760,12 +876,12 @@ async function fetchCommit(params: {
       "fetch",
       "--quiet",
       "--no-tags",
-      `--depth=${params.depth}`,
+      params.shallow,
       params.url,
       params.commitSha,
     ],
     {
-      timeoutMs: FETCH_TIMEOUT_MS,
+      timeoutMs: params.timeoutMs,
       exceeds: async () => (await treeBytes(directory)) > maxBytes,
     },
   );

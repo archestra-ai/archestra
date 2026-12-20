@@ -33,7 +33,12 @@ import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
 import { type ScopeCheckout, trackedFiles } from "./checkout";
-import { scopeEvidence, windowInsights, writeEvidence } from "./evidence";
+import {
+  scopeEvidence,
+  windowInsights,
+  windowStart,
+  writeEvidence,
+} from "./evidence";
 import { revalidateScopes } from "./feedback";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { planScopes } from "./plan";
@@ -246,6 +251,8 @@ async function curateScope(params: ScopeParams): Promise<void> {
     repo: scope.repo as CanonicalRepo,
     settings: await getDreamerRepoAccess(run.organizationId),
     commitSha: scope.checkout?.commitSha,
+    // No draft cites evidence older than the window: blame reads back to it.
+    historySince: new Date(`${windowStart(run)}T00:00:00Z`),
   });
   if (checkout.kind === "abstain") {
     scope.outcome = { kind: "abstained", reason: checkout.reason };

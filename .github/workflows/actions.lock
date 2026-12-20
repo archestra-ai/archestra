@@ -35,9 +35,7 @@ workflows:
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/build-m-files-vaf-add-on.yml':
-        - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
-        - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/build-native-multi-arch-image.yml':
         - 'actions/attest-build-provenance@v4.2.2'

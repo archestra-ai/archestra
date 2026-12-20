@@ -1,6 +1,7 @@
 //! The pre-Miner triage of a piece, as the backend's `dreamer-triage.ts` runs it: one decision
 //! call on the text the Miner would read. A local run reviews every piece afresh, so there is no
-//! earlier triage to reuse and no earlier record an empty one could erase.
+//! earlier triage to reuse; a record an earlier run stored is the pipeline's to keep from an
+//! empty one.
 
 use dreamer_core::sink::ContentHash;
 

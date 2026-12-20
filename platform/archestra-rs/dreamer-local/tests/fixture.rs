@@ -15,7 +15,7 @@ use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, 
 use dreamer_local::local::{RepoRef, SessionQuery, today};
 use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
 use dreamer_local::report;
-use dreamer_local::store::types::NewRun;
+use dreamer_local::store::types::{NewRun, OwnerFilter, Page, RunEnd, RunStatus};
 use dreamer_local::store::{SqliteStore, Store};
 use dreamer_local::writer::RunStore;
 use serde_json::{Value, json};
@@ -849,4 +849,134 @@ async fn a_proposal_whose_score_call_fails_is_kept_unscored() {
     let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
     let markdown = std::fs::read_to_string(written.markdown).unwrap();
     assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));
+}
+
+/// Runs `config` once against `store`, writing to `out`; the run is ended either way.
+async fn stored_run(
+    config: &Config,
+    store: &Arc<dyn Store>,
+    out: &Path,
+) -> (
+    Arc<Metered<Scripted>>,
+    Result<pipeline::RunResult, pipeline::RunError>,
+) {
+    let config = Config {
+        artifacts: Artifacts::create(out).unwrap(),
+        ..config.clone()
+    };
+    let run_id = store
+        .start_run(NewRun {
+            pipeline_version: "test".into(),
+            sessions_limit: None,
+        })
+        .unwrap()
+        .id;
+    let llm = Arc::new(Metered::new(Scripted::new(
+        out,
+        vec![
+            resolve("c1", json!({"kind": "personal_rule"})),
+            submit("c2", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let hooks = Hooks {
+        store: Some(RunStore {
+            store: Arc::clone(store),
+            run_id: run_id.clone(),
+        }),
+        ..Hooks::default()
+    };
+    let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
+    let end = RunEnd {
+        status: RunStatus::Done,
+        error: None,
+        ..RunEnd::failed("")
+    };
+    store.end_run(&run_id, &end).unwrap();
+    (llm, result)
+}
+
+/// A decision model that answers every triage with `probabilities` (friction, chore, sensitive)
+/// and no score.
+async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
+    let (friction, chore, sensitive) = probabilities;
+    FakeDecisions::start(Reply::Json(
+        200,
+        json!({"answers": {
+            "friction": {"type": "noul", "noul": friction},
+            "chore": {"type": "noul", "noul": chore},
+            "sensitive": {"type": "noul", "noul": sensitive},
+        }}),
+    ))
+    .await
+}
+
+/// Each stored record's session and how many problems it holds.
+fn stored_problems(store: &Arc<dyn Store>) -> Vec<(String, usize)> {
+    let mut stored: Vec<(String, usize)> = store
+        .records(Page::new(None, None))
+        .unwrap()
+        .data
+        .iter()
+        .map(|r| {
+            let record = store.record(&r.id).unwrap().unwrap();
+            (r.session_id.clone(), record.problems.len())
+        })
+        .collect();
+    stored.sort();
+    stored
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
+    let mut fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    first.unwrap();
+    let mined = stored_problems(&store);
+    assert_eq!(mined.len(), 2, "{mined:?}");
+    assert!(mined.iter().all(|(_, problems)| *problems > 0), "{mined:?}");
+
+    let server = triaging_all((0.0, 0.0, 0.0)).await;
+    fixture.config.decisions = Some(jev(&server));
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
+    let counts = second.unwrap().counts;
+
+    assert_eq!(counts.triaged_low_signal, 0);
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    assert_eq!(stored_problems(&store), mined);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
+    let mut fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    first.unwrap();
+    let insights = store.insights(None, OwnerFilter::All).unwrap();
+    assert_eq!(insights.len(), 1);
+    assert!(
+        !store
+            .insight(&insights[0].id)
+            .unwrap()
+            .unwrap()
+            .quotes
+            .is_empty()
+    );
+
+    let server = triaging_all((0.9, 0.0, 0.9)).await;
+    fixture.config.decisions = Some(jev(&server));
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
+    let counts = second.unwrap().counts;
+
+    assert_eq!(counts.triaged_private, 2);
+    assert!(!llm.stats().contains_key(&Stage::Miner));
+    assert!(stored_problems(&store).is_empty());
+    assert!(store.insight(&insights[0].id).unwrap().is_none());
+    let withdrawn = store.withdrawn_pieces().unwrap();
+    assert!(
+        CITES.iter().all(|s| withdrawn.contains(*s)),
+        "{withdrawn:?}"
+    );
 }

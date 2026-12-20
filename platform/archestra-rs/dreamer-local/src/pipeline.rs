@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
-use crate::dreamer_decisions::{DecisionScore, Triage};
+use crate::dreamer_decisions::{DecisionScore, Triage, TriageOutcome};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -289,9 +289,9 @@ async fn run_stages<L: Llm>(
     let now = today();
     let thresholds = hooks.thresholds.unwrap_or_default();
     let mut writer = hooks.store.map(Writer::new);
-    let withdrawn = match &writer {
-        Some(w) => w.store().withdrawn_pieces()?,
-        None => BTreeSet::new(),
+    let (withdrawn, populated) = match &writer {
+        Some(w) => (w.store().withdrawn_pieces()?, w.store().populated_pieces()?),
+        None => (BTreeSet::new(), BTreeSet::new()),
     };
     let repos = RepoMap::open(&config.repos)?;
     // Before any paid call: a checkout that cannot be cloned fails the run for free.
@@ -372,7 +372,11 @@ async fn run_stages<L: Llm>(
     }
     counts.pieces_too_short = mined.len() - prompts.len();
     if let Some(client) = &config.decisions {
-        prompts = triage_all(&llm, config, client, prompts, &mut mined, &mut counts).await;
+        let triaging = Triaging {
+            client,
+            populated: &populated,
+        };
+        prompts = triage_all(&llm, config, triaging, prompts, &mut mined, &mut counts).await;
     }
     counts.miner_prompt_chars = prompts
         .iter()
@@ -1036,13 +1040,21 @@ fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
 }
 
+/// What triage asks with, and the pieces it may not leave empty.
+struct Triaging<'a> {
+    client: &'a Arc<DecisionClient>,
+    /// Pieces whose stored record has findings: an empty record would erase them.
+    populated: &'a BTreeSet<String>,
+}
+
 /// Triages each piece the Miner would review, `config.jobs` at a time: a private piece is
-/// skipped as the Miner skips one, a low-signal one gets an empty record with no Miner call.
+/// skipped as the Miner skips one, a low-signal one gets an empty record with no Miner call
+/// unless its stored record has findings, which the Miner then reviews again.
 /// The jobs left for the Miner.
 async fn triage_all<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
-    client: &Arc<DecisionClient>,
+    Triaging { client, populated }: Triaging<'_>,
     jobs: Vec<MinerJob>,
     mined: &mut [Mined],
     counts: &mut Counts,
@@ -1070,6 +1082,13 @@ async fn triage_all<L: Llm>(
             PieceTriage::Private => {
                 m.outcome = PieceOutcome::Private;
                 private += 1;
+            }
+            PieceTriage::LowSignal(triage) if populated.contains(&m.key.0) => {
+                m.triage = Some(Triage {
+                    outcome: TriageOutcome::Mine,
+                    ..triage
+                });
+                left.push(job);
             }
             PieceTriage::LowSignal(triage) => {
                 m.outcome = PieceOutcome::Record(Record {

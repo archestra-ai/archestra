@@ -5,8 +5,8 @@ use std::path::Path;
 
 use dreamer_local::local::OWNER;
 use dreamer_local::store::types::{
-    Citation, EntryRef, LabelTarget, LabelValue, NewInsight, NewProposal, NewRecord, NewRun,
-    OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
+    Citation, EntryRef, InsightQuote, LabelTarget, LabelValue, NewInsight, NewProposal, NewRecord,
+    NewRun, OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
 };
 use dreamer_local::store::{SqliteStore, Store, StoreError};
 use serde_json::json;
@@ -363,4 +363,76 @@ fn a_review_score_ranks_a_proposal_in_place_of_its_weight() {
             .collect();
         assert_eq!(listed, [high.clone(), unscored.clone(), zero.clone()]);
     }
+}
+
+#[test]
+fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
+    let store = SqliteStore::in_memory().unwrap();
+    let run_id = run(&store);
+    let ids = store
+        .put_records(&[
+            record("sess-a", "2026-12-01"),
+            record("sess-b", "2026-12-02"),
+        ])
+        .unwrap();
+    let quote = |record: &str| InsightQuote {
+        record_id: record.to_owned(),
+        entry_id: "p0".into(),
+        text: "use strict mode".into(),
+    };
+    let both = store
+        .put_insights(
+            &run_id,
+            &[NewInsight {
+                what: "tests need strict mode".into(),
+                kind: "problem".into(),
+                description: String::new(),
+                quotes: ids.iter().map(|r| quote(r)).collect(),
+                entries: ids
+                    .iter()
+                    .map(|r| EntryRef {
+                        record_id: r.clone(),
+                        entry_id: "p0".into(),
+                    })
+                    .collect(),
+            }],
+        )
+        .unwrap()
+        .remove(0);
+    let only_a = insight(&store, &run_id, &ids[..1]);
+
+    store.withdraw_piece("sess-a", "skipped").unwrap();
+    store.withdraw_piece("sess-never-mined", "skipped").unwrap();
+
+    assert!(store.record(&ids[0]).unwrap().is_none());
+    assert!(store.insight(&only_a).unwrap().is_none());
+    let kept = store.insight(&both).unwrap().unwrap();
+    let records = |quotes: &[InsightQuote]| -> Vec<String> {
+        quotes.iter().map(|q| q.record_id.clone()).collect()
+    };
+    assert_eq!(records(&kept.quotes), [ids[1].clone()]);
+    assert_eq!(kept.entries.len(), 1);
+    let withdrawn = store.withdrawn_pieces().unwrap();
+    assert!(withdrawn.contains("sess-a") && withdrawn.contains("sess-never-mined"));
+    assert!(store.record(&ids[1]).unwrap().is_some());
+}
+
+#[test]
+fn only_a_record_with_a_task_or_a_problem_is_populated() {
+    let store = SqliteStore::in_memory().unwrap();
+    let empty = NewRecord {
+        problems: Vec::new(),
+        ..record("sess-empty", "2026-12-01")
+    };
+    store
+        .put_records(&[record("sess-found", "2026-12-01"), empty])
+        .unwrap();
+    assert_eq!(
+        store
+            .populated_pieces()
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["sess-found"]
+    );
 }

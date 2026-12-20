@@ -4,6 +4,7 @@
 import type { PermissionSubject, ScopedResource } from "@archestra/shared";
 import { Plus, Search } from "lucide-react";
 import { useEffect, useState } from "react";
+import { RowListAdd } from "@/components/kit/row-list";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +37,7 @@ export function ResourceAccessAddField({
   existingSubjects,
   disabled = false,
   onPick,
+  variant = "default",
 }: {
   resource: ScopedResource;
   /** Omit when the grants will be submitted with a new resource. */
@@ -44,6 +46,8 @@ export function ResourceAccessAddField({
   existingSubjects: PermissionSubject[];
   disabled?: boolean;
   onPick: (recipient: PermissionRecipient) => void;
+  /** `kit`: the kit's dashed add row, for a list drawn with RowList. */
+  variant?: "default" | "kit";
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -94,25 +98,38 @@ export function ResourceAccessAddField({
   return (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          aria-label={exhausted ? "No more recipients to add" : "Add access"}
-          disabled={disabled || exhausted}
-          onKeyDown={navigation.onTriggerKeyDown}
-          // Dashed while it waits, solid while the picker is open.
-          className={cn(
-            "h-11 w-full justify-start gap-2 rounded-md bg-card sm:h-[34px] px-2.5 text-[13px] font-normal text-muted-foreground shadow-none hover:bg-muted dark:bg-card",
-            open ? "border-primary" : "border-dashed",
-          )}
-        >
-          {!exhausted && <Plus className="size-3.5" aria-hidden="true" />}
-          <span className="min-w-0 flex-1 text-left">
+        {variant === "kit" ? (
+          <RowListAdd
+            role="combobox"
+            aria-expanded={open}
+            aria-label={exhausted ? "No more recipients to add" : "Add access"}
+            disabled={disabled || exhausted}
+            onKeyDown={navigation.onTriggerKeyDown}
+            icon={exhausted ? null : undefined}
+          >
             {exhausted ? "No more recipients to add" : "Add access"}
-          </span>
-        </Button>
+          </RowListAdd>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            aria-label={exhausted ? "No more recipients to add" : "Add access"}
+            disabled={disabled || exhausted}
+            onKeyDown={navigation.onTriggerKeyDown}
+            // Dashed while it waits, solid while the picker is open.
+            className={cn(
+              "h-11 w-full justify-start gap-2 rounded-md bg-card sm:h-[34px] px-2.5 text-[13px] font-normal text-muted-foreground shadow-none hover:bg-muted dark:bg-card",
+              open ? "border-primary" : "border-dashed",
+            )}
+          >
+            {!exhausted && <Plus className="size-3.5" aria-hidden="true" />}
+            <span className="min-w-0 flex-1 text-left">
+              {exhausted ? "No more recipients to add" : "Add access"}
+            </span>
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
         align="start"

@@ -30,6 +30,7 @@ export function ResourceAccessSection({
   registerSave,
   standalone,
   labels,
+  variant = "default",
 }: {
   resource: ScopedResource;
   /** Omitted while the object is still being created. */
@@ -50,6 +51,8 @@ export function ResourceAccessSection({
    * IaC-managed label shows its access without letting anyone change it here.
    */
   labels?: ReadonlyArray<{ key: string; value: string }> | null;
+  /** `kit`: the access list drawn with the kit's RowList (/next pages). */
+  variant?: "default" | "kit";
 }) {
   const lockedReason = useIacManagedLockReason(labels);
   if (!id)
@@ -59,6 +62,7 @@ export function ResourceAccessSection({
         grants={grants ?? []}
         onChange={onGrantsChange ?? (() => {})}
         standalone={standalone}
+        variant={variant}
       />
     );
   // The panel carries the one heading. A second "Who has access" above the
@@ -73,6 +77,7 @@ export function ResourceAccessSection({
       title="Permissions"
       embedded
       lockedReason={lockedReason && `${lockedReason}.`}
+      variant={variant}
     />
   );
 }

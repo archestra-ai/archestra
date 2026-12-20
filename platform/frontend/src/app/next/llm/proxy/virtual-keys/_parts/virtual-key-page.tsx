@@ -3,32 +3,52 @@
 import type { archestraApiTypes } from "@archestra/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  ChevronDown,
   Clock,
   Copy,
   Eye,
   EyeOff,
   MoreHorizontal,
+  Pencil,
   Trash2,
-  User,
+  UserRound,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
-import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
+import {
+  type ProfileLabel,
+  ProfileLabels,
+  type ProfileLabelsRef,
+} from "@/components/agent-labels";
 import { useCanSetAutoRouters } from "@/components/credential-billing/auto-routers-field";
 import {
   BudgetFields,
+  formatSpendCap,
+  formatWholeDollars,
   type SpendCapValue,
 } from "@/components/credential-billing/budget-fields";
 import { ExpirySelect } from "@/components/credential-billing/expiry-select";
 import { useCanSetModelPools } from "@/components/credential-billing/model-pools-field";
 import { primaryKeyMappings } from "@/components/credential-billing/provider-key-data";
 import { VirtualKeyAccessField } from "@/components/credential-billing/virtual-key-access-field";
-import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import type { InitialPermissionGrant } from "@/components/initial-resource-permissions";
-import { CHIP_BUTTON_CLASS, Chip } from "@/components/kit/chip";
-import { PageHeader, TitleInput } from "@/components/kit/page-header";
+import { Button } from "@/components/kit/button";
+import { Card, EditCard } from "@/components/kit/card";
+import { CHIP_TRIGGER_CLASS, Chip } from "@/components/kit/chip";
+import { ConfirmDialog } from "@/components/kit/dialog";
+import { Disclosure } from "@/components/kit/disclosure";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@/components/kit/menu";
+import {
+  PAGE_COLUMN_CLASS,
+  PageBar,
+  PageTitle,
+  TitleInput,
+} from "@/components/kit/page-header";
 import { CardRow, RowCard } from "@/components/kit/row-card";
 import { SaveBar } from "@/components/kit/save-bar";
 import { Section, SectionStack } from "@/components/kit/section";
@@ -37,19 +57,6 @@ import Link from "@/components/link";
 import type { ProviderApiKeyMappings } from "@/components/provider-key-mappings-field";
 import { RemoteUserSelect } from "@/components/remote-user-select";
 import { ResourceAccessSection } from "@/components/resource-access-section";
-import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { hasUnsavedChanges } from "@/components/unsaved-changes-guard-utils";
 import { useConnectionBaseUrl } from "@/components/virtual-key-connection-base-url";
 import { VirtualKeyConnectionGuide } from "@/components/virtual-key-connection-guide";
@@ -64,11 +71,13 @@ import { useFeature } from "@/lib/config/config.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
 import { useRouter } from "@/lib/navigation";
+import { useProxyCostStatistics } from "@/lib/statistics.query";
 import { useManagedTeams } from "@/lib/teams/team.query";
 import {
   formatRelativeTime,
   formatRelativeTimeFromNow,
 } from "@/lib/utils/date-time";
+import { formatCurrency } from "@/lib/utils/format-currency";
 import { cn } from "@/lib/utils/tailwind";
 import {
   useCreateVirtualApiKey,
@@ -96,6 +105,9 @@ export function VirtualKeyPage({
   virtualKey?: VirtualKey;
 }) {
   const isNew = !virtualKey;
+  const nameInput = useRef<HTMLInputElement>(null);
+  // Rename moves focus to the name once the menu has closed.
+  const renameRequested = useRef(false);
   const isPassthrough = keyType === "passthrough";
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -188,6 +200,12 @@ export function VirtualKeyPage({
   );
   const openSection = (section: SectionName) =>
     setOpenSections((prev) => new Set(prev).add(section));
+  const closeSection = (section: SectionName) =>
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      next.delete(section);
+      return next;
+    });
 
   const reset = useCallback(() => {
     setName(saved.name);
@@ -201,6 +219,7 @@ export function VirtualKeyPage({
     setLabels(saved.labels);
     setPermissionsDirty(false);
     setTried(false);
+    setOpenSections(new Set());
     setRevision((r) => r + 1);
   }, [saved]);
 
@@ -212,14 +231,20 @@ export function VirtualKeyPage({
     reset();
   }, [reset]);
 
-  // A new standard key starts with each provider's primary key, once the
-  // provider keys have loaded.
+  // A new standard key starts with every model, including future ones. Someone
+  // who cannot grant that starts with each provider's primary key instead.
   const seeded = useRef(!isNew || isPassthrough);
   useEffect(() => {
-    if (seeded.current || providerApiKeys.length === 0) return;
+    if (seeded.current || capabilities === undefined) return;
+    if (canIncludeFutureProviders) {
+      seeded.current = true;
+      setIncludeFuture(true);
+      return;
+    }
+    if (providerApiKeys.length === 0) return;
     seeded.current = true;
     setMappings(primaryKeyMappings(providerApiKeys));
-  }, [providerApiKeys]);
+  }, [capabilities, canIncludeFutureProviders, providerApiKeys]);
 
   const effectivePools = poolIds ?? grantedPoolIds;
   const effectiveRouters = routerIds ?? grantedRouterIds;
@@ -277,11 +302,19 @@ export function VirtualKeyPage({
   const generatedName = isPassthrough
     ? "My passthrough key"
     : `${possessive(currentUserName)} virtual key`;
-  const problem = !hasAccess
-    ? "Choose at least one provider key, model pool or auto router"
-    : !isNew && !name.trim()
-      ? "Add a name"
-      : null;
+  const nameProblem = !isNew && !name.trim() ? "Enter a name." : null;
+  const modelsProblem = hasAccess
+    ? null
+    : "Choose at least one provider key, model pool or auto router.";
+  const problem = nameProblem ?? modelsProblem;
+
+  // On a failed Save or Create, show the first problem where it is.
+  const showFirstProblem = () =>
+    requestAnimationFrame(() =>
+      document
+        .querySelector("[data-field-error]")
+        ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+    );
 
   // ===== Save and create =====
   const createMutation = useCreateVirtualApiKey();
@@ -289,7 +322,7 @@ export function VirtualKeyPage({
 
   const handleCreate = async () => {
     setTried(true);
-    if (problem) return;
+    if (problem) return showFirstProblem();
     const finalLabels = labelsRef.current?.saveUnsavedLabel() ?? labels;
     const shared = {
       name: name.trim() || generatedName,
@@ -324,13 +357,13 @@ export function VirtualKeyPage({
     if (created.value) {
       queryClient.setQueryData(createdValueKey(created.id), created.value);
     }
-    router.replace(`/v2/llm/proxy/virtual-keys/${created.id}`);
+    router.replace(`/next/llm/proxy/virtual-keys/${created.id}`);
   };
 
   const handleSave = async () => {
     if (!virtualKey) return;
     setTried(true);
-    if (problem) return;
+    if (problem) return showFirstProblem();
     const finalLabels = labelsRef.current?.saveUnsavedLabel() ?? labels;
     await permissionsSave.current?.();
     // Unchanged billing is left out, so saving other edits never needs the
@@ -372,278 +405,358 @@ export function VirtualKeyPage({
 
   // ===== Render =====
   const expired = !!expiresAt && expiresAt.getTime() < Date.now();
-  const modelsSummary = describeAccess({
-    includeFuture,
-    providers: mappings.length,
-    pools: effectivePools.length,
-    routers: effectiveRouters.length,
+  // This calendar month so far, fixed when the page opens.
+  const [monthRange] = useState(() => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    return `custom:${start.toISOString()}_${now.toISOString()}`;
   });
-  const modelsOpen = openSections.has("Models") || (tried && !hasAccess);
-  const budgetOpen = openSections.has("Budget") || !!spendCap;
-  const whoOpen =
-    !isNew || openSections.has("Who can use it") || grants.length > 0;
+  const { data: spendStats, isError: spendUnavailable } =
+    useProxyCostStatistics({
+      timeframe: monthRange,
+      credentialId: virtualKey?.id,
+      limit: 1,
+      enabled: !!virtualKey,
+    });
+  const monthSpend = spendUnavailable ? null : spendStats?.totals.billedCost;
+  // With a cap, the spend shown is the cap's own count for its period
+  // ("$4 / $500 spent this week"); without one, this calendar month's.
+  const capUsage =
+    virtualKey && saved.spendCap
+      ? (virtualKey.spendCap?.currentUsage ?? null)
+      : null;
+  const cappedSpend =
+    capUsage !== null && saved.spendCap ? saved.spendCap : null;
+  const shownSpend = cappedSpend ? capUsage : monthSpend;
+  const showSpend =
+    !!virtualKey && shownSpend !== null && (cappedSpend || !saved.spendCap);
+  const spendLabel = cappedSpend
+    ? `spent ${SPEND_PERIOD_LABELS[cappedSpend.cleanupInterval]}`
+    : "spent this month";
+  const capLine =
+    cappedSpend || showSpend
+      ? null
+      : saved.spendCap
+        ? `${formatSpendCap(saved.spendCap)} spend cap`
+        : "Unlimited budget";
+  // Budget shows as facts with Edit; Edit opens the fields, Cancel closes
+  // them again with the saved values back.
+  const budgetOpen = openSections.has("Budget");
+  const cancelBudget = () => {
+    setBillingTeamId(saved.billingTeamId);
+    setSpendCap(saved.spendCap);
+    closeSection("Budget");
+  };
+  // A section with values starts open, as on the board.
   const labelsOpen = openSections.has("Labels") || labels.length > 0;
+  // A standard key you own needs no owner chip: Who can use it lists you as
+  // owner. A passthrough key has no such list, and someone else's key names
+  // them, since a member may not see that list.
+  const ownerChip = !virtualKey
+    ? null
+    : virtualKey.authorId !== currentUserId
+      ? `Owned by ${virtualKey.authorName ?? "someone else"}`
+      : isPassthrough
+        ? "Owned by you"
+        : null;
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-6 pb-10">
-      <UnsavedPageGuard isDirty={changes.length > 0} />
-      <PageHeader
-        crumbs={[{ label: "LLM Proxy", href: "/llm/proxy" }]}
-        current={
-          virtualKey?.name ??
-          (isPassthrough ? "New passthrough key" : "New virtual key")
+    <>
+      <PageBar
+        back={{ label: "LLM Proxy", href: "/next/llm/proxy" }}
+        actions={
+          virtualKey && (
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  icon
+                  type="button"
+                  aria-label="More actions"
+                >
+                  <MoreHorizontal />
+                </Button>
+              </MenuTrigger>
+              <MenuContent
+                align="end"
+                onCloseAutoFocus={(event) => {
+                  if (!renameRequested.current) return;
+                  renameRequested.current = false;
+                  event.preventDefault();
+                  nameInput.current?.focus();
+                  nameInput.current?.select();
+                }}
+              >
+                <MenuItem
+                  icon={<Pencil />}
+                  onSelect={() => {
+                    renameRequested.current = true;
+                  }}
+                >
+                  Rename
+                </MenuItem>
+                <MenuItem asChild>
+                  <Link href={`/llm/proxy/virtual-keys?edit=${virtualKey.id}`}>
+                    Open the current page
+                  </Link>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  destructive
+                  icon={<Trash2 />}
+                  onSelect={() => setConfirmDelete(true)}
+                >
+                  Delete
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          )
         }
-        title={
-          <TitleInput
-            value={name}
-            onChange={setName}
-            placeholder={isNew ? generatedName : "Name"}
-            invalid={tried && !isNew && !name.trim()}
-            autoFocus={isNew}
-          />
-        }
-        chips={
-          <>
-            {isNew && canChooseOwner && (
-              <RemoteUserSelect
-                size="xs"
-                className={CHIP_BUTTON_CLASS}
-                value={effectiveOwnerId ?? ""}
-                onValueChange={setOwnerId}
-                ariaLabel="Owner"
-                pinnedOption={
-                  currentUserId
-                    ? {
-                        value: currentUserId,
-                        label: `${currentUserName ?? "You"} (you)`,
-                      }
-                    : undefined
-                }
-              />
-            )}
-            {isNew && !canChooseOwner && (
-              <Chip icon={<User aria-hidden />}>You</Chip>
-            )}
-            {virtualKey && (
-              <>
-                <Chip icon={<User aria-hidden />}>
-                  {virtualKey.authorId === currentUserId
-                    ? "You"
-                    : (virtualKey.authorName ?? "Someone else")}
-                </Chip>
+      />
+      <div className={cn(PAGE_COLUMN_CLASS, "pt-8")}>
+        <UnsavedPageGuard changes={changes} onSave={() => void handleSave()} />
+        <PageTitle
+          title={
+            <TitleInput
+              ref={nameInput}
+              value={name}
+              onChange={setName}
+              placeholder={isNew ? generatedName : "Name"}
+              invalid={tried && !!nameProblem}
+            />
+          }
+          error={tried ? nameProblem : null}
+          chips={
+            <>
+              {isNew && canChooseOwner ? (
+                <RemoteUserSelect
+                  size="xs"
+                  // The outline button's input border is darker than a chip's, and
+                  // the merge keeps both, so the chip's border must win.
+                  className={cn(CHIP_TRIGGER_CLASS, "border-border!")}
+                  value={effectiveOwnerId ?? ""}
+                  onValueChange={setOwnerId}
+                  ariaLabel="Owner"
+                  // A phrase, not "Owner: Ann" (Refactoring UI: fold the label into the value).
+                  icon={<UserRound aria-hidden />}
+                  valuePrefix="Owned by"
+                  searchPlaceholder="Choose who owns this key"
+                  pinnedOption={
+                    currentUserId
+                      ? {
+                          value: currentUserId,
+                          label: `${currentUserName ?? "You"} (you)`,
+                        }
+                      : undefined
+                  }
+                />
+              ) : (
+                ownerChip && (
+                  <Chip icon={<UserRound aria-hidden />}>{ownerChip}</Chip>
+                )
+              )}
+              {virtualKey && (
                 <Chip icon={<Clock aria-hidden />}>
                   {virtualKey.lastUsedAt
                     ? `Used ${formatRelativeTimeFromNow(virtualKey.lastUsedAt)}`
                     : "Never used"}
                 </Chip>
-              </>
-            )}
-            <ExpirySelect
-              value={expiresAt}
-              onChange={setExpiresAt}
-              inlineLabel
-              triggerSize="xs"
-              triggerClassName={cn(
-                CHIP_BUTTON_CLASS,
-                expired &&
-                  "border-destructive/40 font-medium text-destructive hover:text-destructive",
               )}
-            />
-          </>
-        }
-        actions={
-          virtualKey && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label="More actions"
-                >
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem asChild>
-                  <Link href={`/llm/proxy/virtual-keys?edit=${virtualKey.id}`}>
-                    Open the current page
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => setConfirmDelete(true)}
-                >
-                  <Trash2 />
-                  Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )
-        }
-      />
-
-      <div className="mt-10">
-        <SectionStack>
-          {virtualKey && (
-            <ConnectSection
-              virtualKey={virtualKey}
-              canReveal={virtualKey.authorId === currentUserId}
-              grantedRoutes={
-                grantedPoolIds.length > 0 || grantedRouterIds.length > 0
-              }
-            />
-          )}
-
-          {!isPassthrough && (
-            <Section
-              title="Models"
-              summary={modelsOpen ? undefined : modelsSummary}
-              action="Choose models"
-              open={modelsOpen}
-              onOpen={() => openSection("Models")}
-            >
-              <VirtualKeyAccessField
-                providerApiKeys={providerApiKeys}
-                value={mappings}
-                onChange={setMappings}
-                includeFutureProviders={includeFuture}
-                onIncludeFutureProvidersChange={(value) => {
-                  setIncludeFuture(value);
-                  if (value) setMappings([]);
-                }}
-                canIncludeFutureProviders={
-                  includeFuture || canIncludeFutureProviders
-                }
-                modelPoolIds={effectivePools}
-                onModelPoolIdsChange={setPoolIds}
-                canSetModelPools={canSetModelPools}
-                autoRouterIds={effectiveRouters}
-                onAutoRouterIdsChange={setRouterIds}
-                canSetAutoRouters={canSetAutoRouters}
+              <ExpirySelect
+                value={expiresAt}
+                onChange={setExpiresAt}
+                inlineLabel
+                triggerSize="xs"
+                triggerClassName={cn(
+                  CHIP_TRIGGER_CLASS,
+                  "hover:bg-accent hover:text-foreground [&_svg]:size-3.5",
+                  expired &&
+                    "border-destructive/40 font-medium text-destructive hover:text-destructive",
+                )}
               />
-            </Section>
-          )}
+            </>
+          }
+        />
 
-          <Section
-            title="Budget"
-            summary={
-              spendCap
-                ? undefined
-                : virtualKey?.billingTeam
-                  ? `Billed to ${virtualKey.billingTeam.name}`
-                  : undefined
-            }
-            action="Set spend cap"
-            open={budgetOpen}
-            onOpen={() => openSection("Budget")}
-          >
-            <BudgetFields
-              key={`budget-${revision}`}
-              subject="key"
-              idPrefix="v2-virtual-key"
-              layout="card"
-              billingTeamId={billingTeamId}
-              onBillingTeamIdChange={setBillingTeamId}
-              spendCap={spendCap}
-              onSpendCapChange={setSpendCap}
-              currentUsage={virtualKey?.spendCap?.currentUsage ?? null}
-              estimatedUsage={virtualKey?.spendCap?.estimatedUsage ?? false}
-            />
-          </Section>
+        <div className="pt-12">
+          <SectionStack>
+            {virtualKey && (
+              <ConnectSection
+                virtualKey={virtualKey}
+                canReveal={virtualKey.authorId === currentUserId}
+                grantedRoutes={
+                  grantedPoolIds.length > 0 || grantedRouterIds.length > 0
+                }
+              />
+            )}
 
-          {!isPassthrough && !ownerManagesAccess && (
-            <Section
-              title="Who can use it"
-              summary={whoOpen ? undefined : "Only you"}
-              action="Add access"
-              open={whoOpen}
-              onOpen={() => openSection("Who can use it")}
-            >
-              {virtualKey ? (
-                <ResourceAccessSection
-                  key={`access-${revision}`}
-                  resource="llmVirtualKey"
-                  id={virtualKey.id}
-                  labels={virtualKey.labels}
-                  registerSave={(save) => {
-                    permissionsSave.current = save;
+            {!isPassthrough && (
+              <Section title="Models" error={tried ? modelsProblem : null}>
+                <VirtualKeyAccessField
+                  variant="card"
+                  providerApiKeys={providerApiKeys}
+                  value={mappings}
+                  onChange={setMappings}
+                  includeFutureProviders={includeFuture}
+                  onIncludeFutureProvidersChange={(value) => {
+                    setIncludeFuture(value);
+                    if (value) setMappings([]);
                   }}
-                  onDirtyChange={setPermissionsDirty}
+                  canIncludeFutureProviders={
+                    includeFuture || canIncludeFutureProviders
+                  }
+                  modelPoolIds={effectivePools}
+                  onModelPoolIdsChange={setPoolIds}
+                  canSetModelPools={canSetModelPools}
+                  autoRouterIds={effectiveRouters}
+                  onAutoRouterIdsChange={setRouterIds}
+                  canSetAutoRouters={canSetAutoRouters}
                 />
+              </Section>
+            )}
+
+            <Section
+              title="Budget"
+              summary={
+                <>
+                  {/* One clean line: what's spent against the cap. Only
+                      what is set shows; a missing team or cap says nothing.
+                      Hidden when spend can't be read. */}
+                  {showSpend && (
+                    <p className="flex flex-wrap items-baseline gap-x-1">
+                      <span className="font-medium tabular-nums text-strong">
+                        {shownSpend === undefined
+                          ? "…"
+                          : formatCurrency(shownSpend)}
+                        {cappedSpend && (
+                          <span className="text-muted-foreground">
+                            {" / "}
+                            {formatWholeDollars(cappedSpend.limitValue)}
+                          </span>
+                        )}
+                      </span>
+                      <span>{spendLabel}</span>
+                    </p>
+                  )}
+                  {(capLine || virtualKey?.billingTeam) && (
+                    <p>
+                      {capLine}
+                      {capLine && virtualKey?.billingTeam && ", "}
+                      {virtualKey?.billingTeam && (
+                        <>
+                          {capLine ? "billed to " : "Billed to "}
+                          <span className="text-foreground">
+                            {virtualKey.billingTeam.name}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  )}
+                </>
+              }
+              onEdit={() => openSection("Budget")}
+              // While creating, Edit shows at once; on a saved key it waits
+              // for hover.
+              revealEdit={isNew}
+              open={budgetOpen}
+            >
+              <EditCard onCancel={cancelBudget}>
+                <BudgetFields
+                  key={`budget-${revision}`}
+                  subject="key"
+                  idPrefix="next-virtual-key"
+                  layout="plain"
+                  billingTeamId={billingTeamId}
+                  onBillingTeamIdChange={setBillingTeamId}
+                  spendCap={spendCap}
+                  onSpendCapChange={setSpendCap}
+                  currentUsage={virtualKey?.spendCap?.currentUsage ?? null}
+                  estimatedUsage={virtualKey?.spendCap?.estimatedUsage ?? false}
+                />
+              </EditCard>
+            </Section>
+
+            {!isPassthrough &&
+              !ownerManagesAccess &&
+              (virtualKey ? (
+                // Draws its own kit Section, with the audience beside the
+                // name.
+                <div>
+                  <ResourceAccessSection
+                    key={`access-${revision}`}
+                    resource="llmVirtualKey"
+                    id={virtualKey.id}
+                    labels={virtualKey.labels}
+                    registerSave={(save) => {
+                      permissionsSave.current = save;
+                    }}
+                    onDirtyChange={setPermissionsDirty}
+                    variant="kit"
+                  />
+                </div>
               ) : (
+                // Draws its own kit Section, with the audience beside the
+                // name.
                 <ResourceAccessSection
                   resource="llmVirtualKey"
                   grants={grants}
                   onGrantsChange={setGrants}
+                  variant="kit"
                 />
-              )}
-            </Section>
-          )}
+              ))}
 
-          <Section
-            title="Labels"
-            action="Add label"
-            open={labelsOpen}
-            onOpen={() => openSection("Labels")}
-          >
-            <AdvancedLabelsSection
-              key={`labels-${revision}`}
-              attributionSource="credential"
-              ref={labelsRef}
-              labels={labels}
-              onLabelsChange={setLabels}
-            />
-          </Section>
-        </SectionStack>
-      </div>
-
-      {isNew ? (
-        <div className="sticky bottom-0 z-10 mt-10 flex items-center justify-between gap-4 border-t bg-background py-4">
-          <Button asChild variant="outline" size="sm">
-            <Link href="/llm/proxy">Cancel</Link>
-          </Button>
-          <div className="flex items-center gap-3">
-            {tried && problem && (
-              <span role="alert" className="text-sm text-destructive">
-                {problem}
-              </span>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              disabled={createMutation.isPending}
-              onClick={() => void handleCreate()}
+            <Section
+              title="Labels"
+              action="Add label"
+              open={labelsOpen}
+              onOpen={() => openSection("Labels")}
             >
-              Create key
-            </Button>
-          </div>
+              <Card>
+                <ProfileLabels
+                  key={`labels-${revision}`}
+                  ref={labelsRef}
+                  showLabel={false}
+                  description="Group LLM spend by these labels. They override billing-team labels and are captured at request start."
+                  labels={labels}
+                  onLabelsChange={setLabels}
+                />
+              </Card>
+            </Section>
+          </SectionStack>
         </div>
-      ) : (
-        <SaveBar
-          changes={changes}
-          problem={tried ? problem : null}
-          saving={updateMutation.isPending}
-          onDiscard={reset}
-          onSave={() => void handleSave()}
-        />
-      )}
 
-      {virtualKey && (
-        <DeleteConfirmDialog
-          open={confirmDelete}
-          onOpenChange={setConfirmDelete}
-          title={`Delete ${virtualKey.name}?`}
-          description="Apps using this key stop working right away. This cannot be undone."
-          isPending={deleteMutation.isPending}
-          onConfirm={async () => {
-            await deleteMutation.mutateAsync({ id: virtualKey.id });
-            router.push("/llm/proxy/virtual-keys");
-          }}
-        />
-      )}
-    </div>
+        {isNew ? (
+          <SaveBar
+            create={{ label: "Create key", cancelHref: "/next/llm/proxy" }}
+            problem={tried ? problem : null}
+            saving={createMutation.isPending}
+            onSave={() => void handleCreate()}
+          />
+        ) : (
+          <SaveBar
+            changes={changes}
+            problem={tried ? problem : null}
+            saving={updateMutation.isPending}
+            onDiscard={reset}
+            onSave={() => void handleSave()}
+          />
+        )}
+
+        {virtualKey && (
+          <ConfirmDialog
+            open={confirmDelete}
+            onOpenChange={setConfirmDelete}
+            title={`Delete ${virtualKey.name}?`}
+            description="Apps using this key stop working right away. This cannot be undone."
+            isPending={deleteMutation.isPending}
+            onConfirm={async () => {
+              await deleteMutation.mutateAsync({ id: virtualKey.id });
+              router.push("/next/llm/proxy");
+            }}
+          />
+        )}
+      </div>
+    </>
   );
 }
 
@@ -678,7 +791,14 @@ function ConnectSection({
     value ?? (await fetchValue.mutateAsync(virtualKey.id));
 
   return (
-    <Section title="Connect">
+    <Section
+      title="Connect"
+      description={
+        isPassthrough
+          ? "Use your own provider key through Archestra. This key tracks the usage and spend. It works on each provider's native route."
+          : "Send requests to the base URL with this key. Works with any OpenAI-compatible client."
+      }
+    >
       <RowCard>
         {!isPassthrough && (
           <CardRow
@@ -701,9 +821,11 @@ function ConnectSection({
             (canReveal || value) && (
               <>
                 <Button
-                  type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="sm"
+                  icon
+                  type="button"
+
                   aria-label={shown ? "Hide key" : "Show key"}
                   disabled={fetchValue.isPending}
                   onClick={async () => {
@@ -721,38 +843,24 @@ function ConnectSection({
             )
           }
         />
-        <Collapsible open={guideOpen} onOpenChange={setGuideOpen}>
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-11 w-full justify-start gap-2 rounded-none px-4 font-medium"
-            >
-              <ChevronDown
-                aria-hidden
-                className={cn(
-                  "transition-transform",
-                  !guideOpen && "-rotate-90",
-                )}
-              />
-              How to connect
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="border-t p-4">
-            <VirtualKeyConnectionGuide
-              keyValue={value ?? undefined}
-              keyType={virtualKey.keyType}
-              mappedProviderKeys={virtualKey.providerApiKeys}
-              includeFutureProviders={virtualKey.includeFutureProviders}
-              hasGrantedRoutes={grantedRoutes}
-              connectionBaseUrl={connectionBaseUrl}
-              name={virtualKey.name}
-              expiration={formatRelativeTime(virtualKey.expiresAt)}
-              visibleTo={null}
-              virtualApiKeyId={virtualKey.id}
-            />
-          </CollapsibleContent>
-        </Collapsible>
+        <Disclosure
+          title="How to connect"
+          open={guideOpen}
+          onOpenChange={setGuideOpen}
+        >
+          <VirtualKeyConnectionGuide
+            keyValue={value ?? undefined}
+            keyType={virtualKey.keyType}
+            mappedProviderKeys={virtualKey.providerApiKeys}
+            includeFutureProviders={virtualKey.includeFutureProviders}
+            hasGrantedRoutes={grantedRoutes}
+            connectionBaseUrl={connectionBaseUrl}
+            name={virtualKey.name}
+            expiration={formatRelativeTime(virtualKey.expiresAt)}
+            visibleTo={null}
+            virtualApiKeyId={virtualKey.id}
+          />
+        </Disclosure>
       </RowCard>
     </Section>
   );
@@ -767,9 +875,11 @@ function CopyIconButton({
 }) {
   return (
     <Button
-      type="button"
       variant="ghost"
-      size="icon-xs"
+      size="sm"
+      icon
+      type="button"
+
       aria-label={label}
       onClick={async () => {
         const v = await read();
@@ -879,30 +989,6 @@ function changedSections({
   ].filter((name): name is string => typeof name === "string");
 }
 
-function describeAccess({
-  includeFuture,
-  providers,
-  pools,
-  routers,
-}: {
-  includeFuture: boolean;
-  providers: number;
-  pools: number;
-  routers: number;
-}): string {
-  if (includeFuture) return "All providers, including future ones";
-  const parts = [
-    providers > 0 && plural(providers, "provider"),
-    pools > 0 && plural(pools, "model pool"),
-    routers > 0 && plural(routers, "auto router"),
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(", ") : "None yet";
-}
-
-function plural(n: number, noun: string) {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-
 function possessive(name: string | null) {
   const n = name?.trim();
   if (!n) return "My";
@@ -910,5 +996,21 @@ function possessive(name: string | null) {
 }
 
 function createdValueKey(id: string) {
-  return ["v2", "created-virtual-key-value", id];
+  return ["next", "created-virtual-key-value", id];
 }
+
+/** How the spend line names each cap period: "spent this week". */
+const SPEND_PERIOD_LABELS: Record<
+  NonNullable<SpendCapValue>["cleanupInterval"],
+  string
+> = {
+  calendar_month: "this month",
+  calendar_week_monday: "this week",
+  calendar_week_sunday: "this week",
+  calendar_day: "today",
+  "1m": "in the last 30 days",
+  "1w": "in the last 7 days",
+  "24h": "in the last 24 hours",
+  "12h": "in the last 12 hours",
+  "1h": "in the last hour",
+};

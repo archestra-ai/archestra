@@ -49,7 +49,9 @@ export function ExpirySelect({
     ? null
     : !value
       ? "Never expires"
-      : `Expires ${format(value, preset ? "MMM d, yyyy" : "MMM d, yyyy · HH:mm")}`;
+      : preset
+        ? `Expires in ${preset.days} days (${format(value, "MMM d, yyyy")})`
+        : `Expires ${format(value, "MMM d, yyyy, HH:mm")}`;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -72,11 +74,11 @@ export function ExpirySelect({
                   ? "Never"
                   : preset
                     ? `${preset.days} days`
-                    : format(value, "MMM d, yyyy · HH:mm"))}
+                    : format(value, "MMM d, yyyy, HH:mm"))}
             </span>
             {preset && value && !inlineText && (
               <span className="truncate text-muted-foreground">
-                · {format(value, "MMM d, yyyy")}
+                ({format(value, "MMM d, yyyy")})
               </span>
             )}
           </span>

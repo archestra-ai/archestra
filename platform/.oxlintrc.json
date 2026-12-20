@@ -491,6 +491,84 @@
     },
     {
       "files": [
+        "frontend/src/components/kit/**/*.tsx",
+        "frontend/src/components/kit/**/*.ts",
+        "frontend/src/app/next/**/*.tsx",
+        "frontend/src/app/next/**/*.ts"
+      ],
+      "excludeFiles": [
+        "**/*.ee.ts",
+        "**/*.ee.tsx",
+        "**/*.ee.test.ts",
+        "**/*.ee.test.tsx",
+        "**/*.ee.spec.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "./__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/app/_parts/__arena__",
+                "message": "design-arena: do not commit"
+              },
+              {
+                "name": "@/lib/utils",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "@/lib/utils/index",
+                "message": "Import from the focused @/lib/utils module instead of the barrel, which eagerly loads date-fns and other unrelated code."
+              },
+              {
+                "name": "date-fns",
+                "message": "Import each function from its own module, for example `import { format } from \"date-fns/format\"`: the package root loads all of date-fns, about 0.6 s in every frontend test file."
+              },
+              {
+                "name": "lodash-es",
+                "message": "Import each function from its own module, for example `import isEqual from \"lodash-es/isEqual\"`: the package root loads all of lodash."
+              },
+              {
+                "name": "googleapis",
+                "message": "Import one API module, such as googleapis/build/src/apis/drive/v3.js, and auth classes from google-auth-library: the package root loads every Google API, about 100 MB in the server and 150 MB of declarations in each type check."
+              },
+              {
+                "name": "@/components/ui/button",
+                "message": "Kit and /next pages use the kit's one Button: import it from @/components/kit/button."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@/components/ui/*"],
+                "message": "/next pages and the kit use kit components only (components/kit). Add what's missing to the kit first."
+              },
+              {
+                "group": [
+                  "@/components/delete-confirm-dialog",
+                  "@/components/empty-state",
+                  "@/components/query-load-error"
+                ],
+                "message": "Use the kit's version: ConfirmDialog (kit/dialog), EmptyCard (kit/empty-card), LoadError (kit/load-error)."
+              },
+              {
+                "group": [
+                  "**/*.ee",
+                  "**/*.ee.ts",
+                  "**/*.ee.tsx"
+                ],
+                "message": "Cannot import .ee.ts files from non-.ee.ts files. Enterprise Edition files should only be imported by other .ee.ts files. Use runtime conditional logic with config.enterpriseFeatures.core instead to avoid bundling enterprise code into OSS builds."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
         "frontend/**/*.ee.ts",
         "frontend/**/*.ee.tsx",
         "frontend/**/*.ee.test.ts",

@@ -169,31 +169,59 @@ export function AccessAudienceHeader({
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">Who can use it</h3>
-        <AudienceChip audience={audience} />
-        {lockedReason && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <UnstyledButton
-                type="button"
-                aria-label={`You can't change permissions. ${lockedReason}`}
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-              >
-                <Lock className="size-3.5" />
-              </UnstyledButton>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-xs">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium">
-                  You can&apos;t change permissions.
-                </span>
-                <span>{lockedReason}</span>
-              </div>
-            </TooltipContent>
-          </Tooltip>
-        )}
+        <AccessAudienceAside audience={audience} lockedReason={lockedReason} />
       </div>
       {action}
     </div>
+  );
+}
+
+/**
+ * What sits beside the "Who can use it" heading: the audience the grants add
+ * up to, and a lock when the viewer cannot change them. `kit` draws the chip
+ * in the kit's quiet chip style, for a kit `Section` heading (/next pages).
+ */
+export function AccessAudienceAside({
+  audience,
+  lockedReason,
+  variant = "default",
+}: {
+  audience: ResourceVisibilityScope;
+  lockedReason?: string | null;
+  variant?: "default" | "kit";
+}) {
+  return (
+    <>
+      <AudienceChip
+        audience={audience}
+        className={
+          variant === "kit"
+            ? "rounded-md border-solid border-border bg-card px-2 font-normal text-muted-foreground"
+            : undefined
+        }
+      />
+      {lockedReason && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <UnstyledButton
+              type="button"
+              aria-label={`You can't change permissions. ${lockedReason}`}
+              className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            >
+              <Lock className="size-3.5" />
+            </UnstyledButton>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-medium">
+                You can&apos;t change permissions.
+              </span>
+              <span>{lockedReason}</span>
+            </div>
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </>
   );
 }
 

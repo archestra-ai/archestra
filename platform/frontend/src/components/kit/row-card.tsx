@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
+import { RowList } from "@/components/kit/row-list";
 import { cn } from "@/lib/utils/tailwind";
 
-/** A card of rows separated by rules: Connect's base URL, key and guide. */
+/**
+ * A card of rows separated by rules: Connect's base URL, key and guide. The
+ * same surface as `RowList`, for rows that are a name over a value.
+ */
 export function RowCard({ children }: { children: ReactNode }) {
-  return (
-    <div className="divide-y overflow-hidden rounded-lg border bg-card">
-      {children}
-    </div>
-  );
+  return <RowList>{children}</RowList>;
 }
 
 /**
@@ -31,15 +31,15 @@ export function CardRow({
         <p className="text-sm font-medium">{label}</p>
         <p
           className={cn(
-            "mt-0.5 truncate text-muted-foreground",
-            mono ? "font-mono text-[13px]" : "text-sm",
+            "mt-1 truncate text-muted-foreground",
+            mono ? "font-mono text-sm" : "text-sm",
           )}
         >
           {value}
         </p>
       </div>
       {actions && (
-        <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
+        <div className="flex shrink-0 items-center gap-1">{actions}</div>
       )}
     </div>
   );

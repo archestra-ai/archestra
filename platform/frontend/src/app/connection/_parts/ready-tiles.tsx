@@ -20,7 +20,7 @@ import type {
   GuardrailsMode,
 } from "./use-connect-overview";
 
-interface Tile {
+export interface Tile {
   /**
    * What a click opens: the dialog of a kind, or the page of what the tile
    * names. Null: a page that the reader may not open.
@@ -36,7 +36,7 @@ interface Tile {
 type Part = "tools" | "skills" | "proxy" | "plugins";
 
 /** How a part is on the reader's agents, taken together. */
-type Status = "connected" | "step" | "off";
+export type Status = "connected" | "step" | "off";
 
 export function ReadyTiles({
   overview,
@@ -120,7 +120,10 @@ function TileFrame({
  * How a part is on the agents: connected on every one that reported, in
  * need of a step on one of them, or left out. Null where no agent reported.
  */
-function statusOf(agents: ConnectedAgent[], part: Part | null): Status | null {
+export function statusOf(
+  agents: ConnectedAgent[],
+  part: Part | null,
+): Status | null {
   const reported = agents.flatMap((agent) =>
     agent.parts ? [agent.parts] : [],
   );
@@ -171,7 +174,7 @@ export function SectionTitle({
   );
 }
 
-function tilesOf(
+export function tilesOf(
   overview: ConnectOverview,
   canOpenGuardrails: boolean,
 ): Tile[] {

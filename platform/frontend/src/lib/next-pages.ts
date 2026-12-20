@@ -91,9 +91,12 @@ const MOVED: Array<[string, string]> = [
 
 /**
  * `/next` pages whose old path only forwarded somewhere else (`/settings`
- * opened the first settings tab): there is no old page to offer.
+ * opened the first settings tab), or only matches an old record page by
+ * its shape (a service account was created in a dialog, so
+ * `/settings/service-accounts/new` would open an account called "new"):
+ * there is no old page to offer.
  */
-const NO_OLD_PAGE = ["/next/settings"];
+const NO_OLD_PAGE = ["/next/settings", "/next/settings/service-accounts/new"];
 
 const OLD_PAGES_STORAGE_KEY = "archestra-old-pages";
 

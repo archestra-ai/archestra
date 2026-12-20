@@ -109,6 +109,18 @@ export function useBlobProviderForm({
     }
   };
 
+  /** The fields that differ from what is saved (or from a new form's defaults). */
+  const initial = toForm(provider);
+  const changed = (Object.keys(values) as (keyof FormValues)[]).filter(
+    (name) => values[name] !== initial[name],
+  );
+  /** Puts the saved values back. */
+  const discard = () => {
+    setValues(toForm(provider));
+    setSubmitted(false);
+    setFailure(null);
+  };
+
   /** Props for a text input bound to a field. */
   const input = (name: BlobProviderTextField) => ({
     id: `${id}-${name}`,
@@ -135,6 +147,11 @@ export function useBlobProviderForm({
     saving,
     failure,
     submit,
+    changed,
+    discard,
+    /** The current validation errors, whether or not Save was pressed. */
+    errors,
+    submitted,
   };
 }
 

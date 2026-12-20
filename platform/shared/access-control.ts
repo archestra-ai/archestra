@@ -2439,6 +2439,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // The file workspace over the same policy; not linked from the navigation.
   "/openappa/policy/workspace": { guardrailsPolicy: ["read"] },
   "/openappa/batteries": { guardrailsPolicy: ["read"] },
+  // One MCP server's tools and the rules that judge them (`/next` only).
+  "/openappa/servers/[id]": { guardrailsPolicy: ["read"] },
 
   // Logs
   // One timeline for every log type: each type's own `read` opens it
@@ -2487,6 +2489,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/messaging-channels/email": { organizationSettings: ["read"] },
   "/settings/apps": { organizationSettings: ["read"] },
   "/settings/environments": { environment: ["update"] },
+  // An environment's page and the New page (`/next` only).
+  "/settings/environments/[id]": { environment: ["update"] },
   "/settings/knowledge": { organizationSettings: ["read"] },
   "/settings/files": { organizationSettings: ["read"] },
   "/settings/users": { member: ["read"] },
@@ -2501,9 +2505,21 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/identity-providers/workload-identity": {
     identityProvider: ["read"],
   },
+  // A provider's own page (`/next` only): a sign-in provider by its slot
+  // ("okta"), a workload identity provider by id or `new`.
+  "/settings/identity-providers/[provider]": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity/new": {
+    identityProvider: ["create"],
+  },
+  "/settings/identity-providers/workload-identity/[id]": {
+    identityProvider: ["read"],
+  },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
   "/settings/blob-providers": { organizationSettings: ["read"] },
+  // A blob provider's own page (`/next` only).
+  "/settings/blob-providers/new": { organizationSettings: ["update"] },
+  "/settings/blob-providers/[id]": { organizationSettings: ["read"] },
   "/settings/guardrails": { organizationSettings: ["read"] },
   "/settings/appearance": { organizationSettings: ["read"] },
   "/settings/appearance/[section]": { organizationSettings: ["read"] },

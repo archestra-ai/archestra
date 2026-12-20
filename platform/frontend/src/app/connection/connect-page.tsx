@@ -168,4 +168,4 @@ function LoadingState() {
 
 // ===
 
-const CONNECTING_FOR_MS = 30_000;
+export const CONNECTING_FOR_MS = 30_000;

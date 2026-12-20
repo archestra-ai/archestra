@@ -1,6 +1,7 @@
 "use client";
 
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
+import { CheckIcon } from "lucide-react";
 import type * as React from "react";
 
 import { PlainButton } from "@/components/kit/button";
@@ -112,29 +113,99 @@ type ChoiceOption<T extends string> = {
   disabled?: boolean;
 };
 
-/**
- * One of a few choices that each need a sentence to explain: All or Manual
- * access, an auth method. Cards side by side (one column when narrow), with
- * radio semantics: arrows move, the choice takes effect at once. The chosen
- * card has the selected border. For short labels use a `SegmentedControl`.
- */
-function ChoiceCards<T extends string>({
-  value,
-  onValueChange,
-  options,
-  disabled,
-  className,
-  "aria-label": ariaLabel,
-  "aria-labelledby": ariaLabelledBy,
-}: {
-  value: T | undefined;
-  onValueChange: (value: T) => void;
+type ChoiceCardsProps<T extends string> = {
   options: ChoiceOption<T>[];
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
   "aria-labelledby"?: string;
-}) {
+} & (
+  | {
+      multiple?: false;
+      value: T | undefined;
+      onValueChange: (value: T) => void;
+    }
+  | {
+      /** Any number of the choices (the APIs a client reaches): checkboxes. */
+      multiple: true;
+      value: T[];
+      onValueChange: (value: T[]) => void;
+    }
+);
+
+/**
+ * One of a few choices that each need a sentence to explain: All or Manual
+ * access, an auth method. Cards side by side (one column when narrow), with
+ * radio semantics: arrows move, the choice takes effect at once. The chosen
+ * card has the selected border. For short labels use a `SegmentedControl`.
+ * `multiple` lets any number be chosen: each card is a checkbox, with a box
+ * in its corner so it reads as one.
+ */
+function ChoiceCards<T extends string>(props: ChoiceCardsProps<T>) {
+  const {
+    options,
+    disabled,
+    className,
+    "aria-label": ariaLabel,
+    "aria-labelledby": ariaLabelledBy,
+  } = props;
+  const gridClass = cn(
+    "grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] gap-2",
+    className,
+  );
+  const checkedClass =
+    "data-[state=checked]:border-selected data-[state=checked]:bg-card data-[state=checked]:ring-1 data-[state=checked]:ring-selected";
+  if (props.multiple) {
+    const chosen = props.value;
+    return (
+      <fieldset
+        data-slot="choice-cards"
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        className={cn(gridClass, "m-0 min-w-0 border-0 p-0")}
+      >
+        {options.map((option) => {
+          const checked = chosen.includes(option.value);
+          return (
+            <PlainButton
+              key={option.value}
+              role="checkbox"
+              aria-checked={checked}
+              data-state={checked ? "checked" : "unchecked"}
+              disabled={disabled || option.disabled}
+              onClick={() =>
+                props.onValueChange(
+                  checked
+                    ? chosen.filter((value) => value !== option.value)
+                    : [...chosen, option.value],
+                )
+              }
+              className={cn(CARD_CLASS, checkedClass)}
+            >
+              <CardBody
+                icon={option.icon}
+                title={option.title}
+                description={option.description}
+                meta={option.meta}
+              />
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
+                  checked
+                    ? "border-selected bg-selected text-selected-foreground"
+                    : "border-input",
+                )}
+              >
+                {checked && <CheckIcon className="size-3.5" />}
+              </span>
+            </PlainButton>
+          );
+        })}
+      </fieldset>
+    );
+  }
+  const { value, onValueChange } = props;
   return (
     <RadioGroupPrimitive.Root
       data-slot="choice-cards"
@@ -143,20 +214,14 @@ function ChoiceCards<T extends string>({
       disabled={disabled}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
-      className={cn(
-        "grid grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))] gap-2",
-        className,
-      )}
+      className={gridClass}
     >
       {options.map((option) => (
         <RadioGroupPrimitive.Item
           key={option.value}
           value={option.value}
           disabled={option.disabled}
-          className={cn(
-            CARD_CLASS,
-            "data-[state=checked]:border-selected data-[state=checked]:bg-card data-[state=checked]:ring-1 data-[state=checked]:ring-selected",
-          )}
+          className={cn(CARD_CLASS, checkedClass)}
         >
           <CardBody
             icon={option.icon}

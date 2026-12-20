@@ -185,7 +185,7 @@ export function DevicesTable({
 }
 
 /** The same computer, by the name and the system its app reports. */
-function isComputer(
+export function isComputer(
   device: ConnectedDevice,
   computer: ApprovedComputer,
 ): boolean {

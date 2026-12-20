@@ -113,13 +113,25 @@ export const WithPagePermissions: React.FC<React.PropsWithChildren> = ({
 
 /**
  * The path whose permissions guard the page. A redesigned settings page
- * under `/next/settings` is guarded as its old page, so the same readers
+ * under `/next/settings`, or one in `GUARDED_AS_OLD_PAGE`, is guarded as its
+ * old page, so the same readers
  * reach it, and readers without the Settings area are sent away the same.
  */
 function guardedPathname(pathname: string) {
   const old = sidebarPathname(pathname);
-  return isSettingsAreaPath(old) ? old : pathname;
+  return isSettingsAreaPath(old) ||
+    GUARDED_AS_OLD_PAGE.some(
+      (path) => old === path || old.startsWith(`${path}/`),
+    )
+    ? old
+    : pathname;
 }
+
+/**
+ * Redesigned pages outside Settings that open to the same readers as their
+ * old page, each with the pages under it.
+ */
+const GUARDED_AS_OLD_PAGE = ["/usage", "/openappa", "/dreamer"];
 
 /** New chat and a conversation; not the other pages under /chat. */
 function isOptimisticChatPath(pathname: string) {

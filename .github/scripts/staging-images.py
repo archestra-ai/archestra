@@ -259,6 +259,27 @@ def previous_cache(sha, image_digest):
     return digest if receipt['images']['platform-slim'] == image_digest and DIGEST.fullmatch(digest) else ''
 
 
+def recent_cache(sha, request=handoff.api, fetch=handoff.download, depth=10):
+    # Queue groups build before the groups ahead of them merge, and direct
+    # merges or reused images leave no cache. Fall back to the newest cache a
+    # successful main queue build recorded within the last few main commits:
+    # most layers (dependencies, Rust addons) still match.
+    if not SHA.fullmatch(sha):
+        return ''
+    for row in request(f'repos/{REPOSITORY}/commits?sha={sha}&per_page={depth}'):
+        ancestor = row.get('sha', '')
+        if not SHA.fullmatch(ancestor):
+            return ''
+        try:
+            receipt = load_receipt(ancestor, request, fetch)
+        except (MissingReceipt, ValueError, KeyError):
+            continue
+        digest = receipt.get('cache', '')
+        if DIGEST.fullmatch(digest):
+            return digest
+    return ''
+
+
 def promote(sha, images):
     def tag(name):
         repository = f'{REGISTRY}/{name}'
@@ -297,7 +318,8 @@ def main(command):
         previous, digest = os.environ['PREVIOUS_SHA'], os.environ['PREVIOUS_DIGEST']
         print(previous_assets(previous, digest), flush=True)
         if os.environ['GITHUB_EVENT_NAME'] == 'merge_group':
-            print(f'cache-digest={previous_cache(previous, digest)}')
+            cache = previous_cache(previous, digest) or recent_cache(previous)
+            print(f'cache-digest={cache}')
     elif command == 'restore-assets':
         restore_assets(os.environ['ASSETS_DIGEST'], Path('platform/docker/prev-static-assets'))
     elif command == 'record' and os.environ['GITHUB_EVENT_NAME'] == 'merge_group':

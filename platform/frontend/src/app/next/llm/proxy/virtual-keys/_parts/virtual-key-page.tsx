@@ -792,6 +792,14 @@ function ConnectSection({
   );
   const [value, setValue] = useState<string | null>(justCreated ?? null);
   const [shown, setShown] = useState(!!justCreated);
+  // Shown once: drop the value from the cache as soon as it is read, so
+  // coming back to the page later needs a reveal like any other key.
+  useEffect(() => {
+    queryClient.removeQueries({
+      queryKey: createdValueKey(virtualKey.id),
+      exact: true,
+    });
+  }, [queryClient, virtualKey.id]);
   const [guideOpen, setGuideOpen] = useState(false);
   const isPassthrough = virtualKey.keyType === "passthrough";
 

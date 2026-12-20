@@ -16,7 +16,6 @@ type ListOrder = {
   ids: Record<number, string>;
 };
 
-const STORAGE_KEY = "next-llm-proxy-list-order";
 const KEY_HREF = (id: string) => `/next/llm/proxy/virtual-keys/${id}`;
 
 /**
@@ -98,19 +97,14 @@ function placeOf(order: ListOrder, id: string) {
   return -1;
 }
 
+// Kept in memory, not in browser storage: nothing about keys is written to
+// disk, and a reload simply forgets the order (the stepper doesn't show).
+let remembered: ListOrder | null = null;
+
 function read(): ListOrder | null {
-  try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as ListOrder) : null;
-  } catch {
-    return null;
-  }
+  return remembered;
 }
 
 function write(order: ListOrder) {
-  try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(order));
-  } catch {
-    // Storage full or blocked: the stepper simply doesn't show.
-  }
+  remembered = order;
 }

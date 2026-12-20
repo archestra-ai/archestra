@@ -502,9 +502,10 @@ class WorkflowPolicyTests(unittest.TestCase):
         }
         self.assertEqual(permissions, {
             "build": [("contents", "read")],
-            "release-state": [("contents", "read")], "publish": [("contents", "write")], "lock": [("contents", "read")],
+            "release-state": [("contents", "read")], "publish": [("contents", "read")], "lock": [("contents", "read")],
         } | {job: [("contents", "read")] for job in SIGNING_JOBS})
-        # OIDC tokens: Azure login in sign-windows, the attestation in publish,
+        # OIDC tokens: Azure login in sign-windows, the attestation and the
+        # Archestra Desktop Releaser's token in publish,
         # the Archestra Automation Bot's token in lock.
         for job, text in JOBS.items():
             with self.subTest(job=job):

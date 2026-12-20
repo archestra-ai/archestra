@@ -596,20 +596,25 @@ fn read_text(file: &Path) -> Option<String> {
 
 /// The person's setup as the sink sees it, and the texts edits may anchor on. Settings files
 /// are listed but never read: they hold tokens, and the base goes to the model.
-pub fn personal_setup(home: &Path) -> (PersonalInventory, Vec<FrozenTarget>) {
+pub fn personal_setup(home: &Path) -> PersonalSetup {
     let owner = OwnerId(OWNER.to_owned());
     let mut frozen = Vec::new();
+    let mut modified = BTreeMap::new();
     let mut freeze = |path: &PersonalPath, file: &Path| {
-        if let Ok(text) = std::fs::read_to_string(file) {
-            frozen.push(FrozenTarget {
-                destination: Destination::Personal {
-                    owner: owner.clone(),
-                    path: path.clone(),
-                },
-                hash: ContentHash::of_text(&text),
-                text,
-                protected: Vec::new(),
-            });
+        let Ok((text, at)) = read_with_mtime(file) else {
+            return;
+        };
+        frozen.push(FrozenTarget {
+            destination: Destination::Personal {
+                owner: owner.clone(),
+                path: path.clone(),
+            },
+            hash: ContentHash::of_text(&text),
+            text,
+            protected: Vec::new(),
+        });
+        if let Some(at) = at {
+            modified.insert(path.clone(), utc_iso(at));
         }
     };
     let claude = home.join(".claude");
@@ -647,7 +652,31 @@ pub fn personal_setup(home: &Path) -> (PersonalInventory, Vec<FrozenTarget>) {
         skill_root: personal("skills"),
         repo_skills: BTreeSet::new(),
     };
-    (inventory, frozen)
+    PersonalSetup {
+        inventory,
+        frozen,
+        modified,
+    }
+}
+
+/// The person's own setup as a run reads it once, up front.
+pub struct PersonalSetup {
+    pub inventory: PersonalInventory,
+    /// Each file's text, pinned for the run.
+    pub frozen: Vec<FrozenTarget>,
+    /// When each pinned file last changed, as ISO 8601: a hint for the Curator that the person
+    /// may have changed it after the evidence.
+    pub modified: BTreeMap<PersonalPath, String>,
+}
+
+/// A file's text and when it last changed, both of one open handle: the time is read after the
+/// text, so a write in between makes it later than the text, never earlier.
+fn read_with_mtime(file: &Path) -> std::io::Result<(String, Option<SystemTime>)> {
+    let mut handle = std::fs::File::open(file)?;
+    let mut text = String::new();
+    handle.read_to_string(&mut text)?;
+    let at = handle.metadata().and_then(|m| m.modified()).ok();
+    Ok((text, at))
 }
 
 /// The one person of a local run.

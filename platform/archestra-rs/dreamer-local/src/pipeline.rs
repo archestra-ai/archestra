@@ -17,9 +17,7 @@ use dreamer_core::lanes::{
     Embeddings, ItemVector, LaneConfig, LanePlan, LanesInput, LanesOutcome, plan_lanes,
 };
 use dreamer_core::partition::InsightId;
-use dreamer_core::sink::{
-    BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
-};
+use dreamer_core::sink::{BatchContext, CorpusStats, LivePiece, OrgId, OwnerId, PersonalPath};
 use dreamer_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
     AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
@@ -39,8 +37,8 @@ use crate::dreamer_decisions::{DecisionScore, Triage};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
-    InputError, OWNER, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, personal_setup,
-    read_sessions_where, today,
+    InputError, OWNER, PersonalSetup, Pin, RepoMap, RepoRef, SessionQuery, Snapshot,
+    personal_setup, read_sessions_where, today,
 };
 use crate::score::{CitedInsight, score_proposals};
 use crate::store::StoreError;
@@ -605,7 +603,7 @@ async fn run_stages<L: Llm>(
             )
         })
         .collect();
-    let (inventory, personal_frozen) = personal_setup(&config.home);
+    let personal = personal_setup(&config.home);
     let curation = Curation {
         llm: &llm,
         config,
@@ -614,8 +612,7 @@ async fn run_stages<L: Llm>(
         records: &records,
         live: &live,
         snapshots: &snapshots,
-        inventory: &inventory,
-        frozen: &personal_frozen,
+        personal: &personal,
         floor: match config.min_people {
             Some(people) => TeamFloor::local(people),
             None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
@@ -872,8 +869,7 @@ struct Curation<'a, L> {
     records: &'a BTreeMap<PieceKey, PieceEvidence>,
     live: &'a BTreeMap<PieceKey, LivePiece>,
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
-    inventory: &'a PersonalInventory,
-    frozen: &'a [FrozenTarget],
+    personal: &'a PersonalSetup,
     floor: TeamFloor,
     now: Day,
     owner: UserId,
@@ -963,9 +959,12 @@ impl<L: Llm> Curation<'_, L> {
                 .unwrap_or(TokenBudget(0)),
             dismissals: Vec::new(),
             checkout: snapshot.as_ref().map(|s| s.index.clone()),
-            personal: BTreeMap::from([(OwnerId(OWNER.to_owned()), self.inventory.clone())]),
+            personal: BTreeMap::from([(
+                OwnerId(OWNER.to_owned()),
+                self.personal.inventory.clone(),
+            )]),
             documented: BTreeSet::new(),
-            frozen: self.frozen.to_vec(),
+            frozen: self.personal.frozen.clone(),
         };
         let name = scope_name(repo);
         let leftover = match carried.is_empty() {
@@ -993,6 +992,7 @@ impl<L: Llm> Curation<'_, L> {
                 evidence: rendered.files,
                 carried,
                 floor: self.floor,
+                modified: self.personal.modified.clone(),
             },
             trajectory.as_ref(),
         )
@@ -1419,6 +1419,8 @@ struct ScopeWork {
     /// The insights a repository scope left over for this one.
     carried: Vec<String>,
     floor: TeamFloor,
+    /// When each of the person's own files last changed.
+    modified: BTreeMap<PersonalPath, String>,
 }
 
 async fn curate<L: Llm>(
@@ -1435,6 +1437,7 @@ async fn curate<L: Llm>(
         evidence,
         carried,
         floor,
+        modified,
     } = work;
     let ids: Vec<String> = insights.iter().map(|b| b.insight_id.0.clone()).collect();
     let corpus_stats = json!({
@@ -1451,6 +1454,7 @@ async fn curate<L: Llm>(
         floor,
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
+        modified,
     )));
     let dir = format!("curator/{}", slug(&scope_name(repo)));
     config.artifacts.write(

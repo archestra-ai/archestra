@@ -152,6 +152,8 @@ struct Scripted {
     repo: Vec<WireToolCall>,
     personal: Vec<WireToolCall>,
     turns: Mutex<(usize, usize)>,
+    /// What each `resolve_target` call answered, as the agent passed it on.
+    resolved: Arc<Mutex<Vec<Value>>>,
 }
 
 /// The scope a curator turn is for, told by its system prompt.
@@ -181,6 +183,7 @@ impl Scripted {
             repo,
             personal,
             turns: Mutex::new((0, 0)),
+            resolved: Arc::default(),
         }
     }
 
@@ -250,6 +253,14 @@ impl Llm for Scripted {
                         );
                     }
                 }
+                if let Some(WireMessage::Tool { name, content, .. }) = request.messages.last()
+                    && name == "resolve_target"
+                {
+                    self.resolved
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::from_str(content).unwrap_or(Value::Null));
+                }
                 // Every file tool call of the earlier turn found its file.
                 if let Some(WireMessage::Tool {
                     name,
@@ -298,6 +309,11 @@ fn submit(id: &str, change: &str, target: Value) -> WireToolCall {
     )
 }
 
+/// When the fixture's `~/.claude/CLAUDE.md` last changed.
+fn claude_md_changed() -> std::time::SystemTime {
+    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_766_138_645_123)
+}
+
 struct Fixture {
     tmp: tempfile::TempDir,
     repo: PathBuf,
@@ -328,6 +344,12 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
     let home = tmp.path().join("home");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(home.join(".claude/CLAUDE.md"))
+        .unwrap()
+        .set_modified(claude_md_changed())
+        .unwrap();
     let config = Config {
         sessions: SessionQuery {
             dir: tmp.path().join("sessions"),
@@ -359,7 +381,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
 async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_a_host_path() {
     let Fixture { tmp, repo, config } = fixture(None);
     let out = tmp.path().join("out");
-    let llm = Arc::new(Metered::new(Scripted::new(
+    let scripted = Scripted::new(
         &out,
         vec![
             resolve(
@@ -371,7 +393,9 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
             resolve("c3", json!({"kind": "personal_rule"})),
             submit("c4", "rule", json!({"kind": "personal_rule"})),
         ],
-    )));
+    );
+    let resolved = Arc::clone(&scripted.resolved);
+    let llm = Arc::new(Metered::new(scripted));
     let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
     let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
     let (json_path, md_path) = (written.json, written.markdown);
@@ -428,6 +452,20 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
     let routed = &scope["routed"][0];
     assert_eq!(routed["audience"], json!("personal"));
     assert_eq!(routed["destination"]["kind"], json!("personal"));
+    // The personal file's resolve says when it last changed, read with its text.
+    let resolved = resolved.lock().unwrap().clone();
+    let personal = resolved
+        .iter()
+        .find(|r| {
+            r["destination"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("personal:"))
+        })
+        .unwrap_or_else(|| panic!("{resolved:?}"));
+    assert_eq!(
+        personal["base_mtime"],
+        json!(dreamer_local::local::utc_iso(claude_md_changed()))
+    );
 
     let markdown = std::fs::read_to_string(md_path).unwrap();
     assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));

@@ -13,7 +13,7 @@ use dreamer_core::fit::{Edit, LineRange};
 use dreamer_core::later_edit::{self, BlameCheck, RangeBlame};
 use dreamer_core::sink::{
     self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
-    PieceKey, ProposalDraft, RepoPath, Resolved, Routed, SinkLedger, TargetRef,
+    PersonalPath, PieceKey, ProposalDraft, RepoPath, Resolved, Routed, SinkLedger, TargetRef,
 };
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
@@ -88,6 +88,8 @@ pub struct ScopeHost {
     looked_up: BTreeSet<String>,
     /// Blame's answer per range of a file at the pinned commit; `None` when it had none.
     blamed: BTreeMap<(RepoPath, LineRange), Option<String>>,
+    /// When each of the person's own files last changed, read with its pinned text.
+    modified: BTreeMap<PersonalPath, String>,
     pub log: ScopeLog,
 }
 
@@ -97,6 +99,7 @@ impl ScopeHost {
         floor: TeamFloor,
         owner: OwnerId,
         snapshot: Option<Arc<Snapshot>>,
+        modified: BTreeMap<PersonalPath, String>,
     ) -> Self {
         Self {
             repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
@@ -108,7 +111,19 @@ impl ScopeHost {
             snapshot,
             looked_up: BTreeSet::new(),
             blamed: BTreeMap::new(),
+            modified,
             log: ScopeLog::default(),
+        }
+    }
+
+    /// When an existing personal base last changed on the person's computer: a hint, never a
+    /// reason to turn a draft away.
+    fn base_mtime(&self, resolved: &Resolved) -> Option<String> {
+        match (&resolved.destination, &resolved.base) {
+            (Destination::Personal { path, .. }, sink::Base::Existing { .. }) => {
+                self.modified.get(path).cloned()
+            }
+            _ => None,
         }
     }
 
@@ -232,7 +247,7 @@ impl ScopeHost {
                         context_cap_tokens: resolved.context_cap_tokens,
                         remaining_budget_tokens: resolved.remaining_budget_tokens,
                         remaining_growth_tokens: resolved.remaining_growth_tokens,
-                        base_mtime: None,
+                        base_mtime: self.base_mtime(resolved),
                     },
                     Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
                         destination: resolved.destination.to_string(),

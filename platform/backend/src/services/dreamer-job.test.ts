@@ -105,6 +105,23 @@ beforeAll(async () => {
     "assets/blob.txt": "text\u0000then bytes\n",
     "docs/huge.txt": "a line of the long file\n".repeat(12_000),
   });
+  // Its deploy skill changed the day before the run, after every session.
+  await fixtureRepo(
+    join(remotes, "acme", "later.git"),
+    {
+      "AGENTS.md": "# Agents\n\nRun the tests with `make test`.\n",
+      ".agents/skills/deploy/SKILL.md":
+        "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy`.\n",
+      "scripts/release.sh": "#!/bin/sh\nmake deploy-login\nmake deploy\n",
+    },
+    {
+      date: `${daysAgo(1)}T12:00:00Z`,
+      files: {
+        ".agents/skills/deploy/SKILL.md":
+          "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy-login` first.\n",
+      },
+    },
+  );
   gitRemotes.dir = remotes;
   gitWorld = { dir, cache: config.dreamer.repoCacheDir };
   config.dreamer.repoCacheDir = join(dir, "cache");
@@ -117,10 +134,14 @@ afterAll(async () => {
   await rm(gitWorld.dir, { recursive: true, force: true });
 });
 
-/** A bare repository at `bare` of one commit with `files` (a link by its target). */
+/**
+ * A bare repository at `bare` of one commit with `files` (a link by its
+ * target), made long before any session, and a `later` commit if given.
+ */
 async function fixtureRepo(
   bare: string,
   files: Record<string, string | { link: string }>,
+  later?: { date: string; files: Record<string, string> },
 ) {
   const work = `${bare}.work`;
   const git = (cwd: string, ...args: string[]) =>
@@ -129,18 +150,37 @@ async function fixtureRepo(
       ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
       { cwd, env: gitFreeEnv(), encoding: "utf8" },
     );
+  // Blame dates a line by its commit: the setup stood before the sessions.
+  const commitAt = (date: string) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com"].concat([
+        "commit",
+        "--quiet",
+        "-m",
+        "fixture",
+      ]),
+      { cwd: work, env: { ...gitFreeEnv(), GIT_COMMITTER_DATE: date } },
+    );
+  const write = async (all: typeof files) => {
+    for (const [file, content] of Object.entries(all)) {
+      await mkdir(dirname(join(work, file)), { recursive: true });
+      if (typeof content === "string") {
+        await writeFile(join(work, file), content);
+      } else {
+        await symlink(content.link, join(work, file));
+      }
+    }
+    git(work, "add", "-A");
+  };
   await mkdir(work, { recursive: true });
   git(work, "init", "--quiet", "--initial-branch=main");
-  for (const [file, content] of Object.entries(files)) {
-    await mkdir(dirname(join(work, file)), { recursive: true });
-    if (typeof content === "string") {
-      await writeFile(join(work, file), content);
-    } else {
-      await symlink(content.link, join(work, file));
-    }
+  await write(files);
+  commitAt("2020-01-01T00:00:00Z");
+  if (later) {
+    await write(later.files);
+    commitAt(later.date);
   }
-  git(work, "add", "-A");
-  git(work, "commit", "--quiet", "-m", "fixture");
   git(dirname(bare), "clone", "--quiet", "--bare", work, bare);
 }
 
@@ -735,7 +775,7 @@ async function runRow(id: string) {
 }
 
 /** Alice's own deploy skill, of `text`. */
-async function ownDeploySkill(world: World, text: string) {
+async function ownDeploySkill(world: World, text: string, mtime?: Date) {
   await AgentSetupItemModel.replace({
     owner: { organizationId: world.organization.id, userId: world.alice.id },
     items: [
@@ -748,6 +788,7 @@ async function ownDeploySkill(world: World, text: string) {
         description: "",
         sha256: sha256(text),
         text,
+        mtime,
       },
     ],
   });
@@ -3672,6 +3713,105 @@ describe("the Curator stage, steering", () => {
       organization: "Keep CI fast",
       personal: "Alice keeps her skills short",
     });
+  });
+});
+
+describe("the Curator stage, later edits", () => {
+  test("a person's own file resolves with when it last changed on their computer, as their program read it with its text", async ({
+    world,
+  }) => {
+    const changed = new Date(`${daysAgo(2)}T08:00:00Z`);
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n", changed);
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    const ownSkill = { kind: "personal_skill", name: "deploy" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0 ? [resolve(brief, ownSkill)] : [FINISH],
+    );
+
+    await world.run();
+
+    expect(model.turns[1]?.results).toEqual([
+      expect.objectContaining({
+        status: "resolved",
+        base_mtime: changed.toISOString(),
+      }),
+    ]);
+  });
+
+  const LATER_REPO = "https://github.com/acme/later.git";
+
+  test("a replacement of lines a commit changed after the cited failures is turned away and leaves nothing; an append to the file still goes", async ({
+    world,
+  }) => {
+    for (const [user, sessionId, days] of [
+      [world.alice, "aaaa1111-0001", 16],
+      [world.alice, "bbbb2222-0002", 15],
+      [world.bob, "cccc3333-0003", 14],
+    ] as const) {
+      await world.record({
+        user,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: LATER_REPO,
+      });
+    }
+    const replace = (brief: AgentBrief) =>
+      submit(brief, {
+        change: "skill_edit",
+        target: DEPLOY_SKILL,
+        edits: [
+          {
+            old: "Run `make deploy-login` first.",
+            new: "Run `make deploy-login`, then `make deploy`.",
+          },
+        ],
+      });
+    const append = (brief: AgentBrief) =>
+      submit(brief, {
+        change: "skill_edit",
+        target: DEPLOY_SKILL,
+        edits: [
+          { old: "", new: "\nA login expires after a day: renew it first.\n" },
+        ],
+      });
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [[resolve(brief, DEPLOY_SKILL)], [replace(brief)], [append(brief)]][
+          n
+        ] ?? [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [, rejected, accepted] = model.turns.at(-1)?.results ?? [];
+    expect(rejected).toMatchObject({ status: "rejected" });
+    expect(String(rejected?.reason)).toMatch(
+      /^touched_lines_edited_after_evidence\b/,
+    );
+    expect(accepted).toMatchObject({ status: "accepted" });
+    // The rejected draft's edit is no proposal; the append is.
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toEqual([
+      expect.objectContaining({
+        changeKind: "skill_edit",
+        repo: "github.com/acme/later",
+        target: ".agents/skills/deploy/SKILL.md",
+      }),
+    ]);
   });
 });
 

@@ -429,19 +429,22 @@ async function personalSetup(params: {
     (item) => item.scope === "personal" && item.path.startsWith("~/"),
   );
   const frozen: Wire.FrozenTarget[] = [];
-  const freeze = (itemPath: string, text: string) =>
+  const modified: Record<string, string> = {};
+  const freeze = (item: (typeof items)[number]) => {
     frozen.push({
-      destination: { kind: "personal", owner: params.owner, path: itemPath },
-      text,
-      hash: dreamerCore.frozenTargetHash(text),
+      destination: { kind: "personal", owner: params.owner, path: item.path },
+      text: item.text,
+      hash: dreamerCore.frozenTargetHash(item.text),
     });
+    if (item.deviceMtime) modified[item.path] = item.deviceMtime.toISOString();
+  };
   const rule = items.find((item) => item.kind === "rule") ?? null;
-  if (rule) freeze(rule.path, rule.text);
+  if (rule) freeze(rule);
   const skills: Record<string, string> = {};
   for (const item of items) {
     if (item.kind !== "skill" || !item.name || item.name in skills) continue;
     skills[item.name] = item.path;
-    freeze(item.path, item.text);
+    freeze(item);
   }
   return {
     inventory: {
@@ -452,6 +455,7 @@ async function personalSetup(params: {
       repo_skills: repoSkillNames(uploaded, params.repos),
     },
     frozen,
+    modified,
   };
 }
 

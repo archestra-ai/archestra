@@ -17,7 +17,12 @@ import { errorName } from "../../../dreamer-run-support";
 import { dreamerCore, wireEdit } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
-import { FrozenBases, GroundingFacts, type ScopeCheckout } from "./checkout";
+import {
+  CheckoutBlame,
+  FrozenBases,
+  GroundingFacts,
+  type ScopeCheckout,
+} from "./checkout";
 import { withEvidence } from "./evidence";
 import { standingLanded } from "./landed";
 import {
@@ -44,6 +49,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   private readonly personal: Record<string, Wire.PersonalInventory>;
   private readonly bases: FrozenBases;
   private readonly grounding: GroundingFacts;
+  private readonly blame: CheckoutBlame | null;
   private citedWithEvidence: Record<string, Wire.LivePiece> | undefined;
   /** Null once the trajectory's logging stopped. */
   private trajectoryId: string | null;
@@ -71,6 +77,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       scope.owners.flatMap((owner) => progress.setups[owner].frozen),
     );
     this.grounding = new GroundingFacts(repo, run.runId);
+    this.blame = repo ? new CheckoutBlame(repo) : null;
     this.trajectoryId = params.trajectoryId;
   }
 
@@ -248,6 +255,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           context_cap_tokens: outcome.resolved.context_cap_tokens,
           remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
           remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
+          ...this.baseMtime(outcome.resolved.destination, base),
         };
       } else {
         result = { status: "abstain", reason: describe(outcome.abstain) };
@@ -336,6 +344,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           team_people: this.params.scope.teamPeople,
         });
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
+        // `outcome.ledger` is the scratch ledger: the scope keeps it only with
+        // an accepted receipt, so a draft blame turns away leaves no edit.
+        const edited =
+          outcome.later_edit && this.blame
+            ? await this.blame.check(outcome.later_edit)
+            : null;
+        if (edited) return reject(describe(edited));
 
         const { routed } = outcome;
         // A handoff takes no ledger room, so only its issue keeps a run
@@ -394,6 +409,22 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     return text === undefined
       ? { status: "abstain", reason: BASE_CHANGED }
       : { ...result, base_text: text };
+  }
+
+  /**
+   * When a person's existing file last changed on their computer, pinned
+   * with its text: a hint for the agent, never a reason to turn a draft away.
+   */
+  private baseMtime(
+    destination: Wire.Destination,
+    base: Wire.Base,
+  ): { base_mtime?: string } {
+    if (base.state !== "existing" || destination.kind !== "personal") return {};
+    const at =
+      this.params.progress.setups[destination.owner]?.modified?.[
+        destination.path
+      ];
+    return at === undefined ? {} : { base_mtime: at };
   }
 
   private receipt(tool: Receipt["tool"], call: HostToolCall) {

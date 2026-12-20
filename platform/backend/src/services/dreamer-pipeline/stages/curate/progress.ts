@@ -138,6 +138,12 @@ type PinnedContext = Required<Omit<Wire.BatchContext, "personal" | "frozen">>;
 export type PersonalSetup = {
   inventory: Wire.PersonalInventory;
   frozen: Wire.FrozenTarget[];
+  /**
+   * When each frozen file last changed on the person's computer, by path, as
+   * their program read it with that text. A file sent without one, and a
+   * setup pinned before these were kept, have none.
+   */
+  modified?: Record<string, string>;
 };
 
 /**

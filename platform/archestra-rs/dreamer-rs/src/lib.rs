@@ -16,7 +16,7 @@ use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLed
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
     AgentScope, CanonicalRepo, DreamerError, EntryOrigin, GrouperLaneInput, GrouperState,
-    MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, Thresholds,
+    MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, Thresholds, TriagePolicy,
 };
 use napi::bindgen_prelude::{Buffer, Float32Array};
 use napi_derive::napi;
@@ -138,12 +138,13 @@ pub fn session_pieces(session_json: String) -> napi::Result<String> {
 /// The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
 /// `up_to_date`, `too_short`, or `continue`/`fresh` with the `part` to review and the
 /// `checkpoint` to store with the record. `thresholds_json` is a `Thresholds` JSON; a field
-/// left out keeps its default.
+/// left out keeps its default. `triage` is a `TriagePolicy`, `"off"` or `"active"`; left out, off.
 #[napi]
 pub fn miner_plan(
     session_json: String,
     thresholds_json: Option<String>,
     checkpoint_json: Option<String>,
+    triage: Option<String>,
 ) -> napi::Result<String> {
     guarded(|| {
         let session: Session = parse(&session_json, "session")?;
@@ -151,10 +152,16 @@ pub fn miner_plan(
             parse_optional(thresholds_json.as_deref(), "thresholds")?;
         let last: Option<MinerCheckpoint> =
             parse_optional(checkpoint_json.as_deref(), "miner checkpoint")?;
+        let triage: TriagePolicy = match triage {
+            None => TriagePolicy::Off,
+            Some(policy) => serde_json::from_value(serde_json::Value::String(policy))
+                .map_err(|e| WireError::invalid_input(format!("invalid triage policy: {e}")))?,
+        };
         to_json(&dreamer_core::plan_review(
             &session,
             &thresholds.unwrap_or_default(),
             last.as_ref(),
+            triage,
         ))
     })
 }

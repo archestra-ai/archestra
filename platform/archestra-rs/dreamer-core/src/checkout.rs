@@ -537,7 +537,7 @@ mod tests {
                 file("unsent/package.json"),
                 text(
                     "AGENTS.md",
-                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n",
+                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n-\n> \n1.\n2)\n```bash\n~~~\n---\n***\n| Step | Command |\n| --- | :---: |\n",
                 ),
                 text(
                     "notes/package.md",
@@ -568,7 +568,11 @@ mod tests {
             c.doc_lines.iter().collect::<Vec<_>>(),
             [(
                 &RepoPath::parse("AGENTS.md").unwrap(),
-                &BTreeSet::from(["run pnpm lint before every single push".to_owned()])
+                &BTreeSet::from([
+                    "keep it short".to_owned(),
+                    "run pnpm lint before every single push".to_owned(),
+                    "| step | command |".to_owned(),
+                ])
             )]
         );
     }

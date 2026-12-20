@@ -41,7 +41,7 @@ pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
     MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Problem, PromptLabels, Record,
-    SkipReason, Task, miner_prompt, parse_miner_answer, plan_review,
+    SkipReason, Task, TriagePolicy, miner_prompt, parse_miner_answer, plan_review,
 };
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;

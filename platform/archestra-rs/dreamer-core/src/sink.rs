@@ -841,8 +841,10 @@ pub enum Rejected {
     ReferencesNotAllowed,
     #[error("{file:?} is not a valid, unique reference file name")]
     InvalidReference { file: String },
-    #[error("a new skill has at most {MAX_SKILL_REFERENCES} reference files, not {count}")]
-    TooManyReferences { count: usize },
+    #[error(
+        "the reference files take {bytes} bytes with their names, at most {cap}: keep the detail a session showed"
+    )]
+    ReferencesTooLarge { bytes: usize, cap: usize },
     #[error("a proposal must rest on a concrete fact of the repo or tool")]
     NoGrounding,
     #[error("grounding {index} ({value:?}) is not found in the repo, the target or its index")]
@@ -1955,20 +1957,23 @@ fn check_insights(
     Ok(ids)
 }
 
-/// At most this many reference files per new skill. Each may be as long as the entry point,
-/// so a new skill stays within `(1 + MAX_SKILL_REFERENCES) * B` lines a reviewer reads at once;
-/// a skill that needs more detail is several skills, or detail no session showed.
-pub const MAX_SKILL_REFERENCES: usize = 4;
-
-/// Reference files by name: `<skill name>.md`-style, unique, few, only for a new skill.
+/// Reference files by name: `<skill name>.md`-style, unique, only for a new skill, and all of
+/// them, names and framing included, no larger than one base the host would freeze. Each file
+/// also answers to the budget, but a count of files does not bound what a reviewer reads; their
+/// bytes do, and they are counted before any line of them is scanned.
 fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReference)>, Rejected> {
-    match (draft.change, draft.references.len()) {
-        (_, 0) => return Ok(Vec::new()),
-        (ChangeKind::NewSkill, n) if n > MAX_SKILL_REFERENCES => {
-            return Err(Rejected::TooManyReferences { count: n });
-        }
-        (ChangeKind::NewSkill, _) => {}
-        (_, _) => return Err(Rejected::ReferencesNotAllowed),
+    match (draft.change, draft.references.is_empty()) {
+        (_, true) => return Ok(Vec::new()),
+        (ChangeKind::NewSkill, false) => {}
+        (
+            ChangeKind::Rule | ChangeKind::SkillEdit | ChangeKind::Setup | ChangeKind::Handoff,
+            false,
+        ) => return Err(Rejected::ReferencesNotAllowed),
+    }
+    let cap = crate::checkout::MAX_BASE_BYTES;
+    let bytes = serde_json::to_vec(&draft.references).map_or(usize::MAX, |b| b.len());
+    if bytes > cap {
+        return Err(Rejected::ReferencesTooLarge { bytes, cap });
     }
     let mut seen = BTreeSet::new();
     draft
@@ -2191,26 +2196,45 @@ fn less(mut items: Vec<String>, removed: Vec<String>) -> Vec<String> {
     items
 }
 
-/// Fewer words than this make a line too generic to be another doc's duplicate.
-const MIN_DOC_LINE_WORDS: usize = 6;
-
 /// A doc line as duplicates compare: lowercase, without its list marker, emphasis, backticks
-/// or final period, whitespace collapsed. `None` for a header and a line of fewer than
-/// `MIN_DOC_LINE_WORDS` words.
+/// or final period, whitespace collapsed. `None` only for markdown structure, which every doc
+/// repeats and no doc states: a header, a bare list or quote marker, a code fence, a rule or a
+/// table's delimiter row. A short line is a line: two docs that both say it say it twice.
 pub(crate) fn doc_line(raw: &str) -> Option<String> {
-    let line = raw.trim();
-    if line.starts_with('#') {
+    let line = commands::strip_list_marker(raw.trim());
+    if line.starts_with('#') || bare_marker(line) || fence(line) {
         return None;
     }
     // Emphasis inside a word (`snake_case`) joins its parts, alike in both texts.
-    let stripped: String = commands::strip_list_marker(line)
+    let stripped: String = line
         .to_lowercase()
         .chars()
         .filter(|c| !matches!(c, '*' | '_' | '`'))
         .collect();
     let normal = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normal = normal.trim_end_matches('.').trim_end();
-    (normal.split(' ').count() >= MIN_DOC_LINE_WORDS).then(|| normal.to_owned())
+    let structure = normal.chars().all(|c| matches!(c, '-' | '|' | ':' | ' '));
+    (!structure).then(|| normal.to_owned())
+}
+
+/// A list or quote marker with nothing after it, which `strip_list_marker` keeps: it strips a
+/// marker only before a space.
+fn bare_marker(line: &str) -> bool {
+    let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    matches!(
+        (line, digits.len() < line.len(), digits),
+        ("-" | "*" | "+" | ">", _, _) | (_, true, "." | ")")
+    )
+}
+
+/// A fence line: three or more backticks or tildes, then an optional info string, which a
+/// backtick fence's may not hold a backtick in (CommonMark).
+fn fence(line: &str) -> bool {
+    let fenced = |mark: char| {
+        let rest = line.trim_start_matches(mark);
+        line.len() - rest.len() >= 3 && (mark == '~' || !rest.contains('`'))
+    };
+    fenced('`') || fenced('~')
 }
 
 /// The lines the edits leave changed in `base`: an append's text, a replacement with the rest
@@ -3773,15 +3797,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_skill_has_few_reference_files() {
+    fn a_new_skills_reference_files_are_bounded_by_their_bytes_not_their_count() {
         let target = TargetRef::RepoSkill {
             repo: repo(),
             skill_path: ".agents/skills/preview-stack/SKILL.md".into(),
         };
-        let with = |n: usize| ProposalDraft {
+        let with = |n: usize, name: &dyn Fn(usize) -> String| ProposalDraft {
             references: (0..n)
                 .map(|k| SkillReference {
-                    file: format!("part-{k}.md"),
+                    file: format!("{}.md", name(k)),
                     text: "Stop the stack with `pnpm enqueue`.\n".into(),
                 })
                 .collect(),
@@ -3791,24 +3815,18 @@ mod tests {
                 append("# Preview\nSee references.\n"),
             )
         };
-        assert!(
-            route(
-                &with(MAX_SKILL_REFERENCES),
-                &mut SinkLedger::default(),
-                &ctx()
-            )
-            .is_ok()
-        );
-        assert_eq!(
-            route(
-                &with(MAX_SKILL_REFERENCES + 1),
-                &mut SinkLedger::default(),
-                &ctx()
-            ),
-            Err(Rejected::TooManyReferences {
-                count: MAX_SKILL_REFERENCES + 1
-            })
-        );
+        let short = |k: usize| format!("part-{k}");
+        assert!(route(&with(12, &short), &mut SinkLedger::default(), &ctx()).is_ok());
+        // The same few lines under names long enough to pass the cap: the names count too, and
+        // the cap holds before a line of them is checked.
+        let long = |k: usize| format!("{k}-{}", "x".repeat(32 * 1024));
+        let text_bytes = 12 * "Stop the stack with `pnpm enqueue`.\n".len();
+        assert!(text_bytes < crate::checkout::MAX_BASE_BYTES);
+        assert!(matches!(
+            route(&with(12, &long), &mut SinkLedger::default(), &ctx()),
+            Err(Rejected::ReferencesTooLarge { bytes, cap })
+                if cap == crate::checkout::MAX_BASE_BYTES && bytes > cap
+        ));
     }
 
     #[test]
@@ -4305,7 +4323,7 @@ mod tests {
 
     #[test]
     fn an_added_line_must_not_repeat_a_skill_or_rule_file() {
-        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n";
+        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n- Keep it short.\n```bash\n";
         let ctx = indexed(ctx(), &[(SKILL, sibling)]);
         let at = |edits: Vec<Edit>, ctx: &BatchContext| {
             let d = ProposalDraft {
@@ -4325,8 +4343,13 @@ mod tests {
         // The sibling skill's line, re-spelled in case, emphasis and backticks.
         let respelled = "1. ALWAYS run **pnpm install** from a clean checkout of the PR head";
         assert_eq!(at(with_fact(respelled), &ctx), duplicate(respelled, SKILL));
-        // Short lines and headers say too little to repeat anything.
+        // A short line repeats as much as a long one; another line, a header or a fence does not.
+        assert_eq!(
+            at(with_fact("Keep it **short**"), &ctx),
+            duplicate("Keep it **short**", SKILL)
+        );
         assert!(at(with_fact("Always run `pnpm install` there."), &ctx).is_ok());
+        assert!(at(with_fact("```bash\npnpm lint\n```"), &ctx).is_ok());
         assert!(
             at(
                 with_fact("## Always run pnpm install from a clean checkout of the PR head"),

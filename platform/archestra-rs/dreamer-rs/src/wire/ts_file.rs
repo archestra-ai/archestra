@@ -11,7 +11,9 @@ use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LanesInput, LanesOutcome};
 use dreamer_core::person::PersonAlias;
 use dreamer_core::weight::WeightInputs;
-use dreamer_core::{Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session};
+use dreamer_core::{
+    Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session, TriagePolicy,
+};
 use dreamer_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
     ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
@@ -80,6 +82,7 @@ fn generate() -> String {
     // those another one declares.
     d.visit::<Session>();
     d.visit::<MinerPlan>();
+    d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();
     d.visit::<EntryOrigin>();
     d.visit::<LanesRequest>();

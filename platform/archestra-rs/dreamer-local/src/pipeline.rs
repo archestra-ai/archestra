@@ -24,7 +24,7 @@ use dreamer_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInput
 use dreamer_core::{
     AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
     InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
-    curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
+    TriagePolicy, curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
 };
 use dreamer_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason};
 use serde::Serialize;
@@ -278,7 +278,7 @@ async fn run_stages<L: Llm>(
     let mut mined = Vec::new();
     let mut prompts = Vec::new();
     for piece in &set.pieces {
-        let plan = plan_review(&piece.session, &thresholds, None);
+        let plan = plan_review(&piece.session, &thresholds, None, TriagePolicy::Off);
         let mut prompts_reviewed = 0;
         let outcome = match plan {
             MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {

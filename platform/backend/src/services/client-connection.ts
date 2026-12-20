@@ -3,6 +3,7 @@ import {
   type ConnectSetupPart,
   INSTALLER_CLIENT_LABELS,
 } from "@archestra/shared/connection-setup";
+import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
@@ -469,7 +470,7 @@ class ClientConnectionService {
     const owner = params.setupCode
       ? await cliSetupCodeService.use({
           setupCode: params.setupCode,
-          expired: SETUP_CODE_EXPIRED,
+          expired: setupCodeExpired(),
         })
       : null;
     const id = randomBytes(24).toString("hex");
@@ -546,7 +547,7 @@ class ClientConnectionService {
   }): Promise<StartAnswer> {
     const { owner } = params;
     const user = await UserModel.getById(owner.userId);
-    if (!user) throw new ApiError(410, SETUP_CODE_EXPIRED);
+    if (!user) throw new ApiError(410, setupCodeExpired());
     const result = await this.answerTaken(params.pending, {
       id: params.pending.id,
       signIn: {
@@ -778,8 +779,9 @@ export const clientConnectionService = new ClientConnectionService();
 const TTL = 10 * 60 * 1000;
 const CODE_REFUSED =
   "This sign-in expired or was already used. Run archestra login again.";
-const SETUP_CODE_EXPIRED =
-  "This login command expired. Copy a new one from Archestra.";
+/** A login command whose setup code is gone, in the deployment's own name. */
+const setupCodeExpired = () =>
+  `This login command expired. Copy a new one from ${archestraMcpBranding.appName}.`;
 const CACHE_UNAVAILABLE =
   "Connection status is temporarily unavailable. Retry this request. Do not start a new installer.";
 const BIND_REFUSED =

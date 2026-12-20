@@ -233,7 +233,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.CreateDesktopDeviceSetupCode,
         description:
-          "A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval. Each command (`purpose`, default `login`) has one live code: a new one ends the one before. It expires after 10 minutes.",
+          "A setup code of the signed-in user, for a command they copy from the web app (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval. Each command (`purpose`, default `login`) has one live code: a new one ends the one before. It expires after 10 minutes.",
         tags: ["Desktop Devices"],
         // An empty body asks for the login command's code.
         body: z

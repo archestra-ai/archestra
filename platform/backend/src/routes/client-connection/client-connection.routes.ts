@@ -75,7 +75,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.StartClientConnection,
         tags: ["Connection Setups"],
         description:
-          "Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`). The browser then takes the answer to the program's loopback `redirectUri` as an authorization code (PKCE). A sign-in with the setup code of a login command copied from Archestra is approved at once, and the answer has the request's secret.",
+          "Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`). The browser then takes the answer to the program's loopback `redirectUri` as an authorization code (PKCE). A sign-in with the setup code of a login command copied from the web app is approved at once, and the answer has the request's secret.",
         body: z.union([
           z.strictObject({
             clientId: ConnectionSetupClientIdSchema,

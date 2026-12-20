@@ -5028,7 +5028,7 @@ export const refreshChatOpsChannelDiscovery = <ThrowOnError extends boolean = fa
 });
 
 /**
- * Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`). The browser then takes the answer to the program's loopback `redirectUri` as an authorization code (PKCE). A sign-in with the setup code of a login command copied from Archestra is approved at once, and the answer has the request's secret.
+ * Starts a browser approval: for one app (the Node installer) or for several apps of one computer (`archestra connect`). The browser then takes the answer to the program's loopback `redirectUri` as an authorization code (PKCE). A sign-in with the setup code of a login command copied from the web app is approved at once, and the answer has the request's secret.
  *
  * Authentication:
  *
@@ -5740,7 +5740,7 @@ export const registerDesktopDeviceWithGrant = <ThrowOnError extends boolean = fa
 });
 
 /**
- * A setup code of the signed-in user, for a command they copy from Archestra (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval. Each command (`purpose`, default `login`) has one live code: a new one ends the one before. It expires after 10 minutes.
+ * A setup code of the signed-in user, for a command they copy from the web app (the MCP bridge setup dialog, the login command). The command's start uses it once and signs the computer in with no browser approval. Each command (`purpose`, default `login`) has one live code: a new one ends the one before. It expires after 10 minutes.
  *
  * Authentication:
  *

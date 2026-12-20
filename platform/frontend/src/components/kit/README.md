@@ -29,7 +29,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | --- | --- | --- |
 | `Card` | `card.tsx` | The white block everything sits in |
 | `FactCard`, `EditCard` | `card.tsx` | Facts with a hover Edit; the editor it opens, with Cancel |
-| `RowList`, `RowListItem`, `RowListAdd` | `row-list.tsx` | A list in a card: rows, controls that wait for hover, "+ Add" at the foot; `handle` + `ROW_HANDLE_CLASS` and `highlighted` for drag and drop |
+| `RowList`, `RowListItem`, `RowListAdd` | `row-list.tsx` | A list in a card: rows, controls that wait for hover, "+ Add" at the foot; `handle` + `ROW_HANDLE_CLASS` and `highlighted` for drag and drop; `href` makes a row a link to its page (hover fill, chevron), as on the Settings overview |
 | `RowCard`, `CardRow` | `row-card.tsx` | Rows that are a name over a value (base URL, key, password); `wrap` for chips or a sentence |
 | `Disclosure` | `disclosure.tsx` | A row that opens help under it ("How to connect") |
 | `DisclosureCard` | `disclosure.tsx` | A card whose header folds it to one line with a `summary`; `highlighted` as a drop target |

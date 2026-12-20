@@ -46,7 +46,7 @@ import {
  * user, so only an organization-wide Jev key reaches it.
  */
 export const ADD_JEV_KEY_HREF =
-  "/llm/model-providers?create=jev&access=organization";
+  "/next/llm/model-providers?create=jev&access=organization";
 
 /**
  * Past sessions from the interaction log the plan can learn from: one action

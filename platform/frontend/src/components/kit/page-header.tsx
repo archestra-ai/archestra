@@ -197,7 +197,9 @@ export function PageTitle({
  *
  * `prefix` is fixed muted text before the name that can't be typed over,
  * such as "auto:" before an auto router's name; `mono` sets the name in code
- * type, for names that are identifiers.
+ * type, for names that are identifiers. With nothing typed and no
+ * placeholder, the prefix is the whole name ("auto"), so it reads as the
+ * title in strong text instead of muted.
  */
 export function TitleInput({
   id,
@@ -234,7 +236,8 @@ export function TitleInput({
           <span
             aria-hidden
             className={cn(
-              "shrink-0 text-2xl leading-8 font-medium whitespace-pre text-muted-foreground",
+              "shrink-0 text-2xl leading-8 font-medium whitespace-pre",
+              !value && !placeholder ? "text-strong" : "text-muted-foreground",
               mono && "font-mono",
             )}
           >

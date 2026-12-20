@@ -40,6 +40,8 @@ export interface SettingsSidebarRow {
    * Chat are three pages of one tab (`/settings/appearance`).
    */
   tab: string;
+  /** What the page sets, in a few words, for the Settings overview. */
+  summary: string;
   /** Pages shown indented under the row while one of them is open. */
   subPages?: "agents" | "identity-providers" | "messaging-channels";
 }
@@ -63,24 +65,57 @@ export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
         href: "/settings/appearance/branding",
         Icon: Type,
         tab: "/settings/appearance",
+        summary: "Name, logos and color theme",
       },
       {
         label: "Appearance",
         href: "/settings/appearance/other",
         Icon: Palette,
         tab: "/settings/appearance",
+        summary: "Onboarding guide and site announcement",
       },
-      row("Auth", "/settings/auth", Lock),
-      row("Service accounts", "/settings/service-accounts", Bot),
-      row("OAuth clients", "/settings/oauth-clients", ShieldUser),
-      row("Users", "/settings/users", Users),
-      row("Teams", "/settings/teams", UsersRound),
-      row("Roles", "/settings/roles", UserCog),
+      row(
+        "Auth",
+        "/settings/auth",
+        Lock,
+        "Sessions, tokens, two-factor and default roles",
+      ),
+      row(
+        "Service accounts",
+        "/settings/service-accounts",
+        Bot,
+        "Identities for automation, with their own keys",
+      ),
+      row(
+        "OAuth clients",
+        "/settings/oauth-clients",
+        ShieldUser,
+        "Apps that call the gateways and proxy",
+      ),
+      row(
+        "Users",
+        "/settings/users",
+        Users,
+        "People, their roles and invitations",
+      ),
+      row(
+        "Teams",
+        "/settings/teams",
+        UsersRound,
+        "Groups of people that share access",
+      ),
+      row(
+        "Roles",
+        "/settings/roles",
+        UserCog,
+        "Custom roles and their permissions",
+      ),
       {
         ...row(
           "Identity providers",
           "/settings/identity-providers",
           Fingerprint,
+          "Single sign-on and workload identity",
         ),
         subPages: "identity-providers",
       },
@@ -94,14 +129,26 @@ export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
         href: "/settings/appearance/chat",
         Icon: MessageCircle,
         tab: "/settings/appearance",
+        summary: "Prompts, links and support message in chat",
       },
-      row("Connect page", "/settings/connection", Cable),
-      row("Apps", "/settings/apps", AppWindow),
+      row(
+        "Connect page",
+        "/settings/connection",
+        Cable,
+        "Clients and defaults the Connect page offers",
+      ),
+      row(
+        "Apps",
+        "/settings/apps",
+        AppWindow,
+        "How apps behave when agents make them",
+      ),
       {
         ...row(
           "Messaging channels",
           "/settings/messaging-channels",
           MessagesSquare,
+          "Chat apps where agents answer",
         ),
         subPages: "messaging-channels",
       },
@@ -111,19 +158,69 @@ export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
     label: "Platform",
     rows: [
       {
-        ...row("Agents", "/settings/agents", MessageSquare),
+        ...row(
+          "Agents",
+          "/settings/agents",
+          MessageSquare,
+          "Default model and agent, browser, runtimes",
+        ),
         subPages: "agents",
       },
-      row("Guardrails", "/settings/guardrails", OpenAppaIcon),
-      row("LLM", "/settings/llm", Brain),
-      row("MCP", "/settings/mcp", Plug),
-      row("Skills", "/settings/skills", BookOpen),
-      row("Knowledge", "/settings/knowledge", Library),
-      row("Files", "/settings/files", FolderOpen),
-      row("Credentials", "/settings/credentials", KeyRound),
-      row("Secrets", "/settings/secrets", KeyRound),
-      row("Environments", "/settings/environments", Boxes),
-      row("Blob providers", "/settings/blob-providers", HardDrive),
+      row(
+        "Guardrails",
+        "/settings/guardrails",
+        OpenAppaIcon,
+        "How the tool-call policy is enforced",
+      ),
+      row(
+        "LLM",
+        "/settings/llm",
+        Brain,
+        "Model providers and LLM Proxy access",
+      ),
+      row("MCP", "/settings/mcp", Plug, "How MCP servers are added and run"),
+      row(
+        "Skills",
+        "/settings/skills",
+        BookOpen,
+        "How skills are found and added",
+      ),
+      row(
+        "Knowledge",
+        "/settings/knowledge",
+        Library,
+        "Embedding, reranking and search defaults",
+      ),
+      row(
+        "Files",
+        "/settings/files",
+        FolderOpen,
+        "Uploads in chat and where files are stored",
+      ),
+      row(
+        "Credentials",
+        "/settings/credentials",
+        KeyRound,
+        "Saved credentials for agents, servers and skills",
+      ),
+      row(
+        "Secrets",
+        "/settings/secrets",
+        KeyRound,
+        "Organization secrets in Vault",
+      ),
+      row(
+        "Environments",
+        "/settings/environments",
+        Boxes,
+        "Namespaces, network egress and access",
+      ),
+      row(
+        "Blob providers",
+        "/settings/blob-providers",
+        HardDrive,
+        "Buckets for exports and archived logs",
+      ),
     ],
   },
 ];
@@ -303,6 +400,11 @@ export function resolveSettingsSection(
   );
 }
 
-function row(label: string, href: string, Icon: SettingsIcon) {
-  return { label, href, Icon, tab: href };
+function row(
+  label: string,
+  href: string,
+  Icon: SettingsIcon,
+  summary: string,
+): SettingsSidebarRow {
+  return { label, href, Icon, tab: href, summary };
 }

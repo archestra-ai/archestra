@@ -10,7 +10,6 @@ import {
   FileText,
   FolderKanban,
   Gauge,
-  KeyRound,
   Layers,
   Library,
   type LucideIcon,
@@ -44,7 +43,6 @@ import { ConnectNavIcon } from "./connect-nav-icon";
  */
 
 const AUTO_ROUTING_URL = "/llm/auto-routing";
-const VIRTUAL_KEYS_URL = "/llm/proxy/virtual-keys";
 
 export interface NavSubItem {
   title: string;
@@ -260,18 +258,9 @@ export const contentNavGroups: NavGroup[] = [
         title: "LLM Proxy",
         url: "/llm/proxy",
         icon: Network,
+        // Virtual keys live on the LLM Proxy page, so their pages select it.
         customIsActive: (pathname: string) =>
-          pathname === "/llm/proxy" ||
-          (pathname.startsWith("/llm/proxy/") &&
-            !pathname.startsWith(VIRTUAL_KEYS_URL)),
-      },
-      {
-        title: "Virtual keys",
-        url: VIRTUAL_KEYS_URL,
-        icon: KeyRound,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith(VIRTUAL_KEYS_URL),
-        nested: true,
+          pathname === "/llm/proxy" || pathname.startsWith("/llm/proxy/"),
       },
       {
         title: "Model pools",

@@ -1,6 +1,6 @@
 import { archestraApiClient } from "@archestra/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
@@ -248,5 +248,58 @@ describe("/next auto router page", () => {
     renderPage();
 
     expect(await screen.findByText("Auto router not found")).toBeVisible();
+  });
+
+  it("lists what setup is left, in order, with the action for each", async () => {
+    router = makeRouter({
+      tiers: { ...makeRouter().tiers, smart: null },
+      usage: { agentCount: 0, organizationDefault: false },
+      status: {
+        ...makeRouter().status,
+        scorer: "no_jev_key",
+      },
+    } as Partial<AutoRouter>);
+    renderPage();
+
+    const setup = await screen.findByRole("region", {
+      name: "Complete setup",
+    });
+    expect(setup).toHaveTextContent(
+      /Connect Jev.*Choose models.*2 of 3 set.*Use it/,
+    );
+    // Auto routing is on, so that step is done and hidden.
+    expect(within(setup).queryByText("Turn on auto routing")).toBeNull();
+    expect(
+      within(setup).getByRole("link", {
+        name: "Add an organization-wide Jev key",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/next/llm/model-providers?create=jev&access=organization",
+    );
+    expect(
+      within(setup).getByRole("button", { name: "Choose models" }),
+    ).toBeVisible();
+    expect(
+      within(setup).getByRole("link", { name: "Set the organization default" }),
+    ).toHaveAttribute("href", "/settings/agents");
+  });
+
+  it("leaves Complete setup out once the router is set up and used", async () => {
+    renderPage();
+
+    await screen.findByText("Evaluating");
+    expect(screen.queryByRole("region", { name: "Complete setup" })).toBeNull();
+  });
+
+  it("titles the bare auto router auto, not an example name", async () => {
+    router = makeRouter({ name: "auto" });
+    renderPage();
+
+    const name = await screen.findByRole("textbox", {
+      name: "Name, after auto",
+    });
+    expect(name).toHaveValue("");
+    expect(name).not.toHaveAttribute("placeholder", "support");
   });
 });

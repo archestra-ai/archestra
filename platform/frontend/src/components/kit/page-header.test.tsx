@@ -23,4 +23,20 @@ describe("TitleInput", () => {
     await userEvent.type(input, "billing");
     expect(input).toHaveValue("billing");
   });
+
+  it("reads the prefix as the name when nothing follows it", () => {
+    const { rerender } = render(
+      <TitleInput value="" onChange={() => {}} placeholder="" prefix="auto" />,
+    );
+    expect(screen.getByText("auto")).toHaveClass("text-strong");
+    rerender(
+      <TitleInput
+        value=""
+        onChange={() => {}}
+        placeholder="support"
+        prefix="auto:"
+      />,
+    );
+    expect(screen.getByText("auto:")).toHaveClass("text-muted-foreground");
+  });
 });

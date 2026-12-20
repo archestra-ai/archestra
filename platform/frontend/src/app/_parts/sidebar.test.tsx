@@ -142,17 +142,36 @@ describe("AppSidebar areas", () => {
     expect(areaRow("Settings")).toHaveAttribute("href", "/settings/roles");
   });
 
+  it("opens Settings on its Overview until a settings page was visited", () => {
+    renderAt("/agents");
+    expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
+  });
+
+  it("leads back to the Overview from inside Settings", () => {
+    renderAt("/settings/roles");
+    expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
+  });
+
   it("keeps the last area on a page that belongs to none", () => {
     const view = renderAt("/settings/roles");
     view.navigate("/account");
     expect(screen.getByText("Settings pages")).toBeInTheDocument();
   });
 
+  it("has no Virtual keys row; their pages select LLM Proxy", () => {
+    renderAt("/llm/proxy/virtual-keys");
+    expect(screen.queryByRole("link", { name: /^Virtual keys/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "LLM Proxy" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("shows LLM Proxy's own pages only while one of them is open", () => {
     const view = renderAt("/agents");
-    expect(screen.queryByRole("link", { name: "Virtual keys" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Model pools/ })).toBeNull();
     view.navigate("/llm/model-pools");
-    for (const name of ["Virtual keys", "Model pools", "Auto routing"]) {
+    for (const name of ["Model pools", "Auto routing"]) {
       expect(
         screen.getByRole("link", { name: new RegExp(`^${name}`) }),
       ).toBeInTheDocument();

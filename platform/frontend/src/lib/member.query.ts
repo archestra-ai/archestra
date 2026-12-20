@@ -196,6 +196,7 @@ export function useMemberSearch({
  */
 export function useInvitationsPaginated(
   query: Required<Pick<InvitationsQuery, "limit" | "offset">>,
+  options?: { enabled?: boolean },
 ) {
   const { data: activeOrganizationId } = useActiveOrganizationId();
 
@@ -239,7 +240,7 @@ export function useInvitationsPaginated(
         }),
       };
     },
-    enabled: !!activeOrganizationId,
+    enabled: !!activeOrganizationId && (options?.enabled ?? true),
   });
 }
 

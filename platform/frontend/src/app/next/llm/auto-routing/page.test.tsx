@@ -194,28 +194,85 @@ describe("/next auto routers list", () => {
     await waitFor(() => expect(deleted).toEqual([ops.id]));
   });
 
-  it("explains auto routing when there are no routers yet", async () => {
-    server.use(
-      http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
-        HttpResponse.json([]),
-      ),
-      http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
-        HttpResponse.json({
-          enabled: false,
-          eligibleApiKeyIds: [],
-          decisionProviders: [],
-          defaultDecisionModel: "jev-1.13.0",
-        }),
-      ),
+  it("lists the setup left before the first router", async () => {
+    noRoutersYet({ enabled: false, jevKey: true });
+    renderPage();
+
+    const setup = await screen.findByRole("region", {
+      name: "Complete setup",
+    });
+    // The Jev key is there, so the first open step is the router itself.
+    expect(within(setup).queryByText("Connect Jev")).toBeNull();
+    expect(
+      within(setup).getByRole("link", { name: "New auto router" }),
+    ).toHaveAttribute("href", "/next/llm/auto-routing/new");
+    expect(within(setup).getByText("Turn on auto routing")).toBeVisible();
+    expect(
+      within(setup).getByRole("link", { name: "Turn it on in Settings" }),
+    ).toHaveAttribute("href", "/settings/llm");
+    // The steps say it; no separate notice.
+    expect(screen.queryByText("Auto routing is off")).toBeNull();
+    expect(
+      screen.queryByText("Send each session to the right model"),
+    ).toBeNull();
+  });
+
+  it("asks for an organization-wide Jev key first", async () => {
+    noRoutersYet({ enabled: true, jevKey: false });
+    renderPage();
+
+    const setup = await screen.findByRole("region", {
+      name: "Complete setup",
+    });
+    expect(
+      within(setup).getByRole("link", {
+        name: "Add an organization-wide Jev key",
+      }),
+    ).toHaveAttribute(
+      "href",
+      "/next/llm/model-providers?create=jev&access=organization",
     );
+  });
+
+  it("explains auto routing to readers when there are no routers yet", async () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: false,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    noRoutersYet({ enabled: false, jevKey: false });
     renderPage();
 
     expect(
       await screen.findByText("Send each session to the right model"),
     ).toBeInTheDocument();
     expect(await screen.findByText("Auto routing is off")).toBeInTheDocument();
-    expect(
-      screen.getAllByRole("link", { name: /New auto router/ }).length,
-    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("region", { name: "Complete setup" })).toBeNull();
   });
 });
+
+function noRoutersYet({
+  enabled,
+  jevKey,
+}: {
+  enabled: boolean;
+  jevKey: boolean;
+}) {
+  server.use(
+    http.get(`${API_ORIGIN}/api/auto-routing/routers`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${API_ORIGIN}/api/auto-routing/state`, () =>
+      HttpResponse.json({
+        enabled,
+        eligibleApiKeyIds: [],
+        decisionProviders: [
+          {
+            provider: "jev",
+            apiKeys: jevKey ? [{ id: "jev-key", name: "Jev" }] : [],
+          },
+        ],
+        defaultDecisionModel: "jev-1.13.0",
+      }),
+    ),
+  );
+}

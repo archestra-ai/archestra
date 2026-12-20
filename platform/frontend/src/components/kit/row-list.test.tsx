@@ -104,4 +104,28 @@ describe("RowList drag and drop parts", () => {
       screen.getByText("gpt-5").closest("[data-slot=row-list]"),
     ).toHaveAttribute("data-highlighted");
   });
+
+  it("makes a row with href one link to its page, keeping its controls apart", async () => {
+    const onClick = vi.fn();
+    render(
+      <RowList>
+        <RowListItem
+          href="/settings/auth"
+          title="Auth"
+          description="Sessions and tokens"
+          trailing={
+            <button type="button" onClick={onClick}>
+              Copy
+            </button>
+          }
+        />
+      </RowList>,
+    );
+    expect(screen.getByRole("link", { name: "Auth" })).toHaveAttribute(
+      "href",
+      "/settings/auth",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(onClick).toHaveBeenCalled();
+  });
 });

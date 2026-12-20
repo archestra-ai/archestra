@@ -7,43 +7,30 @@ import {
   coldStartState,
 } from "@/app/llm/auto-routing/_parts/router-status";
 import { isAutoRoutingSetUp } from "@/app/llm/auto-routing/_parts/setup-cards";
-import { TIER_NAMES } from "@/app/llm/auto-routing/_parts/tiers";
-import { Button } from "@/components/kit/button";
 import { Notice } from "@/components/kit/notice";
 import { Progress } from "@/components/kit/progress";
-import Link from "@/components/link";
 import {
   type AutoRouter,
   useAutoRoutingBackfill,
 } from "@/lib/auto-routing.query";
-import { AddJevKeyButton, ScoreOfferAction } from "./past-sessions";
+import { ScoreOfferAction } from "./past-sessions";
 
 /**
- * What stands between the router and routing, above its sections: what setup
- * still needs, a failed fit, or the wait for a first plan.
+ * What stands between a set-up router and routing, above its sections: a
+ * failed fit, or the wait for a first plan.
  */
 export function StateNotices({
   settings,
   canUpdate,
-  onChooseModels,
   onScore,
 }: {
   settings: AutoRouter;
   canUpdate: boolean;
-  /** Opens the Models editor. */
-  onChooseModels: () => void;
   /** Opens the scoring dialog, which the page owns. */
   onScore: () => void;
 }) {
-  if (!isAutoRoutingSetUp(settings)) {
-    return (
-      <SetupNotices
-        settings={settings}
-        canUpdate={canUpdate}
-        onChooseModels={onChooseModels}
-      />
-    );
-  }
+  // What setup still needs is the Complete setup section's.
+  if (!isAutoRoutingSetUp(settings)) return null;
   const { activePlan, lastFitError } = settings.status;
   if (lastFitError) {
     const fitError = describeFitError(lastFitError);
@@ -74,58 +61,6 @@ export function StateNotices({
 }
 
 // ===== Internal =====
-
-/** The three things a router needs before it routes, each that is missing. */
-function SetupNotices({
-  settings,
-  canUpdate,
-  onChooseModels,
-}: {
-  settings: AutoRouter;
-  canUpdate: boolean;
-  onChooseModels: () => void;
-}) {
-  const set = TIER_NAMES.filter((tier) => settings.tiers[tier] !== null);
-  return (
-    <div className="flex flex-col gap-3">
-      {settings.status.scorer !== "ready" && (
-        <Notice tone="warning" title="Connect Jev" action={<AddJevKeyButton />}>
-          Jev reads each session to judge how hard it is. It needs a Jev key
-          shared with the whole organization.
-        </Notice>
-      )}
-      {set.length < TIER_NAMES.length && (
-        <Notice
-          tone="warning"
-          title={`Choose models: ${set.length} of 3 set`}
-          action={
-            canUpdate && (
-              <Button type="button" size="sm" onClick={onChooseModels}>
-                Choose models
-              </Button>
-            )
-          }
-        >
-          Each tier needs a model and a key shared with the whole organization.
-        </Notice>
-      )}
-      {!settings.enabled && (
-        <Notice
-          tone="info"
-          title="Auto routing is off"
-          action={
-            <Button size="sm" asChild>
-              <Link href="/settings/llm">Turn it on in Settings</Link>
-            </Button>
-          }
-        >
-          No router is offered or answers requests until it is turned on for the
-          organization.
-        </Notice>
-      )}
-    </div>
-  );
-}
 
 const COLD_START_TITLES: Record<ReturnType<typeof coldStartState>, string> = {
   waiting: "Waiting for traffic",

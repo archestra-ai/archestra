@@ -23,7 +23,7 @@ describe("Tile", () => {
           title="Support agent"
           href="/next/agents/1"
           description="Answers tickets"
-          action={<button type="button">Start run</button>}
+          actions={<button type="button">Start run</button>}
           menu={<button type="button" aria-label="More actions" />}
         />
       </TileGrid>,

@@ -103,6 +103,19 @@ impl Steering {
     }
 }
 
+/// The cloud's `DREAMER_INSTRUCTIONS_MAX`: the longest steering read, in characters.
+pub const INSTRUCTIONS_MAX: usize = 4_000;
+
+/// Steering as given: trimmed, none when empty; `Err` with its length when longer than read.
+pub fn instructions(text: &str) -> Result<Option<String>, usize> {
+    let text = text.trim();
+    match text.chars().count() {
+        0 => Ok(None),
+        n if n > INSTRUCTIONS_MAX => Err(n),
+        _ => Ok(Some(text.to_owned())),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
     #[error(transparent)]

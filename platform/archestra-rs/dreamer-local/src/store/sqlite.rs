@@ -11,12 +11,12 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use super::types::{
-    Apply, ApplyState, Citation, Entry, EntryInsight, InsightDetail, InsightQuote, InsightSummary,
-    Label, LabelTarget, LabelValue, LabelWithTarget, NewInsight, NewProposal, NewRecord, NewRun,
-    NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged, Pagination, Person,
-    Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem, RecordSummary, RecordTask,
-    Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem, StoredSettings, StoredTask,
-    Trajectory, TrajectorySummary, TrajectoryTurn,
+    Apply, ApplyState, Citation, DecisionChoice, Entry, EntryInsight, InsightDetail, InsightQuote,
+    InsightSummary, Label, LabelTarget, LabelValue, LabelWithTarget, NewInsight, NewProposal,
+    NewRecord, NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged,
+    Pagination, Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem,
+    RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem,
+    StoredSettings, StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
 use crate::dreamer_decisions::Triage;
@@ -26,6 +26,7 @@ use crate::local::OWNER;
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_record_triage.sql"),
+    include_str!("migrations/0003_settings_decisions.sql"),
 ];
 
 pub struct SqliteStore {
@@ -1399,7 +1400,9 @@ impl Store for SqliteStore {
         let stored = self
             .conn()
             .query_row(
-                "SELECT miner_model, grouper_model, curator_model, repos, window_days, sessions_dir, thresholds, updated_at FROM dreamer_settings WHERE id = 1",
+                "SELECT miner_model, grouper_model, curator_model, repos, window_days, sessions_dir, thresholds, updated_at,
+                   decision_provider, decision_model, decision_base_url, personal_instructions
+                 FROM dreamer_settings WHERE id = 1",
                 [],
                 |r| {
                     Ok(StoredSettings {
@@ -1413,6 +1416,16 @@ impl Store for SqliteStore {
                             // Thresholds a newer program wrote in another shape keep the
                             // pipeline's own.
                             thresholds: json_col(r, 6).unwrap_or(defaults.thresholds),
+                            // A provider a newer program knows and this one does not asks none.
+                            decisions: r
+                                .get::<_, Option<String>>(8)?
+                                .and_then(|p| serde_json::from_value(Value::String(p)).ok())
+                                .map(|provider| DecisionChoice {
+                                    provider,
+                                    model: r.get(9).ok().flatten(),
+                                    base_url: r.get(10).ok().flatten(),
+                                }),
+                            personal_instructions: r.get(11)?,
                         },
                         updated_at: r.get(7)?,
                     })
@@ -1429,11 +1442,14 @@ impl Store for SqliteStore {
     fn put_settings(&self, f: &SettingsFields) -> Result<StoredSettings, StoreError> {
         self.conn()
             .execute(
-                "INSERT INTO dreamer_settings (id, miner_model, grouper_model, curator_model, repos, window_days, sessions_dir, thresholds, updated_at)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                "INSERT INTO dreamer_settings (id, miner_model, grouper_model, curator_model, repos, window_days, sessions_dir, thresholds, updated_at,
+                   decision_provider, decision_model, decision_base_url, personal_instructions)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT (id) DO UPDATE SET miner_model = excluded.miner_model, grouper_model = excluded.grouper_model,
                    curator_model = excluded.curator_model, repos = excluded.repos, window_days = excluded.window_days,
-                   sessions_dir = excluded.sessions_dir, thresholds = excluded.thresholds, updated_at = excluded.updated_at",
+                   sessions_dir = excluded.sessions_dir, thresholds = excluded.thresholds, updated_at = excluded.updated_at,
+                   decision_provider = excluded.decision_provider, decision_model = excluded.decision_model,
+                   decision_base_url = excluded.decision_base_url, personal_instructions = excluded.personal_instructions",
                 params![
                     f.miner_model,
                     f.grouper_model,
@@ -1442,7 +1458,11 @@ impl Store for SqliteStore {
                     f.window_days,
                     f.sessions_dir,
                     to_json(&f.thresholds)?,
-                    now_iso()
+                    now_iso(),
+                    f.decisions.as_ref().map(|d| d.provider.as_str()),
+                    f.decisions.as_ref().and_then(|d| d.model.as_deref()),
+                    f.decisions.as_ref().and_then(|d| d.base_url.as_deref()),
+                    f.personal_instructions,
                 ],
             )
             .map_err(db)?;

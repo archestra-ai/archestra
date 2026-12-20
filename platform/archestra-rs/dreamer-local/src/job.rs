@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::Artifacts;
-use crate::decision::DecisionSpend;
+use crate::decision::{DecisionClient, DecisionKeyFile, DecisionSettings, DecisionSpend};
 use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats, run_cost};
 use crate::local::{RepoRef, SessionQuery};
 use crate::pipeline::{
@@ -36,6 +36,8 @@ pub struct LocalPaths {
     pub db: PathBuf,
     /// The model key: mode 0600, never in the database.
     pub key_file: PathBuf,
+    /// The decision key, as the model key.
+    pub decision_key: DecisionKeyFile,
     /// Each run's debug output, in a folder of its own.
     pub runs_dir: PathBuf,
 }
@@ -46,10 +48,14 @@ impl LocalPaths {
         Self {
             db: dir.join("archestra.db"),
             key_file: nocturne.join(crate::llm::KEY_FILE),
+            decision_key: DecisionKeyFile(nocturne.join(DECISION_KEY_FILE)),
             runs_dir: nocturne.join("runs"),
         }
     }
 }
+
+/// The file, next to the model key, that holds the decision key.
+pub const DECISION_KEY_FILE: &str = "decision.key";
 
 /// A run to do.
 #[derive(Clone)]
@@ -62,6 +68,7 @@ pub struct Job {
     pub runs_dir: PathBuf,
     /// Session files a skip list leaves; all when none.
     pub sessions: Option<SessionFilter>,
+    pub decision_key: DecisionKeyFile,
 }
 
 /// Why a run cannot start.
@@ -71,10 +78,27 @@ pub enum NotReady {
     NoModels,
     #[error("Save a model key in Settings first.")]
     NoKey,
+    #[error("Choose a decision model in Settings first, or no decision provider.")]
+    NoDecisionModel,
+    #[error("Save a decision key in Settings first, or choose no decision provider.")]
+    NoDecisionKey,
 }
 
-/// The models a run of these settings uses, when it can start.
-pub fn ready(settings: &SettingsFields, access: &ModelAccess) -> Result<Models, NotReady> {
+/// What a run of the settings asks.
+#[derive(Debug)]
+pub struct Ready {
+    pub models: Models,
+    /// None when no decision provider is chosen: the run makes no decision call.
+    pub decisions: Option<DecisionSettings>,
+}
+
+/// What a run of these settings uses, when it can start. A decision provider chosen without
+/// its model or key stops the run here rather than run it without decisions.
+pub fn ready(
+    settings: &SettingsFields,
+    access: &ModelAccess,
+    decision_key: &DecisionKeyFile,
+) -> Result<Ready, NotReady> {
     fn model(m: &Option<String>) -> Option<&str> {
         m.as_deref().map(str::trim).filter(|m| !m.is_empty())
     }
@@ -88,10 +112,22 @@ pub fn ready(settings: &SettingsFields, access: &ModelAccess) -> Result<Models, 
     if !access.has_key() {
         return Err(NotReady::NoKey);
     }
-    Ok(Models {
-        miner: miner.to_owned(),
-        grouper: grouper.to_owned(),
-        curator: curator.to_owned(),
+    let decisions = match &settings.decisions {
+        None => None,
+        Some(choice) => Some(DecisionSettings {
+            provider: choice.provider,
+            model: choice.model().ok_or(NotReady::NoDecisionModel)?.to_owned(),
+            key: decision_key.read().ok_or(NotReady::NoDecisionKey)?,
+            base_url: choice.base_url.clone(),
+        }),
+    };
+    Ok(Ready {
+        models: Models {
+            miner: miner.to_owned(),
+            grouper: grouper.to_owned(),
+            curator: curator.to_owned(),
+        },
+        decisions,
     })
 }
 
@@ -115,8 +151,12 @@ async fn drive(
     access: &ModelAccess,
     cancel: CancellationToken,
 ) -> RunEnd {
-    let models = match ready(&job.settings, access) {
-        Ok(models) => models,
+    let Ready { models, decisions } = match ready(&job.settings, access, &job.decision_key) {
+        Ok(ready) => ready,
+        Err(e) => return RunEnd::failed(e.to_string()),
+    };
+    let decisions = match decisions.map(DecisionClient::new).transpose() {
+        Ok(client) => client.map(Arc::new),
         Err(e) => return RunEnd::failed(e.to_string()),
     };
     let opened = tokio::select! {
@@ -159,8 +199,12 @@ async fn drive(
         // One person is a team of one: repository proposals appear, shown but not applied.
         min_people: Some(NonZeroU32::MIN),
         artifacts,
-        decisions: None,
-        steering: Steering::default(),
+        decisions,
+        // An organization's steering stays in the cloud: a local run has the person's own only.
+        steering: Steering {
+            organization: None,
+            personal: settings.personal_instructions.clone(),
+        },
     };
     let hooks = Hooks {
         store: Some(RunStore {

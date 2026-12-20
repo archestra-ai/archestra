@@ -564,6 +564,26 @@
       "name": "updated_at",
       "type": "text",
       "notNull": true
+    },
+    {
+      "name": "decision_provider",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "decision_model",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "decision_base_url",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "personal_instructions",
+      "type": "text",
+      "notNull": false
     }
   ],
   "dreamer_tombstones": [

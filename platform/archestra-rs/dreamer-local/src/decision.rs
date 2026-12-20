@@ -37,6 +37,15 @@ pub enum DecisionProvider {
 }
 
 impl DecisionProvider {
+    /// Its name, as the cloud's `DreamerDecisionProviderSchema` spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jev => "jev",
+            Self::OpenRouter => "openrouter",
+            Self::OpenAi => "openai",
+        }
+    }
+
     /// The variable a key for this provider is read from without `--decision-key-file`.
     pub fn key_env(self) -> &'static str {
         match self {
@@ -86,12 +95,46 @@ pub fn read_decision_key(
             )
         })?,
     };
+    parse_decision_key(&raw).ok_or_else(|| "the decision key is empty or malformed".to_owned())
+}
+
+/// A decision key as pasted: a leading `Bearer ` is dropped, as a header would have it.
+fn parse_decision_key(raw: &str) -> Option<ApiKey> {
     let trimmed = raw.trim();
     let bare = match trimmed.get(..7) {
         Some(prefix) if prefix.eq_ignore_ascii_case("bearer ") => &trimmed[7..],
         _ => trimmed,
     };
-    ApiKey::parse(bare).ok_or_else(|| "the decision key is empty or malformed".to_owned())
+    ApiKey::parse(bare)
+}
+
+/// The file the local app keeps its decision key in, next to the model key: mode 0600, never
+/// in the database, never read from the environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionKeyFile(pub std::path::PathBuf);
+
+impl DecisionKeyFile {
+    pub fn read(&self) -> Option<ApiKey> {
+        std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|raw| parse_decision_key(&raw))
+    }
+
+    /// Saves `raw` as the key, readable by its owner alone; a malformed key is refused.
+    pub fn save(&self, raw: &str) -> Result<(), String> {
+        let key = parse_decision_key(raw).ok_or("the decision key is empty or malformed")?;
+        // A temp file is created with mode 0600, and the rename keeps it.
+        crate::artifacts::write_atomic(&self.0, key.expose().as_bytes())
+            .map_err(|e| format!("cannot save the decision key: {e}"))
+    }
+
+    pub fn forget(&self) -> Result<(), String> {
+        match std::fs::remove_file(&self.0) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("cannot remove the decision key: {e}")),
+        }
+    }
 }
 
 /// Takes every key variable out of this process's environment, so no child (git, here or in the
@@ -504,7 +547,8 @@ fn trim_slash(url: &str) -> &str {
     url.trim_end_matches('/')
 }
 
-fn is_http_url(url: &str) -> bool {
+/// An http(s) URL with no credentials in it.
+pub fn is_http_url(url: &str) -> bool {
     match reqwest::Url::parse(url) {
         Ok(u) => {
             matches!(u.scheme(), "http" | "https")

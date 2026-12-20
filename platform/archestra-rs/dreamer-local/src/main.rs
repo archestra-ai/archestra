@@ -18,7 +18,7 @@ use dreamer_local::decision::{
 use dreamer_local::job::{PIPELINE_VERSION, StoreProgress, run_end};
 use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, run_cost};
 use dreamer_local::local::{RepoRef, SessionQuery};
-use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
+use dreamer_local::pipeline::{self, Config, Hooks, INSTRUCTIONS_MAX, Models, Steering};
 use dreamer_local::report;
 use dreamer_local::store::types::NewRun;
 use dreamer_local::store::{SqliteStore, Store};
@@ -186,14 +186,8 @@ fn instructions(flag: &str, value: Option<&str>) -> Result<Option<String>, Strin
             None => value.to_owned(),
         },
     };
-    let text = text.trim();
-    match text.chars().count() {
-        0 => Ok(None),
-        n if n > INSTRUCTIONS_MAX => Err(format!(
-            "{flag} is {n} characters; at most {INSTRUCTIONS_MAX} are read"
-        )),
-        _ => Ok(Some(text.to_owned())),
-    }
+    pipeline::instructions(&text)
+        .map_err(|n| format!("{flag} is {n} characters; at most {INSTRUCTIONS_MAX} are read"))
 }
 
 fn steering(cli: &RunArgs) -> Result<Steering, String> {
@@ -205,9 +199,6 @@ fn steering(cli: &RunArgs) -> Result<Steering, String> {
         )?,
     })
 }
-
-/// The cloud's `DREAMER_INSTRUCTIONS_MAX`.
-const INSTRUCTIONS_MAX: usize = 4_000;
 
 /// The database at `path` with a new run in it.
 fn open_run(path: &std::path::Path, limit: Option<NonZeroUsize>) -> Result<RunStore, String> {

@@ -449,11 +449,33 @@ const DreamerLocalSettingsFieldsSchema = z.object({
   thresholds: DreamerLocalThresholdsSchema,
 });
 
-/** The local app's settings. The model key is never sent back. */
+/**
+ * The decision model a local run asks to triage and score; its key is a file
+ * of its own, never sent back.
+ */
+export const DreamerLocalDecisionsSchema = z.object({
+  provider: DreamerDecisionProviderSchema,
+  /** Null for the provider's default; only `jev` has one. */
+  model: z.string().trim().min(1).max(NAME_MAX).nullable(),
+  /** The provider's endpoint in place of its public one. */
+  baseUrl: z.string().trim().url().max(NAME_MAX).nullable(),
+});
+export type DreamerLocalDecisions = z.infer<typeof DreamerLocalDecisionsSchema>;
+
+/** The local app's settings. The keys are never sent back. */
 export const DreamerLocalSettingsSchema =
   DreamerLocalSettingsFieldsSchema.extend({
+    /** Null: no decision call is made. */
+    decisions: DreamerLocalDecisionsSchema.nullable(),
+    /**
+     * The person's own steering, for their personal scope only; an
+     * organization's steering is never copied to the device.
+     */
+    personalInstructions: z.string().nullable(),
     /** Whether a model key is saved. */
     hasKey: z.boolean(),
+    /** Whether a decision key is saved. */
+    hasDecisionKey: z.boolean(),
     /** The thresholds when nothing is saved. */
     defaultThresholds: DreamerLocalThresholdsSchema,
     /** `windowDays` when nothing is saved. */
@@ -468,10 +490,17 @@ export const DreamerLocalModelSchema = z.object({
 });
 export type DreamerLocalModel = z.infer<typeof DreamerLocalModelSchema>;
 
-/** The local settings to save; `key`, when given, replaces the saved key. */
+/**
+ * The local settings to save. `key`, `decisionKey`, `decisions` and
+ * `personalInstructions`: left out keeps what is saved, a value replaces it,
+ * null removes it.
+ */
 export const PutDreamerLocalSettingsBodySchema =
   DreamerLocalSettingsFieldsSchema.extend({
     key: z.string().trim().min(1).max(NAME_MAX).optional(),
+    decisionKey: z.string().trim().min(1).max(NAME_MAX).nullable().optional(),
+    decisions: DreamerLocalDecisionsSchema.nullable().optional(),
+    personalInstructions: DreamerInstructionsInputSchema.optional(),
   });
 export type PutDreamerLocalSettingsBody = z.infer<
   typeof PutDreamerLocalSettingsBodySchema

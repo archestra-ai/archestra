@@ -28,7 +28,8 @@ pub(crate) fn run(options: &RunOptions) -> Result<ExitCode, LocalError> {
         .settings()
         .map_err(|error| LocalError::Run(error.to_string()))?
         .fields;
-    job::ready(&settings, &access).map_err(|error| LocalError::Run(error.to_string()))?;
+    job::ready(&settings, &access, &paths.decision_key)
+        .map_err(|error| LocalError::Run(error.to_string()))?;
     let limit = options.sessions.and_then(NonZeroUsize::new);
     let started = store
         .start_run(NewRun {
@@ -43,6 +44,7 @@ pub(crate) fn run(options: &RunOptions) -> Result<ExitCode, LocalError> {
         home,
         runs_dir: paths.runs_dir,
         sessions,
+        decision_key: paths.decision_key,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

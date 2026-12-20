@@ -66,7 +66,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Popover` and parts | `popover.tsx` | A floating panel anchored to a trigger |
 | `Tooltip` | `tooltip.tsx` | Secondary facts on hover or focus |
 | `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps); the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
-| `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips; without `search` for lists the server can't search (a record's runs) |
+| `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips; without `search` for lists the server can't search (a record's runs). Choice options take a grey `description` and a `hint` (match counts) |
 
 ## Lists
 

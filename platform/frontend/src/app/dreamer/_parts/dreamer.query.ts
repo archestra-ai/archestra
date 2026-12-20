@@ -155,8 +155,11 @@ export function useDreamerRecords(params: {
   limit: number;
   offset: number;
   owner: string | undefined;
+  /** False while the records aren't shown; on by default. */
+  enabled?: boolean;
 }) {
   return useQuery({
+    enabled: params.enabled ?? true,
     queryKey: [
       ...dreamerKeys.records,
       params.limit,

@@ -75,6 +75,7 @@ function SetupSteps({
               )
             }
             title={step.title}
+            wrap
             description={step.done ? "Done" : step.description}
             trailing={
               step.done ? (

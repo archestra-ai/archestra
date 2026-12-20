@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it } from "vitest";
 import { Field, Input, Textarea } from "./field";
@@ -58,5 +58,21 @@ describe("Input prefix and suffix", () => {
     const group = input.closest("[data-slot=input-group]");
     expect(group).toHaveTextContent("$");
     expect(group).toHaveTextContent("/ day");
+  });
+});
+
+describe("Input secret", () => {
+  it("masks the value, keeps password managers off and refuses copying", () => {
+    render(
+      <Field label="Client secret">
+        <Input secret defaultValue="s3cr3t" />
+      </Field>,
+    );
+    const input = screen.getByRole("textbox", { name: "Client secret" });
+    expect(input).toHaveAttribute("type", "text");
+    expect(input).toHaveClass("secret-masked");
+    expect(input).toHaveAttribute("autocomplete", "off");
+    expect(input).toHaveAttribute("data-1p-ignore");
+    expect(fireEvent.copy(input)).toBe(false);
   });
 });

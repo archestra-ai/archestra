@@ -82,9 +82,13 @@ export function useIdentityProviders(params?: { enabled?: boolean }) {
 }
 
 /**
- * Get single identity provider
+ * Get single identity provider. `enabled: false` waits, for a page that
+ * learns the id from the list first.
  */
-export function useIdentityProvider(id: string) {
+export function useIdentityProvider(
+  id: string,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   const enterpriseCoreActive = useEnterpriseFeature("core");
   return useQuery({
     queryKey: [...identityProviderKeys.details(), id],
@@ -96,7 +100,7 @@ export function useIdentityProvider(id: string) {
     },
     retry: false,
     throwOnError: false,
-    enabled: enterpriseCoreActive,
+    enabled: enterpriseCoreActive && enabled,
   });
 }
 

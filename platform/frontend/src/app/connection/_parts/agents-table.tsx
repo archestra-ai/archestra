@@ -217,7 +217,7 @@ function AgentRow({
  * counts as online. Null while the devices are not read, or could not be:
  * the row then shows no dot.
  */
-function isAgentOnline(
+export function isAgentOnline(
   agent: ConnectedAgent,
   devices: ConnectedDevice[] | undefined,
 ): boolean | null {
@@ -234,7 +234,7 @@ function isAgentOnline(
  * What an agent still needs before it is connected as the app set it up: its
  * sign-in to the gateway, or a step of one of its parts. Null: nothing.
  */
-function needOf(
+export function needOf(
   agent: ConnectedAgent,
 ): { text: string; detail: string } | null {
   if (agent.signIn && agent.signIn.state !== "done")

@@ -84,28 +84,28 @@ function OrganizationSettingsTab() {
 }
 
 /** A stage that has its own LLM key and model; the Curator's are the run's. */
-type StageFields = {
+export type StageFields = {
   label: string;
   description: string;
   keyField: "minerLlmApiKeyId" | "runLlmApiKeyId";
   modelField: "minerModelId" | "runModelId";
 };
 
-const MINER: StageFields = {
+export const MINER: StageFields = {
   label: "Miner",
   description: "Reads each uploaded session.",
   keyField: "minerLlmApiKeyId",
   modelField: "minerModelId",
 };
 
-const CURATOR: StageFields = {
+export const CURATOR: StageFields = {
   label: "Curator",
   description: "Writes proposals from insights.",
   keyField: "runLlmApiKeyId",
   modelField: "runModelId",
 };
 
-const THRESHOLDS: {
+export const THRESHOLDS: {
   key: keyof DreamerThresholds;
   label: string;
   min: number;
@@ -120,7 +120,7 @@ const THRESHOLDS: {
   },
 ];
 
-type DreamerSettingsForm = UseFormReturn<PutDreamerSettingsBody>;
+export type DreamerSettingsForm = UseFormReturn<PutDreamerSettingsBody>;
 
 /**
  * One Save for the settings and, for admins, the repository access (`access`,
@@ -420,7 +420,7 @@ function GrouperRow({ form }: { form: DreamerSettingsForm }) {
  * Before the Curator's key or model changes: a Grouper that runs on them gets
  * them as its own, so it stays on what it showed.
  */
-function keepGrouperChoice(form: DreamerSettingsForm) {
+export function keepGrouperChoice(form: DreamerSettingsForm) {
   const { grouperLlmApiKeyId, grouperModelId, runLlmApiKeyId, runModelId } =
     form.getValues();
   if (grouperLlmApiKeyId) return;
@@ -506,7 +506,7 @@ function EmbeddingsRow() {
 }
 
 /** The keys a chat can run on, `keyId` among them even when not shared. */
-function useChatKeys(keyId: string | null) {
+export function useChatKeys(keyId: string | null) {
   const { data: apiKeys } = useAvailableLlmProviderApiKeys({
     includeKeyId: keyId ?? undefined,
     toastOnError: false,
@@ -518,7 +518,7 @@ function useChatKeys(keyId: string | null) {
 }
 
 /** The models of a key, as the model select lists them. */
-function useKeyModelOptions(keyId: string | null) {
+export function useKeyModelOptions(keyId: string | null) {
   const {
     data: models,
     isPending,
@@ -541,7 +541,7 @@ function useKeyModelOptions(keyId: string | null) {
   return { options, loading: !!keyId && (isPending || isPlaceholderData) };
 }
 
-type RepoAccessValues = { appId: string | null; allowlist: string };
+export type RepoAccessValues = { appId: string | null; allowlist: string };
 
 /**
  * Admins only: the GitHub App or GitHub token that the Curator reads the
@@ -614,7 +614,7 @@ function RepoAccessFields({ form }: { form: UseFormReturn<RepoAccessValues> }) {
 
 const NO_APP = "none";
 
-function repoAccessValuesOf(
+export function repoAccessValuesOf(
   access: DreamerRepoAccess | null,
 ): RepoAccessValues {
   return {
@@ -624,7 +624,7 @@ function repoAccessValuesOf(
 }
 
 /** The repository access to store; `stored` is what the form was loaded from. */
-function repoAccessOf(
+export function repoAccessOf(
   { appId, allowlist }: RepoAccessValues,
   stored: DreamerRepoAccess,
 ): DreamerRepoAccess {
@@ -642,7 +642,7 @@ function repoAccessOf(
   };
 }
 
-function inputOf(settings: DreamerSettings): PutDreamerSettingsBody {
+export function inputOf(settings: DreamerSettings): PutDreamerSettingsBody {
   return {
     minerLlmApiKeyId: settings.minerLlmApiKeyId,
     minerModelId: settings.minerModelId,

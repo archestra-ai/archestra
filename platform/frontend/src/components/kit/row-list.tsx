@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
 import * as React from "react";
 
-import { Button } from "@/components/kit/button";
+import { Button, PlainButton } from "@/components/kit/button";
 import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -108,6 +108,7 @@ function RowList({
  * `details` adds a chevron that opens read-only details under the row.
  * `href` makes the whole row a link to the page it names: a hover fill and
  * a muted chevron, and its title is the link (other controls stay out of it).
+ * `onOpen` does the same with a button, for a row that opens a dialog.
  * `pinned` barely tints the row, for the one entry nobody edits (the owner).
  * `holdRemove` keeps the remove column's width on a row that has none, so
  * every row's trailing value lines up. `handle` goes first, before the
@@ -124,6 +125,7 @@ function RowListItem({
   icon,
   title,
   href,
+  onOpen,
   description,
   trailing,
   onRemove,
@@ -133,6 +135,7 @@ function RowListItem({
   holdRemove,
   details,
   detailsLabel,
+  wrap = false,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "title" | "children"> & {
@@ -142,6 +145,8 @@ function RowListItem({
   title: React.ReactNode;
   /** The page the row opens; the whole row is its link. */
   href?: string;
+  /** What the row opens instead of a page (a dialog); the row is its button. */
+  onOpen?: () => void;
   description?: React.ReactNode;
   trailing?: React.ReactNode;
   onRemove?: () => void;
@@ -153,8 +158,14 @@ function RowListItem({
   details?: React.ReactNode;
   /** The plain name the details button speaks: "Show {detailsLabel} details". */
   detailsLabel?: string;
+  /**
+   * `trailing` moves under the text when the row is too narrow for both
+   * (buttons with words, on a phone), instead of squeezing the name.
+   */
+  wrap?: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
+  const opens = !!href || !!onOpen;
   const detailsId = React.useId();
   const listMounted = React.useContext(RowListMountedContext);
   const [revealed, setRevealed] = React.useState(
@@ -166,8 +177,8 @@ function RowListItem({
       className={cn(
         "group/row",
         pinned && "bg-muted/40",
-        href &&
-          "relative transition-colors hover:bg-muted has-[a:focus-visible]:bg-muted motion-reduce:transition-none",
+        opens &&
+          "relative transition-colors hover:bg-muted has-[a:focus-visible]:bg-muted has-[button[data-row-open]:focus-visible]:bg-muted motion-reduce:transition-none",
         className,
       )}
       data-revealed={revealed || undefined}
@@ -185,6 +196,7 @@ function RowListItem({
       <div
         className={cn(
           "flex min-h-12 items-center gap-3 py-2 pr-4",
+          wrap && "flex-wrap",
           handle ? "pl-2" : "pl-4",
         )}
       >
@@ -196,7 +208,7 @@ function RowListItem({
             {icon}
           </span>
         )}
-        <div className="min-w-0 flex-1">
+        <div className={cn("min-w-0 flex-1", wrap && "basis-48")}>
           <div className="min-w-0 truncate font-medium text-strong">
             {href ? (
               // Stretched over the row, so the row is one click target.
@@ -206,6 +218,15 @@ function RowListItem({
               >
                 {title}
               </Link>
+            ) : onOpen ? (
+              <PlainButton
+                type="button"
+                data-row-open
+                onClick={onOpen}
+                className="max-w-full truncate text-left outline-none after:absolute after:inset-0 after:content-['']"
+              >
+                {title}
+              </PlainButton>
             ) : (
               title
             )}
@@ -220,14 +241,15 @@ function RowListItem({
           <div
             className={cn(
               "flex min-w-0 shrink-0 items-center gap-2",
+              wrap && "ml-auto",
               // Above the row's stretched link, so its controls still click.
-              href && "relative",
+              opens && "relative",
             )}
           >
             {trailing}
           </div>
         )}
-        {href && (
+        {opens && (
           <ChevronRight
             aria-hidden
             className="size-4 shrink-0 text-muted-foreground"

@@ -69,6 +69,7 @@ import {
 import { useAvailableAutoRouters } from "@/lib/auto-routing.query";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useFeature } from "@/lib/config/config.query";
+import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
 import { useRouter } from "@/lib/navigation";
@@ -801,6 +802,7 @@ function ConnectSection({
     });
   }, [queryClient, virtualKey.id]);
   const [guideOpen, setGuideOpen] = useState(false);
+  const appName = useAppName();
   const isPassthrough = virtualKey.keyType === "passthrough";
 
   const readValue = async () =>
@@ -811,7 +813,7 @@ function ConnectSection({
       title="Connect"
       description={
         isPassthrough
-          ? "Use your own provider key through Archestra. This key tracks the usage and spend. It works on each provider's native route."
+          ? `Use your own provider key through ${appName}. This key tracks the usage and spend. It works on each provider's native route.`
           : "Send requests to the base URL with this key. Works with any OpenAI-compatible client."
       }
     >

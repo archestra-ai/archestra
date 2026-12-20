@@ -471,8 +471,8 @@ for (const [job, condition] of Object.entries(conditions)) {
     ['archestra-automation-prs[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
     ['archestra-automation-prs[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
     // A release PR carries version bumps only; the queue validates it like any other.
-    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    ['archestra-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra', false],
+    ['archestra-platform-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
+    ['archestra-platform-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra', false],
     ['contributor', 'fix/example', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', job === 'openappa-native-tests'],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'contributor/fork', false],
@@ -532,7 +532,7 @@ function pr(number, login, ref, extra = {}) {
     for (const actor of ['maintainer', 'archestra-automation-prs[bot]']) {
       const prs = [
         pr(1, 'archestra-automation-prs[bot]', 'backport/release-1.4/pr-42', {base: {ref: 'release/1.4'}}),
-        pr(2, 'archestra-releaser[bot]', 'release-please--branches--main'),
+        pr(2, 'archestra-platform-releaser[bot]', 'release-please--branches--main'),
         pr(3, 'archestra-automation-prs[bot]', 'other/change'),
         pr(4, 'contributor', 'fix/example'),
         pr(5, 'contributor', 'backport/manual', {base: {ref: 'release/1.4'}}),

@@ -58,17 +58,12 @@ export function McpRegistryAttentionBadge() {
       <TooltipTrigger asChild>
         <SidebarMenuAction
           asChild
-          // `SidebarMenuAction` is shadcn's square icon-button slot, so it
-          // arrives `rounded-md` and `aspect-square`. Neither suits a count:
-          // badges in this design system are circles (`Badge`, the
-          // collapsed-rail warning count, the registry filter count), and a
-          // square-aspect box grows *taller* as the number gets wider, so a
-          // three-digit count outgrew the 20px row. Fixing the height and
-          // rounding it fully gives a circle at one digit and a pill beyond
-          // that, which is what every other count here does. Colours come from
-          // the theme's destructive hue as a soft tinted chip, matching the
-          // sidebar's other chips rather than a solid red disc.
-          className="aspect-auto h-5 w-auto min-w-5 rounded-full bg-sidebar-attention px-1 text-[11px] font-semibold tabular-nums text-sidebar-attention-foreground hover:bg-sidebar-attention hover:text-sidebar-attention-foreground"
+          // A neutral, muted number rather than a red badge: the tooltip says
+          // what it counts, and red stays for warnings the reader must act on
+          // now. `SidebarMenuAction` arrives square (`aspect-square`), which
+          // grows taller as the number gets wider; a fixed height keeps it in
+          // the 32px row.
+          className="aspect-auto h-5 w-auto min-w-5 px-1 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           <Link
             href={attentionListHref(issuesByCatalog)}

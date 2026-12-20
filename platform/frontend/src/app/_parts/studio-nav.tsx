@@ -6,15 +6,18 @@ import {
   Bot,
   Boxes,
   CircleDollarSign,
-  Database,
   DoorOpen,
+  FileText,
   FolderKanban,
   Gauge,
+  KeyRound,
   Layers,
+  Library,
   type LucideIcon,
   MessageCircle,
   MessagesSquare,
   Network,
+  Plug,
   Puzzle,
   Route,
   Settings,
@@ -25,7 +28,7 @@ import {
 import type React from "react";
 import { McpRegistryAttentionBadge } from "@/components/mcp-registry-attention-badge";
 import { NocturneSpinningIcon } from "@/components/nocturne-icon";
-import { OpenAppaSolidIcon } from "@/components/openappa-icon";
+import { OpenAppaIcon } from "@/components/openappa-icon";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
 import { ConnectNavIcon } from "./connect-nav-icon";
@@ -41,6 +44,7 @@ import { ConnectNavIcon } from "./connect-nav-icon";
  */
 
 const AUTO_ROUTING_URL = "/llm/auto-routing";
+const VIRTUAL_KEYS_URL = "/llm/proxy/virtual-keys";
 
 export interface NavSubItem {
   title: string;
@@ -89,9 +93,9 @@ export interface NavItem {
    */
   permissionUrls?: string[];
   /**
-   * One of the pages of the row above it, drawn indented under it with a
-   * guide line and no icon. The collapsed icon rail and the search palette
-   * still treat it as a row of its own.
+   * One of the pages of the row above it, drawn indented under it with no
+   * icon, and only while the current page is inside that row's section
+   * (`isInsideLlmProxy`). The search palette still lists it as a page.
    */
   nested?: boolean;
 }
@@ -100,8 +104,8 @@ export interface NavGroup {
   /** Stable React key, and the group's name in code regardless of its label. */
   id: string;
   /**
-   * Section heading above the group's rows. The studio sidebar uses none: its
-   * rows name themselves, so groups are separated by space alone.
+   * Section heading above the group's rows (12px, muted). The first group,
+   * the studio's own building blocks, has none.
    */
   label?: string;
   items: NavItem[];
@@ -137,7 +141,7 @@ export function isNavItemTurnedOn(
 // Items of the Chats tab (flat list above Recents)
 export const chatsNavItems: NavItem[] = [
   {
-    title: "New Chat",
+    title: "New chat",
     url: "/chat",
     icon: MessageCircle,
     customIsActive: (pathname: string) => pathname === "/chat",
@@ -191,8 +195,7 @@ export const contentNavGroups: NavGroup[] = [
         title: "Guardrails",
         url: "/openappa",
         permissionUrls: ["/openappa", "/openappa/policy"],
-        icon: OpenAppaSolidIcon,
-        iconClassName: "size-4 shrink-0",
+        icon: OpenAppaIcon,
         customIsActive: (pathname: string) => pathname.startsWith("/openappa"),
         beta: true,
         badgeLabel: "Beta",
@@ -215,6 +218,7 @@ export const contentNavGroups: NavGroup[] = [
   },
   {
     id: "mcp",
+    label: "MCP",
     items: [
       {
         title: "MCP Registry",
@@ -236,12 +240,13 @@ export const contentNavGroups: NavGroup[] = [
   },
   {
     id: "llm",
+    label: "LLM",
     items: [
       {
         // Subscriptions & API Keys and Models share a tab bar, so one row
         // covers both; `getModelProvidersNavigationUrl` opens the first one
         // the reader may see.
-        title: "Model Providers",
+        title: "Model providers",
         url: "/llm/model-providers",
         icon: Boxes,
         customIsActive: (pathname: string) =>
@@ -252,15 +257,24 @@ export const contentNavGroups: NavGroup[] = [
         dotKey: "nav:model-providers",
       },
       {
-        // Covers its keys' pages too: virtual keys are listed on LLM Proxy.
         title: "LLM Proxy",
         url: "/llm/proxy",
         icon: Network,
         customIsActive: (pathname: string) =>
-          pathname === "/llm/proxy" || pathname.startsWith("/llm/proxy/"),
+          pathname === "/llm/proxy" ||
+          (pathname.startsWith("/llm/proxy/") &&
+            !pathname.startsWith(VIRTUAL_KEYS_URL)),
       },
       {
-        title: "Model Pools",
+        title: "Virtual keys",
+        url: VIRTUAL_KEYS_URL,
+        icon: KeyRound,
+        customIsActive: (pathname: string) =>
+          pathname.startsWith(VIRTUAL_KEYS_URL),
+        nested: true,
+      },
+      {
+        title: "Model pools",
         url: "/llm/model-pools",
         icon: Layers,
         customIsActive: (pathname: string) =>
@@ -270,7 +284,7 @@ export const contentNavGroups: NavGroup[] = [
         nested: true,
       },
       {
-        title: "Auto Routing",
+        title: "Auto routing",
         url: AUTO_ROUTING_URL,
         icon: Shuffle,
         customIsActive: (pathname: string) =>
@@ -283,7 +297,7 @@ export const contentNavGroups: NavGroup[] = [
         // Limits and FinOps Export share a tab bar, so one row covers both;
         // `getCostControlsNavigationUrl` opens the first one the reader may
         // see.
-        title: "Cost Management",
+        title: "Cost management",
         url: "/llm/limits",
         icon: Gauge,
         customIsActive: (pathname: string) =>
@@ -296,19 +310,32 @@ export const contentNavGroups: NavGroup[] = [
   },
   {
     id: "knowledge",
-    // One row: knowledge bases, connectors and files are tabs of one page.
+    label: "Knowledge",
+    // Three tabs of one page, each a row of its own so each is one click away.
     items: [
       {
-        title: "Knowledge Base",
-        url: "/knowledge",
-        icon: Database,
+        title: "Connectors",
+        url: "/knowledge/connectors",
+        icon: Plug,
+        tooltipLabel: "Knowledge connectors",
         customIsActive: (pathname: string) =>
-          pathname === "/knowledge" || pathname.startsWith("/knowledge/"),
-        permissionUrls: [
-          "/knowledge/knowledge-bases",
-          "/knowledge/connectors",
-          "/knowledge/files",
-        ],
+          pathname.startsWith("/knowledge/connectors"),
+      },
+      {
+        title: "Files",
+        url: "/knowledge/files",
+        icon: FileText,
+        tooltipLabel: "Knowledge files",
+        customIsActive: (pathname: string) =>
+          pathname.startsWith("/knowledge/files"),
+      },
+      {
+        title: "Knowledge bases",
+        url: "/knowledge/knowledge-bases",
+        icon: Library,
+        customIsActive: (pathname: string) =>
+          pathname === "/knowledge" ||
+          pathname.startsWith("/knowledge/knowledge-bases"),
       },
     ],
   },
@@ -316,6 +343,7 @@ export const contentNavGroups: NavGroup[] = [
     // Looking back at what happened: what was used and what it cost, and
     // every event.
     id: "insights",
+    label: "Insights",
     items: [
       {
         title: "Usage",
@@ -343,21 +371,34 @@ export const contentNavGroups: NavGroup[] = [
       },
     ],
   },
-  {
-    // How the deployment is configured.
-    id: "platform",
-    items: [
-      {
-        title: "Settings",
-        url: "/settings",
-        icon: Settings,
-        customIsActive: (pathname: string) => pathname.startsWith("/settings"),
-        // /settings is a landing page that forwards to the first permitted
-        // tab. Whether the reader sees the area at all is its own rule
-        // (`canSeeSettingsArea`), which the navigation permission map carries
-        // under this key.
-        permissionUrls: ["/settings"],
-      },
-    ],
-  },
+];
+
+/**
+ * Workspace settings as one destination, for the search palette. The sidebar
+ * has its own Settings row, which lists the settings pages themselves.
+ */
+export const settingsNavItem: NavItem = {
+  title: "Settings",
+  url: "/settings",
+  icon: Settings,
+  // /settings is a landing page that forwards to the first permitted tab.
+  // Whether the reader sees the area at all is its own rule
+  // (`canSeeSettingsArea`), which the navigation permission map carries under
+  // this key.
+  permissionUrls: ["/settings"],
+};
+
+/** Whether the page is one of LLM Proxy's, so its sub-rows show. */
+export function isInsideLlmProxy(pathname: string): boolean {
+  return LLM_PROXY_PAGE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
+const LLM_PROXY_PAGE_PREFIXES = [
+  "/llm/proxy",
+  "/llm/model-pools",
+  AUTO_ROUTING_URL,
+  "/llm/limits",
+  "/llm/cost-exports",
 ];

@@ -158,8 +158,6 @@ pub struct DecisionUsage {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answered {
     pub answers: Answers,
-    /// The model that answered, which may differ from an alias asked.
-    pub answered_model: Option<String>,
     pub usage: DecisionUsage,
     /// Reported cost, else token-priced on a first-party endpoint; `None` if unknown.
     pub cost_usd: Option<f64>,
@@ -204,8 +202,9 @@ impl DecisionFailure {
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecisionSetupError {
-    #[error("the decision endpoint {0:?} is not an http(s) URL without credentials")]
-    InvalidUrl(String),
+    /// Carries no URL: one with credentials in it would print them.
+    #[error("the decision endpoint is not an http(s) URL without credentials")]
+    InvalidUrl,
     #[error("cannot build the HTTP client: {0}")]
     Client(String),
 }
@@ -228,8 +227,7 @@ pub struct DecisionClient {
     key: ApiKey,
     endpoint: Endpoint,
     http: reqwest::Client,
-    /// Transient failures in a row; at `BREAKER_TRIPS` every later call fails fast.
-    failures_in_a_row: AtomicU32,
+    breaker: Breaker,
     spend: Mutex<DecisionSpend>,
 }
 
@@ -253,7 +251,7 @@ impl DecisionClient {
             &settings.model,
         );
         if !is_http_url(&endpoint.url) {
-            return Err(DecisionSetupError::InvalidUrl(endpoint.url));
+            return Err(DecisionSetupError::InvalidUrl);
         }
         let http = reqwest::Client::builder()
             .timeout(DECISION_TIMEOUT)
@@ -265,7 +263,7 @@ impl DecisionClient {
             key: settings.key,
             endpoint,
             http,
-            failures_in_a_row: AtomicU32::new(0),
+            breaker: Breaker::default(),
             spend: Mutex::new(DecisionSpend::default()),
         })
     }
@@ -288,7 +286,7 @@ impl DecisionClient {
         questions: &[Question],
         state: &impl Serialize,
     ) -> Result<Answered, DecisionFailure> {
-        if self.failures_in_a_row.load(Ordering::Relaxed) >= BREAKER_TRIPS {
+        if self.breaker.is_open() {
             return Err(DecisionFailure::CircuitOpen);
         }
         let started = Instant::now();
@@ -297,15 +295,12 @@ impl DecisionClient {
         let body = request_body(self.endpoint.wire, &self.model, state, questions);
         let result = self.exchange(&body, questions).await;
         match &result {
-            Ok(_) => self.failures_in_a_row.store(0, Ordering::Relaxed),
-            Err(failure) if failure.is_transient() => {
-                self.failures_in_a_row.fetch_add(1, Ordering::Relaxed);
-            }
+            Ok(_) => self.breaker.succeeded(),
+            Err(failure) if failure.is_transient() => self.breaker.failed(),
             Err(_) => {}
         }
         let answered = result.map(|(answers, envelope)| Answered {
             answers,
-            answered_model: envelope.model,
             usage: DecisionUsage {
                 input_tokens: envelope.usage.and_then(|u| u.input_tokens),
                 output_tokens: envelope.usage.and_then(|u| u.output_tokens),
@@ -347,13 +342,41 @@ impl DecisionClient {
             true => DecisionFailure::Timeout,
             false => DecisionFailure::InvalidResponse("not JSON".into()),
         })?;
-        let envelope: Envelope = serde_json::from_value(normalize(self.endpoint.wire, raw))
+        let envelope: Envelope = serde_json::from_value(normalize(self.endpoint.wire, raw)?)
             .map_err(|e| DecisionFailure::InvalidResponse(e.to_string()))?;
         if envelope.usage.and_then(|u| u.cost).is_some_and(|c| c < 0.0) {
             return Err(DecisionFailure::InvalidResponse("negative cost".into()));
         }
         let answers = parse_answers(questions, &envelope.answers)?;
         Ok((answers, envelope))
+    }
+}
+
+/// Transient failures in a row; at `BREAKER_TRIPS` every later call fails fast for the rest of
+/// the run.
+#[derive(Debug, Default)]
+struct Breaker {
+    failures_in_a_row: AtomicU32,
+}
+
+impl Breaker {
+    fn is_open(&self) -> bool {
+        self.failures_in_a_row.load(Ordering::Relaxed) >= BREAKER_TRIPS
+    }
+
+    fn failed(&self) {
+        self.failures_in_a_row.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Resets the count only while the breaker is closed: a call already in flight when it
+    /// tripped must not reopen the endpoint for the rest of the run.
+    fn succeeded(&self) {
+        // An `Err` here is the tripped breaker staying tripped.
+        let _ = self
+            .failures_in_a_row
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < BREAKER_TRIPS).then_some(0)
+            });
     }
 }
 
@@ -495,16 +518,17 @@ fn request_body(wire: Wire, model: &str, state: Value, questions: &[Question]) -
 }
 
 /// An answer in the System One shape: answers keyed by name, yes/no as `noul`, score levels
-/// keyed by index. Anything unrecognised is passed through for the parse to reject.
-fn normalize(wire: Wire, body: Value) -> Value {
+/// keyed by index. Anything unrecognised is passed through for the parse to reject; a name or
+/// a level label given twice is rejected here, before keying would keep only the last.
+fn normalize(wire: Wire, body: Value) -> Result<Value, DecisionFailure> {
     let Wire::OpenAi = wire else {
-        return body;
+        return Ok(body);
     };
     let Value::Object(mut body) = body else {
-        return body;
+        return Ok(body);
     };
     let Some(Value::Array(list)) = body.get("answers") else {
-        return Value::Object(body);
+        return Ok(Value::Object(body));
     };
     let mut answers = Map::new();
     for answer in list {
@@ -513,13 +537,22 @@ fn normalize(wire: Wire, body: Value) -> Value {
         else {
             continue;
         };
-        answers.insert(name.to_owned(), openai_answer(answer.clone()));
+        if answers.contains_key(name) {
+            return Err(DecisionFailure::InvalidResponse(format!(
+                "answer to {name:?} given twice"
+            )));
+        }
+        let answer = openai_answer(answer.clone()).ok_or_else(|| {
+            DecisionFailure::InvalidResponse(format!("answer to {name:?} repeats a level"))
+        })?;
+        answers.insert(name.to_owned(), answer);
     }
     body.insert("answers".into(), Value::Object(answers));
-    Value::Object(body)
+    Ok(Value::Object(body))
 }
 
-fn openai_answer(mut answer: Map<String, Value>) -> Value {
+/// `None` when a score names a level twice.
+fn openai_answer(mut answer: Map<String, Value>) -> Option<Value> {
     match answer.get("type").and_then(Value::as_str) {
         Some("predicate") => {
             let probability = answer.get("probability").cloned().unwrap_or(Value::Null);
@@ -528,29 +561,27 @@ fn openai_answer(mut answer: Map<String, Value>) -> Value {
         }
         Some("score") => {
             if let Some(Value::Array(levels)) = answer.get("probabilities") {
-                let by_label: Map<String, Value> = levels
-                    .iter()
-                    .filter_map(|level| {
-                        let label = level.get("label")?.as_str()?;
-                        Some((
-                            label.to_owned(),
-                            level.get("probability").cloned().unwrap_or(Value::Null),
-                        ))
-                    })
-                    .collect();
+                let mut by_label = Map::new();
+                for level in levels {
+                    let Some(label) = level.get("label").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let probability = level.get("probability").cloned().unwrap_or(Value::Null);
+                    if by_label.insert(label.to_owned(), probability).is_some() {
+                        return None;
+                    }
+                }
                 answer.insert("probabilities".into(), Value::Object(by_label));
             }
         }
         _ => {}
     }
-    Value::Object(answer)
+    Some(Value::Object(answer))
 }
 
 /// The response envelope, as the backend's `DecisionsResponseSchema`.
 #[derive(Deserialize)]
 struct Envelope {
-    #[serde(default)]
-    model: Option<String>,
     answers: Map<String, Value>,
     #[serde(default)]
     usage: Option<WireUsage>,
@@ -614,6 +645,12 @@ fn parse_answer(spec: &QuestionSpec, raw: Option<&Value>) -> Result<Answer, Stri
             if probabilities.values().any(|p| *p < 0.0) {
                 return Err("is not a score".into());
             }
+            let not_a_distribution =
+                || format!("is not a distribution over {} levels", criteria.len());
+            // An extra level would shift every level's meaning: refused, not dropped.
+            if probabilities.len() != criteria.len() {
+                return Err(not_a_distribution());
+            }
             let levels: Vec<f64> = (0..criteria.len())
                 .map(|level| {
                     probabilities
@@ -623,13 +660,10 @@ fn parse_answer(spec: &QuestionSpec, raw: Option<&Value>) -> Result<Answer, Stri
                 })
                 .collect();
             let sum: f64 = levels.iter().sum();
-            // A missing level makes the sum NaN, which is no distribution either.
-            let off = (sum - 1.0).abs();
-            if off.is_nan() || off > PROBABILITY_SUM_TOLERANCE {
-                return Err(format!(
-                    "is not a distribution over {} levels",
-                    levels.len()
-                ));
+            // A missing level makes the sum NaN, which no range contains.
+            let near_one = 1.0 - PROBABILITY_SUM_TOLERANCE..=1.0 + PROBABILITY_SUM_TOLERANCE;
+            if !near_one.contains(&sum) {
+                return Err(not_a_distribution());
             }
             Ok(Answer::Score(levels.into_iter().map(|p| p / sum).collect()))
         }
@@ -728,5 +762,61 @@ mod tests {
         let noul = QuestionSpec::Noul { instructions: "" };
         assert!(parse_answer(&noul, Some(&json!({"type": "noul", "noul": 1.2}))).is_err());
         assert!(parse_answer(&noul, Some(&score(json!({"0": 1.0})))).is_err());
+    }
+
+    #[test]
+    fn a_score_needs_exactly_its_levels_and_a_sum_within_the_tolerance_inclusive() {
+        let spec = QuestionSpec::Score {
+            instructions: "",
+            criteria: &["a", "b", "c", "d", "e"],
+        };
+        let score = |p: Value| json!({"type": "score", "probabilities": p});
+        let at_the_bound = json!({"0": 0.33, "1": 0.33, "2": 0.33, "3": 0.0, "4": 0.0});
+        assert!(parse_answer(&spec, Some(&score(at_the_bound))).is_ok());
+        let extra = json!({"0": 1.0, "1": 0.0, "2": 0.0, "3": 0.0, "4": 0.0, "5": 0.0});
+        assert!(parse_answer(&spec, Some(&score(extra))).is_err());
+    }
+
+    #[test]
+    fn an_openai_answer_naming_a_question_or_a_level_twice_is_malformed() {
+        let predicate =
+            |p: f64| json!({"type": "predicate", "name": "sensitive", "probability": p});
+        let twice = json!({"answers": [predicate(0.0), predicate(0.9)]});
+        assert!(matches!(
+            normalize(Wire::OpenAi, twice),
+            Err(DecisionFailure::InvalidResponse(_))
+        ));
+        let level = |label: &str, p: f64| json!({"label": label, "probability": p});
+        let repeated_level = json!({"answers": [{
+            "type": "score",
+            "name": "quality",
+            "probabilities": [level("0", 0.5), level("0", 0.0), level("1", 0.5)],
+        }]});
+        assert!(matches!(
+            normalize(Wire::OpenAi, repeated_level),
+            Err(DecisionFailure::InvalidResponse(_))
+        ));
+        let once = json!({"answers": [predicate(0.2)]});
+        assert_eq!(
+            normalize(Wire::OpenAi, once).unwrap()["answers"]["sensitive"]["noul"],
+            json!(0.2)
+        );
+    }
+
+    #[test]
+    fn a_success_resets_the_breaker_only_while_it_is_closed() {
+        let breaker = Breaker::default();
+        for _ in 0..BREAKER_TRIPS - 1 {
+            breaker.failed();
+        }
+        breaker.succeeded();
+        assert!(!breaker.is_open());
+        for _ in 0..BREAKER_TRIPS {
+            breaker.failed();
+        }
+        assert!(breaker.is_open());
+        // A call that was in flight when the breaker tripped answers late.
+        breaker.succeeded();
+        assert!(breaker.is_open());
     }
 }

@@ -6,7 +6,8 @@ mod support;
 use std::path::Path;
 
 use dreamer_local::decision::{
-    DecisionClient, DecisionFailure, DecisionProvider, DecisionSettings, Question, QuestionSpec,
+    DecisionClient, DecisionFailure, DecisionProvider, DecisionSettings, DecisionSetupError,
+    Question, QuestionSpec,
 };
 use dreamer_local::dreamer_decisions::TriageOutcome;
 use dreamer_local::dreamer_decisions::{
@@ -160,7 +161,7 @@ fn an_endpoint_with_credentials_in_its_url_is_refused() {
         key: ApiKey::parse("k").unwrap(),
         base_url: Some("http://user:pass@127.0.0.1:1/".into()),
     });
-    assert!(result.is_err());
+    assert!(matches!(result, Err(DecisionSetupError::InvalidUrl)));
 }
 
 fn wire_questions(questions: &[Question]) -> Value {

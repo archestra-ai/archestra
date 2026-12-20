@@ -759,9 +759,10 @@ export default function NextAgentsPage() {
                 <TableCard>
                   <Table>
                     <TableHeader>
-                      <Th sort={sort("name")}>
-                        <span className="flex items-center gap-2">
-                          {!isDeletedView && (
+                      <Th
+                        sort={sort("name")}
+                        leading={
+                          !isDeletedView && (
                             <TableSelectAll
                               checked={
                                 selectablePageCount > 0 &&
@@ -783,9 +784,10 @@ export default function NextAgentsPage() {
                                 );
                               }}
                             />
-                          )}
-                          <span>Name</span>
-                        </span>
+                          )
+                        }
+                      >
+                        Name
                       </Th>
                       <Th
                         className={cn("w-[72px]", COLUMN.tools)}

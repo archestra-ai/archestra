@@ -12,10 +12,13 @@ use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
 use dreamer_local::artifacts::Artifacts;
+use dreamer_local::decision::{
+    DecisionClient, DecisionProvider, DecisionSettings, read_decision_key, scrub_key_env,
+};
 use dreamer_local::job::{PIPELINE_VERSION, StoreProgress, run_end};
 use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
 use dreamer_local::local::{RepoRef, SessionQuery};
-use dreamer_local::pipeline::{self, Config, Hooks, Models};
+use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
 use dreamer_local::report;
 use dreamer_local::store::types::NewRun;
 use dreamer_local::store::{SqliteStore, Store};
@@ -102,6 +105,27 @@ struct RunArgs {
     /// Seconds per curator scope
     #[arg(long, default_value = "2400")]
     curator_timeout: NonZeroU64,
+    /// A decision model to triage each piece before the Miner and score each routed proposal;
+    /// without one no decision call is made
+    #[arg(long, value_name = "PROVIDER")]
+    decision_provider: Option<DecisionProvider>,
+    /// The decision model [default: jev-1.16.0 for jev; required for the others]
+    #[arg(long, value_name = "MODEL", requires = "decision_provider")]
+    decision_model: Option<String>,
+    /// File holding the decision key [default: $JEV_API_KEY, $OPENROUTER_API_KEY or
+    /// $OPENAI_API_KEY, by provider]
+    #[arg(long, value_name = "PATH", requires = "decision_provider")]
+    decision_key_file: Option<PathBuf>,
+    /// The decision provider's endpoint in place of its public one: Jev's full decisions URL,
+    /// or an OpenRouter or OpenAI API root such as https://openrouter.ai/api/v1
+    #[arg(long, value_name = "URL", requires = "decision_provider")]
+    decision_base_url: Option<String>,
+    /// Steering for every curator scope: text, or @PATH to read it from a file
+    #[arg(long, value_name = "TEXT|@PATH")]
+    org_instructions: Option<String>,
+    /// Your own steering, for your personal scope only: text, or @PATH to read it from a file
+    #[arg(long, value_name = "TEXT|@PATH")]
+    personal_instructions: Option<String>,
 }
 
 const KEY_ENV: &str = "OPENROUTER_API_KEY";
@@ -109,8 +133,8 @@ const KEY_ENV: &str = "OPENROUTER_API_KEY";
 const KEY_FILE_ENV: &str = "DREAMER_LOCAL_OPENROUTER_KEY";
 
 /// The model client, built before any thread starts: nitpicker reads its key only from the
-/// environment, once, here. The key is then taken out of this process's environment, so no
-/// child process (git, here or in the Curator agent) inherits it.
+/// environment, once, here. `scrub_key_env` then takes every key out of this process's
+/// environment, so no child process (git, here or in the Curator agent) inherits one.
 fn client(cli: &RunArgs) -> Result<OpenRouter, String> {
     let raw = match &cli.key_file {
         Some(path) => std::fs::read_to_string(path)
@@ -120,15 +144,70 @@ fn client(cli: &RunArgs) -> Result<OpenRouter, String> {
     };
     let key = ApiKey::parse(&raw).ok_or("the OpenRouter key is empty or malformed")?;
     // SAFETY: called from `main` before the runtime starts, while this is the only thread.
-    unsafe {
-        std::env::remove_var(KEY_ENV);
-        std::env::set_var(KEY_FILE_ENV, key.expose());
-    }
+    unsafe { std::env::set_var(KEY_FILE_ENV, key.expose()) };
     let client = OpenRouter::connect(KEY_FILE_ENV);
     // SAFETY: as above.
     unsafe { std::env::remove_var(KEY_FILE_ENV) };
     client.map_err(|e| e.to_string())
 }
+
+/// The decision client `--decision-provider` names, none without one. Its key is read here,
+/// before `client` takes `OPENROUTER_API_KEY` out of the environment.
+fn decisions(cli: &RunArgs) -> Result<Option<Arc<DecisionClient>>, String> {
+    let Some(provider) = cli.decision_provider else {
+        return Ok(None);
+    };
+    let model = match (&cli.decision_model, provider.default_model()) {
+        (Some(model), _) => model.clone(),
+        (None, Some(model)) => model.to_owned(),
+        (None, None) => {
+            return Err("--decision-model is required for this --decision-provider".into());
+        }
+    };
+    let key = read_decision_key(provider, cli.decision_key_file.as_deref())?;
+    let client = DecisionClient::new(DecisionSettings {
+        provider,
+        model,
+        key,
+        base_url: cli.decision_base_url.clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(Some(Arc::new(client)))
+}
+
+/// `--org-instructions` or `--personal-instructions`: the text, or the file's after `@`; trimmed,
+/// none when empty, and no longer than the cloud's steering.
+fn instructions(flag: &str, value: Option<&str>) -> Result<Option<String>, String> {
+    let text = match value {
+        None => return Ok(None),
+        Some(value) => match value.strip_prefix('@') {
+            Some(path) => std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read {flag} {path}: {e}"))?,
+            None => value.to_owned(),
+        },
+    };
+    let text = text.trim();
+    match text.chars().count() {
+        0 => Ok(None),
+        n if n > INSTRUCTIONS_MAX => Err(format!(
+            "{flag} is {n} characters; at most {INSTRUCTIONS_MAX} are read"
+        )),
+        _ => Ok(Some(text.to_owned())),
+    }
+}
+
+fn steering(cli: &RunArgs) -> Result<Steering, String> {
+    Ok(Steering {
+        organization: instructions("--org-instructions", cli.org_instructions.as_deref())?,
+        personal: instructions(
+            "--personal-instructions",
+            cli.personal_instructions.as_deref(),
+        )?,
+    })
+}
+
+/// The cloud's `DREAMER_INSTRUCTIONS_MAX`.
+const INSTRUCTIONS_MAX: usize = 4_000;
 
 /// The database at `path` with a new run in it.
 fn open_run(path: &std::path::Path, limit: Option<NonZeroUsize>) -> Result<RunStore, String> {
@@ -176,7 +255,15 @@ fn main() -> ExitCode {
         eprintln!("HOME is not set");
         return ExitCode::from(2);
     };
-    let Ok(llm) = client(&cli).inspect_err(|e| eprintln!("{e}")) else {
+    let keys = decisions(&cli).and_then(|decisions| Ok((decisions, client(&cli)?)));
+    // SAFETY: called from `main` before the runtime starts, while this is the only thread;
+    // whether or not the keys could be read, none stays for a child to inherit.
+    unsafe { scrub_key_env() };
+    let Ok((decisions, llm)) = keys.inspect_err(|e| eprintln!("{e}")) else {
+        return ExitCode::from(2);
+    };
+    let steering = steering(&cli);
+    let Ok(steering) = steering.inspect_err(|e| eprintln!("{e}")) else {
         return ExitCode::from(2);
     };
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
@@ -186,10 +273,24 @@ fn main() -> ExitCode {
     else {
         return ExitCode::FAILURE;
     };
-    runtime.block_on(run(cli, home, llm))
+    runtime.block_on(run(
+        cli,
+        home,
+        llm,
+        Decided {
+            decisions,
+            steering,
+        },
+    ))
 }
 
-async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
+/// What the flags decided before the runtime started.
+struct Decided {
+    decisions: Option<Arc<DecisionClient>>,
+    steering: Steering,
+}
+
+async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> ExitCode {
     // Before any paid call: a model OpenRouter does not list, or lists without a fixed price,
     // fails the run for free.
     let ids = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);
@@ -248,6 +349,8 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter) -> ExitCode {
         curator_context_window,
         min_people: cli.min_people,
         artifacts,
+        decisions: decided.decisions,
+        steering: decided.steering,
     };
     let hooks = Hooks {
         store: stored.clone(),

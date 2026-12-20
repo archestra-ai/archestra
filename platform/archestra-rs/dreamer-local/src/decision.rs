@@ -11,6 +11,7 @@
 //! request's state and the key are never logged.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,69 @@ pub enum DecisionProvider {
     #[serde(rename = "openai")]
     #[value(name = "openai")]
     OpenAi,
+}
+
+impl DecisionProvider {
+    /// The variable a key for this provider is read from without `--decision-key-file`.
+    pub fn key_env(self) -> &'static str {
+        match self {
+            Self::Jev => JEV_KEY_ENV,
+            Self::OpenRouter => OPENROUTER_KEY_ENV,
+            Self::OpenAi => OPENAI_KEY_ENV,
+        }
+    }
+
+    /// The model asked when none is named; only Jev has one.
+    pub fn default_model(self) -> Option<&'static str> {
+        match self {
+            Self::Jev => Some(crate::dreamer_decisions::DEFAULT_JEV_DECISION_MODEL),
+            Self::OpenRouter | Self::OpenAi => None,
+        }
+    }
+}
+
+pub const JEV_KEY_ENV: &str = "JEV_API_KEY";
+pub const OPENROUTER_KEY_ENV: &str = "OPENROUTER_API_KEY";
+pub const OPENAI_KEY_ENV: &str = "OPENAI_API_KEY";
+
+/// Every variable a run may read a key from; `scrub_key_env` takes them all out.
+const KEY_ENVS: [&str; 3] = [JEV_KEY_ENV, OPENROUTER_KEY_ENV, OPENAI_KEY_ENV];
+
+/// The decision key for `provider`: the file's, else its variable's (`key_env`). A leading
+/// `Bearer ` is dropped, as a pasted header would have it.
+pub fn read_decision_key(
+    provider: DecisionProvider,
+    file: Option<&Path>,
+) -> Result<ApiKey, String> {
+    let raw = match file {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read --decision-key-file {}: {e}", path.display()))?,
+        None => std::env::var(provider.key_env()).map_err(|_| {
+            format!(
+                "no decision key: set {} or pass --decision-key-file",
+                provider.key_env()
+            )
+        })?,
+    };
+    let trimmed = raw.trim();
+    let bare = match trimmed.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("bearer ") => &trimmed[7..],
+        _ => trimmed,
+    };
+    ApiKey::parse(bare).ok_or_else(|| "the decision key is empty or malformed".to_owned())
+}
+
+/// Takes every key variable out of this process's environment, so no child (git, here or in the
+/// Curator agent) inherits one, whether or not this run read it.
+///
+/// # Safety
+///
+/// Only while no other thread runs: changing the environment races any thread reading it.
+pub unsafe fn scrub_key_env() {
+    for name in KEY_ENVS {
+        // SAFETY: the caller guarantees this is the only thread.
+        unsafe { std::env::remove_var(name) };
+    }
 }
 
 /// A typed question, named; the order of a list is the order the OpenAI wire sends.

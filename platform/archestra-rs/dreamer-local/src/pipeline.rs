@@ -34,6 +34,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
+use crate::decision::DecisionClient;
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -71,6 +72,32 @@ pub struct Config {
     pub min_people: Option<NonZeroU32>,
     /// Where each stage's answers are kept as they come.
     pub artifacts: Artifacts,
+    /// The decision model that triages pieces before the Miner and scores routed proposals;
+    /// none asks no decision call, as before decisions.
+    pub decisions: Option<Arc<DecisionClient>>,
+    pub steering: Steering,
+}
+
+/// Steering for the Curator: hints on what to keep and where, never rules the sink checks.
+#[derive(Clone, Debug, Default)]
+pub struct Steering {
+    /// Read by every scope.
+    pub organization: Option<String>,
+    /// The person's own: read only by their personal scope, as a repository scope's brief is
+    /// shared with its team.
+    pub personal: Option<String>,
+}
+
+impl Steering {
+    /// `(org_instructions, personal_instructions)` of a repository scope (`repo` set) or the
+    /// person's own.
+    fn for_scope(&self, repo: Option<&CanonicalRepo>) -> (Option<String>, Option<String>) {
+        let personal = match repo {
+            Some(_) => None,
+            None => self.personal.clone(),
+        };
+        (self.organization.clone(), personal)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -1305,6 +1332,7 @@ async fn curate<L: Llm>(
     let server = AbortOnDrop(tokio::spawn(relay.serve(listener)));
 
     let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
+    let (org_instructions, personal_instructions) = config.steering.for_scope(repo);
     let into_object = |v: serde_json::Value| match v {
         serde_json::Value::Object(o) => o,
         _ => JsonObject::new(),
@@ -1324,9 +1352,8 @@ async fn curate<L: Llm>(
         merged_proposals: Vec::new(),
         // A local run knows of no repository skill its person uploaded.
         repo_skill_names: Vec::new(),
-        // Steering flags come with the CLI's parity with the hosted run.
-        org_instructions: None,
-        personal_instructions: None,
+        org_instructions,
+        personal_instructions,
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,
@@ -1465,6 +1492,20 @@ mod tests {
         let plan = plan(cold_start(60), now(), |_| panic!("no embedding needed")).unwrap();
         assert_eq!(plan.lanes.len(), 1);
         assert_eq!(plan.lanes[0].unseen.len(), 60);
+    }
+
+    #[test]
+    fn a_repository_scope_never_reads_the_persons_own_steering() {
+        let steering = Steering {
+            organization: Some("org".into()),
+            personal: Some("mine".into()),
+        };
+        let repo = dreamer_core::canonical_repo("git@github.com:acme/demo.git").unwrap();
+        assert_eq!(steering.for_scope(Some(&repo)), (Some("org".into()), None));
+        assert_eq!(
+            steering.for_scope(None),
+            (Some("org".into()), Some("mine".into()))
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
 use dreamer_local::artifacts::{Artifacts, slug};
 use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
 use dreamer_local::local::{RepoRef, SessionQuery, today};
-use dreamer_local::pipeline::{self, Config, Models};
+use dreamer_local::pipeline::{self, Config, Models, Steering};
 use dreamer_local::report;
 use serde_json::{Value, json};
 
@@ -335,6 +335,8 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
         curator_context_window: None,
         min_people,
         artifacts: Artifacts::create(&tmp.path().join("out")).unwrap(),
+        decisions: None,
+        steering: Steering::default(),
     };
     Fixture { tmp, repo, config }
 }

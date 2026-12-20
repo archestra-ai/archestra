@@ -13,7 +13,7 @@ use crate::artifacts::Artifacts;
 use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats};
 use crate::local::{RepoRef, SessionQuery};
 use crate::pipeline::{
-    self, Config, Hooks, Models, RunError, RunResult, ScopeOutcome, SessionFilter,
+    self, Config, Hooks, Models, RunError, RunResult, ScopeOutcome, SessionFilter, Steering,
 };
 use crate::report;
 use crate::store::types::{Run, RunEnd, RunProgress, RunStatus, SettingsFields};
@@ -158,6 +158,8 @@ async fn drive(
         // One person is a team of one: repository proposals appear, shown but not applied.
         min_people: Some(NonZeroU32::MIN),
         artifacts,
+        decisions: None,
+        steering: Steering::default(),
     };
     let hooks = Hooks {
         store: Some(RunStore {

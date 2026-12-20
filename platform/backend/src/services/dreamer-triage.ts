@@ -9,6 +9,7 @@ import {
   dreamerTriageVerdict,
   exceedsChars,
 } from "@archestra/shared/dreamer-decisions";
+import type { DecisionFailure } from "@/decisions/transport";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import {
   type DreamerDecisionClient,
@@ -84,7 +85,7 @@ export async function triagePiece(params: {
     return settle(
       {
         ...identity,
-        outcome: { kind: "unanswered", reason: result.failure.reason },
+        outcome: unansweredOutcome(result.failure),
         probabilities: null,
         cost: null,
       },
@@ -125,6 +126,23 @@ function sameIdentity(
     kept.skipThreshold === identity.skipThreshold &&
     kept.contentHash === identity.contentHash
   );
+}
+
+/** A failed call's outcome: an HTTP failure keeps its status and detail, when it has them. */
+function unansweredOutcome(
+  failure: DecisionFailure,
+): Extract<DreamerTriage["outcome"], { kind: "unanswered" }> {
+  switch (failure.reason) {
+    case "http":
+      return {
+        kind: "unanswered",
+        reason: failure.reason,
+        ...(failure.status !== null && { status: failure.status }),
+        ...(failure.detail !== undefined && { detail: failure.detail }),
+      };
+    default:
+      return { kind: "unanswered", reason: failure.reason };
+  }
 }
 
 function settle(

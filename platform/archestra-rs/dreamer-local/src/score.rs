@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 use crate::decision::DecisionClient;
 use crate::dreamer_decisions::{
     DecisionScore, SCORE_CONCURRENCY, SCORE_MAX_FIELD_CHARS, SCORE_QUESTIONS, SCORE_SPEC_VERSION,
-    ScoreFlags, ScoreState, actionable_quality, head_chars, review_score,
+    ScoreFlags, ScoreState, UnansweredCall, actionable_quality, head_chars, review_score,
 };
 use crate::host::Proposal;
 use crate::pipeline::kind_name;
@@ -27,7 +27,7 @@ use crate::writer::{change_name, target_of};
 pub type ScopeInsights<'a> = BTreeMap<&'a InsightId, &'a InsightEvidence>;
 
 /// Scores each of `proposals` in place, `SCORE_CONCURRENCY` at a time; one whose call fails
-/// keeps no score.
+/// keeps no score, only why.
 pub async fn score_proposals(
     client: &Arc<DecisionClient>,
     proposals: &mut [Proposal],
@@ -48,7 +48,11 @@ pub async fn score_proposals(
         });
     }
     for (index, score) in tasks.join_all().await {
-        proposals[index].decision_score = score;
+        let proposal = &mut proposals[index];
+        (proposal.decision_score, proposal.decision_failure) = match score {
+            Ok(score) => (Some(score), None),
+            Err(failure) => (None, Some(failure)),
+        };
     }
 }
 
@@ -56,18 +60,27 @@ async fn score_one(
     client: &DecisionClient,
     state: &ScoreState,
     weight: f64,
-) -> Option<DecisionScore> {
-    let answered = client.ask(SCORE_QUESTIONS, state).await.ok()?;
+) -> Result<DecisionScore, UnansweredCall> {
+    let answered = client
+        .ask(SCORE_QUESTIONS, state)
+        .await
+        .map_err(|failure| UnansweredCall::from(&failure))?;
     let answers = &answered.answers;
-    let distribution = answers.score("actionable_quality")?.to_vec();
+    // The client checked every question was answered: a bug if one is missing.
+    let missing = UnansweredCall::invalid_response;
+    let distribution = answers
+        .score("actionable_quality")
+        .ok_or_else(missing)?
+        .to_vec();
+    let flag = |name| answers.noul(name).ok_or_else(missing);
     let flags = ScoreFlags {
-        generic_platitude: answers.noul("generic_platitude")?,
-        umbrella_or_bundled: answers.noul("umbrella_or_bundled")?,
-        short_lived_or_trivial: answers.noul("short_lived_or_trivial")?,
-        rewrites_unrelated_user_text: answers.noul("rewrites_unrelated_user_text")?,
+        generic_platitude: flag("generic_platitude")?,
+        umbrella_or_bundled: flag("umbrella_or_bundled")?,
+        short_lived_or_trivial: flag("short_lived_or_trivial")?,
+        rewrites_unrelated_user_text: flag("rewrites_unrelated_user_text")?,
     };
     let quality = actionable_quality(&distribution);
-    Some(DecisionScore {
+    Ok(DecisionScore {
         provider: client.provider(),
         model: client.model().to_owned(),
         spec_version: SCORE_SPEC_VERSION.to_owned(),

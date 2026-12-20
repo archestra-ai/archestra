@@ -105,7 +105,14 @@ async function scoreOne(params: {
   if (!result.ok) {
     params.signal.throwIfAborted();
     logger.warn(
-      { runId: params.run.runId, reason: result.failure.reason },
+      {
+        runId: params.run.runId,
+        reason: result.failure.reason,
+        ...(result.failure.reason === "http" && {
+          status: result.failure.status,
+          detail: result.failure.detail,
+        }),
+      },
       "Dreamer run: a proposal was left unscored",
     );
     return null;

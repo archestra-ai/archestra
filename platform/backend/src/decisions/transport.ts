@@ -5,6 +5,7 @@
  * caller's own `state` and `parseAnswers` throw propagates.
  */
 import { randomBytes, scrypt } from "node:crypto";
+import { z } from "zod";
 import { getAzureCognitiveServicesBearerTokenProvider } from "@/clients/azure-openai-credentials";
 import type { AzureIdentity } from "@/types";
 import { DecisionsResponseSchema } from "@/types/llm-providers/jev/api";
@@ -40,6 +41,11 @@ export type DecisionFailure =
       message: string;
       /** Null when no response came back. */
       status: number | null;
+      /**
+       * The provider's own error message, sanitized (`sanitizedDetail`): it
+       * names an endpoint or schema mismatch without the request or the key.
+       */
+      detail?: string;
       retryAfterMs: number | null;
       cause?: unknown;
     }
@@ -174,7 +180,7 @@ export async function callDecisionModel<T>(
       }
       endpoint = endpointFor(token.token);
     }
-    result = await exchange(call, endpoint, request, started);
+    result = await exchange(call, endpoint, request, started, apiKey);
   } catch (error) {
     admitted?.breaker.release(admitted.permit);
     throw error;
@@ -210,6 +216,7 @@ async function exchange<T>(
   endpoint: DecisionEndpoint,
   request: Record<string, unknown>,
   started: number,
+  apiKey: string,
 ): Promise<DecisionCallResult<T>> {
   const failed = (failure: DecisionFailure): DecisionCallResult<T> => ({
     ok: false,
@@ -226,10 +233,12 @@ async function exchange<T>(
       signal,
     });
     if (!response.ok) {
+      const detail = await errorDetail(response, apiKey);
       return failed({
         reason: "http",
         message: `Decision model answered HTTP ${response.status}`,
         status: response.status,
+        ...(detail !== undefined && { detail }),
         retryAfterMs:
           response.status === 429
             ? parseRetryAfterMs(response.headers.get("retry-after"))
@@ -274,6 +283,72 @@ async function exchange<T>(
     costUsd: decisionCostUsd(usage, endpoint.inputPricePerMillion),
     latencyMs: performance.now() - started,
   };
+}
+
+const DETAIL_MAX_CHARS = 200;
+/** A key shorter than this is not searched for verbatim: it would redact ordinary words. */
+const LITERAL_KEY_MIN_CHARS = 8;
+const REDACTED = "[redacted]";
+
+/** Nothing else of an error body is kept: some echo the request back. */
+const ErrorBodySchema = z.object({ error: z.object({ message: z.string() }) });
+
+/** An unreadable error body still fails as HTTP: only its detail is lost. */
+async function errorDetail(
+  response: Response,
+  apiKey: string,
+): Promise<string | undefined> {
+  let body: unknown;
+  try {
+    body = JSON.parse(await response.text());
+  } catch {
+    return undefined;
+  }
+  const parsed = ErrorBodySchema.safeParse(body);
+  return parsed.success
+    ? sanitizedDetail(parsed.data.error.message, apiKey)
+    : undefined;
+}
+
+/**
+ * An error message safe to log and keep: the key and anything shaped like a
+ * credential redacted, whitespace collapsed, then cut to `DETAIL_MAX_CHARS`
+ * characters (redacting first, so a cut never leaves part of a secret). The
+ * local app's decision client does the same, on the same fixture vectors.
+ */
+function sanitizedDetail(message: string, apiKey: string): string | undefined {
+  const unkeyed =
+    [...apiKey].length >= LITERAL_KEY_MIN_CHARS
+      ? message.split(apiKey).join(REDACTED)
+      : message;
+  // Each word (ASCII letters, digits, `-`, `_`) that reads as a credential:
+  // the word after `Bearer`, one starting `sk-`, or a long one mixing letters
+  // and digits.
+  let afterBearer = false;
+  const redacted = unkeyed.replace(
+    /([^A-Za-z0-9_-]*)([A-Za-z0-9_-]+)/g,
+    (_, gap: string, word: string) => {
+      const bearerToken = afterBearer && /^\s+$/.test(gap);
+      afterBearer = word.toLowerCase() === "bearer";
+      return gap + (bearerToken || looksLikeCredential(word) ? REDACTED : word);
+    },
+  );
+  const collapsed = redacted
+    .split(/[\s\p{Cc}]+/u)
+    .filter((word) => word.length > 0)
+    .join(" ");
+  if (collapsed.length === 0) return undefined;
+  const chars = [...collapsed];
+  return chars.length > DETAIL_MAX_CHARS
+    ? `${chars.slice(0, DETAIL_MAX_CHARS).join("")}…`
+    : collapsed;
+}
+
+function looksLikeCredential(word: string): boolean {
+  return (
+    (word.startsWith("sk-") && word.length >= 12) ||
+    (word.length >= 24 && /\d/.test(word) && /[A-Za-z]/.test(word))
+  );
 }
 
 function settle<T>(

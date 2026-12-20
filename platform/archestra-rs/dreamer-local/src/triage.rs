@@ -8,8 +8,8 @@ use dreamer_core::sink::ContentHash;
 use crate::decision::{Answered, DecisionClient};
 use crate::dreamer_decisions::{
     DecisionCost, TRIAGE_MAX_CHARS, TRIAGE_QUESTIONS, TRIAGE_SPEC_VERSION, Triage, TriageOutcome,
-    TriageProbabilities, TriageState, TriageVerdict, exceeds_chars, triage_skip_threshold,
-    triage_verdict,
+    TriageProbabilities, TriageState, TriageVerdict, UnansweredCall, exceeds_chars,
+    triage_skip_threshold, triage_verdict,
 };
 
 /// What the triage decides for a piece:
@@ -44,18 +44,12 @@ pub async fn triage_piece(client: &DecisionClient, rendered: &str) -> PieceTriag
     let state = TriageState {
         transcript: rendered,
     };
-    let unanswered = |reason: &str| {
-        PieceTriage::Mine(triage(
-            TriageOutcome::Unanswered {
-                reason: reason.to_owned(),
-            },
-            None,
-            None,
-        ))
+    let unanswered = |call: UnansweredCall| {
+        PieceTriage::Mine(triage(TriageOutcome::Unanswered(call), None, None))
     };
     let answered = match client.ask(TRIAGE_QUESTIONS, &state).await {
         Ok(answered) => answered,
-        Err(failure) => return unanswered(failure.reason()),
+        Err(failure) => return unanswered(UnansweredCall::from(&failure)),
     };
     let answers = &answered.answers;
     let (Some(friction), Some(chore), Some(sensitive)) = (
@@ -64,7 +58,7 @@ pub async fn triage_piece(client: &DecisionClient, rendered: &str) -> PieceTriag
         answers.noul("sensitive"),
     ) else {
         // The client checked every question was answered: a bug if one is missing.
-        return unanswered("invalid_response");
+        return unanswered(UnansweredCall::invalid_response());
     };
     let probabilities = TriageProbabilities {
         friction,

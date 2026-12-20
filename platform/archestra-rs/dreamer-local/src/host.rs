@@ -27,7 +27,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::dreamer_decisions::DecisionScore;
+use crate::dreamer_decisions::{DecisionScore, UnansweredCall};
 use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage};
 use crate::local::Snapshot;
 use crate::store::Store;
@@ -57,6 +57,9 @@ pub struct Proposal {
     pub routed: Routed,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision_score: Option<DecisionScore>,
+    /// Why the proposal has no score, for `decision_scores.json` only.
+    #[serde(skip)]
+    pub decision_failure: Option<UnansweredCall>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -353,6 +356,7 @@ impl ScopeHost {
                     self.log.routed.push(Proposal {
                         routed,
                         decision_score: None,
+                        decision_failure: None,
                     });
                     SubmitProposalResult::Accepted { proposal_ref }
                 }

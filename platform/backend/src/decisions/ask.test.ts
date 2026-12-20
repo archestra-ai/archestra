@@ -26,8 +26,18 @@ const WIRE: {
     path: string;
     request: unknown;
     answer: Record<string, unknown>;
+    costUsd: number | null;
   }>;
   malformed: Array<{ name: string; answers: Record<string, unknown> }>;
+  /** A failed status as the provider sends it, and the detail kept of it. */
+  errors: Array<{
+    name: string;
+    status: number;
+    key?: string;
+    body?: unknown;
+    text?: string;
+    detail: string | null;
+  }>;
 } = JSON.parse(
   readFileSync(
     new URL(
@@ -65,13 +75,13 @@ async function serve(reply: () => FakeDecisionReply) {
 function ask(
   provider: DecisionProvider,
   baseUrl: string,
-  extra?: { timeoutMs?: number; signal?: AbortSignal },
+  extra?: { timeoutMs?: number; signal?: AbortSignal; apiKey?: string },
 ) {
   return askDecisionQuestions({
     caller: "dreamer",
     provider,
     model: "test-model",
-    apiKey: "k",
+    apiKey: extra?.apiKey ?? "k",
     baseUrl,
     state: STATE,
     questions: QUESTIONS,
@@ -83,7 +93,7 @@ function ask(
 describe("askDecisionQuestions", () => {
   test.each(WIRE.wires)(
     "$provider: asks in its wire format and answers typed probabilities",
-    async ({ provider, base, path, answer, request }) => {
+    async ({ provider, base, path, answer, request, costUsd }) => {
       const server = await serve(() => ({
         kind: "json",
         status: 200,
@@ -106,7 +116,27 @@ describe("askDecisionQuestions", () => {
         expect(p).toBeCloseTo(WIRE.expected.quality[level]);
       });
       expect(result.usage).toEqual(WIRE.expected.usage);
+      expect(result.costUsd).toBe(costUsd);
       expect(result.latencyMs).toBeGreaterThanOrEqual(0);
+    },
+  );
+
+  test.each(WIRE.errors)(
+    "keeps the provider's message, sanitized, on $name",
+    async ({ status, key, body, text, detail }) => {
+      const server = await serve(() =>
+        text === undefined
+          ? { kind: "json", status, body }
+          : { kind: "raw", status, text },
+      );
+
+      const result = await ask("openrouter", server.origin, { apiKey: key });
+
+      if (result.ok) throw new Error("answered");
+      expect(result.failure).toMatchObject({ reason: "http", status });
+      expect(
+        result.failure.reason === "http" ? result.failure.detail : undefined,
+      ).toBe(detail ?? undefined);
     },
   );
 
@@ -149,6 +179,23 @@ describe("askDecisionQuestions", () => {
       expect(result.failure.reason).toBe("invalid_response");
     },
   );
+
+  test("fails as invalid_response on an OpenRouter refusal", async () => {
+    const refusal = WIRE.malformed.find(({ name }) => name === "a refusal");
+    const server = await serve(() => ({
+      kind: "json",
+      status: 200,
+      body: { ...wireOf("openrouter").answer, answers: refusal?.answers },
+    }));
+
+    const result = await ask("openrouter", `${server.origin}/api/v1`);
+
+    expect(server.requests[0].path).toBe("/api/v1/decisions");
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { reason: "invalid_response" },
+    });
+  });
 
   test.each([
     {

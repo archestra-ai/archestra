@@ -165,8 +165,17 @@ export const DreamerTriageSchema = z.object({
     z.object({ kind: z.literal("mine") }),
     /** Longer than triage reads: mined, privacy left to the Miner. */
     z.object({ kind: z.literal("oversized") }),
-    /** The call failed or answered malformed probabilities: mined. */
-    z.object({ kind: z.literal("unanswered"), reason: z.string() }),
+    /**
+     * The call failed or answered malformed probabilities: mined. `status`
+     * and `detail` (the provider's sanitized error message) for an HTTP
+     * failure only; absent in older records.
+     */
+    z.object({
+      kind: z.literal("unanswered"),
+      reason: z.string(),
+      status: z.number().int().optional(),
+      detail: z.string().optional(),
+    }),
   ]),
   probabilities: z
     .object({

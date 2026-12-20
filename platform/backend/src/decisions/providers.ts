@@ -3,8 +3,8 @@
  * asked. A decision model answers typed questions about a piece of state with
  * probabilities instead of generating text. Three wire formats exist:
  *
- * - System One (TypeSafe's format): Jev at TypeSafe, Jev at OpenRouter, and
- *   Microsoft-Decision on Azure Foundry take `{model, state, questions}` and
+ * - System One (TypeSafe's format): Jev at TypeSafe, any decision model at
+ *   OpenRouter's `/api/v1/decisions`, and Microsoft-Decision on Azure Foundry take `{model, state, questions}` and
  *   answer `{answers: {<name>: ...}}` unchanged.
  * - Gemini: the same questions and answers, but the state goes in `input`.
  * - OpenAI: questions and answers are arrays of named items, yes/no questions
@@ -91,8 +91,9 @@ export function decisionEndpoint(params: {
     }
     case "openrouter":
       return {
-        // https://openrouter.ai/api/v1 -> https://openrouter.ai/api/alpha/decisions
-        url: `${trimSlash(params.baseUrl ?? config.llm.openrouter.baseUrl).replace(/\/v1$/, "")}/alpha/decisions`,
+        // https://openrouter.ai/api and https://openrouter.ai/api/v1 (a key's
+        // base) both -> https://openrouter.ai/api/v1/decisions
+        url: `${trimSlash(params.baseUrl ?? config.llm.openrouter.baseUrl).replace(/\/v1$/, "")}/v1/decisions`,
         wire: "system-one",
         headers: bearer,
         // OpenRouter reports the cost of each answer.

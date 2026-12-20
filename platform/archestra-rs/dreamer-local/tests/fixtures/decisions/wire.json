@@ -51,12 +51,13 @@
           }
         },
         "usage": { "input_tokens": 120, "output_tokens": 0, "cost": 0.000005 }
-      }
+      },
+      "costUsd": 0.000005
     },
     {
       "provider": "openrouter",
       "base": "/api/v1",
-      "path": "/api/alpha/decisions",
+      "path": "/api/v1/decisions",
       "request": {
         "model": "test-model",
         "state": { "transcript": "user: no, run the tests first" },
@@ -77,17 +78,26 @@
         }
       },
       "answer": {
-        "model": "typesafe/jev-1.16",
+        "id": "dec-0123",
+        "model": "openai/gpt-6-luna-decisions",
+        "provider": "OpenAI",
         "answers": {
           "friction": { "type": "noul", "noul": 0.8 },
           "quality": {
             "type": "score",
             "score": 1.1,
-            "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
+            "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 },
+            "legend": {
+              "0": "Not reusable.",
+              "1": "Somewhat reusable.",
+              "2": "Broadly reusable."
+            },
+            "confidence": 0.62
           }
         },
         "usage": { "input_tokens": 120, "output_tokens": 0, "cost": 0.000005 }
-      }
+      },
+      "costUsd": 0.000005
     },
     {
       "provider": "openai",
@@ -139,7 +149,8 @@
           }
         ],
         "usage": { "input_tokens": 120, "output_tokens": 0 }
-      }
+      },
+      "costUsd": null
     },
     {
       "provider": "gemini",
@@ -174,7 +185,8 @@
           }
         },
         "usage": { "total_input_tokens": 120, "total_output_tokens": 0 }
-      }
+      },
+      "costUsd": null
     }
   ],
   "malformed": [
@@ -202,12 +214,85 @@
     {
       "name": "a refusal",
       "answers": {
-        "friction": { "type": "refusal", "refusal": "no" },
+        "friction": { "type": "refusal" },
         "quality": {
           "type": "score",
           "probabilities": { "0": 0.2, "1": 0.5, "2": 0.3 }
         }
       }
+    }
+  ],
+  "errors": [
+    {
+      "name": "an unsupported question type",
+      "status": 400,
+      "body": {
+        "error": {
+          "code": 400,
+          "message": "Invalid question type for openai/gpt-6-luna-decisions: \"predicate\"",
+          "metadata": {
+            "accepted_question_types": ["noul", "choice", "score"]
+          }
+        }
+      },
+      "detail": "Invalid question type for openai/gpt-6-luna-decisions: \"predicate\""
+    },
+    {
+      "name": "a bearer token, across lines",
+      "status": 401,
+      "body": {
+        "error": {
+          "code": 401,
+          "message": "Invalid credentials:\n  Bearer abc123"
+        }
+      },
+      "detail": "Invalid credentials: Bearer [redacted]"
+    },
+    {
+      "name": "a key-shaped word",
+      "status": 403,
+      "body": {
+        "error": {
+          "code": 403,
+          "message": "Key sk-or-v1-0a1b2c3d4e5f60718293a4b5c6d7e8f9 has no access to this model"
+        }
+      },
+      "detail": "Key [redacted] has no access to this model"
+    },
+    {
+      "name": "the key asked with",
+      "status": 402,
+      "key": "or-test-key-ABCDEFGH",
+      "body": {
+        "error": {
+          "code": 402,
+          "message": "Key or-test-key-ABCDEFGH has insufficient credits"
+        }
+      },
+      "detail": "Key [redacted] has insufficient credits"
+    },
+    {
+      "name": "a long message",
+      "status": 404,
+      "body": {
+        "error": {
+          "code": 404,
+          "message": "No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. "
+        }
+      },
+      "detail": "No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for this model. No endpoints found for th…"
+    },
+    {
+      "name": "an error that is not the envelope",
+      "status": 400,
+      "body": { "error": "bad request" },
+      "detail": null
+    },
+    {
+      "name": "a body that is not JSON",
+      "status": 502,
+      "text": "<html>Bad gateway</html>",
+      "detail": null
     }
   ]
 }

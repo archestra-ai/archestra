@@ -1,8 +1,8 @@
 //! One call to a decision model, as the backend's `decisions/` makes it: a model that answers
 //! typed questions about a state with probabilities instead of text. Two wire formats:
 //!
-//! - System One (Jev at TypeSafe, Jev at OpenRouter): `{model, state, questions}` in,
-//!   `{answers: {<name>: ...}}` out.
+//! - System One (Jev at TypeSafe, any decision model at OpenRouter's `/api/v1/decisions`):
+//!   `{model, state, questions}` in, `{answers: {<name>: ...}}` out.
 //! - OpenAI: questions and answers are arrays of named items, yes/no questions are `predicate`s
 //!   and score levels `{label, description}` objects.
 //!
@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,14 @@ impl DecisionProvider {
     }
 
     /// The model asked when none is named; only Jev has one.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Jev => "jev",
+            Self::OpenRouter => "openrouter",
+            Self::OpenAi => "openai",
+        }
+    }
+
     pub fn default_model(self) -> Option<&'static str> {
         match self {
             Self::Jev => Some(crate::dreamer_decisions::DEFAULT_JEV_DECISION_MODEL),
@@ -167,9 +175,14 @@ pub struct Answered {
 /// Why a call has no answer.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DecisionFailure {
-    /// A status other than 2xx, or no response at all (`status` `None`).
-    #[error("the decision model answered HTTP {status:?}")]
-    Http { status: Option<u16> },
+    /// A status other than 2xx, or no response at all (`status` `None`). `detail` is the
+    /// provider's own error message, sanitized (`sanitized_detail`): it names what an endpoint
+    /// or schema mismatch is, without the request's state or the key.
+    #[error("{}", http_failure_text(*status, detail.as_deref()))]
+    Http {
+        status: Option<u16>,
+        detail: Option<String>,
+    },
     #[error("the decision model did not answer in time")]
     Timeout,
     #[error("the decision model's answer is malformed: {0}")]
@@ -180,6 +193,22 @@ pub enum DecisionFailure {
 }
 
 impl DecisionFailure {
+    /// The HTTP status a failed call answered, if it got that far.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Http { status, .. } => *status,
+            Self::Timeout | Self::InvalidResponse(_) | Self::CircuitOpen => None,
+        }
+    }
+
+    /// The provider's sanitized error message, when it gave one.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Http { detail, .. } => detail.as_deref(),
+            Self::Timeout | Self::InvalidResponse(_) | Self::CircuitOpen => None,
+        }
+    }
+
     /// The cloud's `DecisionFailure.reason`, as a triage keeps it.
     pub fn reason(&self) -> &'static str {
         match self {
@@ -194,7 +223,7 @@ impl DecisionFailure {
     fn is_transient(&self) -> bool {
         match self {
             Self::Timeout => true,
-            Self::Http { status } => status.is_none_or(|s| s == 429 || s >= 500),
+            Self::Http { status, .. } => status.is_none_or(|s| s == 429 || s >= 500),
             Self::InvalidResponse(_) | Self::CircuitOpen => false,
         }
     }
@@ -229,6 +258,8 @@ pub struct DecisionClient {
     http: reqwest::Client,
     breaker: Breaker,
     spend: Mutex<DecisionSpend>,
+    /// Whether this run's first failure was told on stderr; the rest are in the artifacts.
+    warned: AtomicBool,
 }
 
 /// What a run's decision calls cost so far.
@@ -265,6 +296,7 @@ impl DecisionClient {
             http,
             breaker: Breaker::default(),
             spend: Mutex::new(DecisionSpend::default()),
+            warned: AtomicBool::new(false),
         })
     }
 
@@ -299,6 +331,9 @@ impl DecisionClient {
             Err(failure) if failure.is_transient() => self.breaker.failed(),
             Err(_) => {}
         }
+        if let Err(failure) = &result {
+            self.warn_once(failure);
+        }
         let answered = result.map(|(answers, envelope)| Answered {
             answers,
             usage: DecisionUsage {
@@ -319,6 +354,19 @@ impl DecisionClient {
         answered
     }
 
+    /// A run whose every call fails looks like one that asked nothing, so the first failure is
+    /// told as it happens; every other one is in `triage.json` and `decision_scores.json`.
+    fn warn_once(&self, failure: &DecisionFailure) {
+        if self.warned.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        eprintln!(
+            "\ndecision model {} {}: {failure}; later failures are recorded in triage.json and decision_scores.json",
+            self.provider.name(),
+            self.model,
+        );
+    }
+
     async fn exchange(
         &self,
         body: &Value,
@@ -334,8 +382,11 @@ impl DecisionClient {
             .map_err(|e| transport_failure(&e))?;
         let status = response.status();
         if !status.is_success() {
+            // An unreadable error body still fails as HTTP: only its detail is lost.
+            let body = response.bytes().await.unwrap_or_default();
             return Err(DecisionFailure::Http {
                 status: Some(status.as_u16()),
+                detail: error_message(&body).and_then(|m| sanitized_detail(m, &self.key)),
             });
         }
         let raw: Value = response.json().await.map_err(|e| match e.is_timeout() {
@@ -391,7 +442,7 @@ const BREAKER_TRIPS: u32 = 5;
 const PROBABILITY_SUM_TOLERANCE: f64 = 0.01;
 
 const TYPESAFE_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
-const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
+const OPENROUTER_API: &str = "https://openrouter.ai/api";
 const OPENAI_API: &str = "https://api.openai.com/v1";
 
 /// Jev models TypeSafe bills at its standard input rate.
@@ -425,12 +476,13 @@ fn endpoint(provider: DecisionProvider, base_url: Option<&str>, model: &str) -> 
                 input_price_per_million: listed.then_some(0.042),
             }
         }
-        // https://openrouter.ai/api/v1 -> https://openrouter.ai/api/alpha/decisions
+        // https://openrouter.ai/api and https://openrouter.ai/api/v1 (a stored key's base) both
+        // -> https://openrouter.ai/api/v1/decisions
         DecisionProvider::OpenRouter => {
             let base = trim_slash(base_url.unwrap_or(OPENROUTER_API));
             let root = base.strip_suffix("/v1").unwrap_or(base);
             Endpoint {
-                url: format!("{root}/alpha/decisions"),
+                url: format!("{root}/v1/decisions"),
                 wire: Wire::SystemOne,
                 // OpenRouter reports the cost of each answer.
                 input_price_per_million: None,
@@ -674,8 +726,111 @@ fn parse_answer(spec: &QuestionSpec, raw: Option<&Value>) -> Result<Answer, Stri
 fn transport_failure(e: &reqwest::Error) -> DecisionFailure {
     match e.is_timeout() {
         true => DecisionFailure::Timeout,
-        false => DecisionFailure::Http { status: None },
+        // No body to read: what kind of transport error it was is the detail, without the URL.
+        false => DecisionFailure::Http {
+            status: None,
+            detail: Some(transport_kind(e).to_owned()),
+        },
     }
+}
+
+fn transport_kind(e: &reqwest::Error) -> &'static str {
+    match () {
+        _ if e.is_connect() => "connection failed",
+        _ if e.is_request() => "request failed",
+        _ if e.is_body() || e.is_decode() => "response body failed",
+        _ => "transport failed",
+    }
+}
+
+fn http_failure_text(status: Option<u16>, detail: Option<&str>) -> String {
+    let status = status.map_or_else(|| "no response".to_owned(), |s| format!("HTTP {s}"));
+    match detail {
+        Some(detail) => format!("the decision model answered {status}: {detail}"),
+        None => format!("the decision model answered {status}"),
+    }
+}
+
+/// The provider's `{"error": {"message": ...}}`; nothing else of an error body is kept, since
+/// some echo the request back.
+fn error_message(body: &[u8]) -> Option<String> {
+    #[derive(Deserialize)]
+    struct ErrorBody {
+        error: ErrorObject,
+    }
+    #[derive(Deserialize)]
+    struct ErrorObject {
+        message: String,
+    }
+    serde_json::from_slice::<ErrorBody>(body)
+        .ok()
+        .map(|b| b.error.message)
+}
+
+/// The longest detail kept, in characters.
+const DETAIL_MAX_CHARS: usize = 200;
+
+/// A key shorter than this is not searched for verbatim: it would redact ordinary words.
+const LITERAL_KEY_MIN_CHARS: usize = 8;
+
+const REDACTED: &str = "[redacted]";
+
+/// An error message safe to print and keep: the key and anything shaped like a credential
+/// redacted, whitespace collapsed, then cut to `DETAIL_MAX_CHARS` (redacting first, so a cut
+/// never leaves part of a secret). The backend's `sanitizedDetail` does the same, on the same
+/// fixture vectors.
+fn sanitized_detail(message: String, key: &ApiKey) -> Option<String> {
+    let key = key.expose();
+    let message = match key.chars().count() >= LITERAL_KEY_MIN_CHARS {
+        true => message.replace(key, REDACTED),
+        false => message,
+    };
+    let redacted = redact_credentials(&message);
+    let collapsed = redacted
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    match collapsed.char_indices().nth(DETAIL_MAX_CHARS) {
+        Some((cut, _)) => Some(format!("{}…", &collapsed[..cut])),
+        None => Some(collapsed),
+    }
+}
+
+/// Each word (a run of ASCII letters, digits, `-` and `_`) that reads as a credential, as
+/// `[redacted]`: the word after `Bearer`, one starting `sk-`, or a long one mixing letters
+/// and digits.
+fn redact_credentials(message: &str) -> String {
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let mut out = String::with_capacity(message.len());
+    let mut after_bearer = false;
+    let mut rest = message;
+    while let Some(start) = rest.find(is_word) {
+        let gap = &rest[..start];
+        let word_len = rest[start..]
+            .find(|c| !is_word(c))
+            .unwrap_or(rest.len() - start);
+        let word = &rest[start..start + word_len];
+        let bearer_token = after_bearer && !gap.is_empty() && gap.chars().all(char::is_whitespace);
+        out.push_str(gap);
+        match bearer_token || looks_like_a_credential(word) {
+            true => out.push_str(REDACTED),
+            false => out.push_str(word),
+        }
+        after_bearer = word.eq_ignore_ascii_case("bearer");
+        rest = &rest[start + word_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn looks_like_a_credential(word: &str) -> bool {
+    let has = |p: fn(&char) -> bool| word.chars().any(|c| p(&c));
+    (word.starts_with("sk-") && word.len() >= 12)
+        || (word.len() >= 24 && has(char::is_ascii_digit) && has(char::is_ascii_alphabetic))
 }
 
 #[cfg(test)]
@@ -703,7 +858,21 @@ mod tests {
                 DecisionProvider::OpenRouter,
                 None,
                 "typesafe/jev-1.14",
-                "https://openrouter.ai/api/alpha/decisions",
+                "https://openrouter.ai/api/v1/decisions",
+                None,
+            ),
+            (
+                DecisionProvider::OpenRouter,
+                Some("https://openrouter.ai/api/v1/"),
+                "openai/gpt-6-luna-decisions",
+                "https://openrouter.ai/api/v1/decisions",
+                None,
+            ),
+            (
+                DecisionProvider::OpenRouter,
+                Some("https://eu.openrouter.ai/api/v1"),
+                "openai/gpt-6-luna-decisions",
+                "https://eu.openrouter.ai/api/v1/decisions",
                 None,
             ),
             (
@@ -801,6 +970,14 @@ mod tests {
             normalize(Wire::OpenAi, once).unwrap()["answers"]["sensitive"]["noul"],
             json!(0.2)
         );
+    }
+
+    #[test]
+    fn a_detail_is_cut_by_characters_not_bytes() {
+        let key = ApiKey::parse("k").unwrap();
+        let detail = sanitized_detail("ł".repeat(DETAIL_MAX_CHARS + 1), &key).unwrap();
+        assert_eq!(detail, format!("{}…", "ł".repeat(DETAIL_MAX_CHARS)));
+        assert_eq!(sanitized_detail(" \n\t ".into(), &key), None);
     }
 
     #[test]

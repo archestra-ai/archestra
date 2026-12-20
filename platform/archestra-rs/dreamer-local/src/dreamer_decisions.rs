@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-use crate::decision::{DecisionProvider, Question, QuestionSpec};
+use crate::decision::{DecisionFailure, DecisionProvider, Question, QuestionSpec};
 
 // === Triage ===
 
@@ -125,7 +125,40 @@ pub enum TriageOutcome {
     /// Longer than triage reads: mined, privacy left to the Miner.
     Oversized,
     /// The call failed or answered malformed probabilities: mined.
-    Unanswered { reason: String },
+    Unanswered(UnansweredCall),
+}
+
+/// Why a decision call gave no usable answer, as the cloud's triage outcome keeps it. `status`
+/// and `detail` only for an HTTP failure; absent, not null, in older records and other failures.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnansweredCall {
+    /// The cloud's `DecisionFailure.reason`.
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl UnansweredCall {
+    /// A call answered, but without every question asked: a bug, as the client checks them.
+    pub fn invalid_response() -> Self {
+        Self {
+            reason: "invalid_response".to_owned(),
+            status: None,
+            detail: None,
+        }
+    }
+}
+
+impl From<&DecisionFailure> for UnansweredCall {
+    fn from(failure: &DecisionFailure) -> Self {
+        Self {
+            reason: failure.reason().to_owned(),
+            status: failure.status(),
+            detail: failure.detail().map(str::to_owned),
+        }
+    }
 }
 
 /// The pre-Miner triage of one piece, as the cloud's `DreamerTriageSchema` keeps it on the

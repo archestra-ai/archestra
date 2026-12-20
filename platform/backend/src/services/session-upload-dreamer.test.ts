@@ -25,7 +25,10 @@ import { test as baseTest, describe, expect } from "@/test";
 import type { TestAccess } from "@/test/access-grants";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
-import { startFakeDecisionServer } from "@/test/fake-decision-server";
+import {
+  type FakeDecisionReply,
+  startFakeDecisionServer,
+} from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
@@ -961,6 +964,38 @@ describe("mineSession with a decision model", () => {
       probabilities: null,
     });
   });
+
+  test("a rejected call mines the piece and keeps why", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(owner, { makeSecret, makeLlmProviderApiKey }, () => ({
+      kind: "json",
+      status: 400,
+      body: {
+        error: { code: 400, message: "Model test/missing does not exist" },
+      },
+    }));
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.triage).toMatchObject({
+      outcome: {
+        kind: "unanswered",
+        reason: "http",
+        status: 400,
+        detail: "Model test/missing does not exist",
+      },
+      probabilities: null,
+    });
+  });
 });
 
 // === helpers ===
@@ -976,7 +1011,7 @@ const ANSWERS = {
 
 /**
  * The organization's decision key, a Jev key on a fake decision endpoint
- * answering each triage with `answer()`; with `personalKeyOf`, a key of that
+ * answering each triage with `answer()` (or replying it as is); with `personalKeyOf`, a key of that
  * person instead, which Dreamer must not use.
  */
 async function serveDecisions(
@@ -996,23 +1031,27 @@ async function serveDecisions(
       },
     ) => Promise<{ id: string }>;
   },
-  answer: () => TriageAnswers,
+  answer: () => TriageAnswers | FakeDecisionReply,
   options: { personalKeyOf?: string; access?: TestAccess } = {},
 ) {
-  const decisions = await startFakeDecisionServer(() => ({
-    kind: "json",
-    status: 200,
-    body: {
-      model: "jev-1.16.0",
-      answers: Object.fromEntries(
-        Object.entries(answer()).map(([name, noul]) => [
-          name,
-          { type: "noul", noul },
-        ]),
-      ),
-      usage: { input_tokens: 100, output_tokens: 0, cost: 0.000004 },
-    },
-  }));
+  const decisions = await startFakeDecisionServer(() => {
+    const answered = answer();
+    if ("kind" in answered) return answered;
+    return {
+      kind: "json",
+      status: 200,
+      body: {
+        model: "jev-1.16.0",
+        answers: Object.fromEntries(
+          Object.entries(answered).map(([name, noul]) => [
+            name,
+            { type: "noul", noul },
+          ]),
+        ),
+        usage: { input_tokens: 100, output_tokens: 0, cost: 0.000004 },
+      },
+    };
+  });
   onTestFinished(decisions.close);
   // The fake is a real server: let MSW pass its requests through.
   server.use(

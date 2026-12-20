@@ -831,7 +831,15 @@ async fn triage_skips_a_private_piece_and_keeps_an_empty_record_for_one_with_no_
 #[tokio::test(flavor = "multi_thread")]
 async fn a_proposal_whose_score_call_fails_is_kept_unscored() {
     let mut fixture = fixture(None);
-    let server = decision_model(Reply::Json(500, json!({"error": "down"}))).await;
+    let rejected = serde_json::from_str::<Value>(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decisions/wire.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap()["errors"][0]
+        .clone();
+    let server = decision_model(Reply::Json(400, rejected["body"].clone())).await;
     fixture.config.decisions = Some(jev(&server));
     let Fixture { tmp, config, .. } = fixture;
     let out = tmp.path().join("out");
@@ -848,6 +856,14 @@ async fn a_proposal_whose_score_call_fails_is_kept_unscored() {
     assert_eq!(routed.as_array().unwrap().len(), 1, "{routed}");
     assert!(routed[0].get("decision_score").is_none(), "{routed}");
     assert_eq!(report["decisions"]["proposals_unscored"], json!(1));
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("decision_scores.json")).unwrap())
+            .unwrap();
+    assert_eq!(kept[0]["decision_score"], Value::Null);
+    assert_eq!(
+        kept[0]["decision_failure"],
+        json!({"reason": "http", "status": 400, "detail": rejected["detail"]})
+    );
     let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
     let markdown = std::fs::read_to_string(written.markdown).unwrap();
     assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));

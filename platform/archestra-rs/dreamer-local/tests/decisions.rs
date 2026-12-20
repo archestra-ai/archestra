@@ -57,13 +57,33 @@ fn questions_of(questions: &Value) -> Vec<Question> {
 }
 
 fn client(provider: DecisionProvider, base_url: String) -> DecisionClient {
+    keyed_client(provider, base_url, "k")
+}
+
+fn keyed_client(provider: DecisionProvider, base_url: String, key: &str) -> DecisionClient {
     DecisionClient::new(DecisionSettings {
         provider,
         model: "test-model".into(),
-        key: ApiKey::parse("k").unwrap(),
+        key: ApiKey::parse(key).unwrap(),
         base_url: Some(base_url),
     })
     .unwrap()
+}
+
+/// A fixture error case's reply, as the provider sends it.
+fn error_reply(case: &Value) -> Reply {
+    let status = u16::try_from(case["status"].as_u64().unwrap()).unwrap();
+    match case["text"].as_str() {
+        Some(text) => Reply::Text(status, text.to_owned()),
+        None => Reply::Json(status, case["body"].clone()),
+    }
+}
+
+fn http_failure(case: &Value) -> DecisionFailure {
+    DecisionFailure::Http {
+        status: case["status"].as_u64().map(|s| u16::try_from(s).unwrap()),
+        detail: case["detail"].as_str().map(str::to_owned),
+    }
 }
 
 #[tokio::test]
@@ -111,6 +131,7 @@ async fn each_wire_is_asked_in_its_format_and_answers_typed_probabilities() {
             }),
             expected["usage"]
         );
+        assert_eq!(json!(answered.cost_usd), case["costUsd"], "{provider:?}");
     }
     assert_eq!(asked, 3);
 }
@@ -146,11 +167,31 @@ async fn an_endpoint_that_keeps_failing_is_asked_no_more() {
     let client = client(DecisionProvider::Jev, server.origin.clone());
     for _ in 0..5 {
         let result = client.ask(&questions, &wire["state"]).await;
-        assert_eq!(result, Err(DecisionFailure::Http { status: Some(503) }));
+        assert_eq!(
+            result,
+            Err(DecisionFailure::Http {
+                status: Some(503),
+                detail: None,
+            })
+        );
     }
     let result = client.ask(&questions, &wire["state"]).await;
     assert_eq!(result, Err(DecisionFailure::CircuitOpen));
     assert_eq!(server.requests().len(), 5);
+}
+
+#[tokio::test]
+async fn a_failed_status_keeps_the_providers_message_sanitized() {
+    let wire = fixture("wire.json");
+    let questions = questions_of(&wire["questions"]);
+    for case in wire["errors"].as_array().unwrap() {
+        let server = FakeDecisions::start(error_reply(case)).await;
+        let key = case["key"].as_str().unwrap_or("k");
+        let result = keyed_client(DecisionProvider::OpenRouter, server.origin.clone(), key)
+            .ask(&questions, &wire["state"])
+            .await;
+        assert_eq!(result, Err(http_failure(case)), "{}", case["name"]);
+    }
 }
 
 #[test]
@@ -257,14 +298,25 @@ async fn a_text_past_the_triage_limit_is_mined_unasked() {
 
 #[tokio::test]
 async fn a_failed_or_malformed_triage_mines() {
-    for (reply, reason) in [
-        (Reply::Json(500, json!({})), "http"),
+    let rejected = &fixture("wire.json")["errors"][0];
+    // As the cloud's `DreamerTriageSchema` reads it: a failure's status and detail beside its
+    // reason, absent when there are none.
+    for (reply, outcome) in [
+        (
+            error_reply(rejected),
+            json!({
+                "kind": "unanswered",
+                "reason": "http",
+                "status": rejected["status"],
+                "detail": rejected["detail"],
+            }),
+        ),
         (
             Reply::Json(
                 200,
                 json!({"answers": {"friction": {"type": "noul", "noul": 0.0}}}),
             ),
-            "invalid_response",
+            json!({"kind": "unanswered", "reason": "invalid_response"}),
         ),
     ] {
         let server = FakeDecisions::start(reply).await;
@@ -273,12 +325,11 @@ async fn a_failed_or_malformed_triage_mines() {
         let PieceTriage::Mine(triage) = &triaged else {
             panic!("{triaged:?}");
         };
-        assert_eq!(
-            triage.outcome,
-            TriageOutcome::Unanswered {
-                reason: reason.into()
-            }
-        );
+        assert_eq!(serde_json::to_value(&triage.outcome).unwrap(), outcome);
         assert_eq!(triage.probabilities, None);
     }
+    // A record kept before failures carried a status still reads.
+    let older = json!({"kind": "unanswered", "reason": "http"});
+    let read: TriageOutcome = serde_json::from_value(older.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), older);
 }

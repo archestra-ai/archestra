@@ -35,7 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
-use crate::dreamer_decisions::{DecisionScore, Triage, TriageOutcome};
+use crate::dreamer_decisions::{DecisionScore, Triage, TriageOutcome, UnansweredCall};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -1143,6 +1143,9 @@ struct ScoreArtifact<'a> {
     weight: f64,
     /// None when its call failed.
     decision_score: Option<&'a DecisionScore>,
+    /// Why its call failed; absent when it was scored or never asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision_failure: Option<&'a UnansweredCall>,
 }
 
 fn write_scores(artifacts: &Artifacts, outcomes: &[ScopeOutcome]) {
@@ -1157,6 +1160,7 @@ fn write_scores(artifacts: &Artifacts, outcomes: &[ScopeOutcome]) {
             fingerprint: &p.routed.fingerprint.0,
             weight: p.routed.weight.value(),
             decision_score: p.decision_score.as_ref(),
+            decision_failure: p.decision_failure.as_ref(),
         })
         .collect();
     artifacts.write("decision_scores.json", &scores);

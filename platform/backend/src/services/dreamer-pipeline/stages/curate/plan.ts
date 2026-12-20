@@ -333,6 +333,17 @@ async function pin(params: {
           insight.pieces.filter((piece) => piece in citations),
         ]),
       ),
+      // A rule or skill edit must rest on a failure: the pieces where each insight's problems are.
+      insight_problems: Object.fromEntries(
+        kept.map((insight) => [
+          insight.id,
+          unique(
+            insight.entries
+              .filter((entry) => entry.kind === "problem")
+              .map(pieceOf),
+          ).filter((piece) => piece in citations),
+        ]),
+      ),
       insight_prompts: Object.fromEntries(
         kept.map((insight) => [
           insight.id,

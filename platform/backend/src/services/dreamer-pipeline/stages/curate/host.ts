@@ -558,6 +558,8 @@ function sinkTargetOf(
         : noOwner;
     case "personal_rule":
       return owner ? { kind: "personal_rule", owner } : noOwner;
+    case "personal_handoff":
+      return owner ? { kind: "personal_handoff", owner } : noOwner;
     case "repo_handoff":
       return inRepo
         ? { kind: "repo_handoff", repo: inRepo }

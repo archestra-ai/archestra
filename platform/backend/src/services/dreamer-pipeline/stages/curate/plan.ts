@@ -4,6 +4,9 @@ import AgentSetupItemModel from "@/models/agent-setup-item";
 import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import { sameIntent } from "@/models/dreamer-feedback";
 import DreamerRecordModel from "@/models/dreamer-record";
+import DreamerSettingsModel, {
+  type DreamerEffectiveInstructions,
+} from "@/models/dreamer-settings";
 import { dreamerCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
@@ -57,7 +60,19 @@ export async function planScopes(params: {
 
   const progress: ScopeProgress[] = [];
   const setups: Record<string, PersonalSetup> = {};
-  const pinning = { run, state, plans, feedback, corpus, teamPeople, setups };
+  const steering = await DreamerSettingsModel.effectiveInstructions(
+    run.organizationId,
+  );
+  const pinning = {
+    run,
+    state,
+    plans,
+    feedback,
+    corpus,
+    teamPeople,
+    setups,
+    steering,
+  };
   for (const scope of [...scopes.values()].sort((a, b) =>
     a.key.localeCompare(b.key),
   )) {
@@ -262,6 +277,7 @@ async function pin(params: {
   teamPeople: number;
   /** The people's setups pinned so far; this scope's owners are added. */
   setups: Record<string, PersonalSetup>;
+  steering: DreamerEffectiveInstructions;
 }): Promise<ScopeProgress> {
   const { run, state, scope, plans, setups } = params;
   const { stats, insights: kept } = scope;
@@ -370,6 +386,13 @@ async function pin(params: {
       })),
       budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
+      org_instructions: params.steering.organization,
+      // A repository scope's brief is shared with its team, whoever's
+      // setups it may edit: only a person's own scope reads their steering.
+      personal_instructions:
+        scope.owner === null
+          ? null
+          : (params.steering.personal.get(scope.owner) ?? null),
     },
     rejected: fed.rejected,
     landed: await landedProposals({

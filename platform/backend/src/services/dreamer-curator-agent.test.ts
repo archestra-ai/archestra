@@ -1110,6 +1110,8 @@ function scopeInput(): CuratorScopeInput {
     dismissed_insight_keys: [],
     merged_proposals: [],
     repo_skill_names: [],
+    org_instructions: null,
+    personal_instructions: null,
     system_prompt: "You curate.",
     model: MODEL,
     max_turns: 6,

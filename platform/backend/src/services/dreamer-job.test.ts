@@ -24,6 +24,7 @@ import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
+import DreamerUserSettingsModel from "@/models/dreamer-user-settings";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import TaskModel from "@/models/task";
 import {
@@ -223,6 +224,7 @@ type ProviderRequest = {
 type AgentBrief = {
   canonical_repo: string | null;
   evidence_root?: string;
+  steering?: { organization?: string; personal?: string };
   rejected_feedback: Array<{ feedback: string | null }>;
   merged_proposals: Array<{ change: string; path: string | null }>;
   insights: Array<{
@@ -3554,6 +3556,124 @@ function submit(
     },
   };
 }
+
+describe("the Curator stage, steering", () => {
+  const steer = async (
+    world: World,
+    steering: { organization: string; alice: string; bob: string },
+  ) => {
+    const organizationId = world.organization.id;
+    await DreamerSettingsModel.putAdminSettings({
+      organizationId,
+      instructions: steering.organization,
+      decisionLlmApiKeyId: null,
+      decisionModelId: null,
+    });
+    for (const [user, instructions] of [
+      [world.alice, steering.alice],
+      [world.bob, steering.bob],
+    ] as const) {
+      await DreamerUserSettingsModel.put({
+        organizationId,
+        userId: user.id,
+        instructions,
+      });
+    }
+  };
+
+  test("a repository's brief gets the organization's steering only, even when it may edit a person's setup; what the run froze holds when it resumes", async ({
+    world,
+  }) => {
+    await steer(world, {
+      organization: "Keep CI fast",
+      alice: "Alice keeps her skills short",
+      bob: "Bob likes long rules",
+    });
+    // Alice alone works in the repository: its agent may edit her setup.
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+      });
+    }
+    const id = await world.create();
+    // The worker stops at the agent's first call, the plan saved.
+    const shutdown = new AbortController();
+    serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    const { curator } = (await runRow(id)).state as {
+      curator: {
+        scopes: Array<{ key: string; owners: string[]; input: object }>;
+      };
+    };
+    expect(curator.scopes).toEqual([
+      expect.objectContaining({
+        key: `repo:${CANONICAL}`,
+        owners: [world.alice.id],
+        input: expect.objectContaining({
+          org_instructions: "Keep CI fast",
+          personal_instructions: null,
+        }),
+      }),
+    ]);
+    // Changed while the run is paused: the next run reads it, not this one.
+    await steer(world, {
+      organization: "Changed mid-run",
+      alice: "Changed mid-run",
+      bob: "Changed mid-run",
+    });
+    const model = serveModel(undefined, () => [FINISH]);
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns[0]?.brief.canonical_repo).toBe(CANONICAL);
+    expect(model.turns[0]?.brief.steering).toEqual({
+      organization: "Keep CI fast",
+    });
+  });
+
+  test("a person's own brief gets the organization's steering and theirs, never another person's", async ({
+    world,
+  }) => {
+    await steer(world, {
+      organization: "Keep CI fast",
+      alice: "Alice keeps her skills short",
+      bob: "Bob likes long rules",
+    });
+    // Her finding spans the repository and work outside any: her own scope.
+    for (const [sessionId, days, repo] of [
+      ["aaaa1111-0001", 16, REPO],
+      ["bbbb2222-0002", 15, ""],
+      ["cccc3333-0003", 14, ""],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo,
+      });
+    }
+    const model = serveModel(undefined, () => [FINISH]);
+
+    await world.run();
+
+    expect(model.turns[0]?.brief.canonical_repo).toBeNull();
+    expect(model.turns[0]?.brief.steering).toEqual({
+      organization: "Keep CI fast",
+      personal: "Alice keeps her skills short",
+    });
+  });
+});
 
 describe("the Curator stage, failing", () => {
   test("a file too large or not text is no base: its target abstains", async ({

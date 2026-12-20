@@ -79,7 +79,15 @@ export type Receipt =
       ledger: Wire.SinkLedger | null;
     };
 
-type PinnedInput = {
+/**
+ * The steering is frozen with the rest when the run plans its scopes, so a
+ * change applies from the next run; a scope planned before steering existed
+ * has none.
+ */
+type PinnedInput = Pick<
+  Wire.CuratorInput,
+  "org_instructions" | "personal_instructions"
+> & {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
   budgets: { batch_budget_tokens: number };

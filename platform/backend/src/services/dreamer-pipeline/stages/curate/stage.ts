@@ -383,6 +383,9 @@ async function startScopeAgent(
       repo_skill_names: scope.owner
         ? (params.progress.setups[scope.owner]?.inventory.repo_skills ?? [])
         : [],
+      // A scope planned before steering was frozen has none.
+      org_instructions: scope.input.org_instructions ?? null,
+      personal_instructions: scope.input.personal_instructions ?? null,
       canonical_repo: scope.repo,
       commit_sha: repo?.commitSha ?? null,
       repo_root: repo?.root ?? null,

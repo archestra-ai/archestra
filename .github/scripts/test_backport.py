@@ -288,7 +288,7 @@ for (const [job, condition] of Object.entries(conditions)) {
   for (const [login, ref, headRepo, expected] of [
     ['archestra-ci[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
     ['archestra-ci[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
+    ['archestra-platform-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
     ['contributor', 'fix/example', 'archestra-ai/archestra', false],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', job === 'openappa-native-tests'],
     ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'contributor/fork', false],

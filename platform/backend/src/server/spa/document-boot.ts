@@ -59,7 +59,6 @@ function publicEnv(): DocumentBoot["env"] {
     enterpriseLicenseActivated: config.enterpriseFeatures.core,
     fullWhiteLabeling: config.enterpriseFeatures.fullWhiteLabeling,
     ...(config.rooms.enabled ? { roomsEnabled: true as const } : {}),
-    ...(config.dreamer.enabled ? { dreamerEnabled: true as const } : {}),
   };
 }
 

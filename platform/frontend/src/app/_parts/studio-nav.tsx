@@ -129,16 +129,15 @@ export function isNavItemPermitted(
 }
 
 /**
- * Whether the deployment turns on the page an item opens. Rooms and Dreamer
- * exist only where the deployment turns them on, so elsewhere their rows are
- * not offered at all.
+ * Whether the deployment turns on the page an item opens. Rooms exist only
+ * where the deployment turns them on, so elsewhere their rows are not offered
+ * at all.
  */
 export function isNavItemTurnedOn(
   item: NavItem,
   env: DocumentBoot["env"],
 ): boolean {
   if (item.url === "/rooms") return env.roomsEnabled === true;
-  if (item.url === "/dreamer") return env.dreamerEnabled === true;
   return true;
 }
 

@@ -41,10 +41,6 @@ import {
 const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // Internal: every route is hidden from the API reference (`hide`), so the
   // generated client has no functions for them.
-  // No route exists unless the deployment turns dreamer on: a disabled
-  // deployment answers these addresses as it answers any unknown one.
-  if (!dreamerService.isAvailable) return;
-
   // Records are a person's sessions: a service account has none.
   fastify.addHook("preHandler", async (request) => {
     if (request.authMethod === "service_account") {

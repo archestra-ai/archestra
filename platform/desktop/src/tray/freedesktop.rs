@@ -875,6 +875,7 @@ mod tests {
                     id: "claude-code",
                     label: "Claude Code",
                     status: AppStatus::Connecting,
+                    connected_here: false,
                     setup: None,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
@@ -890,6 +891,7 @@ mod tests {
                     id: "codex",
                     label: "Codex",
                     status: AppStatus::NotConnected,
+                    connected_here: false,
                     setup: None,
                     run: Vec::new(),
                     part_run: None,

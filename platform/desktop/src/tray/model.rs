@@ -243,6 +243,9 @@ pub struct AppLine {
     pub id: &'static str,
     pub label: &'static str,
     pub status: AppStatus,
+    /// The client is connected to the current context, also while a run
+    /// works on it and its status says the run: its line is on.
+    pub connected_here: bool,
     /// The setup of an app that is connected, as `connect::status` says it.
     /// `None`: none, or its receipt cannot be read.
     pub setup: Option<Setup>,
@@ -1538,8 +1541,8 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
     }
     let (sign, words) = app_face(app)?;
     // The line is a switch: a connected client is on, also while a step of
-    // its setup needs the person. Its help says what.
-    let sign = if app.status == AppStatus::Connected {
+    // its setup needs the person or a run works on it. Its help says what.
+    let sign = if app.status == AppStatus::Connected || app.connected_here {
         Sign::On
     } else {
         sign
@@ -2121,6 +2124,7 @@ mod tests {
         AppLine {
             id,
             label,
+            connected_here: status == AppStatus::Connected,
             status,
             setup: None,
             run: Vec::new(),

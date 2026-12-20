@@ -769,27 +769,29 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 }
             };
             let operating = in_operation.is_some();
+            let resting = resting();
+            let connected_here = resting == AppStatus::Connected;
             let status = match sources.runs.app(app.id).or(in_operation) {
                 // A connect of no single app says "Connecting" of every
                 // client until its own status names the ones it works on.
                 // Meanwhile a client that the menu does not list (not on
                 // this computer, not offered) stays off it, and a connected
                 // one stays connected: the run has not touched them.
-                Some(busy) if !operating && sources.runs.connects_all() => {
-                    let resting = resting();
-                    if unlisted(&resting) || resting == AppStatus::Connected {
-                        resting
-                    } else {
-                        busy
-                    }
+                Some(_)
+                    if !operating
+                        && sources.runs.connects_all()
+                        && (unlisted(&resting) || connected_here) =>
+                {
+                    resting
                 }
                 Some(busy) => busy,
-                None => resting(),
+                None => resting,
             };
             AppLine {
                 id: app.id,
                 label: app.label,
                 status,
+                connected_here,
                 setup,
                 run: run_steps(sources.env.home(), sources.runs, app.id),
                 part_run: sources.runs.part(app.id),
@@ -1082,6 +1084,7 @@ mod tests {
             id,
             label: id,
             status,
+            connected_here: false,
             setup: None,
             run: run_steps(Path::new("/nowhere"), &runs, id),
             part_run: None,
@@ -1148,6 +1151,7 @@ mod tests {
             id,
             label: id,
             status,
+            connected_here: false,
             setup: None,
             run: Vec::new(),
             part_run: None,

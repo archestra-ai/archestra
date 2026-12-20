@@ -5,7 +5,10 @@
 // only what is the agent's own: whether it is connected, where, whether
 // guardrails know it, and what it still needs.
 
-import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup";
+import {
+  NATIVE_SESSION_CLIENT_LABELS,
+  oauthAgentIdOf,
+} from "@archestra/shared/connection-setup";
 import { OpenAppaSolidIcon } from "@/components/openappa-icon";
 import {
   Table,
@@ -21,6 +24,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import {
+  type ConnectedDevice,
+  useConnectedDevices,
+} from "@/lib/connected-device.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
@@ -44,6 +51,7 @@ export function AgentsTable({
   overview,
   connecting = false,
   lastActive = true,
+  online = true,
 }: {
   overview: Pick<ConnectOverview, "agents" | "guardrails">;
   /** The person just approved the app's sign-in: its agents are on the way. */
@@ -53,8 +61,14 @@ export function AgentsTable({
    * agents' calls.
    */
   lastActive?: boolean;
+  /**
+   * Whether each agent's computer is online: off in the local app, which
+   * has no route for the organization's computers.
+   */
+  online?: boolean;
 }) {
   const { agents } = overview;
+  const devices = useConnectedDevices({ enabled: online }).data;
   // The computer the agents are on, where they are all on one.
   const computers = [...new Set(agents.flatMap((agent) => agent.deviceNames))];
   // Guardrails know some agents and not others, where the deployment has them.
@@ -97,6 +111,7 @@ export function AgentsTable({
                   key={agent.clientId}
                   agent={agent}
                   guardrails={guardrails}
+                  online={isAgentOnline(agent, devices)}
                   lastActive={lastActive}
                   // More than one computer: each row says which.
                   showComputers={computers.length !== 1}
@@ -113,11 +128,14 @@ export function AgentsTable({
 function AgentRow({
   agent,
   guardrails,
+  online,
   lastActive,
   showComputers,
 }: {
   agent: ConnectedAgent;
   guardrails: boolean;
+  /** Null while the devices are not known. */
+  online: boolean | null;
   lastActive: boolean;
   showComputers: boolean;
 }) {
@@ -131,9 +149,25 @@ function AgentRow({
             <ClientIcon client={agent.client} size={40} />
             <span
               aria-hidden
+              data-state={
+                need
+                  ? "needs"
+                  : online === null
+                    ? "unknown"
+                    : online
+                      ? "online"
+                      : "offline"
+              }
               className={cn(
                 "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card",
-                need ? "bg-amber-500" : "bg-emerald-500",
+                need
+                  ? "bg-amber-500"
+                  : online === null
+                    ? // Not known yet: no dot, rather than a wrong one.
+                      "invisible"
+                    : online
+                      ? "bg-emerald-500"
+                      : "bg-muted-foreground/50",
               )}
             />
           </span>
@@ -175,6 +209,25 @@ function AgentRow({
       )}
     </TableRow>
   );
+}
+
+/**
+ * Whether a computer the agent is on is online, as the devices table shows
+ * them. An agent on no listed computer (signed in to the gateway by hand)
+ * counts as online. Null while the devices are not read, or could not be:
+ * the row then shows no dot.
+ */
+function isAgentOnline(
+  agent: ConnectedAgent,
+  devices: ConnectedDevice[] | undefined,
+): boolean | null {
+  if (!devices) return null;
+  // ChatGPT's setup and Codex's gateway sign-in are one agent's.
+  const id = oauthAgentIdOf(agent.clientId);
+  const on = devices.filter((device) =>
+    device.agents.some((listed) => oauthAgentIdOf(listed.clientId) === id),
+  );
+  return on.length === 0 || on.some((device) => device.online);
 }
 
 /**

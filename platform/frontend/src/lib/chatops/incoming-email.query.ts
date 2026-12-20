@@ -18,9 +18,14 @@ export const incomingEmailKeys = {
     [...incomingEmailKeys.all, "prompt-email", promptId] as const,
 };
 
-export function useIncomingEmailStatus() {
+export function useIncomingEmailStatus({
+  enabled = true,
+}: {
+  enabled?: boolean;
+} = {}) {
   return useQuery({
     queryKey: incomingEmailKeys.status(),
+    enabled,
     queryFn: async () => {
       const { data, error } = await getIncomingEmailStatus();
       throwOnApiError(error);

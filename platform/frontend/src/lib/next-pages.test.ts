@@ -29,6 +29,20 @@ describe("redesigned pages under /next", () => {
     expect(where(router)).toBe("/next/agents");
   });
 
+  it("opens Settings on its Overview, which offers no old page", async () => {
+    const router = await routerAt("/settings");
+    expect(where(router)).toBe("/next/settings");
+    expect(nextPages.oldPageFor("/next/settings")).toBeNull();
+    expect(sidebarPathname("/next/settings")).toBe("/settings");
+  });
+
+  it("sends one URL of a dynamic old page to its /next page, leaving the others", async () => {
+    const router = await routerAt("/settings/appearance/branding");
+    expect(where(router)).toBe("/next/settings/appearance/branding");
+    await router.navigate("/settings/appearance/chat");
+    expect(where(router)).toBe("/settings/appearance/chat");
+  });
+
   it("keeps the old pages for a browser that asked for them", async () => {
     window.localStorage.setItem("archestra-old-pages", "1");
     const router = await routerAt("/agents");
@@ -55,6 +69,8 @@ function pages(): RouteObject[] {
     { path: "agents", ...page },
     { path: "agents/:id", ...page },
     { path: "llm/models", ...page },
+    { path: "settings", ...page },
+    { path: "settings/appearance/:section", ...page },
     { path: "settings/teams", ...page },
     {
       children: [
@@ -62,6 +78,8 @@ function pages(): RouteObject[] {
         { path: "next/agents/:id", ...page },
         { path: "next/llm/model-providers/models", ...page },
         { path: "next/only-new", ...page },
+        { path: "next/settings", ...page },
+        { path: "next/settings/appearance/branding", ...page },
       ],
     },
   ];

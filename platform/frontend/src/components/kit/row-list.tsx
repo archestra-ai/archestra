@@ -1,9 +1,10 @@
 "use client";
 
-import { ChevronDown, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
 import * as React from "react";
 
 import { Button } from "@/components/kit/button";
+import Link from "@/components/link";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -105,6 +106,8 @@ function RowList({
  * carries on the right (a level select, a count), and remove.
  *
  * `details` adds a chevron that opens read-only details under the row.
+ * `href` makes the whole row a link to the page it names: a hover fill and
+ * a muted chevron, and its title is the link (other controls stay out of it).
  * `pinned` barely tints the row, for the one entry nobody edits (the owner).
  * `holdRemove` keeps the remove column's width on a row that has none, so
  * every row's trailing value lines up. `handle` goes first, before the
@@ -120,6 +123,7 @@ function RowListItem({
   handle,
   icon,
   title,
+  href,
   description,
   trailing,
   onRemove,
@@ -136,6 +140,8 @@ function RowListItem({
   handle?: React.ReactNode;
   icon?: React.ReactNode;
   title: React.ReactNode;
+  /** The page the row opens; the whole row is its link. */
+  href?: string;
   description?: React.ReactNode;
   trailing?: React.ReactNode;
   onRemove?: () => void;
@@ -157,7 +163,13 @@ function RowListItem({
   return (
     <div
       data-slot="row-list-item"
-      className={cn("group/row", pinned && "bg-muted/40", className)}
+      className={cn(
+        "group/row",
+        pinned && "bg-muted/40",
+        href &&
+          "relative transition-colors hover:bg-muted has-[a:focus-visible]:bg-muted motion-reduce:transition-none",
+        className,
+      )}
       data-revealed={revealed || undefined}
       onPointerLeave={revealed ? () => setRevealed(false) : undefined}
       onBlur={
@@ -186,7 +198,17 @@ function RowListItem({
         )}
         <div className="min-w-0 flex-1">
           <div className="min-w-0 truncate font-medium text-strong">
-            {title}
+            {href ? (
+              // Stretched over the row, so the row is one click target.
+              <Link
+                href={href}
+                className="outline-none after:absolute after:inset-0 after:content-['']"
+              >
+                {title}
+              </Link>
+            ) : (
+              title
+            )}
           </div>
           {description && (
             <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -195,9 +217,21 @@ function RowListItem({
           )}
         </div>
         {trailing && (
-          <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <div
+            className={cn(
+              "flex min-w-0 shrink-0 items-center gap-2",
+              // Above the row's stretched link, so its controls still click.
+              href && "relative",
+            )}
+          >
             {trailing}
           </div>
+        )}
+        {href && (
+          <ChevronRight
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground"
+          />
         )}
         {details !== undefined && (
           <Button

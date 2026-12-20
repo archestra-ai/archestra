@@ -19,12 +19,12 @@ import { ChannelIcon } from "@/components/channel-icon";
 import { NavLabel, NavList } from "@/components/kit/nav";
 import { SidebarGroup } from "@/components/ui/sidebar";
 import { useSearchParams } from "@/lib/navigation";
-import { cn } from "@/lib/utils/tailwind";
 
 /**
- * Workspace settings in the sidebar, grouped: Organization, Chat and apps,
- * Platform. A page with pages of its own (Agents, Identity providers,
- * Messaging channels) lists them under its row while one of them is open.
+ * Workspace settings in the sidebar, grouped as Organization, Chat and apps,
+ * Platform. The Overview has no row: the Settings area row leads there. A page with pages of its own
+ * (Agents, Identity providers, Messaging channels) lists them under its row
+ * while one of them is open.
  */
 export function SidebarSettingsList({ pathname }: { pathname: string }) {
   const searchParams = useSearchParams();
@@ -35,12 +35,12 @@ export function SidebarSettingsList({ pathname }: { pathname: string }) {
   );
   return (
     <SidebarGroup className="pt-4 group-data-[collapsible=icon]:pt-2">
-      {groups.map((group, index) => (
+      {groups.map((group) => (
         <React.Fragment key={group.label}>
-          <NavLabel first={index === 0}>{group.label}</NavLabel>
+          <NavLabel>{group.label}</NavLabel>
           <NavList
             aria-label={group.label}
-            className={cn(index > 0 && "group-data-[collapsible=icon]:mt-2")}
+            className="group-data-[collapsible=icon]:mt-2"
           >
             {group.rows.map((row) => {
               const active = row.href === activeHref;

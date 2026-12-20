@@ -77,7 +77,6 @@ import { sidebarPathname } from "@/lib/next-pages";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { useNavOnboarding } from "@/lib/onboarding/use-nav-onboarding";
 import { cn } from "@/lib/utils/tailwind";
-import { getSettingsNavigationUrl } from "./settings-navigation";
 import { useNavPermissionMap } from "./use-settings-area-access";
 
 /**
@@ -166,8 +165,13 @@ export function AppSidebar() {
   const showSettings = permissionMap?.["/settings"] === true;
   const studioHref =
     memory?.lastPage("studio") ?? studioGroups[0]?.items[0]?.url ?? "/agents";
+  // Settings opens on its Overview until a settings page has been visited.
+  // Settings has no Overview row: inside Settings its area row leads to the
+  // Overview; from elsewhere it reopens the last settings page.
   const settingsHref =
-    memory?.lastPage("settings") ?? getSettingsNavigationUrl(permissionMap);
+    area === "settings"
+      ? "/settings"
+      : (memory?.lastPage("settings") ?? "/settings");
 
   const scrollRef = useAreaScroll(area, memory);
 

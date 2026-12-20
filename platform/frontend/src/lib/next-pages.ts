@@ -22,9 +22,23 @@ class NextPages {
    */
   register(pages: RouteObject[]) {
     this.pages = pages;
-    for (const route of pageRoutesOf(pages)) {
+    const routes = pageRoutesOf(pages);
+    const nextPaths = routes
+      .map((route) => `/${route.path ?? ""}`)
+      .filter(isNextPath);
+    for (const route of routes) {
       const path = `/${route.path ?? ""}`;
-      if (isNextPath(path) || !this.nextPageFor(path)) continue;
+      if (isNextPath(path)) continue;
+      // A dynamic old page (`/settings/appearance/:section`) redirects when
+      // a `/next` page exists for one of its URLs; which one is decided per
+      // URL as it is opened.
+      const hasNextPage =
+        !!this.nextPageFor(path) ||
+        nextPaths.some(
+          (next) =>
+            !!matchRoutes([{ path: route.path }], oldPathOf(next) ?? ""),
+        );
+      if (!hasNextPage) continue;
       route.loader = redirectToNextPage;
       // Only arriving at the page redirects: a change of its own search
       // params (filters, dialogs) keeps the old page that is open.
@@ -43,6 +57,7 @@ class NextPages {
 
   /** The old page for a `/next` page's path, if one still exists. */
   oldPageFor(pathname: string): string | null {
+    if (NO_OLD_PAGE.includes(pathname)) return null;
     const old = oldPathOf(pathname);
     return old && this.isPage(old) ? old : null;
   }
@@ -73,6 +88,12 @@ const NEXT = "/next";
 const MOVED: Array<[string, string]> = [
   ["/llm/models", "/next/llm/model-providers/models"],
 ];
+
+/**
+ * `/next` pages whose old path only forwarded somewhere else (`/settings`
+ * opened the first settings tab): there is no old page to offer.
+ */
+const NO_OLD_PAGE = ["/next/settings"];
 
 const OLD_PAGES_STORAGE_KEY = "archestra-old-pages";
 

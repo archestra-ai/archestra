@@ -8,10 +8,12 @@ use std::path::Path;
 use dreamer_local::decision::{
     DecisionClient, DecisionFailure, DecisionProvider, DecisionSettings, Question, QuestionSpec,
 };
+use dreamer_local::dreamer_decisions::TriageOutcome;
 use dreamer_local::dreamer_decisions::{
     self as spec, ReviewKey, SCORE_QUESTIONS, TRIAGE_QUESTIONS, review_order,
 };
 use dreamer_local::llm::ApiKey;
+use dreamer_local::triage::{PieceTriage, triage_piece};
 use serde_json::{Value, json};
 use support::{FakeDecisions, Reply};
 
@@ -227,5 +229,59 @@ fn proposals_are_listed_in_the_clouds_review_order() {
         keys.sort_by(|a, b| review_order(&a.0, &b.0));
         let order: Vec<&str> = keys.iter().map(|(_, id)| *id).collect();
         assert_eq!(json!(order), case["expected"], "{}", case["name"]);
+    }
+}
+
+fn triage_answer(friction: f64) -> Value {
+    json!({"answers": {
+        "friction": {"type": "noul", "noul": friction},
+        "chore": {"type": "noul", "noul": 0.0},
+        "sensitive": {"type": "noul", "noul": 0.0},
+    }})
+}
+
+#[tokio::test]
+async fn a_text_past_the_triage_limit_is_mined_unasked() {
+    let server = FakeDecisions::start(Reply::Json(200, triage_answer(0.0))).await;
+    let jev = client(DecisionProvider::Jev, server.origin.clone());
+    let at_limit = "ł".repeat(spec::TRIAGE_MAX_CHARS);
+
+    let past = triage_piece(&jev, &format!("{at_limit}x")).await;
+    let PieceTriage::Mine(triage) = past else {
+        panic!("{past:?}");
+    };
+    assert_eq!(triage.outcome, TriageOutcome::Oversized);
+    assert!(server.requests().is_empty());
+
+    let at = triage_piece(&jev, &at_limit).await;
+    assert!(matches!(at, PieceTriage::LowSignal(_)), "{at:?}");
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_or_malformed_triage_mines() {
+    for (reply, reason) in [
+        (Reply::Json(500, json!({})), "http"),
+        (
+            Reply::Json(
+                200,
+                json!({"answers": {"friction": {"type": "noul", "noul": 0.0}}}),
+            ),
+            "invalid_response",
+        ),
+    ] {
+        let server = FakeDecisions::start(reply).await;
+        let jev = client(DecisionProvider::Jev, server.origin.clone());
+        let triaged = triage_piece(&jev, "user: hi").await;
+        let PieceTriage::Mine(triage) = &triaged else {
+            panic!("{triaged:?}");
+        };
+        assert_eq!(
+            triage.outcome,
+            TriageOutcome::Unanswered {
+                reason: reason.into()
+            }
+        );
+        assert_eq!(triage.probabilities, None);
     }
 }

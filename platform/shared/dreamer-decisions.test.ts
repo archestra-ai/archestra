@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   DREAMER_DEFAULT_JEV_DECISION_MODEL,
@@ -112,16 +112,13 @@ describe("dreamerReviewOrder", () => {
  * both check themselves against the same fixtures.
  */
 describe("the local app's copy", () => {
-  const fixture = (name: string) =>
-    JSON.parse(
-      readFileSync(
-        new URL(
-          `../archestra-rs/dreamer-local/tests/fixtures/decisions/${name}`,
-          import.meta.url,
-        ),
-        "utf8",
-      ),
+  const fixturePath = (name: string) =>
+    new URL(
+      `../archestra-rs/dreamer-local/tests/fixtures/decisions/${name}`,
+      import.meta.url,
     );
+  const fixture = (name: string) =>
+    JSON.parse(readFileSync(fixturePath(name), "utf8"));
   const named = (questions: Record<string, object>) =>
     Object.entries(questions).map(([name, question]) => ({
       name,
@@ -129,7 +126,7 @@ describe("the local app's copy", () => {
     }));
 
   it("asks the same questions under the same thresholds", () => {
-    expect(fixture("spec.json")).toEqual({
+    const spec = {
       triage: {
         spec_version: DREAMER_TRIAGE_SPEC_VERSION,
         max_chars: DREAMER_TRIAGE_MAX_CHARS,
@@ -148,7 +145,15 @@ describe("the local app's copy", () => {
         questions: named(DREAMER_SCORE_QUESTIONS),
       },
       default_jev_decision_model: DREAMER_DEFAULT_JEV_DECISION_MODEL,
-    });
+    };
+    // A changed question is copied over for the Rust side to follow.
+    if (process.env.ARCHESTRA_UPDATE_FIXTURES) {
+      writeFileSync(
+        fixturePath("spec.json"),
+        `${JSON.stringify(spec, null, 2)}\n`,
+      );
+    }
+    expect(fixture("spec.json")).toEqual(spec);
   });
 
   const cases: Array<{

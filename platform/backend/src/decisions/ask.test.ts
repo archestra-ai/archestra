@@ -133,19 +133,22 @@ describe("askDecisionQuestions", () => {
     expect(sum).toBeCloseTo(1, 10);
   });
 
-  test.each(WIRE.malformed)("fails as invalid_response on $name", async ({ answers }) => {
-    const server = await serve(() => ({
-      kind: "json",
-      status: 200,
-      body: { answers },
-    }));
+  test.each(WIRE.malformed)(
+    "fails as invalid_response on $name",
+    async ({ answers }) => {
+      const server = await serve(() => ({
+        kind: "json",
+        status: 200,
+        body: { answers },
+      }));
 
-    const result = await ask("jev", server.origin);
+      const result = await ask("jev", server.origin);
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.failure.reason).toBe("invalid_response");
-  });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.failure.reason).toBe("invalid_response");
+    },
+  );
 
   test("returns HTTP failures with their status and Retry-After instead of throwing", async () => {
     const server = await serve(() => ({

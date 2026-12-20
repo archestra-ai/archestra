@@ -4399,8 +4399,8 @@ const config = {
      * platform/Dockerfile). The backend serves the install script and the
      * connector form's download from it, with no GitHub dependency. The
      * default matches where the image puts it; deployments running outside
-     * the image (dev stacks) simply have no such directory and fall back to
-     * the newest add-on release.
+     * the image (dev stacks) have no such directory, and the installer then
+     * compiles the add-on from source.
      */
     mfilesVafAddOnPackageDir:
       process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_VAF_ADD_ON_PACKAGE_DIR?.trim() ||
@@ -4539,10 +4539,9 @@ const config = {
   /**
    * Dreamer: each person's CLI sends a record of each of their coding
    * sessions to `/api/dreamer`, and people read and rate what the dreamer job
-   * finds in them. Off unless the deployment turns it on.
+   * finds in them.
    */
   dreamer: {
-    enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
     /**
      * The emails of the people who see every insight and proposal, with all
      * their entries, as if each were shared. Comma separated.

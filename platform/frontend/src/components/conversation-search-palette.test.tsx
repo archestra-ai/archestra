@@ -1,5 +1,4 @@
 import { archestraApiSdk } from "@archestra/shared";
-import { DOCUMENT_BOOT_GLOBAL } from "@archestra/shared/document-boot";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -1040,43 +1039,19 @@ describe("ConversationSearchPalette", () => {
     expect(screen.queryByText("MCP Registry")).not.toBeInTheDocument();
   });
 
-  it.each([
-    { dreamerEnabled: undefined, offered: false },
-    { dreamerEnabled: true, offered: true },
-  ] as const)(
-    "offers Nocturne only where the deployment turns it on: $dreamerEnabled",
-    ({ dreamerEnabled, offered }) => {
-      const boot = window as unknown as Record<string, unknown>;
-      boot[DOCUMENT_BOOT_GLOBAL] = {
-        env: {
-          enterpriseLicenseActivated: false,
-          fullWhiteLabeling: false,
-          ...(dreamerEnabled && { dreamerEnabled }),
-        },
-        hasSessionCookie: true,
-        shell: null,
-      };
-      mockUseConversations.mockReturnValue({
-        data: [],
-        isLoading: false,
-        isFetching: false,
-      });
-      try {
-        render(<ConversationSearchPalette {...defaultProps} />);
-        fireEvent.change(screen.getByTestId("command-input"), {
-          target: { value: "nocturne" },
-        });
+  it("offers Nocturne on every deployment", () => {
+    mockUseConversations.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isFetching: false,
+    });
+    render(<ConversationSearchPalette {...defaultProps} />);
+    fireEvent.change(screen.getByTestId("command-input"), {
+      target: { value: "nocturne" },
+    });
 
-        if (offered) {
-          expect(screen.getByText("Nocturne")).toBeInTheDocument();
-        } else {
-          expect(screen.queryByText("Nocturne")).not.toBeInTheDocument();
-        }
-      } finally {
-        delete boot[DOCUMENT_BOOT_GLOBAL];
-      }
-    },
-  );
+    expect(screen.getByText("Nocturne")).toBeInTheDocument();
+  });
 
   it.each([
     { role: "member", offered: false },

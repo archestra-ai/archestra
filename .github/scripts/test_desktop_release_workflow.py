@@ -502,18 +502,20 @@ class WorkflowPolicyTests(unittest.TestCase):
         }
         self.assertEqual(permissions, {
             "build": [("contents", "read")],
-            "release-state": [("contents", "read")], "publish": [("contents", "write")], "lock": [("contents", "read")],
+            "release-state": [("contents", "read")], "publish": [("contents", "read")], "lock": [("contents", "read")],
         } | {job: [("contents", "read")] for job in SIGNING_JOBS})
-        # OIDC tokens: Azure login in sign-windows, the attestation in publish.
+        # OIDC tokens: Azure login in sign-windows, the attestation and the
+        # Archestra Desktop Releaser's token in publish,
+        # the Archestra Automation Bot's token in lock.
         for job, text in JOBS.items():
             with self.subTest(job=job):
-                self.assertEqual("      id-token: write" in text, job in ("sign-windows", "publish"))
+                self.assertEqual("      id-token: write" in text, job in ("sign-windows", "publish", "lock"))
         self.assertEqual(WORKFLOW.count("uses: actions/checkout@"), WORKFLOW.count("persist-credentials: false"))
         for job, text in JOBS.items():
             with self.subTest(job=job):
-                self.assertEqual("ARCHESTRA_RELEASER_GITHUB_APP" in text, job == "lock")
+                self.assertEqual("ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID" in text, job == "lock")
                 self.assertTrue("timeout-minutes: " in text)
-        # The job that holds the App key runs no cargo and no build output.
+        # The job that mints the App token runs no cargo and no build output.
         self.assertFalse("cargo" in JOBS["lock"] or "github-download-artifact" in JOBS["lock"])
 
     def test_only_the_main_branch_of_this_repository_publishes(self):

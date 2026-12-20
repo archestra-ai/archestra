@@ -11,7 +11,7 @@ SPEC.loader.exec_module(FINALIZE)
 
 REPO = "archestra-ai/archestra"
 PUBLISHER = "archestra-ai/release-publisher"
-BOT = "archestra-releaser[bot]"
+BOT = "archestra-platform-releaser[bot]"
 
 
 def source_run(run_id=90, **overrides):

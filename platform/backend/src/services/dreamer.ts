@@ -84,11 +84,6 @@ type EntryRef = { recordId: string; entryId: string };
  * `models/dreamer-visibility.ts`.
  */
 class DreamerService {
-  /** Turned on per deployment. */
-  get isAvailable(): boolean {
-    return config.dreamer.enabled;
-  }
-
   async listRecords(params: {
     caller: DreamerViewer;
     limit: number;

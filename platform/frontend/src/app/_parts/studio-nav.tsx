@@ -1,6 +1,5 @@
 "use client";
 
-import type { DocumentBoot } from "@archestra/shared/document-boot";
 import {
   AppWindow,
   Bot,
@@ -123,19 +122,6 @@ export function isNavItemPermitted(
     return item.permissionUrls.some((url) => permissionMap[url] === true);
   }
   return permissionMap[item.url] ?? true;
-}
-
-/**
- * Whether the deployment turns on the page an item opens. Rooms exist only
- * where the deployment turns them on, so elsewhere their rows are not offered
- * at all.
- */
-export function isNavItemTurnedOn(
-  item: NavItem,
-  env: DocumentBoot["env"],
-): boolean {
-  if (item.url === "/rooms") return env.roomsEnabled === true;
-  return true;
 }
 
 // Items of the Chats tab (flat list above Recents)
@@ -362,8 +348,6 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/consults/logs"),
       },
       {
-        // Shown only where the deployment turns dreamer on
-        // (`isNavItemTurnedOn`).
         title: "Nocturne",
         url: "/dreamer",
         icon: NocturneSpinningIcon,

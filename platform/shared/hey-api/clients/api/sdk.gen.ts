@@ -5068,7 +5068,7 @@ export const exchangeClientConnectionCode = <ThrowOnError extends boolean = fals
 });
 
 /**
- * Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token.
+ * Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token. With `lifetimeSeconds`, a new grant is a fixed one: it ends after that many seconds whatever its refreshes, and has no `offline_access` scope.
  *
  * Authentication:
  *

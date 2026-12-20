@@ -206,9 +206,73 @@ pub(crate) fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
     let (origin, fake) = serve();
     let home = tempfile::tempdir().unwrap();
     let remote = Remote::new(&origin).unwrap().with_home(home.path());
-    let account = run(redeem(home.path(), &remote, "device")).unwrap();
+    let account = run(redeem(home.path(), &remote, "device", false)).unwrap();
     assert_eq!(account.describe(), "ada@example.com (Example)");
     (home, remote, fake)
+}
+
+/// A dev build keeps its sign-in apart from the release's, in a file, and
+/// asks for a fixed grant of one hour where the deployment takes it.
+#[test]
+fn a_dev_build_signs_in_apart_from_the_release_for_one_hour() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    // The release's sign-in, which the dev build leaves alone.
+    sign_in_for_tests(home.path(), &origin, "release@example.com");
+    let release_file = grant_path(home.path(), &origin);
+    let release_text = fs::read_to_string(&release_file).unwrap();
+
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(signed_in(home.path(), &origin).is_none());
+    let started = now();
+    run(redeem(home.path(), &remote, "device", true)).unwrap();
+
+    let sent = fake.lock().unwrap().grants.last().cloned().unwrap();
+    assert_eq!(sent["lifetimeSeconds"], json!(DEV_GRANT_LIFETIME_SECONDS));
+    let dev_file = grant_path(home.path(), &origin);
+    assert_ne!(dev_file, release_file);
+    assert!(dev_file.to_string_lossy().ends_with(".dev.json"));
+    let file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    assert_eq!(file.store, Store::File);
+    let ends_at = file.ends_at.expect("a dev sign-in ends");
+    assert!(ends_at >= started + DEV_GRANT_LIFETIME_SECONDS);
+    assert!(ends_at <= now() + DEV_GRANT_LIFETIME_SECONDS);
+    assert_eq!(
+        every_sign_in(home.path())
+            .iter()
+            .map(|signed| signed.account.email.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ada@example.com"]
+    );
+    assert_eq!(fs::read_to_string(&release_file).unwrap(), release_text);
+}
+
+/// A deployment of before takes no lifetime: the dev build asks for none,
+/// and ends its sign-in after the hour itself, revoking it there.
+#[test]
+fn a_dev_build_ends_its_sign_in_after_the_hour_also_where_the_deployment_gives_no_end() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    secrets::memory::be_a_dev_build_in_this_thread();
+    run(redeem(home.path(), &remote, "device", false)).unwrap();
+    let sent = fake.lock().unwrap().grants.last().cloned().unwrap();
+    assert!(sent.get("lifetimeSeconds").is_none());
+
+    let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    file.ends_at = Some(now() - 1);
+    fs::write(
+        grant_path(home.path(), &origin),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(!grant_path(home.path(), &origin).exists());
+    assert_eq!(fake.lock().unwrap().revoked.len(), 1);
 }
 
 #[test]
@@ -406,7 +470,7 @@ fn a_refused_refresh_signs_this_computer_out() {
 #[test]
 fn a_later_approval_joins_the_grant_this_computer_holds() {
     let (home, remote, fake) = signed_in_home();
-    run(redeem(home.path(), &remote, "second")).unwrap();
+    run(redeem(home.path(), &remote, "second", false)).unwrap();
     let fake = fake.lock().unwrap();
     assert_eq!(fake.grants[1]["token"], json!("cli_at_grant_1"));
     // The refresh token stays the one of the first approval.

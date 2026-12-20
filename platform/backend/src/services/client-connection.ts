@@ -301,7 +301,11 @@ class ClientConnectionService {
    * sign-in is redeemed once, for its person, also with no setup; an approval
    * of apps for the person of its setups.
    */
-  async redeemGrant(deviceCode: string, current?: string) {
+  async redeemGrant(
+    deviceCode: string,
+    current?: string,
+    lifetimeSeconds?: number,
+  ) {
     const key = pollKey(sha256Hex(deviceCode));
     const state = await readConnectionState<PollState>(key);
     if (!state || state.expiresAt <= Date.now() || state.status === "denied") {
@@ -344,7 +348,9 @@ class ClientConnectionService {
     ) {
       throw requestGone();
     }
-    if (!signedIn) return issueArchestraCliGrantForSetups(setups, current);
+    if (!signedIn) {
+      return issueArchestraCliGrantForSetups(setups, current, lifetimeSeconds);
+    }
 
     // Taking the state makes the redemption single-use across backend copies;
     // it is put back, marked redeemed, for the plans that follow.
@@ -358,6 +364,7 @@ class ClientConnectionService {
         ...signedIn,
         setups,
         current,
+        lifetimeSeconds,
       });
       await writeBack(key, { ...taken, redeemed: true });
       return granted;

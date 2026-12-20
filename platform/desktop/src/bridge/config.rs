@@ -251,13 +251,11 @@ impl Config {
             return Ok(Some(config));
         }
         if config.control_plane.api_key.is_empty() {
-            let account = device_key_account(&base_url);
-            let key = crate::grant::secrets::read(&account)
+            let key = crate::grant::secrets::read(&device_key_account(&base_url))
                 .map_err(|error| ConfigError::Store(error.0))?
                 .filter(|key| is_valid_key(key))
                 .ok_or(ConfigError::NoKey { base_url })?;
             config.control_plane.api_key = key;
-            read_from_the_store(&account);
         } else if crate::grant::secrets::preferred() == crate::grant::secrets::Store::System {
             config.save(path)?;
         }
@@ -271,11 +269,10 @@ impl Config {
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         let mut on_disk = self.clone();
         let key = &self.control_plane.api_key;
-        let account = device_key_account(&self.control_plane.base_url);
         if !key.is_empty()
-            && (crate::grant::secrets::preferred() == crate::grant::secrets::Store::System
-                || (came_from_the_store(&account) && !crate::grant::secrets::file_chosen()))
+            && crate::grant::secrets::preferred() == crate::grant::secrets::Store::System
         {
+            let account = device_key_account(&self.control_plane.base_url);
             match crate::grant::secrets::write(&account, key) {
                 Ok(()) => on_disk.control_plane.api_key.clear(),
                 Err(error) => {
@@ -294,26 +291,6 @@ impl Config {
             source,
         })
     }
-}
-
-/// The device keys that this process read from the credential store. A
-/// build that puts nothing new there (a macOS build that no team signed)
-/// saves such a key back there, so that it does not leave the release's
-/// item behind and put the key in the file ([`crate::grant::secrets`]).
-static FROM_THE_STORE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-fn read_from_the_store(account: &str) {
-    if let Ok(mut accounts) = FROM_THE_STORE.lock()
-        && !accounts.iter().any(|known| known == account)
-    {
-        accounts.push(account.to_owned());
-    }
-}
-
-fn came_from_the_store(account: &str) -> bool {
-    FROM_THE_STORE
-        .lock()
-        .is_ok_and(|accounts| accounts.iter().any(|known| known == account))
 }
 
 impl ControlPlaneConfig {

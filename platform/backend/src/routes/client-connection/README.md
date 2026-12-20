@@ -112,6 +112,12 @@ second body shape, and redeems a plan instead of a script.
    organization answers 403. Both answers name the `account`
    (`{ email, name, organizationName }`). A pending request answers 409; a
    redeemed or expired one answers 410.
+   With `lifetimeSeconds` (5 minutes to 30 days; the manifest lists it in
+   `grantFields`), a new grant is a fixed one: scopes
+   `connect mcp llm:proxy` with no `offline_access`, and it ends that many
+   seconds after it starts. A refresh rotates its tokens but never moves that
+   end, and every token of it, derived ones included, ends no later. A dev
+   build of the program asks for one hour and keeps the grant in a file.
    `POST /api/client-connections/whoami` `{ token }` answers the `account` of
    a `connect` token, or 401.
 7. Each app has its own ticket, derived by the program and the server:

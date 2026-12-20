@@ -41,7 +41,7 @@ cargo test --locked    # needs python3
 
 ### Keychain access for macOS dev builds
 
-Why: the Keychain ties a sign-in to the signature of the program that saved it. Only a program signed with a certificate Apple issued to a team (the release, or your Apple Development certificate) keeps access across rebuilds, so only such a program puts a new sign-in there. Any other build (plain `cargo build`, tests, CI) puts it in `~/.archestra/grants` (mode 0600). Every build reads a sign-in where it is: an unsigned build that meets the release's Keychain sign-in reads it there, and macOS may ask for the password. So one Mac runs the release or a dev build at a time. Windows and Linux use their credential store in every build.
+Why: the Keychain ties a sign-in to the signature of the program that saved it. Only a program signed with a certificate Apple issued to a team (the release, or your Apple Development certificate) keeps access across rebuilds, so only such a program uses the Keychain. An unsigned macOS build (plain `cargo build`, Tilt without the certificate, tests) is a dev build: it never calls the Keychain, keeps its own sign-in in `~/.archestra/grants/<key>.dev.json` (mode 0600), apart from the release's, and that sign-in lasts one hour with no refresh beyond it; then run `archestra login` again. Windows and Linux use their credential store in every build.
 
 Once per Mac:
 

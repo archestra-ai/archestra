@@ -94,6 +94,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "bytes",
+ "core-foundation 0.10.1",
  "dispatch2",
  "dreamer-local",
  "dreamer_core",

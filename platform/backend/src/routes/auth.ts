@@ -1780,7 +1780,15 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
   }
 
   const issuedAtSeconds = getIssuedAtSeconds(tokenBody);
-  const expiresAtSeconds = issuedAtSeconds + lifetimeSeconds;
+  // A token of the archestra program ends no later than its service set:
+  // the token of a fixed grant ends with the grant.
+  const expiresAtSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? Math.min(
+          issuedAtSeconds + lifetimeSeconds,
+          Math.floor(storedToken.expiresAt.getTime() / 1000),
+        )
+      : issuedAtSeconds + lifetimeSeconds;
   const updatedToken = await OAuthAccessTokenModel.updateExpiresAtByTokenHash({
     tokenHash,
     expiresAt: new Date(expiresAtSeconds * 1000),
@@ -1791,7 +1799,7 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
 
   return JSON.stringify({
     ...tokenBody,
-    expires_in: lifetimeSeconds,
+    expires_in: Math.max(0, expiresAtSeconds - issuedAtSeconds),
     expires_at: expiresAtSeconds,
   });
 }

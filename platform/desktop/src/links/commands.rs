@@ -53,7 +53,7 @@ pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
 /// ([`crate::grant::secrets`]). `None`: this run follows it itself.
 #[cfg(target_os = "macos")]
 fn through_the_installed_program(link: &str, home: &std::path::Path) -> Option<Exit> {
-    if !crate::tray::opened_as_app() || crate::grant::secrets::signed_by_a_team() {
+    if !crate::tray::opened_as_app() || crate::grant::secrets::own_code_signed_by_a_team() {
         return None;
     }
     let installed = crate::layout::program_path(home);

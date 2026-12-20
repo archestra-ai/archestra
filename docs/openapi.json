@@ -128867,6 +128867,15 @@
                         ]
                       }
                     },
+                    "grantFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "lifetimeSeconds"
+                        ]
+                      }
+                    },
                     "setupRefresh": {
                       "type": "boolean"
                     },
@@ -218503,7 +218512,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token. With `lifetimeSeconds`, a new grant is a fixed one: it ends after that many seconds whatever its refreshes, and has no `offline_access` scope.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -218519,6 +218528,12 @@
                     "type": "string",
                     "minLength": 20,
                     "maxLength": 256
+                  },
+                  "lifetimeSeconds": {
+                    "description": "End a new grant after this many seconds, whatever its refreshes. A dev build of the program asks for one hour.",
+                    "type": "integer",
+                    "minimum": 300,
+                    "maximum": 2592000
                   }
                 },
                 "required": [

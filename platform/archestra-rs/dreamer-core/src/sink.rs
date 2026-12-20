@@ -570,6 +570,19 @@ pub enum Destination {
     PersonalScope { owner: OwnerId },
 }
 
+impl Destination {
+    /// What a proposal names as its target: the file, the repository of a repository's
+    /// handoff, or `personal`.
+    pub fn target(&self) -> String {
+        match self {
+            Self::Repo { path, .. } => path.as_str().to_owned(),
+            Self::Personal { path, .. } => path.as_str().to_owned(),
+            Self::RepoScope { repo } => repo.as_str().to_owned(),
+            Self::PersonalScope { .. } => "personal".to_owned(),
+        }
+    }
+}
+
 impl fmt::Display for Destination {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -25,6 +25,7 @@ mod text;
 
 pub mod checkout;
 pub mod corpus;
+pub mod decisions;
 pub mod eligibility;
 pub mod evidence;
 pub mod fit;

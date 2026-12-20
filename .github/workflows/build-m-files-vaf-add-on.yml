@@ -195,6 +195,7 @@ jobs:
           notes="$(printf 'Archestra M-Files VAF Add On v%s, built from %s.\n\nSHA-256 (`%s` and `%s` are identical): `%s`\n\nInstall and upgrade: see the M-Files connector form in the platform, or the M-Files section of docs/pages/knowledge/index.md.' \
             "${VERSION}" "${GITHUB_SHA}" "${stable}" "${versioned}" "${checksum}")"
 
+          # supply-chain-policy: allow-publish M-Files add-on fallback track, published from main without a Release Gate approval
           # Draft first: assets can only be attached before publishing on a
           # repository with immutable releases. --latest=false keeps
           # releases/latest pointing at the platform.

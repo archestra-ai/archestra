@@ -15,6 +15,7 @@ pub mod llm;
 pub mod local;
 pub mod pipeline;
 pub mod report;
+pub mod score;
 pub mod store;
 pub mod triage;
 pub mod writer;

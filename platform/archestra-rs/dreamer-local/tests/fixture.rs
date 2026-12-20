@@ -431,6 +431,11 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
 
     let markdown = std::fs::read_to_string(md_path).unwrap();
     assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));
+    // Without a decision model nothing is triaged or scored.
+    assert!(report.get("decisions").is_none());
+    assert!(!out.join("triage.json").exists());
+    assert!(!out.join("decision_scores.json").exists());
+    assert!(routed.get("decision_score").is_none(), "{routed}");
     // The source checkout is only read.
     let status = Command::new("git")
         .arg("-C")
@@ -622,17 +627,38 @@ fn asked(server: &FakeDecisions) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The review-score answer of a fake decision model: quality 0.875, the worst flag 0.2.
+fn score_answer() -> Value {
+    json!({
+        "answers": {
+            "actionable_quality": {
+                "type": "score",
+                "probabilities": {"0": 0.0, "1": 0.0, "2": 0.0, "3": 0.5, "4": 0.5},
+            },
+            "generic_platitude": {"type": "noul", "noul": 0.2},
+            "umbrella_or_bundled": {"type": "noul", "noul": 0.0},
+            "short_lived_or_trivial": {"type": "noul", "noul": 0.1},
+            "rewrites_unrelated_user_text": {"type": "noul", "noul": 0.0},
+        },
+        "usage": {"input_tokens": 50, "output_tokens": 0, "cost": 0.0},
+    })
+}
+
+/// A fake decision model that triages by what the person said, and scores with `score`.
+async fn decision_model(score: Reply) -> FakeDecisions {
+    FakeDecisions::start_with(move |body| match body["state"]["transcript"].as_str() {
+        Some(transcript) => Reply::Json(200, triage_answer(transcript)),
+        None => score.clone(),
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn triage_skips_a_private_piece_and_keeps_an_empty_record_for_one_with_no_signal() {
     let mut fixture = fixture(None);
     add_triaged_sessions(&fixture);
-    let server = FakeDecisions::start_with(|body| {
-        Reply::Json(
-            200,
-            triage_answer(body["state"]["transcript"].as_str().unwrap_or_default()),
-        )
-    })
-    .await;
+    let server = decision_model(Reply::Json(200, score_answer())).await;
+
     fixture.config.decisions = Some(jev(&server));
     let Fixture { tmp, config, .. } = fixture;
     let out = tmp.path().join("out");
@@ -737,4 +763,52 @@ async fn triage_skips_a_private_piece_and_keeps_an_empty_record_for_one_with_no_
         assert_eq!(problems == "[]", low, "{session}: {problems}");
         assert_eq!(triage["renderVersion"], json!(dreamer_core::MINER_VERSION));
     }
+
+    // The routed proposal is scored once, and keeps its score in the report and the store.
+    let scored = asked(&server)
+        .iter()
+        .filter(|q| q.contains(&"actionable_quality".to_owned()))
+        .count();
+    assert_eq!(scored, 1);
+    let routed = &report["scopes"][0]["routed"][0];
+    let score = &routed["decision_score"];
+    let weight = routed["weight"].as_f64().unwrap();
+    let review = score["review_score"].as_f64().unwrap();
+    assert!((review - weight * 0.875 * 0.8).abs() < 1e-9, "{score}");
+    assert_eq!(score["cost"]["costUsd"], json!(0.0));
+    assert_eq!(report["decisions"]["proposals_scored"], json!(1));
+    let body: String = conn
+        .query_row("SELECT body FROM dreamer_proposals", [], |r| r.get(0))
+        .unwrap();
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(&body["decision_score"], score);
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("decision_scores.json")).unwrap())
+            .unwrap();
+    assert_eq!(&kept[0]["decision_score"], score);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_whose_score_call_fails_is_kept_unscored() {
+    let mut fixture = fixture(None);
+    let server = decision_model(Reply::Json(500, json!({"error": "down"}))).await;
+    fixture.config.decisions = Some(jev(&server));
+    let Fixture { tmp, config, .. } = fixture;
+    let out = tmp.path().join("out");
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![
+            resolve("c1", json!({"kind": "personal_rule"})),
+            submit("c2", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    let report = serde_json::to_value(&run).unwrap();
+    let routed = &report["scopes"][0]["routed"];
+    assert_eq!(routed.as_array().unwrap().len(), 1, "{routed}");
+    assert!(routed[0].get("decision_score").is_none(), "{routed}");
+    assert_eq!(report["decisions"]["proposals_unscored"], json!(1));
+    let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
+    let markdown = std::fs::read_to_string(written.markdown).unwrap();
+    assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));
 }

@@ -383,6 +383,16 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> 
                 c.proposals_rejected,
                 c.resolve_abstained
             );
+            if let Some(d) = &run.decisions {
+                eprintln!(
+                    "{} decision calls ({} answered), {} proposals scored, {} unscored; decisions spent ${:.4}",
+                    d.spend.calls,
+                    d.spend.answered,
+                    d.proposals_scored,
+                    d.proposals_unscored,
+                    d.spend.cost_usd
+                );
+            }
             println!(
                 "{}\n{}\n{}",
                 written.json.display(),

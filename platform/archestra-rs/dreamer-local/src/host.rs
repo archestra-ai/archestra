@@ -26,6 +26,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
+use crate::dreamer_decisions::DecisionScore;
 use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage};
 use crate::local::Snapshot;
 use crate::store::Store;
@@ -48,9 +49,18 @@ pub struct Turned {
     pub edits: Vec<Edit>,
 }
 
+/// A routed proposal and its review score, when one was given.
+#[derive(Clone, Debug, Serialize)]
+pub struct Proposal {
+    #[serde(flatten)]
+    pub routed: Routed,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision_score: Option<DecisionScore>,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct ScopeLog {
-    pub routed: Vec<Routed>,
+    pub routed: Vec<Proposal>,
     pub rejected: Vec<Turned>,
     pub abstained: Vec<Turned>,
     /// Frames the host could not serve; each ends the agent's run.
@@ -301,11 +311,9 @@ impl ScopeHost {
         // problem to the same owner twice; as the hosted Curator does.
         let repeated = |r: &sink::Routed| {
             r.change == ChangeKind::Handoff
-                && self
-                    .log
-                    .routed
-                    .iter()
-                    .any(|p| p.change == ChangeKind::Handoff && p.intent_key == r.intent_key)
+                && self.log.routed.iter().any(|p| {
+                    p.routed.change == ChangeKind::Handoff && p.routed.intent_key == r.intent_key
+                })
         };
         match routed {
             Ok(routed) if repeated(&routed) => reject(
@@ -318,7 +326,10 @@ impl ScopeHost {
                 Ok(()) => {
                     self.ledger = ledger;
                     let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
-                    self.log.routed.push(routed);
+                    self.log.routed.push(Proposal {
+                        routed,
+                        decision_score: None,
+                    });
                     SubmitProposalResult::Accepted { proposal_ref }
                 }
             },

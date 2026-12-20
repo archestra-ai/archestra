@@ -1,5 +1,5 @@
 //! The run's outputs: `report.json` (numbers and every sink outcome), `report.html` (the same,
-//! to read) and `proposals.md` (the routed proposals with the highest weight, as diffs to
+//! to read) and `proposals.md` (the routed proposals first in the review order, as diffs to
 //! eyeball).
 
 use std::collections::BTreeMap;
@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 use dreamer_core::InsightKind;
 use dreamer_core::fit::Edit;
-use dreamer_core::sink::Routed;
 use serde::Serialize;
 
 use crate::artifacts::write_atomic;
+use crate::dreamer_decisions::{ReviewKey, review_order};
+use crate::host::Proposal;
 use crate::llm::{Stage, StageStats};
 use crate::pipeline::{InsightSummary, Models, RunResult};
 
@@ -80,18 +81,36 @@ pub fn render(json: &Path, html: &Path) -> std::io::Result<()> {
 }
 
 fn markdown(run: &RunResult, top: usize) -> String {
-    let mut routed: Vec<&Routed> = run.scopes.iter().flat_map(|s| &s.log.routed).collect();
-    routed.sort_by(|a, b| b.weight.value().total_cmp(&a.weight.value()));
+    let mut listed: Vec<(ReviewKey, &Proposal)> = run
+        .scopes
+        .iter()
+        .flat_map(|s| &s.log.routed)
+        .enumerate()
+        .map(|(id, p)| {
+            let key = ReviewKey {
+                review_score: p.decision_score.as_ref().map(|s| s.review_score),
+                weight: p.routed.weight.value(),
+                support_pieces: u32::try_from(p.routed.support.supporting).unwrap_or(u32::MAX),
+                id,
+            };
+            (key, p)
+        })
+        .collect();
+    listed.sort_by(|a, b| review_order(&a.0, &b.0));
     let insights: BTreeMap<&str, &InsightSummary> =
         run.insights.iter().map(|i| (i.id.as_str(), i)).collect();
     let mut md = String::from("# Dreamer proposals\n\n");
-    if routed.is_empty() {
+    if listed.is_empty() {
         md.push_str("No proposal was routed.\n");
     }
-    for (n, r) in routed.iter().take(top).enumerate() {
+    for (n, (_, p)) in listed.iter().take(top).enumerate() {
+        let r = &p.routed;
+        let score = p.decision_score.as_ref().map_or_else(String::new, |s| {
+            format!(", review score {:.3}", s.review_score)
+        });
         let _ = writeln!(
             md,
-            "## {}. {:?} -> `{}`\n\nw = {:.3}, B = {} tokens, audience {:?}, support {}/{}, insights {}\n",
+            "## {}. {:?} -> `{}`\n\nw = {:.3}{score}, B = {} tokens, audience {:?}, support {}/{}, insights {}\n",
             n + 1,
             r.change,
             r.destination,

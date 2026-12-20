@@ -34,14 +34,15 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
-use crate::decision::DecisionClient;
-use crate::dreamer_decisions::Triage;
+use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
+use crate::dreamer_decisions::{DecisionScore, Triage};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
     InputError, OWNER, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, personal_setup,
     read_sessions_where, today,
 };
+use crate::score::{CitedInsight, score_proposals};
 use crate::store::StoreError;
 use crate::store::types::NoChange;
 use crate::triage::{PieceTriage, triage_piece};
@@ -210,9 +211,23 @@ pub struct ScopeOutcome {
     pub log: ScopeLog,
 }
 
+/// The run's decision calls, when it had a decision model.
+#[derive(Debug, Serialize)]
+pub struct DecisionSummary {
+    pub provider: DecisionProvider,
+    pub model: String,
+    #[serde(flatten)]
+    pub spend: DecisionSpend,
+    pub proposals_scored: usize,
+    /// Proposals whose score call failed: listed by their weight.
+    pub proposals_unscored: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RunResult {
     pub counts: Counts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<DecisionSummary>,
     /// The commit each `--repo` was read at.
     pub repos: Vec<RepoPinned>,
     /// Which insights the personal scope took up after the repository scopes, when it did.
@@ -661,7 +676,7 @@ async fn run_stages<L: Llm>(
     let routed_ids: BTreeSet<&str> = outcomes
         .iter()
         .flat_map(|o| &o.log.routed)
-        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
         .collect();
     // An insight a later scope took up again counts once.
     let skipped_ids: BTreeSet<&str> = outcomes
@@ -677,8 +692,24 @@ async fn run_stages<L: Llm>(
         counts.proposals_routed += o.log.routed.len();
         counts.proposals_rejected += o.log.rejected.len();
     }
+    let decisions = config.decisions.as_ref().map(|client| {
+        write_scores(&config.artifacts, &outcomes);
+        let routed = outcomes.iter().flat_map(|o| &o.log.routed);
+        let scored = routed
+            .clone()
+            .filter(|p| p.decision_score.is_some())
+            .count();
+        DecisionSummary {
+            provider: client.provider(),
+            model: client.model().to_owned(),
+            spend: client.spend(),
+            proposals_scored: scored,
+            proposals_unscored: routed.count() - scored,
+        }
+    });
     Ok(RunResult {
         counts,
+        decisions,
         repos: pins,
         leftover_rule: leftovers_go_personal.then_some(LEFTOVER_RULE),
         insights,
@@ -723,7 +754,7 @@ fn store_no_change(w: &Writer, outcomes: &[ScopeOutcome]) -> Result<(), StoreErr
     let routed: BTreeSet<&str> = outcomes
         .iter()
         .flat_map(|o| &o.log.routed)
-        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
         .collect();
     let mut why: BTreeMap<&str, NoChange> = BTreeMap::new();
     for o in outcomes {
@@ -770,7 +801,7 @@ fn leftovers(o: &ScopeOutcome) -> Vec<String> {
         .log
         .routed
         .iter()
-        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
         .collect();
     o.skipped
         .iter()
@@ -951,7 +982,7 @@ impl<L: Llm> Curation<'_, L> {
             }),
             None => None,
         };
-        let outcome = curate(
+        let mut outcome = curate(
             self.llm,
             self.config,
             repo,
@@ -966,6 +997,21 @@ impl<L: Llm> Curation<'_, L> {
             trajectory.as_ref(),
         )
         .await;
+        // Scored before the proposals are kept, so each keeps its score.
+        if let Some(client) = &self.config.decisions {
+            let cited = members
+                .iter()
+                .map(|p| {
+                    let cited = CitedInsight {
+                        kind: kind_name(p.evidence.kind),
+                        what: p.evidence.what.clone(),
+                        description: p.evidence.description.clone(),
+                    };
+                    (p.evidence.id.0.clone(), cited)
+                })
+                .collect();
+            score_proposals(client, &mut outcome.log.routed, &cited).await;
+        }
         if let Some(t) = &trajectory {
             t.writer.proposals(&outcome.log.routed)?;
             let ended = match &outcome.failure {
@@ -1047,6 +1093,36 @@ async fn triage_all<L: Llm>(
         left.len()
     ));
     left
+}
+
+/// One routed proposal's review score as `decision_scores.json` keeps it.
+#[derive(Serialize)]
+struct ScoreArtifact<'a> {
+    scope: &'a str,
+    /// Its place in routing order, which breaks the review order's last tie.
+    position: usize,
+    destination: String,
+    fingerprint: &'a str,
+    weight: f64,
+    /// None when its call failed.
+    decision_score: Option<&'a DecisionScore>,
+}
+
+fn write_scores(artifacts: &Artifacts, outcomes: &[ScopeOutcome]) {
+    let scores: Vec<ScoreArtifact<'_>> = outcomes
+        .iter()
+        .flat_map(|o| o.log.routed.iter().map(move |p| (o.scope.as_str(), p)))
+        .enumerate()
+        .map(|(position, (scope, p))| ScoreArtifact {
+            scope,
+            position,
+            destination: p.routed.destination.to_string(),
+            fingerprint: &p.routed.fingerprint.0,
+            weight: p.routed.weight.value(),
+            decision_score: p.decision_score.as_ref(),
+        })
+        .collect();
+    artifacts.write("decision_scores.json", &scores);
 }
 
 /// One piece's triage as `triage.json` keeps it.

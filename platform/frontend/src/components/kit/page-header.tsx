@@ -128,6 +128,10 @@ export function PageTitle({
 /**
  * A record's name as its page title, typed into in place. It reads as the
  * title until hovered or focused, and grows with its text.
+ *
+ * `prefix` is fixed muted text before the name that can't be typed over,
+ * such as "auto:" before an auto router's name; `mono` sets the name in code
+ * type, for names that are identifiers.
  */
 export function TitleInput({
   id,
@@ -135,6 +139,8 @@ export function TitleInput({
   onChange,
   placeholder,
   invalid,
+  prefix,
+  mono = false,
   ref,
 }: {
   ref?: Ref<HTMLInputElement>;
@@ -143,17 +149,38 @@ export function TitleInput({
   onChange: (value: string) => void;
   placeholder: string;
   invalid?: boolean;
+  prefix?: string;
+  mono?: boolean;
 }) {
   // The input sits on a hidden copy of its text in one grid cell, so the
   // copy sets the width: exact in any font, and the placeholder when empty.
-  const shared = "col-start-1 row-start-1 px-2 text-2xl leading-8 font-medium";
+  const shared = cn(
+    "col-start-1 row-start-1 px-2 text-2xl leading-8 font-medium",
+    mono && "font-mono",
+  );
   return (
     // The label stretches to the end of the line and 8px above and below, so
     // pointing anywhere there reaches the name; the border stays the size of
     // the text.
     <h1 className="flex min-w-0">
       <label className="group/title -my-2 flex min-w-0 flex-1 cursor-text items-center py-2">
-        <span className="-ml-2 inline-grid h-10 max-w-full min-w-0">
+        {prefix && (
+          <span
+            aria-hidden
+            className={cn(
+              "shrink-0 text-2xl leading-8 font-medium whitespace-pre text-muted-foreground",
+              mono && "font-mono",
+            )}
+          >
+            {prefix}
+          </span>
+        )}
+        <span
+          className={cn(
+            "inline-grid h-10 max-w-full min-w-0",
+            !prefix && "-ml-2",
+          )}
+        >
           <span
             aria-hidden
             className={cn(
@@ -167,7 +194,7 @@ export function TitleInput({
             ref={ref}
             id={id}
             type="text"
-            aria-label="Name"
+            aria-label={prefix ? `Name, after ${prefix}` : "Name"}
             aria-invalid={invalid || undefined}
             value={value}
             placeholder={placeholder}

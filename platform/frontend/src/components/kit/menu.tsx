@@ -60,6 +60,14 @@ type MenuItemProps = Omit<
   /** Red text and icon, for removals. */
   destructive?: boolean;
   /**
+   * Why the action can't be taken here ("Built-in gateways can't be
+   * deleted"). The item stays in the menu and reachable by keyboard, looks
+   * disabled, does nothing when chosen, and shows the reason as its second
+   * line, in place of `description`. Not for an `asChild` link, which
+   * would still navigate.
+   */
+  reason?: string | null;
+  /**
    * The label. With `asChild`, one element (a `Link`) that becomes the row;
    * the icon, description and shortcut go inside it.
    */
@@ -72,22 +80,26 @@ function MenuItem({
   shortcut,
   description,
   destructive = false,
+  reason,
   asChild = false,
   children,
+  onSelect,
   ...props
 }: MenuItemProps) {
+  const refused = !!reason;
+  const detail = refused ? reason : description;
   const withDescription = (text: React.ReactNode) =>
-    description ? (
+    detail ? (
       <span className="flex min-w-0 flex-col">
         <span>{text}</span>
-        <span className="text-xs text-muted-foreground">{description}</span>
+        <span className="text-xs text-muted-foreground">{detail}</span>
       </span>
     ) : (
       text
     );
   // A two-line row keeps its icon on the first line's 20px.
   const lead =
-    icon && description ? (
+    icon && detail ? (
       <span className="flex h-5 items-center">{icon}</span>
     ) : (
       icon
@@ -96,11 +108,22 @@ function MenuItem({
     <MenuPrimitive.Item
       data-slot="menu-item"
       data-variant={destructive ? "destructive" : "default"}
+      data-refused={refused || undefined}
+      aria-disabled={refused || undefined}
       asChild={asChild}
+      onSelect={(event) => {
+        if (refused) {
+          event.preventDefault();
+          return;
+        }
+        onSelect?.(event);
+      }}
       className={cn(
         itemClass,
-        description && "items-start py-2",
+        detail && "items-start py-2",
+        refused && "cursor-default text-muted-foreground",
         destructive &&
+          !refused &&
           "text-destructive focus:bg-destructive/10 focus:text-destructive dark:focus:bg-destructive/20 [&_svg]:!text-destructive",
         className,
       )}

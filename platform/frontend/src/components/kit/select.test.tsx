@@ -223,4 +223,33 @@ describe("Select", () => {
     // Shown as given: the caller already searched.
     expect(screen.getByRole("option", { name: "Grace Hopper" })).toBeVisible();
   });
+
+  it("offers a typed value that isn't listed, and shows it once picked", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    function Custom() {
+      const [value, setValue] = useState<string | null>(null);
+      return (
+        <Select
+          aria-label="Model"
+          allowCustom
+          options={[{ value: "gpt-5", label: "gpt-5", badge: "Not synced" }]}
+          value={value}
+          onValueChange={(next) => {
+            setValue(next);
+            onChange(next);
+          }}
+        />
+      );
+    }
+    render(<Custom />);
+    await user.click(screen.getByRole("combobox", { name: "Model" }));
+    expect(screen.getByText("Not synced")).toBeInTheDocument();
+    await user.keyboard("gpt-5-mini");
+    await user.click(screen.getByRole("option", { name: 'Use "gpt-5-mini"' }));
+    expect(onChange).toHaveBeenCalledWith("gpt-5-mini");
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent(
+      "gpt-5-mini",
+    );
+  });
 });

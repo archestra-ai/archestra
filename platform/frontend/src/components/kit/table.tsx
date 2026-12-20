@@ -1,0 +1,312 @@
+"use client";
+
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import type * as React from "react";
+
+import { Button } from "@/components/kit/button";
+import { Checkbox } from "@/components/kit/checkbox";
+import { cn } from "@/lib/utils/tailwind";
+
+/**
+ * A list page's table, as parts: `TableCard` (the white card, a container
+ * for column queries), `Table`, `TableHeader` with `Th`, `TableBody` with
+ * `Tr` and `Td`, and the select column's `TableSelectAll` and
+ * `TableRowSelect`. `TableEmpty` fills the card when a filter matches
+ * nothing; `Pagination` (kit/pagination) sits at the card's foot.
+ *
+ * Nothing scrolls sideways: columns leave as the card narrows, least useful
+ * first, so the name keeps about 200px. Give a column's `Th` and its `Td`
+ * the same container-query class, such as `hidden @lg:table-cell` (the card
+ * is the container, so the sidebar's width counts).
+ *
+ * Rows are 52px, the header 40px on a muted tint. Row actions that wait for
+ * hover take `TABLE_ROW_ACTION_CLASS`.
+ */
+function TableCard({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="table-card"
+      className={cn("@container rounded-lg border bg-card", className)}
+      {...props}
+    />
+  );
+}
+
+function Table({ className, ...props }: React.ComponentProps<"table">) {
+  return (
+    <table
+      data-slot="table"
+      className={cn(
+        "w-full table-fixed border-separate border-spacing-0 text-sm",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function TableHeader({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<"tr">) {
+  return (
+    <thead>
+      <tr
+        className={cn(
+          "text-left text-muted-foreground [&>th:first-child]:rounded-tl-lg [&>th:last-child]:rounded-tr-lg",
+          className,
+        )}
+        {...props}
+      >
+        {children}
+      </tr>
+    </thead>
+  );
+}
+
+type SortDirection = "asc" | "desc";
+
+/**
+ * A column heading. `sort` makes it a button that sorts by the column:
+ * `direction` is the column's current sort, or null when the list is sorted
+ * by another column. `align="end"` for numbers.
+ */
+function Th({
+  className,
+  children,
+  align = "start",
+  sort,
+  ...props
+}: Omit<React.ComponentProps<"th">, "align"> & {
+  align?: "start" | "end";
+  sort?: {
+    direction: SortDirection | null;
+    onSort: (direction: SortDirection) => void;
+  };
+}) {
+  const direction = sort?.direction ?? null;
+  return (
+    <th
+      scope="col"
+      aria-sort={
+        direction === "asc"
+          ? "ascending"
+          : direction === "desc"
+            ? "descending"
+            : undefined
+      }
+      className={cn(
+        "h-10 border-b bg-muted/40 px-3 font-medium",
+        align === "end" && "text-right",
+        className,
+      )}
+      {...props}
+    >
+      {sort ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={cn(
+            "-mx-2 gap-1 px-2 font-medium text-inherit",
+            align === "end" && "flex-row-reverse",
+          )}
+          onClick={() => sort.onSort(direction === "asc" ? "desc" : "asc")}
+        >
+          <span className="truncate">{children}</span>
+          {direction === "asc" ? (
+            <ArrowUp aria-hidden className="size-3.5" />
+          ) : direction === "desc" ? (
+            <ArrowDown aria-hidden className="size-3.5" />
+          ) : (
+            <ArrowUpDown aria-hidden className="size-3.5 opacity-50" />
+          )}
+        </Button>
+      ) : (
+        children
+      )}
+    </th>
+  );
+}
+
+function TableBody(props: React.ComponentProps<"tbody">) {
+  return <tbody data-slot="table-body" {...props} />;
+}
+
+/** A row; `selected` tints it. Its cells' hover controls show on hover. */
+function Tr({
+  className,
+  selected = false,
+  ...props
+}: React.ComponentProps<"tr"> & { selected?: boolean }) {
+  return (
+    <tr
+      data-slot="table-row"
+      data-selected={selected || undefined}
+      className={cn(
+        "group/tr transition-colors",
+        selected ? "bg-muted" : "hover:bg-muted/50",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function Td({
+  className,
+  align = "start",
+  ...props
+}: Omit<React.ComponentProps<"td">, "align"> & { align?: "start" | "end" }) {
+  return (
+    <td
+      data-slot="table-cell"
+      className={cn(
+        "h-[52px] border-b border-divider px-3",
+        align === "end" && "text-right tabular-nums",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/**
+ * For a row's controls that wait for the pointer: shown while the row is
+ * hovered or something in it has focus, and always on touch screens.
+ */
+const TABLE_ROW_ACTION_CLASS =
+  "opacity-0 transition-opacity group-hover/tr:opacity-100 focus-within:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100";
+
+/**
+ * The header's "Select all" box, in a 28px slot before the first heading. It
+ * waits for hover on the header until something is selected.
+ */
+function TableSelectAll({
+  checked,
+  anySelected,
+  onCheckedChange,
+  label = "Select all",
+}: {
+  /** True when every selectable row on the page is selected. */
+  checked: boolean | "indeterminate";
+  anySelected: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  label?: string;
+}) {
+  return (
+    <span className="group/head flex size-7 shrink-0 items-center justify-center">
+      <Checkbox
+        aria-label={label}
+        checked={checked}
+        onCheckedChange={(on) => onCheckedChange(on === true)}
+        className={cn(
+          "transition-opacity motion-reduce:transition-none",
+          !anySelected &&
+            "opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+        )}
+      />
+    </span>
+  );
+}
+
+/**
+ * A row's 28px icon tile that turns into its select box on hover, or for
+ * every row once anything is selected. Without `onCheckedChange` (the row
+ * can't be selected) it stays the icon; `disabledReason` says why on hover.
+ */
+function TableRowSelect({
+  icon,
+  label,
+  checked,
+  anySelected,
+  onCheckedChange,
+  disabledReason,
+}: {
+  icon: React.ReactNode;
+  /** The box's name, such as "Select Production". */
+  label: string;
+  checked: boolean;
+  anySelected: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  disabledReason?: string;
+}) {
+  const selectable = !!onCheckedChange;
+  return (
+    <span
+      className="relative flex size-7 shrink-0 items-center justify-center"
+      title={!selectable ? disabledReason : undefined}
+    >
+      <span
+        className={cn(
+          "flex size-7 items-center justify-center rounded-md bg-muted text-foreground/70 transition-opacity motion-reduce:transition-none [&_svg:not([class*='size-'])]:size-3.5",
+          selectable &&
+            (anySelected
+              ? "opacity-0"
+              : "group-hover/tr:opacity-0 [@media(hover:none)]:opacity-0"),
+        )}
+      >
+        {icon}
+      </span>
+      {selectable && (
+        <span
+          className={cn(
+            "absolute inset-0 flex items-center justify-center transition-opacity motion-reduce:transition-none",
+            anySelected
+              ? "opacity-100"
+              : "opacity-0 group-hover/tr:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+          )}
+        >
+          <Checkbox
+            aria-label={label}
+            checked={checked}
+            onCheckedChange={(on) => onCheckedChange(on === true)}
+          />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * The card's body when a search or filter matches nothing: a title, one
+ * line, and the way back (usually "Clear filters").
+ */
+function TableEmpty({
+  title,
+  description,
+  action,
+}: {
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div
+      data-slot="table-empty"
+      className="flex flex-col items-center justify-center gap-1 px-4 py-12 text-center"
+    >
+      <p className="text-sm font-medium text-strong">{title}</p>
+      {description && (
+        <p className="text-sm text-muted-foreground">{description}</p>
+      )}
+      {action && <div className="mt-3">{action}</div>}
+    </div>
+  );
+}
+
+export {
+  TABLE_ROW_ACTION_CLASS,
+  Table,
+  TableBody,
+  TableCard,
+  TableEmpty,
+  TableHeader,
+  TableRowSelect,
+  TableSelectAll,
+  Td,
+  Th,
+  Tr,
+  type SortDirection,
+};

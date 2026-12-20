@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ConfirmDialog, Dialog } from "./dialog";
@@ -57,5 +57,41 @@ describe("ConfirmDialog", () => {
     expect(button).toBeDisabled();
     await user.click(button);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("arms the confirm only after its delay, counting down", async () => {
+    vi.useFakeTimers();
+    try {
+      const onConfirm = vi.fn();
+      render(
+        <ConfirmDialog
+          open
+          onOpenChange={() => {}}
+          title="Delete OpenAI key?"
+          onConfirm={onConfirm}
+          confirmDelayMs={3000}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "Delete (3)" })).toBeDisabled();
+      act(() => {
+        vi.advanceTimersByTime(3100);
+      });
+      expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the confirm off while what it depends on loads", () => {
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={() => {}}
+        title="Delete OpenAI key?"
+        onConfirm={() => {}}
+        confirmDisabled
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
   });
 });

@@ -19,6 +19,8 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Section`, `SectionStack` | `section.tsx` | A named part of a record's page; closed lists show their add row, closed facts a `FactCard` |
 | `SaveBar` | `save-bar.tsx` | Sticky bar for unsaved changes, or Cancel and Create on a New page; Enter saves |
 | `UnsavedPageGuard` | `unsaved-page-guard.tsx` | "Leave without saving?" on in-app navigation |
+| `Tabs`, `TabPanel` | `tabs.tsx` | A record's tabs for different kinds of content (Overview, Runs 12); links with `href` |
+| `TitleInput` `prefix`, `mono` | `page-header.tsx` | Fixed text before an editable name ("auto:") |
 
 ## Content
 
@@ -26,27 +28,61 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | --- | --- | --- |
 | `Card` | `card.tsx` | The white block everything sits in |
 | `FactCard`, `EditCard` | `card.tsx` | Facts with a hover Edit; the editor it opens, with Cancel |
-| `RowList`, `RowListItem`, `RowListAdd` | `row-list.tsx` | A list in a card: rows, controls that wait for hover, "+ Add" at the foot |
+| `RowList`, `RowListItem`, `RowListAdd` | `row-list.tsx` | A list in a card: rows, controls that wait for hover, "+ Add" at the foot; `handle` + `ROW_HANDLE_CLASS` and `highlighted` for drag and drop |
 | `RowCard`, `CardRow` | `row-card.tsx` | Rows that are a name over a value (base URL, key) |
 | `Disclosure` | `disclosure.tsx` | A row that opens help under it ("How to connect") |
-| `Chip`, `CHIP_TRIGGER_CLASS` | `chip.tsx` | A fact in a few words; a picker trigger that reads as one |
+| `DisclosureCard` | `disclosure.tsx` | A card whose header folds it to one line with a `summary`; `highlighted` as a drop target |
+| `Chip`, `CHIP_TRIGGER_CLASS` | `chip.tsx` | A fact in a few words; a picker trigger that reads as one; `success`, `warning`, `info` statuses with `dot` (or `dot="hollow"` for off) |
 | `Notice` | `notice.tsx` | Info, warning, error or success strip |
 | `EmptyCard` | `empty-card.tsx` | A list with nothing in it yet |
 | `LoadError` | `load-error.tsx` | A failed load: page-size card or inline notice, with Retry |
+| `Skeleton`, `Spinner` | `skeleton.tsx` | A placeholder in the shape of what loads; a spinner for work with no shape yet |
+| `StatGrid`, `Stat` | `stat.tsx` | A row of figures in one card, body size, "–" while pending |
+| `Progress`, `Meter` | `progress.tsx` | Progress toward done; a share of a whole ("75%" over a thin bar) |
+| `ShareBar` | `share-bar.tsx` | Stacked share bars per row with a legend (tier split), no chart library |
+| `IconStack` | `icon-stack.tsx` | Overlapping logos with names on hover, "+3" for the rest |
+| `Avatar` | `avatar.tsx` | A person's or owner's picture, with a fallback |
+| `Kbd` | `kbd.tsx` | A key in a shortcut hint |
+| `CodeBlock`, `CopyButton` | `copy-button.tsx` | Code to copy (masked secrets, pending, Retry); the one copy icon button |
+| `Steps`, `Step`, `Stepper` | `steps.tsx` | Numbered steps down the page; where a multi-step dialog is |
+| `TileGrid`, `Tile` | `tile.tsx` | Equal cards in a grid (pinned items, ways to give an agent work) |
 
 ## Controls
 
 | Component | File | Use |
 | --- | --- | --- |
 | `Button` | `button.tsx` | The one button: primary, secondary, ghost, destructive |
-| `Field`, `Input`, `Textarea`, `Label` | `field.tsx` | Form fields with their label and error |
-| `Select` | `select.tsx` | Single or multiple choice, with search past seven options |
+| `Field`, `Input`, `Textarea`, `Label` | `field.tsx` | Form fields with their label, error and `help` tip; `Input` `prefix` / `suffix` ("$", "/ day") |
+| `Select` | `select.tsx` | Single or multiple choice, with search past seven options; `allowCustom` for typed values, option `badge` |
+| `SegmentedControl` | `segmented-control.tsx` | One of a few short choices, as a radio group |
+| `ChoiceCards` | `choice-card.tsx` | One of a few choices that each need a sentence (All or Manual), as a radio group |
+| `ChoiceCard`, `ChoiceGrid` | `choice-card.tsx` | A big card that starts something ("Git repository") |
+| `HelpTip` | `help-tip.tsx` | A "?" that explains a label on hover or keyboard focus, never on script focus |
+| `PlainButton` | `button.tsx` | A bare button for surfaces that don't look like one (a card, a "?") |
 | `Checkbox`, `Switch` | `checkbox.tsx`, `switch.tsx` | On and off |
-| `Menu` and parts | `menu.tsx` | A dropdown of actions |
+| `Menu` and parts | `menu.tsx` | A dropdown of actions; `MenuItem` `reason` keeps a refused action listed and says why |
 | `Popover` and parts | `popover.tsx` | A floating panel anchored to a trigger |
 | `Tooltip` | `tooltip.tsx` | Secondary facts on hover or focus |
-| `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal; the one confirm shape |
+| `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps); the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
 | `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips |
 
+## Lists
+
+| Component | File | Use |
+| --- | --- | --- |
+| `TableCard`, `Table`, `TableHeader`, `Th`, `TableBody`, `Tr`, `Td` | `table.tsx` | A list page's table in a card; `Th` `sort`; columns drop with `hidden @lg:table-cell` on both `Th` and `Td` |
+| `TableSelectAll`, `TableRowSelect`, `TABLE_ROW_ACTION_CLASS` | `table.tsx` | The select column (icon turns into a box on hover); row actions that wait for hover |
+| `TableEmpty` | `table.tsx` | A filter that matches nothing, with the way back |
+| `Pagination` | `pagination.tsx` | The card's foot row; "Rows per page" leaves on a narrow card |
+| `SelectionBar`, `SelectionAction` | `selection-bar.tsx` | "3 selected", Select all N, Clear and actions, in a `FilterBar`'s `trailing` |
+
 Shared app components (the access list, the models picker, budget fields)
-take `variant="kit"` or `variant="card"` to draw with these parts on `/next`.
+take `variant="kit"` or `variant="card"` to draw with these parts on `/next`:
+`LlmProviderApiKeyDropdown` (`triggerVariant="kit"`), `LlmModelSearchableSelect`
+(`variant="kit"`), and the agent quick-edit views inside
+`QuickEditVariantProvider variant="kit"`.
+
+Shared list helpers for `/next` lists: `components/list-filters/`
+(`useLabelsFilterCategory`, `useSubjectFilterCategory`,
+`useStatusFilterCategory`) and `lib/hooks/use-list-order.ts`
+(`useRememberListOrder`, `useListNeighbours` for `RecordStepper`).

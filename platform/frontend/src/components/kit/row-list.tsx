@@ -22,6 +22,15 @@ const ROW_ACTION_CLASS =
 const ROW_SELECT_CLASS =
   "[&>svg]:opacity-0 [&>svg]:transition-opacity group-focus-within/list:[&>svg]:opacity-50 group-hover/list:[&>svg]:opacity-50 group-focus-within/section:[&>svg]:opacity-50 group-hover/section:[&>svg]:opacity-50 group-data-[revealed]/row:[&>svg]:opacity-50 data-[state=open]:[&>svg]:opacity-50 motion-reduce:[&>svg]:transition-none [@media(hover:none)]:[&>svg]:opacity-50";
 
+/**
+ * For a row's drag handle: a grab cursor, waiting for hover like the row's
+ * other controls (always shown on touch screens).
+ */
+const ROW_HANDLE_CLASS = cn(
+  "cursor-grab touch-none text-muted-foreground active:cursor-grabbing",
+  ROW_ACTION_CLASS,
+);
+
 /** Whether the person has used the list; rows mounted after that were just added. */
 const RowListMountedContext =
   React.createContext<React.RefObject<boolean> | null>(null);
@@ -39,10 +48,13 @@ function RowList({
   children,
   empty,
   add,
+  highlighted = false,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "children"> & {
   children?: React.ReactNode;
+  /** Rings the card, as the drop target while a row is dragged over it. */
+  highlighted?: boolean;
   /** Shown in place of the rows when there are none. */
   empty?: React.ReactNode;
   /** The add control, usually a `RowListAdd`, at the card's foot. */
@@ -64,8 +76,9 @@ function RowList({
         data-slot="row-list"
         onPointerDownCapture={touch}
         onKeyDownCapture={touch}
+        data-highlighted={highlighted || undefined}
         className={cn(
-          "group/list overflow-hidden rounded-lg border bg-card text-sm",
+          "group/list overflow-hidden rounded-lg border bg-card text-sm transition-shadow data-[highlighted]:border-ring data-[highlighted]:ring-[3px] data-[highlighted]:ring-ring/20 motion-reduce:transition-none",
           className,
         )}
         {...props}
@@ -94,13 +107,17 @@ function RowList({
  * `details` adds a chevron that opens read-only details under the row.
  * `pinned` barely tints the row, for the one entry nobody edits (the owner).
  * `holdRemove` keeps the remove column's width on a row that has none, so
- * every row's trailing value lines up.
+ * every row's trailing value lines up. `handle` goes first, before the
+ * icon: a drag handle (`ROW_HANDLE_CLASS` on a ghost icon `Button` that
+ * carries the sortable listeners) for rows that can be reordered. The row
+ * takes `ref` and `style`, so a sortable library can move it.
  *
  * Remove waits for hover or focus, like a card's Edit. A row just added
  * shows its controls at once, as if hovered, until the pointer leaves it or
  * focus moves out of it.
  */
 function RowListItem({
+  handle,
   icon,
   title,
   description,
@@ -115,6 +132,8 @@ function RowListItem({
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "title" | "children"> & {
+  /** A drag handle, before the icon. */
+  handle?: React.ReactNode;
   icon?: React.ReactNode;
   title: React.ReactNode;
   description?: React.ReactNode;
@@ -151,7 +170,15 @@ function RowListItem({
       }
       {...props}
     >
-      <div className="flex min-h-12 items-center gap-3 px-4 py-2">
+      <div
+        className={cn(
+          "flex min-h-12 items-center gap-3 py-2 pr-4",
+          handle ? "pl-2" : "pl-4",
+        )}
+      >
+        {handle && (
+          <span className="-mr-1 flex shrink-0 items-center">{handle}</span>
+        )}
         {icon && (
           <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg:not([class*='size-'])]:size-4">
             {icon}
@@ -255,4 +282,11 @@ function RowListAdd({
   );
 }
 
-export { ROW_ACTION_CLASS, ROW_SELECT_CLASS, RowList, RowListAdd, RowListItem };
+export {
+  ROW_ACTION_CLASS,
+  ROW_HANDLE_CLASS,
+  ROW_SELECT_CLASS,
+  RowList,
+  RowListAdd,
+  RowListItem,
+};

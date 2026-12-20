@@ -45,6 +45,8 @@ import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { Select } from "@/components/kit/select";
 import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
+import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
+import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import { isProviderApiKeyId } from "@/components/provider-key-filter-select";
 import { formatProviderKeySummary } from "@/components/provider-key-mappings-field";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
@@ -76,9 +78,7 @@ import {
   useDeleteVirtualApiKey,
   useFetchVirtualApiKeyValue,
 } from "@/lib/virtual-api-keys.query";
-import { useLabelsFilterCategory } from "./_parts/labels-filter";
 import { useRememberListOrder } from "./_parts/list-order";
-import { useSubjectFilterCategory } from "./_parts/subject-filter";
 
 type KeyRow = NonNullable<
   archestraApiTypes.GetAllVirtualApiKeysResponses["200"]
@@ -599,8 +599,8 @@ export default function NextLlmProxyPage() {
 const COLUMN = {
   models: "hidden @lg:table-cell",
   budget: "hidden @2xl:table-cell",
-  expires: "hidden @3xl:table-cell",
-  lastUsed: "hidden @3xl:table-cell",
+  expires: "hidden @[46rem]:table-cell",
+  lastUsed: "hidden @[46rem]:table-cell",
 };
 
 function Th({

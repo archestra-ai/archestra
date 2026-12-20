@@ -107,8 +107,10 @@ export type DreamerDecisions =
  * The key and model decisions may run on, as the settings name them: a key of
  * the organization that the organization at large may use (a run has no user
  * whose own grants could stand in), of a provider that serves decisions, and
- * a model that key offers as a decision model. Without a model, only a Jev key
- * has a default. Saving settings and every run resolve it the same way.
+ * a model of that provider; without a model, only a Jev key has a default.
+ * Saving the settings and every run check it alike. Only saving also requires
+ * the key to offer the model as a decision model (`offersDecisionModel`): a
+ * run does not turn decisions off over a model sync.
  */
 export async function decisionTarget(params: {
   organizationId: string;
@@ -138,15 +140,25 @@ export async function decisionTarget(params: {
   }
   const provider = key.provider;
   const model = await modelOf(provider, modelId);
-  if (model === null) return { ok: false, problem: "model" };
+  return model === null
+    ? { ok: false, problem: "model" }
+    : { ok: true, key, provider, model };
+}
+
+/** Whether the key serves `model` as a decision model, as model sync marks them. */
+export async function offersDecisionModel(
+  key: Pick<LlmProviderApiKey, "id" | "provider">,
+  model: string,
+): Promise<boolean> {
   const synced = await LlmProviderApiKeyModelLinkModel.findDecisionModelIds(
     key.id,
   );
   // Jev's catalog is fixed, so a Jev key offers it before its first sync.
-  const offered = provider === "jev" ? [...JEV_MODEL_IDS, ...synced] : synced;
-  return offered.includes(model)
-    ? { ok: true, key, provider, model }
-    : { ok: false, problem: "model" };
+  return (
+    synced.includes(model) ||
+    (key.provider === "jev" &&
+      (JEV_MODEL_IDS as readonly string[]).includes(model))
+  );
 }
 
 export interface DreamerDecisionClient {

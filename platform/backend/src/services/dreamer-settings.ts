@@ -21,7 +21,7 @@ import { CredentialAccess } from "@/services/credential-access";
 import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
-import { decisionTarget } from "./dreamer-decisions";
+import { decisionTarget, offersDecisionModel } from "./dreamer-decisions";
 
 /**
  * The organization's settings of the dreamer: the LLM key and the model of
@@ -197,7 +197,10 @@ export async function putDreamerRepoAccess(params: {
   return getDreamerRepoAccess(organizationId);
 }
 
-/** The decision key and model must be ones a run can use (`decisionTarget`). */
+/**
+ * The decision key and model must be ones a run can use (`decisionTarget`),
+ * and the model one the key serves as a decision model.
+ */
 export async function putDreamerAdminSettings(params: {
   organizationId: string;
   body: PutDreamerAdminSettingsBody;
@@ -209,19 +212,9 @@ export async function putDreamerAdminSettings(params: {
       llmApiKeyId: body.decision.llmApiKeyId,
       modelId: body.decision.modelId,
     });
-    if (!target.ok) {
-      switch (target.problem) {
-        case "key":
-          throw new ApiError(
-            400,
-            "Choose a Jev, OpenRouter or OpenAI key of this organization that is shared with the whole organization.",
-          );
-        case "model":
-          throw new ApiError(
-            400,
-            "Choose a decision model the key serves. Only a Jev key may leave the model unset.",
-          );
-      }
+    if (!target.ok) throw decisionRefusal(target.problem);
+    if (!(await offersDecisionModel(target.key, target.model))) {
+      throw decisionRefusal("model");
     }
   }
   await DreamerSettingsModel.putAdminSettings({
@@ -289,6 +282,21 @@ function storedThresholds(
     insightSessions: t.insightSessions,
     teamPeople: Math.max(MIN_TEAM_PEOPLE, t.teamPeople),
   };
+}
+
+function decisionRefusal(problem: "key" | "model"): ApiError {
+  switch (problem) {
+    case "key":
+      return new ApiError(
+        400,
+        "Choose a Jev, OpenRouter or OpenAI key of this organization that is shared with the whole organization.",
+      );
+    case "model":
+      return new ApiError(
+        400,
+        "Choose a decision model the key serves. Only a Jev key may leave the model unset.",
+      );
+  }
 }
 
 /** Trimmed by the body schema; nothing left is no steering. */

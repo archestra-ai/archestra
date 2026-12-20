@@ -120,9 +120,7 @@ describe("Archestra VAF Add On packed into the platform image", () => {
     expect(response.body).toContain(
       "PackageUrl = 'http://localhost:3000/api/mfiles-vaf-add-on/package'",
     );
-    expect(response.body).toContain(
-      "Ref = 'platform-v1.6.0-rc.7'",
-    );
+    expect(response.body).toContain("Ref = 'platform-v1.6.0-rc.7'");
     expect(response.body).not.toContain("BuildFromSource");
     expect(fetch).not.toHaveBeenCalled();
   });

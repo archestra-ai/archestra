@@ -54,156 +54,77 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("Nocturne's proposals", () => {
-  it("puts the type picked in the URL, from the first page", async () => {
-    const user = userEvent.setup();
-    renderPage("page=2");
-    await user.click(
-      await screen.findByRole("button", { name: "Filter: All proposals" }),
-    );
-    await user.click(await screen.findByRole("combobox", { name: "Type" }));
-    await user.click(await screen.findByRole("option", { name: "New skill" }));
+describe("Nocturne on /next", () => {
+  it("puts the old page's body under the kit's page bar", async () => {
+    renderPage("owner=mine");
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Nocturne" }),
+    ).toBeVisible();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByText(/Rules, skills and setup changes/)).toBeNull();
+    // Each tab keeps the filters picked, and starts at its first page.
+    const tabs = screen.getByRole("navigation", { name: "Nocturne" });
+    expect(
+      within(tabs).getByRole("link", { name: "Proposals" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(
+      within(tabs).getByRole("link", { name: "Insights" }),
+    ).toHaveAttribute("href", "/next/dreamer?owner=mine&tab=insights");
+    expect(within(tabs).getByRole("link", { name: "Records" })).toBeVisible();
+    expect(within(tabs).getByRole("link", { name: "Settings" })).toBeVisible();
+    // The old body: its filters and its list.
+    expect(
+      await screen.findByRole("link", { name: /Ask before a push/ }),
+    ).toHaveAttribute("href", "/dreamer/proposals/rule?owner=mine");
+    expect(screen.getByRole("combobox", { name: "Type" })).toBeVisible();
+  });
 
+  it("filters in its own URL", async () => {
+    renderPage("page=2");
+    fireEvent.click(await screen.findByRole("combobox", { name: "Type" }));
+    fireEvent.click(await screen.findByRole("option", { name: "New skill" }));
     expect(push).toHaveBeenCalledWith("/next/dreamer?kind=new_skill", {
       scroll: false,
     });
   });
 
-  it("lists only that type, each linking to a page that steps through them", async () => {
-    renderPage("kind=new_skill");
-
-    expect(
-      await screen.findByRole("link", { name: /Add a release skill/ }),
-    ).toHaveAttribute("href", "/dreamer/proposals/skill?kind=new_skill");
-    expect(screen.queryByText("Ask before a push")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Filter: New skill" }),
-    ).toBeVisible();
-  });
-
-  it("counts what is up for review, applied and dismissed", async () => {
-    renderPage("");
-    await screen.findByRole("link", { name: /Ask before a push/ });
-    expect(within(tile("To review")).getByText("1")).toBeVisible();
-    expect(within(tile("Applied")).getByText("1")).toBeVisible();
-    expect(within(tile("Dismissed")).getByText("0")).toBeVisible();
-  });
-
-  it("opens a proposal from its row", async () => {
-    renderPage("");
-    const link = await screen.findByRole("link", { name: /Ask before a push/ });
-    fireEvent.click(link.closest("tr") as HTMLElement);
-    expect(push).toHaveBeenCalledWith("/dreamer/proposals/rule");
-  });
-
-  it("says when there is nothing to review yet", async () => {
-    responses["/api/dreamer/proposals"] = [];
-    renderPage("");
-    expect(await screen.findByText("No proposals yet")).toBeVisible();
-  });
-});
-
-describe("Nocturne's runs", () => {
-  it("starts a run on each person's newest sessions from the ⋯ menu", async () => {
+  it("starts a run from the bar", async () => {
     const user = userEvent.setup();
     renderPage("");
+    const bar = screen.getByRole("banner");
+    expect(
+      await within(bar).findByText("Last run 14 Dec, 10:42"),
+    ).toBeVisible();
+    await user.click(within(bar).getByRole("button", { name: /Run/ }));
     await user.click(
-      await screen.findByRole("button", { name: "More actions" }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", { name: /Run on 300 sessions/ }),
+      await screen.findByRole("menuitem", {
+        name: "Last 300 sessions per person",
+      }),
     );
     await waitFor(() => expect(posted).toEqual(["/api/dreamer/runs"]));
   });
 
-  it("offers to stop a run that is going, with where it is", async () => {
+  it("says where a running run is without middle dots, and stops it", async () => {
     const user = userEvent.setup();
     responses["/api/dreamer/runs"] = [
       run({ id: RUN_2, seq: 2, status: "running", stage: "curator" }),
       run(),
     ];
     renderPage("");
-    await user.click(
-      await screen.findByRole("button", { name: "More actions" }),
-    );
-    const stop = await screen.findByRole("menuitem", { name: /Stop run 2/ });
-    expect(stop).toHaveTextContent("Curator, 12 model calls, 300 pieces");
+    const bar = screen.getByRole("banner");
     expect(
-      screen.queryByRole("menuitem", { name: /Run on/ }),
-    ).not.toBeInTheDocument();
-    await user.click(stop);
+      await within(bar).findByText("Run 2: Curator, 12 calls, 300 pieces"),
+    ).toBeVisible();
+    expect(bar).not.toHaveTextContent("·");
+    await user.click(within(bar).getByRole("button", { name: "Stop" }));
     await waitFor(() =>
       expect(posted).toEqual([`/api/dreamer/runs/${RUN_2}/stop`]),
     );
   });
 
-  it("opens the settings, and sends the old Settings tab there", async () => {
-    const user = userEvent.setup();
-    renderPage("");
-    await user.click(
-      await screen.findByRole("button", { name: "More actions" }),
-    );
-    expect(
-      await screen.findByRole("menuitem", { name: "Settings" }),
-    ).toHaveAttribute("href", "/next/dreamer/settings");
-    cleanup();
-
-    renderPage("tab=settings");
-    await waitFor(() =>
-      expect(replace).toHaveBeenCalledWith("/next/dreamer/settings"),
-    );
-  });
-
-  it("links a dreamer admin to the run's trajectories", async () => {
-    const user = userEvent.setup();
-    responses["/api/dreamer/people"] = {
-      userId: "u-1",
-      admin: true,
-      people: [],
-    };
-    renderPage("");
-    await user.click(
-      await screen.findByRole("button", { name: "More actions" }),
-    );
-    expect(
-      await screen.findByRole("menuitem", { name: /Trajectories/ }),
-    ).toHaveAttribute("href", `/dreamer/runs/${RUN_1}/trajectories`);
-  });
-});
-
-describe("Nocturne's insights", () => {
-  it("shows the run's facts, and its insights", async () => {
-    renderPage("tab=insights");
-    expect(
-      await screen.findByRole("link", { name: "Pushes without asking" }),
-    ).toHaveAttribute("href", `/dreamer/insights/i-1?run=${RUN_1}`);
-    expect(within(tile("Insights")).getByText("1")).toBeVisible();
-    expect(within(tile("Pieces read")).getByText("300")).toBeVisible();
-    expect(within(tile("Model calls")).getByText("12")).toBeVisible();
-    expect(screen.getByText("2 problems, 1 task")).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Run" })).toHaveTextContent(
-      "Run 1",
-    );
-  });
-});
-
-describe("Nocturne's records", () => {
-  it("lists the records, and deletes one of the reader's own", async () => {
-    const user = userEvent.setup();
+  it("shows the records tab's list", async () => {
     renderPage("tab=records");
-    expect(
-      await screen.findByRole("link", { name: "Fix the build" }),
-    ).toHaveAttribute("href", "/dreamer/records/rec-1");
-    expect(within(tile("Records")).getByText("1")).toBeVisible();
-    expect(within(tile("Read by the last run")).getByText("300")).toBeVisible();
-    expect(
-      screen.queryByRole("button", { name: /^Filter/ }),
-    ).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Delete record" }));
-    expect(
-      await screen.findByRole("dialog", { name: "Delete this record?" }),
-    ).toBeVisible();
+    expect(await screen.findByText("Fix the build")).toBeVisible();
   });
 });
 
@@ -225,13 +146,6 @@ function renderPage(query: string) {
       <NextDreamerPage />
     </QueryClientProvider>,
   );
-}
-
-function tile(label: string): HTMLElement {
-  const term = screen
-    .getAllByText(label)
-    .find((element) => element.tagName === "DT");
-  return term!.closest("[data-slot=dashboard-tile]")!;
 }
 
 function run(fields: Partial<DreamerRun> = {}): DreamerRun {

@@ -92,6 +92,11 @@ export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
         ShieldUser,
         "Apps that call the gateways and proxy",
       ),
+    ],
+  },
+  {
+    label: "People",
+    rows: [
       row(
         "Users",
         "/settings/users",
@@ -191,6 +196,11 @@ export const SETTINGS_SIDEBAR_GROUPS: SettingsSidebarGroup[] = [
         Library,
         "Embedding, reranking and search defaults",
       ),
+    ],
+  },
+  {
+    label: "Infrastructure",
+    rows: [
       row(
         "Files",
         "/settings/files",

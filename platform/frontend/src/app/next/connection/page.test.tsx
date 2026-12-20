@@ -278,12 +278,39 @@ const CLAUDE_CODE: ConnectedClient = {
 };
 
 describe("Connect under /next (no sign-in request)", () => {
+  beforeEach(() => window.sessionStorage.clear());
+
+  it("marks the download step done once the app is taken, and keeps it on reload", async () => {
+    const user = userEvent.setup();
+    mockApp({ manifest: appManifest() });
+    const view = openConnectPage();
+    const setup = screen.getByRole("region", {
+      name: /^Bring the agents on your computer into/,
+    });
+    const download = within(setup).getByRole("link", {
+      name: "Get the Archestra app",
+    });
+    download.addEventListener("click", (event) => event.preventDefault());
+    await user.click(download);
+    expect(
+      within(setup).queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(setup).getByRole("button", { name: "Show completed" }),
+    ).toBeInTheDocument();
+    view.unmount();
+    openConnectPage();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("leads with the two steps: the app's download, then connecting this computer", () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
 
     const setup = screen.getByRole("region", {
-      name: "Connect your computer",
+      name: /^Bring the agents on your computer into/,
     });
     const download = within(setup).getByRole("link", {
       name: "Get the Archestra app",
@@ -294,9 +321,12 @@ describe("Connect under /next (no sign-in request)", () => {
     );
     expect(download).toHaveAttribute("download", "Archestra.dmg");
     // The agents the app connects, by name.
-    expect(setup).toHaveTextContent(
-      "Connects Claude Code, Cursor, Codex CLI and any agent you install later.",
-    );
+    const marks = within(setup).getByRole("list", {
+      name: "Agents the app connects",
+    });
+    expect(within(marks).getAllByRole("listitem")).toHaveLength(3);
+    expect(setup).toHaveTextContent("Claude Code, Cursor, Codex CLI");
+    expect(setup).toHaveTextContent("and any agent you install later");
     expect(
       within(setup).getByRole("link", { name: "Connect this computer" }),
     ).toHaveAttribute(
@@ -412,7 +442,9 @@ describe("Connect under /next (no sign-in request)", () => {
     });
     render(<ConnectionPage />);
 
-    const ready = screen.getByRole("region", { name: "Ready for you now" });
+    const ready = screen.getByRole("region", {
+      name: "What your agents get once connected",
+    });
     expect(ready).toHaveTextContent("LLM proxyOn");
     expect(ready).toHaveTextContent("GuardrailsObserve only");
     expect(ready).not.toHaveTextContent("Skills");

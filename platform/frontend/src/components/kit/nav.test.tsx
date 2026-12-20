@@ -35,6 +35,29 @@ describe("NavRow", () => {
     expect(screen.getByText("Beta")).toBeInTheDocument();
   });
 
+  it("marks the current area without the page's fill", () => {
+    render(
+      <NavList>
+        <NavRow
+          icon={Bot}
+          label="Studio"
+          href="/agents"
+          variant="area"
+          current="true"
+          active
+        />
+        <NavRow icon={Bot} label="Agents" href="/agents" active />
+      </NavList>,
+    );
+    const area = screen.getByRole("link", { name: "Studio" });
+    expect(area).toHaveAttribute("aria-current", "true");
+    expect(area).toHaveAttribute("data-variant", "area");
+    expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute(
+      "data-variant",
+      "page",
+    );
+  });
+
   it("runs onNavigate after a click, unless the row keeps the sheet open", async () => {
     const user = userEvent.setup();
     const onNavigate = vi.fn();

@@ -170,9 +170,16 @@ const knownFilter = (
  */
 export function BatteryEditDialog({
   name,
+  environmentId = null,
   onClose,
 }: {
   name: string;
+  /**
+   * The named environment the battery is read for, by id; null (the default)
+   * for the built-in one, whose connection is the organization's. An id the
+   * reader may not open reads the built-in one.
+   */
+  environmentId?: string | null;
   onClose: () => void;
 }) {
   const {
@@ -185,17 +192,33 @@ export function BatteryEditDialog({
     selfService,
     editable,
   } = useBatteryData();
+  const environments = useGuardrailsPolicyEnvironments(environmentId !== null);
   const policy = declarations.data;
   const summary = batteries.data?.find((battery) => battery.name === name);
   if (!policy || !summary) return null;
+  // Not before the environment is known: the dialog would open on the
+  // built-in one's connection, then change under the reader.
+  if (environmentId !== null && !environments.data) return null;
   const row = batteryRow(summary, policy);
   const { included } = row;
+  const changes = batteryChanges({
+    canManage,
+    managedInGithub: policy.managedInGithub,
+    selfService,
+  });
   return (
     <BatteryDialog
       row={row}
       declarations={policy}
-      // The page that names a battery reads the organization's policy.
-      environment={null}
+      environment={batteryDialogEnvironment({
+        row,
+        environments: environments.data,
+        environmentId,
+        catalog: catalog.data ?? [],
+        canManage,
+        changes,
+        editable,
+      })}
       catalog={catalog.data ?? []}
       installedCatalogIds={
         servers.data
@@ -214,11 +237,7 @@ export function BatteryEditDialog({
           : ""
       }
       status={included ? enforcedStatus(policy, included) : null}
-      changes={batteryChanges({
-        canManage,
-        managedInGithub: policy.managedInGithub,
-        selfService,
-      })}
+      changes={changes}
       editable={editable}
       bindable={canBind}
       managedInGithub={policy.managedInGithub}
@@ -566,31 +585,15 @@ export function BatteriesPanel() {
         <BatteryDialog
           row={editingRow}
           declarations={policy}
-          environment={
-            // A battery that rules the organization is the organization's
-            // policy's to include, whichever environment is read.
-            named &&
-            (editingRow.declared?.scope ?? editingRow.summary?.scope) !==
-              "organization"
-              ? {
-                  id: named.id,
-                  name: named.name,
-                  builtInName,
-                  // Who may update guardrails changes the environment's
-                  // connection with the right to change its policy. With
-                  // MCP Guardrails Self-Service, so does the editor of a
-                  // server in that environment, for the servers they edit.
-                  canConnect:
-                    (canManage === true && named.canUpdate) ||
-                    (changes === "owner" &&
-                      (catalog.data ?? []).some(
-                        (entry) =>
-                          editable.has(entry.id) &&
-                          entry.environmentId?.toLowerCase() === named.id,
-                      )),
-                }
-              : null
-          }
+          environment={batteryDialogEnvironment({
+            row: editingRow,
+            environments: environments.data,
+            environmentId: named?.id ?? null,
+            catalog: catalog.data ?? [],
+            canManage,
+            changes,
+            editable,
+          })}
           catalog={catalog.data ?? []}
           installedCatalogIds={installedCatalogIds}
           credentials={batteryCredentials({
@@ -658,6 +661,57 @@ type DialogEnvironment = Pick<PolicyEnvironment, "id" | "name"> & {
   /** Whether the reader may change this environment's own connection. */
   canConnect: boolean;
 };
+
+/**
+ * The named environment a battery's dialog is read for, and whether the
+ * reader may change its own connection; null for the built-in environment,
+ * an id the reader may not open, or a battery that rules the organization,
+ * which the organization's policy includes whichever environment is read.
+ */
+function batteryDialogEnvironment(params: {
+  row: BatteryTableRow;
+  /** The environments the reader may open, once loaded. */
+  environments: PolicyEnvironment[] | undefined;
+  /** The named environment's id; null for the built-in one. */
+  environmentId: string | null;
+  catalog: CatalogEntry[];
+  canManage: boolean | undefined;
+  changes: BatteryChanges;
+  editable: ReadonlySet<string>;
+}): DialogEnvironment | null {
+  const { row, environments, environmentId, catalog, canManage, changes } =
+    params;
+  const named =
+    environmentId === null
+      ? null
+      : (environments?.find(
+          (environment) =>
+            !environment.isDefault && environment.id === environmentId,
+        ) ?? null);
+  if (!named) return null;
+  if ((row.declared?.scope ?? row.summary?.scope) === "organization")
+    return null;
+  const builtInName =
+    environments?.find((environment) => environment.isDefault)?.name ??
+    "the organization's policy";
+  return {
+    id: named.id,
+    name: named.name,
+    builtInName,
+    // Who may update guardrails changes the environment's connection with
+    // the right to change its policy. With MCP Guardrails Self-Service, so
+    // does the editor of a server in that environment, for the servers they
+    // edit.
+    canConnect:
+      (canManage === true && named.canUpdate) ||
+      (changes === "owner" &&
+        catalog.some(
+          (entry) =>
+            params.editable.has(entry.id) &&
+            entry.environmentId?.toLowerCase() === named.id,
+        )),
+  };
+}
 
 /** How a named environment's status reads as a badge; null for none. */
 function environmentStatusBadge(params: {

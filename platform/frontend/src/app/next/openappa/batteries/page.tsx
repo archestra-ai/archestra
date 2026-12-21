@@ -20,11 +20,16 @@ import {
 } from "@/app/openappa/_parts/batteries-panel";
 import { BatteryIcon } from "@/app/openappa/_parts/battery-icon";
 import {
+  BATTERY_ENVIRONMENT_STATUS_GROUP,
   BATTERY_STATUS_GROUPS,
   BATTERY_TABLE_STATUS,
+  type BatteryEnvironmentStatus,
   type BatteryStatusGroup,
 } from "@/app/openappa/_parts/battery-status";
 import {
+  batteryEnvironmentStatus,
+  batteryEnvironmentStatusHint,
+  batteryEnvironmentStatusLabel,
   batteryStatusHint,
   batteryTableStatus,
 } from "@/app/openappa/_parts/battery-table-status";
@@ -62,6 +67,11 @@ import {
 } from "@/lib/openappa-batteries.query";
 import { cn } from "@/lib/utils/tailwind";
 import { useChatLaunch } from "../_parts/chat-button";
+import {
+  ENVIRONMENT_PARAM,
+  EnvironmentPicker,
+  useGuardrailsEnvironment,
+} from "../_parts/environment-picker";
 import { GUARDRAILS_HREF, GuardrailsPage } from "../_parts/guardrails-page";
 import { SyncChip, SyncNotice } from "../_parts/sync-notice";
 
@@ -74,11 +84,15 @@ const COLUMN = {
 
 /**
  * /next: Guardrails batteries, the ready-made rule sets: which the policy
- * includes, what each still needs, and the way into each one.
+ * includes, what each still needs, and the way into each one. Read for one
+ * environment at a time: the built-in one shows the organization's
+ * connections, a named one its own or the organization's it follows.
  */
 export default function NextGuardrailsBatteriesPage() {
   const { declarations, batteries, catalog, servers, canManage, selfService } =
     useBatteryData();
+  const { builtIn, named } = useGuardrailsEnvironment();
+  const builtInName = builtIn?.name ?? "the organization's policy";
   const {
     searchParams,
     pageIndex,
@@ -148,6 +162,14 @@ export default function NextGuardrailsBatteriesPage() {
   const rows: BatteryTableRow[] = batteries.data.map((summary) =>
     batteryRow(summary, policy),
   );
+  const environmentOf = (catalogId: string) =>
+    catalog.data?.find((entry) => entry.id === catalogId)?.environmentId;
+  const environmentStatusOf = (row: BatteryTableRow) =>
+    batteryEnvironmentStatus({
+      battery: row.declared,
+      environment: named?.id ?? "",
+      environmentOf,
+    });
   const query = search.trim().toLowerCase();
   const filteredRows = rows.filter(
     (row) =>
@@ -158,7 +180,9 @@ export default function NextGuardrailsBatteriesPage() {
           ...(row.summary?.namespaces ?? []),
         ].some((value) => value.toLowerCase().includes(query))) &&
       (status === ALL ||
-        BATTERY_TABLE_STATUS[batteryTableStatus(row.included)].group ===
+        (named
+          ? BATTERY_ENVIRONMENT_STATUS_GROUP[environmentStatusOf(row)]
+          : BATTERY_TABLE_STATUS[batteryTableStatus(row.included)].group) ===
           status),
   );
   const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize));
@@ -224,34 +248,41 @@ export default function NextGuardrailsBatteriesPage() {
         />
       ) : (
         <>
-          <FilterBar
-            search={{
-              value: search,
-              onChange: (value) => setFilters({ search: value || null }),
-              placeholder: "Search batteries",
-            }}
-            categories={[statusCategory]}
-            trailing={
-              <span className="ml-auto flex items-center gap-2">
-                {policy.managedInGithub && <SyncChip />}
-                {unusedAliases.length > 0 && (
-                  <Tooltip
-                    content={`${unusedAliasNote} Click to see it in the policy.`}
-                  >
-                    <Button asChild variant="ghost" icon>
-                      <Link
-                        href={`${GUARDRAILS_HREF}/policy?line=${unusedAliases[0].line}`}
-                        aria-label={unusedAliasNote}
-                        className="text-warning"
-                      >
-                        <TriangleAlert aria-hidden />
-                      </Link>
-                    </Button>
-                  </Tooltip>
-                )}
-              </span>
-            }
-          />
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <EnvironmentPicker
+              value={named?.id ?? null}
+              onChange={(id) => setFilters({ [ENVIRONMENT_PARAM]: id })}
+            />
+            <FilterBar
+              className="flex-1"
+              search={{
+                value: search,
+                onChange: (value) => setFilters({ search: value || null }),
+                placeholder: "Search batteries",
+              }}
+              categories={[statusCategory]}
+              trailing={
+                <span className="ml-auto flex items-center gap-2">
+                  {policy.managedInGithub && <SyncChip />}
+                  {unusedAliases.length > 0 && (
+                    <Tooltip
+                      content={`${unusedAliasNote} Click to see it in the policy.`}
+                    >
+                      <Button asChild variant="ghost" icon>
+                        <Link
+                          href={`${GUARDRAILS_HREF}/policy?line=${unusedAliases[0].line}`}
+                          aria-label={unusedAliasNote}
+                          className="text-warning"
+                        >
+                          <TriangleAlert aria-hidden />
+                        </Link>
+                      </Button>
+                    </Tooltip>
+                  )}
+                </span>
+              }
+            />
+          </div>
           <section aria-label="Batteries">
             <TableCard>
               {pageRows.length > 0 && (
@@ -272,6 +303,15 @@ export default function NextGuardrailsBatteriesPage() {
                         row={row}
                         catalog={catalog.data ?? []}
                         catalogName={catalogName}
+                        environment={
+                          named
+                            ? {
+                                name: named.name,
+                                builtInName,
+                                status: environmentStatusOf(row),
+                              }
+                            : null
+                        }
                         changes={changes}
                         onEdit={() => setEditing(row.name)}
                         onRemove={() => setRemoving(row.name)}
@@ -303,7 +343,13 @@ export default function NextGuardrailsBatteriesPage() {
         </>
       )}
       {editing && (
-        <BatteryEditDialog name={editing} onClose={() => setEditing(null)} />
+        <BatteryEditDialog
+          // A dialog opened for one environment starts afresh for another.
+          key={named?.id ?? ""}
+          name={editing}
+          environmentId={named?.id ?? null}
+          onClose={() => setEditing(null)}
+        />
       )}
       <RemoveBatteryDialog name={removing} onClose={() => setRemoving(null)} />
     </GuardrailsPage>
@@ -316,6 +362,7 @@ function BatteryRow({
   row,
   catalog,
   catalogName,
+  environment,
   changes,
   onEdit,
   onRemove,
@@ -323,11 +370,18 @@ function BatteryRow({
   row: BatteryTableRow;
   catalog: Parameters<typeof BatteryIcon>[0]["catalog"];
   catalogName: (catalogId: string) => string;
+  /** The named environment the row is read for; null for the built-in one. */
+  environment: RowEnvironment | null;
   changes: BatteryChanges;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const writes = changes === "direct" || changes === "agent";
+  const statusCell = environment ? (
+    <BatteryEnvironmentStatusChip battery={row.name} {...environment} />
+  ) : (
+    <BatteryStatus battery={row.included} catalogName={catalogName} />
+  );
   return (
     <Tr className="relative">
       <Td className="py-2">
@@ -359,13 +413,9 @@ function BatteryRow({
           </span>
         </PlainButton>
         {/* Narrow, the status goes under the name. */}
-        <div className="mt-1 pl-10 @lg:hidden">
-          <BatteryStatus battery={row.included} catalogName={catalogName} />
-        </div>
+        <div className="mt-1 pl-10 @lg:hidden">{statusCell}</div>
       </Td>
-      <Td className={COLUMN.status}>
-        <BatteryStatus battery={row.included} catalogName={catalogName} />
-      </Td>
+      <Td className={COLUMN.status}>{statusCell}</Td>
       {writes && (
         <Td actions className={COLUMN.actions}>
           <div
@@ -384,7 +434,8 @@ function BatteryRow({
             >
               <Pencil aria-hidden />
             </Button>
-            {row.included && (
+            {/* The organization's policy is where a battery leaves it. */}
+            {row.included && !environment && (
               <RemoveButton row={row} changes={changes} onRemove={onRemove} />
             )}
           </div>
@@ -467,6 +518,59 @@ function BatteryStatus({
     </Chip>
   );
   const hint = batteryStatusHint({ battery, catalogName });
+  return hint ? (
+    <Tooltip content={hint}>
+      <span className="relative inline-flex rounded-md">{chip}</span>
+    </Tooltip>
+  ) : (
+    chip
+  );
+}
+
+/** How a row reads for a named environment. */
+type RowEnvironment = {
+  /** The environment's name. */
+  name: string;
+  /** The built-in environment's name. */
+  builtInName: string;
+  status: BatteryEnvironmentStatus;
+};
+
+/**
+ * A row's status for a named environment: muted words when not connected,
+ * else a chip; a missing credential says on hover what to do.
+ */
+function BatteryEnvironmentStatusChip({
+  battery,
+  name,
+  builtInName,
+  status,
+}: RowEnvironment & {
+  /** The battery's name. */
+  battery: string;
+}) {
+  const label = batteryEnvironmentStatusLabel({ status, builtInName });
+  if (status === "not_connected")
+    return <span className="text-sm text-muted-foreground">{label}</span>;
+  const chip = (
+    <Chip
+      tone={
+        status === "credential"
+          ? "warning"
+          : status === "own"
+            ? "success"
+            : "muted"
+      }
+      dot
+    >
+      {label}
+    </Chip>
+  );
+  const hint = batteryEnvironmentStatusHint({
+    status,
+    battery,
+    environment: name,
+  });
   return hint ? (
     <Tooltip content={hint}>
       <span className="relative inline-flex rounded-md">{chip}</span>

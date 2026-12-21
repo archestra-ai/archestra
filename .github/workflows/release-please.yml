@@ -763,7 +763,7 @@ jobs:
   # Hands the request to release-publisher and ends once its run exists. The
   # release waits for its approval (every release, RCs too) in the publisher,
   # for up to GitHub's 30 days; release-finalize.yml publishes the GitHub
-  # release after the publisher run succeeds (dispatched by Release Gate, or
+  # release after the publisher run succeeds (dispatched by Archestra Release Gate, or
   # its schedule).
   publish-release-images:
     name: Publish release images and chart

@@ -5,7 +5,7 @@ staging to merge it.
 nightly-releases.yml runs this every night for `main` (release candidates,
 X.Y.0-rc.N). A dispatch can name a maintained stable line in
 .github/backport-targets.json instead (patches, X.Y.Z on release/X.Y); people
-usually ask for those in Slack (@archestra_release_fixer release 1.5), where
+usually ask for those in Slack (@Archestra Release Fixer release 1.5), where
 the agent finds the PR itself. `find` picks the branch's open release-please PR
 for the platform package and writes it to GITHUB_OUTPUT as a JSON list
 `targets` of {branch, pull_request, head_sha, version}. The branch is skipped

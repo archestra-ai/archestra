@@ -5,7 +5,7 @@ run-name: Nightly releases
 # platform X.Y.0-rc.N) to the Release Fixer agent, so nobody has to merge
 # release candidates by hand. A dispatch can name a maintained stable line in
 # .github/backport-targets.json instead (chore(release/X.Y): release platform
-# X.Y.Z); people usually ask for those in Slack ("@archestra_release_fixer
+# X.Y.Z); people usually ask for those in Slack ("@Archestra Release Fixer
 # release 1.5"), where the agent finds the PR itself. The agent (archestra-ai/infra, archestra/agents.tf,
 # Release Fixer) puts the PR in the merge queue, where a version change runs the
 # full release suite (queue-job-inputs.py). When that suite evicts it and the

@@ -40,7 +40,7 @@ use std::time::Duration;
 use super::cancel::CancelRequest;
 use super::command::CommandEnv;
 use super::edit::StepError;
-use super::paths::{Base, Paths};
+use super::paths::{Base, Environment, Paths};
 use super::progress::Progress;
 
 /// The list of profiles, below [`Base::ClaudeDesktopDir`].
@@ -160,8 +160,27 @@ impl Services for System {
     }
 
     fn open(&self, at: &Location<'_>) -> Result<(), String> {
-        app::open(at)
+        // After a setup: behind the window the person works in.
+        app::open(at, false)
     }
+}
+
+/// Opens Claude Desktop for the person, before the other windows: a click
+/// on its line in the menu of the tray icon. One that runs already shows
+/// its window.
+pub fn open_in_front(env: &Environment) -> Result<(), String> {
+    let command_env = CommandEnv {
+        path: env.var("PATH").map(ToOwned::to_owned),
+        pathext: env.var("PATHEXT").map(ToOwned::to_owned),
+        ..CommandEnv::default()
+    };
+    app::open(
+        &Location {
+            home: env.home(),
+            command_env: &command_env,
+        },
+        true,
+    )
 }
 
 /// The header of the program's sign-in to `deployment` for the LLM proxy:

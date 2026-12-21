@@ -1,4 +1,5 @@
-//! Claude Desktop itself: whether it runs, its quit, and its start.
+//! Claude Desktop itself: whether it runs, its quit, and its start (after
+//! a setup, and for a click on its line in the tray icon's menu).
 //!
 //! Claude Desktop reads its configuration only at its start, and writes
 //! some of its files while it runs. A setup therefore asks it to quit, as
@@ -77,9 +78,15 @@ mod system {
         super::wait_for_quit(|| is_running(at))
     }
 
-    pub(super) fn open(_: &Location<'_>) -> Result<(), String> {
+    pub(super) fn open(_: &Location<'_>, front: bool) -> Result<(), String> {
+        // `-g`: it starts behind the window the person works in.
+        let arguments: &[&str] = if front {
+            &["-b", BUNDLE]
+        } else {
+            &["-g", "-b", BUNDLE]
+        };
         let status = Command::new("/usr/bin/open")
-            .args(["-g", "-b", BUNDLE])
+            .args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -191,7 +198,7 @@ if ($p) {
         super::wait_for_quit(|| is_running(at))
     }
 
-    pub(super) fn open(_: &Location<'_>) -> Result<(), String> {
+    pub(super) fn open(_: &Location<'_>, _front: bool) -> Result<(), String> {
         powershell(&format!("{PROCESSES}{OPEN}"))
             .map(|_| ())
             .ok_or_else(|| "Windows did not start it".to_owned())
@@ -241,7 +248,7 @@ mod system {
         super::wait_for_quit(|| is_running(at))
     }
 
-    pub(super) fn open(at: &Location<'_>) -> Result<(), String> {
+    pub(super) fn open(at: &Location<'_>, _front: bool) -> Result<(), String> {
         let program = find_program("claude-desktop", at.command_env)
             .ok_or_else(|| "the claude-desktop command is not on the PATH".to_owned())?;
         Command::new(program)
@@ -262,6 +269,9 @@ pub(super) fn quit(at: &Location<'_>) -> Result<(), String> {
     system::quit(at)
 }
 
-pub(super) fn open(at: &Location<'_>) -> Result<(), String> {
-    system::open(at)
+/// Starts Claude Desktop. One that runs already shows its window. `front`:
+/// it comes before the other windows (the person asked for it); else it
+/// starts behind them where the system can do that (macOS).
+pub(super) fn open(at: &Location<'_>, front: bool) -> Result<(), String> {
+    system::open(at, front)
 }

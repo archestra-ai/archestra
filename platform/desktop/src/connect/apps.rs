@@ -226,6 +226,18 @@ fn first_version(text: &str) -> Option<String> {
 }
 
 impl App {
+    /// The app has a window of its own, which the program opens with no
+    /// terminal (Claude Desktop).
+    pub fn opens_as_app(&self) -> bool {
+        self.id == super::desktop::CLIENT_ID
+    }
+
+    /// The program can open the app for the person: in a terminal with its
+    /// command, or as the app it is.
+    pub fn can_open(&self) -> bool {
+        self.command.is_some() || self.opens_as_app()
+    }
+
     /// What the engine needs to know of the app. An app with no command
     /// runs none: the engine then refuses every command step but `git`.
     pub fn spec(&self) -> AppSpec {

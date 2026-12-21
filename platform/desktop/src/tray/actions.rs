@@ -178,6 +178,16 @@ pub trait Desktop {
     fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
         super::terminal::open(command, folder)
     }
+    /// Opens a client that is an app with a window of its own (Claude
+    /// Desktop), before the other windows. One that runs already shows its
+    /// window. An error: why it did not open.
+    fn open_app(&self, app: &App, env: &Environment) -> Result<(), String> {
+        if app.opens_as_app() {
+            crate::connect::desktop::open_in_front(env)
+        } else {
+            Err("archestra does not open this app".to_owned())
+        }
+    }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens, with the step that waits for the person (the code to
     /// compare with the browser, the sign-in).
@@ -2551,12 +2561,25 @@ fn remove(name: &str, seams: &Seams<'_>) {
 }
 
 /// A click on the line of a client: a terminal window that runs the
-/// client's command, in the home folder of the person. Nothing is asked
-/// first, and a client that is not connected opens as it is.
+/// client's command, in the home folder of the person, or the client
+/// itself when it is an app with a window of its own (Claude Desktop).
+/// Nothing is asked first, and a client that is not connected opens as it
+/// is.
 fn open_client(id: &str, seams: &Seams<'_>) {
     let Some(app) = apps::find(id) else {
         return;
     };
+    if app.opens_as_app() {
+        if let Err(error) = seams.desktop.open_app(app, seams.env) {
+            tracing::warn!(app = id, %error, "the app of a client did not open");
+            seams.desktop.notify(Notice::warning(format!(
+                "{} did not open: {}.",
+                app.label,
+                error.trim_end_matches('.')
+            )));
+        }
+        return;
+    }
     let Some(program) = app.program(seams.env, seams.runner) else {
         return seams.desktop.notify(Notice::warning(format!(
             "{} was not found on this computer.",
@@ -2834,6 +2857,10 @@ mod tests {
         terminals: Mutex<Vec<(PathBuf, PathBuf)>>,
         /// No terminal window opens.
         no_terminal: bool,
+        /// The clients that opened as the apps they are: the id of each.
+        apps: Mutex<Vec<&'static str>>,
+        /// No app opens.
+        no_app: bool,
         /// The runs that started: the key of each.
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
@@ -2941,6 +2968,14 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((command.into(), folder.to_path_buf()));
+            Ok(())
+        }
+
+        fn open_app(&self, app: &App, _: &Environment) -> Result<(), String> {
+            if self.no_app {
+                return Err("macOS did not start it".to_owned());
+            }
+            self.apps.lock().unwrap().push(app.id);
             Ok(())
         }
 
@@ -3276,6 +3311,46 @@ mod tests {
         assert_eq!(
             person.notices().last().map(|notice| notice.text.as_str()),
             Some("Claude Code did not open: no terminal window started.")
+        );
+    }
+
+    /// A click on the line of Claude Desktop opens the app itself: it has
+    /// no command for a terminal. No run of the program starts, and nothing
+    /// is asked. An app that does not open says so.
+    #[test]
+    fn a_click_on_claude_desktop_opens_the_app() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        assert_eq!(
+            perform(
+                &Action::Open {
+                    app: "claude-desktop"
+                },
+                &test.seams(&program, &person)
+            ),
+            After::Nothing
+        );
+        assert_eq!(*person.apps.lock().unwrap(), ["claude-desktop"]);
+        assert!(person.terminals.lock().unwrap().is_empty());
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
+        assert!(test.runs.idle());
+
+        let person = Person {
+            no_app: true,
+            ..Person::default()
+        };
+        perform(
+            &Action::Open {
+                app: "claude-desktop",
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Claude Desktop did not open: macOS did not start it.")
         );
     }
 

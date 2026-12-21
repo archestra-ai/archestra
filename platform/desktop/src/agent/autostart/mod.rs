@@ -132,6 +132,10 @@ pub fn start_at(home: &Path, pinned: Option<&Path>) -> Result<(), AutostartError
     let _start = STARTING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The lock of the update for the whole start, the copy and the start
+    // of the agent: a tray icon that looks in between ([`ensure_running`])
+    // does not start it a second time.
+    let _update = lock_for_copy(home)?;
     os::start(&options(home, &current_program, pinned))
 }
 

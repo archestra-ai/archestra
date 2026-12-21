@@ -146,7 +146,7 @@ fn git_log(home: &Path) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
+async fn serve_signs_in_once_runs_and_applies_and_undoes_its_proposals() {
     let dir = tempfile::tempdir().expect("temp home");
     let home = dir.path().canonicalize().expect("a real path");
     let served = Served::start(&home);
@@ -299,20 +299,33 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     assert!(after.contains("DEMO_STRICT_MODE=1"), "{after}");
     assert!(git_log(&served.home).contains("rule to ~/.claude/CLAUDE.md"));
 
-    let (status, refused) = call(
+    // A repository's proposal goes to the person's checkout of it, uncommitted.
+    let agents = repo.join(repository["target"].as_str().unwrap());
+    let agents_before = std::fs::read_to_string(&agents).unwrap_or_default();
+    let repository_id = repository["id"].as_str().unwrap();
+    let (status, applied) = call(
         &served,
         reqwest::Method::POST,
-        &format!(
-            "/api/nocturne/proposals/{}/apply",
-            repository["id"].as_str().unwrap()
-        ),
+        &format!("/api/nocturne/proposals/{repository_id}/apply"),
         token,
         None,
     )
     .await;
+    assert_eq!(status, 200, "{applied}");
+    assert_eq!(applied["state"], "done", "{applied}");
+    assert_ne!(std::fs::read_to_string(&agents).unwrap(), agents_before);
+    let (status, undone) = call(
+        &served,
+        reqwest::Method::POST,
+        &format!("/api/nocturne/proposals/{repository_id}/undo"),
+        token,
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{undone}");
     assert_eq!(
-        status, 409,
-        "a repository proposal is not applied here: {refused}"
+        std::fs::read_to_string(&agents).unwrap_or_default(),
+        agents_before
     );
 
     let (status, undone) = call(

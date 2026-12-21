@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "archestra_desktop"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2022,7 +2022,9 @@ dependencies = [
 name = "nocturne-curator-agent"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "eyre",
+ "getrandom 0.3.4",
  "glob",
  "nitpicker-agent",
  "regex",

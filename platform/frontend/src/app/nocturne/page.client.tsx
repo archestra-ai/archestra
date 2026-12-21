@@ -1,7 +1,14 @@
 "use client";
 
 import { format } from "date-fns/format";
-import { ChevronDown, Loader2, Play, Route, Square } from "lucide-react";
+import {
+  ChevronDown,
+  CircleAlert,
+  Loader2,
+  Play,
+  Route,
+  Square,
+} from "lucide-react";
 import {
   CollectionFilters,
   FilterBar,
@@ -17,8 +24,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useLocalMode } from "@/lib/local-mode.context";
+import { DiscoveryView } from "./_parts/discovery-view";
 import { InsightsTab } from "./_parts/insights-tab";
 import {
   type NocturneRun,
@@ -53,6 +62,7 @@ import {
 import { ProposalsTab, type RunListProps } from "./_parts/proposals-tab";
 import { RecordsTab } from "./_parts/records-tab";
 import { SettingsTab } from "./_parts/settings-tab";
+import { useFirstRun } from "./_parts/use-first-run";
 
 export default function NocturnePage() {
   const { searchParams } = useDataTableQueryParams();
@@ -146,11 +156,14 @@ export function NocturneRunControls({ plain = false }: { plain?: boolean }) {
  */
 export function NocturneBody() {
   const { searchParams, setFilters } = useDataTableQueryParams();
-  const runs = useNocturneRuns();
-  const people = useNocturnePeople();
-  const admin = people.data?.admin ?? false;
   // The local app has one person: nobody else to filter by.
   const local = useLocalMode();
+  const runs = useNocturneRuns({ watchFirstRun: local });
+  const people = useNocturnePeople();
+  const admin = people.data?.admin ?? false;
+  // Until a first run is done, the local app shows it going in place of the
+  // lists; its settings stay as they are.
+  const firstRun = useFirstRun(local ? runs.data : undefined);
 
   const tab = nocturneTabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
@@ -216,8 +229,22 @@ export function NocturneBody() {
     />
   );
 
+  if (firstRun && firstRun.kind !== "failed" && tab !== "settings") {
+    return <DiscoveryView firstRun={firstRun} />;
+  }
+
   return (
     <>
+      {firstRun?.kind === "failed" && tab !== "settings" && (
+        <InlineNotice variant="error" className="mb-4">
+          <CircleAlert />
+          <span className="font-medium">The first run did not finish</span>
+          <InlineNoticeText>
+            {firstRun.run.error ?? "It stopped before it was done."} Use Run to
+            try again.
+          </InlineNoticeText>
+        </InlineNotice>
+      )}
       {runTab && run && (
         <CollectionFilters>
           <FilterBar
@@ -297,11 +324,6 @@ export function NocturneBody() {
                 ]}
               />
             )}
-            {local && runTab === "proposals" ? (
-              <span className="text-sm text-muted-foreground">
-                Team proposals can't be applied from here yet.
-              </span>
-            ) : null}
           </FilterBar>
         </CollectionFilters>
       )}

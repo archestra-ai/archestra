@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::store::FileHash;
+use crate::agent_files::inventory::Inventory;
 use crate::agent_files::setup::{ItemKind, SetupItem, SkillScope};
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
 use crate::connect::plan::PROGRAM_VERSION;
@@ -21,6 +22,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the call with one file may take: a file can be a hundred
 /// megabytes.
 const FILE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long the inventory may take: it carries the files of the person's
+/// own skills.
+const INVENTORY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// The header with the SHA-256 of the file before its gzip.
 const SHA256_HEADER: &str = "x-archestra-sha256";
 /// The client the sessions come from, in the paths of the calls.
@@ -65,6 +69,17 @@ impl ApiError {
     /// A later try of the same call can work.
     pub(crate) fn is_transient(&self) -> bool {
         matches!(self, Self::Network { .. })
+    }
+
+    /// The Archestra is older than the route: it does not know it.
+    pub(crate) fn is_missing_route(&self) -> bool {
+        matches!(
+            self,
+            Self::Status {
+                status: 404 | 405,
+                ..
+            }
+        )
     }
 
     /// No later call of the same upload can work: the upload stops, and
@@ -366,6 +381,24 @@ impl Api {
             })
             .await?;
         Ok(self.read::<Missing>(&bytes)?.missing)
+    }
+
+    /// Replaces what Archestra has of this device's MCP servers and skills
+    /// for "My AI": `PUT /api/my-ai/inventory`. An Archestra without it
+    /// answers 404 or 405 ([`ApiError::is_missing_route`]).
+    pub(crate) async fn put_inventory(&self, inventory: &Inventory) -> Result<(), ApiError> {
+        let url = format!("{}/api/my-ai/inventory", self.base_url);
+        let json =
+            serde_json::to_vec(inventory).map_err(|error| ApiError::Client(error.to_string()))?;
+        self.call(|http, token| {
+            http.put(&url)
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(json.clone())
+                .timeout(INVENTORY_TIMEOUT)
+        })
+        .await?;
+        Ok(())
     }
 
     /// The person's personal Nocturne proposals that this program applies

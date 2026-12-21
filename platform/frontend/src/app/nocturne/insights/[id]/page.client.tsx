@@ -29,7 +29,8 @@ import {
   INSIGHT_KIND_LABELS,
   ofLabel,
   piecesHint,
-  SCOPE_LABELS,
+  scopeHint,
+  scopeLabel,
   SKIP_REASON_LABELS,
 } from "../../_parts/nocturne.utils";
 import { INSIGHT_PROPOSAL_COLUMNS } from "../../_parts/proposal-columns";
@@ -80,11 +81,8 @@ export function InsightPage({ id }: { id: string }) {
     >
       <div className="flex flex-col gap-6">
         <FactList>
-          <Fact
-            label="Type"
-            hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
-          >
-            {SCOPE_LABELS[data.scope]} insight
+          <Fact label="Type" hint={scopeHint(local)}>
+            {scopeLabel(data, local)} insight
           </Fact>
           {local ? null : (
             <Fact

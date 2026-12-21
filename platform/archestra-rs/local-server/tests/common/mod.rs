@@ -43,8 +43,11 @@ impl Recorder {
 }
 
 impl Applier for Recorder {
-    fn apply(&self, proposal: &ProposalDetail) -> Result<(), String> {
-        self.record("apply", proposal)
+    fn apply(&self, proposal: &ProposalDetail, checkout: Option<&Path>) -> Result<(), String> {
+        match checkout {
+            Some(checkout) => self.record(&format!("apply in {}", checkout.display()), proposal),
+            None => self.record("apply", proposal),
+        }
     }
     fn undo(&self, proposal: &ProposalDetail) -> Result<(), String> {
         self.record("undo", proposal)

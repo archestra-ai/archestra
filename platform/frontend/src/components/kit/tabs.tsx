@@ -101,12 +101,13 @@ function TabLabel({ item }: { item: TabItem }) {
   );
 }
 
-// No border, no track: plain words, the current page on a grey fill. Nothing
+// No border, no track: plain words, the current page on the grey the sidebar
+// selection uses (muted is too close to the page to see). Nothing
 // here looks like the bordered buttons beside it.
 const TAB_CLASS = cn(
   "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none",
   "hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",
-  "data-[state=active]:bg-muted data-[state=active]:text-strong",
+  "data-[state=active]:bg-sidebar-accent data-[state=active]:text-strong",
 );
 
 export { PageTabs, type PageTabsProps, type TabItem };

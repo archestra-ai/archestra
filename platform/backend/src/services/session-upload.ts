@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
+import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import DesktopDeviceModel from "@/models/desktop-device";
@@ -9,6 +10,7 @@ import {
   DESKTOP_DEVICE_KEY_PREFIX,
   desktopTunnelService,
 } from "@/services/desktop-mcp/desktop-tunnel";
+import { nocturneService } from "@/services/nocturne";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { ApiError } from "@/types";
 import {
@@ -113,6 +115,18 @@ class SessionUploadService {
       sha256,
       gzip: params.gzip,
     });
+    if (named.path === `${params.sessionId}.jsonl`) {
+      // The transcript is what a nocturne run reads. The upload stands
+      // whether or not a run could start.
+      await nocturneService
+        .startRunAfterUploads(params.caller.owner)
+        .catch((error) =>
+          logger.warn(
+            { err: error, organizationId: params.caller.owner.organizationId },
+            "Nocturne run after session uploads failed to start",
+          ),
+        );
+    }
     return { path: named.path, size: named.size, sha256 };
   }
 

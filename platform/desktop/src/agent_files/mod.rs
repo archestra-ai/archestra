@@ -1,9 +1,11 @@
 //! The files of a person's coding agents on this computer: what git says of a
 //! session's folder ([`git`]), the Claude Code sessions ([`sessions`]), and
-//! the rule files and skills those sessions read ([`setup`]). The upload of
+//! the rule files and skills those sessions read ([`setup`]), and the MCP
+//! servers and skills of Claude Code and Codex ([`inventory`]). The upload of
 //! sessions (`crate::sessions`) reads them from here.
 
 pub(crate) mod git;
+pub(crate) mod inventory;
 pub(crate) mod sessions;
 pub(crate) mod setup;
 

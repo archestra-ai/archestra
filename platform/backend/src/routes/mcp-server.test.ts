@@ -2895,6 +2895,81 @@ describe("mcp server inspect route", () => {
     );
   });
 
+  // Regression: in passthrough mode tool calls forward the user's session token
+  // as is, but install-time discovery ran a token exchange anyway, which fails
+  // on an identity provider without enterpriseManagedCredentials.
+  test("installs a passthrough enterprise-managed MCP server by forwarding the session token, without an exchange", async ({
+    makeAccount,
+    makeIdentityProvider,
+    makeInternalMcpCatalog,
+  }) => {
+    const actualExchange = await vi.importActual<
+      typeof import("@/services/identity-providers/enterprise-managed/exchange")
+    >("@/services/identity-providers/enterprise-managed/exchange");
+    exchangeEnterpriseManagedCredentialMock.mockImplementation(
+      actualExchange.exchangeEnterpriseManagedCredential,
+    );
+
+    const identityProvider = await makeIdentityProvider(user.id, {
+      providerId: "keycloak",
+      issuer: "http://localhost:30081/realms/archestra",
+      oidcConfig: {
+        clientId: "archestra-oidc",
+        clientSecret: "archestra-oidc-secret",
+        tokenEndpoint:
+          "http://localhost:30081/realms/archestra/protocol/openid-connect/token",
+        tokenEndpointAuthentication: "client_secret_post",
+      },
+    });
+
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      name: "Passthrough Remote",
+      serverType: "remote",
+      serverUrl: "https://internal.example.com/mcp",
+      enterpriseManagedConfig: {
+        identityProviderId: identityProvider.id,
+        assertionMode: "passthrough",
+        requestedCredentialType: "bearer_token",
+        tokenInjectionMode: "authorization_bearer",
+      },
+    });
+
+    const encode = (value: object) =>
+      Buffer.from(JSON.stringify(value)).toString("base64url");
+    const sessionIdToken = `${encode({ alg: "none" })}.${encode({
+      sub: "user",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    })}.signature`;
+    await makeAccount(user.id, {
+      providerId: "keycloak",
+      accessToken: "session-access-token",
+      idToken: sessionIdToken,
+    });
+
+    connectAndGetToolsMock.mockResolvedValueOnce([]);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/mcp_server",
+      payload: {
+        name: "Passthrough",
+        catalogId: catalog.id,
+      },
+    });
+
+    expect(response.json()).not.toHaveProperty("error");
+    expect(response.statusCode).toBe(200);
+    expect(exchangeEnterpriseManagedCredentialMock).not.toHaveBeenCalled();
+    expect(connectAndGetToolsMock).toHaveBeenCalledTimes(1);
+    expect(connectAndGetToolsMock.mock.calls[0][0]).toMatchObject({
+      enterpriseTransportCredential: {
+        headerName: "Authorization",
+        headerValue: `Bearer ${sessionIdToken}`,
+      },
+    });
+  });
+
   // Regression: install-time discovery used to hand the exchanged credential to
   // the transport as a static `access_token`, which always emits
   // `Authorization: Bearer` and silently ignores a configured custom header.

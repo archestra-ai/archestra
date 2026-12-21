@@ -74,6 +74,7 @@ impl App {
                 Arc::clone(&store),
                 options.home,
                 paths.runs_dir,
+                paths.checkouts,
                 options.sessions,
             ),
             store,
@@ -81,6 +82,11 @@ impl App {
             model: options.model,
             decision_key: paths.decision_key,
         });
+        // Runs that start by themselves, while the program serves (a test may build the app
+        // with no runtime).
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(nocturne::auto_runs(Arc::clone(&nocturne)));
+        }
         let local = Router::new()
             .route(SESSION_PATH, post(auth::start_session))
             .route(LAUNCH_PATH, post(auth::mint_launch))

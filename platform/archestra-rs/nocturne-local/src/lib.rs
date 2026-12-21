@@ -7,6 +7,7 @@ pub mod artifacts;
 pub mod decision;
 #[cfg(feature = "fake-model")]
 pub mod fake;
+pub mod feedback;
 pub mod host;
 pub mod html;
 pub mod job;
@@ -16,5 +17,6 @@ pub mod pipeline;
 pub mod report;
 pub mod score;
 pub mod store;
+pub mod subscription;
 pub mod triage;
 pub mod writer;

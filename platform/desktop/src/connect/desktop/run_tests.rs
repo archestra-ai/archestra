@@ -355,9 +355,20 @@ fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
 
     run.disconnect();
     assert_eq!(run.files(), before);
-    assert_eq!(run.kept(), None);
     assert_eq!(run.fake.quits.load(Ordering::SeqCst), 2);
     assert_eq!(run.fake.opens.load(Ordering::SeqCst), 2);
+    // The Claude sign-in stays for the next connect: a disconnect, a part
+    // turned off and a switch of the deployment ask for none again.
+    assert_eq!(run.kept().map(|kept| kept.token).as_deref(), Some(FRESH));
+    run.connect(&plan("all-macos")).expect("connect again");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    run.disconnect();
+    assert_eq!(run.files(), before);
+    // Only the end of the setup for good removes it.
+    secret::forget(run.home.path(), "claude-code", BASE_URL);
+    assert!(run.kept().is_some());
+    secret::forget(run.home.path(), super::CLIENT_ID, BASE_URL);
+    assert_eq!(run.kept(), None);
 }
 
 #[test]
@@ -413,7 +424,11 @@ fn the_profile_of_the_installer_is_taken_over_with_its_credential_out_of_the_fil
     assert_eq!(meta.get("appliedId"), None);
     assert_eq!(meta["entries"], json!([]));
     assert!(run.nowhere(INSTALLER));
-    assert_eq!(run.kept(), None);
+    // The subscription the installer had stays for the next connect.
+    assert_eq!(
+        run.kept().map(|kept| kept.token).as_deref(),
+        Some(INSTALLER)
+    );
 }
 
 #[test]
@@ -451,6 +466,8 @@ fn a_key_the_proxy_refuses_changes_nothing() {
     assert!(run.nowhere("arch_virtual_key_value"));
     run.disconnect();
     assert_eq!(run.files(), before);
+    // A key of Archestra is the setup's own: it goes with it.
+    assert_eq!(run.kept(), None);
 }
 
 #[test]

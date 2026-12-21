@@ -541,7 +541,9 @@ pub struct DesktopProfileEntry {
 }
 
 /// The credential of Claude Desktop's LLM proxy, by its account in the
-/// credential store. The credential itself is kept nowhere else.
+/// credential store. The credential itself is kept nowhere else. Its undo
+/// removes a key of Archestra; the person's Claude subscription stays for
+/// the next connect, until the setup ends for good.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSecretEntry {
@@ -810,7 +812,10 @@ pub(crate) fn undo_one(
                 .paths
                 .home()
                 .ok_or_else(|| StepError::Failed("the home folder is not known".to_owned()))?;
-            super::desktop::secret::delete(home, &e.account)
+            // The person's Claude subscription stays for the next connect:
+            // only the end of the setup for good removes it
+            // ([`super::desktop::secret::forget`]).
+            super::desktop::secret::drop_key(home, &e.account)
                 .map(|()| Undone::default())
                 .map_err(StepError::Failed)
         }

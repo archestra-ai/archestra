@@ -198,6 +198,11 @@ pub fn disconnect_with(
             taking_off,
         )?;
         drop(session);
+        // For good: the Claude subscription that Claude Desktop's setup
+        // kept for a connect again goes too.
+        if let Some(receipt) = &before {
+            super::desktop::secret::forget(&home, &id, &receipt.base_url);
+        }
         return Ok(finish(&home, &id, before, outcome, wait, signed_out));
     };
     // First, so that a run that dies in between loses nothing: beside a
@@ -278,6 +283,11 @@ pub fn forget_remembered(
     };
     if let Err(error) = remembered::remove(home, context, client_id) {
         tracing::warn!(%error, "what a context remembers of a client could not be deleted");
+    }
+    // The Claude subscription that Claude Desktop's setup kept for a
+    // connect again, unless the client is connected with this setup now.
+    if !connected {
+        super::desktop::secret::forget(home, client_id, &remembered.base_url);
     }
     Some(revoke)
 }

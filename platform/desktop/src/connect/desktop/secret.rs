@@ -9,6 +9,14 @@
 //!
 //! Claude Desktop reads it through `archestra token --for claude-desktop`,
 //! which the same program runs: the Keychain asks no question.
+//!
+//! The person's Claude subscription is kept for as long as the deployment
+//! keeps the setup: a disconnect, a part turned off, a switch to another
+//! deployment and a run that failed all leave it, so the next connect to
+//! the deployment needs no sign-in to Claude ([`drop_key`]). It goes when
+//! the setup ends for good ([`forget`]), and a connect replaces one that
+//! the proxy no longer takes. A key of Archestra is the setup's own: it
+//! goes with the setup, and each plan brings its key.
 
 use std::path::{Path, PathBuf};
 
@@ -92,6 +100,28 @@ pub fn write(home: &Path, account: &str, kept: &Kept) -> Result<(), String> {
     }
     files::write_private(&file_of(home, account), text.as_bytes())
         .map_err(|error| error.to_string())
+}
+
+/// The setup of `account` comes off this computer and may come back: a
+/// key of Archestra goes, and the person's Claude subscription stays for
+/// the next connect.
+pub fn drop_key(home: &Path, account: &str) -> Result<(), String> {
+    match read(home, account)? {
+        Some(kept) if kept.subscription => Ok(()),
+        _ => delete(home, account),
+    }
+}
+
+/// The setup of Claude Desktop for `deployment` ends for good (a disconnect
+/// that forgets it, a context that is removed, an uninstall): nothing of it
+/// stays in the store, the person's Claude subscription included.
+pub fn forget(home: &Path, client_id: &str, deployment: &str) {
+    if client_id != super::CLIENT_ID || deployment.is_empty() {
+        return;
+    }
+    if let Err(error) = delete(home, &account(deployment)) {
+        tracing::warn!(%error, "Claude Desktop's credential could not be removed");
+    }
 }
 
 /// Removes what is kept for `account`. What is not there is removed

@@ -158,6 +158,8 @@ pub enum Exclusion {
     Failed,
     Unreviewed,
     Unrecognized,
+    /// Authorized in this row, refused in another row of the same piece.
+    RefusedInAnotherVersion,
 }
 
 pub fn gate(input: Pieces, scope: Scope) -> Result<Gated, GateError> {
@@ -173,16 +175,35 @@ pub fn gate(input: Pieces, scope: Scope) -> Result<Gated, GateError> {
     let repeated = input
         .pieces
         .iter()
-        .filter(|p| !seen.insert((&p.repo, &p.piece_key, &p.rev)))
+        .filter(|p| {
+            !seen.insert((
+                &p.repo,
+                &p.piece_key,
+                p.rev.as_deref().map(str::to_ascii_lowercase),
+            ))
+        })
         .count();
     if repeated > 0 {
         return Err(GateError::Repeated(repeated));
     }
+    // A refusal is the piece's, not one version's: a withdrawn or private row refuses every
+    // other row of the same piece, whatever its revision says.
+    let refused_pieces: BTreeSet<(String, String)> = input
+        .pieces
+        .iter()
+        .filter(|p| p.authorization != Authorization::Authorized)
+        .map(|p| (p.repo.clone(), p.piece_key.clone()))
+        .collect();
     let mut authorized = Vec::new();
     let mut excluded = BTreeMap::new();
     for piece in input.pieces {
         let refused = match (scope.cutoff, piece.authorization) {
             (Some(cutoff), _) if piece.day > cutoff => Some(Exclusion::AfterCutoff),
+            (_, Authorization::Authorized)
+                if refused_pieces.contains(&(piece.repo.clone(), piece.piece_key.clone())) =>
+            {
+                Some(Exclusion::RefusedInAnotherVersion)
+            }
             (_, Authorization::Authorized) => None,
             (_, Authorization::Skipped) => Some(Exclusion::Skipped),
             (_, Authorization::Private) => Some(Exclusion::Private),
@@ -202,7 +223,7 @@ pub fn gate(input: Pieces, scope: Scope) -> Result<Gated, GateError> {
             session,
             part,
             piece_key: piece.piece_key,
-            rev: piece.rev,
+            rev: piece.rev.map(|r| r.to_ascii_lowercase()),
             day: piece.day,
             events,
         });
@@ -349,7 +370,13 @@ fn session_items(pieces: &[(usize, &AuthorizedPiece)]) -> Vec<Candidate> {
                 Role::User => {
                     let own = own_words(&event.text);
                     if closes(&own) {
-                        open.clear();
+                        // "done with a.rs" closes what names a.rs; a closure naming nothing
+                        // takes back everything open.
+                        let closing = references(&own);
+                        match closing.is_empty() {
+                            true => open.clear(),
+                            false => open.retain(|c| references(&c.text).is_disjoint(&closing)),
+                        }
                     }
                     match (is_ack(&own), proposals.as_slice()) {
                         (true, [(kind, text)]) if !asked => open.push(Candidate {
@@ -447,6 +474,15 @@ fn references(text: &str) -> BTreeSet<AnchorRef> {
     refs
 }
 
+fn paths_of(refs: &[AnchorRef]) -> Vec<RepoPath> {
+    refs.iter()
+        .filter_map(|r| match r {
+            AnchorRef::Path(p) => Some(p.clone()),
+            AnchorRef::PullRequest(_) | AnchorRef::Symbol(_) => None,
+        })
+        .collect()
+}
+
 /// A full commit id: a branch name or `HEAD` moves, so it anchors nothing in time.
 fn is_commit_id(rev: &str) -> bool {
     matches!(rev.len(), 40 | 64) && rev.chars().all(|c| c.is_ascii_hexdigit())
@@ -472,6 +508,10 @@ fn pull_request(token: &str) -> Option<String> {
 
 /// A token that names a file: a path with a folder, or a name with a short extension.
 fn path_like(token: &str) -> Option<RepoPath> {
+    // An email address reads like `name.com`: it is a person, never a file.
+    if token.contains('@') {
+        return None;
+    }
     let plain = token
         .chars()
         .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '/' | '@' | '+' | '[' | ']'));
@@ -503,18 +543,18 @@ pub enum Openness {
 
 /// The commit a check may look at. Predictors get the one at the cutoff; only the outcome
 /// check gets the later one, so nothing after the cutoff reaches a predictor.
-pub struct AsOf(Commit);
+struct AsOf(Commit);
 
-pub struct History<'a> {
-    pub checkout: &'a Checkout,
+struct History<'a> {
+    checkout: &'a Checkout,
     /// At the cutoff (or the ref itself without one).
-    pub predictors: AsOf,
+    predictors: AsOf,
     /// At the evaluation window's end, for outcomes only.
-    pub outcome: Option<AsOf>,
+    outcome: Option<AsOf>,
 }
 
 impl<'a> History<'a> {
-    pub fn new(
+    fn new(
         checkout: &'a Checkout,
         reference: &str,
         cutoff: Option<Day>,
@@ -546,13 +586,8 @@ impl<'a> History<'a> {
         let Anchor::Anchored { rev, refs } = anchor else {
             return unknown("unanchored");
         };
-        let paths: Vec<&RepoPath> = refs
-            .iter()
-            .filter_map(|r| match r {
-                AnchorRef::Path(p) => Some(p),
-                AnchorRef::PullRequest(_) | AnchorRef::Symbol(_) => None,
-            })
-            .collect();
+        let paths = paths_of(refs);
+        let paths: Vec<&RepoPath> = paths.iter().collect();
         if paths.is_empty() {
             return unknown("no file to follow");
         }
@@ -638,11 +673,26 @@ pub struct Report {
 
 pub struct Options<'a> {
     pub include_quotes: bool,
-    pub history: Option<&'a History<'a>>,
+    /// A checkout and the revision whose history anchored items are followed in.
+    pub repo: Option<(&'a Checkout, &'a str)>,
     pub eval_window_end: Option<Day>,
 }
 
-pub fn diagnose(gated: &Gated, options: &Options<'_>) -> Report {
+/// The report for the gate's own scope: the history its predictors read is cut at the gate's
+/// cutoff, so no caller can pair a cutoff with a later state.
+pub fn diagnose(gated: &Gated, options: &Options<'_>) -> Result<Report, DiagnoseError> {
+    let history = options
+        .repo
+        .map(|(checkout, reference)| {
+            History::new(checkout, reference, gated.cutoff(), options.eval_window_end)
+        })
+        .transpose()?;
+    let options = Resolved {
+        include_quotes: options.include_quotes,
+        history: history.as_ref(),
+        eval_window_end: options.eval_window_end,
+    };
+    let options = &options;
     let mut by_repo: BTreeMap<&str, Vec<(usize, &AuthorizedPiece)>> = BTreeMap::new();
     for (i, piece) in gated.authorized.iter().enumerate() {
         by_repo.entry(&piece.repo).or_default().push((i, piece));
@@ -652,19 +702,26 @@ pub fn diagnose(gated: &Gated, options: &Options<'_>) -> Report {
         .into_iter()
         .map(|(repo, pieces)| partition(repo, &pieces, &gated.authorized, options, &mut seen))
         .collect();
-    Report {
+    Ok(Report {
         tenant: gated.scope.tenant.clone(),
         owner: gated.scope.owner.clone(),
         cutoff: gated.scope.cutoff,
         eval_window_end: options.eval_window_end,
         excluded: gated.excluded.clone(),
         partitions,
-    }
+    })
+}
+
+/// The options with the history built for the gate's cutoff.
+struct Resolved<'a> {
+    include_quotes: bool,
+    history: Option<&'a History<'a>>,
+    eval_window_end: Option<Day>,
 }
 
 /// Openness already worked out, by revision, the commit checked up to, and files: items that
 /// share an anchor share one history walk.
-type Seen = BTreeMap<(String, String, Vec<AnchorRef>), Openness>;
+type Seen = BTreeMap<(String, String, Vec<RepoPath>), Openness>;
 
 /// One proposition: its kind, words and explicit references, so two items that read alike
 /// but name different files stay two.
@@ -674,7 +731,7 @@ fn partition(
     repo: &str,
     pieces: &[(usize, &AuthorizedPiece)],
     all: &[AuthorizedPiece],
-    options: &Options<'_>,
+    options: &Resolved<'_>,
     seen: &mut Seen,
 ) -> Partition {
     let mut sessions: BTreeMap<&SessionStem, Vec<(usize, &AuthorizedPiece)>> = BTreeMap::new();
@@ -752,14 +809,14 @@ fn item(
     c: Candidate,
     duplicates: usize,
     all: &[AuthorizedPiece],
-    options: &Options<'_>,
+    options: &Resolved<'_>,
     seen: &mut Seen,
 ) -> Item {
     let piece = &all[c.piece];
     let anchor = anchor(&c.text, piece.rev.as_deref());
     let mut open = |h: &History<'_>, at: &AsOf| match &anchor {
         Anchor::Anchored { rev, refs } => seen
-            .entry((rev.clone(), at.0.as_str().to_owned(), refs.clone()))
+            .entry((rev.clone(), at.0.as_str().to_owned(), paths_of(refs)))
             .or_insert_with(|| h.openness(&anchor, at))
             .clone(),
         Anchor::Unanchored => h.openness(&anchor, at),
@@ -879,13 +936,13 @@ mod tests {
     fn run(pieces: Vec<serde_json::Value>, options: &Options<'_>, cutoff: Option<&str>) -> Report {
         let input: Pieces = serde_json::from_value(json!({ "pieces": pieces })).unwrap();
         let scope = scope(cutoff);
-        diagnose(&gate(input, scope).unwrap(), options)
+        diagnose(&gate(input, scope).unwrap(), options).unwrap()
     }
 
     fn plain() -> Options<'static> {
         Options {
             include_quotes: false,
-            history: None,
+            repo: None,
             eval_window_end: None,
         }
     }
@@ -1161,9 +1218,7 @@ mod tests {
         repo.write("src/a.rs", "2");
         repo.commit("fix after the cutoff", "2025-03-20");
         let checkout = Checkout::open(repo.path()).unwrap();
-        let cutoff = Day::try_from("2025-03-10").unwrap();
         let end = Day::try_from("2025-03-31").unwrap();
-        let history = History::new(&checkout, "HEAD", Some(cutoff), Some(end)).unwrap();
         let mut said = piece(
             "p",
             "2025-03-02",
@@ -1179,7 +1234,7 @@ mod tests {
         );
         let options = Options {
             include_quotes: true,
-            history: Some(&history),
+            repo: Some((&checkout, "HEAD")),
             eval_window_end: Some(end),
         };
         let report = run(vec![said, late], &options, Some("2025-03-10"));
@@ -1297,5 +1352,72 @@ mod tests {
         assert_eq!(got.len(), 2);
         let kept = got.iter().find(|i| i.duplicates == 1).unwrap();
         assert_eq!(kept.session, SessionStem("z".into()));
+    }
+
+    #[test]
+    fn a_refusal_of_any_version_refuses_every_version_of_the_piece() {
+        let mut authorized = piece(
+            "p",
+            "2025-03-01",
+            "authorized",
+            json!([user("WITHDRAWN_CANARY later")]),
+        );
+        authorized["rev"] = REV.to_uppercase().into();
+        let mut withdrawn = piece("p", "2025-03-01", "withdrawn", json!([]));
+        withdrawn["rev"] = "fedcba9876543210fedcba9876543210fedcba98".into();
+        let mut options = plain();
+        options.include_quotes = true;
+        let report = run(vec![authorized, withdrawn], &options, None);
+        assert!(items(&report).is_empty());
+        assert_eq!(report.excluded[&Exclusion::RefusedInAnotherVersion], 1);
+        assert!(!rendered(&report).contains("WITHDRAWN_CANARY"));
+
+        // The same full commit id in two cases is one version, listed twice.
+        let mut lower = piece("q", "2025-03-01", "authorized", json!([]));
+        lower["rev"] = REV.into();
+        let mut upper = piece("q", "2025-03-01", "authorized", json!([]));
+        upper["rev"] = REV.to_uppercase().into();
+        let input: Pieces = serde_json::from_value(json!({"pieces": [lower, upper]})).unwrap();
+        assert!(matches!(
+            gate(input, scope(None)),
+            Err(GateError::Repeated(1))
+        ));
+    }
+
+    #[test]
+    fn an_email_address_is_no_file_anchor() {
+        assert_eq!(
+            anchor("contact alice@example.com later", Some(REV)),
+            Anchor::Unanchored
+        );
+    }
+
+    #[test]
+    fn a_closure_naming_a_file_closes_only_what_names_it() {
+        let report = run(
+            vec![piece(
+                "p",
+                "2025-03-01",
+                "authorized",
+                json!([
+                    user("fix a.rs later"),
+                    user("fix b.rs later"),
+                    user("done with a.rs"),
+                ]),
+            )],
+            &plain(),
+            None,
+        );
+        let got = items(&report);
+        assert_eq!(got.len(), 1);
+        let Anchor::Anchored { refs, .. } = &got[0].anchor else {
+            panic!("anchored");
+        };
+        assert_eq!(
+            refs,
+            &vec![AnchorRef::Path(
+                RepoPath::try_from("b.rs".to_owned()).unwrap()
+            )]
+        );
     }
 }

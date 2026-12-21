@@ -166,18 +166,44 @@ pub struct Audit<'a> {
     pub repo: &'a str,
 }
 
+/// History already read in this run: rules that share a file and a landing share its walk.
+#[derive(Default)]
+struct Memo {
+    texts: BTreeMap<(Commit, RepoPath), Option<String>>,
+    walks: BTreeMap<(Commit, Vec<RepoPath>), Vec<Commit>>,
+}
+
+impl Memo {
+    fn text(
+        &mut self,
+        checkout: &Checkout,
+        commit: &Commit,
+        path: &RepoPath,
+    ) -> Result<Option<String>, DiagnoseError> {
+        let key = (commit.clone(), path.clone());
+        if let Some(text) = self.texts.get(&key) {
+            return Ok(text.clone());
+        }
+        let text = checkout.read_at(commit, path)?;
+        self.texts.insert(key, text.clone());
+        Ok(text)
+    }
+}
+
 impl Audit<'_> {
     pub fn run(&self, manifest: &Manifest) -> Result<Report, DiagnoseError> {
         let tree = self.checkout.tree(self.commit)?;
+        // Only this repository's guidance: the same path in another repository is evidence.
         let mut guidance = BTreeSet::new();
-        for entry in &manifest.entries {
+        for entry in manifest.entries.iter().filter(|e| e.repo == self.repo) {
             if let Resolved::File(file) = tree.resolve(self.checkout, &entry.path)? {
                 guidance.insert(file);
             }
         }
+        let mut memo = Memo::default();
         let mut entries = Vec::new();
         for entry in &manifest.entries {
-            entries.push(self.entry(entry, manifest, &tree, &guidance)?);
+            entries.push(self.entry(entry, manifest, &tree, &guidance, &mut memo)?);
         }
         entries.sort_by(|a, b| a.id.cmp(&b.id));
         let mut counts = BTreeMap::new();
@@ -198,6 +224,7 @@ impl Audit<'_> {
         manifest: &Manifest,
         tree: &Tree,
         guidance: &BTreeSet<RepoPath>,
+        memo: &mut Memo,
     ) -> Result<EntryReport, DiagnoseError> {
         let report = |outcome, premises| EntryReport {
             id: entry.id.clone(),
@@ -207,19 +234,14 @@ impl Audit<'_> {
             outcome,
             premises,
         };
-        match self.passage(entry, manifest, tree)? {
+        match self.passage(entry, manifest, tree, memo)? {
             Passage::Gone(outcome) => Ok(report(outcome, Vec::new())),
             Passage::Surviving => {
-                let mut witnesses_excluded = guidance.clone();
-                witnesses_excluded.extend(self.checkout.files_containing(
-                    self.commit,
-                    tree,
-                    &entry.passage_anchor,
-                )?);
                 let checker = Witnesses {
                     checkout: self.checkout,
                     tree,
-                    excluded: &witnesses_excluded,
+                    guidance,
+                    anchor: &entry.passage_anchor,
                 };
                 let mut premises = Vec::new();
                 for premise in &entry.premises {
@@ -238,8 +260,9 @@ impl Audit<'_> {
         entry: &Entry,
         manifest: &Manifest,
         tree: &Tree,
+        memo: &mut Memo,
     ) -> Result<Passage, DiagnoseError> {
-        let landed = match self.landing(entry)? {
+        let landed = match self.landing(entry, memo)? {
             Ok(landed) => landed,
             Err(why) => return Ok(Passage::Gone(Outcome::Unknown(why.to_owned()))),
         };
@@ -249,14 +272,14 @@ impl Audit<'_> {
             .read(tree, &entry.path)?
             .map_or(0, |text| text.matches(anchor).count());
         Ok(match in_file {
-            1 => match self.removed_since(entry, &landed, tree)? {
+            1 => match self.removed_since(entry, &landed, tree, memo)? {
                 true => Passage::Gone(Outcome::Reintroduced),
                 false => Passage::Surviving,
             },
             0 => {
                 let elsewhere = self.checkout.files_containing(self.commit, tree, anchor)?;
                 match elsewhere.is_empty() {
-                    true => Passage::Gone(self.why_absent(entry, manifest, &landed, tree)?),
+                    true => Passage::Gone(self.why_absent(entry, manifest, &landed, tree, memo)?),
                     false => Passage::Gone(Outcome::MovedOrAmbiguous),
                 }
             }
@@ -265,9 +288,13 @@ impl Audit<'_> {
     }
 
     /// The commit the entry's passage landed at, if its provenance checks out: this
-    /// repository, a pinned anchor, a commit the pin's history reaches, the passage in its file
-    /// there.
-    fn landing(&self, entry: &Entry) -> Result<Result<Commit, &'static str>, DiagnoseError> {
+    /// repository, a pinned anchor, a full commit id (a ref would move) the pin's history
+    /// reaches, and the passage in its file there.
+    fn landing(
+        &self,
+        entry: &Entry,
+        memo: &mut Memo,
+    ) -> Result<Result<Commit, &'static str>, DiagnoseError> {
         if entry.repo != self.repo {
             return Ok(Err(
                 "the entry is for another repository than this checkout",
@@ -289,7 +316,12 @@ impl Audit<'_> {
                 ));
             }
             Landed::Commit(rev) => match self.checkout.commit(rev) {
-                Some(landed) => landed,
+                Some(landed) if landed.as_str().eq_ignore_ascii_case(rev) => landed,
+                Some(_) => {
+                    return Ok(Err(
+                        "the landing is a ref or short id, not a full commit id",
+                    ));
+                }
                 None => return Ok(Err("the landed commit is not in this checkout")),
             },
         };
@@ -298,44 +330,47 @@ impl Audit<'_> {
                 "the landed commit is not reachable from the pinned commit",
             ));
         }
-        // The file itself first; only a path through a symlink needs the commit's whole tree.
-        let there = match self.checkout.show(&landed, &entry.path)? {
-            Some(text) if text.contains(anchor) => true,
-            _ => {
-                let landed_tree = self.checkout.tree(&landed)?;
-                self.checkout
-                    .read(&landed_tree, &entry.path)?
-                    .is_some_and(|text| text.contains(anchor))
-            }
-        };
+        let there = memo
+            .text(self.checkout, &landed, &entry.path)?
+            .is_some_and(|text| text.contains(anchor));
         Ok(match there {
             true => Ok(landed),
             false => Err("the passage is not in its file at the landed commit"),
         })
     }
 
-    /// Whether some commit descending from the landing had the passage out of its file: the
-    /// entry's path and, behind a symlink, the file it points to at the pin.
+    /// Whether some commit descending from the landing had the passage out of its file, as
+    /// that commit's own tree resolves the entry's path (an alias's target is followed there).
     fn removed_since(
         &self,
         entry: &Entry,
         landed: &Commit,
         tree: &Tree,
+        memo: &mut Memo,
     ) -> Result<bool, DiagnoseError> {
-        let file = match tree.resolve(self.checkout, &entry.path)? {
-            Resolved::File(file) => file,
-            _ => entry.path.clone(),
-        };
-        let paths = [&entry.path, &file];
-        for commit in self
-            .checkout
-            .changes(landed, self.commit, &paths, Walk::Descendants)?
+        let mut paths = vec![entry.path.clone()];
+        if let Resolved::File(file) = tree.resolve(self.checkout, &entry.path)?
+            && file != entry.path
         {
-            let text = match self.checkout.show(&commit, &file)? {
-                Some(text) => Some(text),
-                None => self.checkout.show(&commit, &entry.path)?,
-            };
-            if !text.is_some_and(|text| text.contains(&entry.passage_anchor)) {
+            paths.push(file);
+        }
+        let key = (landed.clone(), paths.clone());
+        let walk = match memo.walks.get(&key) {
+            Some(walk) => walk.clone(),
+            None => {
+                let refs: Vec<&RepoPath> = paths.iter().collect();
+                let walk = self
+                    .checkout
+                    .changes(landed, self.commit, &refs, Walk::Descendants)?;
+                memo.walks.insert(key, walk.clone());
+                walk
+            }
+        };
+        for commit in &walk {
+            let kept = memo
+                .text(self.checkout, commit, &entry.path)?
+                .is_some_and(|text| text.contains(&entry.passage_anchor));
+            if !kept {
                 return Ok(true);
             }
         }
@@ -350,6 +385,7 @@ impl Audit<'_> {
         manifest: &Manifest,
         landed: &Commit,
         tree: &Tree,
+        memo: &mut Memo,
     ) -> Result<Outcome, DiagnoseError> {
         if let Some(by) = self.checkout.revert_of(landed, self.commit)? {
             return Ok(Outcome::Reverted { by });
@@ -365,7 +401,7 @@ impl Audit<'_> {
                 .checkout
                 .read(tree, &successor.path)?
                 .is_some_and(|text| text.contains(&successor.passage_anchor));
-            if present && self.landing(successor)?.is_ok() {
+            if present && self.landing(successor, memo)?.is_ok() {
                 return Ok(Outcome::Superseded {
                     by: successor.id.clone(),
                 });
@@ -421,11 +457,13 @@ pub fn outcome_name(outcome: &Outcome) -> &'static str {
     }
 }
 
-/// The files a premise may be checked against: everything at the commit but the guidance.
+/// The files a premise may be checked against: everything at the commit but the guidance —
+/// every entry's file once symlinks are followed, and any file holding this passage (a copy).
 struct Witnesses<'a> {
     checkout: &'a Checkout,
     tree: &'a Tree,
-    excluded: &'a BTreeSet<RepoPath>,
+    guidance: &'a BTreeSet<RepoPath>,
+    anchor: &'a str,
 }
 
 const SELF_WITNESS: &str = "the only witness is the guidance itself";
@@ -461,6 +499,17 @@ impl Witnesses<'_> {
         }
     }
 
+    /// The resolved file's text if it may witness: neither guidance nor a copy of the passage.
+    fn witness(&self, file: &RepoPath) -> Result<Option<String>, DiagnoseError> {
+        if self.guidance.contains(file) {
+            return Ok(None);
+        }
+        Ok(self
+            .checkout
+            .read(self.tree, file)?
+            .filter(|text| !text.contains(self.anchor)))
+    }
+
     fn path_exists(&self, raw: &str) -> Result<Verdict, DiagnoseError> {
         let Ok(path) = RepoPath::try_from(raw.trim_end_matches('/').to_owned()) else {
             return Ok(Verdict::Unknown("the path leaves the repository".into()));
@@ -470,10 +519,10 @@ impl Witnesses<'_> {
                 Verdict::Unknown("a symlink on the path leaves the repository".into())
             }
             Resolved::Missing => Verdict::Drifted(format!("{path} does not exist")),
-            Resolved::File(file) if self.excluded.contains(&file) => {
-                Verdict::Unknown(SELF_WITNESS.into())
-            }
-            Resolved::File(_) => Verdict::Holds,
+            Resolved::File(file) => match self.witness(&file)? {
+                Some(_) => Verdict::Holds,
+                None => Verdict::Unknown(SELF_WITNESS.into()),
+            },
             Resolved::Dir(dir) => match self.independent_file_under(&dir)? {
                 true => Verdict::Holds,
                 false => Verdict::Unknown(SELF_WITNESS.into()),
@@ -481,12 +530,12 @@ impl Witnesses<'_> {
         })
     }
 
-    /// Whether the folder holds a file that is not guidance once its symlinks are followed: an
-    /// alias of the rule in a folder of its own is no witness to the folder.
+    /// Whether the folder holds a file that may witness once its symlinks are followed: an
+    /// alias or copy of the rule in a folder of its own is no witness to the folder.
     fn independent_file_under(&self, dir: &RepoPath) -> Result<bool, DiagnoseError> {
         for path in self.tree.files_under(dir) {
             if let Resolved::File(file) = self.tree.resolve(self.checkout, path)?
-                && !self.excluded.contains(&file)
+                && self.witness(&file)?.is_some()
             {
                 return Ok(true);
             }
@@ -503,20 +552,17 @@ impl Witnesses<'_> {
         let Ok(path) = RepoPath::try_from(raw.to_owned()) else {
             return Ok(Verdict::Unknown("the path leaves the repository".into()));
         };
-        match self.tree.resolve(self.checkout, &path)? {
-            Resolved::Escapes => Ok(Verdict::Unknown(
-                "a symlink on the path leaves the repository".into(),
-            )),
-            Resolved::Missing => Ok(Verdict::Drifted(format!("{path} does not exist"))),
-            Resolved::Dir(_) => Ok(Verdict::Drifted(format!("{path} is a folder, not a file"))),
-            Resolved::File(file) if self.excluded.contains(&file) => {
-                Ok(Verdict::Unknown(SELF_WITNESS.into()))
+        Ok(match self.tree.resolve(self.checkout, &path)? {
+            Resolved::Escapes => {
+                Verdict::Unknown("a symlink on the path leaves the repository".into())
             }
-            Resolved::File(_) => Ok(match self.checkout.read(self.tree, &path)? {
+            Resolved::Missing => Verdict::Drifted(format!("{path} does not exist")),
+            Resolved::Dir(_) => Verdict::Drifted(format!("{path} is a folder, not a file")),
+            Resolved::File(file) => match self.witness(&file)? {
                 Some(text) => judge(&text),
-                None => Verdict::Unknown(format!("{path} is not a regular file")),
-            }),
-        }
+                None => Verdict::Unknown(SELF_WITNESS.into()),
+            },
+        })
     }
 }
 
@@ -985,5 +1031,57 @@ mod tests {
             ],
         );
         assert_eq!(report.entries[0].outcome, Outcome::Absent);
+    }
+
+    #[test]
+    fn a_landing_named_by_a_ref_or_short_id_is_unknown() {
+        let (repo, landed) = seeded();
+        for rev in ["HEAD", &landed[..12]] {
+            let report = audit(
+                &repo,
+                vec![entry("r1", "AGENTS.md", rev, serde_json::json!([]))],
+            );
+            assert!(
+                matches!(only(&report).outcome, Outcome::Unknown(_)),
+                "{rev}"
+            );
+        }
+        let upper = landed.to_uppercase();
+        let report = audit(
+            &repo,
+            vec![entry("r1", "AGENTS.md", &upper, serde_json::json!([]))],
+        );
+        assert_eq!(only(&report).outcome, Outcome::Valid);
+    }
+
+    #[test]
+    fn an_alias_deleted_and_restored_is_reintroduced() {
+        let (repo, _) = seeded();
+        repo.link("CLAUDE.md", "AGENTS.md");
+        let landed = repo.commit("alias", "2025-02-02");
+        repo.remove("CLAUDE.md");
+        repo.commit("drop alias", "2025-02-03");
+        repo.link("CLAUDE.md", "AGENTS.md");
+        repo.commit("restore alias", "2025-02-04");
+        let report = audit(
+            &repo,
+            vec![entry("r1", "CLAUDE.md", &landed, serde_json::json!([]))],
+        );
+        assert_eq!(only(&report).outcome, Outcome::Reintroduced);
+    }
+
+    #[test]
+    fn guidance_of_another_repository_is_evidence_here() {
+        let (repo, landed) = seeded();
+        repo.write("docs/RULES.md", "check:lint\n");
+        repo.commit("docs", "2025-02-03");
+        let mut elsewhere = entry("r2", "docs/RULES.md", &landed, serde_json::json!([]));
+        elsewhere["repo"] = "github.com/acme/other".into();
+        let premise = serde_json::json!([{"kind": "token_in_file", "path": "docs/RULES.md", "token": "check:lint"}]);
+        let report = audit(
+            &repo,
+            vec![entry("r1", "AGENTS.md", &landed, premise), elsewhere],
+        );
+        assert_eq!(report.entries[0].outcome, Outcome::Valid);
     }
 }

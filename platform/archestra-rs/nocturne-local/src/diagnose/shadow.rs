@@ -216,6 +216,11 @@ pub fn sheet(report: &RunReport, blind: bool) -> Sheet {
     let mut occurrences: BTreeMap<Vec<String>, usize> = BTreeMap::new();
     let mut rows: Vec<Row> = drafts
         .into_iter()
+        // Only insights the run reported: an id the model made up is no evidence to label.
+        .filter_map(|mut d| {
+            d.insight_ids.retain(|id| by_id.contains_key(id.as_str()));
+            (!d.insight_ids.is_empty()).then_some(d)
+        })
         .map(|d| {
             let mut ids = d.insight_ids.clone();
             ids.sort();
@@ -352,5 +357,23 @@ mod tests {
             json!({"insights": ["i1"], "skipped": [{"insight_id": "i1", "category": "c", "detail": "d"}]}),
         );
         assert_eq!(routed, skipped);
+    }
+
+    #[test]
+    fn an_id_the_run_never_reported_is_no_row() {
+        let mut r = report();
+        r.scopes[0].rejected.push(TurnedIn {
+            insight_ids: vec!["I999".into()],
+            code: "unknown_insight".into(),
+            reason: "x".into(),
+        });
+        let sheet = sheet(&r, true);
+        assert_eq!(sheet.rows.len(), 5);
+        assert!(
+            sheet
+                .rows
+                .iter()
+                .all(|row| row.insights.iter().all(|i| i.id != "I999"))
+        );
     }
 }

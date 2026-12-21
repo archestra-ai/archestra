@@ -26,10 +26,13 @@ pub enum DiagnoseError {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{path} is not a valid input: {source}")]
+    /// Where, never what: a refused or foreign row's values stay out of the message.
+    #[error("{path} is not a valid input: {kind} at line {line}, column {column}")]
     Parse {
         path: PathBuf,
-        source: serde_json::Error,
+        kind: &'static str,
+        line: usize,
+        column: usize,
     },
     #[error("cannot write {path}: {source}")]
     Write {
@@ -51,9 +54,16 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, DiagnoseError> {
         path: path.to_owned(),
         source,
     })?;
-    serde_json::from_slice(&bytes).map_err(|source| DiagnoseError::Parse {
+    serde_json::from_slice(&bytes).map_err(|e| DiagnoseError::Parse {
         path: path.to_owned(),
-        source,
+        kind: match e.classify() {
+            serde_json::error::Category::Io => "a read error",
+            serde_json::error::Category::Syntax => "malformed JSON",
+            serde_json::error::Category::Data => "a field of the wrong shape",
+            serde_json::error::Category::Eof => "an early end",
+        },
+        line: e.line(),
+        column: e.column(),
     })
 }
 
@@ -105,10 +115,21 @@ impl fmt::Display for RepoPath {
     }
 }
 
-/// Where a report goes: two files in a folder, or the JSON alone on stdout.
-pub enum Output {
+/// Where one report goes, checked once: only [`Output::new`] makes one, and it writes only
+/// the files it checked.
+pub struct Output {
+    name: String,
+    destination: Destination,
+}
+
+enum Destination {
+    /// The JSON alone.
     Stdout,
-    Folder(PathBuf),
+    Folder {
+        dir: PathBuf,
+        json: PathBuf,
+        markdown: PathBuf,
+    },
 }
 
 /// What a run reads and what else it writes, checked before anything is written.
@@ -123,13 +144,20 @@ impl Output {
     /// `out` for the report `name`, refused when any file the run writes would land inside a
     /// checkout it audits, replace one of its inputs, or replace another of its outputs.
     pub fn new(out: Option<PathBuf>, name: &str, paths: &Paths<'_>) -> Result<Self, DiagnoseError> {
-        let output = match out {
-            None => Self::Stdout,
-            Some(out) => Self::Folder(resolved(&out)?),
+        let destination = match out {
+            None => Destination::Stdout,
+            Some(out) => {
+                let dir = resolved(&out)?;
+                Destination::Folder {
+                    json: dir.join(format!("{name}.json")),
+                    markdown: dir.join(format!("{name}.md")),
+                    dir,
+                }
+            }
         };
         let mut outputs: Vec<PathBuf> = paths.outputs.iter().map(|p| p.to_path_buf()).collect();
-        if let Self::Folder(dir) = &output {
-            outputs.extend(Self::files(dir, name));
+        if let Destination::Folder { json, markdown, .. } = &destination {
+            outputs.extend([json.clone(), markdown.clone()]);
         }
         let checkouts = paths
             .checkouts
@@ -161,34 +189,36 @@ impl Output {
                 return Err(DiagnoseError::Usage(why));
             }
         }
-        Ok(output)
+        Ok(Self {
+            name: name.to_owned(),
+            destination,
+        })
     }
 
-    fn files(dir: &Path, name: &str) -> [PathBuf; 2] {
-        [
-            dir.join(format!("{name}.json")),
-            dir.join(format!("{name}.md")),
-        ]
+    pub fn is_stdout(&self) -> bool {
+        matches!(self.destination, Destination::Stdout)
     }
 
     /// Writes `<name>.json` and `<name>.md`, returning their paths; on stdout, the JSON only.
     pub fn emit(
         &self,
-        name: &str,
         report: &impl Serialize,
         markdown: &str,
     ) -> Result<Vec<PathBuf>, DiagnoseError> {
         let json = serde_json::to_string_pretty(report).map_err(|e| DiagnoseError::Write {
-            path: PathBuf::from(name),
+            path: PathBuf::from(&self.name),
             source: std::io::Error::other(e),
         })? + "\n";
-        match self {
-            Self::Stdout => {
+        match &self.destination {
+            Destination::Stdout => {
                 print!("{json}");
                 Ok(Vec::new())
             }
-            Self::Folder(dir) => {
-                let [json_file, md_file] = Self::files(dir, name);
+            Destination::Folder {
+                dir,
+                json: json_file,
+                markdown: md_file,
+            } => {
                 let write = |file: PathBuf, bytes: &[u8]| {
                     std::fs::create_dir_all(dir)
                         .and_then(|()| write_atomic(&file, bytes))
@@ -196,8 +226,8 @@ impl Output {
                         .map_err(|source| DiagnoseError::Write { path: file, source })
                 };
                 Ok(vec![
-                    write(json_file, json.as_bytes())?,
-                    write(md_file, markdown.as_bytes())?,
+                    write(json_file.clone(), json.as_bytes())?,
+                    write(md_file.clone(), markdown.as_bytes())?,
                 ])
             }
         }
@@ -302,5 +332,15 @@ mod tests {
         let sheet = resolved(&dir.path().join("out/r.md")).unwrap();
         assert!(!guard(dir.path().join("out"), &[], &[], &[&sheet]));
         assert!(guard(dir.path().join("out"), &[], &[&input], &[]));
+    }
+
+    #[test]
+    fn a_malformed_input_is_located_never_echoed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("in.json");
+        std::fs::write(&path, r#"{"x": "PRIVATE_FILENAME.md"}"#).unwrap();
+        let err = read_json::<Vec<u32>>(&path).err().unwrap();
+        assert!(matches!(err, DiagnoseError::Parse { line: 1, .. }));
+        assert!(!err.to_string().contains("PRIVATE_FILENAME"));
     }
 }

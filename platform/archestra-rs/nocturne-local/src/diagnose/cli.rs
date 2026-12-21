@@ -7,7 +7,7 @@ use clap::Subcommand;
 use nocturne_core::corpus::Day;
 
 use super::git::Checkout;
-use super::loose_ends::{self, History, OwnerId, Scope, TenantId};
+use super::loose_ends::{self, OwnerId, Scope, TenantId};
 use super::{DiagnoseError, Output, Paths, drift, quotes, read_json, resolved, shadow};
 use crate::artifacts::write_atomic;
 
@@ -184,7 +184,7 @@ fn run_drift(
         repo: repo_id,
     }
     .run(&manifest)?;
-    output.emit("drift", &report, &drift::markdown(&report))
+    output.emit(&report, &drift::markdown(&report))
 }
 
 struct LooseEndsArgs {
@@ -225,19 +225,15 @@ fn run_loose_ends(args: LooseEndsArgs) -> Result<Vec<PathBuf>, DiagnoseError> {
             "--repo follows one repository, but the authorized pieces span several; filter the input to one repository".into(),
         ));
     }
-    let history = checkout
-        .as_ref()
-        .map(|c| History::new(c, &args.repo_ref, gated.cutoff(), args.eval_window_end))
-        .transpose()?;
     let report = loose_ends::diagnose(
         &gated,
         &loose_ends::Options {
             include_quotes: args.include_quotes,
-            history: history.as_ref(),
+            repo: checkout.as_ref().map(|c| (c, args.repo_ref.as_str())),
             eval_window_end: args.eval_window_end,
         },
-    );
-    output.emit("loose-ends", &report, &loose_ends::markdown(&report))
+    )?;
+    output.emit(&report, &loose_ends::markdown(&report))
 }
 
 struct QuotesArgs {
@@ -270,7 +266,7 @@ fn run_quotes(args: QuotesArgs) -> Result<Vec<PathBuf>, DiagnoseError> {
     let checker = quotes::Checker::new(read_json(&args.snapshots)?)
         .map_err(|e| DiagnoseError::Usage(e.to_string()))?;
     let report = quotes::check(&checker, &read_json(&args.records)?, args.samples);
-    let mut written = output.emit("quotes", &report, &quotes::markdown(&report))?;
+    let mut written = output.emit(&report, &quotes::markdown(&report))?;
     let (Some(path), Some((_, run_report))) = (sheet_path, &args.shadow) else {
         return Ok(written);
     };
@@ -282,10 +278,10 @@ fn run_quotes(args: QuotesArgs) -> Result<Vec<PathBuf>, DiagnoseError> {
         path: path.clone(),
         source,
     })?;
-    match output {
+    match output.is_stdout() {
         // stdout holds the report's JSON alone; the sheet's path goes beside it.
-        Output::Stdout => eprintln!("{}", path.display()),
-        Output::Folder(_) => written.push(path),
+        true => eprintln!("{}", path.display()),
+        false => written.push(path),
     }
     Ok(written)
 }

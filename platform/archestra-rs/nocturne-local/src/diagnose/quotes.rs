@@ -74,6 +74,9 @@ pub enum BadSnapshot {
     /// Two rows for one snapshot could carry two decisions: neither is taken.
     #[error("{0} snapshot(s) appear more than once (same piece key and revision)")]
     Repeated(usize),
+    /// Two texts for one prompt: which one the quote cites is unknowable.
+    #[error("a snapshot has prompt U{0} twice")]
+    RepeatedPrompt(u32),
 }
 
 /// Every class, in the report's order.
@@ -129,17 +132,31 @@ impl Checker {
         if repeated > 0 {
             return Err(BadSnapshot::Repeated(repeated));
         }
+        // A refusal is the piece's: one refused revision refuses every revision of the piece.
+        let refused_pieces: std::collections::BTreeSet<String> = input
+            .snapshots
+            .iter()
+            .filter(|s| s.authorization != Authorization::Authorized)
+            .map(|s| s.piece_key.clone())
+            .collect();
         let mut snapshots = BTreeMap::new();
         for s in input.snapshots {
+            let refused = refused_pieces.contains(&s.piece_key);
             let key = SnapshotKey {
                 piece_key: s.piece_key,
                 revision: s.revision,
             };
-            let snapshot = match s.authorization {
-                Authorization::Authorized => {
+            let snapshot = match (s.authorization, refused) {
+                (Authorization::Authorized, false) => {
                     let prompts: Vec<PromptIn> =
                         serde_json::from_str(s.prompts.get()).map_err(BadSnapshot::Prompts)?;
-                    Snapshot::Authorized(prompts.into_iter().map(|p| (p.ordinal, p.text)).collect())
+                    let mut by_ordinal = BTreeMap::new();
+                    for p in prompts {
+                        if by_ordinal.insert(p.ordinal, p.text).is_some() {
+                            return Err(BadSnapshot::RepeatedPrompt(p.ordinal));
+                        }
+                    }
+                    Snapshot::Authorized(by_ordinal)
                 }
                 _ => Snapshot::Refused,
             };
@@ -194,23 +211,27 @@ struct Match {
 }
 
 /// Where `quote` sits in `prompt`, if it does: verbatim, or word for word with each `...`
-/// standing for any gap. Misleading unless some placement lies in the person's own words with
-/// no negation just before it and none in a gap the quote elided ("Please ... deploy" of
-/// "Please do not deploy").
+/// standing for any gap. Each placement is judged on its own: it is faithful when it lies in
+/// the person's own words with no negation just before it and none in a gap the quote elided
+/// ("Please ... deploy" of "Please do not deploy"); exact only when that faithful placement
+/// is verbatim. Misleading when no placement is faithful.
 fn matched(prompt: &str, quote: &str) -> Option<Match> {
-    let exact = prompt.contains(quote);
     let segments: Vec<Vec<String>> = quote
         .split("...")
         .flat_map(|s| s.split('\u{2026}'))
         .map(words)
         .filter(|w| !w.is_empty())
         .collect();
-    let all = words(prompt);
-    if !exact && placements(&all, &segments).next().is_none() {
+    if !prompt.contains(quote) && placements(&words(prompt), &segments).is_empty() {
         return None;
     }
-    let own = words(&own_words(prompt));
-    let faithful = placements(&own, &segments).any(|spans| {
+    let own_text = own_words(prompt);
+    let exact = own_text.match_indices(quote).any(|(at, _)| {
+        let before = words(&own_text[..at]);
+        !negated(&before, before.len())
+    });
+    let own = words(&own_text);
+    let faithful = placements(&own, &segments).iter().any(|spans| {
         let before = spans
             .first()
             .is_some_and(|(start, _)| !negated(&own, *start));
@@ -219,29 +240,33 @@ fn matched(prompt: &str, quote: &str) -> Option<Match> {
     });
     Some(Match {
         exact,
-        misleading: !faithful,
+        misleading: !(exact || faithful),
     })
 }
 
 /// Every placement of `segments` in order: each start of the first, the rest placed at their
-/// next occurrence after it; each as the segments' `(start, end)` word spans.
-fn placements<'a>(
-    haystack: &'a [String],
-    segments: &'a [Vec<String>],
-) -> impl Iterator<Item = Vec<(usize, usize)>> + 'a {
-    (0..haystack.len()).filter_map(move |start| {
-        let (first, rest) = segments.split_first()?;
-        if !haystack[start..].starts_with(first) {
-            return None;
-        }
+/// next occurrence after it; each as the segments' `(start, end)` word spans. Once the rest
+/// cannot follow one start, no later start can do better: the search stops there.
+fn placements(haystack: &[String], segments: &[Vec<String>]) -> Vec<Vec<(usize, usize)>> {
+    let Some((first, rest)) = segments.split_first() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let mut from_start = 0;
+    while let Some(offset) = find(&haystack[from_start..], first) {
+        let start = from_start + offset;
         let mut spans = vec![(start, start + first.len())];
         for segment in rest {
-            let from = spans.last()?.1;
-            let at = from + find(&haystack[from..], segment)?;
-            spans.push((at, at + segment.len()));
+            let from = spans[spans.len() - 1].1;
+            match find(&haystack[from..], segment) {
+                Some(at) => spans.push((from + at, from + at + segment.len())),
+                None => return found,
+            }
         }
-        Some(spans)
-    })
+        found.push(spans);
+        from_start = start + 1;
+    }
+    found
 }
 
 #[derive(Debug, Serialize)]
@@ -251,8 +276,8 @@ pub struct Sample {
     pub problem: String,
     pub quote: String,
     pub cited: Vec<u32>,
-    /// The cited prompts, cut short, for the person auditing the class.
-    pub cited_text: Vec<String>,
+    /// The cited prompts, cut short, one per cited ordinal: none where the snapshot lacks it.
+    pub cited_text: Vec<Option<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -296,8 +321,11 @@ pub fn check(checker: &Checker, records: &Records, per_class: usize) -> Report {
                     cited_text: problem
                         .prompts
                         .iter()
-                        .filter_map(|n| prompts.get(n))
-                        .map(|t| t.chars().take(SAMPLE_PROMPT_CHARS).collect())
+                        .map(|n| {
+                            prompts
+                                .get(n)
+                                .map(|t| t.chars().take(SAMPLE_PROMPT_CHARS).collect())
+                        })
                         .collect(),
                 },
             ));
@@ -567,5 +595,58 @@ mod tests {
             samples[0].problem.clone()
         };
         assert_eq!(pick(["p1", "p2"]), pick(["p2", "p1"]));
+    }
+
+    #[test]
+    fn a_refused_revision_refuses_every_revision_and_repeated_prompts_are_refused() {
+        let input: Snapshots = serde_json::from_value(json!({"snapshots": [
+            {"piece_key": "s1", "revision": "r1", "authorization": "authorized",
+             "prompts": [{"ordinal": 3, "text": "Please run the migration before the tests."}]},
+            {"piece_key": "s1", "revision": "r2", "authorization": "withdrawn", "prompts": []},
+        ]}))
+        .unwrap();
+        let c = Checker::new(input).unwrap();
+        assert_eq!(
+            class(&c, "run the migration before", &[3]),
+            QuoteClass::UnverifiableSource
+        );
+        let input: Snapshots = serde_json::from_value(json!({"snapshots": [
+            {"piece_key": "s", "revision": "r", "authorization": "authorized",
+             "prompts": [{"ordinal": 3, "text": "a"}, {"ordinal": 3, "text": "b"}]},
+        ]}))
+        .unwrap();
+        assert!(matches!(
+            Checker::new(input),
+            Err(BadSnapshot::RepeatedPrompt(3))
+        ));
+    }
+
+    #[test]
+    fn exact_credit_comes_only_from_a_faithful_occurrence() {
+        let input: Snapshots = serde_json::from_value(json!({"snapshots": [{
+            "piece_key": "s1", "revision": "r1", "authorization": "authorized",
+            "prompts": [{"ordinal": 1, "text": "Never run the seed script. Okay, RUN THE SEED SCRIPT now."}],
+        }]}))
+        .unwrap();
+        let c = Checker::new(input).unwrap();
+        assert_eq!(
+            class(&c, "run the seed script", &[1]),
+            QuoteClass::NormalizedMatch
+        );
+    }
+
+    #[test]
+    fn a_missing_cited_prompt_keeps_its_place_in_the_sample() {
+        let records: Records = serde_json::from_value(json!({"records": [
+            {"piece_key": "s1", "revision": "r1", "problems": [
+                {"id": "p1", "what": "", "quote": "made up words entirely here", "skill": "", "needed": "", "prompts": [9, 3]},
+            ]},
+        ]}))
+        .unwrap();
+        let report = check(&checker("authorized"), &records, 5);
+        let sample = &report.samples[&QuoteClass::UnverifiableSource][0];
+        assert_eq!(sample.cited, vec![9, 3]);
+        assert!(sample.cited_text[0].is_none());
+        assert!(sample.cited_text[1].is_some());
     }
 }

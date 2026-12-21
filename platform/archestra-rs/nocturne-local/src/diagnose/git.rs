@@ -161,13 +161,42 @@ impl Checkout {
         Ok(lines(&out).next().map(Commit))
     }
 
-    /// The text of the file at exactly `path` in `commit`, no symlink followed.
-    pub fn show(&self, commit: &Commit, path: &RepoPath) -> Result<Option<String>, DiagnoseError> {
-        let spec = format!("{}:{}", commit.as_str(), path.as_str());
-        let answer = self.run(&["cat-file", "blob", &spec])?;
-        Ok(match answer.code {
-            Some(0) => Some(String::from_utf8_lossy(&answer.stdout).into_owned()),
-            _ => None,
+    /// The text of the regular file `path` names in `commit`, every symlink on the way followed
+    /// in that commit's own tree, entry by entry: no whole tree is listed.
+    pub fn read_at(
+        &self,
+        commit: &Commit,
+        path: &RepoPath,
+    ) -> Result<Option<String>, DiagnoseError> {
+        let mut lookup = |p: &RepoPath| self.entry_at(commit, p);
+        match resolve_with(self, path, &mut lookup)? {
+            Resolved::File(file) => match lookup(&file)? {
+                Lookup::File(Node::Blob(oid)) => self.blob(&oid).map(Some),
+                _ => Ok(None),
+            },
+            Resolved::Dir(_) | Resolved::Missing | Resolved::Escapes => Ok(None),
+        }
+    }
+
+    /// What exactly `path` is in `commit`.
+    fn entry_at(&self, commit: &Commit, path: &RepoPath) -> Result<Lookup, DiagnoseError> {
+        let out = self.ok(&[
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            commit.as_str(),
+            "--",
+            path.as_str(),
+        ])?;
+        let record = String::from_utf8_lossy(&out);
+        let Some((meta, _)) = record.split('\0').next().and_then(|r| r.split_once('\t')) else {
+            return Ok(Lookup::Absent);
+        };
+        let mut meta = meta.split(' ');
+        Ok(match (meta.next(), meta.next(), meta.next()) {
+            (Some("040000"), _, _) => Lookup::Dir,
+            (Some(mode), _, Some(oid)) => Lookup::File(node(mode, oid)),
+            _ => Lookup::Absent,
         })
     }
 
@@ -187,12 +216,7 @@ impl Checkout {
             let Ok(path) = RepoPath::try_from(path.to_owned()) else {
                 continue;
             };
-            let node = match mode {
-                "120000" => Node::Symlink(oid.to_owned()),
-                "100644" | "100755" => Node::Blob(oid.to_owned()),
-                _ => Node::Other,
-            };
-            nodes.insert(path, node);
+            nodes.insert(path, node(mode, oid));
         }
         Ok(Tree { nodes })
     }
@@ -281,7 +305,22 @@ pub enum Walk {
     Descendants,
 }
 
-#[derive(Debug)]
+fn node(mode: &str, oid: &str) -> Node {
+    match mode {
+        "120000" => Node::Symlink(oid.to_owned()),
+        "100644" | "100755" => Node::Blob(oid.to_owned()),
+        _ => Node::Other,
+    }
+}
+
+/// What one path is in a commit.
+enum Lookup {
+    File(Node),
+    Dir,
+    Absent,
+}
+
+#[derive(Clone, Debug)]
 enum Node {
     Blob(String),
     Symlink(String),
@@ -307,47 +346,66 @@ pub enum Resolved {
 /// Enough for any real chain of links; a loop gives up here rather than spinning.
 const SYMLINK_HOPS: usize = 40;
 
-impl Tree {
-    /// Follows `path` one component at a time, as the filesystem would: a symlink met on the
-    /// way is replaced by its target before any later `..` applies.
-    pub fn resolve(&self, checkout: &Checkout, path: &RepoPath) -> Result<Resolved, DiagnoseError> {
-        let mut queue: VecDeque<String> = path.as_str().split('/').map(str::to_owned).collect();
-        let mut done: Vec<String> = Vec::new();
-        let mut hops = 0;
-        while let Some(part) = queue.pop_front() {
-            match part.as_str() {
-                "" | "." => {}
-                ".." => {
-                    if done.pop().is_none() {
-                        return Ok(Resolved::Escapes);
-                    }
+/// Follows `path` one component at a time, as the filesystem would: a symlink met on the way is
+/// replaced by its target before any later `..` applies, and every component with more after it
+/// must be a folder (a missing one is not skipped over by a later `..`).
+fn resolve_with(
+    checkout: &Checkout,
+    path: &RepoPath,
+    lookup: &mut impl FnMut(&RepoPath) -> Result<Lookup, DiagnoseError>,
+) -> Result<Resolved, DiagnoseError> {
+    let mut queue: VecDeque<String> = path.as_str().split('/').map(str::to_owned).collect();
+    let mut done: Vec<String> = Vec::new();
+    let mut hops = 0;
+    while let Some(part) = queue.pop_front() {
+        match part.as_str() {
+            "" | "." => {}
+            ".." => {
+                if done.pop().is_none() {
+                    return Ok(Resolved::Escapes);
                 }
-                name => {
-                    done.push(name.to_owned());
-                    let Some(Node::Symlink(oid)) = self.nodes.get(&RepoPath(done.join("/"))) else {
-                        continue;
-                    };
-                    hops += 1;
-                    let target = checkout.blob(oid)?;
-                    let target = target.trim_end_matches('\n');
-                    if hops > SYMLINK_HOPS || target.starts_with('/') {
-                        return Ok(Resolved::Escapes);
+            }
+            name => {
+                done.push(name.to_owned());
+                let more = queue.iter().any(|p| !matches!(p.as_str(), "" | "."));
+                match (lookup(&RepoPath(done.join("/")))?, more) {
+                    (Lookup::File(Node::Symlink(oid)), _) => {
+                        hops += 1;
+                        let target = checkout.blob(&oid)?;
+                        let target = target.trim_end_matches('\n');
+                        if hops > SYMLINK_HOPS || target.starts_with('/') {
+                            return Ok(Resolved::Escapes);
+                        }
+                        done.pop();
+                        for c in target.split('/').rev() {
+                            queue.push_front(c.to_owned());
+                        }
                     }
-                    done.pop();
-                    for c in target.split('/').rev() {
-                        queue.push_front(c.to_owned());
-                    }
+                    (Lookup::Dir, _) | (Lookup::File(_), false) => {}
+                    (Lookup::File(_), true) | (Lookup::Absent, _) => return Ok(Resolved::Missing),
                 }
             }
         }
-        // The repository root itself is no file or folder a premise can name.
-        let Ok(current) = RepoPath::try_from(done.join("/")) else {
-            return Ok(Resolved::Escapes);
-        };
-        Ok(match self.nodes.get(&current) {
-            Some(_) => Resolved::File(current),
-            None if self.files_under(&current).next().is_some() => Resolved::Dir(current),
-            None => Resolved::Missing,
+    }
+    // The repository root itself is no file or folder a premise can name.
+    let Ok(current) = RepoPath::try_from(done.join("/")) else {
+        return Ok(Resolved::Escapes);
+    };
+    Ok(match lookup(&current)? {
+        Lookup::File(_) => Resolved::File(current),
+        Lookup::Dir => Resolved::Dir(current),
+        Lookup::Absent => Resolved::Missing,
+    })
+}
+
+impl Tree {
+    pub fn resolve(&self, checkout: &Checkout, path: &RepoPath) -> Result<Resolved, DiagnoseError> {
+        resolve_with(checkout, path, &mut |p: &RepoPath| {
+            Ok(match self.nodes.get(p) {
+                Some(node) => Lookup::File(node.clone()),
+                None if self.files_under(p).next().is_some() => Lookup::Dir,
+                None => Lookup::Absent,
+            })
         })
     }
 
@@ -463,6 +521,8 @@ mod tests {
         repo.write("pkg/package.json", "{}");
         repo.link("link", "packages/sub");
         repo.link("app", "link/../pkg");
+        repo.write("platform/real.json", "{}");
+        repo.link("platform/package.json", "missing/../real.json");
         let id = repo.commit("links", "2025-01-02");
         let checkout = Checkout::open(repo.path()).unwrap();
         let tree = checkout.tree(&checkout.commit(&id).unwrap()).unwrap();
@@ -480,6 +540,11 @@ mod tests {
         assert_eq!(
             tree.resolve(&checkout, &path("abs/passwd")).unwrap(),
             Resolved::Escapes
+        );
+        assert_eq!(
+            tree.resolve(&checkout, &path("platform/package.json"))
+                .unwrap(),
+            Resolved::Missing
         );
         assert_eq!(
             tree.resolve(&checkout, &path("app/package.json")).unwrap(),

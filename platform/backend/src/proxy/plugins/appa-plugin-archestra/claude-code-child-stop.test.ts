@@ -2632,8 +2632,13 @@ delta = {}
     agentId: string,
     callId: string,
     name: string,
+    headers: Record<string, string> = {},
   ) => {
-    const context = root.request({ agentId, messages: [skillOpening()] });
+    const context = root.request({
+      agentId,
+      headers,
+      messages: [skillOpening()],
+    });
     await root.plugin.onSessionInit(context);
     await root.plugin.onToolResults({ ...context, toolResults: [] });
     const outcome = await root.plugin.onToolCalls(
@@ -2751,6 +2756,133 @@ delta = {}
       expect(await skillCall(narrowed, "s1", "toolu-publish", "Publish")).toBe(
         false,
       );
+    },
+  );
+
+  ledgerTest(
+    "a skill a subagent forks starts from that subagent's label, not the root's",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: SKILL_POLICY, tools: SKILL_TOOLS },
+      );
+      const agent = await root.spawnChild({
+        context: root.parent,
+        callId: "toolu-spawn",
+        agentId: "a1",
+        history: [root.task()],
+        // A deferred return, so the subagent may narrow its own label.
+        declare: null,
+      });
+      await root.plugin.onCleanup(root.parent);
+      /** One request of the subagent a1 that proposes `name`, after `rounds`. */
+      const agentCall = async (
+        callId: string,
+        name: string,
+        rounds: unknown[] = [],
+        results: LlmProxyToolResultsContext["toolResults"] = [],
+      ) => {
+        const context = root.request({
+          agentId: "a1",
+          messages: [agent.opening(), ...rounds],
+        });
+        await root.plugin.onSessionInit(context);
+        await root.plugin.onToolResults({ ...context, toolResults: results });
+        const outcome = await root.plugin.onToolCalls(
+          toolCalls(context, [{ id: callId, name, arguments: {} }]),
+        );
+        await root.plugin.onCleanup(context);
+        return (
+          outcome?.decision === "allow" &&
+          outcome.toolCalls.some(
+            (call) => call.id === callId && call.name === name,
+          )
+        );
+      };
+      // The subagent reads the payroll, consenting to the narrowing.
+      expect(await agentCall("toolu-read-1", "ReadSalaries")).toBe(false);
+      const offers = await root.offersFor("toolu-read-1");
+      expect(offers).toHaveLength(1);
+      const consented = await root.remedy(
+        "toolu-consent",
+        { offer_id: offers[0].offer_id },
+        "a1",
+      );
+      expect(consented.result.isError).toBeFalsy();
+      expect(await agentCall("toolu-read-2", "ReadSalaries")).toBe(true);
+      expect(
+        await agentCall(
+          "toolu-agent-publish",
+          "Publish",
+          toolRound("toolu-read-2", "ReadSalaries", "3 above band"),
+          [toolResult("toolu-read-2", "ReadSalaries", "3 above band")],
+        ),
+      ).toBe(false);
+
+      // The proxy reads its sessions from the database the runtime writes;
+      // here the runtime writes a ledger of its own.
+      await mirrorLedgerSessions(root.organizationId);
+      // Its skill holds its label; a skill the root forks holds the root's.
+      expect(
+        await skillCall(root, "s1", "toolu-publish", "Publish", {
+          "x-claude-code-parent-agent-id": "a1",
+        }),
+      ).toBe(false);
+      expect(await skillCall(root, "s2", "toolu-publish", "Publish")).toBe(
+        true,
+      );
+      const launchedOn = new Map(
+        (await launches(root)).map((row) => [
+          row.operation_id,
+          String(row.session_id),
+        ]),
+      );
+      expect(launchedOn.get("call:host-launch-s1")).toMatch(/:a1$/);
+      expect(launchedOn.get("call:host-launch-s2")).not.toMatch(/:a1$/);
+    },
+  );
+
+  ledgerTest(
+    "a skill a subagent forks no longer holds that subagent's stop once it ends",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: SKILL_POLICY, tools: SKILL_TOOLS },
+      );
+      const agent = await root.spawnChild({
+        context: root.parent,
+        callId: "toolu-spawn",
+        agentId: "a1",
+        history: [root.task()],
+      });
+      await root.plugin.onCleanup(root.parent);
+      await mirrorLedgerSessions(root.organizationId);
+
+      // The skill's subagent answers; the client shows it to a1 as the
+      // result of a1's own Skill call, never to the launch the proxy made.
+      const skill = await exchange(
+        root.plugin,
+        root.request({
+          agentId: "s1",
+          headers: { "x-claude-code-parent-agent-id": "a1" },
+          messages: [skillOpening()],
+        }),
+        "The diff looks fine.",
+      );
+      expect(skill.reply).toEqual({
+        decision: "release",
+      });
+
+      const reply = "The build needs Python 3.12.";
+      const finished = await exchange(
+        root.plugin,
+        root.request({ agentId: "a1", messages: [agent.opening()] }),
+        reply,
+      );
+      expect(finished.reply).toEqual({
+        decision: "replace",
+        responseText: agent.childReturn(reply),
+      });
     },
   );
 
@@ -3150,6 +3282,7 @@ async function startRoot(
       )?.decision as { defers_return?: boolean } | undefined
     )?.defers_return === true;
   return {
+    organizationId,
     plugin,
     request,
     task,
@@ -3235,6 +3368,35 @@ async function exchange(
   });
   await plugin.onCleanup(context);
   return { reported, reply };
+}
+
+/** The runtime's sessions of an organization, copied from its ledger into the proxy's database. */
+async function mirrorLedgerSessions(organizationId: string) {
+  const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
+  if (!databaseUrl) throw new Error("Isolated native test ledger required");
+  const ledger = new Client({ connectionString: databaseUrl });
+  await ledger.connect();
+  try {
+    const { rows } = await ledger.query(
+      "SELECT actor, root, caller_id, session_id, parent_id, start_decision FROM openappa_sessions WHERE organization_id = $1",
+      [organizationId],
+    );
+    for (const row of rows)
+      await database.default
+        .insert(database.schema.openappaSessionsTable)
+        .values({
+          actor: row.actor,
+          root: row.root,
+          organizationId,
+          callerId: row.caller_id,
+          sessionId: row.session_id,
+          parentId: row.parent_id,
+          startDecision: row.start_decision,
+        })
+        .onConflictDoNothing();
+  } finally {
+    await ledger.end();
+  }
 }
 
 /** Compile the policy here, then copy it with its organization to the ledger. */

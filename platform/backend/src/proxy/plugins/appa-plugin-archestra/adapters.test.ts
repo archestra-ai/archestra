@@ -29,23 +29,38 @@ describe("APPA child trajectory adapters", () => {
   const chat = new AppaChatAdapter();
 
   describe("a Claude Code skill that forks", () => {
-    /** How Claude Code opens a forked skill's subagent: reminders, then the skill. */
-    const opening = (skill: string) => ({
-      messages: [
+    const REMINDER = {
+      type: "text",
+      text: "<system-reminder>\nContext.\n</system-reminder>",
+    };
+    /** Claude Code lists the skills in a system message after the opening. */
+    const listing = (...skills: string[]) => ({
+      role: "system",
+      content: [
         {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: "<system-reminder>\nContext.\n</system-reminder>",
-            },
-            {
-              type: "text",
-              text: `Base directory for this skill: ${skill}\n\nReview the diff.\n`,
-            },
-          ],
+          type: "text",
+          text: `Tools are listed above.\n\nThe following skills are available for use with the Skill tool:\n\n${skills.map((skill) => `- ${skill}: Does ${skill}`).join("\n")}\n\nMore context follows.`,
         },
       ],
+    });
+    /** How Claude Code opens a forked skill's subagent: reminders, then the skill. */
+    const launch = (folder: string, ...rest: unknown[]) => ({
+      headers: {},
+      requestBody: {
+        messages: [
+          {
+            role: "user",
+            content: [
+              REMINDER,
+              {
+                type: "text",
+                text: `Base directory for this skill: ${folder}\n\nReview the diff.\n`,
+              },
+            ],
+          },
+          ...rest,
+        ],
+      },
     });
 
     test.each([
@@ -55,24 +70,84 @@ describe("APPA child trajectory adapters", () => {
         "/repo/.claude/skills/review/",
         "review",
       ],
-      ["a plugin skill", "/home/me/.claude/plugins/tools/skills/lint", "lint"],
       ["a Windows folder", "C:\\Users\\me\\.claude\\skills\\triage", "triage"],
     ])("names %s by its folder", (_name, folder, skill) => {
-      expect(claudeCode.hostLaunchedSpawn(opening(folder))).toEqual({
+      expect(claudeCode.hostLaunchedSpawn(launch(folder))).toEqual({
         tool: "Skill",
         arguments: { skill },
+      });
+    });
+
+    test("names a plugin's skill as its Skill calls do", () => {
+      expect(
+        claudeCode.hostLaunchedSpawn(
+          launch(
+            "/home/me/.claude/plugins/cache/market/codex/1.0.0/skills/rescue",
+            listing("review", "codex:rescue"),
+          ),
+        ),
+      ).toEqual({ tool: "Skill", arguments: { skill: "codex:rescue" } });
+    });
+
+    test("tells skills that share a folder name apart by where they load from", () => {
+      const listed = listing("rescue", "codex:rescue", "other:rescue");
+      expect(
+        claudeCode.hostLaunchedSpawn(
+          launch(
+            "/home/me/.claude/plugins/cache/market/codex/1.0.0/skills/rescue",
+            listed,
+          ),
+        )?.arguments,
+      ).toEqual({ skill: "codex:rescue" });
+      expect(
+        claudeCode.hostLaunchedSpawn(
+          launch("/repo/.claude/skills/rescue", listed),
+        )?.arguments,
+      ).toEqual({ skill: "rescue" });
+    });
+
+    test("refuses a skill it cannot tell from another, without a retry", () => {
+      const refused = (() => {
+        try {
+          claudeCode.hostLaunchedSpawn(
+            launch(
+              "/tmp/plugin-dir/skills/rescue",
+              listing("codex:rescue", "other:rescue"),
+            ),
+          );
+        } catch (error) {
+          return error;
+        }
+      })();
+      expect(refused).toBeInstanceOf(ApiError);
+      expect(refused).toMatchObject({ statusCode: 409, shouldRetry: false });
+    });
+
+    test("names the subagent that forked the skill", () => {
+      expect(
+        claudeCode.hostLaunchedSpawn({
+          ...launch("/repo/.claude/skills/review"),
+          headers: { "x-claude-code-parent-agent-id": "a33b19043c214a309" },
+        }),
+      ).toEqual({
+        tool: "Skill",
+        arguments: { skill: "review" },
+        spawnerNativeId: "a33b19043c214a309",
       });
     });
 
     test("reads the opening sent as one string", () => {
       expect(
         claudeCode.hostLaunchedSpawn({
-          messages: [
-            {
-              role: "user",
-              content: "Base directory for this skill: /repo/skills/review",
-            },
-          ],
+          headers: {},
+          requestBody: {
+            messages: [
+              {
+                role: "user",
+                content: "Base directory for this skill: /repo/skills/review",
+              },
+            ],
+          },
         }),
       ).toEqual({ tool: "Skill", arguments: { skill: "review" } });
     });
@@ -81,6 +156,24 @@ describe("APPA child trajectory adapters", () => {
       [
         "an agent's own prompt",
         { messages: [{ role: "user", content: "Audit the triggers." }] },
+      ],
+      [
+        "a skill header after the opening's first text",
+        {
+          messages: [
+            {
+              role: "user",
+              content: [
+                REMINDER,
+                { type: "text", text: "Audit the triggers." },
+                {
+                  type: "text",
+                  text: "Base directory for this skill: /repo/skills/review",
+                },
+              ],
+            },
+          ],
+        },
       ],
       [
         "a skill header past the opening message",
@@ -117,7 +210,9 @@ describe("APPA child trajectory adapters", () => {
       ],
       ["no messages", {}],
     ])("is no launch for %s", (_name, body) => {
-      expect(claudeCode.hostLaunchedSpawn(body)).toBeUndefined();
+      expect(
+        claudeCode.hostLaunchedSpawn({ headers: {}, requestBody: body }),
+      ).toBeUndefined();
     });
   });
 

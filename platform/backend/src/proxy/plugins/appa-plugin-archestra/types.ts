@@ -142,6 +142,11 @@ export type AppaChildTrajectory = {
 export type AppaHostLaunchedSpawn = {
   tool: string;
   arguments: Record<string, unknown>;
+  /**
+   * The native id of the subagent that launched the child, when a subagent
+   * did rather than the session's root.
+   */
+  spawnerNativeId?: string;
 };
 
 /**
@@ -355,7 +360,9 @@ export type AppaClientAdapter = {
    * `context: fork`): the tool the parent's policy rules it as, with its
    * arguments. Undefined for any other request.
    */
-  hostLaunchedSpawn?(requestBody: unknown): AppaHostLaunchedSpawn | undefined;
+  hostLaunchedSpawn?(
+    context: AppaMatchContext,
+  ): AppaHostLaunchedSpawn | undefined;
   /**
    * Classifies a native spawn launch result. A successful launch stays
    * pending until the child binds the prepared fork. A failed launch closes

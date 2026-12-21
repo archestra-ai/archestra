@@ -1210,7 +1210,9 @@ export async function releaseHostLaunchedSpawn(params: {
   callId: string;
   tool: string;
   arguments: Record<string, unknown>;
-}): Promise<{ released: true } | { released: false; reason: string }> {
+}): Promise<
+  { released: true } | { released: false; reason: string; retryLater?: true }
+> {
   const [policy, principal] = await Promise.all([
     effectivePolicy(params.parent.organization_id, { source: "dispatch" }),
     sessionPrincipal(params.parent),
@@ -1249,7 +1251,52 @@ export async function releaseHostLaunchedSpawn(params: {
     });
     return { released: false, reason: NO_PREPARED_FORK };
   }
-  return { released: false, reason: decisionMessage(decision) };
+  // A fact the check could not obtain decided nothing and left no record of
+  // the call, so asking again later can release it.
+  const outcome = refusalOutcomeOf(decision);
+  return {
+    released: false,
+    reason: decisionMessage(decision),
+    ...(outcome?.kind === "missing_fact" && outcome.retry === "later"
+      ? { retryLater: true as const }
+      : {}),
+  };
+}
+
+/**
+ * Closes, on the parent, a spawn the host started without a spawn call, once
+ * its child has ended. The client shows the parent no result for it, so its
+ * result is reported here, empty, and its fan-out settles with it. A spawn
+ * already closed is left as it is.
+ */
+export async function closeHostLaunchedSpawn(params: {
+  parent: OpenAppaSession;
+  callId: string;
+}): Promise<void> {
+  const [policy, principal] = await Promise.all([
+    effectivePolicy(params.parent.organization_id, { source: "dispatch" }),
+    sessionPrincipal(params.parent),
+  ]);
+  const decision = await dispatchWithPrincipal({
+    session: params.parent,
+    event: {
+      event: "tool_result",
+      tool_call_id: params.callId,
+      output: "",
+      outcome: "success",
+      settle_fan_out: true,
+    },
+    policy,
+    principal,
+  });
+  if (decision.decision === "block" && decision.reason === "no open dispatch")
+    return;
+  if (
+    decision.decision !== "ack" &&
+    decision.decision !== "replace_output" &&
+    decision.decision !== "deliver_value"
+  )
+    throw openappaFailure(new Error(decisionMessage(decision)));
 }
 
 /** Binds the prepared fork before a runtime receives any prompt or file. */

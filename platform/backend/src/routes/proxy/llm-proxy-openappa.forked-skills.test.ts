@@ -1,4 +1,6 @@
 import { vi } from "vitest";
+import db, * as database from "@/database";
+import { openappaActor } from "@/openappa/actor";
 import { describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
 import { native } from "@/test/openappa-native-mock";
@@ -35,7 +37,11 @@ describe("a Claude Code skill that forks a subagent", () => {
       },
     ],
   };
-  const send = (agentId: string | undefined, messages: unknown[]) =>
+  const send = (
+    agentId: string | undefined,
+    messages: unknown[],
+    headers: Record<string, string> = {},
+  ) =>
     h.app.inject({
       method: "POST",
       url: h.url(),
@@ -45,6 +51,7 @@ describe("a Claude Code skill that forks a subagent", () => {
         "user-agent": "claude-cli/2.1.348 (external, cli)",
         "x-claude-code-session-id": lead,
         ...(agentId ? { "x-claude-code-agent-id": agentId } : {}),
+        ...headers,
       },
       payload: h.payload(true, messages),
     });
@@ -191,6 +198,89 @@ describe("a Claude Code skill that forks a subagent", () => {
     expect(h.providerRequests).toHaveLength(0);
     expect(childStarts()).toHaveLength(0);
   });
+
+  test("a skill a subagent forks starts under that subagent, not the root", async () => {
+    answerText();
+    const subagent = "a33b19043c214a309";
+    const opened = await send(undefined, [
+      { role: "user", content: "Audit the triggers with a subagent." },
+    ]);
+    expect(opened.statusCode, opened.body).toBe(200);
+    // The subagent's session, as the runtime records a child of the root.
+    await db.insert(database.schema.openappaSessionsTable).values({
+      actor: openappaActor(scoped(`${lead}:${subagent}`)),
+      root: openappaActor(scoped(lead)),
+      organizationId: h.agent.organizationId,
+      callerId: `user:${h.userId}`,
+      sessionId: scoped(`${lead}:${subagent}`),
+      parentId: scoped(lead),
+      startDecision: { decision: "ack" },
+    });
+    h.events.length = 0;
+
+    const response = await send(child, [skillOpening], {
+      "x-claude-code-parent-agent-id": subagent,
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const [launch] = launches();
+    expect(launch).toMatchObject({
+      session_id: scoped(`${lead}:${subagent}`),
+      parent_id: scoped(lead),
+      spawn: true,
+    });
+    expect(h.events).toContainEqual(
+      expect.objectContaining({
+        event: "session_start",
+        session_id: scoped(`${lead}:${subagent}:${child}`),
+        parent_id: scoped(`${lead}:${subagent}`),
+        spawn_call_id: launchCall,
+      }),
+    );
+    expect(childStarts()).toHaveLength(0);
+  });
+
+  test("a skill forked by a subagent the family does not hold is refused, not started under the root", async () => {
+    answerText();
+
+    const response = await send(child, [skillOpening], {
+      "x-claude-code-parent-agent-id": "a0000000000000000",
+    });
+
+    expect(response.statusCode, response.body).toBe(409);
+    expect(response.headers["x-should-retry"]).toBe("false");
+    expect(launches()).toHaveLength(0);
+    expect(h.providerRequests).toHaveLength(0);
+  });
+
+  test.each([
+    ["later", 503, "true"],
+    ["after_repair", 409, "false"],
+  ])(
+    "a launch refused for a fact not obtained, to retry %s, answers %d",
+    async (retry, status, shouldRetry) => {
+      answerText();
+      runtime((event) =>
+        event.event === "tool_call" &&
+        event.operation_id === `call:${launchCall}`
+          ? {
+              decision: "deny_call",
+              feedback: "[appa] A check this call needs could not be made.",
+              outcomes: ["missing_fact"],
+              deciding: "missing_fact",
+              retry,
+            }
+          : undefined,
+      );
+
+      const response = await send(child, [skillOpening]);
+
+      expect(response.statusCode, response.body).toBe(status);
+      expect(response.headers["x-should-retry"]).toBe(shouldRetry);
+      expect(h.providerRequests).toHaveLength(0);
+      expect(childStarts()).toHaveLength(0);
+    },
+  );
 
   test("a subagent that opens with anything but a skill launches nothing", async () => {
     answerText();

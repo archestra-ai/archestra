@@ -867,8 +867,11 @@ async fn stored_run(
 /// A decision model that answers every triage with `probabilities` (friction, chore, sensitive)
 /// at a reported cost, and no score.
 async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
-    let (friction, chore, sensitive) = probabilities;
-    FakeDecisions::start(Reply::Json(
+    FakeDecisions::start(triaged(probabilities)).await
+}
+
+fn triaged((friction, chore, sensitive): (f64, f64, f64)) -> Reply {
+    Reply::Json(
         200,
         json!({"answers": {
             "friction": {"type": "noul", "noul": friction},
@@ -876,8 +879,7 @@ async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
             "sensitive": {"type": "noul", "noul": sensitive},
         },
         "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),
-    ))
-    .await
+    )
 }
 
 /// Each stored record's session and how many problems it holds.
@@ -922,6 +924,34 @@ async fn a_later_run_reviews_only_what_was_said_since() {
     third.unwrap();
     assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
     assert_eq!(ids(&store), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_deleted_while_its_session_is_mined_again_stays_deleted() {
+    let mut fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    first.unwrap();
+    let project = fixture.tmp.path().join("sessions/-demo");
+    write_sessions(&project, &fixture.repo, &[LATER]);
+    // The person deletes everything once the run has read what is new.
+    let deleting = Arc::clone(&store);
+    let server = FakeDecisions::start_with(move |_| {
+        for record in deleting.records(Page::new(None, None)).unwrap().data {
+            deleting.delete_record(&record.id).unwrap();
+        }
+        triaged((1.0, 0.0, 0.0))
+    })
+    .await;
+    fixture.config.decisions = Some(jev(&server));
+
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
+
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    let counts = second.unwrap().counts;
+    assert_eq!((counts.records, counts.insights), (0, 0));
+    assert_eq!(stored_problems(&store), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]

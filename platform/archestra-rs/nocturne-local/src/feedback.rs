@@ -47,7 +47,6 @@ mod tests {
     fn an_applied_proposal_lands_in_its_own_scope_only() {
         let repo = CanonicalRepo::try_from(REPO.to_owned()).unwrap();
         let landed = [LandedApply {
-            proposal_id: "p".into(),
             change_kind: "rule".into(),
             scope: "personal".into(),
             repo: Some(REPO.into()),

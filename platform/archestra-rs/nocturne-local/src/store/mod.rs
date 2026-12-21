@@ -61,7 +61,8 @@ pub trait Store: Send + Sync {
     /// Takes a piece's record away as `delete_record` does, quotes included; with a `reason` the
     /// piece is withdrawn, so no later run reads it again.
     fn withdraw_piece(&self, piece_key: &str, reason: Option<&str>) -> Result<(), StoreError>;
-    /// Writes the records, replacing those of the same sessions; returns their ids in order.
+    /// Writes the records, replacing those of the same sessions; returns their ids in order. One of
+    /// a piece withdrawn since it was read is left out.
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError>;
     /// Writes the run's insights with their entries; returns their ids in order.
     fn grouper_history(&self) -> Result<GrouperHistory, StoreError>;
@@ -86,7 +87,8 @@ pub trait Store: Send + Sync {
         trajectory_id: &str,
         outcome: &serde_json::Value,
     ) -> Result<(), StoreError>;
-    /// Writes the routed proposals of a run; returns their ids in order.
+    /// Writes the routed proposals of a run; returns their ids in order. One that cites a piece
+    /// withdrawn since is left out.
     fn put_proposals(&self, run_id: &str, proposals: &[Change]) -> Result<Vec<String>, StoreError>;
     fn set_no_change(&self, insight_id: &str, no_change: &NoChange) -> Result<(), StoreError>;
 

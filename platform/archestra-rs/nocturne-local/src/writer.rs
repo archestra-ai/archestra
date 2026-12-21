@@ -63,55 +63,46 @@ impl Writer {
         &self.target.run_id
     }
 
-    pub fn records(&mut self, mined: &[MinedRecord<'_>]) -> Result<(), StoreError> {
-        let rows: Vec<NewRecord> = mined
-            .iter()
-            .map(|m| NewRecord {
-                session_id: m.key.to_owned(),
-                repo: m.canonical.unwrap_or(m.remote).to_owned(),
-                project: nocturne_core::project(m.remote),
-                day: m.day.clone(),
-                title: m.meta.title.clone(),
-                prompts_reviewed: m.prompts_reviewed as i64,
-                miner_version: nocturne_core::MINER_VERSION.to_owned(),
-                tasks: m
-                    .record
-                    .tasks
-                    .iter()
-                    .map(|t| StoredTask {
-                        id: t.id.clone(),
-                        did: t.did.clone(),
-                        skill: optional(&t.skill),
-                        steps: t.steps.clone(),
-                        prompt_hashes: hashes_of(m.prompt_hashes, &t.prompts),
-                    })
-                    .collect(),
-                problems: m
-                    .record
-                    .problems
-                    .iter()
-                    .map(|p| StoredProblem {
-                        id: p.id.clone(),
-                        what: p.what.clone(),
-                        quote: optional(&p.quote),
-                        skill: optional(&p.skill),
-                        needed: optional(&p.needed),
-                        prompt_hashes: hashes_of(m.prompt_hashes, &p.prompts),
-                    })
-                    .collect(),
-                friction: i64::from(m.meta.friction),
-                triage: m.triage.cloned(),
-                miner_state: MinerState {
-                    checkpoint: m.checkpoint.clone(),
-                    record: m.record.clone(),
-                },
-            })
-            .collect();
-        let ids = self.target.store.put_records(&rows)?;
-        for (m, id) in mined.iter().zip(ids) {
-            self.records.insert(m.index, id);
-        }
-        Ok(())
+    /// Stores the piece's record; false when the piece was withdrawn while it was mined.
+    pub fn record(&mut self, m: &MinedRecord<'_>) -> Result<bool, StoreError> {
+        let row = NewRecord {
+            session_id: m.key.to_owned(),
+            repo: m.canonical.unwrap_or(m.remote).to_owned(),
+            project: nocturne_core::project(m.remote),
+            day: m.day.clone(),
+            title: m.meta.title.clone(),
+            prompts_reviewed: m.prompts_reviewed as i64,
+            miner_version: nocturne_core::MINER_VERSION.to_owned(),
+            tasks: (m.record.tasks.iter())
+                .map(|t| StoredTask {
+                    id: t.id.clone(),
+                    did: t.did.clone(),
+                    skill: optional(&t.skill),
+                    steps: t.steps.clone(),
+                    prompt_hashes: hashes_of(m.prompt_hashes, &t.prompts),
+                })
+                .collect(),
+            problems: (m.record.problems.iter())
+                .map(|p| StoredProblem {
+                    id: p.id.clone(),
+                    what: p.what.clone(),
+                    quote: optional(&p.quote),
+                    skill: optional(&p.skill),
+                    needed: optional(&p.needed),
+                    prompt_hashes: hashes_of(m.prompt_hashes, &p.prompts),
+                })
+                .collect(),
+            friction: i64::from(m.meta.friction),
+            triage: m.triage.cloned(),
+            miner_state: MinerState {
+                checkpoint: m.checkpoint.clone(),
+                record: m.record.clone(),
+            },
+        };
+        let stored = self.target.store.put_records(&[row])?.pop();
+        let kept = stored.is_some();
+        self.records.extend(stored.map(|id| (m.index, id)));
+        Ok(kept)
     }
 
     /// The piece's record goes; with a `reason`, for good.

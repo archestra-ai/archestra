@@ -442,7 +442,6 @@ pub struct LabelWithTarget {
 /// A proposal the person applied and has not undone: the local `merged_proposals`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LandedApply {
-    pub proposal_id: String,
     pub change_kind: String,
     /// `personal` or `team`.
     pub scope: String,

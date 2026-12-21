@@ -670,6 +670,17 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
     Ok(Some(summary))
 }
 
+/// The pieces whose evidence was taken away for good.
+fn withdrawn(conn: &Connection) -> Result<BTreeSet<String>, StoreError> {
+    let mut stmt = conn
+        .prepare("SELECT piece_key FROM nocturne_tombstones WHERE user_id = ?1")
+        .map_err(db)?;
+    stmt.query_map([OWNER], |r| r.get(0))
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)
+}
+
 /// Takes the record's entries but `kept` out of every insight, with their quotes; an insight left
 /// with none goes.
 fn leave_insights(tx: &Transaction<'_>, record: &str, kept: &[&str]) -> Result<(), StoreError> {
@@ -697,24 +708,24 @@ fn leave_insights(tx: &Transaction<'_>, record: &str, kept: &[&str]) -> Result<(
             [&insight, &now_iso()],
         )
         .map_err(db)?;
-        keep_linked_quotes(tx, &insight)?;
-        tx.execute(
-            "DELETE FROM nocturne_insights WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM nocturne_insight_entries WHERE insight_id = ?1)",
-            [&insight],
-        )
-        .map_err(db)?;
+        keep_linked(tx, &insight)?;
     }
     Ok(())
 }
 
-/// Keeps only the insight's quotes of entries it has.
-fn keep_linked_quotes(tx: &Transaction<'_>, insight: &str) -> Result<(), StoreError> {
+/// Keeps only the insight's quotes of entries it has, and the insight only if it has any.
+fn keep_linked(tx: &Transaction<'_>, insight: &str) -> Result<(), StoreError> {
     tx.execute(
         "UPDATE nocturne_insights SET quotes = (
            SELECT json_group_array(json(q.value)) FROM json_each(quotes) q WHERE EXISTS (
              SELECT 1 FROM nocturne_insight_entries e WHERE e.insight_id = ?1
                AND e.record_id = json_extract(q.value, '$.recordId') AND e.entry_id = json_extract(q.value, '$.entryId')))
          WHERE id = ?1",
+        [insight],
+    )
+    .map_err(db)?;
+    tx.execute(
+        "DELETE FROM nocturne_insights WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM nocturne_insight_entries WHERE insight_id = ?1)",
         [insight],
     )
     .map_err(db)?;
@@ -915,14 +926,7 @@ impl Store for SqliteStore {
     }
 
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare("SELECT piece_key FROM nocturne_tombstones WHERE user_id = ?1")
-            .map_err(db)?;
-        stmt.query_map([OWNER], |r| r.get(0))
-            .map_err(db)?
-            .collect::<Result<_, _>>()
-            .map_err(db)
+        withdrawn(&self.conn())
     }
 
     fn mined_pieces(&self) -> Result<BTreeMap<String, MinedPiece>, StoreError> {
@@ -981,8 +985,12 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
+        let withdrawn = withdrawn(&tx)?;
         let mut out = Vec::with_capacity(records.len());
         for r in records {
+            if withdrawn.contains(&r.session_id) {
+                continue;
+            }
             let id: String = tx
                 .query_row(
                     "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage, miner_state)
@@ -1164,13 +1172,14 @@ impl Store for SqliteStore {
             for e in &i.entries {
                 added += tx
                     .execute(
-                        "INSERT OR IGNORE INTO nocturne_insight_entries (insight_id, record_id, entry_id, added_run_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        "INSERT OR IGNORE INTO nocturne_insight_entries (insight_id, record_id, entry_id, added_run_id, created_at)
+                         SELECT ?1, id, ?3, ?4, ?5 FROM nocturne_records WHERE id = ?2",
                         params![i.id, e.record_id, e.entry_id, run_id, now],
                     )
                     .map_err(db)?;
             }
-            // A run reads quotes before it asks: evidence withdrawn since is not quoted again.
-            keep_linked_quotes(&tx, &i.id)?;
+            // A run reads its evidence before it asks: what was withdrawn since does not come back.
+            keep_linked(&tx, &i.id)?;
             // An earlier insight that gains an entry is the run's too, and loses its no-change.
             if kept && added > 0 {
                 tx.execute(
@@ -1255,17 +1264,10 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
+        let withdrawn = withdrawn(&tx)?;
         let mut out = Vec::new();
         for p in proposals {
-            let mut insights = Vec::new();
-            for InsightId(insight) in &p.insight_ids {
-                // It has a change now. One whose evidence was withdrawn meanwhile is gone.
-                let sql = "UPDATE nocturne_insights SET no_change = NULL WHERE id = ?1";
-                if tx.execute(sql, [insight]).map_err(db)? > 0 {
-                    insights.push(insight);
-                }
-            }
-            if insights.is_empty() {
+            if p.citations.iter().any(|c| withdrawn.contains(&c.piece_key)) {
                 continue;
             }
             let id = new_id();
@@ -1289,10 +1291,16 @@ impl Store for SqliteStore {
                 ],
             )
             .map_err(db)?;
-            for insight in insights {
+            for InsightId(insight) in &p.insight_ids {
                 tx.execute(
                     "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
                     params![id, insight, now],
+                )
+                .map_err(db)?;
+                // It has a change now.
+                tx.execute(
+                    "UPDATE nocturne_insights SET no_change = NULL WHERE id = ?1",
+                    [insight],
                 )
                 .map_err(db)?;
             }
@@ -1866,7 +1874,7 @@ impl Store for SqliteStore {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT p.id, p.change_kind, p.scope, p.repo, json_extract(p.body, '$.to.path'),
+                "SELECT p.change_kind, p.scope, p.repo, json_extract(p.body, '$.to.path'),
                         coalesce(json_extract(p.body, '$.rationale'), ''), a.updated_at
                  FROM nocturne_applies a JOIN nocturne_proposals p ON p.id = a.proposal_id
                  WHERE a.state = 'done'
@@ -1875,13 +1883,12 @@ impl Store for SqliteStore {
             .map_err(db)?;
         stmt.query_map([], |r| {
             Ok(LandedApply {
-                proposal_id: r.get(0)?,
-                change_kind: r.get(1)?,
-                scope: r.get(2)?,
-                repo: r.get(3)?,
-                path: r.get(4)?,
-                rationale: r.get(5)?,
-                applied_at: r.get(6)?,
+                change_kind: r.get(0)?,
+                scope: r.get(1)?,
+                repo: r.get(2)?,
+                path: r.get(3)?,
+                rationale: r.get(4)?,
+                applied_at: r.get(5)?,
             })
         })
         .map_err(db)?

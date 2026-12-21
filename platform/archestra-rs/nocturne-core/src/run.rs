@@ -801,15 +801,12 @@ impl Machine {
                     .collect()
             };
             let (own, secondary) = (shown(&lane.insights)?, shown(&lane.secondary_insights)?);
-            let mut members: Vec<&str> = Vec::new();
-            for id in own.iter().chain(&secondary).flat_map(|i| &i.entries) {
-                if !members.contains(&id.as_str()) {
-                    members.push(id);
-                }
-            }
+            let mut known = BTreeSet::new();
+            let shown = own.iter().chain(&secondary).flat_map(|i| &i.entries);
+            let mut members = shown.map(String::as_str).filter(|id| known.insert(*id));
             let state = GrouperState::new(GrouperLaneInput {
                 lane: lane.id.clone(),
-                members: entries_of(&mut members.into_iter()),
+                members: entries_of(&mut members),
                 insights: own,
                 secondary_insights: secondary,
                 earlier: entries_of(&mut lane.earlier.iter().map(|key| key.0.as_str())),

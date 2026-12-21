@@ -196,6 +196,7 @@ fn a_deleted_record_is_withdrawn_and_takes_its_emptied_insight_along() {
         .unwrap();
     let both = insight(&store, &run_id, &ids);
     let only_a = insight(&store, &run_id, &ids[..1]);
+    let only_b = insight(&store, &run_id, &ids[1..]);
     assert_eq!(
         store.records(Page::new(None, None)).unwrap().data[0].session_id,
         "sess-b",
@@ -231,17 +232,26 @@ fn a_deleted_record_is_withdrawn_and_takes_its_emptied_insight_along() {
     let kept = store.insight(&both).unwrap().unwrap();
     assert_eq!(kept.summary.description, "revised");
     assert_eq!(kept.quotes, [quote(&ids[1])]);
-    // Nor does a change for it, which keeps none of the others back.
+    let late = insight(&store, &run_id, &ids);
+    assert_eq!(store.insight(&late).unwrap().unwrap().entries.len(), 1);
+    let gone = insight(&store, &run_id, &ids[..1]);
+    assert!(store.insight(&gone).unwrap().is_none());
+    let mined = [record("sess-a", "2026-12-04")];
+    assert!(store.put_records(&mined).unwrap().is_empty());
+    // Nor does a change that cites it, which keeps none of the others back.
     let no_change = NoChange {
         reason: "none".into(),
         category: None,
     };
-    store.set_no_change(&both, &no_change).unwrap();
-    let changes = [&only_a, &both].map(|id| proposal("personal", id, id));
+    let mut changes = [&only_a, &both, &only_b].map(|id| proposal("personal", id, id));
+    changes[2].citations[0].piece_key = "sess-b".into();
+    for id in [&both, &only_b] {
+        store.set_no_change(id, &no_change).unwrap();
+    }
     let stored = store.put_proposals(&run_id, &changes).unwrap();
     assert_eq!(stored.len(), 1);
-    let kept = store.insight(&both).unwrap().unwrap();
-    assert_eq!(kept.no_change, None);
+    let kept = |id: &String| store.insight(id).unwrap().unwrap().no_change;
+    assert_eq!((kept(&both), kept(&only_b)), (Some(no_change), None));
     assert!(store.withdrawn_pieces().unwrap().contains("sess-a"));
     // Mining the same session again replaces its record, keeping its id.
     let again = store

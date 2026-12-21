@@ -33,14 +33,27 @@ fn claude_dir_of(home: &Path, variable: Option<OsString>) -> PathBuf {
     }
 }
 
-/// The `description:` line of a skill's front matter.
+/// The `description:` of a skill's front matter: its line, or the lines of
+/// a YAML block (`>-`, `|`) as one.
 pub(crate) fn description(text: &str) -> String {
     let start: String = text.chars().take(FRONT_MATTER_CHARS).collect();
-    let found = start.lines().find_map(|line| {
-        let value = line.strip_prefix("description:")?.trim();
-        (!value.is_empty()).then_some(value)
-    });
-    let value = found.unwrap_or_default().trim_matches(['"', '\'']);
+    let mut lines = start.lines();
+    let mut found = lines
+        .by_ref()
+        .find_map(|line| {
+            let value = line.strip_prefix("description:")?.trim();
+            (!value.is_empty()).then(|| value.to_owned())
+        })
+        .unwrap_or_default();
+    if found.starts_with(['>', '|']) {
+        found = lines
+            .take_while(|line| line.is_empty() || line.starts_with([' ', '\t']))
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    let value = found.trim_matches(['"', '\'']);
     if value.chars().count() <= DESCRIPTION_CHARS {
         return value.to_owned();
     }
@@ -86,6 +99,10 @@ mod tests {
             "Use when."
         );
         assert_eq!(description("no front matter"), "");
+        assert_eq!(
+            description("---\ndescription: >-\n  Use when\n  needed.\nname: a\n---\n  Steps."),
+            "Use when needed."
+        );
         let long = description(&format!("description: {}", "x".repeat(400)));
         assert_eq!(long.chars().count(), DESCRIPTION_CHARS + 1);
         assert!(long.ends_with('…'));

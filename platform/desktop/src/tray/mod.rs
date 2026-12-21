@@ -62,6 +62,11 @@ mod sessions_watch;
 pub mod snapshot;
 pub mod status;
 mod terminal;
+// The record of the menu is taken on macOS, where the tests against an
+// Archestra that runs drive the tray icon.
+#[cfg(feature = "dev-commands")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod trace;
 #[cfg(windows)]
 mod windows;
 

@@ -8,7 +8,10 @@ import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useBatteryPolicySource } from "@/lib/openappa-batteries.query";
+import {
+  useBatteryPolicySource,
+  useBatterySource,
+} from "@/lib/openappa-batteries.query";
 import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
 import { batteryDisplayName } from "./battery-display-name";
 import { githubRepositoryFileUrl } from "./github-managed-policy-notice";
@@ -50,6 +53,47 @@ export function BatteryPolicySourceView({
     <PolicyFileSource
       file={file}
       name={file ? source.data.name : batteryDisplayName(source.data.name)}
+      entry={source.data.entry}
+      content={source.data.content}
+      onMount={onMount}
+    />
+  );
+}
+
+/**
+ * Read-only source for a battery by its name: the text it adds where a
+ * policy includes it. For a battery another environment's own rules include
+ * and the policy itself does not, which has no include of the policy's to
+ * read.
+ */
+export function NamedBatterySourceView({
+  name,
+  focusLine,
+}: {
+  name: string;
+  focusLine?: number;
+}) {
+  const source = useBatterySource(name);
+  const onMount = useCallback<OnMount>(
+    (editor) => {
+      focusPolicyLine(editor, focusLine);
+    },
+    [focusLine],
+  );
+  if (source.isPending)
+    return <Skeleton className="h-72 w-full rounded-t-none" />;
+  if (source.isError || !source.data)
+    return (
+      <QueryLoadError
+        title="Could not load battery policy source"
+        error={source.error}
+        onRetry={() => source.refetch()}
+      />
+    );
+  return (
+    <PolicyFileSource
+      file={false}
+      name={batteryDisplayName(source.data.name)}
       entry={source.data.entry}
       content={source.data.content}
       onMount={onMount}

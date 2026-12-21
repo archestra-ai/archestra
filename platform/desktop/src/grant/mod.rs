@@ -106,6 +106,13 @@ pub fn keep_token(id: &str, token: &str) -> String {
 /// itself. `None`: the store has it no more (removed by hand, or a store of
 /// another computer): the setup can no longer be named. Reads the store: for
 /// `archestra`, never for the tray icon.
+/// A setup's own token that an earlier build kept in the system store,
+/// which a dev build never reads ([`secrets::dev_build`]): only the release
+/// can revoke its setup.
+pub fn kept_out_of_reach(token: &str) -> bool {
+    token.starts_with(KEPT) && secrets::dev_build()
+}
+
 pub fn kept_token(token: &str) -> Result<Option<String>, GrantError> {
     let Some(id) = token.strip_prefix(KEPT).filter(|id| !id.is_empty()) else {
         return Ok(Some(token.to_owned()));
@@ -316,8 +323,8 @@ pub async fn redeem(
 }
 
 /// A sign-in past its end ([`GrantFile::ends_at`]): revoked in the
-/// deployment, where it answers (one of before gave it no end), and
-/// forgotten here.
+/// deployment (one of before gave it no end), and forgotten here once the
+/// deployment answered.
 async fn end_here_and_there(home: &Path, remote: &Remote, file: &GrantFile) {
     if let Ok(Some(refresh_token)) = file.refresh_token() {
         let form = [
@@ -325,8 +332,23 @@ async fn end_here_and_there(home: &Path, remote: &Remote, file: &GrantFile) {
             ("token_type_hint", "refresh_token"),
             ("client_id", CLIENT_ID),
         ];
-        if let Err(error) = post_form(remote, REVOKE_ROUTE, &form).await {
-            tracing::info!(%error, "the ended sign-in was not revoked in the deployment");
+        // The file keeps the only token that revokes a grant of before,
+        // which lasts 30 days: it goes only once the deployment answered.
+        // RFC 7009: an unknown token answers 200 too, and a 4xx says that the
+        // deployment holds nothing to revoke.
+        match post_form(remote, REVOKE_ROUTE, &form).await {
+            Ok(FormAnswer::Refused { status, .. }) if status >= 500 => {
+                tracing::info!(
+                    status,
+                    "the ended sign-in was not revoked in the deployment: the next run tries again"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::info!(%error, "the ended sign-in was not revoked in the deployment: the next run tries again");
+                return;
+            }
+            Ok(_) => {}
         }
     }
     if let Err(error) = forget_file(home, file) {

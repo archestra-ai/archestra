@@ -220,6 +220,13 @@ impl Remote {
     /// Revokes one setup with the token of its receipt. It revokes the
     /// setup and its skills link, and nothing else of the user.
     pub async fn revoke(&self, token: &str) -> Result<Revoked, RemoteError> {
+        // A dev build cannot read it: the revoke waits for the release
+        // ([`crate::connect::pending`]), and the setup stays revocable.
+        if crate::grant::kept_out_of_reach(token) {
+            return Err(RemoteError::Grant(
+                "a dev build does not read the token of this setup in the Keychain: the release revokes it".to_owned(),
+            ));
+        }
         let receipt_token = token;
         let (token, setup_id) = match self.credential(token).await {
             Ok(credential) => credential,

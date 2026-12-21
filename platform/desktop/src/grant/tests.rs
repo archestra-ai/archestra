@@ -24,6 +24,8 @@ pub(crate) struct Fake {
     pub(crate) devices: Vec<Value>,
     /// Every refresh is refused, as after a revoke.
     revoked_grant: bool,
+    /// The revoke route answers 503, and revokes nothing.
+    revoke_down: bool,
     /// The manifest says that the device takes the grant's tokens
     /// (`grantDevice`). Else the deployment has no manifest.
     grant_device: bool,
@@ -178,6 +180,9 @@ async fn token(State(fake): State<Shared>, body: String) -> (StatusCode, Json<Va
 async fn revoke(State(fake): State<Shared>, body: String) -> StatusCode {
     let fields = form(&body);
     let mut fake = fake.lock().unwrap();
+    if fake.revoke_down {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
     fake.revoked
         .push(fields.get("token").cloned().unwrap_or_default());
     fake.revoked_grant = true;
@@ -983,4 +988,55 @@ fn with_no_sign_in_the_bridge_waits_for_its_set_up() {
     assert!(!contexts.connected().unwrap().is_linked(other.path()));
     assert!(started.0.lock().unwrap().is_empty());
     assert!(fake.lock().unwrap().devices.is_empty());
+}
+
+/// A dev sign-in past its hour, of a deployment that gave it no end, holds
+/// a grant that lasts 30 days: its file goes only once the deployment
+/// revoked it, and a run while the deployment is down tries again later.
+#[test]
+fn an_ended_dev_sign_in_stays_until_the_deployment_revoked_it() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    secrets::memory::be_a_dev_build_in_this_thread();
+    run(redeem(home.path(), &remote, "device", false)).unwrap();
+    let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    file.ends_at = Some(now() - 1);
+    let path = grant_path(home.path(), &origin);
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    fake.lock().unwrap().revoke_down = true;
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(path.exists());
+    assert!(fake.lock().unwrap().revoked.is_empty());
+
+    fake.lock().unwrap().revoke_down = false;
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(!path.exists());
+    assert_eq!(fake.lock().unwrap().revoked.len(), 1);
+}
+
+/// A setup token that an earlier build kept in the Keychain is out of a
+/// dev build's reach: its revoke fails, so it waits for the release, and
+/// the setup stays revocable. The release reads it and revokes it.
+#[test]
+fn a_dev_build_leaves_the_revoke_of_a_kept_setup_token_to_the_release() {
+    let (origin, _fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    secrets::memory::use_system_store_in_this_thread();
+    let kept = keep_token("s-kept", "archestra_cst_kept");
+    assert!(kept.starts_with(KEPT));
+    assert!(!kept_out_of_reach(&kept));
+
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(kept_out_of_reach(&kept));
+    assert!(run(remote.revoke(&kept)).is_err());
+    assert!(!kept_out_of_reach("archestra_cst_plain"));
 }

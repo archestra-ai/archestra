@@ -97,7 +97,9 @@ describe("POST /api/connection-setups", () => {
       url: `/api/connection-setups/script/${token}`,
     });
     expect(script.statusCode, script.body).toBe(200);
-    expect(script.body).toContain("/skills/marketplace.git");
+    expect(script.body).toMatch(
+      /\/skills\/m\/c\/archestra_mkt_[^/]+\/marketplace\.git/,
+    );
     expect(script.body).toContain("syncGrokSkills");
   });
 

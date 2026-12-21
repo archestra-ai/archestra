@@ -84,10 +84,35 @@ export async function resolveMarketplaceViewer(params: {
     };
   }
 
-  const identity = await resolveCredential(credential);
   // A bad credential never falls back to the anonymous view: the caller asked
   // to be someone, and silently serving them less would look like their token
   // worked.
+  return viewerOf(await resolveCredential(credential));
+}
+
+/**
+ * The viewer of a marketplace credential that came in the URL path
+ * (SKILL_MARKETPLACE_CREDENTIAL_PREFIX). Only the credential a connection
+ * setup issues: a personal token, an OAuth token or an API key never belongs
+ * in a URL.
+ */
+export async function resolveMarketplaceViewerFromPath(
+  credential: string,
+): Promise<ResolveViewerResult> {
+  const marketplaceCredential =
+    await SkillMarketplaceCredentialModel.validateToken(credential);
+  return viewerOf(
+    marketplaceCredential && {
+      userId: marketplaceCredential.userId,
+      organizationId: marketplaceCredential.organizationId,
+    },
+  );
+}
+
+/** The viewer of an identity, under the same checks for each way in. */
+async function viewerOf(
+  identity: MarketplaceIdentity | null,
+): Promise<ResolveViewerResult> {
   if (!identity) return { status: "unauthenticated" };
   // Deactivated in the identity provider (SCIM): the credential no longer works.
   if (await UserModel.getSoftDeleted(identity.userId))

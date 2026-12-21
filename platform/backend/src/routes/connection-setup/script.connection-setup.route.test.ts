@@ -35,7 +35,7 @@ import { openaiAdapterFactory } from "@/routes/proxy/adapters/openai";
 import { xaiAdapterFactory } from "@/routes/proxy/adapters/xai";
 import { readVirtualKeyValue } from "@/services/connection-setup";
 import { deriveMarketplaceName } from "@/skills/marketplace/marketplace-name";
-import { resolveMarketplaceViewer } from "@/skills/marketplace/static-marketplace";
+import { resolveMarketplaceViewerFromPath } from "@/skills/marketplace/static-marketplace";
 import {
   accessGrants,
   afterEach,
@@ -947,11 +947,15 @@ describe("GET /api/connection-setups/script/:token", () => {
     // the real virtual key value is injected, no placeholders
     expect(script).toMatch(/arch_[0-9a-f]{64}/);
     expect(script).not.toMatch(/<your-[a-z-]+>/);
-    // A skills-only setup registers the shared marketplace URL with a
-    // credential minted for this user — no snapshot link, so the install stays
-    // current and a member gets the same one command an admin does.
-    expect(script).toContain("/skills/marketplace.git");
-    expect(script).toContain("archestra_mkt_");
+    // A skills-only setup registers the shared marketplace with a credential
+    // minted for this user in the URL path (never the user part, which git
+    // would hand to the user's credential helpers) — no snapshot link, so the
+    // install stays current and a member gets the same one command an admin
+    // does.
+    expect(script).toMatch(
+      /\/skills\/m\/c\/archestra_mkt_[^/'"]+\/marketplace\.git/,
+    );
+    expect(script).not.toMatch(/token:archestra_mkt_/);
     expect(script).not.toContain("/skills/m/archestra_skl_");
     // The credential remembers its setup, so syncs can be told apart by agent.
     const [credential] = await db
@@ -1001,8 +1005,9 @@ describe("GET /api/connection-setups/script/:token", () => {
 
     const response = await fetchScript(rawToken);
     expect(response.statusCode).toBe(200);
-    expect(response.body).toContain("/skills/marketplace.git");
-    expect(response.body).toContain("archestra_mkt_");
+    expect(response.body).toMatch(
+      /\/skills\/m\/c\/archestra_mkt_[^/'"]+\/marketplace\.git/,
+    );
     // no snapshot published on their behalf — that stays admin-only
     expect(
       await SkillShareLinkModel.listByOrganization({ organizationId }),
@@ -1075,10 +1080,11 @@ describe("GET /api/connection-setups/script/:token", () => {
     expect(afterRename).toContain(`SKILLS_MARKETPLACE_NAME='${derived}'`);
   });
 
-  test("the shared marketplace URL carries the token as its password", async ({
+  test("the shared marketplace URL carries the token in its path, never its user part", async ({
     makeAgent,
   }) => {
-    // Some git versions lose a token sent as a username with no password.
+    // git hands a credential in the user part of a URL to the user's
+    // credential helpers (the Keychain on macOS); a token in the path is none.
     const gateway = await makeAgent({
       organizationId,
       agentType: "mcp_gateway",
@@ -1095,18 +1101,20 @@ describe("GET /api/connection-setups/script/:token", () => {
     const response = await fetchScript(rawToken);
     expect(response.statusCode).toBe(200);
     const [cloneUrl] =
-      response.body.match(/https?:\/\/[^\s'"]+\/skills\/marketplace\.git/) ??
-      [];
+      response.body.match(
+        /https?:\/\/[^\s'"]+\/skills\/m\/c\/[^/\s'"]+\/marketplace\.git/,
+      ) ?? [];
     expect(cloneUrl).toBeDefined();
     const url = new URL(cloneUrl as string);
-    expect(url.username).toBe("token");
-    const marketplaceToken = decodeURIComponent(url.password);
+    expect(url.username).toBe("");
+    expect(url.password).toBe("");
+    const marketplaceToken = decodeURIComponent(
+      url.pathname.split("/").at(-2) ?? "",
+    );
     expect(marketplaceToken).toMatch(/^archestra_mkt_/);
 
-    // What git sends from that URL resolves to the user who ran the setup.
-    const result = await resolveMarketplaceViewer({
-      authorization: `Basic ${Buffer.from(`${url.username}:${marketplaceToken}`).toString("base64")}`,
-    });
+    // The credential of that path resolves to the user who ran the setup.
+    const result = await resolveMarketplaceViewerFromPath(marketplaceToken);
     expect(result).toMatchObject({
       status: "ok",
       viewer: { organizationId, userId: user.id },

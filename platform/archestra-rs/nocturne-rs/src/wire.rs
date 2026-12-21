@@ -11,6 +11,7 @@ use nocturne_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
 use nocturne_core::lanes::{Embeddings, ItemVector, LanesInput};
 use nocturne_core::later_edit::BlamePlan;
 use nocturne_core::partition::PoolId;
+use nocturne_core::protect::{Admission, Readmit};
 use nocturne_core::sink::{
     Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
     SinkLedger, TargetRef,
@@ -280,13 +281,22 @@ pub enum CanonicalRepoRequest {
     Canonical(String),
 }
 
-/// `applyEdits`'s input: a file as it is and a proposal's edits, with the growth their fit
-/// allowed; `None` for edits fit before budgets were in tokens.
+/// `applyEdits`'s input: a file as it is (`None`: there is none, or it cannot be read) and a
+/// proposal's edits, with the admission routing kept for them. A proposal routed before
+/// admissions were kept has none, and its fit's growth as `limit`, `None` for edits fit before
+/// budgets were in tokens.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ApplyEditsRequest {
-    pub file: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub file: Option<String>,
     pub edits: Vec<Edit>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub admission: Option<Admission>,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub limit: Option<GrowthLimit>,
 }
 
@@ -296,6 +306,9 @@ pub struct ApplyEditsRequest {
 pub enum ApplyEditsOutcome {
     Applied(Applied),
     Rejected(FitRejection),
+    /// What admission knew of the file no longer holds: the proposal is admitted again, never
+    /// applied as it stands.
+    Readmit(Readmit),
 }
 
 /// `scoreAsk`'s input: a routed proposal and the insights it cites.

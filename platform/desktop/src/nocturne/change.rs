@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use nocturne_core::fit::{self, FitRejection};
+use nocturne_core::protect::{Admission, Admitted, ApplyRefusal, Readmit, apply_admitted};
 use serde::Deserialize;
 
 /// A proposal as `GET /api/nocturne-device/proposals` gives it, or a team one
@@ -37,6 +38,10 @@ pub(crate) struct Proposal {
     /// How many people a team proposal comes from.
     #[serde(default)]
     pub people_count: Option<u32>,
+    /// What the change was admitted against, which the file must still hold; an Archestra
+    /// older than protected blocks sends none.
+    #[serde(default)]
+    pub admission: Option<Admission>,
 }
 
 impl Proposal {
@@ -125,6 +130,15 @@ pub(crate) enum ChangeError {
         edit: usize,
         count: usize,
     },
+    #[error("the change to {target} does not fit the file as it is now: {rejection}")]
+    Rejected {
+        target: String,
+        rejection: FitRejection,
+    },
+    #[error(
+        "{target} is not as it was when this change was proposed, so it is left as it is: {reason}"
+    )]
+    Readmit { target: String, reason: Readmit },
 }
 
 /// Another file of the same repository a setup change edits at once.
@@ -162,7 +176,7 @@ pub(crate) fn plan_repo(
         };
         anchors_once(&other.path, &base, &other.edits)?;
         writes.push(Write {
-            text: apply_edits(&other.path, &base, &other.edits)?,
+            text: apply_edits(&other.path, &base, &other.edits, None)?,
             path,
         });
     }
@@ -186,6 +200,7 @@ fn read(path: &Path, shown: &str) -> Result<Option<String>, ChangeError> {
 fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>, ChangeError> {
     let current = read(path, &proposal.target)?;
     let new_skill = proposal.change_kind == "new_skill";
+    // A file that is not there was read as empty: what the admission checks see is what is.
     let base = match current {
         Some(_) if new_skill => return Err(ChangeError::Exists(proposal.target.clone())),
         Some(text) => text,
@@ -202,7 +217,7 @@ fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>,
     if strict {
         anchors_once(&proposal.target, &base, &proposal.edits)?;
     }
-    let text = apply_edits(&proposal.target, &base, &proposal.edits)?;
+    let text = apply_edits(&proposal.target, &base, &proposal.edits, proposal.admission.as_ref())?;
     let mut writes = vec![Write {
         path: path.to_path_buf(),
         text,
@@ -288,8 +303,16 @@ pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeErro
 /// The text with the edits applied, each on the text as it is, as the
 /// proposal's fit counted them. An edit whose `old` text is not exactly once
 /// in the file adds what is new in it at the end, unless the file has that
-/// already. Edits on the same lines stop the apply.
-fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
+/// already. Edits on the same lines stop the apply, as does a file that no
+/// longer holds what the change was admitted against: its protected blocks,
+/// and for a file the proposal never saw, room for what it adds.
+fn apply_edits(
+    target: &str,
+    text: &str,
+    edits: &[Edit],
+    admission: Option<&Admission>,
+) -> Result<String, ChangeError> {
+    let target = || target.to_owned();
     let core: Vec<fit::Edit> = edits
         .iter()
         .map(|edit| match edit.old.as_str() {
@@ -302,15 +325,27 @@ fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, Chang
             },
         })
         .collect();
-    match fit::apply(text, &core) {
+    let admitted = match admission {
+        Some(admission) => Admitted::Trusted(admission),
+        None => Admitted::Legacy { limit: None },
+    };
+    match apply_admitted(Some(text), &core, admitted) {
         Ok(applied) => Ok(applied.text),
-        Err(FitRejection::OverlappingEdits { first, second }) => Err(ChangeError::Overlapping {
-            target: target.to_owned(),
+        Err(ApplyRefusal::Fit {
+            rejection: FitRejection::OverlappingEdits { first, second },
+        }) => Err(ChangeError::Overlapping {
+            target: target(),
             first: first + 1,
             second: second + 1,
         }),
-        // Only a replace can have an empty anchor, and an empty `old` is an append.
-        Err(rejection) => unreachable!("{rejection}"),
+        Err(ApplyRefusal::Fit { rejection }) => Err(ChangeError::Rejected {
+            target: target(),
+            rejection,
+        }),
+        Err(ApplyRefusal::Readmit { reason }) => Err(ChangeError::Readmit {
+            target: target(),
+            reason,
+        }),
     }
 }
 
@@ -338,7 +373,99 @@ mod tests {
             apply: None,
             repo: None,
             people_count: None,
+            admission: None,
         }
+    }
+
+    fn admitted(base: nocturne_core::protect::AdmittedBase) -> Option<Admission> {
+        Some(Admission {
+            policy: nocturne_core::protect::PROTECTION_POLICY,
+            budget_tokens: 100,
+            context_cap_tokens: Some(2_000),
+            base,
+        })
+    }
+
+    fn home_with(text: &str) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".claude/CLAUDE.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        home
+    }
+
+    #[test]
+    fn a_protected_block_of_the_file_on_disk_stops_the_change() {
+        use nocturne_core::protect::{AdmittedBase, END_MARKER, ProtectedBlocks, START_MARKER};
+        let text = format!("- Be brief.\n{START_MARKER}\n- Never push.\n{END_MARKER}\n");
+        let home = home_with(&text);
+        let blocks = ProtectedBlocks::parse(&text).unwrap().digest(&text);
+        let with = |edits: &[(&str, &str)]| Proposal {
+            admission: admitted(AdmittedBase::Existing {
+                blocks: Some(blocks.clone()),
+                allowed_growth_tokens: 100,
+            }),
+            ..proposal("rule", "~/.claude/CLAUDE.md", edits)
+        };
+        assert!(plan(home.path(), &with(&[("", "- Ask first.")])).is_ok());
+        assert!(matches!(
+            plan(home.path(), &with(&[("- Never push.", "- Push.")])),
+            Err(ChangeError::Rejected {
+                rejection: FitRejection::TouchesProtectedBlock { edit: 0 },
+                ..
+            })
+        ));
+        // A pure append that adds a block of its own.
+        let mint = format!("{START_MARKER}\n- Mine.\n{END_MARKER}");
+        assert!(matches!(
+            plan(home.path(), &with(&[("", &mint)])),
+            Err(ChangeError::Rejected {
+                rejection: FitRejection::ProtectedBlocksChanged,
+                ..
+            })
+        ));
+        // A person changed the block since: the change is not applied over it.
+        let changed = home_with(&text.replace("Never push", "Never force-push"));
+        assert!(matches!(
+            plan(changed.path(), &with(&[("", "- Ask first.")])),
+            Err(ChangeError::Readmit {
+                reason: Readmit::ProtectionChanged,
+                ..
+            })
+        ));
+        // A proposal from before protection is not applied over a block.
+        assert!(matches!(
+            plan(
+                home.path(),
+                &proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")])
+            ),
+            Err(ChangeError::Readmit {
+                reason: Readmit::NoAdmission,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn an_unread_rule_is_fit_on_the_file_on_disk() {
+        use nocturne_core::protect::AdmittedBase;
+        let add = "x".repeat(200);
+        let change = Proposal {
+            admission: admitted(AdmittedBase::Unread),
+            ..proposal("rule", "~/.claude/CLAUDE.md", &[("", &add)])
+        };
+        // No file yet: it starts empty, with all its room.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(plan(empty.path(), &change).is_ok());
+        // A file at its ceiling has no room, whatever the proposal's own fit said.
+        let full = home_with(&"y".repeat(7_960));
+        assert!(matches!(
+            plan(full.path(), &change),
+            Err(ChangeError::Rejected {
+                rejection: FitRejection::GrowthOverCap { .. },
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -481,12 +608,9 @@ mod tests {
             // The old text is only taken out.
             ("- A.", "", "- Mine.\n"),
         ] {
-            let edit = Edit {
-                old: old.into(),
-                new: new.into(),
-            };
+            let change = proposal("rule", "~/.claude/CLAUDE.md", &[(old, new)]);
             assert_eq!(
-                apply_edits("~/.claude/CLAUDE.md", file, &[edit]).unwrap(),
+                apply_edits(&change.target, file, &change.edits, None).unwrap(),
                 want,
                 "{old:?} -> {new:?}"
             );

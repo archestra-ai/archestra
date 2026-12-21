@@ -293,11 +293,13 @@ fn body_of(p: &Proposal) -> Value {
             "destination": f.destination.to_string(),
             "edits": f.edits.iter().map(edit_of).collect::<Vec<_>>(),
             "fit": f.fit,
+            "admission": f.admission,
         })).collect::<Vec<_>>(),
         "grounding": r.grounding,
         "weight": r.weight.value(),
         "budget_tokens": r.budget_tokens.0,
         "fit": r.fit,
+        "admission": r.admission,
         "handoff": r.handoff,
         "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
             "name": r.skill,

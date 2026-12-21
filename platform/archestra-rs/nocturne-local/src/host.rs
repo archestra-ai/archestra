@@ -248,15 +248,25 @@ impl ScopeHost {
                 let result = match &receipt {
                     Receipt::File(resolved) => ResolveTargetResult::Resolved {
                         destination: resolved.destination.to_string(),
-                        base_text: resolved.base.text().to_owned(),
+                        base_state: match resolved.base.state() {
+                            sink::BaseState::Existing => ipc::BaseState::Existing,
+                            sink::BaseState::New => ipc::BaseState::New,
+                            sink::BaseState::Unread => ipc::BaseState::Unread,
+                        },
+                        base_text: match &resolved.base {
+                            sink::Base::Existing { text, .. } => Some(text.clone()),
+                            sink::Base::New => Some(String::new()),
+                            sink::Base::Unread => None,
+                        },
                         base_hash: match &resolved.base {
-                            sink::Base::Existing { hash, .. } => hash.0.clone(),
-                            sink::Base::New | sink::Base::Unread => String::new(),
+                            sink::Base::Existing { hash, .. } => Some(hash.0.clone()),
+                            sink::Base::New | sink::Base::Unread => None,
                         },
                         base_tokens: resolved.base_tokens,
                         context_cap_tokens: resolved.context_cap_tokens,
                         remaining_budget_tokens: resolved.remaining_budget_tokens,
                         remaining_growth_tokens: resolved.remaining_growth_tokens,
+                        protected: protected_lines(resolved.protection.as_ref()),
                         base_mtime: self.base_mtime(resolved),
                     },
                     Receipt::Scope(resolved) => ResolveTargetResult::ResolvedScope {
@@ -842,6 +852,23 @@ impl<L: Llm> Relay<L> {
             },
         };
         serde_json::to_value(reply).map_err(|e| e.to_string())
+    }
+}
+
+/// The protected lines the agent is shown: `None` while they are not known.
+fn protected_lines(protection: Option<&sink::Protection>) -> Option<ipc::ProtectedLines> {
+    match protection? {
+        sink::Protection::Known { ranges, lines, .. } => Some(ipc::ProtectedLines {
+            ranges: ranges
+                .iter()
+                .map(|r| ipc::ProtectedRange {
+                    start: r.start,
+                    end: r.end,
+                })
+                .collect(),
+            lines: *lines,
+        }),
+        sink::Protection::Unknown { .. } => None,
     }
 }
 

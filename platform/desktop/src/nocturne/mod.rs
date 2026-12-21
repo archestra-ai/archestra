@@ -654,6 +654,7 @@ mod tests {
             apply: None,
             repo: None,
             people_count: None,
+            admission: None,
         }
     }
 

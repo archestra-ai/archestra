@@ -34,6 +34,16 @@
       "base_tokens": 5,
       "context_cap_tokens": 2000
     },
+    "admission": {
+      "policy": 1,
+      "budget_tokens": 645,
+      "context_cap_tokens": 2000,
+      "base": {
+        "state": "existing",
+        "blocks": "f10362011da5343373de92ccdeec2f2316a872d6da3c615fb9bc7439db3d6640",
+        "allowed_growth_tokens": 643
+      }
+    },
     "handoff": null,
     "new_skill": null
   },

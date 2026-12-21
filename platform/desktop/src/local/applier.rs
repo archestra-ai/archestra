@@ -61,6 +61,8 @@ struct Body {
     /// A repository's setup change edits these files of it at once.
     #[serde(default)]
     additional_files: Vec<OtherFile>,
+    #[serde(default)]
+    admission: Option<nocturne_core::protect::Admission>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +110,7 @@ fn of_local(
         apply: None,
         repo: proposal.repo.clone().filter(|_| in_checkout),
         people_count: None,
+        admission: body.admission,
     };
     Ok((converted, others))
 }

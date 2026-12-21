@@ -7,7 +7,7 @@
 //!   is the success shape, or an [`ErrorReply`].
 
 use std::fmt;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use nitpicker_agent::llm::CacheBreakpoints;
@@ -354,6 +354,37 @@ pub enum TargetRef {
     PersonalHandoff,
 }
 
+/// A resolved file's base, as the host has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ResolvedBaseState"))]
+#[serde(rename_all = "snake_case")]
+pub enum BaseState {
+    Existing,
+    New,
+    Unread,
+}
+
+/// The protected lines of a resolved file: a person's marked blocks, markers included, and any
+/// passage the host protects. Sorted, disjoint ranges counted from 1, as `read_file` numbers
+/// lines, and how many lines they cover.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedLines {
+    pub ranges: Vec<ProtectedRange>,
+    pub lines: u32,
+}
+
+/// Lines `start..=end`, counted from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedRange {
+    pub start: NonZeroU32,
+    pub end: NonZeroU32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -368,18 +399,27 @@ pub struct ResolveTargetArgs {
 pub enum ResolveTargetResult {
     Resolved {
         destination: String,
-        /// The target's text at the pinned commit; edits anchor on it.
-        base_text: String,
-        base_hash: String,
-        /// `T`: estimated tokens of `base_text`.
-        base_tokens: u32,
+        /// Whether the file exists with the text below, does not exist yet, or exists on the
+        /// person's computer with text the host has not got.
+        base_state: BaseState,
+        /// The target's text at the pinned commit; edits anchor on it. `None` for an unread
+        /// base: its text is not known, so only appends fit.
+        base_text: Option<String>,
+        /// `None` for a new or an unread base.
+        base_hash: Option<String>,
+        /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
+        base_tokens: Option<u32>,
         /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
         /// config.
         context_cap_tokens: Option<u32>,
         /// How many tokens the change may insert or rewrite; deletions cost nothing.
         remaining_budget_tokens: u32,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
-        remaining_growth_tokens: u32,
+        /// `None` when it rests on the unknown size of an unread file: its growth is checked
+        /// against the file when the change is applied.
+        remaining_growth_tokens: Option<u32>,
+        /// The lines no edit may touch; `None` when they are not known (an unread file).
+        protected: Option<ProtectedLines>,
         /// A personal file's only, when its person's program sent it: when the file last
         /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
         /// after the evidence, never a reason to reject.
@@ -629,6 +669,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_resolved_file_carries_its_base_state_and_protected_lines() {
+        let existing = json!({
+            "status": "resolved", "destination": "repo:r:AGENTS.md", "base_state": "existing",
+            "base_text": "a\n", "base_hash": "h", "base_tokens": 1, "context_cap_tokens": 2000,
+            "remaining_budget_tokens": 10, "remaining_growth_tokens": 9,
+            "protected": {"ranges": [{"start": 3, "end": 5}], "lines": 3},
+        });
+        let parsed: ResolveTargetResult = serde_json::from_value(existing.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), existing);
+        // An unread file: what rests on its text is null, never 0.
+        let unread = json!({
+            "status": "resolved", "destination": "personal:o:~/.claude/CLAUDE.md",
+            "base_state": "unread", "base_text": null, "base_hash": null, "base_tokens": null,
+            "context_cap_tokens": 2000, "remaining_budget_tokens": 10,
+            "remaining_growth_tokens": null, "protected": null,
+        });
+        let parsed: ResolveTargetResult = serde_json::from_value(unread.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), unread);
+        // Lines count from 1, and a host and an agent of other versions do not half-agree.
+        let mut zero = existing.clone();
+        zero["protected"]["ranges"][0]["start"] = json!(0);
+        assert!(serde_json::from_value::<ResolveTargetResult>(zero).is_err());
+        let mut extra = existing;
+        extra["protected"]["digest"] = json!("d");
+        assert!(serde_json::from_value::<ResolveTargetResult>(extra).is_err());
     }
 
     #[test]

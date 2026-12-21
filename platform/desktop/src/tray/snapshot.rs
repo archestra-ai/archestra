@@ -4,7 +4,7 @@
 //! `archestra bridge status` reads it, and the last check of the current
 //! context's Archestra ([`check`]). It writes nothing.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use super::actions::Runs;
@@ -133,24 +133,25 @@ impl Check {
     /// on its Connect page. One whose manifest was read before is no such
     /// Archestra: a proxy answered in its place, or it is starting. What it
     /// offers is then not in this answer, and its context keeps what it
-    /// last said. Not for good: after [`NO_MANIFEST_STANDS`] such answers
-    /// `in_a_row` it was put back to a version from before.
-    fn answered_no_manifest(home: &Path, base_url: &str, in_a_row: u32) -> Self {
+    /// last said, until it answers so for minutes
+    /// ([`contexts::note_no_manifest`]). `now`: in seconds since 1970.
+    fn answered_no_manifest(home: &Path, base_url: &str, now: u64) -> Self {
         let there = Self {
             reachable: true,
             ..Self::unanswered(base_url)
         };
-        let known = contexts::load(home).ready().is_ok_and(|contexts| {
-            contexts
-                .by_address(base_url)
-                .is_some_and(|context| context.offer().is_some())
+        let stands = contexts::note_no_manifest(home, base_url, now).unwrap_or_else(|error| {
+            tracing::warn!(%error, "an answer with no manifest was not recorded");
+            true
         });
-        if known && in_a_row < NO_MANIFEST_STANDS {
+        if stands {
             return there;
         }
+        let offer = Offer::before_the_program();
         Self {
-            offered: Some(Vec::new()),
-            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            offered: Some(offer.apps),
+            page_only: offer.page_only,
+            sign_in: offer.sign_in,
             ..there
         }
     }
@@ -165,32 +166,6 @@ impl Check {
             sign_in: self.sign_in,
         })
     }
-}
-
-/// How many checks in a row get an answer with no manifest, from an
-/// Archestra that gave one before, until the tray icon takes it at its
-/// word: about five minutes, longer than a proxy answers for one that
-/// starts.
-const NO_MANIFEST_STANDS: u32 = 5;
-
-/// The Archestra whose last answers to this process had no manifest, by the
-/// home folder and the address, and how many in a row.
-fn no_manifests() -> std::sync::MutexGuard<'static, Option<(PathBuf, String, u32)>> {
-    static LAST: std::sync::Mutex<Option<(PathBuf, String, u32)>> = std::sync::Mutex::new(None);
-    LAST.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// One more answer with no manifest: how many in a row now.
-fn no_manifest_again(home: &Path, base_url: &str) -> u32 {
-    let mut last = no_manifests();
-    let before = last
-        .as_ref()
-        .filter(|(of, url, _)| of == home && url == base_url)
-        .map_or(0, |(_, _, count)| *count);
-    let count = before.saturating_add(1);
-    *last = Some((home.to_owned(), base_url.to_owned(), count));
-    count
 }
 
 /// What the current Archestra offers this computer: as the last check of it
@@ -238,7 +213,6 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     match runtime.block_on(manifest::fetch(&remote)) {
         Ok(manifest) => {
             let check = Check::answered(home, base_url, &manifest);
-            *no_manifests() = None;
             #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
             runtime.block_on(follow_brand(home, &remote, &manifest));
             let served = manifest.program_sha256.map(|sha256| ServedProgram {
@@ -252,16 +226,22 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                 ..check
             }
         }
-        Err(ManifestError::Remote(_)) => unreachable,
+        Err(ManifestError::Remote(_)) => {
+            note_no_answer(home, base_url);
+            unreachable
+        }
         Err(ManifestError::NotOffered { .. }) => {
-            let in_a_row = no_manifest_again(home, base_url);
-            Check::answered_no_manifest(home, base_url, in_a_row)
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            Check::answered_no_manifest(home, base_url, now)
         }
         // It answered, and needs a newer program: what it offers is not
         // known until the update. The program it serves comes from its own
         // route, which every Archestra from 1.6.0 on has, so the tray icon
         // gets the update that reads the new format.
         Err(ManifestError::NewerFormat { .. }) => {
+            note_no_answer(home, base_url);
             let served = crate::bridge::http_client().ok().and_then(|http| {
                 runtime
                     .block_on(update::served_program(&http, base_url))
@@ -342,8 +322,8 @@ pub fn answers(base_url: &str) -> bool {
 }
 
 /// Whether the Archestra at `base_url` gives this computer a credential
-/// (`archestra login`), as its manifest says. `None`: it did not answer.
-/// One from before the credential, or before the command, gives none.
+/// (`archestra login`), as its manifest says. `None`: it gave no manifest
+/// that this program reads, so what it said before goes.
 pub fn offers_credential(base_url: &str) -> Option<bool> {
     let remote = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT).ok()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -352,8 +332,7 @@ pub fn offers_credential(base_url: &str) -> Option<bool> {
         .ok()?;
     match runtime.block_on(manifest::fetch(&remote)) {
         Ok(manifest) => Some(manifest.cli_grant),
-        Err(ManifestError::Remote(_)) => None,
-        Err(_) => Some(false),
+        Err(_) => None,
     }
 }
 
@@ -364,6 +343,14 @@ pub fn offers_credential(base_url: &str) -> Option<bool> {
 fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) {
     if let Err(error) = contexts::note_answer(home, base_url, app_name, offer) {
         tracing::warn!(%error, "what the deployment answered was not recorded");
+    }
+}
+
+/// The Archestra at `base_url` did not answer, or not in a format that this
+/// program reads: what its context keeps stands.
+fn note_no_answer(home: &Path, base_url: &str) {
+    if let Err(error) = contexts::note_no_answer(home, base_url) {
+        tracing::warn!(%error, "a check with no answer was not recorded");
     }
 }
 
@@ -1126,6 +1113,7 @@ fn channels(config: &Path) -> std::collections::HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::path::PathBuf;
 
     use super::*;
     use crate::bridge::autostart::Status;
@@ -1702,28 +1690,42 @@ mod tests {
         // An answer with no manifest, from a deployment that gave one: a
         // proxy in its place. It is there, and what it offers stays, in the
         // menu and in the context.
-        let stray = Check::answered_no_manifest(home.path(), &answered.base_url, 1);
+        let stray = Check::answered_no_manifest(home.path(), &answered.base_url, 0);
         assert!(stray.reachable);
         assert_eq!(statuses(&read(Some(&stray))), statuses(&with_the_answer));
-        // Not for good: one put back to a version from before is taken at
-        // its word, and then no app is there to connect.
+        // Not for good: one that answers so for minutes was put back to a
+        // version from before, and then no app is there to connect. That
+        // stays known: at a start, in `archestra status`, and while it does
+        // not answer.
         let url = &answered.base_url;
-        for in_a_row in 1..=NO_MANIFEST_STANDS {
-            assert_eq!(no_manifest_again(home.path(), url), in_a_row);
+        let at = |now: u64| Check::answered_no_manifest(home.path(), url, now);
+        assert_eq!(at(299).offered, None, "it stands for five minutes");
+        // A check with no answer in between: the time starts again.
+        note_no_answer(home.path(), url);
+        assert_eq!(at(300).offered, None);
+        assert_eq!(at(599).offered, None);
+        let back = at(600);
+        assert_eq!(back.offered.as_deref(), Some(&[][..]));
+        for check in [Some(&back), None, Some(&no_answer), Some(&at(601))] {
+            let state = read(check);
+            assert!(
+                state
+                    .apps
+                    .iter()
+                    .all(|app| app.status == AppStatus::PageOnly),
+                "{check:?}"
+            );
+            assert_eq!(state.account, Account::NotOffered, "{check:?}");
         }
-        let back = Check::answered_no_manifest(home.path(), url, NO_MANIFEST_STANDS);
-        let state = read(Some(&back));
-        assert!(
-            state
-                .apps
-                .iter()
-                .all(|app| app.status == AppStatus::PageOnly)
-        );
-        assert_eq!(state.reach, Reach::Reachable);
-        assert_eq!(
-            no_manifest_again(home.path(), "https://other.example.com"),
-            1
-        );
+        assert_eq!(read(Some(&back)).reach, Reach::Reachable);
+        // Its next manifest goes again.
+        contexts::note_answer(
+            home.path(),
+            url,
+            "Acme AI",
+            &answered.offer().expect("it answered"),
+        )
+        .expect("kept");
         assert_eq!(statuses(&read(None)), statuses(&with_the_answer));
 
         // The menu, the hosts window and the icon say the same of it, and
@@ -1938,7 +1940,7 @@ mod tests {
                         });
                     }
                     Event::NoManifest => {
-                        check = Some(Check::answered_no_manifest(home.path(), url, 1));
+                        check = Some(Check::answered_no_manifest(home.path(), url, 0));
                     }
                     // A switch takes the clients off the deployment it
                     // leaves. The last check stays: it is of the other one.

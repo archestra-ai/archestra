@@ -2570,7 +2570,16 @@ fn connect_host(context: &Context, said: Option<Said>, seams: &Seams<'_>) -> boo
     let home = seams.env.home();
     let origin = crate::connect::remote::origin_of(&context.base_url);
     let has_credential = crate::grant::signed_in(home, &origin).is_some();
-    if !has_credential && seams.program.offers_credential(&context.base_url) == Some(true) {
+    // One that gives no manifest now (a proxy in its place, no answer) may
+    // have said before that it signs this computer in: the sign-in then says
+    // what is wrong. A switch would end well with no sign-in.
+    let signs_in = || {
+        seams
+            .program
+            .offers_credential(&context.base_url)
+            .unwrap_or_else(|| context.offer().is_some_and(|offer| offer.sign_in))
+    };
+    if !has_credential && signs_in() {
         operate(&Operation::SignIn(context), said, seams)
     } else {
         operate(&Operation::Connect(context), said, seams)
@@ -5268,13 +5277,27 @@ mod tests {
         };
         let login = format!("login --context staging --events {CANCEL_OPTION}");
         let switch = format!("context use staging --events {CANCEL_OPTION}");
-        for (offers, has_credential, ran) in [
-            (Some(true), false, &login),
-            (Some(true), true, &switch),
-            (Some(false), false, &switch),
-            (None, false, &switch),
+        // `said_before`: what the host said before of its sign-in.
+        for (offers, said_before, has_credential, ran) in [
+            (Some(true), false, false, &login),
+            (Some(true), false, true, &switch),
+            (Some(false), true, false, &switch),
+            (None, false, false, &switch),
+            (None, true, false, &login),
+            (None, true, true, &switch),
         ] {
             let home = home();
+            let offer = crate::contexts::Offer {
+                sign_in: said_before,
+                ..crate::contexts::Offer::before_the_program()
+            };
+            contexts::note_answer(
+                home.path(),
+                "https://staging.example.com",
+                "Acme AI",
+                &offer,
+            )
+            .expect("kept");
             if has_credential {
                 crate::grant::sign_in_for_tests(
                     home.path(),
@@ -5290,7 +5313,7 @@ mod tests {
             assert_eq!(
                 program.runs(),
                 std::slice::from_ref(ran),
-                "{offers:?} {has_credential}"
+                "{offers:?} {said_before} {has_credential}"
             );
             if ran == &login {
                 let view = test

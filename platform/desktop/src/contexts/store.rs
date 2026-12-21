@@ -102,18 +102,47 @@ pub struct Offer {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OfferFile {
     format: u64,
     #[serde(flatten)]
     offer: Offer,
+    /// The deployment answers with no manifest since then, in seconds since
+    /// 1970 ([`Context::note_no_manifest`]). Any other answer, and none,
+    /// takes it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    no_manifest_since: Option<u64>,
 }
 
-impl Offer {
-    /// The offer in the file at `path`. `None`: there is none, or it cannot
-    /// be read: the next answer of the deployment writes it again.
+impl OfferFile {
+    /// The file at `path`. `None`: there is none, or it cannot be read: the
+    /// next answer of the deployment writes it again.
     fn read(path: &Path) -> Option<Self> {
-        let file: OfferFile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-        (file.format == FORMAT).then_some(file.offer)
+        let file: Self = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        (file.format == FORMAT).then_some(file)
+    }
+
+    fn write(&self, path: &Path) -> io::Result<()> {
+        let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        text.push('\n');
+        files::write_private(path, text.as_bytes())
+    }
+}
+
+/// How long an Archestra that gave a manifest before answers with none
+/// until it is taken at its word, in seconds: longer than a proxy answers
+/// for one that starts.
+const NO_MANIFEST_STANDS: u64 = 5 * 60;
+
+impl Offer {
+    /// What an Archestra from before `archestra connect` offers: it sets
+    /// every app up on its Connect page, and signs no computer in.
+    pub fn before_the_program() -> Self {
+        Self {
+            apps: Vec::new(),
+            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            sign_in: false,
+        }
     }
 
     /// What `manifest` offers.
@@ -182,17 +211,60 @@ impl Context {
     /// `true`: it was written.
     pub(super) fn keep_offer(&self, home: &Path, offer: &Offer) -> io::Result<bool> {
         let path = self.offer_path(home);
-        if Offer::read(&path).as_ref() == Some(offer) {
+        if OfferFile::read(&path)
+            .is_some_and(|file| file.offer == *offer && file.no_manifest_since.is_none())
+        {
             return Ok(false);
         }
-        let file = OfferFile {
+        OfferFile {
             format: FORMAT,
             offer: offer.clone(),
-        };
-        let mut text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
-        text.push('\n');
-        files::write_private(&path, text.as_bytes())?;
+            no_manifest_since: None,
+        }
+        .write(&path)?;
         Ok(true)
+    }
+
+    /// The deployment answered with no manifest at `now`. `true`: what it
+    /// offered before still stands, as a proxy may have answered in its
+    /// place. `false`: it offers what an Archestra from before the program
+    /// does. It never gave a manifest here, or it answers so for
+    /// [`NO_MANIFEST_STANDS`]: it was put back to such a version, and the
+    /// file says so from then on.
+    pub(super) fn note_no_manifest(&self, home: &Path, now: u64) -> io::Result<bool> {
+        let path = self.offer_path(home);
+        let Some(mut file) = OfferFile::read(&path) else {
+            return Ok(false);
+        };
+        if file.offer == Offer::before_the_program() {
+            return Ok(false);
+        }
+        match file.no_manifest_since.filter(|since| *since <= now) {
+            Some(since) if now - since >= NO_MANIFEST_STANDS => {
+                self.keep_offer(home, &Offer::before_the_program())?;
+                Ok(false)
+            }
+            Some(_) => Ok(true),
+            None => {
+                file.no_manifest_since = Some(now);
+                file.write(&path)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// The deployment did not answer, or gave a manifest that this program
+    /// cannot read: it is not known to answer with none any more.
+    pub(super) fn note_no_answer(&self, home: &Path) -> io::Result<()> {
+        let path = self.offer_path(home);
+        match OfferFile::read(&path) {
+            Some(file) if file.no_manifest_since.is_some() => OfferFile {
+                no_manifest_since: None,
+                ..file
+            }
+            .write(&path),
+            _ => Ok(()),
+        }
     }
 
     /// The folder of this context, for its files.
@@ -287,7 +359,7 @@ pub fn load(home: &Path) -> Loaded {
     }
     let mut kept = file.contexts;
     for context in &mut kept {
-        context.offer = Offer::read(&context.offer_path(home));
+        context.offer = OfferFile::read(&context.offer_path(home)).map(|file| file.offer);
     }
     let current = file
         .current

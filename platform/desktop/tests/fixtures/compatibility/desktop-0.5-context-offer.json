@@ -2,5 +2,6 @@
   "format": 1,
   "apps": ["claude-code", "codex"],
   "pageOnly": ["cursor"],
-  "signIn": true
+  "signIn": true,
+  "noManifestSince": 1798000000
 }

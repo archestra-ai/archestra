@@ -811,6 +811,28 @@ pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -
     Ok(true)
 }
 
+/// Records that the deployment at `base_url` answered with no manifest at
+/// `now`, in seconds since 1970. `true`: what it offered before still
+/// stands ([`Context::note_no_manifest`]). An address that is no context
+/// has nothing that stands.
+pub fn note_no_manifest(home: &Path, base_url: &str, now: u64) -> io::Result<bool> {
+    load(home).ready().map_or(Ok(false), |contexts| {
+        contexts
+            .by_address(base_url)
+            .map_or(Ok(false), |context| context.note_no_manifest(home, now))
+    })
+}
+
+/// Records that the deployment at `base_url` did not answer, or not in a
+/// format that this program reads ([`Context::note_no_answer`]).
+pub fn note_no_answer(home: &Path, base_url: &str) -> io::Result<()> {
+    load(home).ready().map_or(Ok(()), |contexts| {
+        contexts
+            .by_address(base_url)
+            .map_or(Ok(()), |context| context.note_no_answer(home))
+    })
+}
+
 /// `name` can be the name of a context. `own`: the id of the context that
 /// gets it, whose name of now does not stand in the way (a rename that
 /// changes only the case).
@@ -1195,5 +1217,59 @@ mod tests {
         assert!(
             !note_answer(home.path(), "https://other.example.com", "Acme", &now).expect("noted")
         );
+    }
+
+    /// A deployment that gave a manifest before, and answers with none now:
+    /// what it offered stands for five minutes of such answers. The file
+    /// keeps since when, so the tray icon counts on after a start, and
+    /// `archestra status` counts with it. Then it is one from before the
+    /// program, and the file says so.
+    #[test]
+    fn a_deployment_that_gives_no_manifest_for_minutes_is_taken_at_its_word() {
+        let home = tempfile::tempdir().expect("home");
+        let mut contexts = Contexts::empty();
+        let acme = contexts.add("https://acme.example.com", Some("acme"));
+        contexts.current = Some(acme.clone());
+        save(home.path(), &contexts).expect("contexts");
+        let url = "https://acme.example.com";
+        let context = || {
+            let contexts = load(home.path()).ready().expect("contexts");
+            contexts.by_id(&acme).expect("acme").clone()
+        };
+        let file = || fs::read_to_string(context().offer_path(home.path())).unwrap_or_default();
+        let stands = |now: u64| note_no_manifest(home.path(), url, now).expect("noted");
+
+        // It never gave a manifest here: nothing stands.
+        assert!(!stands(1_000));
+        assert_eq!(context().offer(), None);
+        assert_eq!(file(), "");
+
+        let said = Offer::of(&manifest(true));
+        note_answer(home.path(), url, "Acme AI", &said).expect("noted");
+        assert!(stands(1_000));
+        assert!(file().contains("\"noManifestSince\": 1000"), "{}", file());
+        assert!(stands(1_299));
+        // A check with no answer ends it, and so does the next manifest.
+        note_no_answer(home.path(), url).expect("noted");
+        assert!(!file().contains("noManifestSince"));
+        assert!(stands(1_300));
+        note_answer(home.path(), url, "Acme AI", &said).expect("noted");
+        assert!(!file().contains("noManifestSince"));
+        // A clock that went back starts the time again.
+        assert!(stands(2_000));
+        assert!(stands(1_500));
+        assert!(file().contains("\"noManifestSince\": 1500"), "{}", file());
+        assert!(stands(1_799));
+        assert_eq!(context().offer(), Some(&said));
+
+        assert!(!stands(1_800));
+        assert_eq!(context().offer(), Some(&Offer::before_the_program()));
+        assert!(!file().contains("noManifestSince"));
+        assert!(!stands(1_801));
+
+        // An address that is no context has nothing that stands.
+        let other = "https://other.example.com";
+        assert!(!note_no_manifest(home.path(), other, 1_000).expect("noted"));
+        note_no_answer(home.path(), other).expect("noted");
     }
 }

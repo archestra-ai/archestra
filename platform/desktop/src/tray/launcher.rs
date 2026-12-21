@@ -250,6 +250,8 @@ pub(crate) fn xml_text(text: &str) -> String {
 /// `archestra://` links. [`SystemLaunchServices`] runs `codesign` and
 /// `lsregister`; a test gives a recorder.
 #[cfg(any(target_os = "macos", test))]
+// The tests of the app that use these are of Unix (hard links).
+#[cfg_attr(all(test, not(unix)), allow(dead_code))]
 pub(crate) trait LaunchServices {
     /// Registers the app at `app`, as the Finder does when it sees one.
     fn register(&self, app: &Path) -> io::Result<()>;
@@ -344,6 +346,7 @@ pub(crate) struct AppBundle<L> {
 }
 
 #[cfg(any(target_os = "macos", test))]
+#[cfg_attr(all(test, not(unix)), allow(dead_code))]
 impl<L: LaunchServices> AppBundle<L> {
     pub(crate) fn new(app: PathBuf, program: PathBuf, services: L) -> Self {
         Self {
@@ -1354,6 +1357,9 @@ mod tests {
     /// link type and this version, the icon, and the program. It is written
     /// and registered once, and the register knows it only while it is
     /// there.
+    // A hard link is one file only where `same_file` knows inodes; the
+    // app is of macOS.
+    #[cfg(unix)]
     #[test]
     fn the_app_has_the_program_its_icon_and_the_link_type_and_goes_again() {
         let home = tempfile::tempdir().expect("home");
@@ -1442,6 +1448,9 @@ mod tests {
     /// ad-hoc signature changed, the record of the program it copied, and
     /// that signature. The app runs the installed program again, and
     /// neither the record nor the signature stays.
+    // A hard link is one file only where `same_file` knows inodes; the
+    // app is of macOS.
+    #[cfg(unix)]
     #[test]
     fn an_app_with_a_signed_copy_runs_the_installed_program() {
         let home = tempfile::tempdir().expect("home");

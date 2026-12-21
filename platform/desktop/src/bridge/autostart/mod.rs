@@ -155,7 +155,9 @@ fn started_config(home: &Path) -> PathBuf {
     std::fs::read_to_string(crate::layout::bridge_started_config_path(home))
         .ok()
         .map(|text| PathBuf::from(text.trim_end_matches(['\r', '\n'])))
-        .filter(|path| !path.as_os_str().is_empty())
+        // A file that is gone pins nothing: the MCP bridge follows the
+        // contexts again.
+        .filter(|path| path.is_file())
         .unwrap_or_else(|| crate::layout::bridge_config_path(home))
 }
 
@@ -729,6 +731,9 @@ mod tests {
         assert_eq!(started_config(home.path()), default);
         let custom = home.path().join("custom.yaml");
         remember_config(home.path(), &custom);
+        // Not there: no pin.
+        assert_eq!(started_config(home.path()), default);
+        std::fs::write(&custom, "").expect("config");
         assert_eq!(started_config(home.path()), custom);
         remember_config(home.path(), &default);
         assert_eq!(started_config(home.path()), default);

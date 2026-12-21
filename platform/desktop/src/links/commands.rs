@@ -26,6 +26,9 @@ pub const HANDED_TO_TRAY: &str = "The tray icon took the link.";
 /// follows the link itself and the person reads its end before it goes. A
 /// link typed in a terminal stays there.
 pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
+    if from_os && let Some(exit) = through_the_installed_program(link, host.env.home()) {
+        return exit;
+    }
     if from_os && to_tray(link, host) {
         host.terminal.say(HANDED_TO_TRAY);
         return Exit::Done;
@@ -41,6 +44,41 @@ pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
         host.terminal.end_of_window();
     }
     exit
+}
+
+/// The installed program follows a link that the OS gave the app of this
+/// user while the app runs another program, one that no team signed. An
+/// older tray icon, after an update, started again with a copy of the new
+/// program in the app, signed ad hoc, until the new one links the app
+/// again: that copy cannot use the Keychain, and a sign-in that it made
+/// would go to a file. `None`: this run follows the link.
+#[cfg(not(target_os = "macos"))]
+fn through_the_installed_program(_link: &str, _home: &std::path::Path) -> Option<Exit> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn through_the_installed_program(link: &str, home: &std::path::Path) -> Option<Exit> {
+    if !crate::tray::opened_as_app() || !crate::grant::secrets::dev_build() {
+        return None;
+    }
+    let installed = crate::layout::program_path(home);
+    let own = std::env::current_exe().ok()?;
+    if !installed.is_file() || crate::connect::install::same_file(&installed, &own) {
+        return None;
+    }
+    let status = std::process::Command::new(&installed)
+        .args(["link", "--from-os", link])
+        .status()
+        .inspect_err(
+            |error| tracing::warn!(%error, "the installed program did not follow the link"),
+        )
+        .ok()?;
+    Some(match status.code() {
+        Some(0) => Exit::Done,
+        Some(2) => Exit::Usage,
+        _ => Exit::Failed,
+    })
 }
 
 /// Gives the link to the tray icon, which this run starts when none runs.

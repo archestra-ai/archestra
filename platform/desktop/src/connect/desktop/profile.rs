@@ -102,7 +102,9 @@ pub(crate) fn apply(
                 // setup's own profile.
                 previous_applied: match &old {
                     Some(old) => old.previous_applied.clone(),
-                    None => applied.filter(|id| *id != profile.profile_id).map(str::to_owned),
+                    None => applied
+                        .filter(|id| *id != profile.profile_id)
+                        .map(str::to_owned),
                 },
                 created_file: old
                     .as_ref()

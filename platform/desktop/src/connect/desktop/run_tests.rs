@@ -1,0 +1,440 @@
+//! Claude Desktop's plans as the backend renders them
+//! (`tests/fixtures/desktop-plans`), connected and disconnected in a scratch
+//! home folder, with stand-ins for the LLM proxy, the marketplace, the
+//! browser and the app.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use super::secret;
+use super::{Check, Checked, Desktop, Location, Services, SignInAsk};
+use crate::connect::paths::{Base, Environment};
+use crate::connect::plan::{AppSpec, Plan};
+use crate::connect::progress::Recorder;
+use crate::connect::transaction::{ConnectRequest, Engine};
+use crate::connect::{Options, SystemRunner};
+
+const BASE_URL: &str = "https://archestra.example.com";
+const PROFILE_ID: &str = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
+const FRESH: &str = "sk-ant-oat01-fresh-sign-in";
+const INSTALLER: &str = "sk-ant-oat01-of-the-installer";
+const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// The person's own profile, applied before the setup.
+const MINE: &str = "11111111-2222-4333-8444-555555555555";
+
+/// The stand-ins, and what each was asked.
+#[derive(Default)]
+struct Fake {
+    /// The tokens the LLM proxy takes.
+    accepted: Mutex<Vec<String>>,
+    checks: Mutex<Vec<(String, BTreeMap<String, String>, String)>>,
+    sign_ins: AtomicUsize,
+    running: AtomicBool,
+    quits: AtomicUsize,
+    opens: AtomicUsize,
+}
+
+impl Services for Fake {
+    fn check(&self, check: &Check<'_>) -> Checked {
+        self.checks.lock().expect("checks").push((
+            check.token.to_owned(),
+            check.headers.clone(),
+            check.url.to_owned(),
+        ));
+        if self
+            .accepted
+            .lock()
+            .expect("accepted")
+            .iter()
+            .any(|token| token == check.token)
+        {
+            Checked::Accepted
+        } else {
+            Checked::Refused
+        }
+    }
+
+    fn head_revision(&self, _: &str) -> Result<String, String> {
+        Ok(REVISION.to_owned())
+    }
+
+    fn subscription(&self, _: &SignInAsk<'_>) -> Result<String, String> {
+        self.sign_ins.fetch_add(1, Ordering::SeqCst);
+        Ok(FRESH.to_owned())
+    }
+
+    fn is_running(&self, _: &Location<'_>) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    fn quit(&self, _: &Location<'_>) -> Result<(), String> {
+        self.quits.fetch_add(1, Ordering::SeqCst);
+        self.running.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn open(&self, _: &Location<'_>) -> Result<(), String> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        self.running.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn plan(name: &str) -> Plan {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/desktop-plans")
+        .join(format!("claude-desktop-{name}.json"));
+    Plan::from_json(&std::fs::read_to_string(path).expect("fixture")).expect("plan")
+}
+
+fn app() -> AppSpec {
+    super::super::apps::find(super::CLIENT_ID)
+        .expect("Claude Desktop")
+        .spec()
+}
+
+struct Run {
+    home: tempfile::TempDir,
+    env: Environment,
+    fake: Arc<Fake>,
+    progress: Recorder,
+}
+
+impl Run {
+    fn new() -> Self {
+        let home = tempfile::tempdir().expect("home");
+        let env = Environment::new(home.path())
+            .with("LOCALAPPDATA", home.path().join("AppData").join("Local"));
+        Self {
+            home,
+            env,
+            fake: Arc::new(Fake::default()),
+            progress: Recorder::default(),
+        }
+    }
+
+    fn desktop_dir(&self) -> std::path::PathBuf {
+        self.env.resolve(Base::ClaudeDesktopDir)
+    }
+
+    fn engine(&self) -> Engine<'_> {
+        Engine {
+            env: &self.env,
+            runner: &SystemRunner,
+            progress: &self.progress,
+            options: Options {
+                desktop: Desktop::new(self.fake.clone()),
+                ..Options::default()
+            },
+        }
+    }
+
+    fn connect(&self, plan: &Plan) -> Result<(), String> {
+        let engine = self.engine();
+        let mut session = engine.open(app()).map_err(|error| error.to_string())?;
+        session
+            .connect(
+                plan,
+                &ConnectRequest {
+                    base_url: BASE_URL.to_owned(),
+                    ..ConnectRequest::default()
+                },
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn disconnect(&self) {
+        let engine = self.engine();
+        let mut session = engine.open(app()).expect("open");
+        session.disconnect(None).expect("disconnect");
+    }
+
+    fn write(&self, rel: &str, value: &Value) {
+        let path = self.desktop_dir().join(rel);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(path, format!("{value:#}\n")).expect("write");
+    }
+
+    fn json(&self, rel: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(self.desktop_dir().join(rel)).expect("read"))
+            .expect("json")
+    }
+
+    /// Every file under the home folder but the program's own, by path.
+    fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path
+                    .strip_prefix(root)
+                    .expect("inside")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if name == ".archestra" {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    out.insert(name, std::fs::read(&path).expect("read"));
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(self.home.path(), self.home.path(), &mut out);
+        out
+    }
+
+    /// No file anywhere in the home folder holds `secret`, the program's
+    /// own folder included.
+    fn nowhere(&self, secret: &str) -> bool {
+        fn walk(dir: &Path, secret: &[u8]) -> bool {
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .all(|entry| {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        walk(&path, secret)
+                    } else {
+                        let bytes = std::fs::read(&path).unwrap_or_default();
+                        // The program keeps the credential in a file of mode
+                        // 0600 only where it keeps its own sign-in in one: the
+                        // tests do.
+                        path.parent()
+                            .is_some_and(|parent| parent.ends_with("connect/claude-desktop"))
+                            || !bytes.windows(secret.len()).any(|window| window == secret)
+                    }
+                })
+        }
+        walk(self.home.path(), secret.as_bytes())
+    }
+
+    fn kept(&self) -> Option<secret::Kept> {
+        secret::read(self.home.path(), &secret::account(BASE_URL)).expect("read")
+    }
+}
+
+#[test]
+fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
+    let run = Run::new();
+    run.write(
+        "configLibrary/_meta.json",
+        &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
+    );
+    run.write(
+        &format!("configLibrary/{MINE}.json"),
+        &json!({ "inferenceProvider": "bedrock" }),
+    );
+    run.write(
+        "claude_desktop_config.json",
+        &json!({ "deploymentMode": "any" }),
+    );
+    let before = run.files();
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+
+    run.connect(&plan("all-macos")).expect("connect");
+
+    // The person signed in once, and the proxy checked that credential.
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    let checks = run.fake.checks.lock().expect("checks").clone();
+    let (token, headers, url) = checks.last().expect("a check");
+    assert_eq!(token, FRESH);
+    assert_eq!(
+        url,
+        "https://archestra.example.com/v1/anthropic/profile-123"
+    );
+    assert_eq!(headers["anthropic-beta"], "oauth-2025-04-20");
+    // Desktop was closed for the changes and opened again after.
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 1);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), 1);
+
+    let meta = run.json("configLibrary/_meta.json");
+    assert_eq!(meta["appliedId"], PROFILE_ID);
+    assert_eq!(
+        meta["entries"],
+        json!([
+            { "id": MINE, "name": "Mine" },
+            { "id": PROFILE_ID, "name": "Archestra Desktop" },
+        ])
+    );
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    let program = crate::layout::program_path(run.home.path());
+    assert_eq!(profile["inferenceProvider"], "gateway");
+    assert_eq!(profile["inferenceCredentialKind"], "helper-script");
+    assert_eq!(
+        profile["inferenceCredentialHelper"],
+        json!(program.to_string_lossy())
+    );
+    assert_eq!(
+        profile["inferenceCredentialHelperArgs"],
+        json!(["token", "--url", BASE_URL, "--for", "claude-desktop"])
+    );
+    assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
+    assert_eq!(
+        profile["allowedPluginMarketplaces"],
+        json!([{
+            "source": "git",
+            "url": "https://archestra.example.com/skill-marketplace/archestra_skl_token123/repo.git",
+            "expectedName": "acme-skills",
+            "ref": REVISION,
+            "installationPreference": "auto_install",
+        }])
+    );
+    assert_eq!(
+        run.json("claude_desktop_config.json")["deploymentMode"],
+        "3p"
+    );
+    // The credential is in the store, and in no file Desktop or a person reads.
+    assert_eq!(
+        run.kept(),
+        Some(secret::Kept {
+            token: FRESH.to_owned(),
+            subscription: true,
+        })
+    );
+    assert!(run.nowhere(FRESH));
+    assert!(!run.progress.text().contains(FRESH));
+
+    // A connect again keeps the sign-in the proxy still takes, and with
+    // nothing to change it leaves Desktop open.
+    run.connect(&plan("all-macos")).expect("again");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 1);
+
+    run.disconnect();
+    assert_eq!(run.files(), before);
+    assert_eq!(run.kept(), None);
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 2);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn the_profile_of_the_installer_is_taken_over_with_its_credential_out_of_the_file() {
+    let run = Run::new();
+    // What Archestra's installer for Claude Desktop left.
+    run.write(
+        "configLibrary/_meta.json",
+        &json!({
+            "appliedId": PROFILE_ID,
+            "entries": [{ "id": PROFILE_ID, "name": "Archestra Desktop" }],
+        }),
+    );
+    run.write(
+        &format!("configLibrary/{PROFILE_ID}.json"),
+        &json!({
+            "inferenceProvider": "gateway",
+            "inferenceCredentialKind": "static",
+            "inferenceGatewayBaseUrl": "https://archestra.example.com/v1/anthropic/profile-123",
+            "inferenceGatewayApiKey": INSTALLER,
+            "managedMcpServers": [{
+                "name": "prod_gateway",
+                "transport": "http",
+                "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+                "oauth": { "mode": "dcr" },
+            }],
+        }),
+    );
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(INSTALLER.to_owned());
+
+    run.connect(&plan("all-macos")).expect("connect");
+
+    // The installer's subscription still works: no sign-in.
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    // Desktop did not run: it was not opened.
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), 0);
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(profile.get("inferenceGatewayApiKey"), None);
+    assert_eq!(profile["inferenceCredentialKind"], "helper-script");
+    assert!(run.nowhere(INSTALLER));
+    assert_eq!(
+        run.kept().map(|kept| kept.token).as_deref(),
+        Some(INSTALLER)
+    );
+
+    run.disconnect();
+    // The installer's setup was the setup's own: nothing of it comes back.
+    let meta = run.json("configLibrary/_meta.json");
+    assert_eq!(meta.get("appliedId"), None);
+    assert_eq!(meta["entries"], json!([]));
+    assert!(run.nowhere(INSTALLER));
+    assert_eq!(run.kept(), None);
+}
+
+#[test]
+fn a_key_the_proxy_refuses_changes_nothing() {
+    let run = Run::new();
+    run.write(
+        "claude_desktop_config.json",
+        &json!({ "deploymentMode": "any" }),
+    );
+    let before = run.files();
+    run.fake.running.store(true, Ordering::SeqCst);
+
+    let refused = run
+        .connect(&plan("virtual-key-windows"))
+        .expect_err("refused");
+    assert!(refused.contains("did not take the key"), "{refused}");
+    assert_eq!(run.files(), before);
+    assert_eq!(run.kept(), None);
+    // Desktop stayed open: nothing was changed.
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 0);
+
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push("arch_virtual_key_value".to_owned());
+    run.connect(&plan("virtual-key-windows")).expect("connect");
+    assert_eq!(
+        run.kept(),
+        Some(secret::Kept {
+            token: "arch_virtual_key_value".to_owned(),
+            subscription: false,
+        })
+    );
+    assert!(run.nowhere("arch_virtual_key_value"));
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
+#[test]
+fn a_setup_of_the_tools_alone_leaves_the_mode_of_desktop() {
+    let run = Run::new();
+    let before = run.files();
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+    assert!(run.fake.checks.lock().expect("checks").is_empty());
+    assert!(
+        !run.desktop_dir()
+            .join("claude_desktop_config.json")
+            .exists()
+    );
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(
+        profile
+            .as_object()
+            .map(|object| object.keys().cloned().collect::<Vec<_>>()),
+        Some(vec!["managedMcpServers".to_owned()])
+    );
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}

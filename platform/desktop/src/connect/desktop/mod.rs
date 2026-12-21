@@ -237,6 +237,9 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 }
 
 #[cfg(test)]
+mod run_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

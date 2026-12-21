@@ -8,7 +8,9 @@
 //! the run changes nothing and asks the person to quit it.
 //!
 //! - macOS: the app `com.anthropic.claudefordesktop`, which AppKit asks to
-//!   quit; no permission to control another app is needed.
+//!   quit; no permission to control another app is needed. It starts
+//!   with the environment of the login session, as the Dock starts it, and
+//!   not with the environment of this run.
 //! - Windows: its processes, by where they were installed (the per-user
 //!   installer or the package), as Archestra's installer finds them: the
 //!   name alone also matches Claude Code's sessions. Its window is closed,
@@ -78,6 +80,14 @@ mod system {
         super::wait_for_quit(|| is_running(at))
     }
 
+    /// Starts the app with the `open` command, which hands the app its own
+    /// environment on top of the one of the login session. So `open` runs
+    /// with an empty environment, and the app starts as the Dock starts it:
+    /// with the session's `HOME` and `PATH`, and nothing of this run. An app
+    /// that got another `HOME` (a run with a home folder of its own) does
+    /// not find the login keychain, cannot read what it keeps encrypted
+    /// there, and signs the person out; a variable of a terminal can break
+    /// it in other ways.
     pub(super) fn open(_: &Location<'_>, front: bool) -> Result<(), String> {
         // `-g`: it starts behind the window the person works in.
         let arguments: &[&str] = if front {
@@ -87,6 +97,7 @@ mod system {
         };
         let status = Command::new("/usr/bin/open")
             .args(arguments)
+            .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

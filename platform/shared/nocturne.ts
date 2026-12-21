@@ -647,6 +647,19 @@ export const NocturneInsightSchema = z.object({
 export type NocturneInsight = z.infer<typeof NocturneInsightSchema>;
 
 /** An insight as the list shows it, counted over what the viewer may see. */
+/**
+ * Why the curator made no change for an insight: what is already stated
+ * stays apart from a real pattern no target can carry yet, and from noise.
+ */
+export const NocturneSkipReasonSchema = z.enum([
+  "already_covered",
+  "no_matching_sink",
+  "not_actionable",
+  "insufficient_audience",
+  "dismissed",
+]);
+export type NocturneSkipReason = z.infer<typeof NocturneSkipReasonSchema>;
+
 export const NocturneInsightSummarySchema = NocturneInsightSchema.extend({
   taskCount: z.number().int(),
   problemCount: z.number().int(),
@@ -660,23 +673,16 @@ export const NocturneInsightSummarySchema = NocturneInsightSchema.extend({
   proposalCount: z.number().int(),
   /** All the people its entries come from, not only those the viewer may see. */
   peopleCount: z.number().int(),
+  /**
+   * The category of why the last run that curated it proposed no change
+   * (`noChange.category` of its detail); null when it proposed one, the
+   * curator gave no category, or no run curated it yet.
+   */
+  skipReason: NocturneSkipReasonSchema.nullable(),
 });
 export type NocturneInsightSummary = z.infer<
   typeof NocturneInsightSummarySchema
 >;
-
-/**
- * Why the curator made no change for an insight: what is already stated
- * stays apart from a real pattern no target can carry yet, and from noise.
- */
-export const NocturneSkipReasonSchema = z.enum([
-  "already_covered",
-  "no_matching_sink",
-  "not_actionable",
-  "insufficient_audience",
-  "dismissed",
-]);
-export type NocturneSkipReason = z.infer<typeof NocturneSkipReasonSchema>;
 
 /** Why the last run that curated an insight proposed no change for it. */
 export const NocturneNoChangeSchema = z.object({

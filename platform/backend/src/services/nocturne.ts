@@ -308,10 +308,17 @@ class NocturneService {
       runId: params.runId,
       owner: params.owner,
     });
-    return this.insightsWithCounts(
+    const counted = await this.insightsWithCounts(
       viewer,
       await this.insightsWithLabels(viewer, rows),
     );
+    const skipReasons = new Map(
+      rows.map((row) => [row.id, row.noChange?.category ?? null]),
+    );
+    return counted.map((insight) => ({
+      ...insight,
+      skipReason: skipReasons.get(insight.id) ?? null,
+    }));
   }
 
   async getInsight(params: {
@@ -328,6 +335,7 @@ class NocturneService {
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
+      skipReason: row.noChange?.category ?? null,
       proposals: await presentProposals(viewer, proposalRows),
       noChange: row.noChange && {
         reason: row.noChange.reason,
@@ -751,7 +759,11 @@ class NocturneService {
   private async insightsWithCounts<T extends NocturneInsight>(
     viewer: NocturneViewer,
     insights: T[],
-  ): Promise<Array<T & Omit<NocturneInsightSummary, keyof NocturneInsight>>> {
+  ): Promise<
+    Array<
+      T & Omit<NocturneInsightSummary, keyof NocturneInsight | "skipReason">
+    >
+  > {
     const counts = await NocturneInsightModel.findCounts({
       viewer,
       ids: insights.map(({ id }) => id),

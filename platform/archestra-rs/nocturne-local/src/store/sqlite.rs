@@ -518,7 +518,8 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
         .query_row(
             "SELECT id, what, kind, description, created_run_id, updated_run_id, created_at, updated_at,
                (SELECT MAX(p.sessions_m) FROM nocturne_proposals p WHERE p.run_id = i.updated_run_id),
-               (SELECT COUNT(*) FROM nocturne_proposal_insights pi WHERE pi.insight_id = i.id)
+               (SELECT COUNT(*) FROM nocturne_proposal_insights pi WHERE pi.insight_id = i.id),
+               json_extract(i.no_change, '$.category')
              FROM nocturne_insights i WHERE id = ?1",
             [id],
             |r| {
@@ -541,6 +542,7 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
                     corpus_pieces: r.get(8)?,
                     proposal_count: r.get(9)?,
                     people_count: 0,
+                    skip_reason: r.get(10)?,
                 })
             },
         )

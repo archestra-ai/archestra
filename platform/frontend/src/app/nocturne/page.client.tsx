@@ -32,10 +32,12 @@ import {
   CHANGE_KIND_LABELS,
   defaultRunFilter,
   KIND_ALL,
+  OUTCOME_ALL,
   OWNER_ALL,
   type OwnerFilter,
   ownerQuery,
   parseKindFilter,
+  parseOutcomeFilter,
   parseOwnerFilter,
   parseRunFilter,
   type RunFilter,
@@ -44,6 +46,7 @@ import {
   runQuery,
   runStatusLabel,
   serializeOwnerFilter,
+  SKIP_REASON_LABELS,
   serializeRunFilter,
   trajectoriesHref,
 } from "./_parts/nocturne.utils";
@@ -152,6 +155,7 @@ export function NocturneBody() {
   const tab = nocturneTabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
   const kind = parseKindFilter(searchParams.get("kind"));
+  const outcome = parseOutcomeFilter(searchParams.get("outcome"));
   const runIds = runs.data?.map((run) => run.id) ?? [];
   const runTab: RunTab | null =
     tab === "proposals" || tab === "insights" ? tab : null;
@@ -160,10 +164,12 @@ export function NocturneBody() {
   const hasActiveFilters =
     owner.kind !== "all" ||
     (tab === "proposals" && kind !== undefined) ||
+    (tab === "insights" && outcome !== undefined) ||
     (runTab !== null &&
       run !== null &&
       serializeRunFilter(run, runTab, runIds) !== null);
-  const clearFilters = () => setFilters({ owner: null, run: null, kind: null });
+  const clearFilters = () =>
+    setFilters({ owner: null, run: null, kind: null, outcome: null });
   const runList: RunListProps | null =
     run && !runs.isLoadingError
       ? {
@@ -274,6 +280,23 @@ export function NocturneBody() {
                 ]}
               />
             )}
+            {runTab === "insights" && (
+              <FilterSelect
+                value={outcome ?? OUTCOME_ALL}
+                inactiveValue={OUTCOME_ALL}
+                onValueChange={(value) =>
+                  setFilters({ outcome: parseOutcomeFilter(value) ?? null })
+                }
+                ariaLabel="Outcome"
+                items={[
+                  { value: OUTCOME_ALL, label: "All outcomes" },
+                  { value: "proposed", label: "Has a proposal" },
+                  ...Object.entries(SKIP_REASON_LABELS).map(
+                    ([value, label]) => ({ value, label: `Skipped: ${label}` }),
+                  ),
+                ]}
+              />
+            )}
             {local && runTab === "proposals" ? (
               <span className="text-sm text-muted-foreground">
                 Team proposals can't be applied from here yet.
@@ -296,7 +319,9 @@ export function NocturneBody() {
       {runList && tab === "proposals" && (
         <ProposalsTab {...runList} kind={kind} />
       )}
-      {runList && tab === "insights" && <InsightsTab {...runList} />}
+      {runList && tab === "insights" && (
+        <InsightsTab {...runList} outcome={outcome} />
+      )}
       {tab === "records" && <RecordsTab owner={ownerQuery(owner, "records")} />}
       {tab === "settings" && <SettingsTab />}
     </>

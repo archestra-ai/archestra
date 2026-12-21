@@ -28,11 +28,34 @@ fn target_of(os: &str, arch: &str) -> String {
     format!("{system}-{cpu}")
 }
 
+/// The file of the program that runs, opened at the start of the process
+/// ([`hold_own_file`]). An install may put another file at its path later
+/// (on macOS it links the app's program to each new install): the open
+/// file stays the one that runs.
+static OWN_FILE: OnceLock<Option<std::fs::File>> = OnceLock::new();
+
+/// Opens the file of the program that runs, for [`own_sha256`]. `main`
+/// calls it at the start, before an install can change the path. Not on
+/// Windows, where a program file in use is not replaced at its path.
+pub fn hold_own_file() {
+    #[cfg(unix)]
+    OWN_FILE.get_or_init(|| std::env::current_exe().and_then(std::fs::File::open).ok());
+}
+
 /// The SHA-256 of the file of the program that runs, in lower-case hex. It
-/// is read one time. `None`: the file cannot be read.
+/// is read one time: from the file opened at the start where there is one,
+/// else at its path. `None`: the file cannot be read.
 pub fn own_sha256() -> Option<&'static str> {
     static OWN: OnceLock<Option<String>> = OnceLock::new();
     OWN.get_or_init(|| {
+        if let Some(Some(file)) = OWN_FILE.get() {
+            use std::io::Read as _;
+            let mut bytes = Vec::new();
+            let mut file = file;
+            if file.read_to_end(&mut bytes).is_ok() {
+                return Some(sha256_hex(&bytes));
+            }
+        }
         std::env::current_exe()
             .and_then(|program| file_sha256(&program))
             .ok()

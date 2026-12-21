@@ -20,8 +20,9 @@
 # on its own, before the app, and keeps them: the setup installs that copy
 # (`connect::install`), so the installed program has the served checksum
 # and the first update check finds nothing to update. The program
-# itself builds the same app in `~/Applications` at its setup, from the same
-# two files (`src/tray/launcher.rs`).
+# itself builds the app in `~/Applications` at its setup, with the same
+# Info.plist and icon and the installed program as its program, a hard
+# link to it with no signature of the app (`src/tray/launcher.rs`).
 set -eu
 
 if [ "$#" -ne 3 ]; then

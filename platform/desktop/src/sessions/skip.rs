@@ -547,10 +547,10 @@ fn normal(path: &str) -> String {
 }
 
 /// What the person asks an agent, so that it writes the skip list.
-pub fn agent_prompt(home: &Path, product: &str) -> String {
+pub fn agent_prompt(home: &Path) -> String {
     let projects = crate::agent_files::claude_dir(home).join("projects");
     format!(
-        "Look through my Claude Code sessions in {}. Find the ones I shouldn't upload to {product}: customer data, secrets, personal things. Write them as a skip list: one line each, a project, folder or session id, and why.",
+        "Look through my Claude Code sessions in {}. Find the ones I shouldn't upload to Archestra: customer data, secrets, personal things. Write them as a skip list: one line each, a project, folder or session id, and why.",
         crate::agent_files::tilde(home, &projects)
     )
 }

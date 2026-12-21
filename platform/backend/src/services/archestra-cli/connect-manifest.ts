@@ -23,7 +23,6 @@ import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import logger from "@/logging";
 import OrganizationModel from "@/models/organization";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
-import { brandIconService } from "@/services/archestra-cli/brand-icon";
 import { servedProgramService } from "@/services/archestra-cli/served-program";
 import type { ConnectionSetupPlatform, Organization } from "@/types";
 
@@ -45,7 +44,6 @@ export async function buildConnectManifest(params: {
     servedProgramService.getAppTargets(),
   ]);
   const shown = organization?.connectionShownClientIds ?? null;
-  const icon = await brandIconService.describe(organization);
   return {
     format: CONNECT_FORMAT,
     ...deploymentNames(organization),
@@ -61,7 +59,6 @@ export async function buildConnectManifest(params: {
     setupRefresh: true,
     cliGrant: true,
     grantDevice: true,
-    icon,
     apps: INSTALLER_CLIENT_IDS.map((id) => ({
       id,
       label: INSTALLER_CLIENT_LABELS[id],

@@ -259,6 +259,7 @@ export { default as modelPoolMembersTable } from "./model-pool-member";
 export { default as modelPoolVirtualApiKeysTable } from "./model-pool-virtual-api-key";
 export { default as modelTeamsTable } from "./model-team";
 export { default as modelUsersTable } from "./model-user";
+export { default as myAiInventoriesTable } from "./my-ai-inventory";
 export { default as oauthAccessTokensTable } from "./oauth-access-token";
 export { default as oauthClientsTable } from "./oauth-client";
 export { default as oauthClientAssertionsTable } from "./oauth-client-assertion";

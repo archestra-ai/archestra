@@ -87,7 +87,7 @@ impl Item {
 
     #[zbus(property)]
     fn title(&self) -> String {
-        self.shared.product()
+        super::super::model::PRODUCT.to_owned()
     }
 
     #[zbus(property)]

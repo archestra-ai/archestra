@@ -46,7 +46,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `IconStack` | `icon-stack.tsx` | Overlapping logos with names on hover, "+3" for the rest |
 | `Avatar` | `avatar.tsx` | A person's or owner's picture, with a fallback |
 | `Truncate` | `truncate.tsx` | One line cut off with "…"; when cut, hover shows the whole text |
-| `NavProvider`, `NavList`, `NavLabel`, `NavRow` | `nav.tsx` | The app sidebar's lists: 32px rows 4px apart, grey fill on the current page only (one filled row), `variant="area"` rows muted with the current area strong and medium, no fill; 12px muted group labels (16px above, 4px below), "Beta" as muted text; icon-only with tooltips when collapsed |
+| `NavProvider`, `NavList`, `NavLabel`, `NavRow`, `NavAreaSwitch`, `NavPanel` | `nav.tsx` | The app sidebar: `NavAreaSwitch` holds the `variant="area"` rows, the current one on a grey selection (strong, semibold) that slides between rows; `NavPanel` is the panel in the page colour (no border) under it with the area's list, fading in 8px the way the selection moved; inside it 32px rows 4px apart, grey fill on the current page only; 12px muted group labels (16px above, 4px below), "Beta" as muted text; icon-only with tooltips when collapsed |
 | `Kbd` | `kbd.tsx` | A key in a shortcut hint |
 | `CodeBlock`, `CopyButton` | `copy-button.tsx` | Code to copy (masked secrets, pending, Retry); the one copy icon button |
 | `Steps`, `Step`, `Stepper` | `steps.tsx` | Numbered steps down the page; where a multi-step dialog is |

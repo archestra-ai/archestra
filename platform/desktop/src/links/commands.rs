@@ -26,6 +26,9 @@ pub const HANDED_TO_TRAY: &str = "The tray icon took the link.";
 /// follows the link itself and the person reads its end before it goes. A
 /// link typed in a terminal stays there.
 pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
+    if from_os && let Some(exit) = through_the_installed_program(link, host.env.home()) {
+        return exit;
+    }
     if from_os && to_tray(link, host) {
         host.terminal.say(HANDED_TO_TRAY);
         return Exit::Done;
@@ -36,10 +39,6 @@ pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
     {
         return Exit::Done;
     }
-    #[cfg(target_os = "macos")]
-    if from_os && let Some(exit) = through_the_installed_program(link, host.env.home()) {
-        return exit;
-    }
     let exit = follow(link, host);
     if from_os {
         host.terminal.end_of_window();
@@ -47,13 +46,20 @@ pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
     exit
 }
 
-/// The app in `~/Applications`, which the program writes and signs ad hoc,
-/// follows a link through the installed program, which the release signs:
-/// a sign-in that the link makes then goes to the Keychain, not to a file
-/// ([`crate::grant::secrets`]). `None`: this run follows it itself.
+/// The installed program follows a link that the OS gave the app of this
+/// user while the app runs another program, one that no team signed. An
+/// older tray icon, after an update, started again with a copy of the new
+/// program in the app, signed ad hoc, until the new one links the app
+/// again: that copy cannot use the Keychain, and a sign-in that it made
+/// would go to a file. `None`: this run follows the link.
+#[cfg(not(target_os = "macos"))]
+fn through_the_installed_program(_link: &str, _home: &std::path::Path) -> Option<Exit> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 fn through_the_installed_program(link: &str, home: &std::path::Path) -> Option<Exit> {
-    if !crate::tray::opened_as_app() || crate::grant::secrets::own_code_signed_by_a_team() {
+    if !crate::tray::opened_as_app() || !crate::grant::secrets::dev_build() {
         return None;
     }
     let installed = crate::layout::program_path(home);

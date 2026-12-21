@@ -128,7 +128,17 @@ pub fn start(config_path: &Path) -> Result<(), AutostartError> {
 
 /// [`start`] for the home folder `home`.
 pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
-    let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
+    // The release's app of macOS gives the served copy that it carries: its
+    // own executable has the signature of the app, and stops at launch
+    // away from it.
+    let current_program = crate::connect::install::program_to_install_at(
+        home,
+        std::env::current_exe().map_err(AutostartError::NoProgram)?,
+    );
+    // The lock of the update for the whole start, the copy and the start
+    // in the background: an update does not replace the program between
+    // the two.
+    let _update = lock_for_copy(home)?;
     os::start(&options(home, &current_program, config_path))
 }
 
@@ -178,8 +188,11 @@ fn options<'a>(home: &'a Path, current_program: &'a Path, config_path: &'a Path)
         home,
         current_program,
         config_path,
+        // The `PATH` of the user's shell where this process asked for it
+        // (the tray icon, which the OS started with a short one), else its
+        // own.
         #[cfg(unix)]
-        search_path: std::env::var_os("PATH"),
+        search_path: crate::user_path::path().or_else(|| std::env::var_os("PATH")),
     }
 }
 
@@ -515,6 +528,10 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
     // One update at a time: the version that is looked at here is still the
     // one in place at the copy (an automatic update waits).
     let _lock = lock_for_copy(home)?;
+    // The installed program itself (the app of this user links it).
+    if crate::connect::install::same_file(current_program, &program) {
+        return Ok(program);
+    }
     if keeps_newer_program(
         &program,
         current_program,
@@ -523,7 +540,7 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
         tracing::info!("a newer archestra is installed: it stays");
         return Ok(program);
     }
-    match crate::connect::install::replace_program(current_program, &program) {
+    match crate::connect::install::replace_installed(home, current_program) {
         Ok(()) => Ok(program),
         Err(source) => Err(AutostartError::CopyProgram {
             path: program,
@@ -546,9 +563,9 @@ fn keeps_newer_program(installed: &Path, current_program: &Path, own_version: &s
 }
 
 pub(crate) fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
-    if let (Ok(from), Ok(to)) = (fs::canonicalize(from), fs::canonicalize(to))
-        && from == to
-    {
+    // The program of the macOS app of this user is a hard link to the
+    // installed one: that is no other program to copy.
+    if crate::connect::install::same_file(from, to) {
         return Ok(());
     }
     files::replace_file(to, |temporary| {

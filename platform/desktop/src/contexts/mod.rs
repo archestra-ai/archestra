@@ -783,23 +783,6 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
     line::note(contexts, manifest);
 }
 
-/// Records the product name that the deployment of the context `id` says
-/// now. `true`: it was another one, and the contexts were written.
-pub fn note_product(home: &Path, id: &str, app_name: &str) -> io::Result<bool> {
-    let Ok(mut contexts) = load(home).ready() else {
-        return Ok(false);
-    };
-    let Some(context) = contexts.by_id_mut(id) else {
-        return Ok(false);
-    };
-    if context.app_name.as_deref() == Some(app_name) {
-        return Ok(false);
-    }
-    context.app_name = Some(app_name.to_owned());
-    save(home, &contexts)?;
-    Ok(true)
-}
-
 /// `name` can be the name of a context. `own`: the id of the context that
 /// gets it, whose name of now does not stand in the way (a rename that
 /// changes only the case).

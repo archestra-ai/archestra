@@ -498,8 +498,8 @@ fn a_removal_changes_no_other_context_and_connects_none() {
     assert!(world.mock.revokes().is_empty());
 
     // The connected one of several: its app is disconnected for good, it
-    // goes with the stored icons of its deployment, and the other one is
-    // not switched to.
+    // goes with the icons that an earlier version kept in its folder, and
+    // the other one is not switched to.
     let mut person = Person::away();
     assert_eq!(world.context(add(), &mut person, &machine), Exit::Done);
     let folder = world
@@ -676,7 +676,8 @@ async fn uninstall_unlinks_every_linked_context() {
     let id = linked_context(home.path(), &first, "first");
     linked_context(home.path(), &second, "second");
     second.fail_device_removal(axum::http::StatusCode::SERVICE_UNAVAILABLE);
-    // The stored icon of a deployment goes with the folder of its context.
+    // An icon that an earlier version kept goes with the folder of its
+    // context.
     let icon = layout::contexts_dir(home.path()).join(&id).join("icon.ico");
     std::fs::write(&icon, b"an icon").expect("an icon");
 

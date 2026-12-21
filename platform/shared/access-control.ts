@@ -674,6 +674,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
+  // My AI: the `archestra` program reports with its device key, checked in
+  // the route; the page reads the caller's own report.
+  [RouteId.PutMyAiInventory]: {},
+  [RouteId.GetMyAi]: {},
   // The Nocturne proposals the `archestra` program shows and applies,
   // authenticated by its device key in the route.
   [RouteId.GetNocturneDeviceProposals]: {},
@@ -692,12 +696,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetArchestraCliInfo]: {},
   [RouteId.GetArchestraCliInstallScript]: {},
   [RouteId.GetArchestraCliPowershellInstallScript]: {},
-  // Public: the connect manifest, the origin check, the context file and
-  // the brand icon reveal nothing secret.
+  // Public: the connect manifest, the origin check and the context file
+  // reveal nothing secret.
   [RouteId.GetArchestraCliConnectManifest]: {},
   [RouteId.CheckArchestraCliKnownOrigins]: {},
   [RouteId.GetArchestraCliContext]: {},
-  [RouteId.GetArchestraCliIcon]: {},
   [RouteId.GetDesktopTunnel]: {},
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},
@@ -711,6 +714,15 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.RestartDesktopDeviceServer]: {},
   [RouteId.TestDesktopDeviceServer]: {},
   [RouteId.GetDesktopDeviceServerLog]: {},
+  // Any signed-in user may connect their own computer and run harnesses on
+  // it. The service limits each host and run to the person who owns it.
+  [RouteId.CreateAgentBridgeHostToken]: {},
+  [RouteId.GetAgentBridgeHosts]: {},
+  [RouteId.GetAgentBridgeRuns]: {},
+  [RouteId.CreateAgentBridgeRun]: {},
+  [RouteId.GetAgentBridgeRun]: {},
+  [RouteId.SendAgentBridgeRunInput]: {},
+  [RouteId.StopAgentBridgeRun]: {},
   [RouteId.CreateConnectionSetup]: {},
   // A signed-in member may start a short connection window for their own user.
   // Reports whether a pre-built VAF Add On package exists for this
@@ -2423,6 +2435,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/llm/model-pools": { llmModel: ["read"] },
   // Intentionally ungated: this page is fixed to the caller's own usage.
   "/llm/usage": {},
+  // Intentionally ungated: the page shows only the caller's own computer.
+  "/my-ai": {},
   "/usage": { usage: ["read"] },
   "/llm/limits": { llmLimit: ["read"] },
   "/llm/cost-exports": { costExport: ["read"] },

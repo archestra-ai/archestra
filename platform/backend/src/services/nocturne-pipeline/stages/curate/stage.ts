@@ -85,7 +85,7 @@ export async function curate(params: {
 
 // === internal ===
 
-const SCOPE_CONCURRENCY = 2;
+const SCOPE_CONCURRENCY = 6;
 
 /**
  * What the run says of scopes the curator could not finish, or null. When

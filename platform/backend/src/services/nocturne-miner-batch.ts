@@ -29,6 +29,7 @@ import {
 import { uuidv7 } from "@/utils/uuid";
 import { resolveModel } from "./nocturne-pipeline/run/calls";
 import { pool } from "./nocturne-pipeline/run/pool";
+import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
 import { errorName } from "./nocturne-run-support";
 
 /**
@@ -343,7 +344,7 @@ export async function deleteOrphanMinerBatches(
  * Sessions planned at once when a batch starts, as many as the Miner's own
  * calls review: each may wait on its pieces' triage calls.
  */
-const PLAN_CONCURRENCY = 4;
+const PLAN_CONCURRENCY = MINER_CONCURRENCY;
 /** Requests and prompt characters of one batch (the API takes up to 200 MB). */
 const MAX_BATCH_REQUESTS = 5_000;
 const MAX_BATCH_CHARS = 64 * 1024 * 1024;

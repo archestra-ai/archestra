@@ -1,0 +1,199 @@
+{
+  "sessions": [
+    {
+      "id": "sess-a",
+      "days": 1
+    },
+    {
+      "id": "sess-b",
+      "days": 2
+    }
+  ],
+  "prompts": [
+    "prompt 0",
+    "prompt 1",
+    "prompt 2"
+  ],
+  "repo": "https://github.com/acme/demo.git",
+  "files": {
+    "AGENTS.md": "# Demo\n\n- Use pnpm.\n",
+    "README.md": "# Demo\n\nRun `pnpm test`.\n",
+    "scripts/test.sh": "#!/bin/sh\nDEMO_STRICT_MODE=${DEMO_STRICT_MODE:-0} pnpm test\n"
+  },
+  "miner": {
+    "tasks": [],
+    "problems": [
+      {
+        "id": "p0",
+        "what": "ran the suite without strict mode",
+        "quote": "prompt 0",
+        "skill": "",
+        "needed": "set DEMO_STRICT_MODE=1"
+      }
+    ]
+  },
+  "insight": {
+    "kind": "problem",
+    "what": "The suite needs strict mode",
+    "description": "The suite passes without strict mode; strict mode finds the flaky mocks."
+  },
+  "target": {
+    "kind": "personal_skill",
+    "name": "deploy"
+  },
+  "skill": "# Deploy\n\nRun pnpm test.\n",
+  "change": "skill_edit",
+  "edits": [
+    {
+      "old": "Run pnpm test.",
+      "new": "Run DEMO_STRICT_MODE=1 pnpm test."
+    }
+  ],
+  "grounding": [
+    {
+      "kind": "env",
+      "value": "DEMO_STRICT_MODE"
+    }
+  ],
+  "rationale": "Both sessions reran the suite in strict mode by hand.",
+  "attempts": [
+    {
+      "type": "initial",
+      "prompts": 2
+    },
+    {
+      "type": "unchanged",
+      "prompts": 2
+    },
+    {
+      "type": "appended",
+      "prompts": 3
+    }
+  ],
+  "expected": [
+    {
+      "status": "done",
+      "calls": [
+        3,
+        2,
+        4
+      ],
+      "repo": "github.com/acme/demo",
+      "insights": [
+        {
+          "kind": "problem",
+          "what": "The suite needs strict mode",
+          "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
+          "sessions": 2,
+          "pieces": 2,
+          "days": 2,
+          "weight": 0.5697159968434247,
+          "budget_tokens": 645,
+          "evidence_lines": 18
+        }
+      ],
+      "outcomes": [
+        "resolved",
+        "rejected",
+        "accepted"
+      ],
+      "accepted": 1
+    },
+    {
+      "status": "done",
+      "calls": [
+        0,
+        0,
+        4
+      ],
+      "repo": "github.com/acme/demo",
+      "insights": [
+        {
+          "kind": "problem",
+          "what": "The suite needs strict mode",
+          "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
+          "sessions": 2,
+          "pieces": 2,
+          "days": 2,
+          "weight": 0.5697159968434247,
+          "budget_tokens": 645,
+          "evidence_lines": 18
+        }
+      ],
+      "outcomes": [
+        "resolved",
+        "rejected",
+        "rejected"
+      ],
+      "accepted": 0
+    },
+    {
+      "status": "done",
+      "calls": [
+        1,
+        0,
+        4
+      ],
+      "repo": "github.com/acme/demo",
+      "insights": [
+        {
+          "kind": "problem",
+          "what": "The suite needs strict mode",
+          "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
+          "sessions": 2,
+          "pieces": 2,
+          "days": 2,
+          "weight": 0.5697159968434247,
+          "budget_tokens": 645,
+          "evidence_lines": 18
+        }
+      ],
+      "outcomes": [
+        "resolved",
+        "rejected",
+        "rejected"
+      ],
+      "accepted": 0
+    }
+  ],
+  "split": {
+    "per_session": 31,
+    "sessions": [
+      {
+        "id": "sess-a",
+        "days": 1
+      },
+      {
+        "id": "sess-b",
+        "days": 2
+      },
+      {
+        "id": "sess-c",
+        "days": 3
+      },
+      {
+        "id": "sess-d",
+        "days": 4
+      }
+    ],
+    "answer": {
+      "merges": [
+        {
+          "keep": "C1",
+          "drop": "C2",
+          "description": "All four sessions need strict mode."
+        }
+      ]
+    },
+    "calls": [
+      4,
+      3,
+      1
+    ]
+  },
+  "cut": {
+    "first": "{}",
+    "second": "no JSON",
+    "message": "first hitting the output token limit, then with no JSON object"
+  }
+}

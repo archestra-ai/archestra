@@ -6,6 +6,7 @@
   "nocturne_labels.organization_id": "one person, no organization",
   "nocturne_labels.scope": "deprecated in the cloud, neither read nor written",
   "nocturne_miner_batches": "OpenRouter Batch API mining of an organization; a local run mines with plain calls",
+  "nocturne_pending_triage": "pending decision results live with the uploaded coding session on the server",
   "nocturne_proposals.organization_id": "one person, no organization",
   "nocturne_records.organization_id": "one person, no organization",
   "nocturne_records.prompt_hashes": "prompt-level withdrawals of uploaded sessions; locally a deleted record withdraws its piece by key",

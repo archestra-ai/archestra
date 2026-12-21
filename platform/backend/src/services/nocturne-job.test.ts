@@ -44,6 +44,7 @@ import { useMswServer } from "@/test/msw";
 import { publishOver } from "@/test/nocturne-evidence";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
+import parity from "../../../archestra-rs/nocturne-core/tests/fixtures/one-pipeline.json";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
 import { handleNocturneRun } from "./nocturne-job";
 import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
@@ -132,6 +133,7 @@ beforeAll(async () => {
       },
     },
   );
+  await fixtureRepo(join(remotes, "acme", "demo.git"), parity.files);
   gitRemotes.dir = remotes;
   gitWorld = { dir, cache: config.nocturne.repoCacheDir };
   config.nocturne.repoCacheDir = join(dir, "cache");
@@ -284,6 +286,10 @@ type AgentBrief = {
     description: string;
     sessions: number;
     pieces: number;
+    days: number;
+    weight: number;
+    budget_tokens: number;
+    evidence_lines: number;
     evidence_file: string;
     evidence: Array<{ piece: string; day: string }>;
   }>;
@@ -461,7 +467,7 @@ const proposeRule: AgentScript = ({ n, brief }) => {
 };
 
 /** A chat completion of the model with `content`. */
-function completion(content: string) {
+function completion(content: string, finishReason = "stop") {
   return HttpResponse.json({
     id: "chatcmpl-test",
     object: "chat.completion",
@@ -471,7 +477,7 @@ function completion(content: string) {
       {
         index: 0,
         message: { role: "assistant", content },
-        finish_reason: "stop",
+        finish_reason: finishReason,
       },
     ],
     usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
@@ -4859,3 +4865,197 @@ function decisionReply(answers: Record<string, unknown>): FakeDecisionReply {
     },
   };
 }
+
+// Also replayed by nocturne-local/tests/fixture.rs, with its own opaque ids.
+test("shared Nocturne replay through the job and the real Curator", async ({
+  world,
+}) => {
+  await ownDeploySkill(world, parity.skill);
+  const {
+    sessions,
+    repo,
+    insight,
+    target,
+    change,
+    edits,
+    grounding,
+    rationale,
+  } = parity;
+  const ids = sessions.map(({ id }) => id + ":p0");
+  const attempt = async (
+    session: { id: string; days: number },
+    prompts: number,
+  ) => {
+    await world.upload({
+      user: world.alice,
+      sessionId: session.id,
+      day: daysAgo(session.days),
+      repo,
+      prompts,
+    });
+  };
+  await attempt(sessions[1], 2);
+  const proposal = (brief: AgentBrief, values: typeof grounding) => ({
+    name: "submit_proposal",
+    args: {
+      insight_ids: brief.insights.map((i) => i.insight_id),
+      citations: piecesOf(brief),
+      target,
+      change,
+      edits,
+      rationale,
+      grounding: values,
+    },
+  });
+  const snapshots = [];
+  for (const step of parity.attempts) {
+    if (step.type !== "unchanged") await attempt(sessions[0], step.prompts);
+    let retryMiner = step.type === "initial";
+    let retryGroup = true;
+    const model = serveModel(
+      (_, m) => {
+        if (m === MINER_MODEL) {
+          if (retryMiner) {
+            retryMiner = false;
+            return "no object";
+          }
+          return JSON.stringify(parity.miner);
+        }
+        if (m === GROUPER_MODEL) {
+          if (retryGroup) {
+            retryGroup = false;
+            return "no object";
+          }
+          return JSON.stringify({
+            into: [],
+            new: [{ ...insight, ids, quotes: [ids[0]] }],
+          });
+        }
+      },
+      ({ brief, n }) =>
+        [
+          [resolve(brief, target)],
+          [
+            proposal(brief, [
+              { kind: "env", value: "MISSING_ENVIRONMENT_VARIABLE" },
+            ]),
+          ],
+          [proposal(brief, grounding)],
+        ][n] ?? [FINISH],
+    );
+    const id = await world.run();
+    const row = await runRow(id);
+    const latest = model.turns.at(-1);
+    const brief = latest?.brief;
+
+    const view = {
+      status: row.status,
+      calls: [MINER_MODEL, GROUPER_MODEL, MODEL].map(
+        (m) => model.models.filter((x) => x === m).length,
+      ),
+      repo: brief?.canonical_repo,
+      insights: brief?.insights.map((i) => {
+        const {
+          what,
+          kind,
+          description,
+          sessions,
+          pieces,
+          days,
+          weight,
+          budget_tokens,
+          evidence_lines,
+        } = i;
+        return {
+          what,
+          kind,
+          description,
+          sessions,
+          pieces,
+          days,
+          weight,
+          budget_tokens,
+          evidence_lines,
+        };
+      }),
+      outcomes: latest?.results.map((r) => r.status),
+      accepted: latest?.covered.length ?? 0,
+    };
+    snapshots.push(view);
+  }
+  expect(snapshots).toEqual(parity.expected);
+});
+
+test("shared Nocturne replay consolidates both lanes before the Curator", async ({
+  world,
+}) => {
+  const { split, repo, miner, insight } = parity;
+  for (const { id, days } of split.sessions)
+    await world.upload({
+      user: world.alice,
+      sessionId: id,
+      day: daysAgo(days),
+      repo,
+      prompts: 2,
+    });
+  const model = serveModel(
+    (prompt, m) => {
+      if (m === MINER_MODEL)
+        return JSON.stringify({
+          tasks: [],
+          problems: Array.from({ length: split.per_session }, (_, i) => ({
+            ...miner.problems[0],
+            id: "",
+            what: "strict mode " + i,
+          })),
+        });
+      if (m !== GROUPER_MODEL) return;
+      if (prompt.includes("- C1 [new]")) return JSON.stringify(split.answer);
+      const ids = Array.from(
+        prompt.matchAll(/^- (\S+:p\d+) \| /gm),
+        (m) => m[1],
+      );
+      return JSON.stringify({
+        new: [{ ...insight, ids, quotes: ids.slice(0, 1) }],
+      });
+    },
+    () => [FINISH],
+  );
+  const row = await runRow(await world.run());
+  expect(row.status, row.error ?? "").toBe("done");
+  expect(
+    [MINER_MODEL, GROUPER_MODEL, MODEL].map(
+      (m) => model.models.filter((x) => x === m).length,
+    ),
+  ).toEqual(split.calls);
+  expect(model.turns[0]?.brief.insights).toMatchObject([
+    { sessions: 4, pieces: 4, description: split.answer.merges[0].description },
+  ]);
+});
+
+test("shared Nocturne replay spends one Grouper retry across both failure reasons", async ({
+  world,
+}) => {
+  const { sessions, repo, miner, cut } = parity;
+  for (const { id, days } of sessions)
+    await world.upload({
+      user: world.alice,
+      sessionId: id,
+      day: daysAgo(days),
+      repo,
+      prompts: 2,
+    });
+  let calls = 0;
+  server.use(
+    http.post(BASE_URL + "/chat/completions", async ({ request }) => {
+      if ((await modelOf(request)) === MINER_MODEL)
+        return completion(JSON.stringify(miner));
+      if (++calls === 1) return completion(cut.first, "length");
+      return completion(cut.second);
+    }),
+  );
+  const row = await runRow(await world.run());
+  expect(row.status).toBe("failed");
+  expect(row.error).toContain(cut.message);
+  expect(calls).toBe(2);
+});

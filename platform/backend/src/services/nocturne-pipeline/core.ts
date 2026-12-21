@@ -20,6 +20,10 @@ export type ItemVector = { id: Wire.PoolId; vector: Float32Array };
  * here, once.
  */
 export const nocturneCore = {
+  advanceRun: (command: Wire.RunCommand, event: Wire.RunEvent) =>
+    parsed<Wire.RunCommand>(
+      napi.advanceRun(JSON.stringify(command), JSON.stringify(event)),
+    ),
   encodePiece: (piece: Wire.Session) => JSON.stringify(piece) as EncodedPiece,
   readSessionGzip: (sessionId: string, gzip: Buffer) => {
     const json = napi.readClaudeCodeGzipPieces(sessionId, gzip);
@@ -86,7 +90,10 @@ export const nocturneCore = {
     );
   },
   /** A lane's core state stays the core's JSON string: the run stores it as is. */
-  minerAttempts: napi.minerAttempts,
+  afterTriage: (input: Wire.TriagedReview) =>
+    parsed<Wire.ReviewAction>(napi.afterTriage(JSON.stringify(input))),
+  minerRejected: (input: Wire.MinerAttempt) =>
+    parsed<Wire.MinerCommand>(napi.minerRejected(JSON.stringify(input))),
   grouperConcurrency: napi.grouperConcurrency,
   prepareLanes: (
     plan: Wire.LanePlan,
@@ -153,6 +160,28 @@ export const nocturneCore = {
     ),
   corpusEvaluate: (input: Wire.CorpusRequest) =>
     parsed<Wire.CorpusAnswer[]>(napi.corpusEvaluate(JSON.stringify(input))),
+  bindTarget: (input: Wire.TargetBinding) =>
+    parsed<Wire.TargetRef | string>(napi.bindTarget(JSON.stringify(input))),
+  assignNames: (input: Wire.EntryNames) =>
+    parsed<string[]>(napi.assignNames(JSON.stringify(input))),
+  partitionSample: (input: Wire.History) =>
+    parsed<Wire.Partition>(napi.partitionSample(JSON.stringify(input))),
+  rememberEntries: (previous: string[], standing: Wire.Sample[]) =>
+    parsed<string[]>(
+      napi.rememberEntries(JSON.stringify(previous), JSON.stringify(standing)),
+    ),
+  limits: parsed<Wire.RunLimits>(napi.runLimits()),
+  landedExcerpt: napi.landedExcerpt,
+  planFeedback: (source: Wire.FeedbackSource) =>
+    parsed<Wire.FeedbackPlan>(napi.planFeedback(JSON.stringify(source))),
+  scopeLedger: (request: Wire.LedgerRequest) =>
+    parsed<Wire.SinkLedger>(napi.scopeLedger(JSON.stringify(request))),
+  windowInsights: (input: Wire.EvidenceWindow) =>
+    parsed<Wire.Windowed[]>(napi.windowInsights(JSON.stringify(input))),
+  planScopes: (input: Wire.ScopeRequest, teamPeople: number) =>
+    parsed<Wire.ScopePlan[]>(
+      napi.planScopes(JSON.stringify(input), teamPeople),
+    ),
   planCandidate: (input: Wire.Candidate, teamPeople: number) =>
     parsed<Wire.CuratorPlan | null>(
       napi.planCandidate(JSON.stringify(input), teamPeople),
@@ -224,6 +253,14 @@ export function wireEdit(edit: Wire.EditPart): Wire.Edit {
   return edit.old === ""
     ? { append: { text: edit.new } }
     : { replace: { anchor: edit.old, with: edit.new } };
+}
+
+/** A command can only refer to payloads held by this run attempt. */
+export function runItem<T>(items: ReadonlyMap<string, T>, id: string): T {
+  const item = items.get(id);
+  if (item === undefined)
+    throw new Error("Nocturne command refers to a missing run item");
+  return item;
 }
 
 function parsed<T>(output: string): T {

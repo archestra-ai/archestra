@@ -986,7 +986,78 @@ pub struct SinkLedger {
     pub targets: Vec<LedgerTarget>,
 }
 
+/// A resumed host keeps one ledger per scope. Discarding the turns of a
+/// scope must also remove its edits and spend, leaving other scopes intact.
+#[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LedgerRequest {
+    Merge {
+        ledgers: Vec<SinkLedger>,
+    },
+    Update {
+        own: SinkLedger,
+        before: SinkLedger,
+        after: SinkLedger,
+        destinations: Vec<Destination>,
+    },
+}
+impl LedgerRequest {
+    pub fn apply(self) -> SinkLedger {
+        match self {
+            Self::Merge { ledgers } => SinkLedger::merged(ledgers),
+            Self::Update {
+                own,
+                before,
+                after,
+                destinations,
+            } => {
+                let targets = destinations
+                    .iter()
+                    .filter_map(|d| {
+                        let mut now = after.get(d)?.clone();
+                        if let Some(was) = before.get(d) {
+                            now.accepted =
+                                now.accepted.into_iter().skip(was.accepted.len()).collect();
+                            now.spent.changed_chars = now
+                                .spent
+                                .changed_chars
+                                .saturating_sub(was.spent.changed_chars);
+                            now.spent.grown_chars =
+                                now.spent.grown_chars.saturating_sub(was.spent.grown_chars);
+                        }
+                        Some(now)
+                    })
+                    .collect();
+                SinkLedger::merged([own, SinkLedger { targets }])
+            }
+        }
+    }
+}
 impl SinkLedger {
+    pub fn merged(ledgers: impl IntoIterator<Item = Self>) -> Self {
+        let mut merged = Self::default();
+        let mut by_dest = std::collections::BTreeMap::<Destination, usize>::new();
+        for target in ledgers.into_iter().flat_map(|l| l.targets) {
+            if let Some(index) = by_dest.get(&target.destination) {
+                let current = &mut merged.targets[*index];
+                current.accepted.extend(target.accepted);
+                current.spent.changed_chars = current
+                    .spent
+                    .changed_chars
+                    .saturating_add(target.spent.changed_chars);
+                current.spent.grown_chars = current
+                    .spent
+                    .grown_chars
+                    .saturating_add(target.spent.grown_chars);
+            } else {
+                by_dest.insert(target.destination.clone(), merged.targets.len());
+                merged.targets.push(target);
+            }
+        }
+        merged
+    }
+
     fn get(&self, destination: &Destination) -> Option<&LedgerTarget> {
         self.targets.iter().find(|t| &t.destination == destination)
     }

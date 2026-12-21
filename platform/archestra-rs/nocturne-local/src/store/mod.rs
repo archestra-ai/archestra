@@ -58,6 +58,15 @@ pub trait Store: Send + Sync {
     /// Withdraws a piece found private, so no later run reads it again; a record an earlier run
     /// mined of it goes as `delete_record` takes one, quotes included.
     fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError>;
+    fn pending_triage(
+        &self,
+        pieces: &[&str],
+    ) -> Result<std::collections::BTreeMap<String, nocturne_core::decisions::Triage>, StoreError>;
+    fn keep_triage(
+        &self,
+        piece: &str,
+        triage: &nocturne_core::decisions::Triage,
+    ) -> Result<(), StoreError>;
     fn reviews(
         &self,
         pieces: &[&str],
@@ -67,7 +76,15 @@ pub trait Store: Send + Sync {
         records: &std::collections::BTreeMap<usize, String>,
     ) -> Result<types::GroupHistory, StoreError>;
     fn proposal_history(&self) -> Result<types::ProposalHistory, StoreError>;
-    fn save_seen(&self, run: &str, seen: &BTreeSet<String>) -> Result<(), StoreError>;
+    /// All derived rows become visible together, after score succeeds.
+    fn publish(
+        &self,
+        run: &str,
+        insights: &[NewInsight],
+        proposals: &[NewProposal],
+        no_change: &[(String, NoChange)],
+        seen: &BTreeSet<String>,
+    ) -> Result<(), StoreError>;
     /// Forget obsolete compaction pieces and reviews that are now too short.
     fn supersede(
         &self,

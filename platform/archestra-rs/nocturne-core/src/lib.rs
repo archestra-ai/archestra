@@ -25,17 +25,22 @@ mod text;
 
 pub mod checkout;
 pub mod corpus;
+pub mod curation;
 pub mod decisions;
 pub mod eligibility;
 pub mod evidence;
+pub mod feedback;
 pub mod fit;
 pub mod grouper;
+pub mod history;
+pub mod host;
 pub mod identity;
 pub mod lanes;
 pub mod later_edit;
 pub mod partition;
 pub mod person;
 pub mod pipeline;
+pub mod run;
 pub mod sink;
 pub mod weight;
 

@@ -214,15 +214,18 @@ impl Llm for Scripted {
                     return Ok(reply);
                 }
                 for piece in ["miner/0000.json", "miner/0001.json"] {
-                    assert_eq!(self.written(piece)["outcome"], json!("record"));
+                    // A checkpoint can supply the piece after a failed run.
+                    if self.out.join(piece).exists() {
+                        assert_eq!(self.written(piece)["outcome"], json!("record"));
+                    }
                 }
                 reply(
                     &json!({"into": [], "new": [{
                         "kind": "problem",
                         "what": INSIGHT,
                         "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
-                        "quotes": ["s0:p0"],
-                        "ids": ["s0:p0", "s1:p0"],
+                        "quotes": ["sess-a:p0"],
+                        "ids": ["sess-a:p0", "sess-b:p0"],
                     }]})
                     .to_string(),
                     vec![],
@@ -285,7 +288,13 @@ impl Llm for Scripted {
                 let next = script
                     .get(*turn - 1)
                     .cloned()
-                    .unwrap_or_else(|| call("done", "finish_curation", json!({"skipped": []})));
+                    .unwrap_or_else(|| {
+                        let skipped=if let Some(WireMessage::Tool{content,..})=request.messages.last()
+                            && serde_json::from_str::<Value>(content).is_ok_and(|v|v["status"]=="rejected"||v["status"]=="abstain"){
+                            json!([{"insight_id":"I001","category":"not_actionable","detail":"no further grounded change"}])
+                        }else{json!([])};
+                        call("done","finish_curation",json!({"skipped": skipped}))
+                    });
                 reply("", vec![next])
             }
         };
@@ -914,13 +923,46 @@ async fn stored_run(
         ..Hooks::default()
     };
     let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
-    let end = RunEnd {
-        status: RunStatus::Done,
-        error: None,
-        ..RunEnd::failed("")
-    };
+    let end = nocturne_local::job::run_end(&result, &llm.stats(), None);
     store.end_run(&run_id, &end).unwrap();
     (llm, result)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_curator_does_not_publish_or_consume_unseen_evidence() {
+    let f = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let id = store
+        .start_run(NewRun {
+            pipeline_version: "test".into(),
+            sessions_limit: None,
+        })
+        .unwrap()
+        .id;
+    let hooks = Hooks {
+        store: Some(RunStore {
+            store: store.clone(),
+            run_id: id.clone(),
+        }),
+        ..Hooks::default()
+    };
+    // Resolving a file does not complete the insight. Finish then stalls.
+    let llm = Arc::new(Metered::new(Scripted::new(
+        f.config.artifacts.root(),
+        vec![resolve("r1", json!({"kind":"personal_rule"}))],
+    )));
+    let result = pipeline::run_with(&f.config, llm.clone(), hooks).await;
+    let end = nocturne_local::job::run_end(&result, &llm.stats(), None);
+    store.end_run(&id, &end).unwrap();
+    assert_eq!(end.status, RunStatus::Failed);
+    assert_eq!(llm.stats()[&Stage::Curator].calls, 4);
+    assert!(store.insights(None, OwnerFilter::All).unwrap().is_empty());
+    let (retried, result) = stored_run(&f.config, &store, &f.tmp.path().join("retry")).await;
+    let run = result.unwrap();
+    assert_eq!(run.counts.scope_failures, 0);
+    assert_eq!(run.insights.len(), 1);
+    assert!(!retried.stats().contains_key(&Stage::Miner));
+    assert_eq!(retried.stats()[&Stage::Grouper].calls, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -957,9 +999,29 @@ async fn unchanged_sessions_reuse_evidence_and_still_run_the_curator() {
     }
 }
 
+fn append_prompt(fixture: &Fixture, id: &str, age: u32) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(
+            fixture
+                .tmp
+                .path()
+                .join(format!("sessions/-demo/{id}.jsonl")),
+        )
+        .unwrap();
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"user","cwd":fixture.repo,
+        "timestamp":format!("{}T10:11:00Z",today().minus(age)),
+        "message":{"role":"user","content":"Please rerun with strict mode."}})
+    )
+    .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn appended_events_review_only_the_changed_piece_and_preserve_the_observation() {
-    use std::io::Write;
     let fixture = fixture(None);
     let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
     let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("first")).await;
@@ -967,18 +1029,7 @@ async fn appended_events_review_only_the_changed_piece_and_preserve_the_observat
     let original = store.insights(None, OwnerFilter::All).unwrap()[0]
         .id
         .clone();
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(fixture.tmp.path().join("sessions/-demo/sess-a.jsonl"))
-        .unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"user","cwd":fixture.repo,
-        "timestamp":format!("{}T10:11:00Z",today().minus(1)),
-        "message":{"role":"user","content":"Please rerun with strict mode."}})
-    )
-    .unwrap();
+    append_prompt(&fixture, "sess-a", 1);
     let (llm, second) =
         stored_run(&fixture.config, &store, &fixture.tmp.path().join("second")).await;
     second.unwrap();
@@ -998,17 +1049,19 @@ async fn appended_events_review_only_the_changed_piece_and_preserve_the_observat
 async fn a_truncated_json_and_a_non_json_answer_exhaust_the_same_grouper_retry() {
     let fixture = fixture(None);
     let scripted = Scripted::new(fixture.config.artifacts.root(), vec![]);
-    let mut cut = reply(r#"{"new":[],"into":[]}"#, vec![]);
+    let case = replay_case();
+    let reason = case["cut"]["message"].as_str().unwrap();
+    let mut cut = reply(case["cut"]["first"].as_str().unwrap(), vec![]);
     cut.truncated = true;
     scripted
         .group_replies
         .lock()
         .unwrap()
-        .extend([cut, reply("not JSON", vec![])]);
+        .extend([cut, reply(case["cut"]["second"].as_str().unwrap(), vec![])]);
     let llm = Arc::new(Metered::new(scripted));
     let result = pipeline::run(&fixture.config, llm.clone()).await;
     assert!(
-        matches!(result,Err(pipeline::RunError::Grouper(ref message)) if message.contains("first hitting the output token limit"))
+        matches!(result,Err(pipeline::RunError::Grouper(ref message)) if message.contains(reason))
     );
     assert_eq!(llm.stats()[&Stage::Grouper].calls, 2);
     assert!(!llm.stats().contains_key(&Stage::Curator));
@@ -1028,6 +1081,99 @@ async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
         "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),
     ))
     .await
+}
+
+struct FailingMiner(Scripted);
+impl Llm for FailingMiner {
+    async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
+        if stage == Stage::Miner {
+            return Err(LlmError::Transport("provider offline".into()));
+        }
+        self.0.chat(stage, request).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_review_retains_its_record_and_reuses_its_paid_triage() {
+    let mut f = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    stored_run(&f.config, &store, &f.tmp.path().join("one"))
+        .await
+        .1
+        .unwrap();
+    let server = triaging_all((0.95, 0.0, 0.0)).await;
+    f.config.decisions = Some(jev(&server));
+    // Changing the configured decision model does not invalidate a completed review.
+    let (llm, same) = stored_run(&f.config, &store, &f.tmp.path().join("same")).await;
+    same.unwrap();
+    assert!(!llm.stats().contains_key(&Stage::Miner));
+    assert!(server.requests().is_empty());
+    append_prompt(&f, "sess-a", 1);
+    let out = f.tmp.path().join("two");
+    f.config.artifacts = Artifacts::create(&out).unwrap();
+    let id = store
+        .start_run(NewRun {
+            pipeline_version: "test".into(),
+            sessions_limit: None,
+        })
+        .unwrap()
+        .id;
+    let hooks = Hooks {
+        store: Some(RunStore {
+            store: store.clone(),
+            run_id: id.clone(),
+        }),
+        ..Hooks::default()
+    };
+    let scripted = Scripted::new(
+        &out,
+        vec![call(
+            "finish",
+            "finish_curation",
+            json!({"skipped":[{"insight_id":"I001","category":"not_actionable","detail":"no change"}]}),
+        )],
+    );
+    let llm = Arc::new(Metered::new(FailingMiner(scripted)));
+    let result = pipeline::run_with(&f.config, llm.clone(), hooks)
+        .await
+        .unwrap();
+    assert_eq!(result.counts.miner_failures, 1);
+    assert_eq!(result.counts.records, 2);
+    assert_eq!(result.insights[0].pieces, 2);
+    assert_eq!(result.counts.scope_failures, 0);
+    assert_eq!(
+        store.reviews(&["sess-a"]).unwrap()["sess-a"]
+            .checkpoint
+            .as_ref()
+            .unwrap()
+            .events,
+        4
+    );
+    assert_eq!(store.pending_triage(&["sess-a"]).unwrap().len(), 1);
+    store
+        .end_run(
+            &id,
+            &RunEnd {
+                status: RunStatus::Done,
+                error: None,
+                ..RunEnd::failed("")
+            },
+        )
+        .unwrap();
+    assert_eq!(server.requests().len(), 1);
+    let (llm, retried) = stored_run(&f.config, &store, &f.tmp.path().join("three")).await;
+    retried.unwrap();
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 1);
+    assert_eq!(server.requests().len(), 1);
+    assert!(store.pending_triage(&["sess-a"]).unwrap().is_empty());
+    assert_eq!(
+        store.reviews(&["sess-a"]).unwrap()["sess-a"]
+            .checkpoint
+            .as_ref()
+            .unwrap()
+            .events,
+        5
+    );
 }
 
 /// Each stored record's session and how many problems it holds.
@@ -1056,6 +1202,8 @@ async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
     assert_eq!(mined.len(), 2, "{mined:?}");
     assert!(mined.iter().all(|(_, problems)| *problems > 0), "{mined:?}");
 
+    append_prompt(&fixture, "sess-a", 1);
+    append_prompt(&fixture, "sess-b", 2);
     let server = triaging_all((0.0, 0.0, 0.0)).await;
     fixture.config.decisions = Some(jev(&server));
     let out = fixture.tmp.path().join("out-2");
@@ -1095,6 +1243,8 @@ async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
             .is_empty()
     );
 
+    append_prompt(&fixture, "sess-a", 1);
+    append_prompt(&fixture, "sess-b", 2);
     let server = triaging_all((0.9, 0.0, 0.9)).await;
     fixture.config.decisions = Some(jev(&server));
     let (llm, second) =
@@ -1163,4 +1313,249 @@ async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run(
     let (llm, third) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-3")).await;
     assert_eq!(third.unwrap().counts.scopes, 0);
     assert!(!llm.stats().contains_key(&Stage::Curator));
+}
+
+// Same transcripts, provider replies, git files and oracle as nocturne-job.test.ts.
+// Only piece ids and local insight handles are host-specific.
+fn replay_case() -> Value {
+    serde_json::from_str(include_str!(
+        "../../nocturne-core/tests/fixtures/one-pipeline.json"
+    ))
+    .unwrap()
+}
+
+struct Replay {
+    case: Value,
+    retry_miner: std::sync::atomic::AtomicBool,
+    retry_group: std::sync::atomic::AtomicBool,
+    statuses: Arc<Mutex<Vec<String>>>,
+}
+impl Llm for Replay {
+    async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let case = &self.case;
+        match stage {
+            Stage::Miner if self.retry_miner.swap(false, Relaxed) => Ok(reply("no object", vec![])),
+            Stage::Grouper if self.retry_group.swap(false, Relaxed) => {
+                Ok(reply("no object", vec![]))
+            }
+            Stage::Miner => Ok(reply(&case["miner"].to_string(), vec![])),
+            Stage::Grouper => {
+                let mut insight = case["insight"].clone();
+                insight["ids"] = json!(["sess-a:p0", "sess-b:p0"]);
+                insight["quotes"] = json!(["sess-a:p0"]);
+                Ok(reply(
+                    &json!({"into":[],"new":[insight]}).to_string(),
+                    vec![],
+                ))
+            }
+            Stage::Curator => {
+                let mut statuses = self.statuses.lock().unwrap();
+                if let Some(WireMessage::Tool { content, .. }) = request.messages.last() {
+                    let answer: Value = serde_json::from_str(content).unwrap();
+                    statuses.push(answer["status"].as_str().unwrap().to_owned());
+                }
+                let index = statuses.len();
+                let next = match index {
+                    0 => resolve("t1", case["target"].clone()),
+                    1 | 2 => {
+                        let grounding = if index == 1 {
+                            json!([{"kind":"env","value":"MISSING_ENVIRONMENT_VARIABLE"}])
+                        } else {
+                            case["grounding"].clone()
+                        };
+                        call(
+                            &format!("t{}", index + 1),
+                            "submit_proposal",
+                            json!({
+                                "insight_ids":["I001"],"citations":CITES,"target":case["target"],"change":case["change"],
+                                "edits":case["edits"],"rationale":case["rationale"],"grounding":grounding
+                            }),
+                        )
+                    }
+                    _ => {
+                        let skipped = if statuses.iter().any(|s| s == "accepted") {
+                            json!([])
+                        } else {
+                            json!([{"insight_id":"I001","category":"not_actionable","detail":"no grounded change"}])
+                        };
+                        call("done", "finish_curation", json!({"skipped":skipped}))
+                    }
+                };
+                Ok(reply("", vec![next]))
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_nocturne_replay_through_sqlite_and_the_real_curator() {
+    let case = replay_case();
+    let f = fixture(None);
+    for (name, text) in case["files"].as_object().unwrap() {
+        assert_eq!(
+            std::fs::read_to_string(f.repo.join(name)).unwrap(),
+            text.as_str().unwrap()
+        );
+    }
+    let skill = f.config.home.join(".claude/skills/deploy/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, case["skill"].as_str().unwrap()).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(skill)
+        .unwrap()
+        .set_modified(claude_md_changed())
+        .unwrap();
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let mut snapshots = Vec::new();
+    for attempt in case["attempts"].as_array().unwrap() {
+        for (n, s) in case["sessions"].as_array().unwrap().iter().enumerate() {
+            let id = s["id"].as_str().unwrap();
+            let day = today().minus(s["days"].as_u64().unwrap() as u32);
+            let count = if n == 0 {
+                attempt["prompts"].as_u64().unwrap() as usize
+            } else {
+                2
+            };
+            let lines=case["prompts"].as_array().unwrap().iter().take(count).enumerate().map(|(k,text)|
+                json!({"type":"user","cwd":f.repo,"timestamp":format!("{day}T10:{:02}:00Z",5*k),"message":{"role":"user","content":text}}).to_string()
+            ).collect::<Vec<_>>().join("\n");
+            std::fs::write(
+                f.tmp.path().join(format!("sessions/-demo/{id}.jsonl")),
+                lines + "\n",
+            )
+            .unwrap();
+        }
+        let out = f.tmp.path().join(attempt["type"].as_str().unwrap());
+        let config = Config {
+            artifacts: Artifacts::create(&out).unwrap(),
+            ..f.config.clone()
+        };
+        let id = store
+            .start_run(NewRun {
+                pipeline_version: "test".into(),
+                sessions_limit: None,
+            })
+            .unwrap()
+            .id;
+        let hooks = Hooks {
+            store: Some(RunStore {
+                store: store.clone(),
+                run_id: id.clone(),
+            }),
+            ..Hooks::default()
+        };
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let llm = Arc::new(Metered::new(Replay {
+            case: case.clone(),
+            retry_miner: (attempt["type"] == "initial").into(),
+            retry_group: true.into(),
+            statuses: statuses.clone(),
+        }));
+        let result = pipeline::run_with(&config, llm.clone(), hooks).await;
+        let end = nocturne_local::job::run_end(&result, &llm.stats(), None);
+        store.end_run(&id, &end).unwrap();
+        let result = result.unwrap();
+        assert_eq!(result.counts.scope_failures, 0, "{:?}", result.scopes);
+        let stats = llm.stats();
+        let calls = [Stage::Miner, Stage::Grouper, Stage::Curator]
+            .map(|s| stats.get(&s).map_or(0, |v| v.calls));
+        let brief: Value = serde_json::from_slice(
+            &std::fs::read(out.join(Curating::Repo.dir()).join("input.json")).unwrap(),
+        )
+        .unwrap();
+        let insights = brief["insights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let mut i = item.clone();
+                i.as_object_mut().unwrap().remove("insight_id");
+                i.as_object_mut().unwrap().remove("evidence_file");
+                i
+            })
+            .collect::<Vec<_>>();
+        snapshots.push(json!({"status":end.status,"repo":result.repos[0].repo,"calls":calls,"insights":insights,"outcomes":*statuses.lock().unwrap(),"accepted":result.counts.proposals_routed}));
+    }
+    assert_eq!(json!(snapshots), case["expected"]);
+}
+
+struct SplitReplay(Value);
+impl Llm for SplitReplay {
+    async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
+        let case = &self.0;
+        let split = &case["split"];
+        match stage {
+            Stage::Miner => {
+                let problems = (0..split["per_session"].as_u64().unwrap())
+                    .map(|n| {
+                        let mut p = case["miner"]["problems"][0].clone();
+                        p["id"] = json!("");
+                        p["what"] = json!(format!("strict mode {n}"));
+                        p
+                    })
+                    .collect::<Vec<_>>();
+                Ok(reply(
+                    &json!({"tasks":[],"problems":problems}).to_string(),
+                    vec![],
+                ))
+            }
+            Stage::Grouper => {
+                let WireMessage::User { content } = &request.messages[1] else {
+                    panic!("missing Grouper prompt");
+                };
+                if content.contains("- C1 [new]") {
+                    return Ok(reply(&split["answer"].to_string(), vec![]));
+                }
+                let ids = content
+                    .lines()
+                    .filter_map(|s| s.strip_prefix("- ")?.split_once(" | ").map(|(k, _)| k))
+                    .filter(|id| id.contains(":p"))
+                    .collect::<Vec<_>>();
+                let mut i = case["insight"].clone();
+                i["ids"] = json!(ids);
+                i["quotes"] = json!([ids[0]]);
+                Ok(reply(&json!({"new":[i]}).to_string(), vec![]))
+            }
+            Stage::Curator => Ok(reply(
+                "",
+                vec![call(
+                    "done",
+                    "finish_curation",
+                    json!({"skipped":[{"insight_id":"I001","category":"not_actionable","detail":"no grounded change"}]}),
+                )],
+            )),
+        }
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_nocturne_replay_consolidates_both_lanes_before_the_curator() {
+    let case = replay_case();
+    let f = fixture(None);
+    for s in case["split"]["sessions"].as_array().unwrap() {
+        let day = today().minus(s["days"].as_u64().unwrap() as u32);
+        let path = f.tmp.path().join(format!(
+            "sessions/-demo/{}.jsonl",
+            s["id"].as_str().unwrap()
+        ));
+        let lines=case["prompts"].as_array().unwrap().iter().take(2).enumerate().map(|(k,text)|
+            json!({"type":"user","cwd":f.repo,"timestamp":format!("{day}T10:{:02}:00Z",5*k),"message":{"role":"user","content":text}}).to_string()
+        ).collect::<Vec<_>>().join("\n");
+        std::fs::write(path, lines + "\n").unwrap();
+    }
+    let model = Arc::new(Metered::new(SplitReplay(case.clone())));
+    let run = pipeline::run(&f.config, model.clone()).await.unwrap();
+    let stats = model.stats();
+    let calls = [Stage::Miner, Stage::Grouper, Stage::Curator]
+        .map(|s| stats.get(&s).map_or(0, |v| v.calls));
+    assert_eq!(json!(calls), case["split"]["calls"]);
+    assert_eq!(run.insights.len(), 1);
+    assert_eq!(run.insights[0].sessions, 4);
+    assert_eq!(run.insights[0].pieces, 4);
+    assert_eq!(
+        run.insights[0].description,
+        case["split"]["answer"]["merges"][0]["description"]
+    );
+    assert_eq!(run.counts.scope_failures, 0);
 }

@@ -436,6 +436,8 @@ fn tail(text: &str) -> String {
 
 #[derive(Deserialize)]
 struct ClaudeResult {
+    stop_reason: Option<String>,
+    finish_reason: Option<String>,
     #[serde(default)]
     is_error: bool,
     #[serde(default)]
@@ -492,7 +494,8 @@ fn claude_reply(output: &Output, turn: bool) -> Result<ChatReply, LlmError> {
         false => (text, Vec::new()),
     };
     Ok(ChatReply {
-        truncated: false,
+        truncated: result.stop_reason.as_deref() == Some("max_tokens")
+            || result.finish_reason.as_deref() == Some("length"),
         content,
         tool_calls,
         usage,
@@ -504,10 +507,19 @@ fn codex_reply(output: &Output, answer: String, turn: bool) -> Result<ChatReply,
     let mut usage = Usage::default();
     let mut said = None;
     let mut last_message = None;
+    let mut truncated = false;
     for line in output.stdout.lines() {
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        if matches!(
+            event["type"].as_str(),
+            Some("turn.completed" | "turn.incomplete" | "response.incomplete")
+        ) {
+            truncated = event["finish_reason"] == "length"
+                || event["incomplete_details"]["reason"] == "max_output_tokens"
+                || event["response"]["incomplete_details"]["reason"] == "max_output_tokens";
+        }
         let n = |key: &str| event["usage"][key].as_u64().unwrap_or(0);
         match event["type"].as_str() {
             Some("turn.completed") => {
@@ -543,7 +555,7 @@ fn codex_reply(output: &Output, answer: String, turn: bool) -> Result<ChatReply,
         false => (text, Vec::new()),
     };
     Ok(ChatReply {
-        truncated: false,
+        truncated,
         content,
         tool_calls,
         usage,
@@ -664,6 +676,22 @@ mod tests {
         assert_eq!(reply.usage.input_tokens, 33);
         assert_eq!(reply.usage.cached_input_tokens, 20);
         assert_eq!(reply.usage.cost_usd, None);
+    }
+
+    #[test]
+    fn cli_limits_reach_the_grouper_even_when_the_payload_parses() {
+        let mut output = Output {
+            stdout: json!({"result":"{}","stop_reason":"max_tokens"}).to_string(),
+            stderr: String::new(),
+            success: true,
+        };
+        let reply = claude_reply(&output, false).unwrap();
+        assert_eq!(reply.content, "{}");
+        assert!(reply.truncated);
+        output.stdout = json!({"type":"turn.completed","finish_reason":"length"}).to_string();
+        assert!(codex_reply(&output, "{}".into(), false).unwrap().truncated);
+        output.stdout = json!({"type":"turn.completed"}).to_string();
+        assert!(!codex_reply(&output, "{}".into(), false).unwrap().truncated);
     }
 
     #[test]

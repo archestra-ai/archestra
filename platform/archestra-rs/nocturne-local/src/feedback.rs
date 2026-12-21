@@ -8,22 +8,14 @@ use std::collections::BTreeSet;
 
 use nocturne_core::CanonicalRepo;
 use nocturne_core::corpus::PieceKey;
-use nocturne_core::sink::{
-    ChangeKind, Destination, DismissedHandoff, DismissedIntent, Fingerprint, IntentKey, OwnerId,
-    PersonalPath, PromptHash, RepoPath,
-};
+use nocturne_core::feedback::{FeedbackSource, LANDED_MAX, Label, REJECTED_MAX, excerpt};
+use nocturne_core::sink::{DismissedIntent, Fingerprint, IntentKey, OwnerId, PromptHash};
 use nocturne_curator_agent::ipc::{Change, MergedProposal};
 use serde_json::{Value, json};
 
 use crate::local::OWNER;
 use crate::store::types::{BadLabel, LabelTarget, LandedApply};
 use crate::store::{Store, StoreError};
-
-/// The newest rejected items a source repository gives, as the cloud keeps them.
-const REJECTED_EDITS_LIMIT: usize = 20;
-/// Enough to date the guidance a scope already got, few enough for its brief.
-const LANDED_MAX: usize = 40;
-const EXCERPT_CHARS: usize = 300;
 
 /// Every `bad` label and every landed apply, read once for a run.
 #[derive(Clone, Debug, Default)]
@@ -74,13 +66,13 @@ pub fn scope_feedback(
     let mut out = ScopeFeedback::default();
     for source in sources {
         let found = on(source);
-        dismissals_on(&found, source.as_deref(), owner, &mut out);
+        dismissals_on(&found, source.as_deref(), owner, false, &mut out);
         // A personal handoff's comment is about one person's own work: no curator reads it.
         out.rejected.extend(
             found
                 .iter()
                 .filter(|l| !is_personal_handoff(l))
-                .take(REJECTED_EDITS_LIMIT)
+                .take(REJECTED_MAX)
                 .map(|l| {
                     json!({
                         "change": l.change_kind,
@@ -92,7 +84,7 @@ pub fn scope_feedback(
     }
     if repo.is_none() && sources.len() > 1 && !sources.contains(&None) {
         let mut none = ScopeFeedback::default();
-        dismissals_on(&on(&None), None, owner, &mut none);
+        dismissals_on(&on(&None), None, owner, false, &mut none);
         out.dismissals.extend(none.dismissals);
     }
     // A handoff of the person's own dismissed on any repository holds for every scope that can
@@ -107,12 +99,8 @@ pub fn scope_feedback(
         if sources.contains(source) {
             continue;
         }
-        let theirs: Vec<&BadLabel> = on(source)
-            .into_iter()
-            .filter(|l| is_personal_handoff_of(l, OWNER))
-            .collect();
         let mut more = ScopeFeedback::default();
-        dismissals_on(&theirs, source.as_deref(), None, &mut more);
+        dismissals_on(&on(source), source.as_deref(), None, true, &mut more);
         out.dismissals.extend(more.dismissals);
     }
     out
@@ -141,86 +129,67 @@ pub fn merged_proposals(feedback: &Feedback, repo: Option<&CanonicalRepo>) -> Ve
         .collect()
 }
 
-fn excerpt(text: &str) -> String {
-    let flat: Vec<char> = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .collect();
-    match flat.len() <= EXCERPT_CHARS {
-        true => flat.into_iter().collect(),
-        false => {
-            let mut cut: String = flat[..EXCERPT_CHARS - 1].iter().collect();
-            cut.push('…');
-            cut
-        }
-    }
-}
-
-/// The sink's dismissals of one source's (or no repository's) labels, and its dismissed
-/// insights. `owner`, for a person's own scope: of the dismissals on none, only theirs stand.
 fn dismissals_on(
     found: &[&BadLabel],
     source: Option<&str>,
     owner: Option<&str>,
+    handoffs_only: bool,
     out: &mut ScopeFeedback,
 ) {
-    let repo = source.and_then(|s| CanonicalRepo::try_from(s.to_owned()).ok());
-    for item in found.iter().filter(|l| !l.pieces.is_empty()) {
-        let pieces: BTreeSet<String> = item.pieces.iter().map(|p| p.piece_key.clone()).collect();
-        let prompts = intent_prompts(item);
-        if item.target_type == LabelTarget::Insight {
-            out.dismissed_insights.push(Intent {
-                pieces: pieces.clone(),
-                prompts: prompts.clone(),
-            });
-        }
-        if source.is_none()
-            && let Some(owner) = owner
-            && !item.pieces.iter().any(|p| p.user_id == owner)
-        {
-            continue;
-        }
-        // A dismissed insight stands for every kind of change, for anyone.
-        let kinds: Vec<ChangeKind> = match item.change_kind.as_deref().and_then(change_kind) {
-            Some(kind) => vec![kind],
-            None => vec![
-                ChangeKind::Rule,
-                ChangeKind::SkillEdit,
-                ChangeKind::NewSkill,
-                ChangeKind::Setup,
-                ChangeKind::Handoff,
-            ],
-        };
-        // A multi-file setup was dismissed on each of its files.
-        let destinations: BTreeSet<Option<Destination>> = std::iter::once(item.target.clone())
-            .chain(item.additional_targets.iter().cloned().map(Some))
-            .map(|target| destination(item, target.as_deref(), repo.as_ref()))
-            .collect();
-        // A dismissed handoff holds for its issue alone, not for a sibling handoff of another
-        // problem on the same sessions.
-        let handoff = (item.target_type == LabelTarget::Proposal
-            && item.change_kind.as_deref() == Some("handoff"))
-        .then(|| DismissedHandoff {
-            issue_key: item.intent_key.clone().map(IntentKey),
-            fingerprint: item.fingerprint.clone().map(Fingerprint),
-        });
-        for kind in &kinds {
-            for d in &destinations {
-                out.dismissals.push(DismissedIntent {
-                    canonical_repo: repo.clone(),
-                    kind: *kind,
-                    destination: d.clone(),
-                    pieces: pieces.iter().cloned().map(PieceKey).collect(),
-                    prompts: prompts
-                        .as_ref()
-                        .map(|p| p.iter().cloned().map(PromptHash).collect()),
-                    handoff: handoff.clone(),
-                });
+    let found: Vec<_> = found
+        .iter()
+        .filter(|l| !l.pieces.is_empty())
+        .copied()
+        .collect();
+    let source = FeedbackSource {
+        repo: source.and_then(|s| CanonicalRepo::try_from(s.to_owned()).ok()),
+        owner: owner.map(|o| OwnerId(o.to_owned())),
+        handoffs_only: handoffs_only.then(|| BTreeSet::from([OwnerId(OWNER.into())])),
+        labels: found
+            .iter()
+            .map(|item| Label {
+                insight: item.target_type == LabelTarget::Insight,
+                change: item
+                    .change_kind
+                    .as_ref()
+                    .and_then(|k| serde_json::from_value(json!(k)).ok()),
+                target: item.target.clone(),
+                additional: item.additional_targets.clone(),
+                owners: item
+                    .pieces
+                    .iter()
+                    .map(|p| OwnerId(p.user_id.clone()))
+                    .collect(),
+                issue_key: item.intent_key.clone().map(IntentKey),
+                fingerprint: item.fingerprint.clone().map(Fingerprint),
+            })
+            .collect(),
+    };
+    let plan = source.plan();
+    out.dismissed_insights
+        .extend(plan.insights.into_iter().map(|row| {
+            let item = found[row];
+            Intent {
+                pieces: item.pieces.iter().map(|p| p.piece_key.clone()).collect(),
+                prompts: intent_prompts(item),
             }
-        }
-    }
+        }));
+    out.dismissals
+        .extend(plan.dismissals.into_iter().map(|hold| {
+            let item = found[hold.row];
+            DismissedIntent {
+                canonical_repo: source.repo.clone(),
+                kind: hold.kind,
+                destination: hold.destination,
+                handoff: hold.handoff,
+                pieces: item
+                    .pieces
+                    .iter()
+                    .map(|p| PieceKey(p.piece_key.clone()))
+                    .collect(),
+                prompts: intent_prompts(item).map(|p| p.into_iter().map(PromptHash).collect()),
+            }
+        }));
 }
 
 /// The prompts behind a label's pieces: none unless every piece knows its own.
@@ -235,68 +204,15 @@ fn intent_prompts(item: &BadLabel) -> Option<BTreeSet<String>> {
     })
 }
 
-fn change_kind(name: &str) -> Option<ChangeKind> {
-    serde_json::from_value(json!(name)).ok()
-}
-
-fn owners(item: &BadLabel) -> BTreeSet<&str> {
-    item.pieces.iter().map(|p| p.user_id.as_str()).collect()
-}
-
 fn is_personal_handoff(item: &BadLabel) -> bool {
     item.change_kind.as_deref() == Some("handoff") && item.scope.as_deref() == Some("personal")
-}
-
-fn is_personal_handoff_of(item: &BadLabel, person: &str) -> bool {
-    let owners = owners(item);
-    item.target_type == LabelTarget::Proposal
-        && item.change_kind.as_deref() == Some("handoff")
-        && item.target.as_deref() == Some("personal")
-        && owners.len() == 1
-        && owners.contains(person)
-}
-
-/// Where a dismissed proposal went, as the sink names a destination; none for an insight, or
-/// a target the sink would not take as a path: such a dismissal holds by its evidence alone.
-fn destination(
-    item: &BadLabel,
-    target: Option<&str>,
-    repo: Option<&CanonicalRepo>,
-) -> Option<Destination> {
-    let path = target?;
-    if item.target_type != LabelTarget::Proposal {
-        return None;
-    }
-    let owners = owners(item);
-    let only = match owners.len() {
-        1 => owners.iter().next().map(|o| OwnerId((*o).to_owned())),
-        _ => None,
-    };
-    if item.change_kind.as_deref() == Some("handoff") {
-        // A handoff went to a scope: the person's own, or the repository's team.
-        return match path {
-            "personal" => only.map(|owner| Destination::PersonalScope { owner }),
-            _ => repo.map(|r| Destination::RepoScope { repo: r.clone() }),
-        };
-    }
-    if path.starts_with("~/") {
-        let parsed = PersonalPath::parse(path).filter(|p| p.as_str() == path)?;
-        return only.map(|owner| Destination::Personal {
-            owner,
-            path: parsed,
-        });
-    }
-    let parsed = RepoPath::parse(path).filter(|p| p.as_str() == path)?;
-    repo.map(|r| Destination::Repo {
-        repo: r.clone(),
-        path: parsed,
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::types::LabeledPiece;
+    use nocturne_core::sink::{ChangeKind, Destination, RepoPath};
 
     const REPO: &str = "github.com/acme/demo";
 

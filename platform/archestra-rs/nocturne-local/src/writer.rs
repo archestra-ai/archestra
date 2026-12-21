@@ -1,6 +1,6 @@
-//! What a run writes to its store as each stage ends: the records after mining, the insights
-//! after grouping, each scope's proposals and trajectory as the scope ends. A run cut short keeps
-//! what it finished. The run's own ids (`s0:p0`, `I001`) become the stored rows' ids here.
+//! Record and trajectory writes are incremental. The final publication
+//! commits insights, proposals, skips and seen keys together. Reserve ids
+//! before curation so the trajectory can refer to the future rows.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -29,8 +29,12 @@ pub struct RunStore {
 /// A run's writes, with the stored ids of what it wrote so far.
 pub(crate) struct Writer {
     target: RunStore,
+    staged: Vec<NewInsight>,
     /// A mined piece's record, by the piece's index in the run.
     records: BTreeMap<usize, String>,
+    /// Grouping handles can collide on short session prefixes. Map the
+    /// actual handles assigned for this run back to the storage rows.
+    handles: BTreeMap<String, String>,
     /// A cited piece's record, by its key (the session id).
     pieces: BTreeMap<String, String>,
     /// A stored insight's id, by the run's id (`I001`).
@@ -63,7 +67,7 @@ pub(crate) struct RunInsight<'a> {
     pub what: &'a str,
     pub description: &'a str,
     pub quotes: &'a [nocturne_core::InsightQuote],
-    /// `s<piece index>:<entry id>`.
+    /// Display handles resolved by the writer on save.
     pub entries: &'a [String],
 }
 
@@ -81,7 +85,9 @@ impl Writer {
     pub fn new(target: RunStore) -> Self {
         Self {
             target,
+            staged: Vec::new(),
             records: BTreeMap::new(),
+            handles: BTreeMap::new(),
             pieces: BTreeMap::new(),
             insights: BTreeMap::new(),
         }
@@ -100,8 +106,35 @@ impl Writer {
         self.pieces.insert(key.to_owned(), id.to_owned());
     }
 
-    pub fn history(&self) -> Result<crate::store::types::GroupHistory, StoreError> {
-        self.store().group_history(&self.records)
+    pub fn history(
+        &mut self,
+        entries: &BTreeMap<String, (nocturne_core::Entry, usize)>,
+    ) -> Result<crate::store::types::GroupHistory, StoreError> {
+        let mut history = self.store().group_history(&self.records)?;
+        let mut names = BTreeMap::new();
+        for (id, (_, i)) in entries {
+            let suffix = id.rsplit(':').next().unwrap_or_default();
+            let key = format!("s{i}:{suffix}");
+            names.insert(key.clone(), id);
+            self.handles.insert(id.clone(), key);
+        }
+        for insight in &mut history.insights {
+            for entry in &mut insight.entries {
+                *entry = (*names.get(entry).ok_or_else(|| {
+                    StoreError::Corrupt("missing evidence for an insight".into())
+                })?)
+                .clone();
+            }
+            insight.quotes.retain_mut(|quote| {
+                let Some(id) = names.get(&quote.entry) else {
+                    return false;
+                };
+                quote.entry = (*id).clone();
+                quote.piece = entries[*id].0.session.clone();
+                true
+            });
+        }
+        Ok(history)
     }
 
     pub fn seen_key(&self, id: &str) -> Option<String> {
@@ -178,18 +211,22 @@ impl Writer {
     }
 
     fn entry_ref(&self, id: &str) -> Option<EntryRef> {
-        let (piece, entry) = split_entry(id)?;
+        let (piece, entry) = split_entry(self.handles.get(id)?)?;
         Some(EntryRef {
             record_id: self.records.get(&piece)?.clone(),
             entry_id: entry.to_owned(),
         })
     }
 
-    pub fn insights(&mut self, insights: &[RunInsight<'_>]) -> Result<(), StoreError> {
-        let rows: Vec<NewInsight> = insights
+    pub fn stage_insights(&mut self, insights: &[RunInsight<'_>]) {
+        self.staged = insights
             .iter()
             .map(|i| NewInsight {
-                existing: i.existing.map(str::to_owned),
+                existing: Some(
+                    i.existing
+                        .map(str::to_owned)
+                        .unwrap_or_else(crate::store::new_id),
+                ),
                 revised: i.revised,
                 what: i.what.to_owned(),
                 kind: i.kind.to_owned(),
@@ -209,11 +246,11 @@ impl Writer {
                 entries: i.entries.iter().filter_map(|e| self.entry_ref(e)).collect(),
             })
             .collect();
-        let ids = self.target.store.put_insights(&self.target.run_id, &rows)?;
-        for (i, id) in insights.iter().zip(ids) {
-            self.insights.insert(i.id.to_owned(), id);
+        for (insight, row) in insights.iter().zip(&self.staged) {
+            if let Some(id) = &row.existing {
+                self.insights.insert(insight.id.to_owned(), id.clone());
+            }
         }
-        Ok(())
     }
 
     /// The stored id of a run's insight, or the run's id when it was not stored.
@@ -224,12 +261,24 @@ impl Writer {
             .unwrap_or_else(|| run_id.to_owned())
     }
 
-    pub fn proposals(&self, proposals: &[Proposal]) -> Result<(), StoreError> {
-        let rows: Vec<NewProposal> = proposals.iter().map(|p| self.proposal(p)).collect();
-        self.target
-            .store
-            .put_proposals(&self.target.run_id, &rows)
-            .map(drop)
+    pub fn publish<'a>(
+        &self,
+        proposals: impl Iterator<Item = &'a Proposal>,
+        why: BTreeMap<&str, NoChange>,
+        seen: &std::collections::BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        let proposals: Vec<_> = proposals.map(|p| self.proposal(p)).collect();
+        let no_change: Vec<_> = why
+            .into_iter()
+            .filter_map(|(id, reason)| Some((self.insights.get(id)?.clone(), reason)))
+            .collect();
+        self.target.store.publish(
+            &self.target.run_id,
+            &self.staged,
+            &proposals,
+            &no_change,
+            seen,
+        )
     }
 
     fn proposal(&self, p: &Proposal) -> NewProposal {
@@ -260,13 +309,6 @@ impl Writer {
                 .iter()
                 .filter_map(|i| self.insights.get(&i.0).cloned())
                 .collect(),
-        }
-    }
-
-    pub fn no_change(&self, run_insight: &str, why: &NoChange) -> Result<(), StoreError> {
-        match self.insights.get(run_insight) {
-            Some(id) => self.target.store.set_no_change(id, why),
-            None => Ok(()),
         }
     }
 }

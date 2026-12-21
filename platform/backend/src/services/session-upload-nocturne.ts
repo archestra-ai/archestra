@@ -88,8 +88,6 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 
 // === internal ===
 
-/** Calls for one part: an answer with no JSON is asked once more. */
-const ATTEMPTS = nocturneCore.minerAttempts();
 /** The characters of the first prompt that name a session with no title. */
 const TITLE_CHARS = 120;
 /**
@@ -424,31 +422,28 @@ async function triaged(
   });
   // A stopping worker applies no verdict.
   signal.throwIfAborted();
-  switch (result.verdict) {
-    case "private":
+  const action = nocturneCore.afterTriage({
+    verdict: result,
+    next_ids: pending.floor ?? prev?.next_ids ?? { task: 0, problem: 0 },
+  });
+  switch (action.command) {
+    case "withdraw":
       await applyOutcome(session, pending, { skip: "private" });
       return null;
-    case "low_signal":
+    case "save":
       await applyOutcome(
         session,
-        { ...pending, triage: result.triage },
-        {
-          record: {
-            tasks: [],
-            problems: [],
-            next_ids: pending.floor ??
-              prev?.next_ids ?? { task: 0, problem: 0 },
-          },
-        },
+        { ...pending, triage: action.triage },
+        { record: action.record },
       );
       return null;
-    case "mine": {
-      if (result.asked) {
+    case "call_miner": {
+      if (action.remember) {
         session.state.pieces[piece.id] = {
           checkpoint: before?.checkpoint ?? null,
           record: before?.record ?? null,
           skipped: null,
-          triage: result.triage,
+          triage: action.triage,
         };
         await nocturneEvidence.saveMinerState({
           piece: pending.ref,
@@ -456,7 +451,7 @@ async function triaged(
           lease: session.lease,
         });
       }
-      return { ...pending, triage: result.triage };
+      return { ...pending, triage: action.triage };
     }
   }
 }
@@ -603,21 +598,26 @@ async function answer(params: {
   pending: PendingReview;
   signal: AbortSignal;
 }): Promise<Wire.MinerOutcome> {
-  let failure: unknown;
-  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    const { text } = await params.ask({
-      prompt: params.pending.prompt,
-      signal: params.signal,
-    });
+  let retried = false;
+  for (;;) {
+    let failure: Wire.MinerFailure = "provider";
     try {
+      const { text } = await params.ask({
+        prompt: params.pending.prompt,
+        signal: params.signal,
+      });
+      failure = "no_json";
       return parseAnswer(params.pending, text);
-    } catch (error) {
-      failure = error;
+    } catch (cause) {
+      const command = nocturneCore.minerRejected({ retried, failure });
+      if (command.kind === "skip_session") {
+        // Preserve abort, lease and accounting errors for the task owner.
+        if (failure === "provider") throw cause;
+        throw new Error(command.message, { cause });
+      }
+      retried = true;
     }
   }
-  throw new Error("The model's answer held no JSON object", {
-    cause: failure,
-  });
 }
 
 /**

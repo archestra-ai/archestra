@@ -196,6 +196,10 @@ pub struct MinerState {
 }
 
 pub struct PreviousReview {
+    pub day: String,
+    pub repo: String,
+    pub friction: u32,
+    pub hashes: std::collections::BTreeMap<String, Vec<String>>,
     pub id: String,
     pub record: nocturne_core::Record,
     pub checkpoint: Option<nocturne_core::MinerCheckpoint>,

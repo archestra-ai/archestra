@@ -12,11 +12,12 @@ use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, Tria
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::EvidenceInput;
 use nocturne_core::grouper::{ConsolidateInsight, GrouperLaneOutput};
+use nocturne_core::host::{self, SinkReceipt};
 use nocturne_core::lanes::{LaneError, LanePlan};
 use nocturne_core::later_edit::{self, BlameCheck};
 use nocturne_core::partition::PartitionError;
 use nocturne_core::person::PersonAlias;
-use nocturne_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
+use nocturne_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger};
 use nocturne_core::weight::{WeightConfig, WeightError, WeightInputs};
 use nocturne_core::{
     AgentScope, CanonicalRepo, EntryOrigin, GrouperLaneInput, GrouperState, MinerCheckpoint,
@@ -30,7 +31,7 @@ mod wire;
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
     CheckoutBasePathRequest, CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest,
-    ErrorCode, LanesRequest, ScoreAskRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
+    ErrorCode, LanesRequest, ScoreAskRequest, SinkResolveOutcome, SinkResolveRequest,
     SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
 };
 
@@ -385,6 +386,20 @@ pub fn grouper_concurrency() -> u32 {
     nocturne_core::pipeline::GROUPER_CONCURRENCY as u32
 }
 
+/// One transition, with opaque executor payloads kept out of the wire format.
+#[napi]
+pub fn advance_run(command_json: String, event_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let command: nocturne_core::run::RunCommand = parse(&command_json, "run command")?;
+        let event = parse(&event_json, "run event")?;
+        to_json(
+            &command
+                .advance(event)
+                .map_err(|e| WireError::invalid_input(e.to_owned()))?,
+        )
+    })
+}
+
 #[napi]
 pub fn finish_curation(scopes_json: String) -> napi::Result<String> {
     guarded(|| {
@@ -417,8 +432,100 @@ pub fn miner_concurrency() -> u32 {
 }
 
 #[napi]
-pub fn miner_attempts() -> u32 {
-    nocturne_core::pipeline::MINER_ATTEMPTS as u32
+pub fn after_triage(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: nocturne_core::pipeline::TriagedReview = parse(&input_json, "triaged review")?;
+        to_json(&request.advance())
+    })
+}
+
+#[napi]
+pub fn miner_rejected(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let attempt: nocturne_core::pipeline::MinerAttempt = parse(&input_json, "miner attempt")?;
+        to_json(&attempt.advance())
+    })
+}
+
+#[napi]
+pub fn bind_target(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: host::TargetBinding = parse(&input_json, "scope target")?;
+        match input.bind() {
+            Ok(target) => to_json(&target),
+            Err(reason) => to_json(&reason.reason()),
+        }
+    })
+}
+
+#[napi]
+pub fn assign_names(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let names: nocturne_core::history::EntryNames = parse(&input_json, "entry names")?;
+        to_json(&names.assign())
+    })
+}
+#[napi]
+pub fn partition_sample(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: nocturne_core::history::History = parse(&input_json, "entry history")?;
+        to_json(&input.partition())
+    })
+}
+#[napi]
+pub fn remember_entries(previous: String, standing: String) -> napi::Result<String> {
+    guarded(|| {
+        to_json(&nocturne_core::history::remember(
+            parse(&previous, "seen entries")?,
+            parse(&standing, "live entries")?,
+        ))
+    })
+}
+
+#[napi]
+pub fn run_limits() -> napi::Result<String> {
+    guarded(|| to_json(&nocturne_core::run::RunLimits::default()))
+}
+#[napi]
+pub fn landed_excerpt(text: String) -> String {
+    nocturne_core::feedback::excerpt(&text)
+}
+#[napi]
+pub fn plan_feedback(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let source: nocturne_core::feedback::FeedbackSource = parse(&input_json, "scope feedback")?;
+        to_json(&source.plan())
+    })
+}
+#[napi]
+pub fn scope_ledger(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: nocturne_core::sink::LedgerRequest = parse(&input_json, "scope ledger")?;
+        to_json(&request.apply())
+    })
+}
+
+#[napi]
+pub fn window_insights(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: nocturne_core::curation::EvidenceWindow = parse(&input_json, "evidence window")?;
+        to_json(&input.select())
+    })
+}
+
+#[napi]
+pub fn plan_scopes(input_json: String, team_people: u32) -> napi::Result<String> {
+    guarded(|| {
+        let input: nocturne_core::curation::ScopeRequest = parse(&input_json, "scope inputs")?;
+        let corpus = Corpus::build(input.pieces, input.now, input.window)?;
+        to_json(&nocturne_core::curation::plan_scopes(
+            &corpus,
+            input.now,
+            &input.insights,
+            TeamFloor::hosted(team_people),
+            |_| true,
+        )?)
+    })
 }
 
 #[napi]
@@ -670,32 +777,16 @@ pub fn sink_resolve(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
         let floor = TeamFloor::hosted(input.team_people);
-        let outcome = match &input.target {
-            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
-                match nocturne_core::sink::resolve_scope(
-                    &input.target,
-                    &input.citations,
-                    &input.context,
-                    floor,
-                ) {
-                    Ok(resolved) => SinkResolveOutcome::ResolvedScope(Box::new(resolved)),
-                    Err(abstain) => SinkResolveOutcome::Abstain(abstain),
-                }
-            }
-            TargetRef::RepoFile { .. }
-            | TargetRef::RepoSkill { .. }
-            | TargetRef::PersonalSettings { .. }
-            | TargetRef::PersonalSkill { .. }
-            | TargetRef::PersonalRule { .. } => match nocturne_core::sink::resolve(
-                &input.target,
-                &input.citations,
-                &input.ledger,
-                &input.context,
-                floor,
-            ) {
-                Ok(resolved) => SinkResolveOutcome::Resolved(Box::new(resolved)),
-                Err(abstain) => SinkResolveOutcome::Abstain(abstain),
-            },
+        let outcome = match host::resolve(
+            &input.target,
+            &input.citations,
+            &input.ledger,
+            &input.context,
+            floor,
+        ) {
+            Ok(SinkReceipt::File { resolved, .. }) => SinkResolveOutcome::Resolved(resolved),
+            Ok(SinkReceipt::Scope(scope)) => SinkResolveOutcome::ResolvedScope(scope),
+            Err(reason) => SinkResolveOutcome::Abstain(reason),
         };
         to_json(&outcome)
     })
@@ -709,29 +800,14 @@ pub fn sink_submit(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let mut input: SinkSubmitRequest = parse(&input_json, "sink submit input")?;
         let floor = TeamFloor::hosted(input.team_people);
-        let routed = match &input.receipt {
-            SinkReceipt::File {
-                resolved,
-                additional,
-            } => nocturne_core::sink::submit(
-                &input.draft,
-                resolved,
-                additional,
-                &mut input.ledger,
-                &input.context,
-                floor,
-            ),
-            SinkReceipt::Scope(resolved) => {
-                nocturne_core::sink::submit_handoff(&input.draft, resolved, &input.context, floor)
-            }
-        };
-        let (outcome, later_edit) = match routed {
-            // Edits the fit accepted always locate their anchors; were one not to, its lines
-            // would be unknown, which blames nothing.
-            Ok(routed) => {
-                let plan = later_edit::plan(&routed, &input.context).ok().flatten();
-                (SinkSubmitOutcome::Routed(Box::new(routed)), plan)
-            }
+        let (outcome, later_edit) = match host::submit(
+            &input.draft,
+            &input.receipt,
+            &mut input.ledger,
+            &input.context,
+            floor,
+        ) {
+            Ok((routed, plan)) => (SinkSubmitOutcome::Routed(Box::new(routed)), plan),
             Err(rejected) => (SinkSubmitOutcome::Rejected(rejected), None),
         };
         to_json(&SinkSubmitAnswer {

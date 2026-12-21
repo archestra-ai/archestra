@@ -66,8 +66,8 @@ export function linkKey(ref: { recordId: string; entryId: string }): string {
   return `${ref.recordId}:${ref.entryId}`;
 }
 
-export function seenKey(ref: EntryRef): string {
-  return `${ref.recordId}:${ref.entryId}:${ref.contentHash}`;
+export function sampleOf(ref: EntryRef): Wire.Sample {
+  return { link: linkKey(ref), hash: ref.contentHash };
 }
 
 // === internal ===

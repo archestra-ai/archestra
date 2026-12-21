@@ -328,31 +328,7 @@ pub struct ErrorReply {
     pub error: String,
 }
 
-/// Where a change would land. The host fills in the repo from the scope, and a personal
-/// target's owner from the scope or from the one person the citations come from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorTargetRef"))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TargetRef {
-    RepoFile {
-        rel_path: String,
-    },
-    RepoSkill {
-        skill_path: String,
-    },
-    PersonalSettings {
-        path: String,
-    },
-    PersonalSkill {
-        name: String,
-    },
-    PersonalRule,
-    /// A handoff for the repository's team: no file.
-    RepoHandoff,
-    /// A handoff for one person alone: no file. The host fills in the owner like a personal
-    /// target's.
-    PersonalHandoff,
-}
+pub use nocturne_core::host::CuratorTargetRef as TargetRef;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

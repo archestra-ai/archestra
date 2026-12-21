@@ -197,41 +197,30 @@ fn submit(id: &str, insight: &str, target: Value, line: &str) -> WireToolCall {
     )
 }
 
-/// Every `s<n>:<t|p><n>` entry id the text names, in order, each once.
+/// Every rendered entry handle in the prompt, in order, each once.
 fn entry_ids(text: &str) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    let bytes = text.as_bytes();
-    let digits = |from: usize| {
-        bytes[from..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count()
-    };
-    let mut i = 0;
-    while i < bytes.len() {
-        let piece = match bytes[i] == b's' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            true => digits(i + 1),
-            false => 0,
-        };
-        let colon = i + 1 + piece;
-        let kind = colon + 1;
-        let fits = piece > 0
-            && bytes.get(colon) == Some(&b':')
-            && matches!(bytes.get(kind), Some(b't' | b'p'));
-        let n = match fits {
-            true => digits(kind + 1),
-            false => 0,
-        };
-        if n == 0 {
-            i += 1;
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        let Some(id) = line
+            .trim_start()
+            .strip_prefix("- ")
+            .and_then(|s| s.split_once(" | "))
+            .map(|(id, _)| id)
+        else {
             continue;
-        }
-        let end = kind + 1 + n;
-        let id = &text[i..end];
-        if !ids.iter().any(|known| known == id) {
+        };
+        let Some((_, suffix)) = id.rsplit_once(':') else {
+            continue;
+        };
+        let Some(number) = suffix.strip_prefix(['p', 't']) else {
+            continue;
+        };
+        if !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && !ids.iter().any(|known| known == id)
+        {
             ids.push(id.to_owned());
         }
-        i = end;
     }
     ids
 }
@@ -327,8 +316,7 @@ mod tests {
 
     #[test]
     fn the_grouper_prompt_s_entry_ids_are_found_once_each() {
-        let prompt =
-            r#"[{"id":"s0:p0"},{"id":"s12:t3"}] s0:p0 again; s1:x0 is none, ss1:p0 neither"#;
-        assert_eq!(entry_ids(prompt), ["s0:p0", "s12:t3"]);
+        let prompt = "- sess-a:p0 | date | demo\n- sess-a~2:t3 | date | demo\n- sess-a:p0 | again\n- sess-a:x0 | invalid";
+        assert_eq!(entry_ids(prompt), ["sess-a:p0", "sess-a~2:t3"]);
     }
 }

@@ -100,10 +100,10 @@ struct RunArgs {
     #[arg(long, value_name = "PATH")]
     db: Option<PathBuf>,
     /// Model turns per curator scope
-    #[arg(long, default_value = "200")]
+    #[arg(long, default_value_t = NonZeroUsize::new(nocturne_core::run::AGENT_TURNS).unwrap())]
     curator_max_turns: NonZeroUsize,
     /// Seconds per curator scope
-    #[arg(long, default_value = "2400")]
+    #[arg(long, default_value_t = NonZeroU64::new(nocturne_core::run::AGENT_TIMEOUT_SECS).unwrap())]
     curator_timeout: NonZeroU64,
     /// A decision model to triage each piece before the Miner and score each routed proposal;
     /// without one no decision call is made
@@ -395,6 +395,10 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> 
                 written.html.display(),
                 written.markdown.display()
             );
+            if let nocturne_core::pipeline::CuratorNotice::Failed(reason) = run.notice {
+                eprintln!("{reason}");
+                return ExitCode::FAILURE;
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

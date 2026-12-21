@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { curatorAgentSystemPrompt } from "@archestra/nocturne-rs";
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import config from "@/config";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
@@ -28,7 +29,7 @@ import {
   errorName,
 } from "../../../nocturne-run-support";
 import { getNocturneRepoAccess } from "../../../nocturne-settings";
-import { nocturneCore } from "../../core";
+import { nocturneCore, runItem } from "../../core";
 import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
@@ -56,12 +57,10 @@ import {
  * sink. Every answered turn and tool result is kept in the run's state, so a
  * resumed scope never asks the provider a turn it has.
  */
-export async function curate(params: {
+export async function prepareScopes(params: {
   run: RunContext;
   state: CuratorStage;
-  chat: CuratorChatParams;
-  signal: AbortSignal;
-}): Promise<{ notice: string | null }> {
+}) {
   const { run, state } = params;
   const checkpoint = () => run.checkpoint(state);
   if (!state.curator) {
@@ -70,48 +69,56 @@ export async function curate(params: {
   } else if (await revalidateScopes(run, state.curator)) {
     await checkpoint();
   }
-  const progress = state.curator;
-  const save = serialized(checkpoint);
+  return state.curator;
+}
+
+export async function curateScopes(params: {
+  run: RunContext;
+  state: CuratorStage;
+  progress: CuratorProgress;
+  work: Wire.Work;
+  chat: CuratorChatParams;
+  signal: AbortSignal;
+}): Promise<Wire.RunEvent> {
+  const { run, state, progress, work } = params;
+  const save = serialized(() => run.checkpoint(state));
   const ledgerWrites: LedgerWrites = { last: Promise.resolve() };
-  // The first scope that fails the attempt stops the others.
+  const byKey = new Map(progress.scopes.map((scope) => [scope.key, scope]));
+  const completed: string[] = [];
   await pool({
-    items: progress.scopes.filter((scope) => !scope.outcome),
-    limit: SCOPE_CONCURRENCY,
+    items: work.ids,
+    limit: work.limit,
     signal: params.signal,
-    fn: (scope, signal) =>
-      curateScope({ ...params, progress, scope, save, signal, ledgerWrites }),
+    fn: async (key, signal) => {
+      const scope = runItem(byKey, key);
+      await curateScope({ ...params, scope, save, signal, ledgerWrites });
+      completed.push(scope.key);
+    },
   });
-  return { notice: failureNotice(progress.scopes) };
+  return {
+    kind: "curated",
+    completed,
+    outcomes: scopeStatuses(progress.scopes),
+  };
 }
 
 // === internal ===
 
-const SCOPE_CONCURRENCY = 6;
-
-/**
- * What the run says of scopes the curator could not finish, or null. When
- * no scope finished and one failed, the run fails instead. Everyone in the
- * organization reads it: a repository scope is named with where and why it
- * failed, a person's own scope only counted.
- */
-function failureNotice(scopes: ScopeProgress[]): string | null {
-  const notice = nocturneCore.finishCuration(
-    scopes.map(({ outcome, repo, key }) => {
-      if (outcome?.kind === "failed") {
-        return {
-          kind: "failed",
-          personal: repo === null,
-          reason:
-            repo === null
-              ? failureWords(outcome.reason)
-              : repoFailureWords(key, outcome),
-        };
-      }
-      return { kind: outcome?.kind === "done" ? "done" : "pending" };
-    }),
-  );
-  if (notice.kind === "failed") throw new NocturneRunError(notice.message);
-  return notice.kind === "some" ? notice.message : null;
+// A shared notice may name a failing repository, never a person.
+function scopeStatuses(scopes: ScopeProgress[]): Wire.ScopeStatus[] {
+  return scopes.map(({ outcome, repo, key }) => {
+    if (outcome?.kind === "failed") {
+      return {
+        kind: "failed",
+        personal: repo === null,
+        reason:
+          repo === null
+            ? failureWords(outcome.reason)
+            : repoFailureWords(key, outcome),
+      };
+    }
+    return { kind: outcome?.kind === "done" ? "done" : "pending" };
+  });
 }
 
 function repoFailureWords(
@@ -279,8 +286,8 @@ async function curateScope(params: ScopeParams): Promise<void> {
 }
 
 // The agent explores as much as a scope needs; the wall clock allows 200 turns at ~12 s each.
-const AGENT_MAX_TURNS = 200;
-const AGENT_TIMEOUT_SECS = 2400;
+const { agent_turns: AGENT_MAX_TURNS, timeout_secs: AGENT_TIMEOUT_SECS } =
+  nocturneCore.limits;
 
 type ScopeParams = {
   run: RunContext;

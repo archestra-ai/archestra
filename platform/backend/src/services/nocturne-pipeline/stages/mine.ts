@@ -19,17 +19,19 @@ import { pool } from "../run/pool";
 export async function mine(params: {
   run: RunContext;
   codingSessionIds: string[];
+  limit: number;
   /** Sessions counted, by how they ended, without a review here. */
   settled?: Record<string, MinedOutcome>;
   signal: AbortSignal;
-}): Promise<void> {
+}): Promise<string[]> {
+  const completed: string[] = [];
   const { run } = params;
   const { lease } = run;
   await NocturneRunModel.startMining({
     ...lease,
     sessions: params.codingSessionIds.length,
   });
-  if (params.codingSessionIds.length === 0) return;
+  if (params.codingSessionIds.length === 0) return [];
   const settled = params.settled ?? {};
   const ask = askOf(
     await resolveModel(run.organizationId, "miner"),
@@ -38,7 +40,7 @@ export async function mine(params: {
   );
   await pool({
     items: params.codingSessionIds,
-    limit: MINER_CONCURRENCY,
+    limit: params.limit,
     signal: params.signal,
     fn: async (codingSessionId, signal) => {
       let outcome: MinedOutcome;
@@ -66,8 +68,10 @@ export async function mine(params: {
       // A stopping run counts nothing more; resumed, it goes through them again.
       signal.throwIfAborted();
       await NocturneRunModel.addMined({ ...lease, outcome });
+      completed.push(codingSessionId);
     },
   });
+  return completed;
 }
 
 // === internal ===

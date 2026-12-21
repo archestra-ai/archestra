@@ -16,7 +16,7 @@ import {
   linkKey,
   STATE_VERSION,
   type StoredInsight,
-  seenKey,
+  sampleOf,
   type RunEntry,
 } from "../run/state";
 
@@ -44,21 +44,16 @@ export async function prepare(params: {
   // insight the window archives are never read in full. One with no
   // record left is not grouped into: it goes with the run's publication.
   const located = await locate(organizationId, stored);
-  const grouped = new Set(
-    stored.flatMap((insight) => insight.entries.map(linkKey)),
+  const sample = table.entries.filter((entry) =>
+    table.fromSample.has(entry.id),
   );
-  const seen = new Set((await run.lastDone())?.seen ?? []);
-  // The run's entries in no insight, split once: those no run went through
-  // yet, and those an earlier one did. A lane shows only its own of each.
-  const ungrouped = table.entries.filter(
-    (entry) =>
-      table.fromSample.has(entry.id) &&
-      !grouped.has(linkKey(table.refs[entry.id])),
-  );
-  const isUnseen = (entry: RunEntry) =>
-    !seen.has(seenKey(table.refs[entry.id]));
-  const unseen = ungrouped.filter(isUnseen);
-  const earlier = ungrouped.filter((entry) => !isUnseen(entry));
+  const partition = nocturneCore.partitionSample({
+    grouped: stored.flatMap((insight) => insight.entries.map(linkKey)),
+    seen: (await run.lastDone())?.seen ?? [],
+    sample: sample.map((entry) => sampleOf(table.refs[entry.id])),
+  });
+  const unseen = partition.unseen.map((index) => sample[index]);
+  const earlier = partition.earlier.map((index) => sample[index]);
 
   const plan = await planLanes({
     run,
@@ -123,7 +118,7 @@ class EntryTable {
   constructor(readonly sampledIds: ReadonlySet<string>) {}
 
   add(records: RunRecord[]): void {
-    for (const record of records) {
+    const rows = records.map((record) => {
       const made = nocturneCore.recordEntries(
         {
           tasks: record.tasks.map((task) => ({
@@ -149,13 +144,16 @@ class EntryTable {
       );
       // The core lists the tasks, then the problems.
       const local = [...record.tasks, ...record.problems];
+      return { record, made, local };
+    });
+    const ids = nocturneCore.assignNames({
+      reserved: Object.keys(this.refs),
+      names: rows.flatMap(({ made }) => made.map((entry) => entry.id)),
+    });
+    let cursor = 0;
+    for (const { record, made, local } of rows) {
       made.forEach((entry, k) => {
-        // `<first 8 characters of the session>:<id>`; two sessions that
-        // start alike get a number.
-        let id = entry.id;
-        for (let n = 2; id in this.refs; n++) {
-          id = `${entry.id.split(":")[0]}~${n}:${local[k].id}`;
-        }
+        const id = ids[cursor++];
         const ref = {
           recordId: record.id,
           entryId: local[k].id,

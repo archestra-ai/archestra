@@ -8,12 +8,13 @@ import type { NocturnePieceId } from "@/models/nocturne-evidence";
 import NocturneRunModel, {
   type NocturneRunDecision,
 } from "@/models/nocturne-run";
+import { nocturneCore } from "../core";
 import type { RunContext } from "../run/context";
 import {
   type CuratorStage,
   type DoneState,
   STATE_VERSION,
-  seenKey,
+  sampleOf,
 } from "../run/state";
 import { promptsByPiece } from "./curate/evidence";
 import {
@@ -63,15 +64,13 @@ export async function publish(params: {
       ({
         version: STATE_VERSION,
         stage: "done",
-        seen: [
-          ...new Set([
-            ...seen,
-            ...state.sampled.flatMap((id) => {
-              const ref = state.refs[id];
-              return standing.has(ref.recordId) ? [seenKey(ref)] : [];
-            }),
-          ]),
-        ],
+        seen: nocturneCore.rememberEntries(
+          seen,
+          state.sampled.flatMap((id) => {
+            const ref = state.refs[id];
+            return standing.has(ref.recordId) ? [sampleOf(ref)] : [];
+          }),
+        ),
       }) satisfies DoneState,
   });
 }

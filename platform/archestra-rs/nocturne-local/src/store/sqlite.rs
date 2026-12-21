@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_record_triage.sql"),
     include_str!("migrations/0003_settings_decisions.sql"),
     include_str!("migrations/0004_incremental.sql"),
+    include_str!("migrations/0005_pending_triage.sql"),
 ];
 
 pub struct SqliteStore {
@@ -711,6 +712,82 @@ fn ids(n: usize) -> Vec<String> {
 
 // ---------------------------------------------------------------------------------------------
 
+fn insert_insights(
+    tx: &Transaction<'_>,
+    run_id: &str,
+    insights: &[NewInsight],
+) -> Result<Vec<String>, StoreError> {
+    let now = now_iso();
+    let out: Vec<_> = insights
+        .iter()
+        .map(|i| i.existing.clone().unwrap_or_else(new_id))
+        .collect();
+    for (id, i) in out.iter().zip(insights) {
+        tx.execute(
+                "INSERT INTO nocturne_insights (id, what, kind, description, quotes, created_run_id, updated_run_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                 description=CASE WHEN ?8 THEN excluded.description ELSE nocturne_insights.description END,
+                 quotes=CASE WHEN ?8 THEN excluded.quotes ELSE nocturne_insights.quotes END,
+                 updated_run_id=excluded.updated_run_id, updated_at=excluded.updated_at, no_change=NULL",
+                params![id, i.what, i.kind, i.description, to_json(&i.quotes)?, run_id, now,i.revised],
+            )
+            .map_err(db)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO nocturne_run_insights (run_id,insight_id) VALUES (?1,?2)",
+            params![run_id, id],
+        )
+        .map_err(db)?;
+        for e in &i.entries {
+            tx.execute(
+                    "INSERT OR IGNORE INTO nocturne_insight_entries (insight_id, record_id, entry_id, added_run_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![id, e.record_id, e.entry_id, run_id, now],
+                )
+                .map_err(db)?;
+        }
+    }
+    Ok(out)
+}
+
+fn insert_proposals(
+    tx: &Transaction<'_>,
+    run_id: &str,
+    proposals: &[NewProposal],
+) -> Result<Vec<String>, StoreError> {
+    let now = now_iso();
+    let out = ids(proposals.len());
+    for (id, p) in out.iter().zip(proposals) {
+        tx.execute(
+                "INSERT INTO nocturne_proposals (id, run_id, change_kind, scope, repo, target, body, sessions_n, sessions_m, citations, fingerprint, intent_key, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                params![
+                    id,
+                    run_id,
+                    p.change_kind,
+                    p.scope,
+                    p.repo,
+                    p.target,
+                    to_json(&p.body)?,
+                    p.sessions_n,
+                    p.sessions_m,
+                    to_json(&p.citations)?,
+                    p.fingerprint,
+                    p.intent_key,
+                    now
+                ],
+            )
+            .map_err(db)?;
+        for insight in &p.insight_ids {
+            tx.execute(
+                    "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
+                    params![id, insight, now],
+                )
+                .map_err(db)?;
+        }
+    }
+    Ok(out)
+}
+
 impl Store for SqliteStore {
     fn start_run(&self, run: NewRun) -> Result<Run, StoreError> {
         let mut conn = self.conn();
@@ -906,6 +983,11 @@ impl Store for SqliteStore {
     fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
+        tx.execute(
+            "DELETE FROM nocturne_pending_triage WHERE piece_key=?1",
+            [piece_key],
+        )
+        .map_err(db)?;
         let mined: Option<String> = tx
             .query_row(
                 "SELECT id FROM nocturne_records WHERE user_id = ?1 AND session_id = ?2",
@@ -926,11 +1008,37 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    fn pending_triage(
+        &self,
+        pieces: &[&str],
+    ) -> Result<BTreeMap<String, nocturne_core::decisions::Triage>, StoreError> {
+        let conn = self.conn();
+        let mut stmt=conn.prepare("SELECT piece_key,triage FROM nocturne_pending_triage WHERE piece_key IN (SELECT value FROM json_each(?1))").map_err(db)?;
+        stmt.query_map([to_json(&pieces)?], |row| {
+            Ok((row.get(0)?, json_col(row, 1)?))
+        })
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)
+    }
+
+    fn keep_triage(
+        &self,
+        piece: &str,
+        triage: &nocturne_core::decisions::Triage,
+    ) -> Result<(), StoreError> {
+        self.conn().execute("INSERT INTO nocturne_pending_triage(piece_key,triage)
+            SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM nocturne_tombstones WHERE user_id=?3 AND piece_key=?1)
+            ON CONFLICT(piece_key) DO UPDATE SET triage=excluded.triage",
+            params![piece,to_json(triage)?,OWNER]).map_err(db)?;
+        Ok(())
+    }
+
     fn reviews(&self, pieces: &[&str]) -> Result<BTreeMap<String, PreviousReview>, StoreError> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT id, session_id, tasks, problems, triage, miner_state, entry_id_floor
+                "SELECT id, session_id, tasks, problems, triage, miner_state, entry_id_floor, day, repo, friction
              FROM nocturne_records WHERE user_id = ?1
                AND session_id IN (SELECT value FROM json_each(?2))",
             )
@@ -948,6 +1056,15 @@ impl Store for SqliteStore {
                         .cloned()
                         .unwrap_or_default()
                 };
+                let hashes = tasks
+                    .iter()
+                    .map(|t| (t.id.clone(), t.prompt_hashes.clone()))
+                    .chain(
+                        problems
+                            .iter()
+                            .map(|p| (p.id.clone(), p.prompt_hashes.clone())),
+                    )
+                    .collect();
                 let mut record = nocturne_core::Record::default();
                 for t in tasks {
                     floor.task = floor.task.max(next_number(&t.id));
@@ -976,6 +1093,10 @@ impl Store for SqliteStore {
                 Ok((
                     r.get(1)?,
                     PreviousReview {
+                        day: r.get(7)?,
+                        repo: r.get(8)?,
+                        friction: r.get(9)?,
+                        hashes,
                         id: r.get(0)?,
                         record,
                         checkpoint: state.map(|s| s.checkpoint),
@@ -1000,7 +1121,7 @@ impl Store for SqliteStore {
         let mut pieces = pieces.to_vec();
         {
             let mut stmt = tx
-                .prepare("SELECT session_id FROM nocturne_records WHERE user_id=?1")
+                .prepare("SELECT session_id FROM nocturne_records WHERE user_id=?1 UNION SELECT piece_key FROM nocturne_pending_triage")
                 .map_err(db)?;
             for row in stmt
                 .query_map([OWNER], |r| r.get::<_, String>(0))
@@ -1017,6 +1138,11 @@ impl Store for SqliteStore {
             }
         }
         for piece in pieces {
+            tx.execute(
+                "DELETE FROM nocturne_pending_triage WHERE piece_key=?1",
+                [&piece],
+            )
+            .map_err(db)?;
             if let Some(id) = tx
                 .query_row(
                     "SELECT id FROM nocturne_records WHERE user_id=?1 AND session_id=?2",
@@ -1091,14 +1217,35 @@ impl Store for SqliteStore {
         Ok(GroupHistory { insights, seen })
     }
 
-    fn save_seen(&self, run: &str, seen: &BTreeSet<String>) -> Result<(), StoreError> {
-        self.conn()
+    fn publish(
+        &self,
+        run: &str,
+        insights: &[NewInsight],
+        proposals: &[NewProposal],
+        no_change: &[(String, NoChange)],
+        seen: &BTreeSet<String>,
+    ) -> Result<(), StoreError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().map_err(db)?;
+        let updated = tx
             .execute(
-                "UPDATE nocturne_runs SET state=?1 WHERE id=?2",
+                "UPDATE nocturne_runs SET state=?1 WHERE id=?2 AND status='running'",
                 params![to_json(seen)?, run],
             )
             .map_err(db)?;
-        Ok(())
+        if updated != 1 {
+            return Err(StoreError::NotFound);
+        }
+        insert_insights(&tx, run, insights)?;
+        insert_proposals(&tx, run, proposals)?;
+        for (id, why) in no_change {
+            tx.execute(
+                "UPDATE nocturne_insights SET no_change=?2 WHERE id=?1",
+                params![id, to_json(why)?],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)
     }
 
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError> {
@@ -1114,6 +1261,11 @@ impl Store for SqliteStore {
             if withdrawn {
                 return Err(StoreError::NotFound);
             }
+            tx.execute(
+                "DELETE FROM nocturne_pending_triage WHERE piece_key=?1",
+                [&r.session_id],
+            )
+            .map_err(db)?;
             let previous = tx.query_row(
                 "SELECT tasks, problems FROM nocturne_records WHERE user_id = ?1 AND session_id = ?2",
                 params![OWNER, r.session_id],
@@ -1211,35 +1363,7 @@ impl Store for SqliteStore {
     ) -> Result<Vec<String>, StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
-        let now = now_iso();
-        let out: Vec<_> = insights
-            .iter()
-            .map(|i| i.existing.clone().unwrap_or_else(new_id))
-            .collect();
-        for (id, i) in out.iter().zip(insights) {
-            tx.execute(
-                "INSERT INTO nocturne_insights (id, what, kind, description, quotes, created_run_id, updated_run_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)
-                 ON CONFLICT(id) DO UPDATE SET
-                 description=CASE WHEN ?8 THEN excluded.description ELSE nocturne_insights.description END,
-                 quotes=CASE WHEN ?8 THEN excluded.quotes ELSE nocturne_insights.quotes END,
-                 updated_run_id=excluded.updated_run_id, updated_at=excluded.updated_at, no_change=NULL",
-                params![id, i.what, i.kind, i.description, to_json(&i.quotes)?, run_id, now,i.revised],
-            )
-            .map_err(db)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO nocturne_run_insights (run_id,insight_id) VALUES (?1,?2)",
-                params![run_id, id],
-            )
-            .map_err(db)?;
-            for e in &i.entries {
-                tx.execute(
-                    "INSERT OR IGNORE INTO nocturne_insight_entries (insight_id, record_id, entry_id, added_run_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![id, e.record_id, e.entry_id, run_id, now],
-                )
-                .map_err(db)?;
-            }
-        }
+        let out = insert_insights(&tx, run_id, insights)?;
         tx.commit().map_err(db)?;
         Ok(out)
     }
@@ -1319,37 +1443,7 @@ impl Store for SqliteStore {
     ) -> Result<Vec<String>, StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
-        let now = now_iso();
-        let out = ids(proposals.len());
-        for (id, p) in out.iter().zip(proposals) {
-            tx.execute(
-                "INSERT INTO nocturne_proposals (id, run_id, change_kind, scope, repo, target, body, sessions_n, sessions_m, citations, fingerprint, intent_key, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
-                params![
-                    id,
-                    run_id,
-                    p.change_kind,
-                    p.scope,
-                    p.repo,
-                    p.target,
-                    to_json(&p.body)?,
-                    p.sessions_n,
-                    p.sessions_m,
-                    to_json(&p.citations)?,
-                    p.fingerprint,
-                    p.intent_key,
-                    now
-                ],
-            )
-            .map_err(db)?;
-            for insight in &p.insight_ids {
-                tx.execute(
-                    "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
-                    params![id, insight, now],
-                )
-                .map_err(db)?;
-            }
-        }
+        let out = insert_proposals(&tx, run_id, proposals)?;
         tx.commit().map_err(db)?;
         Ok(out)
     }

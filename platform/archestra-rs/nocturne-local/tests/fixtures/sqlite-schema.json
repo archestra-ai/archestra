@@ -251,6 +251,18 @@
       "notNull": true
     }
   ],
+  "nocturne_pending_triage": [
+    {
+      "name": "piece_key",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "triage",
+      "type": "text",
+      "notNull": true
+    }
+  ],
   "nocturne_proposal_insights": [
     {
       "name": "proposal_id",

@@ -1,4 +1,7 @@
-import { sameIntent as compareIntents } from "@archestra/nocturne-rs";
+import {
+  runLimits,
+  sameIntent as compareIntents,
+} from "@archestra/nocturne-rs";
 import type {
   NocturneChangeKind,
   NocturneLabelTarget,
@@ -324,7 +327,8 @@ export function intentPromptsOf(
 
 // === internal ===
 
-const REJECTED_EDITS_LIMIT = 20;
+const REJECTED_EDITS_LIMIT = (JSON.parse(runLimits()) as { rejected: number })
+  .rejected;
 
 /**
  * The pieces by their person and key alone: the prompt hashes a label keeps

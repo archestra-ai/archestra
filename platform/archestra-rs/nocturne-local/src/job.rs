@@ -14,9 +14,7 @@ use crate::artifacts::Artifacts;
 use crate::decision::{DecisionClient, DecisionKeyFile, DecisionSettings, DecisionSpend};
 use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats, run_cost};
 use crate::local::{RepoRef, SessionQuery};
-use crate::pipeline::{
-    self, Config, Hooks, Models, RunError, RunResult, SessionFilter, Steering, curator_notice,
-};
+use crate::pipeline::{self, Config, Hooks, Models, RunError, RunResult, SessionFilter, Steering};
 use crate::report;
 use crate::store::types::{Run, RunEnd, RunProgress, RunStatus, SettingsFields};
 use crate::store::{Store, StoreError};
@@ -209,8 +207,10 @@ async fn drive(
         home: job.home.clone(),
         models,
         jobs: access.parallel_calls(),
-        curator_max_turns: NonZeroUsize::new(200).unwrap_or(NonZeroUsize::MIN),
-        curator_timeout_secs: NonZeroU64::new(2400).unwrap_or(NonZeroU64::MIN),
+        curator_max_turns: NonZeroUsize::new(nocturne_core::run::AGENT_TURNS)
+            .unwrap_or(NonZeroUsize::MIN),
+        curator_timeout_secs: NonZeroU64::new(nocturne_core::run::AGENT_TIMEOUT_SECS)
+            .unwrap_or(NonZeroU64::MIN),
         curator_context_window: opened.curator_context_window,
         curator_agent: opened.curator_agent,
         // One person is a team of one: repository proposals appear, shown but not applied.
@@ -259,10 +259,10 @@ pub fn run_end(
         Ok(run) => {
             let c = &run.counts;
             let n = |v: usize| Some(i64::try_from(v).unwrap_or(i64::MAX));
-            let (status, error) = match curator_notice(&run.scopes) {
+            let (status, error) = match &run.notice {
                 CuratorNotice::None => (RunStatus::Done, None),
-                CuratorNotice::Some(notice) => (RunStatus::Done, Some(notice)),
-                CuratorNotice::Failed(why) => (RunStatus::Failed, Some(why)),
+                CuratorNotice::Some(notice) => (RunStatus::Done, Some(notice.clone())),
+                CuratorNotice::Failed(why) => (RunStatus::Failed, Some(why.clone())),
             };
             RunEnd {
                 status,
@@ -369,6 +369,7 @@ fn read_checkouts(file: &Path) -> BTreeMap<String, PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::pipeline::curator_notice;
     use super::*;
     use crate::pipeline::ScopeOutcome;
 

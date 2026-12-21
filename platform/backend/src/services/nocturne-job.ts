@@ -1,3 +1,4 @@
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import logger from "@/logging";
 import CodingSessionModel from "@/models/coding-session";
 import { nocturneEvidence } from "@/models/nocturne-evidence";
@@ -6,19 +7,28 @@ import { NocturneLostClaim } from "@/models/nocturne-write";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
 import type { TaskClaim, TaskHandlerContext } from "@/types";
+import type { CuratorChatParams } from "./nocturne-curator-agent";
 import {
   advanceMinerBatch,
   deleteOrphanMinerBatches,
   startMinerBatch,
 } from "./nocturne-miner-batch";
+import { nocturneCore } from "./nocturne-pipeline/core";
 import { resolveModel } from "./nocturne-pipeline/run/calls";
 import { type RunContext, runContext } from "./nocturne-pipeline/run/context";
 import {
   NocturneUnknownStateError,
   parseRunState,
 } from "./nocturne-pipeline/run/state";
-import { curate } from "./nocturne-pipeline/stages/curate/stage";
-import { group } from "./nocturne-pipeline/stages/group";
+import {
+  prepareScopes,
+  curateScopes,
+} from "./nocturne-pipeline/stages/curate/stage";
+import {
+  groupLanes,
+  consolidateLanes,
+  saveInsights,
+} from "./nocturne-pipeline/stages/group";
 import { mine } from "./nocturne-pipeline/stages/mine";
 import { prepare } from "./nocturne-pipeline/stages/prepare";
 import { publish } from "./nocturne-pipeline/stages/publish";
@@ -175,82 +185,171 @@ async function attempt(params: {
   // its prompts is sent again: evidence taken back since it was saved
   // (and not scrubbed with it) never reaches a model.
   if (state && state.stage !== "miner") await run.checkpoint(state);
-  if (!state) {
-    // Evidence retracted since the last run leaves before anything is
-    // read or mined.
-    await nocturneEvidence.reconcile(run.organizationId);
-    const sessions = await CodingSessionModel.findForRun(
-      run.organizationId,
-      params.sessionsLimit,
-    );
-    const codingSessionIds = sessions.map(({ id }) => id);
-    const batch = await startMinerBatch({
-      organizationId: run.organizationId,
-      sessions: codingSessionIds,
-      lease,
-      signal,
-    });
-    if (batch) {
-      await NocturneRunModel.startMining({
-        ...lease,
-        sessions: codingSessionIds.length,
-      });
-      state = batch;
-      await run.checkpoint(state);
-    } else {
-      await mine({ run, codingSessionIds, signal });
-      state = await prepare({ run, codingSessionIds });
-      await run.checkpoint(state);
+  // The wire carries only work ids. Prompts, rows, and resumed agent
+  // transcripts stay here, under the claim that loaded them.
+  let command: Wire.RunCommand = { kind: "open" };
+  let codingSessionIds: string[] = [];
+  let settled: Parameters<typeof mine>[0]["settled"];
+  let batchNotice: string | null = null;
+  let grouped: Awaited<ReturnType<typeof groupLanes>> | undefined;
+  let chat: CuratorChatParams | undefined;
+  for (;;) {
+    let event: Wire.RunEvent;
+    switch (command.kind) {
+      case "open": {
+        if (!state) {
+          await nocturneEvidence.reconcile(run.organizationId);
+          const sessions = await CodingSessionModel.findForRun(
+            run.organizationId,
+            params.sessionsLimit,
+          );
+          codingSessionIds = sessions.map(({ id }) => id);
+          const batch = await startMinerBatch({
+            organizationId: run.organizationId,
+            sessions: codingSessionIds,
+            lease,
+            signal,
+          });
+          if (batch) {
+            await NocturneRunModel.startMining({
+              ...lease,
+              sessions: codingSessionIds.length,
+            });
+            state = batch;
+            await run.checkpoint(state);
+          }
+        }
+        if (!state) event = { kind: "sessions", ids: codingSessionIds };
+        else if (state.stage === "miner") event = { kind: "batch_ready" };
+        else if (state.stage === "grouper")
+          event = { kind: "lanes", ids: Object.keys(state.lanes) };
+        else event = { kind: "insights", count: state.insights.length };
+        break;
+      }
+      case "poll_batch": {
+        if (state?.stage !== "miner") throw new NocturneUnknownStateError();
+        const batch = state;
+        const step = await advanceMinerBatch({
+          organizationId: run.organizationId,
+          lease,
+          state: batch,
+          save: (counted) => run.checkpoint(batch, counted),
+          heartbeat: () => NocturneRunModel.touch(lease),
+          signal,
+        });
+        if (!step.done) throw new TaskReschedule(step.at);
+        settled = step.settled;
+        batchNotice = step.notice ?? null;
+        event = { kind: "sessions", ids: batch.minerBatch.sessions };
+        break;
+      }
+      case "mine": {
+        codingSessionIds = command.work.ids;
+        event = {
+          kind: "mined",
+          completed: await mine({
+            run,
+            codingSessionIds,
+            limit: command.work.limit,
+            settled,
+            signal,
+          }),
+        };
+        break;
+      }
+      case "prepare": {
+        state = await prepare({ run, codingSessionIds });
+        if (batchNotice) state.notices = [batchNotice];
+        await run.checkpoint(state);
+        event = { kind: "lanes", ids: Object.keys(state.lanes) };
+        break;
+      }
+      case "group": {
+        if (state?.stage !== "grouper") throw new NocturneUnknownStateError();
+        grouped = await groupLanes({ run, state, work: command.work, signal });
+        event = {
+          kind: "grouped",
+          completed: grouped.completed,
+          calls: grouped.tasks.map(({ call }) => call.id),
+        };
+        break;
+      }
+      case "consolidate": {
+        if (!grouped) throw new NocturneUnknownStateError();
+        event = {
+          kind: "consolidated",
+          completed: await consolidateLanes({
+            run,
+            grouped,
+            work: command.work,
+            signal,
+          }),
+        };
+        break;
+      }
+      case "save_insights": {
+        if (state?.stage !== "grouper" || !grouped)
+          throw new NocturneUnknownStateError();
+        state = await saveInsights(run, state, grouped);
+        grouped = undefined;
+        event = { kind: "insights", count: state.insights.length };
+        break;
+      }
+      case "plan_scopes": {
+        if (state?.stage !== "curator") throw new NocturneUnknownStateError();
+        chat = {
+          ...(await resolveModel(run.organizationId, "run")),
+          source: "dreamer:run",
+          run: { ...lease, stage: "curator" },
+        };
+        const progress = await prepareScopes({ run, state });
+        event = {
+          kind: "scopes",
+          pending: progress.scopes.flatMap((scope) =>
+            scope.outcome ? [] : [scope.key],
+          ),
+        };
+        break;
+      }
+      case "curate": {
+        if (state?.stage !== "curator" || !state.curator || !chat)
+          throw new NocturneUnknownStateError();
+        event = await curateScopes({
+          run,
+          state,
+          progress: state.curator,
+          work: command.work,
+          chat,
+          signal,
+        });
+        break;
+      }
+      case "score":
+        if (state?.stage !== "curator") throw new NocturneUnknownStateError();
+        await score({ run, state, signal });
+        event = { kind: "scored" };
+        break;
+      case "publish": {
+        if (state?.stage !== "curator") throw new NocturneUnknownStateError();
+        const { notice } = command;
+        await publish({
+          run,
+          state,
+          notice:
+            [...(state.notices ?? []), ...(notice ? [notice] : [])].join(
+              "; ",
+            ) || null,
+        });
+        event = { kind: "published" };
+        break;
+      }
+      case "failed":
+        throw new NocturneRunError(command.message);
+      case "done":
+        return;
     }
+    command = nocturneCore.advanceRun(command, event);
   }
-  if (state.stage === "miner") {
-    const batch = state;
-    const step = await advanceMinerBatch({
-      organizationId: run.organizationId,
-      lease,
-      state: batch,
-      save: (counted) => run.checkpoint(batch, counted),
-      heartbeat: () => NocturneRunModel.touch(lease),
-      signal,
-    });
-    if (!step.done) throw new TaskReschedule(step.at);
-    // What the batches did not review, the Miner's own calls do; a
-    // session whose batch may still run, or one the stage reviewed in
-    // full, is not reviewed again.
-    const { sessions } = batch.minerBatch;
-    await mine({
-      run,
-      codingSessionIds: sessions,
-      settled: step.settled,
-      signal,
-    });
-    state = await prepare({ run, codingSessionIds: sessions });
-    if (step.notice) state.notices = [step.notice];
-    await run.checkpoint(state);
-  }
-  const curating =
-    state.stage === "grouper" ? await group({ run, state, signal }) : state;
-  let notice: string | null = null;
-  if (curating.insights.length > 0) {
-    ({ notice } = await curate({
-      run,
-      state: curating,
-      chat: {
-        ...(await resolveModel(run.organizationId, "run")),
-        source: "dreamer:run",
-        run: { ...run.lease, stage: "curator" },
-      },
-      signal,
-    }));
-  }
-  await score({ run, state: curating, signal });
-  await publish({
-    run,
-    state: curating,
-    notice:
-      [...(curating.notices ?? []), ...(notice ? [notice] : [])].join("; ") ||
-      null,
-  });
 }
 
 /**

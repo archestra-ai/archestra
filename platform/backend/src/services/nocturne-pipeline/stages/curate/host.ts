@@ -378,15 +378,16 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         return finish(
           { status: "accepted", proposal_ref: routed.fingerprint.slice(0, 12) },
           routed,
-          ownLedgerAfter(
-            scopeLedger(this.params.scope),
+          nocturneCore.scopeLedger({
+            kind: "update",
+            own: scopeLedger(this.params.scope),
             before,
-            outcome.ledger,
-            [
+            after: outcome.ledger,
+            destinations: [
               routed.destination,
               ...routed.additional_files.map((file) => file.destination),
             ],
-          ),
+          }),
         );
       });
     ledgerWrites.last = next;
@@ -471,7 +472,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
    * what its receipts accepted.
    */
   private ledger(): Wire.SinkLedger {
-    return mergedLedger(this.params.progress.scopes.map(scopeLedger));
+    return nocturneCore.scopeLedger({
+      kind: "merge",
+      ledgers: this.params.progress.scopes.map(scopeLedger),
+    });
   }
 
   /**
@@ -572,40 +576,14 @@ function sinkTargetOf(
   { scope, repo }: { scope: ScopeProgress; repo: ScopeCheckout | null },
   { target, citations }: Pick<Wire.ResolveTargetArgs, "target" | "citations">,
 ): Wire.TargetRef | string {
-  // The scope's repository, when its checkout could be read.
-  const inRepo = scope.repo && repo ? scope.repo : null;
-  const cited = unique(
-    citations.flatMap((piece) => scope.context.citations[piece]?.owner ?? []),
-  );
-  const owner = scope.owner ?? (cited.length === 1 ? cited[0] : null);
-  const noOwner =
-    "foreign_evidence: a personal target cites one person's evidence only";
-  switch (target.kind) {
-    case "repo_file":
-      return inRepo
-        ? { kind: "repo_file", repo: inRepo, rel_path: target.rel_path }
-        : "no_checkout: this scope has no repository";
-    case "repo_skill":
-      return inRepo
-        ? { kind: "repo_skill", repo: inRepo, skill_path: target.skill_path }
-        : "no_checkout: this scope has no repository";
-    case "personal_settings":
-      return owner
-        ? { kind: "personal_settings", owner, path: target.path }
-        : noOwner;
-    case "personal_skill":
-      return owner
-        ? { kind: "personal_skill", owner, name: target.name }
-        : noOwner;
-    case "personal_rule":
-      return owner ? { kind: "personal_rule", owner } : noOwner;
-    case "personal_handoff":
-      return owner ? { kind: "personal_handoff", owner } : noOwner;
-    case "repo_handoff":
-      return inRepo
-        ? { kind: "repo_handoff", repo: inRepo }
-        : "no_checkout: this scope has no repository";
-  }
+  return nocturneCore.bindTarget({
+    repo: repo ? scope.repo : null,
+    owner: scope.owner,
+    cited: citations.flatMap(
+      (piece) => scope.context.citations[piece]?.owner ?? [],
+    ),
+    target,
+  });
 }
 
 /** A resolve answer as its receipt keeps it: without the base's text. */
@@ -628,74 +606,6 @@ function scopeLedger(scope: ScopeProgress): Wire.SinkLedger {
     if (r.tool === "submit_proposal" && r.ledger !== null) ledger = r.ledger;
   }
   return ledger ?? nocturneCore.sinkLedgerNew();
-}
-
-/** Several scopes' ledgers as one: each destination's edits of all of them. */
-function mergedLedger(ledgers: Wire.SinkLedger[]): Wire.SinkLedger {
-  const byName = new Map<string, Wire.SinkLedger["targets"][number]>();
-  for (const ledger of ledgers) {
-    for (const target of ledger.targets) {
-      const name = destinationName(target.destination);
-      const seen = byName.get(name);
-      byName.set(
-        name,
-        seen
-          ? {
-              ...seen,
-              accepted: [...seen.accepted, ...target.accepted],
-              spent: spentOf(seen, target, 1),
-            }
-          : target,
-      );
-    }
-  }
-  return { targets: [...byName.values()] };
-}
-
-/**
- * The scope's own ledger after the sink accepted one proposal's edits of
- * `destinations` on the shared ledger `before`, which it returned as `after`.
- */
-function ownLedgerAfter(
-  own: Wire.SinkLedger,
-  before: Wire.SinkLedger,
-  after: Wire.SinkLedger,
-  destinations: Wire.Destination[],
-): Wire.SinkLedger {
-  const added = destinations.flatMap((destination) => {
-    const name = destinationName(destination);
-    const of = (ledger: Wire.SinkLedger) =>
-      ledger.targets.find((t) => destinationName(t.destination) === name);
-    const now = of(after);
-    const was = of(before);
-    return now
-      ? [
-          {
-            ...now,
-            accepted: now.accepted.slice(was?.accepted.length ?? 0),
-            spent: spentOf(now, was, -1),
-          },
-        ]
-      : [];
-  });
-  return mergedLedger([own, { targets: added }]);
-}
-
-/**
- * `a`'s spend plus (`sign` 1) or less (`sign` -1) `b`'s, in raw characters,
- * which add up exactly; a ledger an older version wrote has none.
- */
-function spentOf(
-  a: Wire.LedgerTarget,
-  b: Wire.LedgerTarget | undefined,
-  sign: 1 | -1,
-): Wire.Spent {
-  return {
-    changed_chars:
-      (a.spent?.changed_chars ?? 0) + sign * (b?.spent?.changed_chars ?? 0),
-    grown_chars:
-      (a.spent?.grown_chars ?? 0) + sign * (b?.spent?.grown_chars ?? 0),
-  };
 }
 
 /** A sink error as the agent reads it: its code, then its details. */

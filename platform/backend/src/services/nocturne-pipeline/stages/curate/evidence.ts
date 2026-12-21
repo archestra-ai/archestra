@@ -9,13 +9,13 @@ import {
   nocturneIntentPrompt,
 } from "@/models/nocturne-feedback";
 import type { NocturnePromptHash } from "@/types/nocturne";
-import { nocturneCore } from "../../core";
+import { nocturneCore, runItem } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage, RunEntry } from "../../run/state";
 import { type InsightBrief, pieceOf, unique } from "./progress";
 
 /** Days of evidence the curator weighs, up to the run's day. */
-export const WINDOW_DAYS = 90;
+export const WINDOW_DAYS = nocturneCore.limits.window_days;
 
 /** An insight's evidence, piece by piece. */
 export type InsightEvidence = Omit<Wire.InsightEvidence, "entries"> & {
@@ -44,31 +44,29 @@ export function windowInsights(
   run: Pick<RunContext, "now">,
   state: CuratorStage,
 ): InsightEvidence[] {
-  const since = windowStart(run);
   const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
-  return state.insights.flatMap((insight) => {
-    const entries = insight.entries
-      .flatMap((id) => byId.get(id) ?? [])
-      .filter((entry) => entry.day >= since);
-    if (entries.length === 0) return [];
-    const kept = new Set(entries.map((entry) => entry.id));
-    const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
-    return [
-      {
-        id: insight.id,
-        what: insight.what,
-        kind: insight.kind,
-        description: insight.description,
-        quotes: insight.quotes.filter((quote) => kept.has(quote.entry)),
+  const byInsight = new Map(
+    state.insights.map((insight) => [insight.id, insight]),
+  );
+  return nocturneCore
+    .windowInsights({
+      since: windowStart(run),
+      entries: state.entries,
+      insights: state.insights,
+    })
+    .map((item) => {
+      const entries = item.entries.map((id) => runItem(byId, id));
+      const { kind, what, description } = runItem(byInsight, item.id);
+      return {
+        ...item,
+        kind,
+        what,
+        description,
         entries,
         pieces: unique(entries.map(pieceOf)),
         prompts: intentPromptsByPiece(entries),
-        owners: unique(entries.map((e) => e.person)),
-        days: unique(entries.map((e) => e.day)).sort(),
-        repo: repos.size === 1 ? [...repos][0] : null,
-      },
-    ];
-  });
+      };
+    });
 }
 
 /**

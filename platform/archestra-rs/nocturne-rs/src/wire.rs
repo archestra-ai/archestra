@@ -8,6 +8,7 @@ use nocturne_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window
 use nocturne_core::decisions::{Answers, CitedInsight, Questions};
 use nocturne_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
 use nocturne_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
+use nocturne_core::host::SinkReceipt;
 use nocturne_core::lanes::{Embeddings, ItemVector, LanesInput};
 use nocturne_core::later_edit::BlamePlan;
 use nocturne_core::partition::PoolId;
@@ -216,21 +217,6 @@ pub struct SinkSubmitRequest {
     pub ledger: SinkLedger,
     pub context: BatchContext,
     pub team_people: u32,
-}
-
-/// The resolves a draft rests on: its file's, with those of a multi-file setup's other files in
-/// draft order, or its handoff scope's, which leaves the ledger as it is.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum SinkReceipt {
-    File {
-        resolved: Box<Resolved>,
-        #[serde(default)]
-        #[cfg_attr(test, ts(optional = nullable))]
-        additional: Vec<Resolved>,
-    },
-    Scope(Box<ResolvedScope>),
 }
 
 #[derive(Serialize)]

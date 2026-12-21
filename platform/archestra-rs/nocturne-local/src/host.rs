@@ -72,12 +72,7 @@ pub struct ScopeLog {
     pub failures: Vec<String>,
 }
 
-/// What `resolve_target` answered for one target.
-#[derive(Clone)]
-enum Receipt {
-    File(Box<Resolved>),
-    Scope(Box<sink::ResolvedScope>),
-}
+use nocturne_core::host::{self, BindingError, SinkReceipt as Receipt, TargetBinding};
 
 /// Accepted edits and handoffs are visible to every subsequent scope.
 #[derive(Default)]
@@ -141,26 +136,21 @@ impl ScopeHost {
         }
     }
 
-    fn sink_target(&self, target: &ipc::TargetRef) -> Result<TargetRef, sink::Abstain> {
-        let repo = || self.repo.clone().ok_or(sink::Abstain::NoCheckout);
-        let owner = self.owner.clone();
-        Ok(match target.clone() {
-            ipc::TargetRef::RepoFile { rel_path } => TargetRef::RepoFile {
-                repo: repo()?,
-                rel_path,
-            },
-            ipc::TargetRef::RepoSkill { skill_path } => TargetRef::RepoSkill {
-                repo: repo()?,
-                skill_path,
-            },
-            ipc::TargetRef::PersonalSettings { path } => {
-                TargetRef::PersonalSettings { owner, path }
-            }
-            ipc::TargetRef::PersonalSkill { name } => TargetRef::PersonalSkill { owner, name },
-            ipc::TargetRef::PersonalRule => TargetRef::PersonalRule { owner },
-            ipc::TargetRef::RepoHandoff => TargetRef::RepoHandoff { repo: repo()? },
-            ipc::TargetRef::PersonalHandoff => TargetRef::PersonalHandoff { owner },
-        })
+    fn sink_target(
+        &self,
+        target: &ipc::TargetRef,
+        citations: &[ipc::PieceKey],
+    ) -> Result<TargetRef, BindingError> {
+        TargetBinding {
+            target: target.clone(),
+            repo: self.repo.clone(),
+            owner: self.repo.is_none().then(|| self.owner.clone()),
+            cited: piece_keys(citations)
+                .iter()
+                .filter_map(|id| self.ctx.citations.get(id).map(|p| p.owner.clone()))
+                .collect(),
+        }
+        .bind()
     }
 
     /// Freezes a repo file the first time a target names it: the snapshot is pinned, so a late
@@ -229,9 +219,15 @@ impl ScopeHost {
             });
             ResolveTargetResult::Abstain { reason }
         };
-        let target = match self.sink_target(&args.target) {
+        let target = match self.sink_target(&args.target, &args.citations) {
             Ok(target) => target,
-            Err(a) => return abstain(self, code_of(&a), a.to_string()),
+            Err(a) => {
+                return abstain(
+                    self,
+                    a.reason().split(':').next().unwrap().into(),
+                    a.reason().into(),
+                );
+            }
         };
         if let Err(unreadable) = self.freeze(&target) {
             let reason = unreadable.to_string();
@@ -239,28 +235,17 @@ impl ScopeHost {
             return abstain(self, code, reason);
         }
         let citations = piece_keys(&args.citations);
-        let resolved = match &target {
-            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
-                sink::resolve_scope(&target, &citations, &self.ctx, self.floor)
-                    .map(|r| Receipt::Scope(Box::new(r)))
-            }
-            TargetRef::RepoFile { .. }
-            | TargetRef::RepoSkill { .. }
-            | TargetRef::PersonalSettings { .. }
-            | TargetRef::PersonalSkill { .. }
-            | TargetRef::PersonalRule { .. } => sink::resolve(
-                &target,
-                &citations,
-                &self.ledger.lock().unwrap_or_else(|e| e.into_inner()).sink,
-                &self.ctx,
-                self.floor,
-            )
-            .map(|r| Receipt::File(Box::new(r))),
-        };
+        let resolved = host::resolve(
+            &target,
+            &citations,
+            &self.ledger.lock().unwrap_or_else(|e| e.into_inner()).sink,
+            &self.ctx,
+            self.floor,
+        );
         match resolved {
             Ok(receipt) => {
                 let result = match &receipt {
-                    Receipt::File(resolved) => ResolveTargetResult::Resolved {
+                    Receipt::File { resolved, .. } => ResolveTargetResult::Resolved {
                         destination: resolved.destination.to_string(),
                         base_text: resolved.base.text().to_owned(),
                         base_hash: match &resolved.base {
@@ -299,40 +284,53 @@ impl ScopeHost {
             });
             SubmitProposalResult::Rejected { reason }
         };
-        let targets = self.sink_target(&args.target).and_then(|primary| {
-            let additional = args
-                .additional_files
-                .iter()
-                .map(|f| self.sink_target(&f.target))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok((primary, additional))
-        });
+        let targets = self
+            .sink_target(&args.target, &args.citations)
+            .and_then(|primary| {
+                let additional = args
+                    .additional_files
+                    .iter()
+                    .map(|f| self.sink_target(&f.target, &args.citations))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((primary, additional))
+            });
         let (primary, additional) = match targets {
             Ok(targets) => targets,
-            Err(a) => return reject(self, code_of(&a), a.to_string()),
+            Err(a) => {
+                return reject(
+                    self,
+                    a.reason().split(':').next().unwrap().into(),
+                    a.reason().into(),
+                );
+            }
         };
-        let receipts: Option<Vec<Receipt>> = std::iter::once(&primary)
-            .chain(&additional)
-            .map(|t| self.resolved.get(&target_key(t)).cloned())
-            .collect();
-        let Some(receipts) = receipts else {
+        let Some(mut receipt) = self.resolved.get(&target_key(&primary)).cloned() else {
             return reject(
                 self,
                 "not_resolved".into(),
-                "call resolve_target for every target first, each additional file too".into(),
+                "call resolve_target for this target first".into(),
             );
         };
+        if let Receipt::File {
+            additional: others, ..
+        } = &mut receipt
+        {
+            for target in &additional {
+                let Some(Receipt::File { resolved, .. }) = self.resolved.get(&target_key(target))
+                else {
+                    return reject(
+                        self,
+                        "not_resolved".into(),
+                        "call resolve_target for every additional file first, then submit".into(),
+                    );
+                };
+                others.push(resolved.as_ref().clone());
+            }
+        }
         let draft = draft_of(args, primary, additional);
         if let Err(message) = self.index_grounding(&draft) {
             return reject(self, "grounding_lookup_failed".into(), message);
         }
-        let additional: Vec<Resolved> = receipts[1..]
-            .iter()
-            .filter_map(|r| match r {
-                Receipt::File(resolved) => Some(resolved.as_ref().clone()),
-                Receipt::Scope(_) => None,
-            })
-            .collect();
         // Commit scratch edits only after blame and history checks.
         let mut ledger = self
             .ledger
@@ -340,24 +338,14 @@ impl ScopeHost {
             .unwrap_or_else(|e| e.into_inner())
             .sink
             .clone();
-        let routed = match &receipts[0] {
-            Receipt::File(resolved) => sink::submit(
-                &draft,
-                resolved,
-                &additional,
-                &mut ledger,
-                &self.ctx,
-                self.floor,
-            ),
-            Receipt::Scope(resolved) => {
-                sink::submit_handoff(&draft, resolved, &self.ctx, self.floor)
-            }
-        };
-        let routed = match routed {
-            Ok(r) => r,
-            Err(rejected) => return reject(self, code_of(&rejected), rejected.to_string()),
-        };
-        if let Err(rejected) = self.later_edit(&routed) {
+        let (routed, blame) =
+            match host::submit(&draft, &receipt, &mut ledger, &self.ctx, self.floor) {
+                Ok(outcome) => outcome,
+                Err(rejected) => return reject(self, code_of(&rejected), rejected.to_string()),
+            };
+        if let Some(plan) = blame
+            && let Err(rejected) = self.later_edit(plan)
+        {
             return reject(self, code_of(&rejected), rejected.to_string());
         }
         let shared = Arc::clone(&self.ledger);
@@ -394,15 +382,10 @@ impl ScopeHost {
 
     /// Whether a commit edited lines the routed draft rewrites after the newest failure it
     /// cites; blamed at the pinned commit, each range once per scope.
-    fn later_edit(&mut self, routed: &Routed) -> Result<(), sink::Rejected> {
+    fn later_edit(&mut self, plan: later_edit::BlamePlan) -> Result<(), sink::Rejected> {
         // Without the shallow boundary, a boundary commit's date would pass as known.
         let Some((snapshot, Some(shallow))) = self.snapshot.as_ref().map(|s| (s, &s.shallow))
         else {
-            return Ok(());
-        };
-        // Edits the fit accepted always locate their anchors; were one not to, its lines would be
-        // unknown, which blames nothing.
-        let Ok(Some(plan)) = later_edit::plan(routed, &self.ctx) else {
             return Ok(());
         };
         let mut blames = Vec::new();

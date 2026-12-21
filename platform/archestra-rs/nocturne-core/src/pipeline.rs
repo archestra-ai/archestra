@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const GROUPER_CONCURRENCY: usize = 12;
-pub const MINER_ATTEMPTS: usize = 2;
 pub const MINER_CONCURRENCY: usize = 20;
 
 /// State read by either host before processing a session piece. A published
@@ -77,6 +76,86 @@ impl ReviewState {
             triage_prompt: (previous.is_some() && self.triage == TriagePolicy::Active)
                 .then(|| miner_prompt(session, part, None).user),
             floor,
+        }
+    }
+}
+
+/// The verdict can finish a piece without a model call. A paid decision
+/// to mine is saved first, so an interrupted review can reuse it.
+#[derive(Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TriagedReview {
+    pub verdict: crate::decisions::PieceTriage,
+    pub next_ids: NextIds,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum ReviewAction {
+    Withdraw,
+    Save {
+        record: Record,
+        triage: crate::decisions::Triage,
+    },
+    CallMiner {
+        remember: bool,
+        triage: crate::decisions::Triage,
+    },
+}
+
+impl TriagedReview {
+    pub fn advance(self) -> ReviewAction {
+        use crate::decisions::PieceTriage::*;
+        match self.verdict {
+            Private => ReviewAction::Withdraw,
+            LowSignal { triage, .. } => ReviewAction::Save {
+                record: Record {
+                    next_ids: self.next_ids,
+                    ..Default::default()
+                },
+                triage,
+            },
+            Mine { triage, asked } => ReviewAction::CallMiner {
+                remember: asked,
+                triage,
+            },
+        }
+    }
+}
+
+/// A valid Miner object is accepted even if the provider signalled length.
+/// Only the Grouper rejects a parseable partial object. The batch host can
+/// fall back to a normal review when the batch itself returned no object.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MinerAttempt {
+    pub retried: bool,
+    pub failure: MinerFailure,
+}
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MinerFailure {
+    NoJson,
+    Provider,
+}
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MinerCommand {
+    Retry,
+    SkipSession { message: String },
+}
+impl MinerAttempt {
+    pub fn advance(self) -> MinerCommand {
+        let message = match self.failure {
+            MinerFailure::NoJson if !self.retried => return MinerCommand::Retry,
+            MinerFailure::NoJson => "The model's answer held no JSON object",
+            MinerFailure::Provider => "The Miner call failed",
+        };
+        MinerCommand::SkipSession {
+            message: message.into(),
         }
     }
 }

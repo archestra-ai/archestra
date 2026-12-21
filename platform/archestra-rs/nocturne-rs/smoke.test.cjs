@@ -607,6 +607,27 @@ assert.deepEqual(
   [1, 0],
 );
 
+assert.deepEqual(JSON.parse(nocturne.windowInsights(JSON.stringify({since:"2026-01-01",entries:[],insights:[]}))),[]);
+assert.deepEqual(JSON.parse(nocturne.planScopes(JSON.stringify({now:"2026-01-01",window:{days:90},pieces:[],insights:[]}),1)),[]);
+assert.equal(JSON.parse(nocturne.runLimits()).agent_turns,200);
+assert.equal(nocturne.landedExcerpt("  one   two "),"one two");
+assert.deepEqual(JSON.parse(nocturne.planFeedback(JSON.stringify({repo:null,owner:null,handoffs_only:null,labels:[]}))),{insights:[],dismissals:[]});
+assert.deepEqual(JSON.parse(nocturne.scopeLedger(JSON.stringify({kind:"merge",ledgers:[]}))),{targets:[]});
+assert.deepEqual(JSON.parse(nocturne.assignNames(JSON.stringify({reserved:[],names:["a:p0","a:p0"]}))),["a:p0","a~2:p0"]);
+const sample=[{link:"a",hash:"0"}];
+assert.deepEqual(JSON.parse(nocturne.partitionSample(JSON.stringify({grouped:[],seen:[],sample}))),{unseen:[0],earlier:[]});
+assert.deepEqual(JSON.parse(nocturne.rememberEntries("[]",JSON.stringify(sample))),["a:0"]);
+assert.deepEqual(JSON.parse(nocturne.afterTriage(JSON.stringify({verdict:{verdict:"private"},next_ids:{task:0,problem:0}}))),{command:"withdraw"});
+const ownerBinding=(cited)=>JSON.parse(nocturne.bindTarget(JSON.stringify({target:{kind:"personal_rule"},owner:null,repo:null,cited})));
+assert.deepEqual(ownerBinding(["one","one"]),{kind:"personal_rule",owner:"one"});
+assert.match(ownerBinding(["one","two"]),/^foreign_evidence/);
+const advance = (command, event) =>
+  JSON.parse(nocturne.advanceRun(JSON.stringify(command), JSON.stringify(event)));
+assert.deepEqual(advance({ kind: "open" }, { kind: "insights", count: 0 }),
+  { kind: "score", notice: null });
+assert.throws(() => advance({ kind: "prepare" }, { kind: "published" }), {
+  code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
+});
 const failed = { kind: "failed", personal: true, reason: "timeout" };
 const finish = (scopes) =>
   JSON.parse(nocturne.finishCuration(JSON.stringify(scopes)));
@@ -633,7 +654,10 @@ submission.pending = false;
 assert.equal(check().command, "check_fingerprint");
 submission.proposed = true;
 assert.equal(check().code, "duplicate_proposal");
-assert.equal(nocturne.minerAttempts(), 2);
+const rejectMiner=(retried,failure)=>JSON.parse(nocturne.minerRejected(JSON.stringify({retried,failure}))).kind;
+assert.equal(rejectMiner(false,"no_json"),"retry");
+assert.equal(rejectMiner(true,"no_json"),"skip_session");
+assert.equal(rejectMiner(false,"provider"),"skip_session");
 assert.equal(nocturne.minerConcurrency(), 20);
 assert.equal(nocturne.grouperConcurrency(), 12);
 const review = (checkpoint) =>

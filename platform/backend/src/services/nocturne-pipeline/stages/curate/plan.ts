@@ -10,7 +10,7 @@ import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneSettingsModel, {
   type NocturneEffectiveInstructions,
 } from "@/models/nocturne-settings";
-import { nocturneCore } from "../../core";
+import { nocturneCore, runItem } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
 import {
@@ -44,22 +44,52 @@ export async function planScopes(params: {
 }): Promise<CuratorProgress> {
   const { run, state } = params;
   const evidence = windowInsights(run, state);
-  const corpus = await corpusOf(run, evidence);
+  const corpus = await corpusOf(run);
   const teamPeople = (await run.thresholds()).team_people;
   const feedback = new FeedbackCache(run.organizationId);
   const plans: Record<string, InsightPlan> = {};
-  const scopes = new Map<string, PlannedScope>();
+  const inputs: Wire.ScopeInput[] = [];
   for (const insight of evidence) {
-    const routed = await route({ run, insight, corpus, feedback, teamPeople });
-    if (!routed) continue;
-    plans[insight.id] = routed.plan;
-    const scope = scopes.get(routed.scope.key) ?? {
-      ...routed.scope,
-      insights: [],
-    };
-    scope.insights.push(insight);
-    scopes.set(routed.scope.key, scope);
+    const { id, repo, owners, days, pieces } = insight;
+    const dismissed = (await feedback.get(repo)).dismissed.some(
+      (d) =>
+        d.targetType === "insight" &&
+        sameIntent(
+          { pieces: d.pieces.map(nocturnePieceId), prompts: d.prompts },
+          intentOf(insight),
+        ),
+    );
+    inputs.push({
+      id,
+      repo,
+      owners,
+      days,
+      citations: pieces,
+      dismissal: dismissed ? "dismissed" : "active",
+    });
   }
+  const byId = new Map(evidence.map((item) => [item.id, item]));
+  const scopes = nocturneCore
+    .planScopes(
+      {
+        pieces: corpus.pieces,
+        now: run.now,
+        window: { days: WINDOW_DAYS },
+        insights: inputs,
+      },
+      teamPeople,
+    )
+    .map(({ members, ...scope }): PlannedScope => ({
+      ...scope,
+      insights: members.map(({ id, plan }) => {
+        plans[id] = {
+          weight: plan.weight,
+          budgetTokens: plan.budget_tokens,
+          audience: plan.audience,
+        };
+        return runItem(byId, id);
+      }),
+    }));
 
   const progress: ScopeProgress[] = [];
   const setups: Record<string, PersonalSetup> = {};
@@ -76,9 +106,7 @@ export async function planScopes(params: {
     setups,
     steering,
   };
-  for (const scope of [...scopes.values()].sort((a, b) =>
-    a.key.localeCompare(b.key),
-  )) {
+  for (const scope of scopes.sort((a, b) => a.key.localeCompare(b.key))) {
     progress.push(await pin({ ...pinning, scope }));
   }
   return { scopes: progress, setups };
@@ -98,23 +126,21 @@ type PlannedScope = {
   key: string;
   repo: string | null;
   owner: string | null;
-  stats: Wire.CorpusAnswer["stats"];
+  stats: Wire.ScopeStats;
+  budget: number;
   insights: InsightEvidence[];
 };
 
 /** The window's corpus, as asked for each insight's candidate scopes. */
 type Corpus = {
-  ask: (insight: InsightEvidence, scope: Wire.Scope) => Wire.CorpusAnswer;
+  pieces: Wire.PieceFacts[];
   frictionOf: Map<NocturnePieceId, number>;
   /** The canonical repos each person worked in during the window. */
   reposOf: Map<string, Set<string>>;
 };
 
 /** The core's answers about the window's corpus, for each insight's candidate scopes. */
-async function corpusOf(
-  run: RunContext,
-  evidence: InsightEvidence[],
-): Promise<Corpus> {
+async function corpusOf(run: RunContext): Promise<Corpus> {
   const window = await NocturneRecordModel.findCorpusWindow({
     organizationId: run.organizationId,
     since: windowStart(run),
@@ -127,14 +153,13 @@ async function corpusOf(
     return ids.has(id) ? [] : (ids.add(id), [{ ...piece, id }]);
   });
 
-  const queries = evidence.flatMap((insight) =>
-    candidatesOf(insight).map(({ scope }) => ({
-      insight: insight.id,
-      scope,
-      citations: insight.pieces,
-    })),
-  );
-  const answers = nocturneCore.corpusEvaluate({
+  const reposOf = new Map<string, Set<string>>();
+  for (const piece of pieces) {
+    if (!piece.canonicalRepo) continue;
+    const repos = reposOf.get(piece.userId) ?? new Set<string>();
+    reposOf.set(piece.userId, repos.add(piece.canonicalRepo));
+  }
+  return {
     pieces: pieces.map((piece) => ({
       key: piece.id,
       owner: piece.userId,
@@ -147,124 +172,9 @@ async function corpusOf(
       failures: [],
       recovered: 0,
     })),
-    now: run.now,
-    window: { days: WINDOW_DAYS },
-    queries: queries.map(({ scope, citations }) => ({ scope, citations })),
-  });
-  const reposOf = new Map<string, Set<string>>();
-  for (const piece of pieces) {
-    if (!piece.canonicalRepo) continue;
-    const repos = reposOf.get(piece.userId) ?? new Set<string>();
-    reposOf.set(piece.userId, repos.add(piece.canonicalRepo));
-  }
-  // The core answers each query at its position.
-  const answerOf = new Map(
-    queries.map((query, k) => [
-      JSON.stringify([query.insight, query.scope]),
-      answers[k],
-    ]),
-  );
-  return {
-    ask: (insight, scope) => {
-      const answer = answerOf.get(JSON.stringify([insight.id, scope]));
-      if (!answer) throw new Error("The corpus was not asked for this scope");
-      return answer;
-    },
     frictionOf: new Map(pieces.map((piece) => [piece.id, piece.friction])),
     reposOf,
   };
-}
-
-/** Where an insight may go, in order: its repository, then its one person's setup. */
-function candidatesOf(insight: InsightEvidence) {
-  const [owner] = insight.owners;
-  return [
-    ...(insight.repo
-      ? [
-          {
-            key: `repo:${insight.repo}`,
-            repo: insight.repo,
-            owner: null,
-            scope: { repo: insight.repo },
-            workflow: "repo_scoped" as const,
-          },
-        ]
-      : []),
-    ...(insight.owners.length === 1
-      ? [
-          {
-            key: `personal:${owner}`,
-            repo: null,
-            owner,
-            scope: { personal: owner },
-            workflow: "personal_only" as const,
-          },
-        ]
-      : []),
-  ];
-}
-
-/**
- * The first candidate scope the insight is eligible in, with its weight and
- * audience there; null when it is eligible in none (evidence of several
- * people across repositories has no candidate).
- */
-async function route(params: {
-  run: RunContext;
-  insight: InsightEvidence;
-  corpus: Corpus;
-  feedback: FeedbackCache;
-  teamPeople: number;
-}) {
-  const { run, insight, corpus, feedback, teamPeople } = params;
-  for (const candidate of candidatesOf(insight)) {
-    const answer = corpus.ask(insight, candidate.scope);
-    const newest = insight.days.at(-1) ?? run.now;
-    const inputs = {
-      support: answer.support,
-      distinct_users: insight.owners.length,
-      distinct_days: insight.days.length,
-      age_days: daysBetween(newest, run.now),
-      frictions: answer.frictions,
-    };
-    // A dismissed proposal leaves other changes of the insight open: the
-    // sink holds that intent back at resolve_target.
-    const dismissed = (await feedback.get(insight.repo)).dismissed.some(
-      (d) =>
-        d.targetType === "insight" &&
-        sameIntent(
-          { pieces: d.pieces.map(nocturnePieceId), prompts: d.prompts },
-          intentOf(insight),
-        ),
-    );
-    const plan = nocturneCore.planCandidate(
-      {
-        inputs,
-        repo: insight.repo
-          ? { bound: { uploaders: answer.stats.users } }
-          : "unbound",
-        workflow: candidate.workflow,
-        dismissal: dismissed ? "dismissed" : "active",
-      },
-      teamPeople,
-    );
-    if (plan) {
-      return {
-        plan: {
-          weight: plan.weight,
-          budgetTokens: plan.budget_tokens,
-          audience: plan.audience,
-        },
-        scope: {
-          key: candidate.key,
-          repo: candidate.repo,
-          owner: candidate.owner,
-          stats: answer.stats,
-        },
-      };
-    }
-  }
-  return null;
 }
 
 /** The scope's sink context and agent input, pinned at planning. */
@@ -325,10 +235,7 @@ async function pin(params: {
       repos: params.corpus.reposOf.get(owner) ?? new Set(),
     });
   }
-  const budget = Math.max(
-    0,
-    ...kept.map((insight) => plans[insight.id].budgetTokens),
-  );
+  const { budget } = scope;
   const { index } = scopeEvidence(state, kept);
   const corpus: Wire.CorpusStats = {
     eligible_pieces: stats.eligible_pieces,
@@ -484,9 +391,4 @@ function repoSkillNames(
     return name ? [name] : [];
   });
   return unique(names).sort();
-}
-
-function daysBetween(from: string, to: string): number {
-  const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
-  return Math.max(0, Math.round(ms / 86_400_000));
 }

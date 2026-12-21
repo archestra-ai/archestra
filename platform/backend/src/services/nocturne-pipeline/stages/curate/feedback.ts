@@ -1,9 +1,7 @@
 import type * as Wire from "@archestra/nocturne-rs/wire";
-import { NocturneChangeKindSchema } from "@archestra/shared/nocturne";
 import { nocturnePieceId } from "@/models/nocturne-evidence";
 import {
   type NocturneCuratorFeedback,
-  type NocturneDismissedIntent,
   nocturneFeedback,
 } from "@/models/nocturne-feedback";
 import { sortedKeys } from "../../../nocturne-curator-agent";
@@ -112,11 +110,8 @@ export async function scopeFeedback(params: {
   for (const sourceRepo of await feedback.personalHandoffRepos()) {
     if (sources.includes(sourceRepo)) continue;
     const found = await feedback.get(sourceRepo);
-    const theirs = found.dismissed.filter((item) =>
-      isPersonalHandoffOf(item, people),
-    );
     dismissals.push(
-      ...dismissalsOn({ ...found, dismissed: theirs }, sourceRepo).dismissals,
+      ...dismissalsOn(found, sourceRepo, null, [...people]).dismissals,
     );
   }
   return {
@@ -132,95 +127,37 @@ function dismissalsOn(
   sourceRepo: string | null,
   /** A personal scope's person: of the dismissals on none, only theirs stand. */
   owner: string | null = null,
+  handoffsOnly: string[] | null = null,
 ): { dismissals: Wire.DismissedIntent[]; insights: string[] } {
-  const dismissals: Wire.DismissedIntent[] = [];
-  const insights: string[] = [];
-  for (const item of found.dismissed) {
-    if (item.targetType === "insight") insights.push(item.targetId);
-    if (
-      sourceRepo === null &&
-      owner &&
-      !item.pieces.some((piece) => piece.userId === owner)
-    ) {
-      continue;
-    }
-    // A dismissed insight stands for every kind of change, for anyone.
-    const kinds = item.changeKind
-      ? [item.changeKind]
-      : NocturneChangeKindSchema.options;
-    // A multi-file setup was dismissed on each of its files.
-    const destinations = new Map(
-      [item.target, ...item.additionalTargets]
-        .map((target) => dismissedDestination({ ...item, target }, sourceRepo))
-        .map((d) => [JSON.stringify(d), d] as const),
-    );
-    for (const kind of kinds) {
-      for (const destination of destinations.values()) {
-        dismissals.push({
-          canonical_repo: sourceRepo,
-          kind,
-          destination,
-          pieces: item.pieces.map(nocturnePieceId),
-          prompts: item.prompts,
-          // A dismissed handoff holds for its issue alone, not for a
-          // sibling handoff of another problem on the same sessions.
-          handoff:
-            item.targetType === "proposal" && item.changeKind === "handoff"
-              ? { issue_key: item.intentKey, fingerprint: item.fingerprint }
-              : null,
-        });
-      }
-    }
-  }
-  return { dismissals, insights };
-}
-
-// === internal ===
-
-function isPersonalHandoffOf(
-  item: NocturneDismissedIntent,
-  people: ReadonlySet<string>,
-): boolean {
-  const owners = unique(item.pieces.map((piece) => piece.userId));
-  return (
-    item.targetType === "proposal" &&
-    item.changeKind === "handoff" &&
-    item.target === "personal" &&
-    owners.length === 1 &&
-    people.has(owners[0])
-  );
-}
-
-/**
- * Where a dismissed proposal went, as the sink names a destination (D48: a
- * draft there citing mostly its pieces stays dismissed). Null for an
- * insight, or a target the sink would not take as a path: such a dismissal
- * holds by its Jaccard index alone.
- */
-function dismissedDestination(
-  item: NocturneDismissedIntent,
-  repo: string | null,
-): Wire.Destination | null {
-  const path = item.target;
-  if (item.targetType !== "proposal" || path === null) return null;
-  const owners = unique(item.pieces.map((piece) => piece.userId));
-  if (item.changeKind === "handoff") {
-    // A handoff went to a scope: the person's own, or the repository's team.
-    if (path === "personal") {
-      return owners.length === 1
-        ? { kind: "personal_scope", owner: owners[0] }
-        : null;
-    }
-    return repo !== null ? { kind: "repo_scope", repo } : null;
-  }
-  if (path.startsWith("~/")) {
-    return owners.length === 1 && nocturneCore.sinkPath(path, true) === path
-      ? { kind: "personal", owner: owners[0], path }
-      : null;
-  }
-  return repo !== null && nocturneCore.sinkPath(path, false) === path
-    ? { kind: "repo", repo, path }
-    : null;
+  const plan = nocturneCore.planFeedback({
+    repo: sourceRepo,
+    owner,
+    handoffs_only: handoffsOnly,
+    labels: found.dismissed.map((item) => ({
+      insight: item.targetType === "insight",
+      change: item.changeKind,
+      target: item.target,
+      additional: item.additionalTargets,
+      owners: item.pieces.map((piece) => piece.userId),
+      issue_key: item.intentKey,
+      fingerprint: item.fingerprint,
+    })),
+  });
+  return {
+    insights: plan.insights.map((index) => found.dismissed[index].targetId),
+    dismissals: plan.dismissals.map(({ row, kind, destination, handoff }) => {
+      const item = found.dismissed[row];
+      // Preserve persisted ordering for exact comparison on resume.
+      return {
+        canonical_repo: sourceRepo,
+        kind,
+        destination,
+        handoff,
+        pieces: item.pieces.map(nocturnePieceId),
+        prompts: item.prompts,
+      };
+    }),
+  };
 }
 
 /**

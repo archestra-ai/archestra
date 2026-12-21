@@ -15,10 +15,11 @@ assert.deepEqual(esmKeys, cjsKeys, "every CJS export is a named ESM export");
 // Invoke each one: infallible exports return a value, fallible ones taking
 // JSON refuse a non-JSON argument with the coded error.
 const infallible = {
+  runLimits:[],
+  landedExcerpt:["text"],
   defaultThresholds: [],
   minerConcurrency: [],
   grouperConcurrency: [],
-  minerAttempts: [],
   sinkLedgerNew: [],
   pipelineVersion: [],
   minerVersion: [],
@@ -40,6 +41,7 @@ const jsonOnly = new Set(["lanesPlan"]);
 const customFail = {
   afterLanes: ["not json", "[]", []],
   prepareLanes: ["not json", "[]", "[]", "{}"],
+  planScopes:["not json",2],
   planCandidate: ["not json", 2],
   readClaudeCodeGzipPieces: ["s1", Buffer.from("not gzip")],
 };

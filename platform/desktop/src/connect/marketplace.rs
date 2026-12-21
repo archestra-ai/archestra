@@ -359,10 +359,13 @@ fn register_again(
         .runner
         .find(cx.app_command, cx.command_env)
         .ok_or_else(not_again)?;
+    // `marketplace add` clones the earlier source, whose URL may carry the
+    // credential in its user part (a setup from before the path form).
+    let env = super::git_credentials::without_credential_store(cx.command_env);
     let run = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         cx.runner
-            .run(&program, &args, cx.command_env)
+            .run(&program, &args, &env)
             .ok()
             .inspect(|output| show_output(cx.progress, &output.output, &secrets))
             .is_some_and(|output| output.success)

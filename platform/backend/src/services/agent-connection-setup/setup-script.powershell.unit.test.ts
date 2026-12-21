@@ -112,6 +112,12 @@ describe.skipIf(!powershellAvailable)(
         secret: "archestra_mkt_fixture",
       },
       {
+        url: "https://example.test/skills/m/c/archestra_mkt_fixture/marketplace.git",
+        masked:
+          "https://example.test/skills/m/c/archestra_mkt_***/marketplace.git",
+        secret: "archestra_mkt_fixture",
+      },
+      {
         url: "https://example.test/skills/m/archestra_skl_fixture_secret/repo.git",
         masked: "https://example.test/skills/m/archestra_skl_***/repo.git",
         secret: "archestra_skl_fixture_secret",

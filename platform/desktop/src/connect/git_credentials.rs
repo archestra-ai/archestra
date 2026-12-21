@@ -15,15 +15,41 @@
 use super::command::CommandEnv;
 
 /// The environment of a command that runs git for a client: `env`, and an
-/// empty `credential.helper` for each git it starts. Settings that the
-/// environment gave git before give way to this one.
+/// empty `credential.helper` for each git it starts. The setting goes after
+/// those that the command already gives git in its environment (its own,
+/// else those of this process), which stay as they are.
 pub(crate) fn without_credential_store(env: &CommandEnv) -> CommandEnv {
+    let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
+    after_settings(env, inherited.as_deref())
+}
+
+/// As [`without_credential_store`], with the `GIT_CONFIG_COUNT` that the
+/// command inherits given.
+fn after_settings(env: &CommandEnv, inherited_count: Option<&str>) -> CommandEnv {
+    const COUNT: &str = "GIT_CONFIG_COUNT";
     let mut env = env.clone();
-    env.set.retain(|(name, _)| !name.starts_with("GIT_CONFIG_"));
+    let own = env
+        .set
+        .iter()
+        .rev()
+        .find(|(name, _)| name == COUNT)
+        .map(|(_, value)| value.to_string_lossy().into_owned());
+    let removed = env.remove.iter().any(|name| name == COUNT);
+    // A count that git cannot read makes it fail anyway: the settings
+    // start again with this one.
+    let count = own
+        .or_else(|| inherited_count.filter(|_| !removed).map(str::to_owned))
+        .and_then(|count| count.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let key = format!("GIT_CONFIG_KEY_{count}");
+    let value = format!("GIT_CONFIG_VALUE_{count}");
+    let ours = |name: &str| name == COUNT || name == key || name == value;
+    env.set.retain(|(name, _)| !ours(name));
+    env.remove.retain(|name| !ours(name));
     env.set.extend([
-        ("GIT_CONFIG_COUNT".to_owned(), "1".into()),
-        ("GIT_CONFIG_KEY_0".to_owned(), "credential.helper".into()),
-        ("GIT_CONFIG_VALUE_0".to_owned(), "".into()),
+        (COUNT.to_owned(), (count + 1).to_string().into()),
+        (key, "credential.helper".into()),
+        (value, "".into()),
     ]);
     env
 }
@@ -42,18 +68,70 @@ mod tests {
             ],
             ..CommandEnv::default()
         };
-        let cleared = without_credential_store(&env);
-        let value = |name: &str| {
-            cleared
-                .set
-                .iter()
-                .find(|(set, _)| set == name)
-                .map(|(_, value)| value.clone())
-        };
-        assert_eq!(value("GIT_CONFIG_COUNT"), Some("1".into()));
-        assert_eq!(value("GIT_CONFIG_KEY_0"), Some("credential.helper".into()));
-        assert_eq!(value("GIT_CONFIG_VALUE_0"), Some("".into()));
+        let cleared = after_settings(&env, Some("3"));
+        let value = |name: &str| value_of(&cleared, name);
+        // The command's own setting stays, and the helper goes after it.
+        assert_eq!(value("GIT_CONFIG_COUNT"), Some("2".into()));
+        assert_eq!(value("GIT_CONFIG_KEY_0"), Some("user.name".into()));
+        assert_eq!(value("GIT_CONFIG_KEY_1"), Some("credential.helper".into()));
+        assert_eq!(value("GIT_CONFIG_VALUE_1"), Some("".into()));
         assert_eq!(value("HTTPS_PROXY"), Some("http://proxy".into()));
+    }
+
+    fn value_of(env: &CommandEnv, name: &str) -> Option<std::ffi::OsString> {
+        env.set
+            .iter()
+            .rev()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+    }
+
+    /// Settings that the user gives git in the environment of this process
+    /// (a CA for a proxy, say) and the other `GIT_CONFIG_*` variables stay.
+    #[test]
+    fn the_inherited_settings_of_git_stay() {
+        let env = CommandEnv {
+            set: vec![(
+                "GIT_CONFIG_GLOBAL".to_owned(),
+                "/etc/gitconfig.d/user".into(),
+            )],
+            ..CommandEnv::default()
+        };
+        let cleared = after_settings(&env, Some("2"));
+        assert_eq!(value_of(&cleared, "GIT_CONFIG_COUNT"), Some("3".into()));
+        assert_eq!(
+            value_of(&cleared, "GIT_CONFIG_KEY_0"),
+            None,
+            "inherited, untouched"
+        );
+        assert_eq!(
+            value_of(&cleared, "GIT_CONFIG_KEY_2"),
+            Some("credential.helper".into())
+        );
+        assert_eq!(
+            value_of(&cleared, "GIT_CONFIG_GLOBAL"),
+            Some("/etc/gitconfig.d/user".into())
+        );
+        // None inherited, or a count the command removes: the helper is the
+        // first setting.
+        for (env, inherited) in [
+            (CommandEnv::default(), None),
+            (
+                CommandEnv {
+                    remove: vec!["GIT_CONFIG_COUNT".to_owned()],
+                    ..CommandEnv::default()
+                },
+                Some("4"),
+            ),
+        ] {
+            let cleared = after_settings(&env, inherited);
+            assert_eq!(value_of(&cleared, "GIT_CONFIG_COUNT"), Some("1".into()));
+            assert_eq!(
+                value_of(&cleared, "GIT_CONFIG_KEY_0"),
+                Some("credential.helper".into())
+            );
+            assert!(cleared.remove.is_empty());
+        }
     }
 
     /// git itself reads the setting from the environment as no helper: a

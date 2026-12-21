@@ -100,12 +100,13 @@ fn is_of_an_app(current: &Path) -> bool {
     }
 }
 
-/// [`program_to_install`] for the home folder `home`: the program of the
-/// app of this user is the installed one itself (a hard link to it), never
-/// the served copy that an app dragged there may still carry from its
-/// release.
+/// [`program_to_install`] for the home folder `home`. The program of the
+/// app of this user, when it is the installed one itself (a hard link to
+/// it), is that: never an older served copy that the app may still carry.
+/// A release's app that the person dragged there, before an install, gives
+/// its served copy as any release's app does.
 pub(crate) fn program_to_install_at(home: &Path, current: PathBuf) -> PathBuf {
-    if in_the_app_of_this_user(home, &current) {
+    if in_the_app_of_this_user(home, &current) && same_file(&current, &layout::program_path(home)) {
         return current;
     }
     program_to_install(current)
@@ -742,6 +743,30 @@ mod tests {
         .expect("install");
         assert!(matches!(installed, Installed::Copied { .. }));
         assert!(same_bytes(&served, &layout::program_path(&home)));
+
+        // The app of this user: a release's app dragged there before an
+        // install gives its served copy; once its program is the installed
+        // one, that, and not an older served copy it still carries.
+        #[cfg(unix)]
+        {
+            let user_app = crate::tray::launcher::app_path(&home);
+            let user_macos = user_app.join("Contents/MacOS");
+            let user_helpers = user_app.join("Contents/Helpers");
+            std::fs::create_dir_all(&user_macos).expect("MacOS");
+            std::fs::create_dir_all(&user_helpers).expect("Helpers");
+            let own = program(
+                &user_macos,
+                "archestra",
+                "#!/bin/sh\n# signed with the app\n",
+            );
+            let carried = program(&user_helpers, "archestra", "#!/bin/sh\n# as served\n");
+            std::fs::remove_file(layout::program_path(&home)).expect("no install yet");
+            assert_eq!(program_to_install_at(&home, own.clone()), carried);
+            std::fs::write(layout::program_path(&home), b"newer").expect("install");
+            std::fs::remove_file(&own).expect("relink");
+            std::fs::hard_link(layout::program_path(&home), &own).expect("link");
+            assert_eq!(program_to_install_at(&home, own.clone()), own);
+        }
 
         // A program of no app is itself.
         let bare = program(

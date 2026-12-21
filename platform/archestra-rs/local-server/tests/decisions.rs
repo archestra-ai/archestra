@@ -157,8 +157,37 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
     let (_, off) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(off["decisions"], Value::Null);
     let before = server.requests().len();
-    let (run_id, _) = run(&client).await;
+    let (run_id, rerun) = run(&client).await;
+    assert_eq!(rerun["sessions"], 2);
+    assert_eq!(rerun["sessionsMined"], 2);
     assert_eq!(server.requests().len(), before);
+    // Both edits are already pending from the first run.
+    assert_eq!(
+        client
+            .ok(&format!("/api/nocturne/proposals?runId={run_id}"))
+            .await,
+        json!([])
+    );
+    assert_eq!(
+        client
+            .ok("/api/nocturne/proposals")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fresh_run_without_a_decision_provider_leaves_new_proposals_unscored() {
+    let local = Local::new(Duration::ZERO);
+    let client = local.client().await;
+    let mut body = common::settings_body(&local);
+    body["decisions"] = Value::Null;
+    let (status, saved) = client.put("/api/nocturne/settings", body).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (run_id, _) = run(&client).await;
     for p in proposals(&client, &run_id).await {
         assert!(p["body"].get("decision_score").is_none(), "scored: {p}");
     }

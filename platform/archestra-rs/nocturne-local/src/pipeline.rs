@@ -200,6 +200,8 @@ pub struct Counts {
     pub pieces: usize,
     /// Distinct sessions among the pieces: a session's continuations after compactions are one.
     pub sessions: usize,
+    /// Distinct sessions with a record and no failed review, including reused records.
+    pub sessions_succeeded: usize,
     pub pieces_undated: usize,
     pub pieces_too_short: usize,
     /// Characters of the Miner prompts sent.
@@ -724,7 +726,6 @@ impl<L: Llm> LocalRun<'_, L> {
         // Compactions of one session run in order. A failed call stops
         // this session only. A committed piece survives either a provider
         // failure on its successor or a shutdown between the two.
-        llm.begin(Stage::Miner, "pieces", prompts.len());
         let mut pending = BTreeMap::<String, std::collections::VecDeque<MinerJob>>::new();
         for job in prompts {
             pending
@@ -732,6 +733,12 @@ impl<L: Llm> LocalRun<'_, L> {
                 .or_default()
                 .push_back(job);
         }
+        llm.begin_at(
+            Stage::Miner,
+            "sessions",
+            counts.sessions,
+            counts.sessions - pending.len(),
+        );
         let gate = Arc::new(Semaphore::new(config.jobs.get().min(work.limit)));
         let mut jobs = JoinSet::new();
         let run_store = writer.as_ref().map(|w| w.store().clone());
@@ -759,7 +766,6 @@ impl<L: Llm> LocalRun<'_, L> {
                     store.as_deref(),
                 )
                 .await;
-                llm.advance();
                 (index, answer)
             });
         };
@@ -781,7 +787,7 @@ impl<L: Llm> LocalRun<'_, L> {
                 counts.triaged_private += usize::from(matches!(m.outcome, PieceOutcome::Private));
             }
             if matches!(m.outcome, PieceOutcome::Failed) {
-                counts.miner_failures += 1;
+                llm.advance();
                 continue;
             }
             if let Some(w) = writer.as_mut() {
@@ -792,8 +798,28 @@ impl<L: Llm> LocalRun<'_, L> {
                 .and_then(|q| q.pop_front())
             {
                 launch(&mut jobs, next);
+            } else {
+                llm.advance();
             }
         }
+        // Count outcomes before restoring evidence from failed reviews. A failed
+        // session can have both a completed piece and an old record on disk.
+        let mut succeeded = BTreeSet::new();
+        let mut failed = BTreeSet::new();
+        for m in &mined {
+            let id = base_session(&m.key.0);
+            match m.outcome {
+                PieceOutcome::Record(_) => {
+                    succeeded.insert(id);
+                }
+                PieceOutcome::Failed => {
+                    failed.insert(id);
+                }
+                PieceOutcome::Private | PieceOutcome::TooShort => {}
+            }
+        }
+        counts.miner_failures = failed.len();
+        counts.sessions_succeeded = succeeded.difference(&failed).count();
         for (i, m) in mined.iter_mut().enumerate() {
             if matches!(m.outcome, PieceOutcome::Failed)
                 && let Some(old) = previous.remove(&m.key.0)

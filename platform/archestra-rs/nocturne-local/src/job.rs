@@ -267,8 +267,8 @@ pub fn run_end(
             RunEnd {
                 status,
                 error,
-                sessions_succeeded: n(c.records),
-                sessions_skipped: n(c.skipped_private + c.pieces_too_short),
+                sessions_succeeded: n(c.sessions_succeeded),
+                sessions_skipped: n(c.sessions - c.sessions_succeeded - c.miner_failures),
                 sessions_failed: n(c.miner_failures),
                 stage_tokens: None,
                 cost_usd: None,

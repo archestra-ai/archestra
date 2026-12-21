@@ -554,6 +554,9 @@ pub enum SubmissionCommand {
 }
 
 impl Submission {
+    pub const DUPLICATE_REASON: &'static str =
+        "exactly this change was proposed before: propose something else or nothing";
+
     pub fn advance(&self) -> SubmissionCommand {
         use SubmissionCommand::*;
         let reject = |code: &str, reason: &str| Reject {
@@ -580,10 +583,7 @@ impl Submission {
         }
         match self.proposed {
             None => CheckFingerprint,
-            Some(true) => reject(
-                "duplicate_proposal",
-                "exactly this change was proposed before: propose something else or nothing",
-            ),
+            Some(true) => reject("duplicate_proposal", Self::DUPLICATE_REASON),
             Some(false) => Accept,
         }
     }

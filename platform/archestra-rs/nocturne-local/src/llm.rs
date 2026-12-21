@@ -754,7 +754,7 @@ pub fn run_cost(
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageProgress {
     pub stage: Stage,
-    /// Units of the stage done, of `total`: pieces mined, Grouper calls, Curator scopes.
+    /// Units of the stage done, of `total`: sessions reviewed, Grouper calls, Curator scopes.
     pub done: usize,
     pub total: usize,
     /// Model calls of the whole run so far.
@@ -846,11 +846,16 @@ impl<L: Llm> Metered<L> {
 
     /// A stage starts: `total` units of `unit` to do.
     pub fn begin(&self, stage: Stage, unit: &'static str, total: usize) {
+        self.begin_at(stage, unit, total, 0);
+    }
+
+    /// Report work settled from checkpoints without writing progress once per cached session.
+    pub(crate) fn begin_at(&self, stage: Stage, unit: &'static str, total: usize, done: usize) {
         let mut meter = self.lock();
         meter.step = Some(Step {
             stage,
             unit,
-            done: 0,
+            done,
             total,
             calls: 0,
         });

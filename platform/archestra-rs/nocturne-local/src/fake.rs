@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use nocturne_core::{AgentScope, curator_agent_system_prompt};
+use nocturne_core::{AgentScope, curator_agent_system_prompt, pipeline::Submission};
 use nocturne_curator_agent::ipc::{WireMessage, WireToolCall};
 use serde_json::{Value, json};
 
@@ -291,18 +291,35 @@ impl FakeModel {
                 let next = match (personal, turn) {
                     (false, 0) => resolve("r1", repo_file),
                     (false, 1) => submit("r2", "I001", repo_file, REPO_LINE),
-                    (false, _) => call(
-                        "r3",
-                        "finish_curation",
-                        json!({"skipped": [{
-                            "insight_id": "I002",
-                            "category": "no_matching_sink",
-                            "detail": "no repository file carries a habit of one shell",
-                        }]}),
-                    ),
                     (true, 0) => resolve("p1", rule),
                     (true, 1) => submit("p2", "I002", rule, PERSONAL_LINE),
-                    (true, _) => call("p3", "finish_curation", json!({"skipped": []})),
+                    _ => {
+                        let mut skipped = Vec::new();
+                        if !personal {
+                            skipped.push(json!({
+                                "insight_id": "I002",
+                                "category": "no_matching_sink",
+                                "detail": "no repository file carries a habit of one shell",
+                            }));
+                        }
+                        // An unchanged rerun still curates active insights. Account
+                        // for a duplicate explicitly, just as a live agent must.
+                        if request.messages.iter().any(|m| matches!(m,
+                            WireMessage::Tool { name, content, .. }
+                                if name == "submit_proposal" && content.contains(Submission::DUPLICATE_REASON)
+                        )) {
+                            skipped.push(json!({
+                                "insight_id": if personal { "I002" } else { "I001" },
+                                "category": "already_covered",
+                                "detail": "an earlier proposal covers this exact change",
+                            }));
+                        }
+                        call(
+                            if personal { "p3" } else { "r3" },
+                            "finish_curation",
+                            json!({"skipped": skipped}),
+                        )
+                    }
                 };
                 reply("", vec![next])
             }

@@ -1138,6 +1138,7 @@ async fn a_failed_review_retains_its_record_and_reuses_its_paid_triage() {
         .await
         .unwrap();
     assert_eq!(result.counts.miner_failures, 1);
+    assert_eq!(result.counts.sessions_succeeded, 1);
     assert_eq!(result.counts.records, 2);
     assert_eq!(result.insights[0].pieces, 2);
     assert_eq!(result.counts.scope_failures, 0);

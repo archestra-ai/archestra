@@ -2353,6 +2353,8 @@ class ToolModel {
       name: string;
       rawName: string | null;
       description: string | null;
+      parameters: Record<string, unknown> | undefined;
+      clonedPendingDiscovery: boolean;
     }>
   > {
     return db
@@ -2361,6 +2363,8 @@ class ToolModel {
         name: schema.toolsTable.name,
         rawName: schema.toolsTable.rawName,
         description: schema.toolsTable.description,
+        parameters: schema.toolsTable.parameters,
+        clonedPendingDiscovery: schema.toolsTable.clonedPendingDiscovery,
       })
       .from(schema.toolsTable)
       .where(

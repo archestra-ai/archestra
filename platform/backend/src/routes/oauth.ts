@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   DEFAULT_APP_NAME,
+  GOOGLE_DRIVE_MCP_URL,
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
   TimeInMs,
@@ -14,6 +15,11 @@ import config from "@/config";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import { InternalMcpCatalogModel, OrganizationModel } from "@/models";
+import { DRIVE_SCOPES } from "@/openappa/drive-catalog";
+import {
+  bindDriveAccount,
+  driveOAuthInstall,
+} from "@/openappa/google-workspace";
 import { secretManager } from "@/secrets-manager";
 import { loadOAuthCatalogForCaller } from "@/services/mcp-oauth-access";
 import {
@@ -900,6 +906,23 @@ export async function refreshOAuthToken(params: {
 
         const currentTokens = secret.secret as StoredOAuthTokens;
 
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (
+          secret.secret.openappaDrive &&
+          (catalogItem.serverUrl !== GOOGLE_DRIVE_MCP_URL ||
+            tokenEndpoint !== "https://oauth2.googleapis.com/token")
+        ) {
+          return {
+            ok: false,
+            kind: "terminal",
+            category: "refresh_failed",
+            message: "refresh_failed",
+          };
+        }
+        // SPDX-SnippetEnd
+
         if (
           !granted &&
           staleAccessToken !== undefined &&
@@ -980,6 +1003,14 @@ export async function refreshOAuthToken(params: {
         const updatedSecretPayload = {
           ...currentTokens,
           ...tokenData,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // A refresh rotates tokens. Only an interactive sign-in can bind an account.
+          ...("openappaDrive" in tokenData && {
+            openappaDrive: secret.secret.openappaDrive,
+          }),
+          // SPDX-SnippetEnd
           // Use new refresh token if provided, otherwise keep the old one
           refresh_token: tokenData.refresh_token || currentTokens.refresh_token,
           // Add computed expiration timestamp for reliable expiration checking
@@ -1216,6 +1247,9 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           await loadOAuthCatalogForCaller({ request, catalogId, serverId });
 
         const oauthConfig = catalogItem.oauthConfig;
+        const drive =
+          catalogItem.serverUrl === GOOGLE_DRIVE_MCP_URL &&
+          (await driveOAuthInstall(organizationId, catalogId));
         const { missingClientId, missingClientSecret } =
           getRequiredOAuthAppCredentialState({
             serverType: catalogItem.serverType,
@@ -1264,7 +1298,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         const { configuredScopes, discoveredScopes } = resolvedScopes;
         // Mutable: a successful dynamic registration may narrow this to the
         // scope set the server actually granted the client (RFC 7591).
-        let scopesToUse = resolvedScopes.scopesToUse;
+        let scopesToUse = drive ? DRIVE_SCOPES : resolvedScopes.scopesToUse;
 
         fastify.log.info(
           {
@@ -1331,6 +1365,22 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
             );
           }
         }
+
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (
+          drive &&
+          (authorizationEndpoint !==
+            "https://accounts.google.com/o/oauth2/v2/auth" ||
+            discoveredTokenEndpoint !== "https://oauth2.googleapis.com/token")
+        ) {
+          throw new ApiError(
+            400,
+            "This Drive catalog must use Google's OAuth endpoints.",
+          );
+        }
+        // SPDX-SnippetEnd
 
         // SEP-2352: operator-configured credentials belong to the authorization
         // server they were registered with. Dynamically registered ones are not
@@ -1576,6 +1626,15 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         authUrl.searchParams.set("code_challenge", codeChallenge);
         authUrl.searchParams.set("code_challenge_method", "S256");
         authUrl.searchParams.set("state", state);
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (drive) {
+          // Google issues a refresh token on consent and rejects offline_access as a scope.
+          authUrl.searchParams.set("access_type", "offline");
+          authUrl.searchParams.set("prompt", "consent");
+        }
+        // SPDX-SnippetEnd
         // An empty scope list means "let the server apply the client's
         // default scope set" — omit the parameter rather than sending scope=""
         if (scopesToUse.length > 0) {
@@ -1709,6 +1768,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         access_token: string;
         refresh_token?: string;
         expires_in?: number;
+        scope?: string;
       };
 
       // For proxy servers, use MCP SDK's exchangeAuthorization function
@@ -1841,10 +1901,27 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, `OAuth token exchange failed: ${errorMsg}`);
       }
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      const openappaDrive =
+        catalogItem.serverUrl === GOOGLE_DRIVE_MCP_URL
+          ? await bindDriveAccount({
+              organizationId: request.organizationId,
+              catalogId: catalogItem.id,
+              serverId: oauthState.serverId,
+              userId: request.user.id,
+              tokens: tokenData,
+            })
+          : undefined;
+      if ("openappaDrive" in tokenData) delete tokenData.openappaDrive;
+      // SPDX-SnippetEnd
+
       // Create secret entry with the OAuth tokens
       // Store entire OAuth response to preserve provider-specific fields (scope, id_token, etc.)
       const secretPayload = {
         ...tokenData,
+        ...(openappaDrive && { openappaDrive }),
         // Add computed expiration timestamp for reliable expiration checking
         ...(tokenData.expires_in && {
           expires_at: Date.now() + tokenData.expires_in * 1000,

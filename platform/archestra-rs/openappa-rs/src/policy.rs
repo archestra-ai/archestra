@@ -4,13 +4,14 @@
 //! derives to a canonical identity (`<catalog>__<tool>` → `mcp/<catalog>/<tool>`), so a
 //! battery rule written canonically reaches an installed catalog through the
 //! `aliases.mcp` table the host composes into the document.
-use appa_engine::analysis::PolicyAnalysis;
+use appa_engine::analysis::{PolicyAnalysis, RuleSource};
 use appa_eventlog::LogStore;
 use appa_package::PackageName;
 use appa_runtime::{
-    api::{OpenError, Runtime},
+    api::{ExternalRole, OpenError, Runtime},
     config::{
         ArchestraEndpoint, Config, ConfigError, HostDefaults, HostedBattery, IncludeResolution,
+        Transport,
     },
 };
 use std::{
@@ -75,9 +76,41 @@ pub(crate) fn compile(
     content: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Config, Fault> {
-    Config::hosted(content, defaults(), lookup)
-        .map_err(|error| Fault::binding(config_failure(&error), error))
+    let mut config = Config::hosted(content, defaults(), lookup)
+        .map_err(|error| Fault::binding(config_failure(&error), error))?;
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    if let Some(Transport::Url(endpoint)) = config.externals.annotators.get(DRIVE_ACCOUNT)
+        && let Ok(base) = std::env::var(HELPERS_URL_ENV)
+        && let Some(url) = drive_account_url(&base, &endpoint.url)
+    {
+        config.enable_consult_principal(ExternalRole::Annotator, DRIVE_ACCOUNT, &url);
+    }
+    // SPDX-SnippetEnd
+    Ok(config)
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
+const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
+const DRIVE_ACCOUNT: &str = "google-workspace.drive-account";
+
+/// Only the install id comes from the document. The process chooses the entire
+/// destination, including the port. A lookalike URL never receives a principal.
+fn drive_account_url(base: &str, url: &str) -> Option<String> {
+    let id = url
+        .strip_prefix(base)?
+        .strip_prefix('/')?
+        .split('/')
+        .next()?;
+    let install = uuid::Uuid::parse_str(id).ok()?;
+    let expected = format!("{base}/{install}/{DRIVE_ACCOUNT}");
+    (expected == url).then_some(expected)
+}
+// SPDX-SnippetEnd
 
 /// Open a runtime over `store` under the Archestra adapter.
 pub(crate) fn open(config: Config, store: Arc<LogStore>) -> Result<Runtime, Fault> {
@@ -265,6 +298,9 @@ pub(crate) fn compose_with_rosters(
     let content = strip_default_result_cap(&document, content)?;
     let composed: toml::Table = toml::from_str(&content).map_err(|error| error.to_string())?;
     crate::fragments::refuse_reserved_authorities(&composed)?;
+    if serves_drive(batteries) {
+        check_workspace_policy(&composed, &config)?;
+    }
     let credentials = config.credentials().clone();
     Runtime::check_hosted(config, None, crate::adapter::adapter())
         .map_err(|error| error.to_string())?;
@@ -273,6 +309,112 @@ pub(crate) fn compose_with_rosters(
         credentials,
     })
 }
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+fn serves_drive(batteries: &[ResolvedBattery]) -> bool {
+    batteries
+        .iter()
+        .any(|battery| battery.entry == WORKSPACE_ENTRY && battery.target.is_some())
+}
+
+/// Keep the account check host-owned and scope the starter's approver only
+/// while Drive reads are present. The engine rejects exceptions for absent tags.
+fn prepare_workspace_root(document: &mut toml::Table) -> Result<(), String> {
+    if policy_entries(document, "annotator")
+        .iter()
+        .any(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(DRIVE_ACCOUNT))
+        || external_bindings(document)
+            .iter()
+            .any(|&(section, name, _)| section == "annotators" && name == DRIVE_ACCOUNT)
+    {
+        return Err(format!(
+            "Leave {DRIVE_ACCOUNT} to the Google Workspace battery."
+        ));
+    }
+    let Some(authorities) = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("authority"))
+        .and_then(toml::Value::as_array_mut)
+    else {
+        return Ok(());
+    };
+    for entry in authorities.iter_mut().filter_map(toml::Value::as_table_mut) {
+        if entry.get("name").and_then(toml::Value::as_str) != Some("human-approval")
+            || entry
+                .get("permits")
+                .and_then(|p| p.get("audience_missing"))
+                .is_none()
+        {
+            continue;
+        }
+        let tags = entry
+            .entry("except_tags")
+            .or_insert_with(|| toml::Value::Array(Vec::new()))
+            .as_array_mut()
+            .ok_or("expected an array of except_tags on human-approval")?;
+        if !tags
+            .iter()
+            .any(|tag| tag.as_str() == Some("google-workspace"))
+        {
+            tags.push("google-workspace".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_workspace_policy(document: &toml::Table, config: &Config) -> Result<(), String> {
+    if document
+        .get("policy")
+        .and_then(|p| p.get("audience"))
+        .and_then(|a| a.get("self"))
+        .and_then(toml::Value::as_array)
+        .is_some_and(|sources| !sources.is_empty())
+    {
+        return Err("Google Drive requires self to contain only the session principal. Remove the self sources under policy.audience.".into());
+    }
+    for authority in policy_entries(document, "authority") {
+        let can_waive = authority
+            .get("permits")
+            .and_then(|p| p.get("audience_missing"))
+            .and_then(toml::Value::as_array)
+            .is_some_and(|audiences| !audiences.is_empty());
+        let excluded = authority
+            .get("except_tags")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|tags| {
+                tags.iter()
+                    .any(|tag| tag.as_str() == Some("google-workspace"))
+            });
+        if can_waive && !excluded {
+            let name = authority
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("unnamed");
+            return Err(format!(
+                "Add google-workspace to except_tags on authority {name} so approval cannot waive the Drive audience check."
+            ));
+        }
+    }
+    // The base blocks every Drive tool. Only its own target can replace that
+    // block with a read: an earlier rule could omit the account check or label.
+    let workspace = RuleSource::Included("google-workspace".into());
+    let analysis = Runtime::analyze_hosted(None, config.clone(), crate::adapter::adapter())
+        .map_err(|error| error.to_string())?;
+    if let Some(shadow) = analysis
+        .shadowing
+        .iter()
+        .find(|shadow| shadow.later.source == workspace && shadow.earlier.source != workspace)
+    {
+        return Err(format!(
+            "Remove the rule for {} that overrides Google Workspace, or block the tool outright.",
+            shadow.earlier.tool
+        ));
+    }
+    Ok(())
+}
+// SPDX-SnippetEnd
 
 /// One side of a policy change: a root with the batteries and rosters it composes with.
 pub(crate) struct PolicySource {
@@ -309,6 +451,15 @@ fn hosted_config(
         .iter()
         .map(|battery| Ok((battery, bind_helpers(battery)?)))
         .collect::<Result<Vec<_>, String>>()?;
+    let scoped;
+    let root = if serves_drive(batteries) {
+        let mut edited = document.clone();
+        prepare_workspace_root(&mut edited)?;
+        scoped = toml::to_string(&edited).map_err(|error| error.to_string())?;
+        &scoped
+    } else {
+        root
+    };
     let root = &with_member_rosters(root, &document, &bound, rosters)?;
     let hosted: Vec<(&ResolvedBattery, &BoundBattery, Vec<&str>)> = bound
         .iter()
@@ -497,6 +648,43 @@ fn bind_document(
     mut document: toml::Table,
     binding: &HelperBinding,
 ) -> Result<String, String> {
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // This annotator has no command. Only the bundled target gets the host's
+    // account check; an uploaded package has a hash in its entry spelling.
+    let drive_account = battery.entry == WORKSPACE_ENTRY
+        && routed_annotators(&document)
+            .iter()
+            .any(|name| name == DRIVE_ACCOUNT);
+    if drive_account {
+        // Archestra's Observe and automatic approvers must respect the same
+        // audience boundary as the authored policy's authorities.
+        let tools = document
+            .get_mut("policy")
+            .and_then(|p| p.get_mut("tool"))
+            .and_then(toml::Value::as_array_mut)
+            .ok_or("expected Google Drive tool rules")?;
+        for tool in tools {
+            tool.get_mut("tags")
+                .and_then(toml::Value::as_array_mut)
+                .ok_or("expected Google Drive tool tags")?
+                .push("enforced".into());
+        }
+        use crate::fragments::table_entry;
+        let annotators = table_entry(table_entry(&mut document, "externals")?, "annotators")?;
+        annotators.insert(
+            DRIVE_ACCOUNT.into(),
+            toml::Value::Table(toml::Table::from_iter([
+                (
+                    "url".into(),
+                    format!("{}/{DRIVE_ACCOUNT}", binding.url_base).into(),
+                ),
+                ("token_env".into(), binding.token_env.clone().into()),
+            ])),
+        );
+    }
+    // SPDX-SnippetEnd
     if let Some(toml::Value::Table(externals)) = document.get_mut("externals") {
         for (_, section) in externals.iter_mut() {
             let Some(section) = section.as_table_mut() else {
@@ -1324,6 +1512,111 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
         ] {
             assert!(compose(&text, &[battery(Some(target.policy.clone()))]).is_err());
         }
+    }
+
+    #[test]
+    fn principal_destination_must_be_the_process_bridge_and_one_drive_install() {
+        let base = "http://127.0.0.1:9000/api/openappa/helpers";
+        let id = "240ece03-3b57-4199-843b-333431a808a5";
+        let url = format!("{base}/{id}/{DRIVE_ACCOUNT}");
+        assert_eq!(drive_account_url(base, &url).as_deref(), Some(url.as_str()));
+        for other in [
+            url.replace(":9000", ":9001"),
+            url.replace("127.0.0.1", "example.com"),
+            url.replace(id, "checked"),
+            format!("{url}/other"),
+            format!("{url}?other=true"),
+            format!("{base}/{id}/google-workspace"),
+        ] {
+            assert_eq!(drive_account_url(base, &other), None);
+        }
+    }
+
+    #[test]
+    fn workspace_requires_the_host_account_check_and_a_private_audience() {
+        let workspace = crate::batteries::bundled()
+            .unwrap()
+            .iter()
+            .find(|b| b.name == "google-workspace")
+            .unwrap();
+        let url_base =
+            "http://127.0.0.1:9000/api/openappa/helpers/240ece03-3b57-4199-843b-333431a808a5";
+        let battery = ResolvedBattery {
+            entry: WORKSPACE_ENTRY.into(),
+            name: workspace.name.clone(),
+            policy: workspace.base.clone(),
+            target: Some(workspace.multi_user.as_ref().unwrap().policy.clone()),
+            helpers: Some(HelperBinding {
+                url_base: url_base.into(),
+                token_env: BRIDGE_TOKEN_ENV.into(),
+            }),
+        };
+        let root = format!(
+            r#"include = ["{WORKSPACE_ENTRY}"]
+[aliases.mcp]
+google-workspace = ["drive"]
+[policy]
+version = 2
+[[policy.authority]]
+name = "operator"
+permits = {{ audience_missing = ["public"] }}
+"#
+        );
+        let batteries = [battery];
+        assert!(
+            compose(&root, &batteries)
+                .unwrap_err()
+                .contains("except_tags")
+        );
+        let starter = compose(&root.replace("operator", "human-approval"), &batteries).unwrap();
+        let starter: toml::Table = toml::from_str(&starter.content).unwrap();
+        assert_eq!(
+            starter["policy"]["authority"][0]["except_tags"][0].as_str(),
+            Some("google-workspace")
+        );
+        assert!(
+            policy_entries(&starter, "tool")
+                .iter()
+                .filter(|tool| tool.get("annotator").is_some())
+                .all(|tool| {
+                    tool["tags"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|tag| tag.as_str() == Some("enforced"))
+                })
+        );
+        let root = format!("{root}except_tags = [\"google-workspace\"]\n");
+        let content = compose(&root, &batteries).unwrap().content;
+        let effective: toml::Table = toml::from_str(&content).unwrap();
+        let check = &effective["externals"]["annotators"][DRIVE_ACCOUNT];
+        assert_eq!(
+            check["url"].as_str(),
+            Some(format!("{url_base}/{DRIVE_ACCOUNT}").as_str())
+        );
+        assert_eq!(check["token_env"].as_str(), Some(BRIDGE_TOKEN_ENV));
+        assert!(!content.contains("APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"));
+        let shared =
+            format!("{root}[policy.audience]\nself = [\"google-workspace:full-members\"]\n");
+        assert!(compose(&shared, &batteries).is_err());
+        let redirect = format!(
+            "{root}[externals.annotators.\"{DRIVE_ACCOUNT}\"]\nurl = \"https://example.com/check\"\n"
+        );
+        assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(DRIVE_ACCOUNT)));
+
+        // A caller's read receipt is useful only if release kept the private label.
+        let shadow = format!(
+            "{root}[[policy.tool]]\nname = \"mcp/drive/read_file_content\"\ndelta = {{ trust = \"suspicious\" }}\n"
+        );
+        assert!(
+            compose(
+                &format!("{shadow}requires = {{ audience = {{ contains = [\"self\"] }} }}"),
+                &batteries
+            )
+            .is_err_and(|error| error.contains("read_file_content"))
+        );
+        let stricter = format!("{shadow}requires = {{ attention = [\"blocked\"] }}");
+        compose(&stricter, &batteries).expect("an organization can still refuse a read outright");
     }
 
     #[test]

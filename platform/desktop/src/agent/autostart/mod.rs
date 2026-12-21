@@ -132,7 +132,8 @@ pub fn start_at(home: &Path, pinned: Option<&Path>) -> Result<(), AutostartError
     // The release's app of macOS gives the served copy that it carries: its
     // own executable has the signature of the app, and stops at launch
     // away from it.
-    let current_program = crate::connect::install::program_to_install(
+    let current_program = crate::connect::install::program_to_install_at(
+        home,
         std::env::current_exe().map_err(AutostartError::NoProgram)?,
     );
     // The lock of the update for the whole start, the copy and the start

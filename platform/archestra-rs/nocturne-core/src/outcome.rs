@@ -131,38 +131,106 @@ pub struct Citation {
     pub record_id: String,
 }
 
-/// The decisions of the run's scopes: `scores` by the key of `CuratedScope::routed`.
+/// A `Change` as a host reads it back: what says whom it reaches and what it proposes.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StoredChange {
+    pub change_kind: ChangeKind,
+    pub scope: Audience,
+    pub repo: Option<CanonicalRepo>,
+    pub target: String,
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub body: Value,
+    pub citations: Option<Vec<StoredCitation>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StoredCitation {
+    pub user_id: String,
+    pub canonical_repo: Option<CanonicalRepo>,
+}
+
+/// A proposal an earlier scope of the same run made: pending, so nothing landed yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorRunProposal"))]
+#[serde(deny_unknown_fields)]
+pub struct RunProposal {
+    /// The repository whose scope made it.
+    pub repo: CanonicalRepo,
+    pub change: ChangeKind,
+    /// The file it changes, or a handoff's title.
+    pub target: String,
+    pub rationale_excerpt: String,
+}
+
+/// What a person's own scope is told the run already proposed: a team's proposal reaches whoever
+/// worked in its repository (`repos`); a personal one only the one person it comes from, as
+/// nobody else may read it.
+pub fn run_proposals(
+    stored: Vec<StoredChange>,
+    owner: &str,
+    repos: &BTreeSet<CanonicalRepo>,
+) -> Vec<RunProposal> {
+    let told = stored.into_iter().filter_map(|p| {
+        let citations = p.citations.unwrap_or_default();
+        let reaches = match p.scope {
+            Audience::Team => p.repo.as_ref().is_some_and(|r| repos.contains(r)),
+            Audience::Personal => {
+                !citations.is_empty() && citations.iter().all(|c| c.user_id == owner)
+            }
+        };
+        // A personal one names its repository only in its citations.
+        let cited = citations.into_iter().find_map(|c| c.canonical_repo);
+        Some(RunProposal {
+            repo: p.repo.or(cited).filter(|_| reaches)?,
+            change: p.change_kind,
+            target: match &p.body["handoff"]["title"] {
+                Value::String(title) => title.clone(),
+                _ => p.target,
+            },
+            rationale_excerpt: excerpt(p.body["rationale"].as_str().unwrap_or_default()),
+        })
+    });
+    told.collect()
+}
+
+/// A rationale as a brief quotes it: one line, cut short.
+pub fn excerpt(text: &str) -> String {
+    const CHARS: usize = 300;
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(CHARS) {
+        None => line,
+        Some(_) => line.chars().take(CHARS - 1).chain(['…']).collect(),
+    }
+}
+
+/// What an ended scope decided: its changes, then why each other insight it curated got none.
+/// `scores` by the key of `CuratedScope::routed`.
 pub fn decisions(
     run: &RunFacts,
-    scopes: &[CuratedScope],
+    scope: &CuratedScope,
     scores: &BTreeMap<String, DecisionScore>,
 ) -> Vec<Decision> {
-    let changes: Vec<Change> = scopes.iter().flat_map(|s| s.changes(run, scores)).collect();
+    let changes = scope.changes(run, scores);
     let proposed: BTreeSet<InsightId> = changes
         .iter()
         .flat_map(|c| c.insight_ids.iter().cloned())
         .collect();
-    let why = run
-        .insights
-        .iter()
-        .filter(|i| !proposed.contains(&i.id))
-        .filter_map(|insight| {
-            let scope = scopes
-                .iter()
-                .rev()
-                .find(|s| s.insights.contains(&insight.id))?;
-            let (reason, category) = scope.outcome.as_ref()?.why_no_change(&insight.id);
-            Some(Decision::NoChange {
-                insight_id: insight.id.clone(),
+    let why = scope.outcome.iter().flat_map(|outcome| {
+        let left = scope.insights.iter().filter(|id| !proposed.contains(id));
+        left.map(|id| {
+            let (reason, category) = outcome.why_no_change(id);
+            Decision::NoChange {
+                insight_id: id.clone(),
                 reason,
                 category,
-            })
-        });
-    let changes = changes
-        .into_iter()
-        .map(|change| Decision::Change(Box::new(change)));
-    // The changes come first, then the reasons in the insights' order.
-    let why: Vec<Decision> = why.collect();
+            }
+        })
+    });
+    let changes = changes.into_iter().map(|c| Decision::Change(Box::new(c)));
     changes.chain(why).collect()
 }
 
@@ -184,6 +252,23 @@ impl CuratedScope {
         self.routed()
             .map(|(key, routed)| change(run, routed, scores.get(&key)))
             .collect()
+    }
+}
+
+impl From<Change> for StoredChange {
+    fn from(change: Change) -> Self {
+        let citations = change.citations.into_iter().map(|c| StoredCitation {
+            user_id: c.user_id,
+            canonical_repo: c.canonical_repo,
+        });
+        Self {
+            change_kind: change.change_kind,
+            scope: change.scope,
+            repo: change.repo,
+            target: change.target,
+            body: change.body,
+            citations: Some(citations.collect()),
+        }
     }
 }
 
@@ -294,7 +379,7 @@ fn body(r: &Routed, score: Option<&DecisionScore>) -> Value {
         })).collect::<Vec<_>>(),
         "grounding": r.grounding,
         "weight": r.weight.value(),
-        "budget_tokens": r.budget_tokens.0,
+        "budget_tokens": r.budget_tokens,
         "fit": r.fit,
         "handoff": r.handoff,
         "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
@@ -353,8 +438,9 @@ mod tests {
                 },
             ),
         ];
-        let said: Vec<_> = decisions(&run, &scopes, &BTreeMap::new())
-            .into_iter()
+        let said: Vec<_> = scopes
+            .iter()
+            .flat_map(|scope| decisions(&run, scope, &BTreeMap::new()))
             .map(|d| match d {
                 Decision::NoChange {
                     insight_id,

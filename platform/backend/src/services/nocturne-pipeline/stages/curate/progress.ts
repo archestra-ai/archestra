@@ -24,6 +24,12 @@ export type ScopeProgress = Omit<Wire.ScopePlan, "input"> & {
   input: PinnedInput;
   /** The landed proposals the agent is told, each with what it rests on. */
   landed: LandedProposal[];
+  /**
+   * A person's own scope only: what the run's repository scopes proposed
+   * that reaches them, pinned once those have ended, so a resumed agent is
+   * told the same.
+   */
+  runProposals?: Wire.CuratorRunProposal[];
   /** By ordinal: the model turns the agent asked for, in order. */
   turns: Array<
     | { hash: string; turn: CuratorTurnRecord }
@@ -38,6 +44,8 @@ export type ScopeProgress = Omit<Wire.ScopePlan, "input"> & {
   /** Its tool calls' answers, without the texts of the bases: the whole state is written on every receipt. */
   receipts: Wire.Receipt[];
   outcome: ScopeOutcome | null;
+  /** Its decisions are stored, in the transaction that saved this. */
+  published?: boolean;
 };
 
 type ScopeOutcome =

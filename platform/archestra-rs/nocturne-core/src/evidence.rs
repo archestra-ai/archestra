@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Audience;
 use crate::corpus::PieceKey;
 use crate::entry::EntryKind;
 use crate::hash::sha256_hex;
@@ -143,7 +144,10 @@ pub struct BriefInsight {
     #[serde(flatten)]
     pub facts: InsightIndexFacts,
     pub weight: f64,
-    pub budget_tokens: u32,
+    /// How many people it comes from, and so whom a change for it may reach. What it may change
+    /// depends on the target too: only `resolve_target` says.
+    pub people: u32,
+    pub audience: Audience,
 }
 
 /// The insights in the one order the agent meets them in, heaviest first and by id among
@@ -167,13 +171,14 @@ pub fn brief(mut insights: Vec<BriefInsight>) -> (Vec<BriefInsight>, String) {
         let tie = (insight.weight * 8.0).fract() == 0.0;
         let weight = insight.weight + if tie { 0.001 } else { 0.0 };
         index += &format!(
-            "\n## {} | weight={weight:.2} | budget={} | kind={} | sessions={} pieces={} days={}\nfile: {} ({} lines)\nwhat: {}\n",
+            "\n## {} | weight={weight:.2} | kind={} | sessions={} pieces={} days={} people={} audience={}\nfile: {} ({} lines)\nwhat: {}\n",
             facts.insight_id.0,
-            insight.budget_tokens,
             variant_name(&facts.kind),
             facts.sessions,
             facts.pieces,
             facts.days,
+            insight.people,
+            variant_name(&insight.audience),
             facts.evidence_file,
             facts.evidence_lines,
             one_line(&facts.what),
@@ -401,7 +406,8 @@ mod tests {
                 evidence_lines: 18,
             },
             weight,
-            budget_tokens: 645,
+            people: 2,
+            audience: Audience::Team,
         };
         let (insights, index) = brief(vec![
             insight("c", 0.125, "  tabs\tand\n lines ", " \n "),
@@ -417,7 +423,7 @@ mod tests {
         // What the JavaScript this replaced rendered for the same insights.
         assert_eq!(
             index,
-            "# Evidence Index (4 insights, sorted by weight desc)\n\n## a | weight=2.50 | budget=645 | kind=problem | sessions=3 pieces=4 days=2\nfile: /evidence/a.md (18 lines)\nwhat: first by id\n\n## b | weight=2.50 | budget=645 | kind=problem | sessions=3 pieces=4 days=2\nfile: /evidence/b.md (18 lines)\nwhat: same weight\ndescription: two words here\n\n## d | weight=1.00 | budget=645 | kind=problem | sessions=3 pieces=4 days=2\nfile: /evidence/d.md (18 lines)\nwhat: x\ndescription: y\u{85}z\n\n## c | weight=0.13 | budget=645 | kind=problem | sessions=3 pieces=4 days=2\nfile: /evidence/c.md (18 lines)\nwhat: tabs and lines\n"
+            "# Evidence Index (4 insights, sorted by weight desc)\n\n## a | weight=2.50 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/a.md (18 lines)\nwhat: first by id\n\n## b | weight=2.50 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/b.md (18 lines)\nwhat: same weight\ndescription: two words here\n\n## d | weight=1.00 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/d.md (18 lines)\nwhat: x\ndescription: y\u{85}z\n\n## c | weight=0.13 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/c.md (18 lines)\nwhat: tabs and lines\n"
         );
         assert_eq!(
             brief(Vec::new()).1,

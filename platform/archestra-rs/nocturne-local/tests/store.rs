@@ -248,8 +248,8 @@ fn proposals_without_a_run_are_the_last_finished_runs_and_unlabeled_older_ones_n
             &[weighted(proposal("personal", "redone", &i2), 0.6)],
         )
         .unwrap();
-    done(&store, &second);
 
+    // The second run is still going: what it proposed so far is listed.
     let listed: Vec<String> = store
         .proposals(None, OwnerFilter::All)
         .unwrap()
@@ -257,6 +257,7 @@ fn proposals_without_a_run_are_the_last_finished_runs_and_unlabeled_older_ones_n
         .map(|p| p.id)
         .collect();
     assert_eq!(listed, [new[0].clone(), old[0].clone()]);
+    done(&store, &second);
     // The superseded one is still readable, with no Sink to apply it.
     let superseded = store.proposal(&old[1]).unwrap().unwrap();
     assert_eq!(superseded.proposal.sink, None);

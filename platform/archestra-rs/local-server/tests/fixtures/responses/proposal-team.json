@@ -30,9 +30,8 @@
     "fit": {
       "changed_tokens": 19,
       "net_tokens": 19,
-      "allowed_growth_tokens": 643,
-      "base_tokens": 5,
-      "context_cap_tokens": 2000
+      "allowed_growth_tokens": 160,
+      "base_tokens": 5
     },
     "handoff": null,
     "new_skill": null

@@ -74,10 +74,10 @@ import TaskModel from "./task";
  * organization's run lock (`lockNocturneOrganization`, which a new run takes
  * too: none starts between a retraction's scan of the runs and its commit),
  * then the organization's unfinished runs, then records in id order. A
- * run's own writes (`NocturneRunModel.saveState`, `saveOutput`) lock its row
- * before they read or link records, so a retraction and a run's write never
- * wait on each other in a circle, and a run saves nothing a retraction took
- * meanwhile.
+ * run's own writes (`NocturneRunModel.saveState`, `saveInsights`,
+ * `saveScopeOutput`, `saveOutput`) lock its row before they read or link
+ * records, so a retraction and a run's write never wait on each other in a
+ * circle, and a run saves nothing a retraction took meanwhile.
  *
  * Session ids. The Miner cuts an upload `S` at its compactions into pieces
  * `S`, `S-c1`, `S-c2`, ... (`nocturne_core` `Session::pieces`). Two rules

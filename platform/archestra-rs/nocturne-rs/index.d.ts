@@ -21,7 +21,7 @@ export declare function checkoutIndex(inputJson: string): string
 /** The system prompt `nocturne-curator-agent` gets for a scope: `"repo"` or `"personal"`. */
 export declare function curatorAgentSystemPrompt(scope: string): string
 
-/** The `Decision[]` JSON of a `DecisionsRequest` JSON: what the run publishes. */
+/** The `Decision[]` JSON of a `DecisionsRequest` JSON: what an ended scope publishes. */
 export declare function curatorDecisions(requestJson: string): string
 
 /**
@@ -42,6 +42,9 @@ export declare function decisionSpec(): string
 
 /** The `Thresholds` JSON of the pipeline's own numbers. */
 export declare function defaultThresholds(): string
+
+/** A rationale as a brief quotes it: one line, cut short. */
+export declare function excerpt(text: string): string
 
 /** A frozen target's hash: the SHA-256 of `text`, lowercase hex (not JSON). */
 export declare function frozenTargetHash(text: string): string
@@ -105,6 +108,12 @@ export declare function reviewOrder(keysJson: string): Array<number>
  * `vectors` holds the values of its items, end to end.
  */
 export declare function runAdvance(eventJson: string, runJson?: string | undefined | null, memoJson?: string | undefined | null, vectors?: Float32Array | undefined | null): RunStep
+
+/**
+ * The `CuratorRunProposal[]` JSON of a `RunProposalsRequest` JSON: what a person's own scope is
+ * told the run already proposed.
+ */
+export declare function runProposals(requestJson: string): string
 
 /** The `string[]` JSON of a `SeenRequest` JSON: what a finished run keeps of the entries seen. */
 export declare function runSeen(requestJson: string): string

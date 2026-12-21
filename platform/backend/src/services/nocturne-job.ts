@@ -20,8 +20,7 @@ import {
 import { curate } from "./nocturne-pipeline/stages/curate/stage";
 import { group } from "./nocturne-pipeline/stages/group";
 import { mine } from "./nocturne-pipeline/stages/mine";
-import { publish } from "./nocturne-pipeline/stages/publish";
-import { score } from "./nocturne-pipeline/stages/score";
+import { publish, publishInsights } from "./nocturne-pipeline/stages/publish";
 import {
   NocturneRunError,
   errorName,
@@ -176,6 +175,9 @@ async function attempt(params: {
   if (state && state.stage !== "miner") await run.checkpoint(state);
   let start: { sessions: string[]; notice?: string | null } | null = null;
   if (!state) {
+    // A run that starts over proposes anew: what it published before its
+    // state was scrubbed goes, but what someone rated or applied.
+    await NocturneRunModel.dropUnreviewedProposals(lease);
     // Evidence retracted since the last run leaves before anything is
     // read or mined.
     await nocturneEvidence.reconcile(run.organizationId);
@@ -235,6 +237,7 @@ async function attempt(params: {
   }
   let notice: string | null = null;
   if (curating.insights.length > 0) {
+    await publishInsights({ run, state: curating });
     ({ notice } = await curate({
       run,
       state: curating,
@@ -246,7 +249,6 @@ async function attempt(params: {
       signal,
     }));
   }
-  await score({ run, state: curating, signal });
   await publish({
     run,
     state: curating,

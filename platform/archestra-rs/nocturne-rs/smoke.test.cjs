@@ -253,6 +253,7 @@ const curatorPlan = planOf({
     canonicalRepo: REPO,
     skipped: false,
     friction: 3,
+    skills: ["release"],
   })),
   labels: [badLabel],
 });
@@ -283,12 +284,27 @@ assert.deepEqual(
   ["i-1.md", ...Object.keys(texts).map((piece) => `pieces/${piece}.md`), "INDEX.md"],
 );
 assert.equal(nocturne.scopeEvidence(evidenceRequest), evidenceJson);
+const stored = {
+  changeKind: "rule",
+  scope: "team",
+  repo: REPO,
+  target: "AGENTS.md",
+  body: { rationale: "two  lines\nhere", handoff: null },
+  citations: null,
+};
+const told = (repos) =>
+  JSON.parse(nocturne.runProposals(JSON.stringify({ stored: [stored], owner: "alice", repos })));
+assert.deepEqual(told([REPO]), [
+  { repo: REPO, change: "rule", target: "AGENTS.md", rationale_excerpt: "two lines here" },
+]);
+assert.deepEqual(told([]), []);
+assert.equal(nocturne.excerpt("two  lines\nhere"), "two lines here");
 assert.deepEqual(
   JSON.parse(
     nocturne.curatorDecisions(
       JSON.stringify({
         run: planned,
-        scopes: [{ ...scopePlan, receipts: [], outcome: { kind: "failed", reason: "timed_out" } }],
+        scope: { ...scopePlan, receipts: [], outcome: { kind: "failed", reason: "timed_out" } },
         scores: {},
       }),
     ),
@@ -323,6 +339,7 @@ const context = {
   insight_problems: { "i-1": ["b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
+  skill_pieces: { "archestra-merge-queue": 3 },
   batch_budget_tokens: 600,
   checkout: {
     repo: REPO,

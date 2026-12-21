@@ -87,12 +87,10 @@ export const nocturneFeedback = {
     intentKey: string;
   }): Promise<boolean> {
     const proposals = schema.nocturneProposalsTable;
-    const runs = schema.nocturneRunsTable;
     const labels = schema.nocturneLabelsTable;
     const [found] = await db
       .select({ id: proposals.id })
       .from(proposals)
-      .innerJoin(runs, eq(runs.id, proposals.runId))
       .leftJoin(
         labels,
         and(
@@ -107,7 +105,6 @@ export const nocturneFeedback = {
           eq(proposals.changeKind, "handoff"),
           eq(proposals.scope, "personal"),
           eq(proposals.intentKey, params.intentKey),
-          eq(runs.status, "done"),
           isNull(labels.id),
         ),
       )

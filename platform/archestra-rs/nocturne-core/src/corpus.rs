@@ -145,6 +145,23 @@ pub struct PieceFacts {
     /// Skipped by privacy or by the Miner's thresholds: not part of any denominator.
     pub skipped: bool,
     pub friction: PieceFriction,
+    /// The skills its tasks and problems name, as the Miner wrote them; repeats count once.
+    pub skills: Vec<String>,
+}
+
+/// A skill as the corpus counts it, however a session named it: `/release`, `ops:release` and
+/// `Release` are one. `None` for a blank name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(transparent)]
+pub struct SkillKey(String);
+
+impl SkillKey {
+    pub fn of(name: &str) -> Option<Self> {
+        let name = name.trim().trim_start_matches('/');
+        let name = name.rsplit(':').next().unwrap_or(name).trim();
+        (!name.is_empty()).then(|| Self(name.to_lowercase()))
+    }
 }
 
 /// The population an insight's support is measured against.
@@ -166,6 +183,8 @@ pub struct ScopeStats {
     pub eligible_pieces: u64,
     /// `U_repo`: distinct users with at least one eligible piece.
     pub users: u32,
+    /// Eligible pieces that ran each skill.
+    pub skill_pieces: BTreeMap<SkillKey, u64>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -212,9 +231,17 @@ impl Corpus {
             ];
             // A piece without a repository is in the cross-repo scope once, not twice.
             let distinct: BTreeSet<&Scope> = scopes.iter().collect();
+            let skills: BTreeSet<SkillKey> = piece
+                .skills
+                .iter()
+                .filter_map(|s| SkillKey::of(s))
+                .collect();
             for scope in distinct {
                 let s = stats.entry(scope.clone()).or_default();
                 s.eligible_pieces += 1;
+                for skill in &skills {
+                    *s.skill_pieces.entry(skill.clone()).or_default() += 1;
+                }
                 users
                     .entry(scope.clone())
                     .or_default()
@@ -294,6 +321,7 @@ mod tests {
                 tool_errors: 0,
                 user_interruptions: 0,
             },
+            skills: Vec::new(),
         }
     }
 
@@ -420,6 +448,36 @@ mod tests {
         assert_eq!(
             Corpus::build(pieces, day(NOW), Window::default()),
             Err(CorpusError::DuplicatePiece(PieceKey("p1".into())))
+        );
+    }
+
+    #[test]
+    fn a_skill_counts_once_per_eligible_piece_however_it_was_named() {
+        let app = repo("app");
+        let ran = |key: &str, skills: &[&str]| PieceFacts {
+            skills: skills.iter().map(|s| (*s).to_owned()).collect(),
+            ..piece(key, "alice", "2026-12-10", app.clone())
+        };
+        let corpus = Corpus::build(
+            vec![
+                ran("a", &["release", "/release", "ops:Release", ""]),
+                ran("b", &["release", "review"]),
+                PieceFacts {
+                    skipped: true,
+                    ..ran("c", &["release"])
+                },
+                ran("d", &[]),
+            ],
+            day("2026-12-16"),
+            Window::default(),
+        )
+        .unwrap();
+        let stats = corpus.stats(&Scope::Repo(app.unwrap()));
+        assert_eq!(stats.eligible_pieces, 3);
+        let key = |name: &str| SkillKey::of(name).unwrap();
+        assert_eq!(
+            stats.skill_pieces,
+            BTreeMap::from([(key("release"), 2), (key("review"), 1)])
         );
     }
 }

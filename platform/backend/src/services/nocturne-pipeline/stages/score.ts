@@ -10,74 +10,89 @@ import {
 import { errorName } from "../../nocturne-run-support";
 import { nocturneDecisionSpec, nocturneCore } from "../core";
 import type { RunContext } from "../run/context";
-import { pool } from "../run/pool";
+import { pool, sharedLimit } from "../run/pool";
 import type { CuratorStage } from "../run/state";
+import type { ScopeProgress } from "./curate/progress";
 
 /**
- * Score each proposal the Curator routed, before it is published, with the
- * organization's decision model; none without one. A proposal whose call
- * fails stays unscored and is listed by its weight: no proposal is dropped.
- * Each score is checkpointed as it comes, by the proposal's scope and call,
- * so a resumed run asks only for the rest.
+ * Scores the proposals the Curator's scopes routed, each scope's before it
+ * is published, with the organization's decision model; none without one. A
+ * proposal whose call fails stays unscored and is listed by its weight: no
+ * proposal is dropped. Each score is saved as it comes, by the proposal's
+ * scope and call, so a resumed run asks only for the rest. The scopes of an
+ * attempt share one scorer: its client, and how many calls it has out.
  */
-export async function score(params: {
+export function proposalScorer(params: {
   run: RunContext;
   state: CuratorStage;
-  signal: AbortSignal;
-}): Promise<void> {
-  const { run, state, signal } = params;
-  const routed = routedProposals(state);
-  if (routed.length === 0) return;
-  const decisions = await nocturneDecisions(run.organizationId);
-  // Only scores of the model asked now are published: a stale one is
-  // dropped, even when no new call replaces it, and its proposal is listed
-  // by its weight.
-  const scores = currentScores(state.scores, decisions);
-  if (state.scores) state.scores = scores;
-  if (decisions.kind !== "enabled") return;
-  const { client } = decisions;
-  const pending = routed.filter(({ key }) => scores[key] === undefined);
-  if (pending.length === 0) return;
-  // One save at a time, each of every score so far.
-  let saved = Promise.resolve();
-  await pool({
-    items: pending,
-    limit: nocturneDecisionSpec().score_concurrency,
-    signal,
-    fn: async ({ key, routed }, itemSignal) => {
-      const answer = await scoreOne({
-        client,
-        routed,
-        insights: state.insights.filter(({ id }) =>
-          routed.insight_ids.includes(id),
-        ),
-        run,
-        signal: itemSignal,
-      });
-      if (!answer) return;
-      scores[key] = answer;
-      state.scores = scores;
-      saved = saved.then(() => run.checkpoint(state));
-      await saved;
-    },
-  });
+  /** Keeps the state, after every write asked for before. */
+  save: () => Promise<void>;
+}): (scope: ScopeProgress, signal: AbortSignal) => Promise<void> {
+  const { run, state, save } = params;
+  const limit = nocturneDecisionSpec().score_concurrency;
+  const turn = sharedLimit(limit);
+  // Read once, when a scope first has a proposal to score.
+  let opened: Promise<Scoring> | undefined;
+  const open = async (): Promise<Scoring> => {
+    const decisions = await nocturneDecisions(run.organizationId);
+    // Only scores of the model asked now are published: a stale one is
+    // dropped, even when no new call replaces it, and its proposal is listed
+    // by its weight.
+    const scores = currentScores(state.scores, decisions);
+    if (state.scores) state.scores = scores;
+    return {
+      scores,
+      client: decisions.kind === "enabled" ? decisions.client : null,
+    };
+  };
+  return async (scope, signal) => {
+    const proposals = routedProposals(scope);
+    if (proposals.length === 0) return;
+    opened ??= open();
+    const { scores, client } = await opened;
+    if (!client) return;
+    await pool({
+      items: proposals.filter(({ key }) => scores[key] === undefined),
+      limit,
+      signal,
+      fn: ({ key, routed }, itemSignal) =>
+        turn(async () => {
+          itemSignal.throwIfAborted();
+          const answer = await scoreOne({
+            client,
+            routed,
+            insights: state.insights.filter(({ id }) =>
+              routed.insight_ids.includes(id),
+            ),
+            run,
+            signal: itemSignal,
+          });
+          if (!answer) return;
+          scores[key] = answer;
+          state.scores = scores;
+          await save();
+        }),
+    });
+  };
 }
 
 // === internal ===
 
+type Scoring = {
+  scores: Record<string, NocturneDecisionScore>;
+  /** Null when decisions are off or their key cannot be read. */
+  client: NocturneDecisionClient | null;
+};
+
 /**
- * The proposals the Curator's scopes routed, keyed by the scope and the call
- * that submitted it: the key the core publishes its score by.
+ * The proposals the scope routed, keyed by the scope and the call that
+ * submitted it: the key the core publishes its score by.
  */
-function routedProposals(
-  state: CuratorStage,
-): Array<{ key: string; routed: Wire.Routed }> {
-  return (state.curator?.scopes ?? []).flatMap((scope) =>
-    scope.receipts.flatMap((receipt) =>
-      receipt.tool === "submit_proposal" && receipt.routed
-        ? [{ key: `${scope.key}:${receipt.callId}`, routed: receipt.routed }]
-        : [],
-    ),
+function routedProposals({ key, receipts }: ScopeProgress) {
+  return receipts.flatMap((receipt) =>
+    receipt.tool === "submit_proposal" && receipt.routed
+      ? [{ key: `${key}:${receipt.callId}`, routed: receipt.routed }]
+      : [],
   );
 }
 

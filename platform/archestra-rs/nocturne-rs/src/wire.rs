@@ -2,14 +2,14 @@
 //! core values, outcomes that join a core `Result`, and the error body. Every other input and
 //! output is a core type as it is. `wire.d.ts` declares those the backend names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_core::checkout::TrackedFile;
 use nocturne_core::corpus::Day;
 use nocturne_core::decisions::{Answers, CitedInsight, DecisionScore, Questions};
 use nocturne_core::evidence::BriefInsight;
 use nocturne_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
-use nocturne_core::outcome::CuratedScope;
+use nocturne_core::outcome::{CuratedScope, StoredChange};
 use nocturne_core::plan::RunFacts;
 use nocturne_core::run::EntryRef;
 use nocturne_core::sink::Routed;
@@ -82,13 +82,23 @@ pub struct ScopeEvidenceRequest {
     pub insights: Vec<BriefInsight>,
 }
 
-/// `curatorDecisions`' input: the run's scopes and the review scores of their proposals, by
+/// `runProposals`' input: what the run published so far, and the person to tell of it.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RunProposalsRequest {
+    pub stored: Vec<StoredChange>,
+    pub owner: String,
+    /// The repositories they worked in during the window.
+    pub repos: BTreeSet<CanonicalRepo>,
+}
+
+/// `curatorDecisions`' input: an ended scope and the review scores of its proposals, by
 /// `<scope key>:<call id>`.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct DecisionsRequest {
     pub run: RunFacts,
-    pub scopes: Vec<CuratedScope>,
+    pub scope: CuratedScope,
     pub scores: BTreeMap<String, DecisionScore>,
 }
 

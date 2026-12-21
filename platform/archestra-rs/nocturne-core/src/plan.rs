@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::corpus::{Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope, UserId, Window};
+use crate::corpus::{
+    Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope, ScopeStats, UserId, Window,
+};
 use crate::eligibility::{
     Dismissal, Eligibility, EligibilityInput, RepoEvidence, TeamFloor, Workflow, eligibility,
 };
@@ -52,6 +54,8 @@ pub struct CorpusPiece {
     pub skipped: bool,
     /// `tool_errors + 2 * interruptions`; 0 for a skipped piece.
     pub friction: u32,
+    /// The skills its tasks and problems name.
+    pub skills: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -77,6 +81,7 @@ pub struct PlanRequest {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Plan {
+    /// The repositories' first: a person's own is told what those proposed (`run_proposals`).
     pub scopes: Vec<ScopePlan>,
     /// The repositories each person worked in during the window.
     pub worked: BTreeMap<String, BTreeSet<CanonicalRepo>>,
@@ -98,9 +103,10 @@ pub struct ScopePlan {
     pub insights: Vec<InsightId>,
     /// Without the checkout and the owners' setups: the host adds them.
     pub context: BatchContext,
-    pub team_people: u32,
     /// Whose own setups the scope may change.
     pub owners: Vec<String>,
+    /// A person's own scope only: the repositories they worked in during the window.
+    pub repos: BTreeSet<CanonicalRepo>,
     pub input: ScopeInput,
     pub rejected: Vec<Rejected>,
 }
@@ -119,6 +125,8 @@ pub struct ScopeInput {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScopeBudgets {
     pub batch_budget_tokens: TokenBudget,
+    /// The distinct people a repository change needs, which the sink checks.
+    pub team_people: u32,
 }
 
 /// A scope's evidence files, and the text each piece they show holds.
@@ -387,6 +395,7 @@ pub fn plan(request: PlanRequest, floor: TeamFloor) -> Result<Plan, PlanError> {
             canonical_repo: piece.canonical_repo,
             skipped: piece.skipped,
             friction: friction(piece.friction),
+            skills: piece.skills,
         };
         facts.insert(key, fact);
     }
@@ -399,7 +408,6 @@ pub fn plan(request: PlanRequest, floor: TeamFloor) -> Result<Plan, PlanError> {
 
     let windowed = run.window_insights(run_day.minus(window.days));
     let mut weights = BTreeMap::new();
-    // Sorted by key: a person's own scopes, then the repositories'.
     let mut scopes: BTreeMap<String, (Scope, Vec<Routed<'_>>)> = BTreeMap::new();
     for insight in &windowed {
         let dismissed = labels.iter().any(|label| label.dismisses(insight));
@@ -456,14 +464,10 @@ pub fn plan(request: PlanRequest, floor: TeamFloor) -> Result<Plan, PlanError> {
         }
     }
 
-    let scopes = scopes
+    let mut scopes: Vec<ScopePlan> = scopes
         .into_iter()
         .map(|(key, (scope, routed))| {
             let stats = corpus.stats(&scope);
-            let stats = CorpusStats {
-                eligible_pieces: stats.eligible_pieces,
-                uploaders: stats.users,
-            };
             let (repo, owner) = match scope {
                 Scope::Repo(repo) => (Some(repo), None),
                 Scope::Personal(UserId(owner)) => (None, Some(owner)),
@@ -475,6 +479,7 @@ pub fn plan(request: PlanRequest, floor: TeamFloor) -> Result<Plan, PlanError> {
                 owner,
                 routed,
                 stats,
+                worked: &worked,
                 run: &run,
                 org: &org,
                 run_day,
@@ -485,6 +490,7 @@ pub fn plan(request: PlanRequest, floor: TeamFloor) -> Result<Plan, PlanError> {
             })
         })
         .collect();
+    scopes.sort_by_key(|scope| scope.repo.is_none());
     Ok(Plan {
         scopes,
         worked,
@@ -549,7 +555,8 @@ struct Pinning<'a> {
     repo: Option<CanonicalRepo>,
     owner: Option<String>,
     routed: Vec<Routed<'a>>,
-    stats: CorpusStats,
+    stats: ScopeStats,
+    worked: &'a BTreeMap<String, BTreeSet<CanonicalRepo>>,
     run: &'a RunFacts,
     org: &'a OrgId,
     run_day: Day,
@@ -608,11 +615,16 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
             let routed = weighed.get(&facts.insight_id)?;
             Some(BriefInsight {
                 weight: routed.weight.value(),
-                budget_tokens: routed.budget.0,
+                people: count(&routed.insight.owners),
+                audience: routed.audience,
                 facts,
             })
         })
         .collect();
+    let corpus = CorpusStats {
+        eligible_pieces: p.stats.eligible_pieces,
+        uploaders: p.stats.users,
+    };
     let live = |piece: &PieceKey| citations.contains_key(piece);
     let context = BatchContext {
         org: p.org.clone(),
@@ -646,7 +658,8 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
             })
             .collect(),
         citations,
-        corpus: p.stats,
+        corpus,
+        skill_pieces: p.stats.skill_pieces,
         weight: p.config,
         batch_budget_tokens: budget,
         dismissals: fed.dismissals,
@@ -659,15 +672,18 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
         key: p.key,
         insights: insights.iter().map(|i| i.insight.id.clone()).collect(),
         repo: p.repo,
+        repos: (p.owner.as_ref())
+            .and_then(|owner| p.worked.get(owner).cloned())
+            .unwrap_or_default(),
         owner: p.owner,
         context,
-        team_people: p.floor.people(),
         owners,
         input: ScopeInput {
-            corpus_stats: p.stats,
+            corpus_stats: corpus,
             insights: brief(briefs).0,
             budgets: ScopeBudgets {
                 batch_budget_tokens: budget,
+                team_people: p.floor.people(),
             },
             dismissed_insight_keys: fed.dismissed_insight_keys,
         },
@@ -754,6 +770,7 @@ pub(crate) mod tests {
                     canonical_repo: e.entry.canonical_repo.clone(),
                     skipped: false,
                     friction: 3,
+                    skills: Vec::new(),
                 })
                 .collect(),
             run,
@@ -804,11 +821,11 @@ pub(crate) mod tests {
         assert_eq!(
             keys(&plan),
             [
-                ("personal:alice", &id("solo")[..]),
-                ("repo:github.com/acme/app", &id("team")[..])
+                ("repo:github.com/acme/app", &id("team")[..]),
+                ("personal:alice", &id("solo")[..])
             ]
         );
-        let [personal, team] = plan.scopes.as_slice() else {
+        let [team, personal] = plan.scopes.as_slice() else {
             panic!("{plan:?}");
         };
         assert_eq!(
@@ -828,6 +845,15 @@ pub(crate) mod tests {
             ("bob", friction(3))
         );
         assert_eq!(plan.worked["alice"], BTreeSet::from([repo(APP)]));
+        assert_eq!(personal.repos, plan.worked["alice"]);
+        let told = |scope: &ScopePlan| {
+            (
+                scope.input.insights[0].people,
+                scope.input.insights[0].audience,
+            )
+        };
+        assert_eq!(told(team), (2, Audience::Team));
+        assert_eq!(told(personal), (1, Audience::Personal));
     }
 
     #[test]

@@ -1286,9 +1286,9 @@ impl Store for SqliteStore {
 
     fn has_pending_handoff(&self, intent_key: &str) -> Result<bool, StoreError> {
         let sql = "SELECT EXISTS (
-            SELECT 1 FROM nocturne_proposals p JOIN nocturne_runs r ON r.id = p.run_id
+            SELECT 1 FROM nocturne_proposals p
             WHERE p.change_kind = 'handoff' AND p.scope = 'personal' AND p.intent_key = ?1
-              AND r.status = 'done' AND NOT EXISTS (
+              AND NOT EXISTS (
                 SELECT 1 FROM nocturne_labels l
                 WHERE l.target_type = 'proposal' AND l.target_id = p.id))";
         self.conn()
@@ -1297,10 +1297,8 @@ impl Store for SqliteStore {
     }
 
     fn has_fingerprint(&self, scope: &str, fingerprint: &str) -> Result<bool, StoreError> {
-        // The cloud stores a run's proposals only once it is done.
         let sql = "SELECT EXISTS (
-            SELECT 1 FROM nocturne_proposals p JOIN nocturne_runs r ON r.id = p.run_id
-            WHERE p.scope = ?1 AND p.fingerprint = ?2 AND r.status = 'done')";
+            SELECT 1 FROM nocturne_proposals WHERE scope = ?1 AND fingerprint = ?2)";
         self.conn()
             .query_row(sql, [scope, fingerprint], |r| r.get(0))
             .map_err(db)
@@ -1477,9 +1475,10 @@ impl Store for SqliteStore {
         let rows = match run_id {
             Some(id) => proposal_rows(&conn, "WHERE p.run_id = ?1", &[&id])?,
             None => {
-                let last_done: Option<i64> = conn
+                let last: Option<i64> = conn
                     .query_row(
-                        "SELECT MAX(seq) FROM nocturne_runs WHERE status = 'done'",
+                        "SELECT MAX(seq) FROM nocturne_runs r WHERE status = 'done'
+                            OR EXISTS (SELECT 1 FROM nocturne_proposals p WHERE p.run_id = r.id)",
                         [],
                         |r| r.get(0),
                     )
@@ -1487,10 +1486,9 @@ impl Store for SqliteStore {
                 let newest = newest_by_intent(&conn)?;
                 proposal_rows(&conn, "", &[])?
                     .into_iter()
-                    .filter(|row| match last_done {
-                        Some(seq) if row.seq == seq => true,
-                        Some(seq) if row.seq > seq => false,
-                        _ => row.proposal.label.is_none() && !superseded(row, &newest),
+                    .filter(|row| {
+                        let unsettled = row.proposal.label.is_none() && !superseded(row, &newest);
+                        Some(row.seq) == last || unsettled
                     })
                     .collect()
             }
@@ -1757,7 +1755,13 @@ impl Store for SqliteStore {
     fn corpus_window(&self, since: Day) -> Result<Vec<CorpusPiece>, StoreError> {
         let conn = self.conn();
         let mut stmt = conn
-            .prepare("SELECT user_id, session_id, day, repo, friction FROM nocturne_records WHERE day >= ?1")
+            .prepare(
+                "SELECT user_id, session_id, day, repo, friction,
+                        (SELECT json_group_array(coalesce(json_extract(e.value, '$.skill'), ''))
+                           FROM (SELECT value FROM json_each(tasks)
+                                 UNION ALL SELECT value FROM json_each(problems)) e)
+                 FROM nocturne_records WHERE day >= ?1",
+            )
             .map_err(db)?;
         let rows = stmt
             .query_map([since.to_string()], |r| {
@@ -1768,6 +1772,7 @@ impl Store for SqliteStore {
                     "canonicalRepo": repo_of(&r.get::<_, String>(3)?),
                     "skipped": false,
                     "friction": r.get::<_, i64>(4)?,
+                    "skills": json_col::<Value>(r, 5)?,
                 }))
             })
             .map_err(db)?;

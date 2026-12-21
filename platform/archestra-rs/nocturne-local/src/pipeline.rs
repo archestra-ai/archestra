@@ -10,7 +10,7 @@ use nocturne_core::corpus::{Day, PieceKey, Window};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::{EvidenceFile, InsightQuote, base_session};
 use nocturne_core::host_tools::{Receipt, ToolScope};
-use nocturne_core::outcome::{self, CuratedScope, Decision, decisions};
+use nocturne_core::outcome::{self, CuratedScope, Decision, decisions, run_proposals};
 use nocturne_core::partition::InsightId;
 use nocturne_core::plan::{
     CorpusPiece, PlanError, PlanRequest, RunFacts, ScopeEvidence, ScopePlan, plan,
@@ -212,7 +212,6 @@ pub struct InsightSummary {
     pub what: String,
     pub description: String,
     pub weight: f64,
-    pub budget_tokens: u32,
     /// Distinct sessions: the continuations of one session after a compaction are one.
     pub sessions: usize,
     /// Distinct pieces (a session's parts between compactions): what the weight counts.
@@ -592,6 +591,10 @@ async fn run_stages<L: Llm>(
         canonical_repo: m.canonical.clone(),
         skipped: !matches!(m.outcome, PieceOutcome::Record(_)),
         friction: m.meta.friction,
+        skills: match &m.outcome {
+            PieceOutcome::Record(record) => record.skills(),
+            _ => Vec::new(),
+        },
     });
     // The plan keeps the first of a piece: as this run read it, else, also when it failed this
     // time, by the record an earlier run made of it.
@@ -668,21 +671,6 @@ async fn run_stages<L: Llm>(
         outcomes.push(outcome);
     }
 
-    if let Some(w) = &writer {
-        let curated: Vec<_> = outcomes.iter().map(ScopeOutcome::curated).collect();
-        for decision in decisions(&facts, &curated, &BTreeMap::new()) {
-            if let Decision::NoChange {
-                insight_id,
-                reason,
-                category,
-            } = decision
-            {
-                let category = category.map(|c| name_of(&c));
-                w.store()
-                    .set_no_change(&insight_id.0, &NoChange { reason, category })?;
-            }
-        }
-    }
     counts.scopes = outcomes.len();
     for o in &outcomes {
         counts.scope_failures += usize::from(o.failure.is_some());
@@ -737,7 +725,6 @@ fn summaries(
                 what: i.insight.what.clone(),
                 description: i.insight.description.clone(),
                 weight: weighed.map_or(0.0, |(weight, _)| weight.value()),
-                budget_tokens: weighed.map_or(0, |(_, budget)| budget.0),
                 sessions: counted.sessions,
                 pieces: counted.pieces,
                 days: counted.days,
@@ -818,15 +805,27 @@ impl<L: Llm> Curation<'_, L> {
                 .zip(&outcome.log.routed)
                 .filter_map(|((key, _), p)| Some((key, p.decision_score.clone()?)))
                 .collect();
-            let changes = curated.changes(self.facts, &scores);
-            t.writer
-                .store()
-                .put_proposals(t.writer.run_id(), &changes)?;
+            let store = t.writer.store();
+            let mut changes = Vec::new();
+            for decision in decisions(self.facts, &curated, &scores) {
+                match decision {
+                    Decision::Change(change) => changes.push(*change),
+                    Decision::NoChange {
+                        insight_id,
+                        reason,
+                        category,
+                    } => {
+                        let category = category.map(|c| name_of(&c));
+                        store.set_no_change(&insight_id.0, &NoChange { reason, category })?;
+                    }
+                }
+            }
+            store.put_proposals(t.writer.run_id(), &changes)?;
             let ended = match &outcome.failure {
                 Some(reason) => json!({"kind": "failed", "reason": reason}),
                 None => json!({"kind": "done", "skipped": outcome.skipped}),
             };
-            t.writer.store().close_trajectory(&t.id, &ended)?;
+            store.close_trajectory(&t.id, &ended)?;
         }
         self.llm.advance();
         Ok(outcome)
@@ -1225,6 +1224,7 @@ impl<L: Llm> Curation<'_, L> {
             owner,
             mut context,
             owners,
+            repos,
             input,
             rejected,
             ..
@@ -1257,6 +1257,13 @@ impl<L: Llm> Curation<'_, L> {
             Some(_) => personal.inventory.repo_skills.iter().cloned().collect(),
             None => Vec::new(),
         };
+        // What the repositories' scopes proposed, told to the person's own.
+        let run_proposals = owner.as_ref().map_or_else(Vec::new, |owner| {
+            let changes = earlier
+                .iter()
+                .flat_map(|o| o.curated().changes(self.facts, &BTreeMap::new()));
+            run_proposals(changes.map(Into::into).collect(), owner, &repos)
+        });
         let snapshot = repo.and_then(|r| self.snapshots.get(r)).cloned();
         let host = Arc::new(Mutex::new(ScopeHost::new(
             ToolScope {
@@ -1283,6 +1290,7 @@ impl<L: Llm> Curation<'_, L> {
                 "rejected_feedback": rejected,
                 "dismissed_insight_keys": input.dismissed_insight_keys,
                 "merged_proposals": merged,
+                "run_proposals": run_proposals,
                 "repo_skill_names": repo_skill_names,
                 "context_window_tokens": config.curator_context_window,
             }),
@@ -1361,6 +1369,7 @@ impl<L: Llm> Curation<'_, L> {
             rejected_feedback: rejected,
             dismissed_insight_keys: input.dismissed_insight_keys,
             merged_proposals: merged,
+            run_proposals,
             repo_skill_names,
             org_instructions,
             personal_instructions,

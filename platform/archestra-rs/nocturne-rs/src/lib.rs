@@ -28,8 +28,8 @@ mod wire;
 
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
-    CheckoutIndexRequest, DecisionsRequest, ErrorCode, ScopeEvidenceRequest, ScoreAskRequest,
-    SeenRequest, SessionPiece, WireError,
+    CheckoutIndexRequest, DecisionsRequest, ErrorCode, RunProposalsRequest, ScopeEvidenceRequest,
+    ScoreAskRequest, SeenRequest, SessionPiece, WireError,
 };
 
 impl WireError {
@@ -313,14 +313,34 @@ pub fn run_seen(request_json: String) -> napi::Result<String> {
     })
 }
 
-/// The `Decision[]` JSON of a `DecisionsRequest` JSON: what the run publishes.
+/// The `CuratorRunProposal[]` JSON of a `RunProposalsRequest` JSON: what a person's own scope is
+/// told the run already proposed.
+#[napi]
+pub fn run_proposals(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: RunProposalsRequest = parse(&request_json, "run proposals request")?;
+        to_json(&outcome::run_proposals(
+            request.stored,
+            &request.owner,
+            &request.repos,
+        ))
+    })
+}
+
+/// A rationale as a brief quotes it: one line, cut short.
+#[napi]
+pub fn excerpt(text: String) -> napi::Result<String> {
+    guarded(|| Ok(outcome::excerpt(&text)))
+}
+
+/// The `Decision[]` JSON of a `DecisionsRequest` JSON: what an ended scope publishes.
 #[napi]
 pub fn curator_decisions(request_json: String) -> napi::Result<String> {
     guarded(|| {
         let request: DecisionsRequest = parse(&request_json, "decisions request")?;
         to_json(&outcome::decisions(
             &request.run,
-            &request.scopes,
+            &request.scope,
             &request.scores,
         ))
     })

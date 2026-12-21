@@ -71,13 +71,11 @@ pub enum ResolveTargetResult {
         base_hash: String,
         /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
         base_tokens: Option<u32>,
-        /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
-        /// config.
-        context_cap_tokens: Option<u32>,
-        /// How many tokens the change may insert or rewrite; deletions cost nothing.
-        remaining_budget_tokens: u32,
+        /// How many tokens the change may insert or rewrite; deletions cost nothing. `None`, as
+        /// the growth below, is no limit: a file no agent loads, such as a script or a config.
+        remaining_budget_tokens: Option<u32>,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
-        /// `None` when it rests on the unknown size of an unread file.
+        /// `None` beside a budget: it rests on the unknown size of an unread file.
         remaining_growth_tokens: Option<u32>,
         /// A personal file's only, when its person's program sent it: when the file last
         /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
@@ -538,7 +536,6 @@ impl Tools<'_> {
             base_text: known_text(&resolved.base),
             base_hash,
             base_tokens: resolved.base_tokens,
-            context_cap_tokens: resolved.context_cap_tokens,
             remaining_budget_tokens: resolved.remaining_budget_tokens,
             remaining_growth_tokens: resolved.remaining_growth_tokens,
             base_mtime,
@@ -716,7 +713,7 @@ impl Tools<'_> {
             {
                 return Err(Refusal::new(
                     "pending_handoff",
-                    "this person's handoff of this problem from an earlier run is still pending: hand off a different problem, or nothing",
+                    "this person's handoff of this problem is still pending: hand off a different problem, or nothing",
                 )
                 .into());
             }

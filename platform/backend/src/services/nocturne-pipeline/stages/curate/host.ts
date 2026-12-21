@@ -230,7 +230,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           call_id: call.toolCallId,
           call: asked,
         },
-        scope.teamPeople,
+        scope.input.budgets.team_people,
       );
       if ("need" in step) {
         Object.assign(found, await this.find(step.need));

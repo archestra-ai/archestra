@@ -90,9 +90,9 @@ pub trait Store: Send + Sync {
     fn put_proposals(&self, run_id: &str, proposals: &[Change]) -> Result<Vec<String>, StoreError>;
     fn set_no_change(&self, insight_id: &str, no_change: &NoChange) -> Result<(), StoreError>;
 
-    /// Whether the person's handoff of this issue from an earlier run is still pending.
+    /// Whether the person's handoff of this issue is still pending.
     fn has_pending_handoff(&self, intent_key: &str) -> Result<bool, StoreError>;
-    /// Whether an earlier run proposed exactly this change of the scope.
+    /// Whether exactly this change of the scope was proposed before.
     fn has_fingerprint(&self, scope: &str, fingerprint: &str) -> Result<bool, StoreError>;
 
     // --- Reads ----------------------------------------------------------------------------
@@ -110,8 +110,8 @@ pub trait Store: Send + Sync {
         owner: OwnerFilter,
     ) -> Result<Vec<InsightSummary>, StoreError>;
     fn insight(&self, id: &str) -> Result<Option<InsightDetail>, StoreError>;
-    /// With a run, its proposals; without, the last finished run's and the unlabeled ones of
-    /// earlier runs that no newer proposal of the same intent supersedes.
+    /// With a run, its proposals; without, those of the last run that finished or has proposed any
+    /// (one still going stores them as it goes) and the unlabeled ones of earlier runs that no newer proposal of the same intent supersedes.
     fn proposals(
         &self,
         run_id: Option<&str>,

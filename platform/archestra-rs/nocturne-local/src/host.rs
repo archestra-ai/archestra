@@ -626,6 +626,7 @@ mod tests {
             "insights": {"I001": ["sess-a", "sess-b"]},
             "insight_problems": {"I001": ["sess-a", "sess-b"]},
             "corpus": {"eligible_pieces": 2, "uploaders": 1},
+            "skill_pieces": {},
             "weight": nocturne_core::weight::WeightConfig::default(),
             "batch_budget_tokens": 4000,
             "checkout": null,

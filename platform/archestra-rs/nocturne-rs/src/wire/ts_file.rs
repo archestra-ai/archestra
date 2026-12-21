@@ -108,6 +108,7 @@ fn generate() -> String {
     d.visit::<Feedback>();
     d.visit::<ScopeEvidenceRequest>();
     d.visit::<ScopeEvidence>();
+    d.visit::<RunProposalsRequest>();
     d.visit::<DecisionsRequest>();
     d.visit::<Decision>();
     d.visit::<ToolRequest>();

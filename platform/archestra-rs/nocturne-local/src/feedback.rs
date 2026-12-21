@@ -3,6 +3,7 @@
 //! there.
 
 use nocturne_core::CanonicalRepo;
+use nocturne_core::outcome::excerpt;
 use nocturne_curator_agent::ipc::{Change, MergedProposal};
 use serde_json::json;
 
@@ -10,7 +11,6 @@ use crate::store::types::LandedApply;
 
 /// Enough to date the guidance a scope already got, few enough for its brief.
 const LANDED_MAX: usize = 40;
-const EXCERPT_CHARS: usize = 300;
 
 /// The proposals of the scope that landed, the newest first: for a repository, its team
 /// proposals; for the person, their own personal ones.
@@ -35,23 +35,6 @@ pub fn merged_proposals(
         })
         .take(LANDED_MAX)
         .collect()
-}
-
-fn excerpt(text: &str) -> String {
-    let flat: Vec<char> = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .collect();
-    match flat.len() <= EXCERPT_CHARS {
-        true => flat.into_iter().collect(),
-        false => {
-            let mut cut: String = flat[..EXCERPT_CHARS - 1].iter().collect();
-            cut.push('…');
-            cut
-        }
-    }
 }
 
 #[cfg(test)]

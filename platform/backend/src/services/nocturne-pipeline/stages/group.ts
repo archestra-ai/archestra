@@ -9,7 +9,7 @@ import NocturneRunModel from "@/models/nocturne-run";
 import { NocturneModelFailed } from "../../nocturne-llm";
 import { NocturneRunError, serialized } from "../../nocturne-run-support";
 import { nocturneCore } from "../core";
-import { askOf, resolveModel } from "../run/calls";
+import { askOf, resolveModel, STAGE_CALL_CONCURRENCY } from "../run/calls";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
 import type { CuratorStage, GrouperStage } from "../run/state";
@@ -18,7 +18,7 @@ import type { CuratorStage, GrouperStage } from "../run/state";
  * The Grouper's stage, as the core's run machine (`nocturne_core::run`) steps
  * it: from the records of the run's sessions (`sessions`), or from the state
  * a run saved, to the insights the Curator starts from. The job reads the
- * records, embeds, asks the model (up to GROUPER_CONCURRENCY calls at a time)
+ * records, embeds, asks the model (up to STAGE_CALL_CONCURRENCY calls at a time)
  * and saves the run where the machine says to; what to group, ask again or
  * fail on is the machine's.
  */
@@ -120,7 +120,7 @@ export async function group(params: {
     const next: Asked[] = [];
     await pool({
       items: wave,
-      limit: GROUPER_CONCURRENCY,
+      limit: STAGE_CALL_CONCURRENCY,
       signal: params.signal,
       fn: async (first, signal) => {
         // A call asked once more keeps its place; what its answer starts waits its turn.
@@ -142,8 +142,6 @@ export async function group(params: {
 }
 
 // === internal ===
-
-const GROUPER_CONCURRENCY = 12;
 
 type Asked = Extract<Wire.RunCommand, { ask: unknown }>["ask"];
 

@@ -199,6 +199,15 @@ pub struct Record {
     pub next_ids: NextIds,
 }
 
+impl Record {
+    /// The skills its tasks and problems name, repeats and blanks with them.
+    pub fn skills(&self) -> Vec<String> {
+        let tasks = self.tasks.iter().map(|t| &t.skill);
+        let problems = self.problems.iter().map(|p| &p.skill);
+        tasks.chain(problems).cloned().collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct NextIds {

@@ -209,7 +209,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await ids(ctx.carol)).toEqual([unknown]);
     });
 
-    test("the last finished run counts: a newer failed or unfinished run hides nothing", async () => {
+    test("a newer run that published nothing hides nothing; one that did counts, however it ended", async () => {
       await sendSessions();
       const done = await run();
       const pending = await propose({
@@ -217,26 +217,21 @@ describe("proposals up for review, and what their labels feed back", () => {
         citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
       });
       const failed = await run("failed");
-      // What a newer run would supersede it with, had it finished.
-      await propose({
+      await run("running");
+      expect(await ids(ctx.carol)).toEqual([pending]);
+
+      const newer = await propose({
         runId: failed,
         citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
       });
-      await run("running");
-
-      expect(await ids(ctx.carol)).toEqual([pending]);
+      expect(await ids(ctx.carol)).toEqual([newer]);
     });
 
-    test("the last finished run's proposals are listed even when labeled; before any run finishes, none", async () => {
+    test("the last run's proposals are listed even when labeled, and before it finishes", async () => {
       await sendSessions();
-      const first = await run("failed");
-      await propose({
-        runId: first,
-        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
-      });
       expect(await ids(ctx.carol)).toEqual([]);
 
-      const second = await run();
+      const second = await run("running");
       const latest = await propose({
         runId: second,
         citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],

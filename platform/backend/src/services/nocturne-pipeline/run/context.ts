@@ -59,15 +59,7 @@ export function runContext(params: {
       NocturneRunModel.saveState({
         ...lease,
         state,
-        records:
-          "evidence" in state
-            ? [
-                ...Object.keys(state.evidence),
-                ...(state.stage === "curator"
-                  ? curatorDependencies(state.curator)
-                  : []),
-              ]
-            : [],
+        records: recordsOf(state),
         counted,
       }),
     thresholds: once(() => coreThresholds(organizationId)),
@@ -79,6 +71,15 @@ export function runContext(params: {
       return state;
     }),
   };
+}
+
+/** The records the state quotes: keeping it checks that each still stands. */
+export function recordsOf(state: Exclude<RunState, DoneState>): string[] {
+  if (!("evidence" in state)) return [];
+  return [
+    ...Object.keys(state.evidence),
+    ...(state.stage === "curator" ? curatorDependencies(state.curator) : []),
+  ];
 }
 
 // === internal ===

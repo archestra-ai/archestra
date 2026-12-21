@@ -110,12 +110,13 @@ fn markdown(run: &RunResult, top: usize) -> String {
         });
         let _ = writeln!(
             md,
-            "## {}. {:?} -> `{}`\n\nw = {:.3}{score}, B = {} tokens, audience {:?}, support {}/{}, insights {}\n",
+            "## {}. {:?} -> `{}`\n\nw = {:.3}{score}, B = {}, audience {:?}, support {}/{}, insights {}\n",
             n + 1,
             r.change,
             r.destination,
             r.weight.value(),
-            r.budget_tokens.0,
+            r.budget_tokens
+                .map_or_else(|| "no limit".to_owned(), |b| format!("{} tokens", b.0)),
             r.audience,
             r.support.supporting,
             r.support.eligible,

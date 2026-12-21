@@ -270,6 +270,7 @@ export function proposalStatusLabel({
  * The proposal with its budget and fits read as the server reads a stored
  * body: without `budget_tokens` it was made before budgets were in tokens, so
  * its budget and every fit are unknown; a fit not in tokens is unknown too.
+ * A null one is no limit.
  * The local app's server passes stored bodies through as they are, so one
  * stored there before keeps its line counts.
  */
@@ -277,7 +278,7 @@ export function withTokenBudget<T extends Pick<NocturneProposal, "body">>(
   proposal: T,
 ): T {
   const { body } = proposal;
-  const inTokens = typeof body.budget_tokens === "number";
+  const inTokens = body.budget_tokens !== undefined;
   const fitOf = (fit: unknown): NocturneProposalFit | null =>
     (inTokens && NocturneProposalFitSchema.safeParse(fit).data) || null;
   return {
@@ -299,25 +300,37 @@ export function weightLabel(weight: number): string {
   return weight.toFixed(2);
 }
 
-/** "576 tokens"; "—" for a proposal made before budgets were in tokens. */
-export function budgetLabel(budget: number | null): string {
-  return budget === null ? "—" : countLabel(budget, "token", "tokens");
+/**
+ * "576 tokens", or "no limit" for files no agent loads; "—" for a proposal
+ * made before budgets were in tokens, which has no fit either.
+ */
+export function budgetLabel(
+  budget: number | null,
+  fit: NocturneProposalFit | null,
+): string {
+  if (budget !== null) return countLabel(budget, "token", "tokens");
+  return fit === null ? "—" : "no limit";
 }
 
-/** Tokens changed of the budget, and the file's net growth: "12/576 · +4 tok". */
+/** Tokens changed, of the budget if there is one, and the file's net growth: "12/576 · +4 tok". */
 export function changeLabel(
   fit: NocturneProposalFit,
   budget: number | null,
 ): string {
   const net = fit.net_tokens > 0 ? `+${fit.net_tokens}` : `${fit.net_tokens}`;
-  return `${fit.changed_tokens}/${budget ?? "—"} · ${net} tok`;
+  const changed =
+    budget === null
+      ? `${fit.changed_tokens}`
+      : `${fit.changed_tokens}/${budget}`;
+  return `${changed} · ${net} tok`;
 }
 
-/** The file's tokens against its context cap: "120 / 2000", "? / 2000" when not read, or "unbounded". */
+/** The file's tokens, and how many it could gain: "120 · up to +60 tok"; "not known" when it was not read. */
 export function sizeLabel(fit: NocturneProposalFit): string {
-  return fit.context_cap_tokens === null
-    ? "unbounded"
-    : `${fit.base_tokens ?? "?"} / ${fit.context_cap_tokens}`;
+  if (fit.base_tokens === null) return "not known";
+  return fit.allowed_growth_tokens === null
+    ? countLabel(fit.base_tokens, "token", "tokens")
+    : `${fit.base_tokens} · up to +${fit.allowed_growth_tokens} tok`;
 }
 
 /** A handoff as a plain-text prompt to paste into a coding agent. */

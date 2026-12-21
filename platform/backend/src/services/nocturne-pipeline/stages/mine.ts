@@ -4,7 +4,7 @@ import { NocturneLostClaim } from "@/models/nocturne-write";
 import { NocturneStoreFailed } from "../../nocturne-llm";
 import { errorName } from "../../nocturne-run-support";
 import { mineSession } from "../../session-upload-nocturne";
-import { askOf, resolveModel } from "../run/calls";
+import { askOf, resolveModel, STAGE_CALL_CONCURRENCY } from "../run/calls";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
 
@@ -73,4 +73,4 @@ export async function mine(params: {
 
 type MinedOutcome = "succeeded" | "skipped" | "failed";
 
-export const MINER_CONCURRENCY = 20;
+export const MINER_CONCURRENCY = STAGE_CALL_CONCURRENCY;

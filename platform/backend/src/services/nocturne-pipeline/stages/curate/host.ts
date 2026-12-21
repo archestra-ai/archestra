@@ -228,7 +228,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         citations: args.citations,
         ledger: this.ledger(),
         context: this.context(),
-        team_people: this.params.scope.teamPeople,
+        team_people: this.params.scope.input.budgets.team_people,
       });
       if ("resolved_scope" in outcome) {
         resolvedScope = outcome.resolved_scope;
@@ -252,7 +252,6 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           base_text: baseText(base),
           base_hash: base.state === "existing" ? base.hash : "",
           base_tokens: outcome.resolved.base_tokens,
-          context_cap_tokens: outcome.resolved.context_cap_tokens,
           remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
           remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
           ...this.baseMtime(outcome.resolved.destination, base),
@@ -341,7 +340,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           receipt,
           ledger: before,
           context: this.context(),
-          team_people: this.params.scope.teamPeople,
+          team_people: this.params.scope.input.budgets.team_people,
         });
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
         // `outcome.ledger` is the scratch ledger: the scope keeps it only with
@@ -371,7 +370,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           }))
         ) {
           return reject(
-            "this person's handoff of this problem from an earlier run is still pending: hand off a different problem, or nothing",
+            "this person's handoff of this problem is still pending: hand off a different problem, or nothing",
           );
         }
         if (await this.proposedBefore(routed)) {

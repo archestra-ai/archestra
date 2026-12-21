@@ -187,7 +187,7 @@ pub fn merged_proposals(feedback: &Feedback, repo: Option<&CanonicalRepo>) -> Ve
         .collect()
 }
 
-fn excerpt(text: &str) -> String {
+pub(crate) fn excerpt(text: &str) -> String {
     let flat: Vec<char> = text
         .split_whitespace()
         .collect::<Vec<_>>()

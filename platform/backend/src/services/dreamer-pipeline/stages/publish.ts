@@ -254,7 +254,7 @@ function pathOf(destination: Wire.Destination): string | null {
 }
 
 /** What a proposal names as its target: its file, or a handoff's repo or `personal`. */
-function targetOf(destination: Wire.Destination): string {
+export function targetOf(destination: Wire.Destination): string {
   switch (destination.kind) {
     case "repo":
     case "personal":

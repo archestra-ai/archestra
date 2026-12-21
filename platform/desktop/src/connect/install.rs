@@ -114,12 +114,18 @@ pub(crate) fn program_to_install_at(home: &Path, current: PathBuf) -> PathBuf {
     }
     // A release's app dragged there: its served copy. Never the app's own
     // program otherwise (a release's executable, or a copy that an older
-    // tray icon signed ad hoc): the installed program stays.
+    // tray icon signed ad hoc): the installed program stays. With none
+    // installed (the person removed `~/.archestra`), the app's program is
+    // the one there is: the installed program it ran until then.
     let served = program_to_install(current.clone());
     if served != current {
         return served;
     }
-    installed
+    if installed.is_file() {
+        installed
+    } else {
+        current
+    }
 }
 
 /// The file that puts the program that runs into `~/.archestra/bin`: the
@@ -783,9 +789,13 @@ mod tests {
             std::fs::remove_dir_all(&user_helpers).expect("Helpers");
             let copy = program(&user_macos, "archestra", "#!/bin/sh\n# ad hoc\n");
             assert_eq!(
-                program_to_install_at(&home, copy),
+                program_to_install_at(&home, copy.clone()),
                 layout::program_path(&home)
             );
+            // None installed (the person removed `~/.archestra`): the app's
+            // program, the one there is.
+            std::fs::remove_file(layout::program_path(&home)).expect("removed");
+            assert_eq!(program_to_install_at(&home, copy.clone()), copy);
         }
 
         // A program of no app is itself.

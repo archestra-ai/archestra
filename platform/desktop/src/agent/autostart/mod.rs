@@ -157,15 +157,20 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
     }
     // An update in work stops the agent and starts the new program itself:
     // a start in between would stop the agent that the update just started.
-    // The lock of the update only tells whether one is in work; it is not
-    // kept, as the start takes it for its copy.
-    match crate::update::UpdateLock::try_acquire(home) {
-        Ok(Some(_free)) => {}
+    // The lock of the update is kept for the start (its copy then takes no
+    // other), and with it the status is read again, as an update may have
+    // ended meanwhile. Other starts of this process wait for [`STARTING`],
+    // not for this lock.
+    let _update = match crate::update::UpdateLock::try_acquire(home) {
+        Ok(Some(lock)) => lock,
         Ok(None) => return Ok(false),
         Err(error) => {
             tracing::info!(%error, "the lock of the update");
             return Ok(false);
         }
+    };
+    if os::status(home)?.running {
+        return Ok(false);
     }
     os::start(&options(home, &program, None))?;
     Ok(true)

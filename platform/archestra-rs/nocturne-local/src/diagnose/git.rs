@@ -58,6 +58,11 @@ impl Checkout {
             .arg("--literal-pathspecs")
             .args(["-c", "core.quotepath=off"])
             .args(args)
+            // `-C` names the repository: an inherited one must not override it.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_INDEX_FILE")
             .env("GIT_OPTIONAL_LOCKS", "0")
             // A local replacement object must not change what a commit id says.
             .env("GIT_NO_REPLACE_OBJECTS", "1")

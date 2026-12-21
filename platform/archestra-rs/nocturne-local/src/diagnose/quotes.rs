@@ -69,8 +69,11 @@ enum Snapshot {
 
 #[derive(Debug, thiserror::Error)]
 pub enum BadSnapshot {
-    #[error("an authorized snapshot's prompts are not a list of {{ordinal, text}}: {0}")]
-    Prompts(serde_json::Error),
+    /// Where, never what: serde's own message can quote the private text.
+    #[error(
+        "an authorized snapshot's prompts are not a list of {{ordinal, text}} (line {line}, column {column})"
+    )]
+    Prompts { line: usize, column: usize },
     /// Two rows for one snapshot could carry two decisions: neither is taken.
     #[error("{0} snapshot(s) appear more than once (same piece key and revision)")]
     Repeated(usize),
@@ -146,20 +149,24 @@ impl Checker {
                 piece_key: s.piece_key,
                 revision: s.revision,
             };
-            let snapshot = match (s.authorization, refused) {
-                (Authorization::Authorized, false) => {
-                    let prompts: Vec<PromptIn> =
-                        serde_json::from_str(s.prompts.get()).map_err(BadSnapshot::Prompts)?;
-                    let mut by_ordinal = BTreeMap::new();
-                    for p in prompts {
-                        if by_ordinal.insert(p.ordinal, p.text).is_some() {
-                            return Err(BadSnapshot::RepeatedPrompt(p.ordinal));
+            let snapshot =
+                match (s.authorization, refused) {
+                    (Authorization::Authorized, false) => {
+                        let prompts: Vec<PromptIn> = serde_json::from_str(s.prompts.get())
+                            .map_err(|e| BadSnapshot::Prompts {
+                                line: e.line(),
+                                column: e.column(),
+                            })?;
+                        let mut by_ordinal = BTreeMap::new();
+                        for p in prompts {
+                            if by_ordinal.insert(p.ordinal, p.text).is_some() {
+                                return Err(BadSnapshot::RepeatedPrompt(p.ordinal));
+                            }
                         }
+                        Snapshot::Authorized(by_ordinal)
                     }
-                    Snapshot::Authorized(by_ordinal)
-                }
-                _ => Snapshot::Refused,
-            };
+                    _ => Snapshot::Refused,
+                };
             snapshots.insert(key, snapshot);
         }
         Ok(Self { snapshots })

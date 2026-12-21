@@ -484,6 +484,9 @@ impl Witnesses<'_> {
                 };
                 self.file(&skill, |_| Verdict::Holds)
             }
+            Premise::TokenInFile { token, .. } if token.is_empty() => {
+                unknown("an empty token is in every file: it witnesses nothing")
+            }
             Premise::TokenInFile { path, token } => {
                 self.file(path, |text| match text.contains(token.as_str()) {
                     true => Verdict::Holds,
@@ -1083,5 +1086,13 @@ mod tests {
             vec![entry("r1", "AGENTS.md", &landed, premise), elsewhere],
         );
         assert_eq!(report.entries[0].outcome, Outcome::Valid);
+    }
+
+    #[test]
+    fn an_empty_token_witnesses_nothing() {
+        let (repo, landed) = seeded();
+        let premise = serde_json::json!([{"kind": "token_in_file", "path": "platform/package.json", "token": ""}]);
+        let report = audit(&repo, vec![entry("r1", "AGENTS.md", &landed, premise)]);
+        assert!(matches!(only(&report).outcome, Outcome::Unknown(_)));
     }
 }

@@ -121,8 +121,11 @@ pub enum GateError {
     /// Two rows for one piece could carry two decisions: neither is taken.
     #[error("{0} piece(s) appear more than once (same repository, key and revision)")]
     Repeated(usize),
-    #[error("an authorized piece's events are not a list of {{role, text}}: {0}")]
-    Events(serde_json::Error),
+    /// Where, never what: serde's own message can quote the private text.
+    #[error(
+        "an authorized piece's events are not a list of {{role, text}} (line {line}, column {column})"
+    )]
+    Events { line: usize, column: usize },
 }
 
 /// The pieces that passed, how many of each kind did not, and the scope they were checked
@@ -187,21 +190,19 @@ pub fn gate(input: Pieces, scope: Scope) -> Result<Gated, GateError> {
         return Err(GateError::Repeated(repeated));
     }
     // A refusal is the piece's, not one version's: a withdrawn or private row refuses every
-    // other row of the same piece, whatever its revision says.
-    let refused_pieces: BTreeSet<(String, String)> = input
+    // other row of the same piece, whatever its revision or repository label says.
+    let refused_pieces: BTreeSet<String> = input
         .pieces
         .iter()
         .filter(|p| p.authorization != Authorization::Authorized)
-        .map(|p| (p.repo.clone(), p.piece_key.clone()))
+        .map(|p| p.piece_key.clone())
         .collect();
     let mut authorized = Vec::new();
     let mut excluded = BTreeMap::new();
     for piece in input.pieces {
         let refused = match (scope.cutoff, piece.authorization) {
             (Some(cutoff), _) if piece.day > cutoff => Some(Exclusion::AfterCutoff),
-            (_, Authorization::Authorized)
-                if refused_pieces.contains(&(piece.repo.clone(), piece.piece_key.clone())) =>
-            {
+            (_, Authorization::Authorized) if refused_pieces.contains(&piece.piece_key) => {
                 Some(Exclusion::RefusedInAnotherVersion)
             }
             (_, Authorization::Authorized) => None,
@@ -216,7 +217,10 @@ pub fn gate(input: Pieces, scope: Scope) -> Result<Gated, GateError> {
             *excluded.entry(why).or_default() += 1;
             continue;
         }
-        let events = serde_json::from_str(piece.events.get()).map_err(GateError::Events)?;
+        let events = serde_json::from_str(piece.events.get()).map_err(|e| GateError::Events {
+            line: e.line(),
+            column: e.column(),
+        })?;
         let (session, part) = SessionStem::of(&piece.session_id);
         authorized.push(AuthorizedPiece {
             repo: piece.repo,
@@ -415,6 +419,10 @@ pub enum AnchorRef {
     Path(RepoPath),
     PullRequest(String),
     Symbol(String),
+    /// A symbol, redacted with the quotes: a backticked token can be a secret, not code.
+    RedactedSymbol {
+        chars: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -478,7 +486,9 @@ fn paths_of(refs: &[AnchorRef]) -> Vec<RepoPath> {
     refs.iter()
         .filter_map(|r| match r {
             AnchorRef::Path(p) => Some(p.clone()),
-            AnchorRef::PullRequest(_) | AnchorRef::Symbol(_) => None,
+            AnchorRef::PullRequest(_) | AnchorRef::Symbol(_) | AnchorRef::RedactedSymbol { .. } => {
+                None
+            }
         })
         .collect()
 }
@@ -831,11 +841,32 @@ fn item(
         session: piece.session.clone(),
         piece_key: piece.piece_key.clone(),
         day: piece.day,
-        anchor,
+        anchor: match options.include_quotes {
+            true => anchor,
+            false => redact_symbols(anchor),
+        },
         open_at_cutoff,
         outcome_at_window_end,
         duplicates,
         quote: quote(&c.text, options.include_quotes),
+    }
+}
+
+fn redact_symbols(anchor: Anchor) -> Anchor {
+    match anchor {
+        Anchor::Anchored { rev, refs } => Anchor::Anchored {
+            rev,
+            refs: refs
+                .into_iter()
+                .map(|r| match r {
+                    AnchorRef::Symbol(s) => AnchorRef::RedactedSymbol {
+                        chars: s.chars().count(),
+                    },
+                    other => other,
+                })
+                .collect(),
+        },
+        Anchor::Unanchored => Anchor::Unanchored,
     }
 }
 
@@ -1419,5 +1450,44 @@ mod tests {
                 RepoPath::try_from("b.rs".to_owned()).unwrap()
             )]
         );
+    }
+
+    #[test]
+    fn a_refusal_holds_across_repository_labels_and_errors_never_quote_the_piece() {
+        let authorized = piece(
+            "p",
+            "2025-03-01",
+            "authorized",
+            json!([user("RELABELED_CANARY later")]),
+        );
+        let mut skipped = piece("p", "2025-03-01", "skipped", json!([]));
+        skipped["repo"] = "github.com/acme/relabeled".into();
+        skipped["rev"] = "fedcba9876543210fedcba9876543210fedcba98".into();
+        let report = run(vec![authorized, skipped], &plain(), None);
+        assert!(items(&report).is_empty());
+
+        let input: Pieces = serde_json::from_value(json!({"pieces": [
+            piece("q", "2025-03-01", "authorized", json!(["PRIVATE_CANARY"])),
+        ]}))
+        .unwrap();
+        let err = gate(input, scope(None)).err().unwrap();
+        assert!(!err.to_string().contains("PRIVATE_CANARY"));
+    }
+
+    #[test]
+    fn backticked_symbols_are_redacted_with_the_quotes() {
+        let pieces = || {
+            vec![piece(
+                "p",
+                "2025-03-01",
+                "authorized",
+                json!([user("rotate `sk-live-CANARY` later")]),
+            )]
+        };
+        let report = run(pieces(), &plain(), None);
+        assert!(!rendered(&report).contains("CANARY"));
+        let mut options = plain();
+        options.include_quotes = true;
+        assert!(rendered(&run(pieces(), &options, None)).contains("sk-live-CANARY"));
     }
 }

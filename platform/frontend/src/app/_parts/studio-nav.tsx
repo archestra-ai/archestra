@@ -28,6 +28,8 @@ import { OpenAppaIcon } from "@/components/openappa-icon";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
 import { ConnectNavIcon } from "./connect-nav-icon";
+import { getCostControlsNavigationUrl } from "./costs-navigation";
+import { getModelProvidersNavigationUrl } from "./model-providers-navigation";
 
 /**
  * What the product's navigation is, separately from any one thing that draws
@@ -350,3 +352,27 @@ const LLM_PROXY_PAGE_PREFIXES = [
   "/llm/limits",
   "/llm/cost-exports",
 ];
+
+/**
+ * Rows whose first page depends on what the reader may open: they go
+ * straight to it rather than through a landing page that forwards.
+ */
+export function withLandingUrl(
+  item: NavItem,
+  permissionMap: Record<string, boolean>,
+): NavItem {
+  if (item.url === "/openappa" && !permissionMap["/openappa"]) {
+    // Without the Overview, the item opens what the reader has: Yells, or the
+    // Policy page for their MCP servers' rules.
+    return { ...item, url: "/openappa/policy" };
+  }
+  if (item.url === "/llm/model-providers") {
+    return { ...item, url: getModelProvidersNavigationUrl(permissionMap) };
+  }
+  // Cost management is one row over two pages: a reader who may read exports
+  // but not limits would otherwise land on a page they cannot see.
+  if (item.url === "/llm/limits") {
+    return { ...item, url: getCostControlsNavigationUrl(permissionMap) };
+  }
+  return item;
+}

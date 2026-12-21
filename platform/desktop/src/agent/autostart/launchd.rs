@@ -77,6 +77,12 @@ pub(super) fn status(_home: &Path) -> Result<Status, AutostartError> {
     job_status(&mut SystemLaunchctl)
 }
 
+/// Whether the agent of this program runs (an older program's does not
+/// count).
+pub(super) fn agent_runs(_home: &Path) -> Result<bool, AutostartError> {
+    job_running(&mut SystemLaunchctl, LABEL)
+}
+
 /// The agent part of `archestra uninstall` on macOS.
 pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {
     stop_and_remove(&mut SystemLaunchctl, home)
@@ -125,10 +131,22 @@ fn install_and_start(
     if let Err(error) = files::rotate_log_file(&log_path, files::MAX_LOG_FILE_LEN) {
         tracing::warn!(%error, path = %log_path.display(), "cannot put the large log file aside");
     }
-    start_now(launchctl, &agent_path)?;
-    // The job of an older program goes once this one runs: a start that
-    // launchd refuses (Archestra turned off under Login Items) leaves it.
-    retire_older(launchctl, options.home).map(|_| ())
+    if let Err(error) = start_now(launchctl, &agent_path) {
+        // launchd refuses a LaunchAgent of ~/Library/LaunchAgents while the
+        // person keeps Archestra off under Login Items. The same job, from a
+        // file of the agent's own folder, runs for this session; it does not
+        // start at login.
+        tracing::warn!(%error, "the agent does not start at login: it runs for this session");
+        let session = session_agent_path(options.home);
+        write_agent(&session, options, &program)?;
+        start_now(launchctl, &session)?;
+    }
+    // The job of an older program goes once this one runs. One that stays
+    // is not a failed start.
+    if let Err(error) = retire_older(launchctl, options.home) {
+        tracing::warn!(%error, "the job of an older program stays");
+    }
+    Ok(())
 }
 
 /// Writes the LaunchAgent that runs `program`. It is safe to call at each
@@ -239,18 +257,22 @@ fn job_status(launchctl: &mut impl Launchctl) -> Result<Status, AutostartError> 
     // The job of an older program that still runs counts: it is the agent
     // until a start of this one retires it.
     for label in [LABEL, OLDER_LABEL] {
-        let service = format!("{}/{label}", launchctl.domain());
-        let printed = run(launchctl, &["print", &service])?;
-        if printed.success
-            && printed
-                .stdout
-                .lines()
-                .any(|line| line.trim() == "state = running")
-        {
+        if job_running(launchctl, label)? {
             return Ok(Status { running: true });
         }
     }
     Ok(Status { running: false })
+}
+
+/// The job `label` runs.
+fn job_running(launchctl: &mut impl Launchctl, label: &str) -> Result<bool, AutostartError> {
+    let service = format!("{}/{label}", launchctl.domain());
+    let printed = run(launchctl, &["print", &service])?;
+    Ok(printed.success
+        && printed
+            .stdout
+            .lines()
+            .any(|line| line.trim() == "state = running"))
 }
 
 /// Stops the agent, and the job of an older program, and removes their
@@ -261,6 +283,7 @@ fn stop_and_remove(launchctl: &mut impl Launchctl, home: &Path) -> Result<Remova
     let stopped = stop_job(launchctl, LABEL)?;
     let older = stop_job(launchctl, OLDER_LABEL)?;
     remove_agent(&agent_path(home))?;
+    remove_agent(&session_agent_path(home))?;
     remove_agent(&older_login_agent_path(home))?;
     remove_agent(&older_session_agent_path(home))?;
     Ok(Removal {
@@ -289,6 +312,12 @@ fn run(
 /// The LaunchAgent of the agent: launchd reads this folder at each login.
 fn agent_path(home: &Path) -> PathBuf {
     launch_agents(home).join(format!("{LABEL}.plist"))
+}
+
+/// The LaunchAgent of the agent for this session only, out of the reach of
+/// Login Items: what runs it while launchd refuses [`agent_path`].
+fn session_agent_path(home: &Path) -> PathBuf {
+    layout::agent_dir(home).join(format!("{LABEL}.plist"))
 }
 
 /// The LaunchAgent of an older program in the start at login.
@@ -439,6 +468,58 @@ mod tests {
                 search_path: Some(OsString::from("/opt/homebrew/bin:/usr/bin:/bin")),
             }
         }
+    }
+
+    /// launchd as with Archestra off under Login Items: it refuses a
+    /// LaunchAgent of ~/Library/LaunchAgents, and takes any other.
+    #[derive(Default)]
+    struct LoginItemsOff {
+        calls: Vec<String>,
+    }
+
+    impl Launchctl for LoginItemsOff {
+        fn domain(&self) -> String {
+            "gui/501".to_owned()
+        }
+
+        fn run(&mut self, arguments: &[&OsStr]) -> io::Result<CommandOutput> {
+            let call: Vec<String> = arguments
+                .iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect();
+            let refused = call[0] == "bootstrap" && call[2].contains("Library/LaunchAgents");
+            // No older job.
+            let unknown = call[0] == "print";
+            self.calls.push(call.join(" "));
+            Ok(CommandOutput {
+                success: !refused && !unknown,
+                stdout: String::new(),
+                stderr: if refused {
+                    "Bootstrap failed: 5".to_owned()
+                } else {
+                    String::new()
+                },
+            })
+        }
+    }
+
+    /// With Login Items off, the agent runs for this session from a
+    /// LaunchAgent of its own folder, and the start does not fail.
+    #[test]
+    fn a_start_that_login_items_refuses_runs_the_agent_for_the_session() {
+        let fixture = Fixture::new();
+        let home = fixture.home.path();
+        let mut launchctl = LoginItemsOff::default();
+        install_and_start(&fixture.options(), &mut launchctl).expect("start");
+        let session = home.join(".archestra/agent/ai.archestra.agent.plist");
+        assert!(session.exists());
+        assert!(
+            launchctl
+                .calls
+                .contains(&format!("bootstrap gui/501 {}", session.display())),
+            "{:?}",
+            launchctl.calls
+        );
     }
 
     /// Writes the LaunchAgents of an older program and the config file of

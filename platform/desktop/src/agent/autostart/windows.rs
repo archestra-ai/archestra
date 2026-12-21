@@ -79,6 +79,13 @@ pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
     Ok(super::Status { running })
 }
 
+/// Whether the agent of this program runs (an older program's does not
+/// count).
+#[cfg(windows)]
+pub(super) fn agent_runs(home: &Path) -> Result<bool, AutostartError> {
+    Ok(crate::agent::instance::is_running(home).unwrap_or(false))
+}
+
 /// The agent part of `archestra uninstall` on Windows.
 #[cfg(windows)]
 pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {

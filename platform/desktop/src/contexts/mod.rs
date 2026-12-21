@@ -188,8 +188,8 @@ impl BridgeControl for OsBridge {
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
         crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
-        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
-        if os.running {
+        // An older program's agent does not count: this start retires it.
+        if autostart::agent_runs_at(home).map_err(|error| error.to_string())? {
             return Ok(());
         }
         // With no config file of its own, the MCP bridge follows the

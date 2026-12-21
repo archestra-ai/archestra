@@ -96,6 +96,14 @@ pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
     agent_status(home, &mut SystemSystemctl, process_runs)
 }
 
+/// Whether the agent of this program runs (an older program's does not
+/// count).
+#[cfg(target_os = "linux")]
+pub(super) fn agent_runs(home: &Path) -> Result<bool, AutostartError> {
+    let process_runs = crate::agent::instance::is_running(home).unwrap_or(false);
+    agent_status(home, &mut SystemSystemctl, process_runs).map(|status| status.running)
+}
+
 /// The agent part of `archestra uninstall` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {
@@ -176,7 +184,10 @@ fn install_and_start(
     // of an older program, would keep the lock, and the new one would end
     // at once.
     background.stop().map_err(AutostartError::StopRunning)?;
-    retire_older(home, systemctl)?;
+    // An older program's unit that stays is not a reason to leave no agent.
+    if let Err(error) = retire_older(home, systemctl) {
+        tracing::warn!(%error, "the unit of an older program stays");
+    }
 
     if has_user_session(systemctl) {
         // The agent ran as a process of its own before: its entry goes, as
@@ -235,7 +246,16 @@ fn retire_older(home: &Path, systemctl: &mut impl Systemctl) -> Result<bool, Aut
     let older_unit = older_unit_path(home);
     if older_unit.exists() {
         match systemctl.run(&["disable", "--now", OLDER_UNIT]) {
-            // A unit that systemd no longer knows is retired as well.
+            Ok(output) if output.success => {}
+            // A unit that systemd no longer knows is retired as well. Any
+            // other refusal keeps the file, for systemd still has the unit.
+            Ok(output) if !unknown_unit(&output.stderr) => {
+                return Err(LinuxError::Systemctl(io::Error::other(format!(
+                    "systemctl disable --now {OLDER_UNIT}: {}",
+                    output.stderr.trim()
+                )))
+                .into());
+            }
             Ok(_) => {}
             // No systemctl: no systemd runs it.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -248,6 +268,13 @@ fn retire_older(home: &Path, systemctl: &mut impl Systemctl) -> Result<bool, Aut
     }
     retired |= remove_entry(&older_desktop_entry_path(home))?;
     Ok(retired)
+}
+
+/// systemd says that it does not know the unit.
+fn unknown_unit(stderr: &str) -> bool {
+    stderr.contains("does not exist")
+        || stderr.contains("not loaded")
+        || stderr.contains("not found")
 }
 
 /// Reads whether the agent runs: its unit is active, or `process_runs` (a

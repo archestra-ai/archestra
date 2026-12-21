@@ -66,19 +66,27 @@ export async function mineSession(params: {
   signal: AbortSignal;
   lease: NocturneRunLease;
 }): Promise<MinerSessionOutcome> {
-  const session = await loadSession(params.codingSessionId, params.lease);
-  if (!session) return "skipped";
-  for (const piece of session.pieces) {
-    const pending = await planPiece(session, piece, params.signal);
-    if (!pending) continue;
-    const outcome = await answer({
-      ask: params.ask,
-      pending,
-      signal: params.signal,
-    });
-    await applyOutcome(session, pending, outcome);
-  }
-  return finishSession(session);
+  return withLoadedSession(
+    params.codingSessionId,
+    params.lease,
+    params.signal,
+    async (session) => {
+      if (!session) return "skipped";
+      while (session.pieces.length > 0) {
+        const piece = session.pieces.shift();
+        if (!piece) break;
+        const pending = await planPiece(session, piece, params.signal);
+        if (!pending) continue;
+        const outcome = await answer({
+          ask: params.ask,
+          pending,
+          signal: params.signal,
+        });
+        await applyOutcome(session, pending, outcome);
+      }
+      return finishSession(session);
+    },
+  );
 }
 
 export type MinerSessionOutcome = "succeeded" | "skipped";
@@ -89,8 +97,27 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 const ATTEMPTS = 2;
 /** The characters of the first prompt that name a session with no title. */
 const TITLE_CHARS = 120;
+/**
+ * Transcripts decompressed and parsed at once. Keeping this small bounds
+ * transient RSS (raw gzip + gunzipped JSONL + NAPI parse) while 20 Miner
+ * workers await LLM calls concurrently.
+ */
+const LOAD_CONCURRENCY = 2;
+/**
+ * Maximum uncompressed transcript size materialized by the Miner. Caps
+ * single-session amplification well below the 2 GiB worker pod limit.
+ */
+const MAX_MINING_TRANSCRIPT_BYTES = 128 * 1024 * 1024;
+/**
+ * Aggregate uncompressed transcript bytes held across active Miner workers.
+ * Normal sessions (~1–10 MiB) run at full `MINER_CONCURRENCY`, while giant
+ * sessions automatically throttle instead of OOM-killing a 2 GiB worker pod.
+ */
+const MINER_MEMORY_BUDGET_BYTES = 512 * 1024 * 1024;
 
 const gunzipAsync = promisify(gunzip);
+const loadSemaphore = createByteBudget(LOAD_CONCURRENCY);
+const memoryBudget = createByteBudget(MINER_MEMORY_BUDGET_BYTES);
 
 /**
  * The Miner's requests for the pieces of a session that need a model call,
@@ -110,17 +137,20 @@ export async function minerRequests(
   /** Set when no request is needed: the session's review is over. */
   finished: MinerSessionOutcome | null;
 }> {
-  const session = await loadSession(codingSessionId, lease);
-  if (!session) return { requests: [], finished: "skipped" };
-  const requests: MinerRequest[] = [];
-  for (const piece of session.pieces) {
-    const pending = await planPiece(session, piece, signal);
-    if (pending) requests.push(requestOf(pending));
-  }
-  return {
-    requests,
-    finished: requests.length === 0 ? await finishSession(session) : null,
-  };
+  return withLoadedSession(codingSessionId, lease, signal, async (session) => {
+    if (!session) return { requests: [], finished: "skipped" };
+    const requests: MinerRequest[] = [];
+    while (session.pieces.length > 0) {
+      const piece = session.pieces.shift();
+      if (!piece) break;
+      const pending = await planPiece(session, piece, signal);
+      if (pending) requests.push(requestOf(pending));
+    }
+    return {
+      requests,
+      finished: requests.length === 0 ? await finishSession(session) : null,
+    };
+  });
 }
 
 /** A model call the Miner needs for one piece. */
@@ -153,47 +183,60 @@ export async function applyMinerAnswers(params: {
   lease: NocturneRunLease;
   signal: AbortSignal;
 }): Promise<Map<string, "applied" | "dropped" | "no_json">> {
-  const outcomes = new Map<string, "applied" | "dropped" | "no_json">();
-  const session = await loadSession(params.codingSessionId, params.lease);
-  for (const given of params.answers) {
-    const piece = session?.pieces.find(({ id }) => id === given.pieceKey);
-    const pending =
-      session && piece
-        ? await planPiece(session, piece, params.signal)
-        : undefined;
-    if (!session || !pending) {
-      outcomes.set(given.pieceKey, "dropped");
-      continue;
-    }
-    const now = requestOf(pending);
-    if (
-      now.inputHash !== given.inputHash ||
-      now.evidenceHash !== given.evidenceHash
-    ) {
-      outcomes.set(given.pieceKey, "dropped");
-      continue;
-    }
-    let outcome: Wire.MinerOutcome;
-    try {
-      outcome = parseAnswer(pending, given.text);
-    } catch {
-      outcomes.set(given.pieceKey, "no_json");
-      continue;
-    }
-    outcomes.set(
-      given.pieceKey,
-      (await applyOutcome(session, pending, outcome)) ? "applied" : "dropped",
-    );
-  }
-  return outcomes;
+  return withLoadedSession(
+    params.codingSessionId,
+    params.lease,
+    params.signal,
+    async (session) => {
+      const outcomes = new Map<string, "applied" | "dropped" | "no_json">();
+      for (const given of params.answers) {
+        const piece = session?.pieces.find(({ id }) => id === given.pieceKey);
+        const pending =
+          session && piece
+            ? await planPiece(session, piece, params.signal)
+            : undefined;
+        if (!session || !pending) {
+          outcomes.set(given.pieceKey, "dropped");
+          continue;
+        }
+        const now = requestOf(pending);
+        if (
+          now.inputHash !== given.inputHash ||
+          now.evidenceHash !== given.evidenceHash
+        ) {
+          outcomes.set(given.pieceKey, "dropped");
+          continue;
+        }
+        let outcome: Wire.MinerOutcome;
+        try {
+          outcome = parseAnswer(pending, given.text);
+        } catch {
+          outcomes.set(given.pieceKey, "no_json");
+          continue;
+        }
+        outcomes.set(
+          given.pieceKey,
+          (await applyOutcome(session, pending, outcome))
+            ? "applied"
+            : "dropped",
+        );
+      }
+      return outcomes;
+    },
+  );
 }
+
+type MiningRow = NonNullable<
+  Awaited<ReturnType<typeof CodingSessionModel.findForMining>>
+>;
 
 /** A session as the Miner reviews it: its pieces and its miner state. */
 type LoadedSession = {
-  row: NonNullable<
-    Awaited<ReturnType<typeof CodingSessionModel.findForMining>>
-  >;
+  /** Metadata only: `gzip` is dropped right after decompression to bound RSS. */
+  row: Omit<MiningRow, "gzip">;
   pieces: Wire.Session[];
+  /** All piece ids in the session, kept after `pieces` is drained. */
+  pieceIds: string[];
   /** Of each piece's prompts, by piece id. */
   promptHashes: Map<string, NocturnePromptHash[]>;
   state: CodingSessionMinerState;
@@ -204,43 +247,81 @@ type LoadedSession = {
   decisions: Exclude<NocturneDecisions, { kind: "unavailable" }>;
 };
 
-async function loadSession(
+async function withLoadedSession<T>(
   codingSessionId: string,
   lease: NocturneRunLease,
-): Promise<LoadedSession | null> {
-  // The session's transcript: `<session id>.jsonl`.
-  const row = await CodingSessionModel.findForMining(codingSessionId);
-  if (!row) return null;
-  const file = await gunzipAsync(row.gzip);
-  const pieces = nocturneCore.readSession(row.sessionId, file);
-  const state: CodingSessionMinerState = {
-    minerVersion: nocturneCore.minerVersion(),
-    pieces: { ...row.minerState?.pieces },
-  };
-  const [thresholds, decisions] = await Promise.all([
-    coreThresholds(row.organizationId),
-    nocturneDecisions(row.organizationId),
-  ]);
-  // Not reviewed as if decisions were off: a piece mined below the ordinary
-  // thresholds would read as too short and lose its record. The session
-  // fails, keeping its records, and is reviewed again by a later run.
-  if (decisions.kind === "unavailable")
-    throw new NocturneDecisionsUnavailable();
-  return {
-    row,
-    pieces,
-    promptHashes: promptHashesOf(row.sessionId, pieces),
-    state,
-    version: state.minerVersion,
-    thresholds,
-    lease,
-    decisions,
-  };
+  signal: AbortSignal,
+  fn: (session: LoadedSession | null) => Promise<T>,
+): Promise<T> {
+  // Lock order is strictly loadSemaphore -> memoryBudget -> release loadSemaphore
+  // -> fn(session) -> release memoryBudget, so workers awaiting LLM calls never
+  // block new loads unless aggregate active transcript bytes reach the budget.
+  let chargedBytes = 0;
+  try {
+    const loaded = await loadSemaphore.run(1, signal, async () => {
+      signal.throwIfAborted();
+      const raw = await CodingSessionModel.findForMining(codingSessionId);
+      signal.throwIfAborted();
+      if (!raw) return null;
+      const { gzip, ...row } = raw;
+      const file = await gunzipAsync(gzip, {
+        maxOutputLength: MAX_MINING_TRANSCRIPT_BYTES,
+      });
+      signal.throwIfAborted();
+      const bytes = Math.min(
+        Math.max(file.byteLength, 1),
+        MINER_MEMORY_BUDGET_BYTES,
+      );
+      await memoryBudget.acquire(bytes, signal);
+      chargedBytes = bytes;
+      signal.throwIfAborted();
+      const pieces = nocturneCore.readSession(row.sessionId, file);
+      return { row, pieces };
+    });
+    if (!loaded) return await fn(null);
+    const { row, pieces } = loaded;
+    const state: CodingSessionMinerState = {
+      minerVersion: nocturneCore.minerVersion(),
+      pieces: { ...row.minerState?.pieces },
+    };
+    const [thresholds, decisions] = await Promise.all([
+      coreThresholds(row.organizationId),
+      nocturneDecisions(row.organizationId),
+    ]);
+    // Not reviewed as if decisions were off: a piece mined below the ordinary
+    // thresholds would read as too short and lose its record. The session
+    // fails, keeping its records, and is reviewed again by a later run.
+    if (decisions.kind === "unavailable") {
+      throw new NocturneDecisionsUnavailable();
+    }
+    return await fn({
+      row,
+      pieces,
+      pieceIds: pieces.map((piece) => piece.id),
+      promptHashes: promptHashesOf(row.sessionId, pieces),
+      state,
+      version: state.minerVersion,
+      thresholds,
+      lease,
+      decisions,
+    });
+  } finally {
+    if (chargedBytes > 0) memoryBudget.release(chargedBytes);
+  }
 }
+
+/** Scalar metadata extracted from `Wire.Session` so `events` need not stay pinned during LLM calls. */
+type PieceMeta = {
+  id: string;
+  title: string;
+  prompts: number;
+  friction: number;
+  firstPrompt: number;
+};
 
 /** A piece that needs a model call, with what its answer is applied with. */
 type PendingReview = {
-  piece: Wire.Session;
+  piece: PieceMeta;
   encoded: EncodedPiece;
   ref: NocturnePiece;
   promptHashes: NocturnePromptHash[];
@@ -305,7 +386,13 @@ async function planPiece(
     case "fresh": {
       const prev = plan.plan === "continue" ? (before?.record ?? null) : null;
       const pending: PendingReview = {
-        piece,
+        piece: {
+          id: piece.id,
+          title: titleOf(piece),
+          prompts: piece.prompts,
+          friction: frictionOf(piece),
+          firstPrompt: piece.first_prompt ?? 0,
+        },
         encoded,
         ref,
         promptHashes,
@@ -475,7 +562,7 @@ async function applyOutcome(
         repo: row.repo,
         project: row.project,
         day: pending.day,
-        title: titleOf(piece),
+        title: piece.title,
         promptsReviewed: piece.prompts,
         minerVersion: session.version,
         tasks: outcome.record.tasks.map((task) => ({
@@ -486,7 +573,7 @@ async function applyOutcome(
           ...toProblem(problem),
           ...promptsOf(pending, problem),
         })),
-        friction: frictionOf(piece),
+        friction: piece.friction,
         promptHashes: pending.promptHashes,
         triage: pending.triage,
       },
@@ -504,12 +591,12 @@ async function applyOutcome(
 async function finishSession(
   session: LoadedSession,
 ): Promise<MinerSessionOutcome> {
-  const { row, pieces, state } = session;
+  const { row, pieceIds, state } = session;
   const vanished = await nocturneEvidence.vanishedPieces({
     organizationId: row.organizationId,
     userId: row.userId,
     sessionId: row.sessionId,
-    keep: pieces.map((piece) => piece.id),
+    keep: pieceIds,
   });
   if (vanished.length > 0) {
     // With the state, in one transaction: a state whose record is gone
@@ -523,7 +610,7 @@ async function finishSession(
       lease: session.lease,
     });
   }
-  const mined = pieces.some((piece) => state.pieces[piece.id]?.record);
+  const mined = pieceIds.some((pieceId) => state.pieces[pieceId]?.record);
   return mined ? "succeeded" : "skipped";
 }
 
@@ -628,9 +715,75 @@ function promptsOf(
 ): { promptHashes?: NocturnePromptHash[] } {
   const promptHashes = (entry.prompts ?? []).flatMap(
     (position) =>
-      pending.promptHashes[position - (pending.piece.first_prompt ?? 0)] ?? [],
+      pending.promptHashes[position - pending.piece.firstPrompt] ?? [],
   );
   return promptHashes.length > 0 ? { promptHashes } : {};
+}
+
+function createByteBudget(capacity: number) {
+  let used = 0;
+  const queue: Array<{
+    cost: number;
+    grant: () => void;
+  }> = [];
+
+  const drain = () => {
+    while (queue.length > 0 && used + queue[0].cost <= capacity) {
+      const next = queue.shift();
+      if (!next) break;
+      used += next.cost;
+      next.grant();
+    }
+  };
+
+  const acquire = (cost: number, signal: AbortSignal): Promise<void> => {
+    signal.throwIfAborted();
+    if (queue.length === 0 && used + cost <= capacity) {
+      used += cost;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        const index = queue.indexOf(entry);
+        if (index !== -1) {
+          queue.splice(index, 1);
+          drain();
+        }
+        reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      };
+      const entry = {
+        cost,
+        grant: () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      queue.push(entry);
+    });
+  };
+
+  const release = (cost: number) => {
+    used = Math.max(0, used - cost);
+    drain();
+  };
+
+  return {
+    acquire,
+    release,
+    async run<T>(
+      cost: number,
+      signal: AbortSignal,
+      fn: () => Promise<T>,
+    ): Promise<T> {
+      await acquire(cost, signal);
+      try {
+        return await fn();
+      } finally {
+        release(cost);
+      }
+    },
+  };
 }
 
 function toTask(task: Wire.Task): NocturneTask {

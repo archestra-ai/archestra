@@ -252,6 +252,35 @@ export type NocturneRecord = z.infer<typeof NocturneRecordSchema>;
 export const NocturneRunStageSchema = z.enum(["miner", "grouper", "curator"]);
 export type NocturneRunStage = z.infer<typeof NocturneRunStageSchema>;
 
+export const NocturneStageTokenCountsSchema = z.object({
+  input: z.number().int(),
+  output: z.number().int(),
+});
+
+/** Coarse stage-specific progress summary derived from a run's checkpoint. */
+export const NocturneRunProgressSchema = z.discriminatedUnion("stage", [
+  z.object({
+    stage: z.literal("miner_batch"),
+    batchesTotal: z.number().int(),
+    batchesPending: z.number().int(),
+    requestsTotal: z.number().int(),
+    requestsPending: z.number().int(),
+  }),
+  z.object({
+    stage: z.literal("grouper"),
+    lanesDone: z.number().int(),
+    lanesTotal: z.number().int(),
+  }),
+  z.object({
+    stage: z.literal("curator"),
+    scopesDone: z.number().int(),
+    scopesTotal: z.number().int(),
+    scopesFailed: z.number().int(),
+    insightsTotal: z.number().int(),
+  }),
+]);
+export type NocturneRunProgress = z.infer<typeof NocturneRunProgressSchema>;
+
 export const NocturneRunSchema = z.object({
   id: z.string().uuid(),
   /** The run's number in its organization: 1, 2, 3, ... */
@@ -264,15 +293,28 @@ export const NocturneRunSchema = z.object({
   startedByName: z.string().nullable(),
   startedAt: z.date(),
   finishedAt: z.date().nullable(),
+  /** When the run last recorded progress or changed state. */
+  updatedAt: z.date().optional(),
   /** The run reads only each person's this many newest sessions; null for all. */
   sessionsLimit: z.number().int().nullable(),
   /** How many uploaded sessions the run took; null until it chose them. */
   sessions: z.number().int().nullable(),
   /** How many of those sessions the Miner went through so far. */
   sessionsMined: z.number().int(),
+  /** Of the sessions the run took, how many the Miner finished, skipped, and failed on. */
+  sessionsSucceeded: z.number().int().nullable().optional(),
+  sessionsSkipped: z.number().int().nullable().optional(),
+  sessionsFailed: z.number().int().nullable().optional(),
   stage: NocturneRunStageSchema.nullable(),
   /** How many model calls the run made so far. */
   callsDone: z.number().int(),
+  /** Tokens spent per stage (`miner`, `grouper`, `curator`, `decision`). */
+  stageTokens: z
+    .record(z.string(), NocturneStageTokenCountsSchema)
+    .nullable()
+    .optional(),
+  /** Stage-specific progress summary from the run's checkpoint (detail endpoint). */
+  progress: NocturneRunProgressSchema.nullable().optional(),
   /**
    * What the run spent so far in USD, at the models' list prices. Only the
    * local app knows it; null when no price was known.

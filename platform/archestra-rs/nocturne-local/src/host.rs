@@ -79,11 +79,19 @@ enum Receipt {
     Scope(Box<sink::ResolvedScope>),
 }
 
+/// Accepted edits and handoffs are visible to every subsequent scope.
+#[derive(Default)]
+pub struct RunLedger {
+    pub history: crate::store::types::ProposalHistory,
+    pub sink: SinkLedger,
+    pub handed_off: BTreeSet<IntentKey>,
+}
+
 /// One scope's sink state across the agent's tool calls.
 pub struct ScopeHost {
     ctx: BatchContext,
     floor: TeamFloor,
-    ledger: SinkLedger,
+    ledger: Arc<Mutex<RunLedger>>,
     /// What `resolve_target` returned per target, which `submit` must match.
     resolved: BTreeMap<String, Receipt>,
     repo: Option<CanonicalRepo>,
@@ -95,9 +103,6 @@ pub struct ScopeHost {
     blamed: BTreeMap<(RepoPath, LineRange), Option<String>>,
     /// When each of the person's own files last changed, read with its pinned text.
     modified: BTreeMap<PersonalPath, String>,
-    /// The issues earlier scopes of the run handed off: a person's handoff has one issue key
-    /// whichever repository scope routes it.
-    handed_off: BTreeSet<IntentKey>,
     pub log: ScopeLog,
 }
 
@@ -108,20 +113,19 @@ impl ScopeHost {
         owner: OwnerId,
         snapshot: Option<Arc<Snapshot>>,
         modified: BTreeMap<PersonalPath, String>,
-        handed_off: BTreeSet<IntentKey>,
+        ledger: Arc<Mutex<RunLedger>>,
     ) -> Self {
         Self {
             repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
             ctx,
             floor,
-            ledger: SinkLedger::default(),
+            ledger,
             resolved: BTreeMap::new(),
             owner,
             snapshot,
             looked_up: BTreeSet::new(),
             blamed: BTreeMap::new(),
             modified,
-            handed_off,
             log: ScopeLog::default(),
         }
     }
@@ -189,15 +193,20 @@ impl ScopeHost {
 
     /// Indexes the draft's grounding values: a fact when it occurs in a tracked file, documented
     /// when it occurs in README, docs, skills or rule files (D41).
-    fn index_grounding(&mut self, draft: &ProposalDraft) {
+    fn index_grounding(&mut self, draft: &ProposalDraft) -> Result<(), String> {
         let Some(snapshot) = self.snapshot.clone() else {
-            return;
+            return Ok(());
         };
-        for checkout::Lookup { value, .. } in checkout::lookups(&draft.grounding) {
-            if !self.looked_up.insert(value.clone()) {
+        for checkout::Lookup { value, pattern } in checkout::lookups(&draft.grounding) {
+            if self.looked_up.contains(&value) {
                 continue;
             }
-            let (in_repo, in_docs) = snapshot.occurrences(&value);
+            let (in_repo, in_docs) = snapshot.occurrences(&pattern).ok_or_else(|| {
+                format!(
+                    "the repository could not be searched for {value:?}; submit again or drop it"
+                )
+            })?;
+            self.looked_up.insert(value.clone());
             if in_repo && let Some(checkout) = &mut self.ctx.checkout {
                 checkout.facts.insert(value.clone());
             }
@@ -205,6 +214,7 @@ impl ScopeHost {
                 self.ctx.documented.insert(value);
             }
         }
+        Ok(())
     }
 
     pub fn resolve_target(&mut self, args: ResolveTargetArgs) -> ResolveTargetResult {
@@ -238,10 +248,14 @@ impl ScopeHost {
             | TargetRef::RepoSkill { .. }
             | TargetRef::PersonalSettings { .. }
             | TargetRef::PersonalSkill { .. }
-            | TargetRef::PersonalRule { .. } => {
-                sink::resolve(&target, &citations, &self.ledger, &self.ctx, self.floor)
-                    .map(|r| Receipt::File(Box::new(r)))
-            }
+            | TargetRef::PersonalRule { .. } => sink::resolve(
+                &target,
+                &citations,
+                &self.ledger.lock().unwrap_or_else(|e| e.into_inner()).sink,
+                &self.ctx,
+                self.floor,
+            )
+            .map(|r| Receipt::File(Box::new(r))),
         };
         match resolved {
             Ok(receipt) => {
@@ -309,7 +323,9 @@ impl ScopeHost {
             );
         };
         let draft = draft_of(args, primary, additional);
-        self.index_grounding(&draft);
+        if let Err(message) = self.index_grounding(&draft) {
+            return reject(self, "grounding_lookup_failed".into(), message);
+        }
         let additional: Vec<Resolved> = receipts[1..]
             .iter()
             .filter_map(|r| match r {
@@ -317,8 +333,13 @@ impl ScopeHost {
                 Receipt::Scope(_) => None,
             })
             .collect();
-        // Into a scratch ledger: the scope's own takes the edits only once every check passed.
-        let mut ledger = self.ledger.clone();
+        // Commit scratch edits only after blame and history checks.
+        let mut ledger = self
+            .ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sink
+            .clone();
         let routed = match &receipts[0] {
             Receipt::File(resolved) => sink::submit(
                 &draft,
@@ -332,38 +353,43 @@ impl ScopeHost {
                 sink::submit_handoff(&draft, resolved, &self.ctx, self.floor)
             }
         };
-        // A handoff takes no ledger room, so only its issue keeps a run from handing the same
-        // problem to the same owner twice, in this scope or an earlier one; as the hosted
-        // Curator does.
-        let repeated = |r: &sink::Routed| {
-            r.change == ChangeKind::Handoff
-                && (self.handed_off.contains(&r.intent_key)
-                    || self.log.routed.iter().any(|p| {
-                        p.routed.change == ChangeKind::Handoff
-                            && p.routed.intent_key == r.intent_key
-                    }))
+        let routed = match routed {
+            Ok(r) => r,
+            Err(rejected) => return reject(self, code_of(&rejected), rejected.to_string()),
         };
-        match routed {
-            Ok(routed) if repeated(&routed) => reject(
-                self,
-                "duplicate_handoff".into(),
-                "this run already handed this problem off to the same owner".into(),
-            ),
-            Ok(routed) => match self.later_edit(&routed) {
-                Err(rejected) => reject(self, code_of(&rejected), rejected.to_string()),
-                Ok(()) => {
-                    self.ledger = ledger;
-                    let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
-                    self.log.routed.push(Proposal {
-                        routed,
-                        decision_score: None,
-                        decision_failure: None,
-                    });
-                    SubmitProposalResult::Accepted { proposal_ref }
-                }
-            },
-            Err(rejected) => reject(self, code_of(&rejected), rejected.to_string()),
+        if let Err(rejected) = self.later_edit(&routed) {
+            return reject(self, code_of(&rejected), rejected.to_string());
         }
+        let shared = Arc::clone(&self.ledger);
+        let mut run = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let fingerprint = (
+            crate::writer::audience_name(routed.audience).to_owned(),
+            routed.fingerprint.0.clone(),
+        );
+        let submission = nocturne_core::pipeline::Submission {
+            handoff: routed.change == ChangeKind::Handoff,
+            personal: routed.audience == nocturne_core::Audience::Personal,
+            handed_off: run.handed_off.contains(&routed.intent_key),
+            pending: Some(run.history.pending_handoffs.contains(&routed.intent_key.0)),
+            proposed: Some(run.history.fingerprints.contains(&fingerprint)),
+        };
+        if let nocturne_core::pipeline::SubmissionCommand::Reject { code, reason } =
+            submission.advance()
+        {
+            return reject(self, code, reason);
+        }
+        run.sink = ledger;
+        run.history.fingerprints.insert(fingerprint);
+        if submission.handoff {
+            run.handed_off.insert(routed.intent_key.clone());
+        }
+        let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
+        self.log.routed.push(Proposal {
+            routed,
+            decision_score: None,
+            decision_failure: None,
+        });
+        SubmitProposalResult::Accepted { proposal_ref }
     }
 
     /// Whether a commit edited lines the routed draft rewrites after the newest failure it
@@ -921,7 +947,10 @@ mod tests {
             OwnerId(crate::local::OWNER.to_owned()),
             None,
             BTreeMap::new(),
-            handed_off,
+            Arc::new(Mutex::new(RunLedger {
+                handed_off,
+                ..Default::default()
+            })),
         );
         let resolved = host.resolve_target(
             serde_json::from_value(json!({

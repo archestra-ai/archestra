@@ -149,6 +149,7 @@ fn session_text(cwd: &Path, day: &str) -> String {
 
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
     ChatReply {
+        truncated: false,
         content: content.to_owned(),
         tool_calls,
         usage: Usage {

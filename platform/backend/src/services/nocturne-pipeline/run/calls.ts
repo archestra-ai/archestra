@@ -10,6 +10,7 @@ import {
 } from "../../nocturne-llm";
 import { NocturneRunError, errorCode } from "../../nocturne-run-support";
 import { resolveNocturneModel } from "../../nocturne-settings";
+import { nocturneCore } from "../core";
 import type { RunContext } from "./context";
 
 /**
@@ -24,8 +25,8 @@ export async function answer<T>(params: {
   apply: (answer: string) => T;
 }): Promise<T> {
   const { run, ask, call, signal, apply } = params;
-  let firstRetryReason: "length" | "no_json" | null = null;
-  for (let attempt = 1; ; attempt++) {
+  let previous: Wire.Rejection | null = null;
+  for (;;) {
     const started = Date.now();
     const turn = await ask({ prompt: call.prompt, signal }).catch((error) => {
       if (signal.aborted || !(error instanceof NocturneModelFailed))
@@ -45,41 +46,31 @@ export async function answer<T>(params: {
       },
       "Nocturne model call",
     );
-    if (turn.finishReason === "length") {
-      if (attempt === 1) {
-        firstRetryReason = "length";
-        logger.info(
-          { runId: run.runId, callId: call.id },
-          "Nocturne: the answer hit the output token limit; asking again",
-        );
-        continue;
+    const truncated = turn.finishReason === "length";
+    if (!truncated) {
+      try {
+        return apply(turn.text);
+      } catch (error) {
+        const code = errorCode(error);
+        if (code !== NO_JSON)
+          throw new NocturneRunError(
+            `The nocturne core could not apply the answer to ${call.id} (${code ?? "unknown error"})`,
+          );
       }
-      throw new NocturneRunError(
-        firstRetryReason === "length"
-          ? `The model answered ${call.id} twice hitting the output token limit`
-          : `The model answer to ${call.id} failed twice (first with no JSON object, then hitting the output token limit)`,
-      );
     }
-    try {
-      return apply(turn.text);
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === NO_JSON && attempt === 1) {
-        firstRetryReason = "no_json";
-        logger.info(
-          { runId: run.runId, callId: call.id },
-          "Nocturne: the answer held no JSON object; asking again",
-        );
-        continue;
-      }
-      throw new NocturneRunError(
-        code === NO_JSON
-          ? firstRetryReason === "no_json"
-            ? `The model answered ${call.id} twice with no JSON object`
-            : `The model answer to ${call.id} failed twice (first hitting the output token limit, then with no JSON object)`
-          : `The nocturne core could not apply the answer to ${call.id} (${code ?? "unknown error"})`,
-      );
-    }
+    const command: Wire.GroupCommand = nocturneCore.groupRejected({
+      id: call.id,
+      previous,
+      rejected: truncated ? "length" : "no_json",
+    });
+    if (command.kind === "fail") throw new NocturneRunError(command.message);
+    previous = command.previous;
+    logger.info(
+      { runId: run.runId, callId: call.id },
+      previous === "length"
+        ? "Nocturne: the answer hit the output token limit; asking again"
+        : "Nocturne: the answer held no JSON object; asking again",
+    );
   }
 }
 

@@ -58,6 +58,22 @@ pub trait Store: Send + Sync {
     /// Withdraws a piece found private, so no later run reads it again; a record an earlier run
     /// mined of it goes as `delete_record` takes one, quotes included.
     fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError>;
+    fn reviews(
+        &self,
+        pieces: &[&str],
+    ) -> Result<std::collections::BTreeMap<String, types::PreviousReview>, StoreError>;
+    fn group_history(
+        &self,
+        records: &std::collections::BTreeMap<usize, String>,
+    ) -> Result<types::GroupHistory, StoreError>;
+    fn proposal_history(&self) -> Result<types::ProposalHistory, StoreError>;
+    fn save_seen(&self, run: &str, seen: &BTreeSet<String>) -> Result<(), StoreError>;
+    /// Forget obsolete compaction pieces and reviews that are now too short.
+    fn supersede(
+        &self,
+        pieces: &[String],
+        cuts: &std::collections::BTreeMap<String, BTreeSet<String>>,
+    ) -> Result<(), StoreError>;
     /// Writes the records, replacing those of the same sessions; returns their ids in order.
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError>;
     /// Writes the run's insights with their entries; returns their ids in order.

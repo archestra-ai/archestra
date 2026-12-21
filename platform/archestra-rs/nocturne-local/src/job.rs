@@ -7,6 +7,7 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use nocturne_core::pipeline::CuratorNotice;
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::Artifacts;
@@ -14,7 +15,7 @@ use crate::decision::{DecisionClient, DecisionKeyFile, DecisionSettings, Decisio
 use crate::llm::{Metered, ModelAccess, ProgressSink, Stage, StageProgress, StageStats, run_cost};
 use crate::local::{RepoRef, SessionQuery};
 use crate::pipeline::{
-    self, Config, Hooks, Models, RunError, RunResult, ScopeOutcome, SessionFilter, Steering,
+    self, Config, Hooks, Models, RunError, RunResult, SessionFilter, Steering, curator_notice,
 };
 use crate::report;
 use crate::store::types::{Run, RunEnd, RunProgress, RunStatus, SettingsFields};
@@ -281,37 +282,6 @@ pub fn run_end(
     end
 }
 
-enum CuratorNotice {
-    None,
-    /// Some scopes finished: the run is done and keeps a note of the rest.
-    Some(String),
-    /// No scope finished and one failed: the run failed.
-    Failed(String),
-}
-
-/// What the run says of scopes the curator could not finish, as the cloud says it.
-fn curator_notice(scopes: &[ScopeOutcome]) -> CuratorNotice {
-    let failed: Vec<&str> = scopes.iter().filter_map(|s| s.failure.as_deref()).collect();
-    if failed.is_empty() {
-        return CuratorNotice::None;
-    }
-    let mut why: Vec<&str> = Vec::new();
-    for reason in failed.iter().copied() {
-        if !why.contains(&reason) {
-            why.push(reason);
-        }
-    }
-    let why = why.join("; ");
-    match failed.len() == scopes.len() {
-        true => CuratorNotice::Failed(format!("The curator could not finish: {why}")),
-        false => CuratorNotice::Some(format!(
-            "The curator could not finish {} of {} parts: {why}",
-            failed.len(),
-            scopes.len()
-        )),
-    }
-}
-
 /// `{"miner": {"input": n, "output": n}, ...}`, as the cloud keeps a run's tokens.
 fn stage_tokens(stages: &BTreeMap<Stage, StageStats>) -> serde_json::Value {
     stages
@@ -400,6 +370,7 @@ fn read_checkouts(file: &Path) -> BTreeMap<String, PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pipeline::ScopeOutcome;
 
     #[test]
     fn the_checkout_a_run_read_is_found_again_and_a_newer_one_replaces_it() {

@@ -1,6 +1,5 @@
 //! The pre-Miner triage of a piece (`nocturne_core::decisions::plan_triage`): one decision call
-//! on the text the Miner would read. A local run reviews every piece afresh, so there is no
-//! earlier triage to reuse.
+//! on the text the Miner would read, reused only for the same review identity.
 
 use nocturne_core::decisions::{
     DecisionCost, PieceTriage, TriageAnswer, TriagePlan, TriageRequest, TriageSettle, plan_triage,
@@ -15,13 +14,14 @@ pub async fn triage_piece(
     client: &DecisionClient,
     rendered: &str,
     may_leave_empty: bool,
+    kept: Option<nocturne_core::decisions::Triage>,
 ) -> PieceTriage {
     let plan = plan_triage(TriageRequest {
         provider: client.provider(),
         model: client.model().to_owned(),
         render_version: nocturne_core::MINER_VERSION.to_owned(),
         rendered: rendered.to_owned(),
-        kept: None,
+        kept,
         may_leave_empty,
     });
     let (identity, questions, state) = match plan {

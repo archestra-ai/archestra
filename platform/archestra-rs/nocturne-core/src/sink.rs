@@ -1509,7 +1509,7 @@ fn cited_prompts(
 
 /// D25: the Jaccard index of the cited and the dismissed evidence is at least 1/2. The host's
 /// `sameIntent` is the same rule.
-fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
+pub(crate) fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
     let inter = dismissed.intersection(cited).count();
     let union = cited.len() + dismissed.len() - inter;
     union > 0 && 2 * inter >= union

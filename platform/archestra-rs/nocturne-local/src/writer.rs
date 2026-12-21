@@ -41,6 +41,7 @@ pub(crate) struct Writer {
 pub(crate) struct MinedRecord<'a> {
     pub index: usize,
     pub key: &'a str,
+    pub checkpoint: &'a nocturne_core::MinerCheckpoint,
     pub record: &'a nocturne_core::Record,
     pub remote: &'a str,
     pub canonical: Option<&'a str>,
@@ -55,6 +56,8 @@ pub(crate) struct MinedRecord<'a> {
 
 /// One insight of the run as the writer stores it: its entries by the run's entry ids.
 pub(crate) struct RunInsight<'a> {
+    pub existing: Option<&'a str>,
+    pub revised: bool,
     pub id: &'a str,
     pub kind: &'a str,
     pub what: &'a str,
@@ -92,10 +95,40 @@ impl Writer {
         &self.target.run_id
     }
 
+    pub fn reuse(&mut self, index: usize, key: &str, id: &str) {
+        self.records.insert(index, id.to_owned());
+        self.pieces.insert(key.to_owned(), id.to_owned());
+    }
+
+    pub fn history(&self) -> Result<crate::store::types::GroupHistory, StoreError> {
+        self.store().group_history(&self.records)
+    }
+
+    pub fn seen_key(&self, id: &str) -> Option<String> {
+        let at = self.entry_ref(id)?;
+        Some(format!("{}:{}", at.record_id, at.entry_id))
+    }
+
     pub fn records(&mut self, mined: &[MinedRecord<'_>]) -> Result<(), StoreError> {
         let rows: Vec<NewRecord> = mined
             .iter()
             .map(|m| NewRecord {
+                state: Some(crate::store::types::MinerState {
+                    checkpoint: m.checkpoint.clone(),
+                    positions: m
+                        .record
+                        .tasks
+                        .iter()
+                        .map(|e| (e.id.clone(), e.prompts.clone()))
+                        .chain(
+                            m.record
+                                .problems
+                                .iter()
+                                .map(|e| (e.id.clone(), e.prompts.clone())),
+                        )
+                        .collect(),
+                }),
+                floor: m.record.next_ids,
                 session_id: m.key.to_owned(),
                 repo: m.canonical.unwrap_or(m.remote).to_owned(),
                 project: nocturne_core::project(m.remote),
@@ -156,6 +189,8 @@ impl Writer {
         let rows: Vec<NewInsight> = insights
             .iter()
             .map(|i| NewInsight {
+                existing: i.existing.map(str::to_owned),
+                revised: i.revised,
                 what: i.what.to_owned(),
                 kind: i.kind.to_owned(),
                 description: i.description.to_owned(),
@@ -254,7 +289,7 @@ pub(crate) fn change_name(change: ChangeKind) -> &'static str {
     }
 }
 
-fn audience_name(audience: Audience) -> &'static str {
+pub(crate) fn audience_name(audience: Audience) -> &'static str {
     match audience {
         Audience::Personal => "personal",
         Audience::Team => "team",

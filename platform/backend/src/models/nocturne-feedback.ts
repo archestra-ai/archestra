@@ -1,3 +1,4 @@
+import { sameIntent as compareIntents } from "@archestra/nocturne-rs";
 import type {
   NocturneChangeKind,
   NocturneLabelTarget,
@@ -301,9 +302,7 @@ export function sameIntent(
   a: NocturneIntentEvidence,
   b: NocturneIntentEvidence,
 ): boolean {
-  return a.prompts !== null && b.prompts !== null
-    ? mostlyShared(a.prompts, b.prompts)
-    : mostlyShared(a.pieces, b.pieces);
+  return compareIntents(JSON.stringify(a), JSON.stringify(b));
 }
 
 /**
@@ -325,15 +324,6 @@ export function intentPromptsOf(
 
 // === internal ===
 
-const SAME_INTENT_JACCARD = 0.5;
-
-function mostlyShared(a: readonly string[], b: readonly string[]): boolean {
-  const left = new Set(a);
-  const right = new Set(b);
-  const shared = [...left].filter((key) => right.has(key)).length;
-  const union = left.size + right.size - shared;
-  return union > 0 && shared / union >= SAME_INTENT_JACCARD;
-}
 const REJECTED_EDITS_LIMIT = 20;
 
 /**

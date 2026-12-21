@@ -225,6 +225,9 @@ impl LocalPiece {
 pub struct SessionSet {
     pub files: usize,
     pub pieces: Vec<LocalPiece>,
+    /// All cuts of each selected session, including undated pieces. Never
+    /// infer that a file outside the selected window has been withdrawn.
+    pub cuts: BTreeMap<String, BTreeSet<String>>,
     /// Pieces without a readable last timestamp: no day, so no evidence.
     pub undated: usize,
 }
@@ -242,6 +245,7 @@ pub fn read_sessions_where(
     let files = session_files(query, keep)?;
     let mut remotes: BTreeMap<String, String> = BTreeMap::new();
     let mut pieces = Vec::new();
+    let mut cuts = BTreeMap::<String, BTreeSet<String>>::new();
     let mut undated = 0;
     for file in &files {
         let bytes = std::fs::read(&file.path).map_err(io_error(&file.path))?;
@@ -251,6 +255,9 @@ pub fn read_sessions_where(
             .or_insert_with(|| repos.remote_of(&session.cwd))
             .clone();
         for piece in session.pieces() {
+            cuts.entry(file.id.clone())
+                .or_default()
+                .insert(piece.id.clone());
             let day = piece
                 .end
                 .as_deref()
@@ -270,6 +277,7 @@ pub fn read_sessions_where(
     }
     Ok(SessionSet {
         files: files.len(),
+        cuts,
         pieces,
         undated,
     })
@@ -543,6 +551,7 @@ pub struct Snapshot {
     pub index: sink::Checkout,
     /// Markdown docs: README files, docs folders, skills and rule files.
     doc_paths: Vec<RepoPath>,
+    not_facts: Vec<String>,
     /// The commits at the clone's shallow boundary: blame stops there, so their dates are not
     /// when a line changed. Empty for a full history, `None` when they could not be read.
     pub shallow: Option<Vec<CommitId>>,
@@ -598,8 +607,11 @@ impl Snapshot {
                 text,
             });
         }
-        let CheckoutIndex { checkout, docs, .. } =
-            checkout::index(repo.canonical.clone(), &tracked);
+        let CheckoutIndex {
+            checkout,
+            docs,
+            not_facts,
+        } = checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
             index: checkout,
             shallow: shallow_commits(&root),
@@ -607,6 +619,7 @@ impl Snapshot {
             commit,
             pin,
             doc_paths: docs,
+            not_facts,
             _dir: dir,
         })
     }
@@ -641,18 +654,45 @@ impl Snapshot {
         Some(checkout::base_text(std::fs::read(&file).ok()?))
     }
 
-    /// Whether `value` occurs verbatim in a tracked file, and in a doc file.
-    pub fn occurrences(&self, value: &str) -> (bool, bool) {
-        let found = |pathspecs: &[&str]| {
-            let mut args = vec!["grep", "-q", "-F", "-I", "-e", value, "--"];
-            args.extend_from_slice(pathspecs);
-            git(&self.root, &args).is_ok()
+    /// Search only tracked facts with the core's whole-token ERE. A git error is
+    /// retryable; only exit status 1 is a definitive miss.
+    pub fn occurrences(&self, pattern: &str) -> Option<(bool, bool)> {
+        let found = |pathspecs: Vec<String>| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&self.root)
+                .args(["grep", "-q", "-E", "-I", "-e", pattern, "--"])
+                .args(pathspecs)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .status()
+                .ok()?;
+            match status.code() {
+                Some(0) => Some(true),
+                Some(1) => Some(false),
+                _ => None,
+            }
         };
-        let in_repo = found(&[]);
-        let docs: Vec<&str> = self.doc_paths.iter().map(RepoPath::as_str).collect();
-        // A long doc list would overflow argv; chunk it.
-        let in_docs = in_repo && docs.chunks(500).any(found);
-        (in_repo, in_docs)
+        if !found(
+            self.not_facts
+                .iter()
+                .map(|glob| format!(":(exclude,glob){glob}"))
+                .collect(),
+        )? {
+            return Some((false, false));
+        }
+        for docs in self.doc_paths.chunks(500) {
+            if found(
+                docs.iter()
+                    .map(|p| format!(":(literal){}", p.as_str()))
+                    .collect(),
+            )? {
+                return Some((true, true));
+            }
+        }
+        Some((true, false))
     }
 }
 
@@ -1139,6 +1179,31 @@ mod tests {
         );
         let err = RepoRef::OriginDefault.pin(&r.local.path).unwrap_err();
         assert!(matches!(err, InputError::NoOriginDefault { .. }), "{err}");
+    }
+
+    #[test]
+    fn grounding_excludes_lockfiles_and_searches_literal_doc_paths() {
+        let r = repos();
+        let path = &r.local.path;
+        std::fs::create_dir_all(path.join("docs")).unwrap();
+        std::fs::write(
+            path.join("docs/[id].mdx"),
+            "make deploy-login-check\nmake docs",
+        )
+        .unwrap();
+        std::fs::write(path.join("pnpm-lock.yaml"), "lock-only-value").unwrap();
+        commit_at(path, "# Agents", "2025-01-01T00:00:00Z");
+        let snapshot = snapshot_of(path);
+        assert_eq!(
+            snapshot.occurrences("make deploy-login([^a-z-]|$)"),
+            Some((false, false))
+        );
+        assert_eq!(
+            snapshot.occurrences("lock-only-value"),
+            Some((false, false))
+        );
+        assert_eq!(snapshot.occurrences("make docs"), Some((true, true)));
+        assert_eq!(snapshot.occurrences("["), None);
     }
 
     #[test]

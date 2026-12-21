@@ -14,10 +14,7 @@ import {
 } from "@/models/nocturne-evidence";
 import type { NocturneRunLease } from "@/models/nocturne-write";
 import { coreThresholds } from "@/services/nocturne-settings";
-import type {
-  NocturneEntryIdFloor,
-  NocturnePromptHash,
-} from "@/types/nocturne";
+import type { NocturnePromptHash } from "@/types/nocturne";
 import type { CodingSessionMinerState } from "@/types/session-upload";
 import {
   type NocturneDecisions,
@@ -92,7 +89,7 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 // === internal ===
 
 /** Calls for one part: an answer with no JSON is asked once more. */
-const ATTEMPTS = 2;
+const ATTEMPTS = nocturneCore.minerAttempts();
 /** The characters of the first prompt that name a session with no title. */
 const TITLE_CHARS = 120;
 /**
@@ -319,7 +316,7 @@ type PendingReview = {
   promptHashes: NocturnePromptHash[];
   read: NocturnePieceRead;
   day: string;
-  plan: Extract<Wire.MinerPlan, { plan: "continue" | "fresh" }>;
+  plan: Extract<Wire.ReviewCommand, { command: "review" }>;
   prompt: Wire.Prompt;
   prev: Wire.Record | null;
   floor: Wire.NextIds | null;
@@ -353,17 +350,17 @@ async function planPiece(
   const read = await nocturneEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
   const encoded = nocturneCore.encodePiece(piece);
-  const plan = nocturneCore.minerPlan(
-    encoded,
-    session.thresholds,
-    before?.checkpoint ?? null,
-    session.decisions.kind === "enabled" ? "active" : "off",
-  );
-
-  switch (plan.plan) {
-    case "up_to_date":
+  const plan = nocturneCore.reviewPiece(encoded, {
+    thresholds: session.thresholds,
+    checkpoint: before?.checkpoint ?? null,
+    record: before?.record ?? null,
+    floor: { task: read.idFloor?.t ?? 0, problem: read.idFloor?.p ?? 0 },
+    triage: session.decisions.kind === "enabled" ? "active" : "off",
+  });
+  switch (plan.command) {
+    case "reuse":
       return null;
-    case "too_short": {
+    case "supersede": {
       // Only a record the Miner wrote: one a person's CLI sent stays.
       if (!before?.record) return null;
       delete state.pieces[piece.id];
@@ -374,9 +371,8 @@ async function planPiece(
       });
       return null;
     }
-    case "continue":
-    case "fresh": {
-      const prev = plan.plan === "continue" ? (before?.record ?? null) : null;
+    case "review": {
+      const prev = plan.continuing ? (before?.record ?? null) : null;
       const pending: PendingReview = {
         piece: {
           id: piece.id,
@@ -391,12 +387,9 @@ async function planPiece(
         read,
         day,
         plan,
-        prompt: nocturneCore.minerPrompt(encoded, plan.part, prev),
+        prompt: plan.prompt,
         prev,
-        floor:
-          plan.plan === "fresh"
-            ? idFloorOf(before?.record ?? null, read.idFloor)
-            : null,
+        floor: plan.floor,
         triage: null,
       };
       return triaged(session, pending, signal);
@@ -420,9 +413,7 @@ async function triaged(
   const result = await triagePiece({
     client: session.decisions.client,
     // What the Miner reads of the part, without the record it goes on from.
-    rendered: prev
-      ? nocturneCore.minerPrompt(pending.encoded, pending.plan.part, null).user
-      : pending.prompt.user,
+    rendered: pending.plan.triage_prompt ?? pending.prompt.user,
     renderVersion: session.version,
     kept: before?.triage,
     // An empty record would erase what the stored record holds, whatever
@@ -627,21 +618,6 @@ async function answer(params: {
   throw new Error("The model's answer held no JSON object", {
     cause: failure,
   });
-}
-
-/**
- * Past every id the piece's last record gave: its own next ids, and the
- * stored record's floor.
- */
-function idFloorOf(
-  record: Wire.Record | null,
-  stored: NocturneEntryIdFloor | null,
-): Wire.NextIds {
-  const next = record?.next_ids;
-  return {
-    task: Math.max(next?.task ?? 0, stored?.t ?? 0),
-    problem: Math.max(next?.problem ?? 0, stored?.p ?? 0),
-  };
 }
 
 /**

@@ -415,6 +415,28 @@
       "name": "triage",
       "type": "text",
       "notNull": false
+    },
+    {
+      "name": "miner_state",
+      "type": "text",
+      "notNull": false
+    },
+    {
+      "name": "entry_id_floor",
+      "type": "text",
+      "notNull": true
+    }
+  ],
+  "nocturne_run_insights": [
+    {
+      "name": "run_id",
+      "type": "text",
+      "notNull": true
+    },
+    {
+      "name": "insight_id",
+      "type": "text",
+      "notNull": true
     }
   ],
   "nocturne_runs": [
@@ -517,6 +539,11 @@
       "name": "updated_at",
       "type": "text",
       "notNull": true
+    },
+    {
+      "name": "state",
+      "type": "text",
+      "notNull": false
     }
   ],
   "nocturne_settings": [

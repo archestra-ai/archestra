@@ -220,13 +220,13 @@ async function route(params: {
   for (const candidate of candidatesOf(insight)) {
     const answer = corpus.ask(insight, candidate.scope);
     const newest = insight.days.at(-1) ?? run.now;
-    const weighed = nocturneCore.weigh({
+    const inputs = {
       support: answer.support,
       distinct_users: insight.owners.length,
       distinct_days: insight.days.length,
       age_days: daysBetween(newest, run.now),
       frictions: answer.frictions,
-    });
+    };
     // A dismissed proposal leaves other changes of the insight open: the
     // sink holds that intent back at resolve_target.
     const dismissed = (await feedback.get(insight.repo)).dismissed.some(
@@ -237,25 +237,23 @@ async function route(params: {
           intentOf(insight),
         ),
     );
-    const verdict = nocturneCore.eligibility({
-      repo: insight.repo
-        ? { bound: { uploaders: answer.stats.users } }
-        : "unbound",
-      workflow: candidate.workflow,
-      distinct_users: insight.owners.length,
-      distinct_days: insight.days.length,
-      weight: weighed.weight,
-      dismissal: dismissed ? "dismissed" : "active",
-      team_people: teamPeople,
-    });
-    if ("eligible" in verdict) {
-      // D50: one agent per repository, whatever its insights' people;
-      // the sink keeps a change of too few people out of the repository.
+    const plan = nocturneCore.planCandidate(
+      {
+        inputs,
+        repo: insight.repo
+          ? { bound: { uploaders: answer.stats.users } }
+          : "unbound",
+        workflow: candidate.workflow,
+        dismissal: dismissed ? "dismissed" : "active",
+      },
+      teamPeople,
+    );
+    if (plan) {
       return {
         plan: {
-          weight: weighed.weight,
-          budgetTokens: weighed.budget_tokens,
-          audience: verdict.eligible,
+          weight: plan.weight,
+          budgetTokens: plan.budget_tokens,
+          audience: plan.audience,
         },
         scope: {
           key: candidate.key,
@@ -382,16 +380,13 @@ async function pin(params: {
     owners,
     input: {
       corpus_stats: corpus,
-      insights: index
-        .map((item): InsightBrief => ({
+      insights: nocturneCore.orderBrief(
+        index.map((item): InsightBrief => ({
           ...item,
           weight: plans[item.insight_id].weight,
           budget_tokens: plans[item.insight_id].budgetTokens,
-        }))
-        .sort(
-          (a, b) =>
-            b.weight - a.weight || a.insight_id.localeCompare(b.insight_id),
-        ),
+        })),
+      ),
       budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
       org_instructions: params.steering.organization,

@@ -147,7 +147,14 @@ impl McpTools {
         if let Some(observer) = &self.observer {
             observer.result(&id, name, &text, is_error);
         }
-        if name == FINISH_TOOL && !is_error {
+        // Claude Code drives its own model turns. Observe each tool result here
+        // just as RelayClient does for nitpicker, including a partial finish.
+        let finished = name == FINISH_TOOL;
+        let stuck = self
+            .link
+            .observe_finish_turn(finished && is_error)
+            .is_some();
+        if stuck || (finished && !is_error) {
             self.finished.notify_one();
         }
         Ok(tool_result(text, is_error))

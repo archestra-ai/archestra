@@ -4,7 +4,7 @@
 //! dismissed insights, and the proposals that landed. Here every label and apply is the one
 //! person's, and an apply that is done and not undone is what a merged pull request is there.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use nocturne_core::CanonicalRepo;
 use nocturne_core::corpus::PieceKey;
@@ -41,53 +41,7 @@ impl Feedback {
     }
 }
 
-/// What an item rests on, as `sameIntent` compares it: its pieces, and the prompts behind its
-/// entries when every piece knows its own.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Intent {
-    pub pieces: BTreeSet<String>,
-    pub prompts: Option<BTreeSet<String>>,
-}
-
-impl Intent {
-    /// An item's intent from its pieces and the prompts known of each.
-    pub fn of<'a>(
-        pieces: impl IntoIterator<Item = &'a str>,
-        prompts: &BTreeMap<&str, Option<&BTreeSet<String>>>,
-    ) -> Self {
-        let pieces: BTreeSet<String> = pieces.into_iter().map(str::to_owned).collect();
-        let known: Option<BTreeSet<String>> = match pieces.is_empty() {
-            true => None,
-            false => pieces
-                .iter()
-                .map(|p| prompts.get(p.as_str()).copied().flatten())
-                .try_fold(BTreeSet::new(), |mut all, own| {
-                    let own = own.filter(|o| !o.is_empty())?;
-                    all.extend(own.iter().cloned());
-                    Some(all)
-                }),
-        };
-        Self {
-            pieces,
-            prompts: known,
-        }
-    }
-}
-
-/// D25: two items mean the same when they rest mostly on the same prompts (a Jaccard index of
-/// at least one half) when both know theirs, else on the same pieces.
-pub fn same_intent(a: &Intent, b: &Intent) -> bool {
-    match (&a.prompts, &b.prompts) {
-        (Some(x), Some(y)) => mostly_shared(x, y),
-        _ => mostly_shared(&a.pieces, &b.pieces),
-    }
-}
-
-fn mostly_shared(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
-    let shared = a.intersection(b).count();
-    let union = a.len() + b.len() - shared;
-    union > 0 && 2 * shared >= union
-}
+pub use nocturne_core::pipeline::{Intent, same_intent};
 
 /// One scope's feedback.
 #[derive(Debug, Default)]

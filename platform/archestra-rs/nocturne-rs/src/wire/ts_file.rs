@@ -87,6 +87,12 @@ fn generate() -> String {
     // those another one declares.
     d.visit::<Session>();
     d.visit::<MinerPlan>();
+    d.visit::<nocturne_core::pipeline::ScopeStatus>();
+    d.visit::<nocturne_core::pipeline::CuratorNotice>();
+    d.visit::<nocturne_core::pipeline::Submission>();
+    d.visit::<nocturne_core::pipeline::SubmissionCommand>();
+    d.visit::<nocturne_core::pipeline::ReviewState>();
+    d.visit::<nocturne_core::pipeline::ReviewCommand>();
     d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();
     d.visit::<EntryOrigin>();
@@ -96,6 +102,15 @@ fn generate() -> String {
     d.visit::<GrouperLaneInput>();
     d.visit::<ConsolidateInsight>();
     d.visit::<ConsolidateMerge>();
+    d.visit::<nocturne_core::pipeline::Candidate>();
+    d.visit::<nocturne_core::pipeline::CuratorPlan>();
+    d.visit::<nocturne_core::pipeline::GroupAttempt>();
+    d.visit::<nocturne_core::pipeline::GroupCommand>();
+    d.visit::<nocturne_core::pipeline::Consolidation>();
+    d.visit::<nocturne_core::pipeline::ConsolidationCall>();
+    d.visit::<nocturne_core::evidence::WeightedInsight>();
+    d.visit::<nocturne_core::identity::AssignEntries>();
+    d.visit::<nocturne_core::identity::AssignedEntries>();
     d.visit::<Call>();
     d.visit::<CorpusRequest>();
     d.visit::<CorpusAnswer>();

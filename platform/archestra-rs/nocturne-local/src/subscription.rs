@@ -492,6 +492,7 @@ fn claude_reply(output: &Output, turn: bool) -> Result<ChatReply, LlmError> {
         false => (text, Vec::new()),
     };
     Ok(ChatReply {
+        truncated: false,
         content,
         tool_calls,
         usage,
@@ -542,6 +543,7 @@ fn codex_reply(output: &Output, answer: String, turn: bool) -> Result<ChatReply,
         false => (text, Vec::new()),
     };
     Ok(ChatReply {
+        truncated: false,
         content,
         tool_calls,
         usage,

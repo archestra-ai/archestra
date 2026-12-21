@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import { assignEntries } from "@archestra/nocturne-rs";
+import type {
+  AssignedEntries,
+  AssignEntries,
+} from "@archestra/nocturne-rs/wire";
 import type {
   NocturneProblem,
   NocturneRecordFields,
@@ -909,54 +914,25 @@ function assignIds<E extends { id: string }>(params: {
   floor: NocturneEntryIdFloor;
 }): { entries: Array<E & { contentHash: string }>; kept: string[] } {
   const { kind, floor } = params;
-  const byHash = new Map<string, string[]>();
-  for (const entry of params.before) {
-    const hash = params.hash(entry);
-    byHash.set(hash, [...(byHash.get(hash) ?? []), entry.id]);
-  }
-  const ids: Array<string | null> = [];
-  const kept: string[] = [];
-  const taken = new Set<string>();
-  for (const entry of params.after) {
-    const same = byHash.get(params.hash(entry))?.shift();
-    if (same !== undefined) {
-      kept.push(same);
-      taken.add(same);
-    }
-    ids.push(same ?? null);
-  }
-  params.after.forEach((entry, k) => {
-    if (ids[k] !== null) return;
-    const parsed = parseEntryId(entry.id);
-    if (
-      parsed?.kind === kind &&
-      parsed.n >= floor[kind] &&
-      !taken.has(entry.id)
-    ) {
-      ids[k] = entry.id;
-      taken.add(entry.id);
-    }
-  });
-  let next = floor[kind];
-  for (const id of taken) {
-    next = Math.max(next, (parseEntryId(id)?.n ?? -1) + 1);
-  }
-  const entries = params.after.map((entry, k) => {
-    let id = ids[k];
-    if (id === null) {
-      id = `${kind}${next}`;
-      next += 1;
-    }
-    return { ...entry, id, contentHash: params.hash(entry) };
-  });
-  floor[kind] = next;
-  return { entries, kept };
-}
-
-function parseEntryId(id: string): { kind: "t" | "p"; n: number } | null {
-  const match = /^([tp])(\d+)$/.exec(id);
-  if (!match) return null;
-  return { kind: match[1] as "t" | "p", n: Number(match[2]) };
+  const identity = (entry: E) => ({ id: entry.id, hash: params.hash(entry) });
+  const input: AssignEntries = {
+    kind,
+    floor: floor[kind],
+    before: params.before.map(identity),
+    after: params.after.map(identity),
+  };
+  const assigned: AssignedEntries = JSON.parse(
+    assignEntries(JSON.stringify(input)),
+  );
+  floor[kind] = assigned.floor;
+  return {
+    entries: params.after.map((entry, i) => ({
+      ...entry,
+      id: assigned.ids[i],
+      contentHash: input.after[i].hash,
+    })),
+    kept: assigned.kept,
+  };
 }
 
 function taskHash(task: NocturneTask): string {

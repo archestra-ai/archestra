@@ -480,6 +480,18 @@ echo '{result}'
     const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":1200,"result":"Done.","usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":7}}"#;
 
     #[tokio::test]
+    async fn three_refused_finishes_stop_claude_like_the_relay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let body = format!("for i in 1 2 3; do call '{FINISH_EMPTY}'; done");
+        let program = fake_claude(tmp.path(), &body, RESULT);
+        let observer = Arc::new(Recorded::default());
+        let error = run_with_claude(input(), agent(tmp.path(), program, &observer))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, CuratorError::FinishLoop(_)), "{error:?}");
+    }
+
+    #[tokio::test]
     async fn the_outcome_is_the_finish_the_tools_accepted() {
         let tmp = tempfile::tempdir().unwrap();
         let seen = tmp.path().join("seen.txt");

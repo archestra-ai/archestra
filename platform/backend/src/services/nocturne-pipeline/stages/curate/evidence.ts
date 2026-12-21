@@ -142,24 +142,7 @@ export function scopeEvidence(
  * hashes match on replay.
  */
 export function renderEvidenceIndex(insights: InsightBrief[]): string {
-  const lines: string[] = [
-    `# Evidence Index (${insights.length} insights, sorted by weight desc)`,
-    "",
-  ];
-  for (const item of insights) {
-    lines.push(
-      `## ${item.insight_id} | weight=${item.weight.toFixed(2)} | budget=${item.budget_tokens} | kind=${item.kind} | sessions=${item.sessions} pieces=${item.pieces} days=${item.days}`,
-    );
-    lines.push(`file: ${item.evidence_file} (${item.evidence_lines} lines)`);
-    lines.push(`what: ${item.what.replace(/\s+/g, " ").trim()}`);
-    if (item.description.trim().length > 0) {
-      lines.push(
-        `description: ${item.description.replace(/\s+/g, " ").trim()}`,
-      );
-    }
-    lines.push("");
-  }
-  return lines.join("\n");
+  return nocturneCore.renderEvidenceIndex(insights);
 }
 
 /**

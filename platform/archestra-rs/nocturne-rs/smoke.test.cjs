@@ -607,5 +607,138 @@ assert.deepEqual(
   [1, 0],
 );
 
-assert.deepEqual([...called].sort(), Object.keys(native).sort(), "every export is invoked");
+const failed = { kind: "failed", personal: true, reason: "timeout" };
+const finish = (scopes) =>
+  JSON.parse(nocturne.finishCuration(JSON.stringify(scopes)));
+assert.equal(finish([]).kind, "none");
+assert.equal(finish([failed]).kind, "failed");
+assert.deepEqual(finish([failed, failed, { kind: "done" }]), {
+  kind: "some",
+  message:
+    "The curator could not finish 2 of 3 parts: 2 personal parts: timeout",
+});
+
+// Shared stage decisions exercise the same wire as the hosted runner.
+const submission = {
+  handoff: true,
+  personal: true,
+  handed_off: false,
+  pending: null,
+  proposed: null,
+};
+const check = () =>
+  JSON.parse(nocturne.checkSubmission(JSON.stringify(submission)));
+assert.equal(check().command, "check_pending");
+submission.pending = false;
+assert.equal(check().command, "check_fingerprint");
+submission.proposed = true;
+assert.equal(check().code, "duplicate_proposal");
+assert.equal(nocturne.minerAttempts(), 2);
+assert.equal(nocturne.minerConcurrency(), 20);
+assert.equal(nocturne.grouperConcurrency(), 12);
+const review = (checkpoint) =>
+  JSON.parse(
+    nocturne.reviewPiece(
+      pieceJson,
+      JSON.stringify({
+        checkpoint,
+        thresholds: JSON.parse(thresholds),
+        record: null,
+        triage: "off",
+        floor: { task: 3, problem: 4 },
+      }),
+    ),
+  );
+assert.deepEqual(review(null).prompt, prompt);
+assert.deepEqual(review(null).floor, { task: 3, problem: 4 });
+assert.equal(review(plan.checkpoint).command, "reuse");
+const assigned = JSON.parse(
+  nocturne.assignEntries(
+    JSON.stringify({
+      before: [{ id: "p0", hash: "a" }],
+      after: [{ id: "p0", hash: "b" }],
+      kind: "p",
+      floor: 1,
+    }),
+  ),
+);
+assert.deepEqual(assigned, { ids: ["p1"], kept: [], floor: 2 });
+const states = JSON.parse(
+  nocturne.prepareLanes(lanePlan, JSON.stringify(entries), "[]", thresholds),
+);
+assert.ok(
+  JSON.parse(nocturne.grouperNextCall(states[lanes[0].id])).prompt.user,
+);
+const reject = (previous, rejected) =>
+  JSON.parse(
+    nocturne.groupRejected(JSON.stringify({ id: "lane", previous, rejected })),
+  );
+assert.deepEqual(reject(null, "length"), { kind: "retry", previous: "length" });
+assert.equal(reject("length", "no_json").kind, "fail");
+const seed = {
+  id: "i-1",
+  kind: "problem",
+  what: "fix",
+  description: "build",
+  quotes: [],
+  entries: ["e1"],
+};
+const active = JSON.parse(
+  nocturne.afterLanes(JSON.stringify([seed]), "[]", []),
+);
+assert.deepEqual(active, [
+  { ...seed, existing: true, added: [], revised: false },
+]);
+const more = [
+  ...active,
+  { ...active[0], existing: false, id: "i-2", entries: ["e2"], added: ["e2"] },
+];
+const tasks = JSON.parse(
+  nocturne.planConsolidation(
+    JSON.stringify({
+      lane_repos: ["cross_repo", "cross_repo"],
+      entry_repos: { e1: null, e2: null },
+      insights: more,
+    }),
+  ),
+);
+assert.equal(tasks.length, 1);
+const folded = JSON.parse(
+  nocturne.finishConsolidation(
+    JSON.stringify(more),
+    JSON.stringify([{ keep: "i-1", drop: "i-2", description: null }]),
+  ),
+);
+assert.deepEqual(
+  folded.map((i) => [i.id, i.entries]),
+  [["i-1", ["e1", "e2"]]],
+);
+const intent = JSON.stringify({ pieces: ["a"], prompts: null });
+assert.equal(nocturne.sameIntent(intent, intent), true);
+const candidate = JSON.stringify({
+  inputs: {
+    support: { supporting: 3, eligible: 20 },
+    distinct_users: 2,
+    distinct_days: 3,
+    age_days: 2,
+    frictions: [friction],
+  },
+  repo: { bound: { uploaders: 2 } },
+  workflow: "repo_scoped",
+  dismissal: "active",
+});
+assert.deepEqual(JSON.parse(nocturne.planCandidate(candidate, 2)), {
+  ...weighed,
+  audience: "team",
+});
+const brief = nocturne.orderBrief(
+  JSON.stringify([{ ...rendered.index[0], ...weighed }]),
+);
+assert.ok(nocturne.renderEvidenceIndex(brief).includes("/evidence/i-1.md"));
+
+assert.deepEqual(
+  [...called].sort(),
+  Object.keys(native).sort(),
+  "every export is invoked",
+);
 console.log("nocturne-rs smoke ok");

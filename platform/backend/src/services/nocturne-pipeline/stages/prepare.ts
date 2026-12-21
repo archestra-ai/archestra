@@ -254,29 +254,15 @@ function laneStates(params: {
   thresholds: Wire.Thresholds;
 }): Record<string, LaneProgress> {
   const { insights, table, thresholds } = params;
-  const byId = new Map(table.entries.map((entry) => [entry.id, entry]));
-  const entriesOf = (ids: string[]) => ids.flatMap((id) => byId.get(id) ?? []);
-  const lanes: Record<string, LaneProgress> = {};
-  for (const lane of params.plan.lanes) {
-    const shown = [...lane.insights, ...lane.secondary_insights];
-    lanes[lane.id] = {
-      state: nocturneCore.grouperStart({
-        lane: lane.id,
-        insights: lane.insights.map((id) => ({ id, ...insights[id] })),
-        secondary_insights: lane.secondary_insights.map((id) => ({
-          id,
-          ...insights[id],
-        })),
-        members: entriesOf([
-          ...new Set(shown.flatMap((id) => insights[id].entries)),
-        ]),
-        earlier: entriesOf(lane.earlier),
-        unseen: entriesOf(lane.unseen),
-        thresholds,
-      }),
-    };
-  }
-  return lanes;
+  const states = nocturneCore.prepareLanes(
+    params.plan,
+    table.entries,
+    Object.entries(insights).map(([id, i]) => ({ id, ...i })),
+    thresholds,
+  );
+  return Object.fromEntries(
+    Object.entries(states).map(([id, state]) => [id, { state }]),
+  );
 }
 
 /**

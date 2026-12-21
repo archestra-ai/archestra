@@ -19,6 +19,7 @@ use super::types::{
     RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem,
     StoredSettings, StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
 };
+use super::types::{GroupHistory, MinerState, PreviousReview};
 use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
 use nocturne_core::decisions::{self, ReviewKey, Triage};
@@ -28,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_record_triage.sql"),
     include_str!("migrations/0003_settings_decisions.sql"),
+    include_str!("migrations/0004_incremental.sql"),
 ];
 
 pub struct SqliteStore {
@@ -696,6 +698,13 @@ fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
+fn next_number(id: &str) -> u32 {
+    id.get(1..)
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or_default()
+        .saturating_add(1)
+}
+
 fn ids(n: usize) -> Vec<String> {
     (0..n).map(|_| new_id()).collect()
 }
@@ -831,7 +840,7 @@ impl Store for SqliteStore {
             .prepare(
                 "SELECT i.id, i.what, i.kind,
                    (SELECT COUNT(*) FROM nocturne_insight_entries e WHERE e.insight_id = i.id)
-                 FROM nocturne_insights i WHERE i.updated_run_id = ?1
+                 FROM nocturne_insights i JOIN nocturne_run_insights ri ON ri.insight_id=i.id WHERE ri.run_id=?1
                  ORDER BY i.created_at, i.rowid",
             )
             .map_err(db)?;
@@ -917,20 +926,208 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    fn reviews(&self, pieces: &[&str]) -> Result<BTreeMap<String, PreviousReview>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, session_id, tasks, problems, triage, miner_state, entry_id_floor
+             FROM nocturne_records WHERE user_id = ?1
+               AND session_id IN (SELECT value FROM json_each(?2))",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map(params![OWNER, to_json(&pieces)?], |r| {
+                let tasks: Vec<StoredTask> = json_col(r, 2)?;
+                let problems: Vec<StoredProblem> = json_col(r, 3)?;
+                let state: Option<MinerState> = json_col(r, 5)?;
+                let mut floor: nocturne_core::NextIds = json_col(r, 6)?;
+                let positions = |id: &str| {
+                    state
+                        .as_ref()
+                        .and_then(|s| s.positions.get(id))
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                let mut record = nocturne_core::Record::default();
+                for t in tasks {
+                    floor.task = floor.task.max(next_number(&t.id));
+                    record.tasks.push(nocturne_core::Task {
+                        prompts: positions(&t.id),
+                        id: t.id,
+                        did: t.did,
+                        skill: t.skill.unwrap_or_default(),
+                        steps: t.steps,
+                        ..Default::default()
+                    });
+                }
+                for p in problems {
+                    floor.problem = floor.problem.max(next_number(&p.id));
+                    record.problems.push(nocturne_core::Problem {
+                        prompts: positions(&p.id),
+                        id: p.id,
+                        what: p.what,
+                        quote: p.quote.unwrap_or_default(),
+                        skill: p.skill.unwrap_or_default(),
+                        needed: p.needed.unwrap_or_default(),
+                        ..Default::default()
+                    });
+                }
+                record.next_ids = floor;
+                Ok((
+                    r.get(1)?,
+                    PreviousReview {
+                        id: r.get(0)?,
+                        record,
+                        checkpoint: state.map(|s| s.checkpoint),
+                        triage: json_col(r, 4)?,
+                    },
+                ))
+            })
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)
+    }
+
+    fn supersede(
+        &self,
+        pieces: &[String],
+        cuts: &BTreeMap<String, BTreeSet<String>>,
+    ) -> Result<(), StoreError> {
+        if pieces.is_empty() && cuts.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction().map_err(db)?;
+        let mut pieces = pieces.to_vec();
+        {
+            let mut stmt = tx
+                .prepare("SELECT session_id FROM nocturne_records WHERE user_id=?1")
+                .map_err(db)?;
+            for row in stmt
+                .query_map([OWNER], |r| r.get::<_, String>(0))
+                .map_err(db)?
+            {
+                let key = row.map_err(db)?;
+                let session = nocturne_core::evidence::base_session(&key);
+                if cuts
+                    .get(session)
+                    .is_some_and(|current| !current.contains(&key))
+                {
+                    pieces.push(key);
+                }
+            }
+        }
+        for piece in pieces {
+            if let Some(id) = tx
+                .query_row(
+                    "SELECT id FROM nocturne_records WHERE user_id=?1 AND session_id=?2",
+                    params![OWNER, piece],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(db)?
+            {
+                remove_record(&tx, &id)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
+    fn group_history(&self, records: &BTreeMap<usize, String>) -> Result<GroupHistory, StoreError> {
+        use nocturne_core::{grouper::LaneInsight, partition::InsightId};
+        let conn = self.conn();
+        let seen = conn
+            .query_row(
+                "SELECT state FROM nocturne_runs
+             WHERE status = 'done' AND state IS NOT NULL ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| json_col(r, 0),
+            )
+            .optional()
+            .map_err(db)?
+            .unwrap_or_default();
+        let by_record: BTreeMap<_, _> = records.iter().map(|(i, id)| (id.clone(), *i)).collect();
+        let mut stmt = conn
+            .prepare(
+                "SELECT i.id, i.kind, i.what, i.description, i.quotes, e.record_id, e.entry_id
+             FROM nocturne_insights i JOIN nocturne_insight_entries e ON e.insight_id = i.id
+             WHERE e.record_id IN (SELECT key FROM json_each(?1))
+             ORDER BY i.created_at, i.id, e.record_id, e.entry_id",
+            )
+            .map_err(db)?;
+        let mut rows = stmt.query([to_json(&by_record)?]).map_err(db)?;
+        let mut insights: Vec<LaneInsight> = Vec::new();
+        while let Some(row) = rows.next().map_err(db)? {
+            let id: String = row.get(0).map_err(db)?;
+            if insights.last().is_none_or(|i| i.id.0 != id) {
+                let quotes: Vec<InsightQuote> = json_col(row, 4).map_err(db)?;
+                insights.push(LaneInsight {
+                    id: InsightId(id),
+                    kind: match row.get::<_, String>(1).map_err(db)?.as_str() {
+                        "problem" => nocturne_core::InsightKind::Problem,
+                        _ => nocturne_core::InsightKind::Chore,
+                    },
+                    what: row.get(2).map_err(db)?,
+                    description: row.get(3).map_err(db)?,
+                    entries: Vec::new(),
+                    quotes: quotes
+                        .into_iter()
+                        .filter_map(|q| {
+                            let i = by_record.get(&q.record_id)?;
+                            Some(nocturne_core::InsightQuote {
+                                entry: format!("s{i}:{}", q.entry_id),
+                                piece: q.record_id,
+                                text: q.text,
+                            })
+                        })
+                        .collect(),
+                });
+            }
+            let record: String = row.get(5).map_err(db)?;
+            let entry: String = row.get(6).map_err(db)?;
+            if let (Some(i), Some(insight)) = (by_record.get(&record), insights.last_mut()) {
+                insight.entries.push(format!("s{i}:{entry}"));
+            }
+        }
+        Ok(GroupHistory { insights, seen })
+    }
+
+    fn save_seen(&self, run: &str, seen: &BTreeSet<String>) -> Result<(), StoreError> {
+        self.conn()
+            .execute(
+                "UPDATE nocturne_runs SET state=?1 WHERE id=?2",
+                params![to_json(seen)?, run],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
         let mut out = Vec::with_capacity(records.len());
         for r in records {
+            let withdrawn:bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM nocturne_tombstones WHERE user_id = ?1 AND piece_key = ?2)",
+                params![OWNER,r.session_id], |row|row.get(0),
+            ).map_err(db)?;
+            if withdrawn {
+                return Err(StoreError::NotFound);
+            }
+            let previous = tx.query_row(
+                "SELECT tasks, problems FROM nocturne_records WHERE user_id = ?1 AND session_id = ?2",
+                params![OWNER, r.session_id],
+                |row|Ok((json_col::<Vec<StoredTask>>(row,0)?,json_col::<Vec<StoredProblem>>(row,1)?)),
+            ).optional().map_err(db)?;
             let id: String = tx
                 .query_row(
-                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
+                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage, miner_state, entry_id_floor)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16)
                      ON CONFLICT (user_id, session_id) DO UPDATE SET repo = excluded.repo, project = excluded.project, day = excluded.day,
                        title = excluded.title, prompts_reviewed = excluded.prompts_reviewed, miner_version = excluded.miner_version,
                        tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at,
-                       triage = excluded.triage
+                       triage = excluded.triage, miner_state = excluded.miner_state,
+                       entry_id_floor = excluded.entry_id_floor
                      RETURNING id",
                     params![
                         new_id(),
@@ -946,11 +1143,61 @@ impl Store for SqliteStore {
                         to_json(&r.problems)?,
                         r.friction,
                         now,
-                        r.triage.as_ref().map(to_json).transpose()?
+                        r.triage.as_ref().map(to_json).transpose()?,
+                        r.state.as_ref().map(to_json).transpose()?,
+                        to_json(&r.floor)?,
                     ],
                     |row| row.get(0),
                 )
                 .map_err(db)?;
+            if let Some((tasks, problems)) = previous {
+                // An id alone is insufficient for older records and direct writes.
+                // Prompt attribution may improve without changing the observation.
+                let tasks = tasks
+                    .iter()
+                    .filter(|old| {
+                        r.tasks.iter().any(|new| {
+                            new.id == old.id
+                                && new.did == old.did
+                                && new.skill == old.skill
+                                && new.steps == old.steps
+                        })
+                    })
+                    .map(|t| &t.id);
+                let problems = problems
+                    .iter()
+                    .filter(|old| {
+                        r.problems.iter().any(|new| {
+                            new.id == old.id
+                                && new.what == old.what
+                                && new.quote == old.quote
+                                && new.needed == old.needed
+                                && new.skill == old.skill
+                        })
+                    })
+                    .map(|p| &p.id);
+                let kept = to_json(&tasks.chain(problems).collect::<Vec<_>>())?;
+                let dropped = tx
+                    .execute(
+                        "DELETE FROM nocturne_insight_entries WHERE record_id=?1
+                     AND entry_id NOT IN (SELECT value FROM json_each(?2))",
+                        params![id, kept],
+                    )
+                    .map_err(db)?;
+                if dropped > 0 {
+                    tx.execute(
+                        "UPDATE nocturne_insights SET quotes=(
+                           SELECT json_group_array(json(q.value)) FROM json_each(nocturne_insights.quotes) q
+                           WHERE json_extract(q.value,'$.recordId')<>?1
+                              OR json_extract(q.value,'$.entryId') IN (SELECT value FROM json_each(?2))
+                         ), no_change=NULL
+                         WHERE EXISTS(SELECT 1 FROM json_each(nocturne_insights.quotes) q
+                                      WHERE json_extract(q.value,'$.recordId')=?1)",
+                        params![id,kept]).map_err(db)?;
+                    tx.execute("DELETE FROM nocturne_insights WHERE NOT EXISTS
+                        (SELECT 1 FROM nocturne_insight_entries e WHERE e.insight_id=nocturne_insights.id)",[]).map_err(db)?;
+                }
+            }
             out.push(id);
         }
         tx.commit().map_err(db)?;
@@ -965,12 +1212,24 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        let out = ids(insights.len());
+        let out: Vec<_> = insights
+            .iter()
+            .map(|i| i.existing.clone().unwrap_or_else(new_id))
+            .collect();
         for (id, i) in out.iter().zip(insights) {
             tx.execute(
                 "INSERT INTO nocturne_insights (id, what, kind, description, quotes, created_run_id, updated_run_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)",
-                params![id, i.what, i.kind, i.description, to_json(&i.quotes)?, run_id, now],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                 description=CASE WHEN ?8 THEN excluded.description ELSE nocturne_insights.description END,
+                 quotes=CASE WHEN ?8 THEN excluded.quotes ELSE nocturne_insights.quotes END,
+                 updated_run_id=excluded.updated_run_id, updated_at=excluded.updated_at, no_change=NULL",
+                params![id, i.what, i.kind, i.description, to_json(&i.quotes)?, run_id, now,i.revised],
+            )
+            .map_err(db)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO nocturne_run_insights (run_id,insight_id) VALUES (?1,?2)",
+                params![run_id, id],
             )
             .map_err(db)?;
             for e in &i.entries {
@@ -1209,7 +1468,7 @@ impl Store for SqliteStore {
             // The last run that made insights, a finished one first.
             None => conn
                 .query_row(
-                    "SELECT r.id FROM nocturne_runs r WHERE EXISTS (SELECT 1 FROM nocturne_insights i WHERE i.updated_run_id = r.id)
+                    "SELECT r.id FROM nocturne_runs r WHERE EXISTS (SELECT 1 FROM nocturne_run_insights i WHERE i.run_id = r.id)
                      ORDER BY CASE r.status WHEN 'done' THEN 1 ELSE 0 END DESC, r.seq DESC LIMIT 1",
                     [],
                     |r| r.get(0),
@@ -1222,7 +1481,7 @@ impl Store for SqliteStore {
         };
         let mut stmt = conn
             .prepare(
-                "SELECT id FROM nocturne_insights WHERE updated_run_id = ?1 ORDER BY created_at, id",
+                "SELECT i.id FROM nocturne_insights i JOIN nocturne_run_insights ri ON ri.insight_id=i.id WHERE ri.run_id=?1 ORDER BY i.created_at,i.id",
             )
             .map_err(db)?;
         let found: Vec<String> = stmt
@@ -1554,6 +1813,36 @@ impl Store for SqliteStore {
             )
             .map_err(db)?;
         Ok(())
+    }
+
+    fn proposal_history(&self) -> Result<super::types::ProposalHistory, StoreError> {
+        let conn = self.conn();
+        let mut fingerprints = conn
+            .prepare(
+                "SELECT scope, fingerprint FROM nocturne_proposals WHERE fingerprint IS NOT NULL",
+            )
+            .map_err(db)?;
+        let mut pending = conn
+            .prepare(
+                "SELECT p.intent_key FROM nocturne_proposals p
+             JOIN nocturne_runs r ON p.run_id=r.id
+             LEFT JOIN nocturne_labels l ON l.target_type='proposal' AND l.target_id=p.id
+             WHERE p.scope='personal' AND p.change_kind='handoff' AND p.intent_key IS NOT NULL
+               AND r.status='done' AND l.id IS NULL",
+            )
+            .map_err(db)?;
+        Ok(super::types::ProposalHistory {
+            fingerprints: fingerprints
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(db)?
+                .collect::<Result<_, _>>()
+                .map_err(db)?,
+            pending_handoffs: pending
+                .query_map([], |r| r.get(0))
+                .map_err(db)?
+                .collect::<Result<_, _>>()
+                .map_err(db)?,
+        })
     }
 
     fn bad_labels(&self) -> Result<Vec<BadLabel>, StoreError> {

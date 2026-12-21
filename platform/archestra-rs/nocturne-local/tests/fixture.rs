@@ -123,6 +123,7 @@ fn session_saying(path: &Path, cwd: &Path, day: &str, prompts: [&str; 2]) {
 
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
     ChatReply {
+        truncated: false,
         content: content.to_owned(),
         tool_calls,
         usage: Usage {
@@ -156,6 +157,7 @@ struct Scripted {
     repo: Vec<WireToolCall>,
     personal: Vec<WireToolCall>,
     turns: Mutex<(usize, usize)>,
+    group_replies: Mutex<std::collections::VecDeque<ChatReply>>,
     /// What each `resolve_target` call answered, as the agent passed it on.
     resolved: Arc<Mutex<Vec<Value>>>,
 }
@@ -187,6 +189,7 @@ impl Scripted {
             repo,
             personal,
             turns: Mutex::new((0, 0)),
+            group_replies: Mutex::default(),
             resolved: Arc::default(),
         }
     }
@@ -207,6 +210,9 @@ impl Llm for Scripted {
                 vec![],
             ),
             Stage::Grouper => {
+                if let Some(reply) = self.group_replies.lock().unwrap().pop_front() {
+                    return Ok(reply);
+                }
                 for piece in ["miner/0000.json", "miner/0001.json"] {
                     assert_eq!(self.written(piece)["outcome"], json!("record"));
                 }
@@ -917,6 +923,97 @@ async fn stored_run(
     (llm, result)
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn unchanged_sessions_reuse_evidence_and_still_run_the_curator() {
+    let fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("first")).await;
+    first.unwrap();
+    let original = store.insights(None, OwnerFilter::All).unwrap();
+    assert_eq!(original.len(), 1);
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("second")).await;
+    let second = second.unwrap();
+    assert_eq!(second.counts.proposals_routed, 0);
+    assert!(
+        second
+            .scopes
+            .iter()
+            .flat_map(|s| &s.log.rejected)
+            .any(|r| r.code == "duplicate_proposal")
+    );
+    let stats = llm.stats();
+    assert!(!stats.contains_key(&Stage::Miner));
+    assert!(!stats.contains_key(&Stage::Grouper));
+    assert!(stats[&Stage::Curator].calls > 0);
+    let active = store.insights(None, OwnerFilter::All).unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(original[0].id, active[0].id);
+    for run in store.runs().unwrap() {
+        assert_eq!(
+            store.insights(Some(&run.id), OwnerFilter::All).unwrap()[0].id,
+            original[0].id
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn appended_events_review_only_the_changed_piece_and_preserve_the_observation() {
+    use std::io::Write;
+    let fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("first")).await;
+    first.unwrap();
+    let original = store.insights(None, OwnerFilter::All).unwrap()[0]
+        .id
+        .clone();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(fixture.tmp.path().join("sessions/-demo/sess-a.jsonl"))
+        .unwrap();
+    writeln!(
+        file,
+        "{}",
+        json!({"type":"user","cwd":fixture.repo,
+        "timestamp":format!("{}T10:11:00Z",today().minus(1)),
+        "message":{"role":"user","content":"Please rerun with strict mode."}})
+    )
+    .unwrap();
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("second")).await;
+    second.unwrap();
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 1);
+    assert!(!llm.stats().contains_key(&Stage::Grouper));
+    let reviews = store.reviews(&["sess-a"]).unwrap();
+    let review = &reviews["sess-a"];
+    assert_eq!(review.checkpoint.as_ref().unwrap().events, 5);
+    assert_eq!(review.record.problems[0].id, "p0");
+    assert_eq!(store.insight(&original).unwrap().unwrap().entries.len(), 2);
+    let (llm, third) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("third")).await;
+    third.unwrap();
+    assert!(!llm.stats().contains_key(&Stage::Miner));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_truncated_json_and_a_non_json_answer_exhaust_the_same_grouper_retry() {
+    let fixture = fixture(None);
+    let scripted = Scripted::new(fixture.config.artifacts.root(), vec![]);
+    let mut cut = reply(r#"{"new":[],"into":[]}"#, vec![]);
+    cut.truncated = true;
+    scripted
+        .group_replies
+        .lock()
+        .unwrap()
+        .extend([cut, reply("not JSON", vec![])]);
+    let llm = Arc::new(Metered::new(scripted));
+    let result = pipeline::run(&fixture.config, llm.clone()).await;
+    assert!(
+        matches!(result,Err(pipeline::RunError::Grouper(ref message)) if message.contains("first hitting the output token limit"))
+    );
+    assert_eq!(llm.stats()[&Stage::Grouper].calls, 2);
+    assert!(!llm.stats().contains_key(&Stage::Curator));
+}
+
 /// A decision model that answers every triage with `probabilities` (friction, chore, sensitive)
 /// at a reported cost, and no score.
 async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
@@ -1016,8 +1113,7 @@ async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
 }
 
 /// The person's feedback reaches the next run's Curator: a proposal they said `bad` to comes
-/// back with its reason and holds the same change on the same evidence back, its insight is
-/// named dismissed, and a change they applied is one that landed.
+/// back with its reason. Dismissing the whole insight removes it before the next call.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run() {
     let fixture = fixture(None);
@@ -1043,9 +1139,6 @@ async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run(
         )
         .unwrap();
     store
-        .set_label(LabelTarget::Insight, &insight.id, LabelValue::Bad, "")
-        .unwrap();
-    store
         .set_apply(&proposal.id, ApplyState::Done, None)
         .unwrap();
 
@@ -1056,17 +1149,18 @@ async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run(
         &std::fs::read_to_string(out.join(format!("{}/input.json", Curating::Repo.dir()))).unwrap(),
     )
     .unwrap();
-    // Both labels, with the reason; within one millisecond their order is the label ids'.
-    let rejected = input["rejected_feedback"].as_array().unwrap();
-    assert_eq!(rejected.len(), 2, "{input}");
-    for item in [
-        json!({"change": null, "target": INSIGHT, "feedback": ""}),
-        json!({"change": "rule", "target": "~/.claude/CLAUDE.md", "feedback": "already in my notes"}),
-    ] {
-        assert!(rejected.contains(&item), "{input}");
-    }
-    assert_eq!(input["dismissed_insight_keys"], json!(["I001"]), "{input}");
+    assert_eq!(
+        input["rejected_feedback"],
+        json!([{"change":"rule","target":"~/.claude/CLAUDE.md","feedback":"already in my notes"}])
+    );
+    assert_eq!(input["dismissed_insight_keys"], json!([]), "{input}");
     // The repository scope's own proposals landed none: the applied one is the person's.
     assert_eq!(input["merged_proposals"], json!([]), "{input}");
     assert_eq!(second.counts.proposals_routed, 0, "{:?}", second.scopes);
+    store
+        .set_label(LabelTarget::Insight, &insight.id, LabelValue::Bad, "")
+        .unwrap();
+    let (llm, third) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-3")).await;
+    assert_eq!(third.unwrap().counts.scopes, 0);
+    assert!(!llm.stats().contains_key(&Stage::Curator));
 }

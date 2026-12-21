@@ -338,6 +338,165 @@ pub fn grouper_finish(state_json: String) -> napi::Result<String> {
     })
 }
 
+#[napi]
+pub fn prepare_lanes(
+    plan: String,
+    entries: String,
+    insights: String,
+    thresholds: String,
+) -> napi::Result<String> {
+    guarded(|| {
+        let entries: Vec<nocturne_core::Entry> = parse(&entries, "entries")?;
+        let active: Vec<nocturne_core::grouper::LaneInsight> = parse(&insights, "active insights")?;
+        let inputs = nocturne_core::pipeline::prepare_lanes(
+            &parse(&plan, "lane plan")?,
+            entries.iter(),
+            &active,
+            parse(&thresholds, "thresholds")?,
+        );
+        let mut lanes = std::collections::BTreeMap::new();
+        for input in inputs {
+            lanes.insert(input.lane.0.clone(), to_json(&GrouperState::new(input))?);
+        }
+        to_json(&lanes)
+    })
+}
+
+#[napi]
+pub fn after_lanes(
+    previous: String,
+    changes: String,
+    new_ids: Vec<String>,
+) -> napi::Result<String> {
+    guarded(|| {
+        let ids = new_ids.into_iter().map(nocturne_core::partition::InsightId);
+        let active = nocturne_core::pipeline::after_lanes(
+            parse(&previous, "active insights")?,
+            parse(&changes, "group changes")?,
+            ids,
+        )
+        .map_err(|e| WireError::invalid_input(e.to_string()))?;
+        to_json(&active)
+    })
+}
+
+#[napi]
+pub fn grouper_concurrency() -> u32 {
+    nocturne_core::pipeline::GROUPER_CONCURRENCY as u32
+}
+
+#[napi]
+pub fn finish_curation(scopes_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let scopes: Vec<nocturne_core::pipeline::ScopeStatus> =
+            parse(&scopes_json, "curator scope outcomes")?;
+        to_json(&nocturne_core::pipeline::finish_curation(&scopes))
+    })
+}
+
+#[napi]
+pub fn check_submission(state_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let state: nocturne_core::pipeline::Submission = parse(&state_json, "submission")?;
+        to_json(&state.advance())
+    })
+}
+
+#[napi]
+pub fn review_piece(session_json: String, state_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let session: Session = parse(&session_json, "session")?;
+        let state: nocturne_core::pipeline::ReviewState = parse(&state_json, "review state")?;
+        to_json(&state.advance(&session))
+    })
+}
+
+#[napi]
+pub fn miner_concurrency() -> u32 {
+    nocturne_core::pipeline::MINER_CONCURRENCY as u32
+}
+
+#[napi]
+pub fn miner_attempts() -> u32 {
+    nocturne_core::pipeline::MINER_ATTEMPTS as u32
+}
+
+#[napi]
+pub fn plan_candidate(input_json: String, team_people: u32) -> napi::Result<String> {
+    guarded(|| {
+        let candidate: nocturne_core::pipeline::Candidate =
+            parse(&input_json, "curator candidate")?;
+        to_json(&candidate.plan(TeamFloor::hosted(team_people), &WeightConfig::default())?)
+    })
+}
+
+#[napi]
+pub fn same_intent(left: String, right: String) -> napi::Result<bool> {
+    guarded(|| {
+        Ok(nocturne_core::pipeline::same_intent(
+            &parse(&left, "left intent")?,
+            &parse(&right, "right intent")?,
+        ))
+    })
+}
+
+#[napi]
+pub fn group_rejected(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let attempt: nocturne_core::pipeline::GroupAttempt = parse(&input_json, "group attempt")?;
+        to_json(&attempt.advance())
+    })
+}
+
+/// Preserve ids only for entries that still have their original content.
+#[napi]
+pub fn assign_entries(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: nocturne_core::identity::AssignEntries = parse(&input_json, "entry identities")?;
+        to_json(
+            &input
+                .assign()
+                .map_err(|e| WireError::invalid_input(e.to_string()))?,
+        )
+    })
+}
+
+/// Plan model calls across split lanes, in deterministic repository order.
+#[napi]
+pub fn plan_consolidation(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let plan: nocturne_core::pipeline::Consolidation = parse(&input_json, "consolidation")?;
+        to_json(&plan.calls())
+    })
+}
+
+#[napi]
+pub fn finish_consolidation(insights_json: String, merges_json: String) -> napi::Result<String> {
+    guarded(|| {
+        to_json(&nocturne_core::pipeline::consolidate(
+            parse(&insights_json, "insights")?,
+            parse(&merges_json, "merges")?,
+        ))
+    })
+}
+
+#[napi]
+pub fn order_brief(json: String) -> napi::Result<String> {
+    guarded(|| {
+        let mut items: Vec<nocturne_core::evidence::WeightedInsight> = parse(&json, "brief")?;
+        nocturne_core::evidence::order_brief(&mut items);
+        to_json(&items)
+    })
+}
+
+#[napi]
+pub fn render_evidence_index(json: String) -> napi::Result<String> {
+    guarded(|| {
+        let items: Vec<nocturne_core::evidence::WeightedInsight> = parse(&json, "brief")?;
+        Ok(nocturne_core::evidence::render_index(&items))
+    })
+}
+
 /// The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
 /// nothing can be consolidated.
 #[napi]

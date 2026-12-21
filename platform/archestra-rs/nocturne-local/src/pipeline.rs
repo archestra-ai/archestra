@@ -7,26 +7,34 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use nocturne_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
-use nocturne_core::eligibility::TeamFloor;
+use nocturne_core::eligibility::{Dismissal, RepoEvidence, TeamFloor, Workflow};
 use nocturne_core::evidence::{
     EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, InsightQuote,
     PieceEvidence, base_session, evidence,
 };
-use nocturne_core::grouper::{GrouperLaneOutput, InsightKey, merge};
+use nocturne_core::evidence::{WeightedInsight, order_brief, render_index};
+use nocturne_core::grouper::{GrouperLaneOutput, merge};
+use nocturne_core::grouper::{LaneInsight, parse_consolidate_answer};
+use nocturne_core::lanes::InsightFacts;
 use nocturne_core::lanes::{
     Embeddings, ItemVector, LaneConfig, LanePlan, LanesInput, LanesOutcome, plan_lanes,
 };
 use nocturne_core::partition::InsightId;
+use nocturne_core::pipeline::{
+    Candidate, GROUPER_CONCURRENCY, MINER_ATTEMPTS, after_lanes, prepare_lanes,
+};
+use nocturne_core::pipeline::{
+    Consolidation, GroupAttempt, GroupCommand, Rejection, RunInsight as ActiveInsight, consolidate,
+};
+use nocturne_core::pipeline::{MINER_CONCURRENCY, ReviewCommand, ReviewState};
 use nocturne_core::sink::{
-    BatchContext, ChangeKind, CorpusStats, IntentKey, LivePiece, OrgId, OwnerId, PersonalPath,
-    PromptHash,
+    BatchContext, CorpusStats, LivePiece, OrgId, OwnerId, PersonalPath, PromptHash,
 };
 use nocturne_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use nocturne_core::{
-    AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
-    InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Session,
-    Thresholds, TriagePolicy, curator_agent_system_prompt, miner_prompt, parse_miner_answer,
-    plan_review, sha256_hex,
+    AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperState, InsightKind,
+    MinerOutcome, NextIds, Prompt, PromptLabels, Record, Role, Session, Thresholds, TriagePolicy,
+    curator_agent_system_prompt, parse_miner_answer, sha256_hex,
 };
 use nocturne_curator_agent::ipc::{
     BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason,
@@ -40,7 +48,7 @@ use tokio_util::sync::CancellationToken;
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
 use crate::feedback::{Feedback, Intent, merged_proposals, same_intent, scope_feedback};
-use crate::host::{Relay, ScopeHost, ScopeLog};
+use crate::host::{Relay, RunLedger, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
     InputError, OWNER, PersonalSetup, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, bind_pieces,
@@ -149,6 +157,8 @@ pub enum RunError {
     Corpus(#[from] nocturne_core::corpus::CorpusError),
     #[error("cannot keep the run's results: {0}")]
     Store(#[from] StoreError),
+    #[error("Grouper failed: {0}")]
+    Grouper(String),
     #[error("stopped")]
     Stopped,
 }
@@ -281,6 +291,7 @@ pub struct RepoPinned {
 /// One mined piece: what the corpus and the sink need, the record if any.
 struct Mined {
     key: PieceKey,
+    checkpoint: Option<nocturne_core::MinerCheckpoint>,
     day: Day,
     remote: String,
     canonical: Option<CanonicalRepo>,
@@ -388,26 +399,86 @@ async fn run_stages<L: Llm>(
         Some(_) => TriagePolicy::Active,
         None => TriagePolicy::Off,
     };
+    let mut previous = match &writer {
+        Some(w) => w.store().reviews(
+            &set.pieces
+                .iter()
+                .map(|p| p.session.id.as_str())
+                .collect::<Vec<_>>(),
+        )?,
+        None => BTreeMap::new(),
+    };
+    let mut superseded = Vec::new();
     for piece in &set.pieces {
-        let plan = plan_review(&piece.session, &thresholds, None, policy);
+        let session = &piece.session;
+        let old = previous.remove(&session.id);
+        let kept = old.as_ref().and_then(|r| r.triage.clone());
+        let reusable = match &config.decisions {
+            None => true,
+            Some(client) => kept.as_ref().is_some_and(|t| {
+                t.identity.provider == client.provider() && t.identity.model == client.model()
+            }),
+        };
+        let state = ReviewState {
+            thresholds,
+            checkpoint: old
+                .as_ref()
+                .filter(|_| reusable)
+                .and_then(|o| o.checkpoint.clone()),
+            record: old.as_ref().map(|o| o.record.clone()),
+            floor: NextIds::default(),
+            triage: policy,
+        };
+        let plan = state.advance(session);
         let mut prompts_reviewed = 0;
+        let mut pending = None;
+        let mut triage = None;
         let outcome = match plan {
-            MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
-                let prompt = miner_prompt(&piece.session, part, None);
-                let labels = PromptLabels::of(&piece.session, part);
+            ReviewCommand::Review {
+                part,
+                checkpoint,
+                prompt,
+                triage_prompt,
+                continuing,
+                floor,
+            } => {
+                let before = state.record;
+                let labels = PromptLabels::of(session, part);
                 prompts_reviewed = labels.to.saturating_sub(labels.from);
+                pending = Some(checkpoint);
                 prompts.push(MinerJob {
                     index: mined.len(),
-                    piece: piece.session.id.clone(),
+                    piece: session.id.clone(),
                     prompt,
                     labels,
+                    before,
+                    continuing,
+                    kept,
+                    triage_prompt,
+                    floor,
                 });
                 PieceOutcome::Failed
             }
-            MinerPlan::TooShort | MinerPlan::UpToDate => PieceOutcome::TooShort,
+            ReviewCommand::Supersede => {
+                if old.is_some() {
+                    superseded.push(session.id.clone());
+                }
+                counts.pieces_too_short += 1;
+                PieceOutcome::TooShort
+            }
+            ReviewCommand::Reuse => {
+                let old =
+                    old.ok_or_else(|| StoreError::Corrupt("missing previous review".into()))?;
+                if let Some(w) = &mut writer {
+                    w.reuse(mined.len(), &session.id, &old.id);
+                }
+                triage = old.triage;
+                PieceOutcome::Record(old.record)
+            }
         };
         mined.push(Mined {
             key: PieceKey(piece.session.id.clone()),
+            checkpoint: pending,
             day: piece.day,
             remote: piece.remote.clone(),
             canonical: piece.canonical.clone(),
@@ -419,11 +490,13 @@ async fn run_stages<L: Llm>(
             title: piece.session.title.clone(),
             prompts_reviewed,
             outcome,
-            triage: None,
+            triage,
             prompt_hashes: prompt_hashes(&piece.session),
         });
     }
-    counts.pieces_too_short = mined.len() - prompts.len();
+    if let Some(w) = &writer {
+        w.store().supersede(&superseded, &set.cuts)?;
+    }
     if let Some(client) = &config.decisions {
         let triaging = Triaging {
             client,
@@ -522,7 +595,85 @@ async fn run_stages<L: Llm>(
         },
     )?;
 
-    let grouped = group(&llm, config, &thresholds, &entries, now, &mut counts).await?;
+    let mut history = writer
+        .as_ref()
+        .map(Writer::history)
+        .transpose()?
+        .unwrap_or_default();
+    for insight in &mut history.insights {
+        for quote in &mut insight.quotes {
+            if let Some((entry, _)) = entries.get(&quote.entry) {
+                quote.piece = entry.session.clone();
+            }
+        }
+    }
+    let mut seen = history.seen;
+    let grouped_entries: BTreeSet<_> = history
+        .insights
+        .iter()
+        .flat_map(|i| i.entries.iter())
+        .collect();
+    let mut earlier = Vec::new();
+    let mut unseen = Vec::new();
+    for (entry, _) in entries.values() {
+        let fresh = writer
+            .as_ref()
+            .and_then(|w| w.seen_key(&entry.id))
+            .is_none_or(|key| seen.insert(format!("{key}:{}", entry.content_hash.0)));
+        if grouped_entries.contains(&entry.id) {
+            continue;
+        }
+        if fresh {
+            unseen.push(entry.clone());
+        } else {
+            earlier.push(entry.clone());
+        }
+    }
+    let facts = history
+        .insights
+        .iter()
+        .filter_map(|i| {
+            let members = i
+                .entries
+                .iter()
+                .filter_map(|id| entries.get(id).map(|(e, _)| e));
+            let newest_day = members
+                .clone()
+                .filter_map(|e| Day::try_from(e.day.as_str()).ok())
+                .max()?;
+            let repos: BTreeSet<_> = members.map(|e| e.canonical_repo.clone()).collect();
+            Some(InsightFacts {
+                id: i.id.clone(),
+                canonical_repo: if repos.len() == 1 {
+                    repos.into_iter().next().flatten()
+                } else {
+                    None
+                },
+                newest_day,
+                kind: i.kind,
+                what: i.what.clone(),
+                description: i.description.clone(),
+                entries: i.entries.len() as u32,
+            })
+        })
+        .collect();
+    // Match the hosted planner when no embedding provider is configured.
+    let plan = plan_history(unseen, earlier, facts, now, |_| None)?;
+    let active = history
+        .insights
+        .into_iter()
+        .filter(|i| !plan.archived.contains(&i.id))
+        .collect();
+    let grouped = group(
+        &llm,
+        config,
+        &thresholds,
+        &entries,
+        plan,
+        active,
+        &mut counts,
+    )
+    .await?;
 
     // Each insight's evidence as the Curator reads it, and what the weight counts.
     let owner = UserId(OWNER.to_owned());
@@ -645,6 +796,8 @@ async fn run_stages<L: Llm>(
             .zip(&grouped)
             .zip(&kinds)
             .map(|((p, g), kind)| RunInsight {
+                existing: g.existing.then_some(g.id.0.as_str()),
+                revised: g.revised,
                 id: &p.evidence.id.0,
                 kind,
                 what: &g.what,
@@ -689,6 +842,14 @@ async fn run_stages<L: Llm>(
         None => Feedback::default(),
     };
     let curation = Curation {
+        ledger: Arc::new(Mutex::new(RunLedger {
+            history: writer
+                .as_ref()
+                .map(|w| w.store().proposal_history())
+                .transpose()?
+                .unwrap_or_default(),
+            ..Default::default()
+        })),
         llm: &llm,
         config,
         corpus: &corpus,
@@ -707,11 +868,52 @@ async fn run_stages<L: Llm>(
         feedback: &feedback,
     };
 
-    // A repo's insights go to its checkout's scope; the rest to the person's own setup.
+    // Prefer a usable repository checkout, then the person's own setup.
     let mut by_repo: BTreeMap<Option<CanonicalRepo>, Vec<&Prepared>> = BTreeMap::new();
     for p in &prepared {
-        let repo = p.repo.clone().filter(|r| snapshots.contains_key(r));
-        by_repo.entry(repo).or_default().push(p);
+        let sources = BTreeSet::from([p.repo.as_ref().map(|r| r.as_str().to_owned())]);
+        let feedback = scope_feedback(&feedback, p.repo.as_ref(), &sources);
+        let intent = p.intent();
+        let dismissal = if feedback
+            .dismissed_insights
+            .iter()
+            .any(|d| same_intent(&intent, d))
+        {
+            Dismissal::Dismissed
+        } else {
+            Dismissal::Active
+        };
+        for repo in p
+            .repo
+            .iter()
+            .filter(|r| snapshots.contains_key(*r))
+            .map(Some)
+            .chain([None])
+        {
+            let scope = repo
+                .cloned()
+                .map_or_else(|| Scope::Personal(owner.clone()), Scope::Repo);
+            let candidate = Candidate {
+                inputs: weigher.inputs(&scope, p),
+                repo: if p.repo.is_some() {
+                    RepoEvidence::Bound {
+                        uploaders: corpus.stats(&scope).users,
+                    }
+                } else {
+                    RepoEvidence::Unbound
+                },
+                workflow: if repo.is_some() {
+                    Workflow::RepoScoped
+                } else {
+                    Workflow::PersonalOnly
+                },
+                dismissal,
+            };
+            if matches!(candidate.plan(curation.floor, &weights), Ok(Some(_))) {
+                by_repo.entry(repo.cloned()).or_default().push(p);
+                break;
+            }
+        }
     }
     let personal = by_repo.remove(&None).unwrap_or_default();
     // With a floor of one the person alone is a team: repository scopes come first, and the
@@ -725,19 +927,10 @@ async fn run_stages<L: Llm>(
     );
     let mut outcomes = Vec::new();
     if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(
-            curation
-                .scope(None, &personal, Vec::new(), BTreeSet::new())
-                .await?,
-        );
+        outcomes.push(curation.scope(None, &personal, Vec::new()).await?);
     }
     for (repo, members) in &by_repo {
-        let handed_off = handed_off(&outcomes);
-        outcomes.push(
-            curation
-                .scope(repo.as_ref(), members, Vec::new(), handed_off)
-                .await?,
-        );
+        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await?);
     }
     if leftovers_go_personal {
         let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
@@ -755,14 +948,19 @@ async fn run_stages<L: Llm>(
             }
             false => {
                 let carried = carried.into_iter().collect();
-                let handed_off = handed_off(&outcomes);
-                outcomes.push(curation.scope(None, &members, carried, handed_off).await?);
+                outcomes.push(curation.scope(None, &members, carried).await?);
             }
         }
     }
 
     if let Some(w) = &writer {
         store_no_change(w, &outcomes)?;
+        if !matches!(
+            curator_notice(&outcomes),
+            nocturne_core::pipeline::CuratorNotice::Failed(_)
+        ) {
+            w.store().save_seen(w.run_id(), &seen)?;
+        }
     }
     counts.scopes = outcomes.len();
     let routed_ids: BTreeSet<&str> = outcomes
@@ -809,14 +1007,19 @@ async fn run_stages<L: Llm>(
     })
 }
 
-/// The issues the scopes so far handed off.
-fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
-    outcomes
+pub(crate) fn curator_notice(scopes: &[ScopeOutcome]) -> nocturne_core::pipeline::CuratorNotice {
+    use nocturne_core::pipeline::{ScopeStatus, finish_curation};
+    let statuses = scopes
         .iter()
-        .flat_map(|o| &o.log.routed)
-        .filter(|p| p.routed.change == ChangeKind::Handoff)
-        .map(|p| p.routed.intent_key.clone())
-        .collect()
+        .map(|s| match &s.failure {
+            Some(reason) => ScopeStatus::Failed {
+                personal: s.scope == "personal",
+                reason: reason.clone(),
+            },
+            None => ScopeStatus::Done,
+        })
+        .collect::<Vec<_>>();
+    finish_curation(&statuses)
 }
 
 pub(crate) fn kind_name(kind: InsightKind) -> &'static str {
@@ -829,8 +1032,12 @@ pub(crate) fn kind_name(kind: InsightKind) -> &'static str {
 /// The mined pieces' records, and the private ones withdrawn.
 /// Stores the mined piece `index`: its record, or its withdrawal when it was private.
 fn store_record(w: &mut Writer, index: usize, m: &Mined) -> Result<(), StoreError> {
+    let Some(checkpoint) = m.checkpoint.as_ref() else {
+        return Ok(());
+    };
     match &m.outcome {
         PieceOutcome::Record(record) => w.records(&[MinedRecord {
+            checkpoint,
             index,
             key: &m.key.0,
             record,
@@ -948,19 +1155,19 @@ struct Weigher<'a> {
 }
 
 impl Weigher<'_> {
-    fn weigh(&self, scope: &Scope, p: &Prepared) -> (f64, TokenBudget) {
+    fn inputs(&self, scope: &Scope, p: &Prepared) -> WeightInputs {
         let newest = p.days.last().copied().unwrap_or(self.now);
-        let w = weight(
-            &WeightInputs {
-                support: self.corpus.support(scope, &p.cited),
-                distinct_users: 1,
-                distinct_days: u32::try_from(p.days.len()).unwrap_or(u32::MAX),
-                age_days: self.now.days_since(newest) as f64,
-                frictions: self.corpus.frictions(scope, &p.cited),
-            },
-            &self.config,
-        )
-        .unwrap_or_else(|_| nocturne_core::weight::Weight::new(0.0).expect("0 is a weight"));
+        WeightInputs {
+            support: self.corpus.support(scope, &p.cited),
+            distinct_users: 1,
+            distinct_days: u32::try_from(p.days.len()).unwrap_or(u32::MAX),
+            age_days: self.now.days_since(newest) as f64,
+            frictions: self.corpus.frictions(scope, &p.cited),
+        }
+    }
+    fn weigh(&self, scope: &Scope, p: &Prepared) -> (f64, TokenBudget) {
+        let w = weight(&self.inputs(scope, p), &self.config)
+            .unwrap_or_else(|_| nocturne_core::weight::Weight::new(0.0).expect("0 is a weight"));
         (w.value(), self.config.budget(w))
     }
 }
@@ -982,6 +1189,7 @@ fn record_texts(record: &Record) -> String {
 
 /// What every scope's curation shares.
 struct Curation<'a, L> {
+    ledger: Arc<Mutex<RunLedger>>,
     llm: &'a Arc<Metered<L>>,
     config: &'a Config,
     corpus: &'a Corpus,
@@ -1000,14 +1208,12 @@ struct Curation<'a, L> {
 
 impl<L: Llm> Curation<'_, L> {
     /// Curates `members` in a repository's scope, or the person's own (`None`). `carried` names
-    /// the members a repository scope left over; `handed_off`, the issues earlier scopes handed
-    /// off.
+    /// the members a repository scope left over.
     async fn scope(
         &self,
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
-        handed_off: BTreeSet<IntentKey>,
     ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
@@ -1024,14 +1230,35 @@ impl<L: Llm> Curation<'_, L> {
                 .filter_map(|k| self.records.get(*k).cloned())
                 .collect(),
         });
-        let briefs: Vec<InsightBrief> = rendered
+        let mut index: Vec<_> = rendered
             .index
-            .iter()
+            .into_iter()
             .map(|facts| {
-                let (w, budget) = budgets
+                let (weight, budget) = budgets
                     .get(&facts.insight_id)
                     .copied()
                     .unwrap_or((0.0, TokenBudget(0)));
+                WeightedInsight {
+                    facts,
+                    weight,
+                    budget_tokens: budget.0,
+                }
+            })
+            .collect();
+        order_brief(&mut index);
+        let mut files = rendered.files;
+        let text = render_index(&index);
+        files.push(EvidenceFile {
+            path: "INDEX.md".into(),
+            lines: text.lines().count(),
+            text,
+        });
+        let briefs: Vec<InsightBrief> = index
+            .iter()
+            .map(|item| {
+                let facts = &item.facts;
+                let w = item.weight;
+                let budget = TokenBudget(item.budget_tokens);
                 let mut detail = match serde_json::to_value(facts) {
                     Ok(serde_json::Value::Object(detail)) => detail,
                     _ => JsonObject::new(),
@@ -1151,12 +1378,12 @@ impl<L: Llm> Curation<'_, L> {
             ctx,
             snapshot,
             ScopeWork {
+                ledger: Arc::clone(&self.ledger),
                 insights: briefs,
-                evidence: rendered.files,
+                evidence: files,
                 carried,
                 floor: self.floor,
                 modified: self.personal.modified.clone(),
-                handed_off,
                 rejected: fed.rejected,
                 dismissed,
                 merged: merged_proposals(self.feedback, repo),
@@ -1266,7 +1493,7 @@ async fn triage_all<L: Llm>(
     mined: &mut [Mined],
     counts: &mut Counts,
 ) -> Vec<MinerJob> {
-    let gate = Arc::new(Semaphore::new(config.jobs.get()));
+    let gate = Arc::new(Semaphore::new(config.jobs.get().min(MINER_CONCURRENCY)));
     let mut tasks = JoinSet::new();
     for job in jobs {
         let (gate, client) = (Arc::clone(&gate), Arc::clone(client));
@@ -1276,7 +1503,13 @@ async fn triage_all<L: Llm>(
                 .acquire_owned()
                 .await
                 .expect("the gate is never closed");
-            let triage = triage_piece(&client, &job.prompt.user, may_leave_empty).await;
+            let triage = triage_piece(
+                &client,
+                job.triage_prompt.as_ref().unwrap_or(&job.prompt.user),
+                may_leave_empty,
+                job.kept.clone(),
+            )
+            .await;
             (job, triage)
         });
     }
@@ -1295,7 +1528,10 @@ async fn triage_all<L: Llm>(
                 m.outcome = PieceOutcome::Record(Record {
                     tasks: Vec::new(),
                     problems: Vec::new(),
-                    next_ids: NextIds::default(),
+                    next_ids: job
+                        .floor
+                        .or_else(|| job.before.as_ref().map(|r| r.next_ids))
+                        .unwrap_or_default(),
                 });
                 m.triage = Some(triage);
                 low_signal += 1;
@@ -1377,6 +1613,11 @@ struct MinerJob {
     piece: String,
     prompt: Prompt,
     labels: PromptLabels,
+    before: Option<Record>,
+    continuing: bool,
+    floor: Option<NextIds>,
+    triage_prompt: Option<String>,
+    kept: Option<Triage>,
 }
 
 /// One piece's Miner answers as `miner/<index>.json` keeps them.
@@ -1395,7 +1636,7 @@ fn mine<L: Llm>(
     config: &Config,
     jobs: Vec<MinerJob>,
 ) -> JoinSet<(usize, PieceOutcome)> {
-    let gate = Arc::new(Semaphore::new(config.jobs.get()));
+    let gate = Arc::new(Semaphore::new(config.jobs.get().min(MINER_CONCURRENCY)));
     let mut tasks = JoinSet::new();
     for job in jobs {
         let (llm, gate, model, artifacts) = (
@@ -1412,7 +1653,7 @@ fn mine<L: Llm>(
             let (mut answers, mut errors) = (Vec::new(), Vec::new());
             let mut outcome = PieceOutcome::Failed;
             // One retry for an answer without JSON; a transport failure was retried below.
-            for _ in 0..2 {
+            for _ in 0..MINER_ATTEMPTS {
                 let request = ChatRequest::prompt(&model, job.prompt.clone());
                 let reply = match llm.chat(Stage::Miner, request).await {
                     Ok(reply) => reply,
@@ -1423,8 +1664,16 @@ fn mine<L: Llm>(
                 };
                 answers.push(reply.content);
                 let answer = answers.last().map_or("", String::as_str);
-                match parse_miner_answer(answer, None, NextIds::default(), job.labels) {
-                    Ok(MinerOutcome::Record(record)) => {
+                let prev = job.before.as_ref().filter(|_| job.continuing);
+                let floor = job.floor.unwrap_or_default();
+                match parse_miner_answer(answer, prev, floor, job.labels) {
+                    Ok(MinerOutcome::Record(mut record)) => {
+                        if let Some(old) = &job.before
+                            && let Err(reason) = record.reconcile_ids(old)
+                        {
+                            errors.push(reason.to_owned());
+                            break;
+                        }
                         outcome = PieceOutcome::Record(record);
                         break;
                     }
@@ -1458,45 +1707,83 @@ fn mine<L: Llm>(
     tasks
 }
 
+async fn group_answer<L: Llm, T>(
+    llm: &Metered<L>,
+    model: &str,
+    call: &nocturne_core::Call,
+    log: &mut GrouperCallArtifact,
+    mut apply: impl FnMut(&str) -> Result<T, nocturne_core::NocturneError>,
+) -> Result<T, RunError> {
+    let mut previous = None;
+    loop {
+        let request = ChatRequest::prompt(model, call.prompt.clone());
+        let reply = llm.chat(Stage::Grouper, request).await.map_err(|err| {
+            log.errors.push(err.to_string());
+            RunError::Grouper(format!("The model call {} failed: {err}", call.id))
+        })?;
+        log.answers.push(reply.content);
+        let rejected = if reply.truncated {
+            log.errors.push("output token limit".into());
+            Rejection::Length
+        } else {
+            match apply(log.answers.last().expect("just pushed")) {
+                Ok(output) => {
+                    log.applied = true;
+                    return Ok(output);
+                }
+                Err(e @ nocturne_core::NocturneError::NoJson(_)) => {
+                    log.errors.push(e.to_string());
+                    Rejection::NoJson
+                }
+                Err(e) => return Err(RunError::Grouper(e.to_string())),
+            }
+        };
+        let attempt = GroupAttempt {
+            id: call.id.clone(),
+            previous,
+            rejected,
+        };
+        match attempt.advance() {
+            GroupCommand::Retry { previous: reason } => previous = Some(reason),
+            GroupCommand::Fail { message } => return Err(RunError::Grouper(message)),
+        }
+    }
+}
+
 async fn group<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
     thresholds: &Thresholds,
     entries: &BTreeMap<String, (Entry, usize)>,
-    now: Day,
+    plan: LanePlan,
+    active: Vec<LaneInsight>,
     counts: &mut Counts,
-) -> Result<Vec<nocturne_core::grouper::GroupedInsight>, RunError> {
-    let unseen: Vec<Entry> = entries.values().map(|(e, _)| e.clone()).collect();
-    let plan = plan(unseen, now, hashed_words)?;
+) -> Result<Vec<ActiveInsight>, RunError> {
     counts.lanes = plan.lanes.len();
     counts.grouper_calls = plan.lanes.len();
     llm.begin(Stage::Grouper, "calls", counts.grouper_calls);
 
-    let dropped = Arc::new(Mutex::new(0usize));
+    let gate = Arc::new(Semaphore::new(config.jobs.get().min(GROUPER_CONCURRENCY)));
     let mut tasks = JoinSet::new();
-    for lane in &plan.lanes {
-        let input = GrouperLaneInput {
-            lane: lane.id.clone(),
-            insights: Vec::new(),
-            secondary_insights: Vec::new(),
-            members: Vec::new(),
-            earlier: Vec::new(),
-            unseen: lane
-                .unseen
-                .iter()
-                .map(|k| entries[&k.0].0.clone())
-                .collect(),
-            thresholds: *thresholds,
-        };
-        let (llm, model, dropped, artifacts) = (
+    for input in prepare_lanes(
+        &plan,
+        entries.values().map(|(e, _)| e),
+        &active,
+        *thresholds,
+    ) {
+        let (llm, model, gate, artifacts) = (
             Arc::clone(llm),
             config.models.grouper.clone(),
-            Arc::clone(&dropped),
+            Arc::clone(&gate),
             config.artifacts.clone(),
         );
-        let file = format!("grouper/{}.json", slug(&lane.id.0));
-        let lane_name = lane.id.0.clone();
+        let file = format!("grouper/{}.json", slug(&input.lane.0));
+        let lane_name = input.lane.0.clone();
         tasks.spawn(async move {
+            let _permit = gate
+                .acquire_owned()
+                .await
+                .map_err(|e| RunError::Grouper(e.to_string()))?;
             let mut state = GrouperState::new(input);
             let mut log = GrouperArtifact {
                 lane: lane_name,
@@ -1510,63 +1797,84 @@ async fn group<L: Llm>(
                     errors: Vec::new(),
                     applied: false,
                 };
-                for _ in 0..2 {
-                    let request = ChatRequest::prompt(&model, call.prompt.clone());
-                    let reply = match llm.chat(Stage::Grouper, request).await {
-                        Ok(reply) => reply,
-                        Err(e) => {
-                            entry.errors.push(e.to_string());
-                            break;
-                        }
-                    };
-                    let result = state.apply(&call.id, &reply.content);
-                    entry.answers.push(reply.content);
-                    match result {
-                        Ok(()) => {
-                            entry.applied = true;
-                            break;
-                        }
-                        Err(e) => entry.errors.push(e.to_string()),
-                    }
-                }
-                if !entry.applied {
-                    // An empty answer groups nothing: the lane goes on without this call.
-                    *dropped.lock().unwrap_or_else(|p| p.into_inner()) += 1;
-                    state
-                        .apply(&call.id, "{}")
-                        .expect("an empty answer applies to the waiting call");
-                }
+                let result = group_answer(&llm, &model, &call, &mut entry, |answer| {
+                    state.apply(&call.id, answer)
+                })
+                .await;
                 log.calls.push(entry);
                 artifacts.write(&file, &log);
+                result?;
                 llm.advance();
             }
             let output = state.finish().expect("every call was applied");
             log.output = Some(output.clone());
             artifacts.write(&file, &log);
-            output
+            Ok::<_, RunError>(output)
         });
     }
-    let outputs: Vec<GrouperLaneOutput> = tasks.join_all().await;
-    counts.grouper_calls_dropped = *dropped.lock().unwrap_or_else(|p| p.into_inner());
+    let mut outputs = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        outputs.push(result.map_err(|e| RunError::Grouper(e.to_string()))??);
+    }
     let merged = merge(&plan, outputs, thresholds)?;
-    Ok(merged
-        .into_iter()
-        .filter(|i| matches!(i.key, InsightKey::New { .. }))
-        .collect())
+    let ids = (active.len() + 1..).map(|n| InsightId(format!("I{n:03}")));
+    let insights = after_lanes(active, merged, ids).map_err(|e| RunError::Grouper(e.into()))?;
+    if plan.lanes.len() < 2 {
+        return Ok(insights);
+    }
+    let consolidation = Consolidation {
+        lane_repos: plan.lanes.into_iter().map(|lane| lane.repo).collect(),
+        entry_repos: entries
+            .iter()
+            .map(|(id, (e, _))| (id.clone(), e.canonical_repo.clone()))
+            .collect(),
+        insights,
+    };
+    let mut merges = Vec::new();
+    for task in consolidation.calls() {
+        counts.grouper_calls += 1;
+        let mut log = GrouperCallArtifact {
+            call: task.call.id.clone(),
+            answers: vec![],
+            errors: vec![],
+            applied: false,
+        };
+        let result = group_answer(
+            llm,
+            &config.models.grouper,
+            &task.call,
+            &mut log,
+            |answer| parse_consolidate_answer(&task.items, answer),
+        )
+        .await;
+        config
+            .artifacts
+            .write(&format!("grouper/{}.json", slug(&task.call.id)), &log);
+        merges.extend(result?);
+    }
+    Ok(consolidate(consolidation.insights, merges))
 }
 
-/// The lanes of a local run, which starts with no stored insight and no earlier entry. A pool
-/// over one call is embedded by `embed`, and planned again: an item `embed` gives no vector is
-/// halved by id with the others like it.
+#[cfg(test)]
 fn plan(
     unseen: Vec<Entry>,
     now: Day,
     embed: impl Fn(&str) -> Option<Vec<f64>>,
 ) -> Result<LanePlan, RunError> {
+    plan_history(unseen, Vec::new(), Vec::new(), now, embed)
+}
+
+fn plan_history(
+    unseen: Vec<Entry>,
+    earlier: Vec<Entry>,
+    insights: Vec<InsightFacts>,
+    now: Day,
+    embed: impl Fn(&str) -> Option<Vec<f64>>,
+) -> Result<LanePlan, RunError> {
     let input = LanesInput {
         unseen,
-        earlier: Vec::new(),
-        insights: Vec::new(),
+        earlier,
+        insights,
         now,
         embeddings: Embeddings::Pending,
         config: LaneConfig::default(),
@@ -1589,30 +1897,6 @@ fn plan(
         LanesOutcome::Plan(plan) => Ok(plan),
         LanesOutcome::EmbeddingsRequired(_) => Err(RunError::EmbeddingsAfterFinalPass),
     }
-}
-
-/// Dimensions of `hashed_words`.
-const HASHED_DIMENSIONS: usize = 256;
-
-/// A local embedding with no model: the counts of the text's lowercase words, hashed into
-/// `HASHED_DIMENSIONS` buckets. Entries that share their words land close together; `None` for
-/// a text with no word.
-fn hashed_words(text: &str) -> Option<Vec<f64>> {
-    let mut vector = vec![0.0; HASHED_DIMENSIONS];
-    let words = text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 2)
-        .map(str::to_lowercase);
-    let mut any = false;
-    for word in words {
-        // FNV-1a: stable across runs and platforms.
-        let hash = word.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
-        vector[(hash % HASHED_DIMENSIONS as u64) as usize] += 1.0;
-        any = true;
-    }
-    any.then_some(vector)
 }
 
 /// One lane's Grouper call as `grouper/<lane>.json` keeps it, rewritten after each answer.
@@ -1639,6 +1923,7 @@ pub(crate) struct Trajectory<'a> {
 
 /// What a scope's agent is given besides its context: the index and the files it points into.
 struct ScopeWork {
+    ledger: Arc<Mutex<RunLedger>>,
     insights: Vec<InsightBrief>,
     evidence: Vec<EvidenceFile>,
     /// The insights a repository scope left over for this one.
@@ -1646,7 +1931,6 @@ struct ScopeWork {
     floor: TeamFloor,
     /// When each of the person's own files last changed.
     modified: BTreeMap<PersonalPath, String>,
-    handed_off: BTreeSet<IntentKey>,
     /// The person's rejected items of the scope's sources, `{change, target, feedback}`.
     rejected: Vec<serde_json::Value>,
     /// The insights of this run that mean the same as one the person dismissed.
@@ -1666,12 +1950,12 @@ async fn curate<L: Llm>(
     trajectory: Option<&Trajectory<'_>>,
 ) -> ScopeOutcome {
     let ScopeWork {
+        ledger,
         insights,
         evidence,
         carried,
         floor,
         modified,
-        handed_off,
         rejected,
         dismissed,
         merged,
@@ -1693,7 +1977,7 @@ async fn curate<L: Llm>(
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
         modified,
-        handed_off,
+        ledger,
     )));
     let dir = format!("curator/{}", slug(&scope_name(repo)));
     config.artifacts.write(
@@ -1851,7 +2135,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use nocturne_core::EntryKind;
-    use nocturne_core::lanes::EntryKey;
     use nocturne_core::partition::LeafId;
 
     use super::*;
@@ -1901,24 +2184,14 @@ mod tests {
     }
 
     #[test]
-    fn a_cold_start_over_one_call_splits_by_topic_with_local_vectors() {
-        let plan = plan(cold_start(OVER_TWO_CALLS), now(), hashed_words).unwrap();
-        assert!(plan.lanes.len() >= 3);
+    fn a_cold_start_without_embeddings_splits_by_id() {
+        let plan = plan(cold_start(OVER_TWO_CALLS), now(), |_| None).unwrap();
         assert!(
             plan.lanes
                 .iter()
-                .all(|l| matches!(l.leaf, LeafId::Embedded(_)))
+                .all(|l| !matches!(l.leaf, LeafId::Embedded(_)))
         );
         assert_each_once_within_a_call(&plan, OVER_TWO_CALLS);
-        // The two topics never share a lane.
-        for lane in &plan.lanes {
-            let topics: BTreeSet<usize> = lane
-                .unseen
-                .iter()
-                .map(|EntryKey(k)| k[1..5].parse::<usize>().unwrap() % 2)
-                .collect();
-            assert_eq!(topics.len(), 1, "{}", lane.id.0);
-        }
     }
 
     #[test]

@@ -408,6 +408,44 @@ pub fn parse_miner_answer(
 }
 
 impl Record {
+    /// Keep a link to the old record only when its observation survived.
+    pub fn reconcile_ids(&mut self, old: &Record) -> Result<(), &'static str> {
+        use crate::identity::{AssignEntries, EntryIdentity, EntryPrefix};
+        let task = |t: &Task| EntryIdentity {
+            id: t.id.clone(),
+            hash: serde_json::json!([t.did, t.skill, t.steps]).to_string(),
+        };
+        let problem = |p: &Problem| EntryIdentity {
+            id: p.id.clone(),
+            hash: serde_json::json!([p.what, p.quote, p.skill, p.needed]).to_string(),
+        };
+        let tasks = AssignEntries {
+            kind: EntryPrefix::Task,
+            floor: old.next_ids.task,
+            before: old.tasks.iter().map(task).collect(),
+            after: self.tasks.iter().map(task).collect(),
+        }
+        .assign()?;
+        let problems = AssignEntries {
+            kind: EntryPrefix::Problem,
+            floor: old.next_ids.problem,
+            before: old.problems.iter().map(problem).collect(),
+            after: self.problems.iter().map(problem).collect(),
+        }
+        .assign()?;
+        for (item, id) in self.tasks.iter_mut().zip(tasks.ids) {
+            item.id = id;
+        }
+        for (item, id) in self.problems.iter_mut().zip(problems.ids) {
+            item.id = id;
+        }
+        self.next_ids = NextIds {
+            task: tasks.floor,
+            problem: problems.floor,
+        };
+        Ok(())
+    }
+
     /// The tasks and the problems of the record as entries for the Grouper, tasks first.
     pub fn entries(&self, origin: &EntryOrigin) -> Vec<Entry> {
         let short = head(&origin.session, 8);

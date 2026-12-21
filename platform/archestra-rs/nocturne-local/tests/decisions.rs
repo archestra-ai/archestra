@@ -189,14 +189,14 @@ async fn a_text_past_the_triage_limit_is_mined_unasked() {
     let jev = client(DecisionProvider::Jev, server.origin.clone());
     let at_limit = "ł".repeat(TRIAGE_MAX_CHARS);
 
-    let past = triage_piece(&jev, &format!("{at_limit}x"), true).await;
+    let past = triage_piece(&jev, &format!("{at_limit}x"), true, None).await;
     let PieceTriage::Mine { triage, .. } = past else {
         panic!("{past:?}");
     };
     assert_eq!(triage.outcome, TriageOutcome::Oversized);
     assert!(server.requests().is_empty());
 
-    let at = triage_piece(&jev, &at_limit, true).await;
+    let at = triage_piece(&jev, &at_limit, true, None).await;
     assert!(matches!(at, PieceTriage::LowSignal { .. }), "{at:?}");
     assert_eq!(server.requests().len(), 1);
 }
@@ -226,7 +226,7 @@ async fn a_failed_or_malformed_triage_mines() {
     ] {
         let server = FakeDecisions::start(reply).await;
         let jev = client(DecisionProvider::Jev, server.origin.clone());
-        let triaged = triage_piece(&jev, "user: hi", true).await;
+        let triaged = triage_piece(&jev, "user: hi", true, None).await;
         let PieceTriage::Mine { triage, .. } = &triaged else {
             panic!("{triaged:?}");
         };

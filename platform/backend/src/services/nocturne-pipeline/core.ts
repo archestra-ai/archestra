@@ -30,32 +30,13 @@ export const nocturneCore = {
   },
   defaultThresholds: () => parsed<Wire.Thresholds>(napi.defaultThresholds()),
   minerVersion: napi.minerVersion,
-  minerPlan: (
-    piece: EncodedPiece,
-    thresholds: Wire.Thresholds,
-    checkpoint: Wire.MinerCheckpoint | null,
-    triage: Wire.TriagePolicy,
-  ) =>
-    parsed<Wire.MinerPlan>(
-      napi.minerPlan(
-        piece,
-        JSON.stringify(thresholds),
-        checkpoint ? JSON.stringify(checkpoint) : undefined,
-        triage,
-      ),
-    ),
-  minerPrompt: (
-    piece: EncodedPiece,
-    part: Wire.Part,
-    prev: Wire.Record | null,
-  ) =>
-    parsed<Wire.Prompt>(
-      napi.minerPrompt(
-        piece,
-        JSON.stringify(part),
-        prev ? JSON.stringify(prev) : undefined,
-      ),
-    ),
+  finishCuration: (scopes: Wire.ScopeStatus[]) =>
+    parsed<Wire.CuratorNotice>(napi.finishCuration(JSON.stringify(scopes))),
+  checkSubmission: (state: Wire.Submission) =>
+    parsed<Wire.SubmissionCommand>(napi.checkSubmission(JSON.stringify(state))),
+  reviewPiece: (piece: EncodedPiece, state: Wire.ReviewState) =>
+    parsed<Wire.ReviewCommand>(napi.reviewPiece(piece, JSON.stringify(state))),
+  minerConcurrency: napi.minerConcurrency,
   /** Throws when the answer holds no JSON object. */
   parseMinerAnswer: (
     answer: string,
@@ -105,17 +86,52 @@ export const nocturneCore = {
     );
   },
   /** A lane's core state stays the core's JSON string: the run stores it as is. */
-  grouperStart: (input: Wire.GrouperLaneInput): string =>
-    napi.grouperStart(JSON.stringify(input)),
+  minerAttempts: napi.minerAttempts,
+  grouperConcurrency: napi.grouperConcurrency,
+  prepareLanes: (
+    plan: Wire.LanePlan,
+    entries: Wire.Entry[],
+    active: Wire.LaneInsight[],
+    thresholds: Wire.Thresholds,
+  ) =>
+    parsed<Record<string, string>>(
+      napi.prepareLanes(
+        JSON.stringify(plan),
+        JSON.stringify(entries),
+        JSON.stringify(active),
+        JSON.stringify(thresholds),
+      ),
+    ),
+  afterLanes: (
+    active: Wire.LaneInsight[],
+    changes: Wire.GroupedInsight[],
+    ids: string[],
+  ) =>
+    parsed<Wire.RunInsight[]>(
+      napi.afterLanes(JSON.stringify(active), JSON.stringify(changes), ids),
+    ),
   grouperNextCall: (state: string) =>
     parsed<Wire.Call | null>(napi.grouperNextCall(state)),
   grouperApply: napi.grouperApply,
   grouperFinish: (state: string) =>
     parsed<Wire.GrouperLaneOutput>(napi.grouperFinish(state)),
-  grouperConsolidateCall: (insights: Wire.ConsolidateInsight[]) =>
-    parsed<Wire.Call | null>(
-      napi.grouperConsolidateCall(JSON.stringify(insights)),
+  groupRejected: (input: Wire.GroupAttempt) =>
+    parsed<Wire.GroupCommand>(napi.groupRejected(JSON.stringify(input))),
+  planConsolidation: (input: Wire.Consolidation) =>
+    parsed<Wire.ConsolidationCall[]>(
+      napi.planConsolidation(JSON.stringify(input)),
     ),
+  finishConsolidation: (
+    items: Wire.RunInsight[],
+    merges: Wire.ConsolidateMerge[],
+  ) =>
+    parsed<Wire.RunInsight[]>(
+      napi.finishConsolidation(JSON.stringify(items), JSON.stringify(merges)),
+    ),
+  orderBrief: (items: Wire.WeightedInsight[]) =>
+    parsed<Wire.WeightedInsight[]>(napi.orderBrief(JSON.stringify(items))),
+  renderEvidenceIndex: (items: Wire.WeightedInsight[]) =>
+    napi.renderEvidenceIndex(JSON.stringify(items)),
   grouperConsolidateApply: (
     insights: Wire.ConsolidateInsight[],
     answer: string,
@@ -137,10 +153,10 @@ export const nocturneCore = {
     ),
   corpusEvaluate: (input: Wire.CorpusRequest) =>
     parsed<Wire.CorpusAnswer[]>(napi.corpusEvaluate(JSON.stringify(input))),
-  weigh: (input: Wire.WeightInputs) =>
-    parsed<Wire.WeighAnswer>(napi.weigh(JSON.stringify(input))),
-  eligibility: (input: Wire.EligibilityRequest) =>
-    parsed<Wire.Eligibility>(napi.eligibility(JSON.stringify(input))),
+  planCandidate: (input: Wire.Candidate, teamPeople: number) =>
+    parsed<Wire.CuratorPlan | null>(
+      napi.planCandidate(JSON.stringify(input), teamPeople),
+    ),
   evidenceFiles: (input: Wire.EvidenceInput) =>
     parsed<Wire.EvidenceOutput>(napi.evidenceFiles(JSON.stringify(input))),
   checkoutIndex: (input: Wire.CheckoutIndexRequest) =>

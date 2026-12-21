@@ -4,6 +4,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(Default)]
+pub struct ProposalHistory {
+    pub fingerprints: std::collections::BTreeSet<(String, String)>,
+    pub pending_handoffs: std::collections::BTreeSet<String>,
+}
+
 /// The one person of the local app: every row is theirs.
 pub const OWNER_NAME: &str = "You";
 
@@ -182,9 +188,31 @@ pub struct StoredProblem {
     pub prompt_hashes: Vec<String>,
 }
 
+/// The checkpoint and prompt positions are private to mining, never UI data.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MinerState {
+    pub checkpoint: nocturne_core::MinerCheckpoint,
+    pub positions: std::collections::BTreeMap<String, Vec<u32>>,
+}
+
+pub struct PreviousReview {
+    pub id: String,
+    pub record: nocturne_core::Record,
+    pub checkpoint: Option<nocturne_core::MinerCheckpoint>,
+    pub triage: Option<nocturne_core::decisions::Triage>,
+}
+
+#[derive(Default)]
+pub struct GroupHistory {
+    pub insights: Vec<nocturne_core::grouper::LaneInsight>,
+    pub seen: std::collections::BTreeSet<String>,
+}
+
 /// What a run writes for one mined piece.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewRecord {
+    pub state: Option<MinerState>,
+    pub floor: nocturne_core::NextIds,
     pub session_id: String,
     pub repo: String,
     pub project: String,
@@ -358,6 +386,8 @@ pub struct InsightQuote {
 /// What a run writes for one insight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewInsight {
+    pub revised: bool,
+    pub existing: Option<String>,
     pub what: String,
     /// `problem` or `chore`.
     pub kind: String,

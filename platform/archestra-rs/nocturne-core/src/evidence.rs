@@ -135,6 +135,65 @@ pub struct EvidenceOutput {
     pub index: Vec<InsightIndexFacts>,
 }
 
+/// The same order drives the initial message, the cursor and the on-disk index.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WeightedInsight {
+    #[serde(flatten)]
+    pub facts: InsightIndexFacts,
+    pub weight: f64,
+    pub budget_tokens: u32,
+}
+
+pub fn order_brief(items: &mut [WeightedInsight]) {
+    items.sort_by(|a, b| {
+        b.weight
+            .total_cmp(&a.weight)
+            .then_with(|| a.facts.insight_id.cmp(&b.facts.insight_id))
+    });
+}
+
+/// Keep a restored brief's pinned order. A new one was sorted at planning.
+pub fn render_index(items: &[WeightedInsight]) -> String {
+    let mut lines = vec![
+        format!(
+            "# Evidence Index ({} insights, sorted by weight desc)",
+            items.len()
+        ),
+        String::new(),
+    ];
+    for item in items {
+        let f = &item.facts;
+        // JS toFixed rounds exact ties toward +infinity for nonnegative weights.
+        let w = item.weight;
+        let rounded = if (w * 8.0).fract() == 0.0 {
+            (w * 100.0).round() / 100.0
+        } else {
+            w
+        };
+        lines.push(format!(
+            "## {} | weight={rounded:.2} | budget={} | kind={} | sessions={} pieces={} days={}",
+            f.insight_id.0,
+            item.budget_tokens,
+            variant_name(&f.kind),
+            f.sessions,
+            f.pieces,
+            f.days
+        ));
+        lines.push(format!(
+            "file: {} ({} lines)",
+            f.evidence_file, f.evidence_lines
+        ));
+        let compact = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        lines.push(format!("what: {}", compact(&f.what)));
+        if !f.description.trim().is_empty() {
+            lines.push(format!("description: {}", compact(&f.description)));
+        }
+        lines.push(String::new());
+    }
+    lines.join("\n")
+}
+
 /// The evidence files and the index, sorted: insights by id, an insight's entries by day,
 /// piece and id, pieces by key. An insight or a piece listed twice keeps its first copy.
 pub fn evidence(input: EvidenceInput) -> EvidenceOutput {

@@ -95,28 +95,23 @@ const SCOPE_CONCURRENCY = 6;
  * failed, a person's own scope only counted.
  */
 function failureNotice(scopes: ScopeProgress[]): string | null {
-  const failed = scopes.flatMap((scope) =>
-    scope.outcome?.kind === "failed" ? [{ scope, outcome: scope.outcome }] : [],
+  const notice = nocturneCore.finishCuration(
+    scopes.map(({ outcome, repo, key }) => {
+      if (outcome?.kind === "failed") {
+        return {
+          kind: "failed",
+          personal: repo === null,
+          reason:
+            repo === null
+              ? failureWords(outcome.reason)
+              : repoFailureWords(key, outcome),
+        };
+      }
+      return { kind: outcome?.kind === "done" ? "done" : "pending" };
+    }),
   );
-  if (failed.length === 0) return null;
-  const repo = failed.flatMap(({ scope, outcome }) =>
-    scope.repo !== null ? [repoFailureWords(scope.key, outcome)] : [],
-  );
-  const personal = failed.flatMap(({ scope, outcome }) =>
-    scope.repo === null ? [failureWords(outcome.reason)] : [],
-  );
-  const why = [
-    ...repo,
-    ...(personal.length > 0
-      ? [
-          `${personal.length} personal ${personal.length === 1 ? "part" : "parts"}: ${unique(personal).join(", ")}`,
-        ]
-      : []),
-  ].join("; ");
-  if (!scopes.some((scope) => scope.outcome?.kind === "done")) {
-    throw new NocturneRunError(`The curator could not finish: ${why}`);
-  }
-  return `The curator could not finish ${failed.length} of ${scopes.length} parts: ${why}`;
+  if (notice.kind === "failed") throw new NocturneRunError(notice.message);
+  return notice.kind === "some" ? notice.message : null;
 }
 
 function repoFailureWords(

@@ -37,6 +37,8 @@ fn the_checked_in_schema_is_the_databases() {
 
 fn record(session: &str, day: &str) -> NewRecord {
     NewRecord {
+        state: None,
+        floor: Default::default(),
         session_id: session.into(),
         repo: "github.com/acme/demo".into(),
         project: "demo".into(),
@@ -119,6 +121,8 @@ fn insight(store: &SqliteStore, run: &str, records: &[String]) -> String {
         .put_insights(
             run,
             &[NewInsight {
+                revised: false,
+                existing: None,
                 what: "tests need strict mode".into(),
                 kind: "problem".into(),
                 description: String::new(),
@@ -158,6 +162,80 @@ fn one_run_at_a_time_and_a_cut_short_run_is_failed_on_the_next_start() {
     );
     assert_eq!(run(&store).len(), 36);
     assert_eq!(store.runs().unwrap()[0].seq, 2);
+}
+
+#[test]
+fn recutting_one_session_only_supersedes_its_missing_pieces() {
+    let store = SqliteStore::in_memory().unwrap();
+    let ids = store
+        .put_records(&[
+            record("sess-a", "2026-12-01"),
+            record("sess-a-c1", "2026-12-01"),
+            record("sess-b", "2026-12-01"),
+        ])
+        .unwrap();
+    store
+        .supersede(&[], &[("sess-a".into(), ["sess-a".into()].into())].into())
+        .unwrap();
+    assert!(store.record(&ids[0]).unwrap().is_some());
+    assert!(store.record(&ids[1]).unwrap().is_none());
+    assert!(store.record(&ids[2]).unwrap().is_some());
+    assert!(store.withdrawn_pieces().unwrap().is_empty());
+}
+
+#[test]
+fn upgrading_an_existing_database_keeps_run_membership_and_recovers_the_id_floor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nocturne.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for migration in [
+        include_str!("../src/store/migrations/0001_init.sql"),
+        include_str!("../src/store/migrations/0002_record_triage.sql"),
+        include_str!("../src/store/migrations/0003_settings_decisions.sql"),
+    ] {
+        db.execute_batch(migration).unwrap();
+    }
+    db.execute_batch("
+        PRAGMA user_version=3;
+        INSERT INTO nocturne_runs(id,seq,pipeline_version,status,started_at,created_at,updated_at)
+        VALUES ('run',1,'previous','done','2026-12-01','2026-12-01','2026-12-01');
+        INSERT INTO nocturne_insights(id,what,kind,created_run_id,updated_run_id,created_at,updated_at)
+        VALUES ('old','strict mode','problem','run','run','2026-12-01','2026-12-01');
+    ").unwrap();
+    db.execute("INSERT INTO nocturne_records(id,user_id,session_id,repo,project,day,title,prompts_reviewed,miner_version,problems,friction,created_at,updated_at)
+        VALUES ('record',?1,'sess-a','github.com/acme/demo','demo','2026-12-01','build',2,'previous',?2,0,'2026-12-01','2026-12-01')",
+        rusqlite::params![OWNER,json!([{"id":"p9","what":"strict mode"}]).to_string()]).unwrap();
+    db.execute_batch("INSERT INTO nocturne_insight_entries(insight_id,record_id,entry_id,added_run_id,created_at)
+        VALUES ('old','record','p9','run','2026-12-01')").unwrap();
+    drop(db);
+    let store = SqliteStore::open(&path).unwrap();
+    let old = store.reviews(&["sess-a"]).unwrap();
+    assert!(old["sess-a"].checkpoint.is_none());
+    assert_eq!(old["sess-a"].record.next_ids.problem, 10);
+    assert_eq!(
+        store.insights(Some("run"), OwnerFilter::All).unwrap()[0].id,
+        "old"
+    );
+    assert_eq!(store.insight("old").unwrap().unwrap().entries.len(), 1);
+}
+
+#[test]
+fn a_replaced_entry_cannot_redirect_an_old_insight_to_new_content() {
+    let store = SqliteStore::in_memory().unwrap();
+    let run_id = run(&store);
+    let mut a = record("sess-a", "2026-12-01");
+    let ids = store
+        .put_records(&[a.clone(), record("sess-b", "2026-12-02")])
+        .unwrap();
+    let both = insight(&store, &run_id, &ids);
+    let one = insight(&store, &run_id, &ids[..1]);
+    a.problems[0].prompt_hashes.push("more".into());
+    store.put_records(&[a.clone()]).unwrap();
+    assert!(store.insight(&one).unwrap().is_some());
+    a.problems[0].what = "unrelated issue".into();
+    store.put_records(&[a]).unwrap();
+    assert!(store.insight(&one).unwrap().is_none());
+    assert_eq!(store.insight(&both).unwrap().unwrap().entries.len(), 1);
 }
 
 #[test]
@@ -392,6 +470,8 @@ fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
         .put_insights(
             &run_id,
             &[NewInsight {
+                revised: false,
+                existing: None,
                 what: "tests need strict mode".into(),
                 kind: "problem".into(),
                 description: String::new(),

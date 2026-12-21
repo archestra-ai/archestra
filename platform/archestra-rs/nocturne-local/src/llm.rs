@@ -94,6 +94,7 @@ pub struct Usage {
 
 #[derive(Clone, Debug)]
 pub struct ChatReply {
+    pub truncated: bool,
     pub content: String,
     pub tool_calls: Vec<WireToolCall>,
     pub usage: Usage,
@@ -472,6 +473,10 @@ fn reply(response: CompletionResponse) -> Result<ChatReply, LlmError> {
     }
     let usage = response.usage;
     Ok(ChatReply {
+        truncated: matches!(
+            response.finish_reason,
+            nitpicker_agent::llm::FinishReason::MaxTokens
+        ),
         content: response.text(),
         tool_calls,
         usage: Usage {

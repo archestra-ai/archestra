@@ -1,3 +1,4 @@
+import type { DreamerTriage } from "@archestra/shared/dreamer";
 import { sql } from "drizzle-orm";
 import {
   date,
@@ -62,6 +63,8 @@ const dreamerRecordsTable = pgTable(
       .array()
       .$type<DreamerPromptHash[]>()
       .notNull(),
+    /** The pre-Miner triage of the piece; null when none ran. */
+    triage: jsonb("triage").$type<DreamerTriage>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

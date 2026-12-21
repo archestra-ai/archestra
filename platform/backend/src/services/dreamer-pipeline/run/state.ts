@@ -1,4 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { DreamerDecisionScore } from "@archestra/shared/dreamer";
 import { z } from "zod";
 import type { DreamerEvidenceVersion } from "@/models/dreamer-evidence";
 import type { DreamerPromptHash } from "@/types/dreamer";
@@ -12,7 +13,7 @@ import type { CuratorProgress } from "../stages/curate/progress";
  * 7: curator receipts in tokens, landed proposals pinned with their records,
  *    handoffs keyed by their issue, repo skills by a free name.
  */
-export const STATE_VERSION = 7;
+export const STATE_VERSION = 8;
 
 /** A record entry the run read: its record, its id there, and its content hash. */
 export type EntryRef = z.infer<typeof EntryRefSchema>;
@@ -103,6 +104,11 @@ const CuratorStageSchema = JobBaseSchema.extend({
   insights: z.array(z.custom<RunInsight>()),
   /** The Curator's progress, from its first checkpoint on. */
   curator: z.custom<CuratorProgress>().optional(),
+  /**
+   * Review scores of the routed proposals, by scope key and call id, as they are
+   * answered: a resumed run asks only for the rest. Numbers only, no text.
+   */
+  scores: z.record(z.string(), z.custom<DreamerDecisionScore>()).optional(),
 });
 
 const DoneStateSchema = z.object({
@@ -111,6 +117,7 @@ const DoneStateSchema = z.object({
     z.literal(4),
     z.literal(5),
     z.literal(6),
+    z.literal(7),
     z.literal(STATE_VERSION),
   ]),
   stage: z.literal("done"),

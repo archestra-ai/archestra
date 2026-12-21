@@ -5,11 +5,13 @@
 //! file that is not there is left out.
 
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::{description, git, tilde};
+use crate::bridge::timestamp;
 
 /// The longest text that goes: a larger file is left out.
 const TEXT_MAX: usize = 1024 * 1024;
@@ -50,6 +52,10 @@ pub(crate) struct SetupItem {
     /// The description of a skill's front matter; "" for a rule file.
     pub description: String,
     pub text: String,
+    /// When the file last changed, as RFC 3339 in UTC, read with `text`:
+    /// tells the dreamer the person edited it after the sessions it cites.
+    #[serde(default)]
+    pub modified: Option<String>,
 }
 
 /// The items for `sessions`, each its folder and its project, the newest
@@ -138,7 +144,12 @@ struct Items<'a> {
 
 impl Items<'_> {
     fn rule(&mut self, file: &Path, label: String, scope: SkillScope) {
-        let Some((path, text)) = self.read(file) else {
+        let Some(Read {
+            path,
+            text,
+            modified,
+        }) = self.read(file)
+        else {
             return;
         };
         self.list.push(SetupItem {
@@ -149,6 +160,7 @@ impl Items<'_> {
             scope,
             description: String::new(),
             text,
+            modified,
         });
     }
 
@@ -166,7 +178,12 @@ impl Items<'_> {
             .collect();
         files.sort();
         for (name, file) in files {
-            let Some((path, text)) = self.read(&file) else {
+            let Some(Read {
+                path,
+                text,
+                modified,
+            }) = self.read(&file)
+            else {
                 continue;
             };
             self.list.push(SetupItem {
@@ -177,13 +194,13 @@ impl Items<'_> {
                 scope: scope.clone(),
                 description: description(&text),
                 text,
+                modified,
             });
         }
     }
 
-    /// The path from `~` and the text of a file that is there, is not too
-    /// large and is not on the list yet.
-    fn read(&self, file: &Path) -> Option<(String, String)> {
+    /// A file that is there, is not too large and is not on the list yet.
+    fn read(&self, file: &Path) -> Option<Read> {
         if !file.is_file() {
             return None;
         }
@@ -192,10 +209,30 @@ impl Items<'_> {
         if self.list.iter().any(|item| item.path == path) {
             return None;
         }
-        let bytes = fs::read(&real).ok()?;
+        let mut handle = fs::File::open(&real).ok()?;
+        let mut bytes = Vec::new();
+        handle.read_to_end(&mut bytes).ok()?;
+        // Of the handle the text came from, after it: a write in between
+        // makes the time later than the text, never earlier.
+        let modified = handle
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .map(timestamp::format);
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        (text.len() <= TEXT_MAX).then_some((path, text))
+        (text.len() <= TEXT_MAX).then_some(Read {
+            path,
+            text,
+            modified,
+        })
     }
+}
+
+/// A file as it was read: its path from `~`, its text and when it changed.
+struct Read {
+    path: String,
+    text: String,
+    modified: Option<String>,
 }
 
 #[cfg(test)]

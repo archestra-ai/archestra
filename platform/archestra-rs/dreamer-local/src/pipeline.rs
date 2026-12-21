@@ -18,13 +18,13 @@ use dreamer_core::lanes::{
 };
 use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
-    BatchContext, CorpusStats, FrozenTarget, LivePiece, OrgId, OwnerId, PersonalInventory,
+    BatchContext, ChangeKind, CorpusStats, IntentKey, LivePiece, OrgId, OwnerId, PersonalPath,
 };
 use dreamer_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
-    AgentScope, CanonicalRepo, Entry, EntryOrigin, GrouperLaneInput, GrouperState, InsightKind,
-    MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
-    curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
+    AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
+    InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
+    TriagePolicy, curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
 };
 use dreamer_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason};
 use serde::Serialize;
@@ -34,14 +34,18 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
+use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
+use crate::dreamer_decisions::{DecisionScore, Triage, TriageOutcome, UnansweredCall};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
-    InputError, OWNER, Pin, RepoMap, RepoRef, SessionQuery, Snapshot, personal_setup,
-    read_sessions_where, today,
+    InputError, OWNER, PersonalSetup, Pin, RepoMap, RepoRef, SessionQuery, Snapshot,
+    personal_setup, read_sessions_where, today,
 };
+use crate::score::score_proposals;
 use crate::store::StoreError;
 use crate::store::types::NoChange;
+use crate::triage::{PieceTriage, triage_piece};
 use crate::writer::{MinedRecord, RunInsight, RunStore, Writer, scope_key};
 
 #[derive(Clone, Debug, Serialize)]
@@ -71,6 +75,32 @@ pub struct Config {
     pub min_people: Option<NonZeroU32>,
     /// Where each stage's answers are kept as they come.
     pub artifacts: Artifacts,
+    /// The decision model that triages pieces before the Miner and scores routed proposals;
+    /// none asks no decision call, as before decisions.
+    pub decisions: Option<Arc<DecisionClient>>,
+    pub steering: Steering,
+}
+
+/// Steering for the Curator: hints on what to keep and where, never rules the sink checks.
+#[derive(Clone, Debug, Default)]
+pub struct Steering {
+    /// Read by every scope.
+    pub organization: Option<String>,
+    /// The person's own: read only by their personal scope, as a repository scope's brief is
+    /// shared with its team.
+    pub personal: Option<String>,
+}
+
+impl Steering {
+    /// `(org_instructions, personal_instructions)` of a repository scope (`repo` set) or the
+    /// person's own.
+    fn for_scope(&self, repo: Option<&CanonicalRepo>) -> (Option<String>, Option<String>) {
+        let personal = match repo {
+            Some(_) => None,
+            None => self.personal.clone(),
+        };
+        (self.organization.clone(), personal)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -107,6 +137,10 @@ pub struct Hooks {
     pub sessions: Option<SessionFilter>,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// Counts of the run, by stage.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Counts {
@@ -120,6 +154,12 @@ pub struct Counts {
     pub miner_prompt_chars: usize,
     pub records: usize,
     pub skipped_private: usize,
+    /// Of `skipped_private`, the pieces the triage found private before the Miner.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub triaged_private: usize,
+    /// Pieces the triage gave an empty record with no Miner call; counted in `records`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub triaged_low_signal: usize,
     pub miner_failures: usize,
     pub entries: usize,
     pub lanes: usize,
@@ -171,9 +211,23 @@ pub struct ScopeOutcome {
     pub log: ScopeLog,
 }
 
+/// The run's decision calls, when it had a decision model.
+#[derive(Debug, Serialize)]
+pub struct DecisionSummary {
+    pub provider: DecisionProvider,
+    pub model: String,
+    #[serde(flatten)]
+    pub spend: DecisionSpend,
+    pub proposals_scored: usize,
+    /// Proposals whose score call failed: listed by their weight.
+    pub proposals_unscored: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RunResult {
     pub counts: Counts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<DecisionSummary>,
     /// The commit each `--repo` was read at.
     pub repos: Vec<RepoPinned>,
     /// Which insights the personal scope took up after the repository scopes, when it did.
@@ -200,6 +254,8 @@ struct Mined {
     title: String,
     prompts_reviewed: u32,
     outcome: PieceOutcome,
+    /// The piece's triage, when the run has a decision model and did not find it private.
+    triage: Option<Triage>,
 }
 
 enum PieceOutcome {
@@ -235,9 +291,9 @@ async fn run_stages<L: Llm>(
     let now = today();
     let thresholds = hooks.thresholds.unwrap_or_default();
     let mut writer = hooks.store.map(Writer::new);
-    let withdrawn = match &writer {
-        Some(w) => w.store().withdrawn_pieces()?,
-        None => BTreeSet::new(),
+    let (withdrawn, populated) = match &writer {
+        Some(w) => (w.store().withdrawn_pieces()?, w.store().populated_pieces()?),
+        None => (BTreeSet::new(), BTreeSet::new()),
     };
     let repos = RepoMap::open(&config.repos)?;
     // Before any paid call: a checkout that cannot be cloned fails the run for free.
@@ -277,13 +333,17 @@ async fn run_stages<L: Llm>(
     // Plan every piece first, so the size of the paid work is known before the first call.
     let mut mined = Vec::new();
     let mut prompts = Vec::new();
+    // With a decision model, triage decides which short pieces are worth the Miner.
+    let policy = match config.decisions {
+        Some(_) => TriagePolicy::Active,
+        None => TriagePolicy::Off,
+    };
     for piece in &set.pieces {
-        let plan = plan_review(&piece.session, &thresholds, None);
+        let plan = plan_review(&piece.session, &thresholds, None, policy);
         let mut prompts_reviewed = 0;
         let outcome = match plan {
             MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
                 let prompt = miner_prompt(&piece.session, part, None);
-                counts.miner_prompt_chars += prompt.system.len() + prompt.user.len();
                 let labels = PromptLabels::of(&piece.session, part);
                 prompts_reviewed = labels.to.saturating_sub(labels.from);
                 prompts.push(MinerJob {
@@ -309,9 +369,21 @@ async fn run_stages<L: Llm>(
             title: piece.session.title.clone(),
             prompts_reviewed,
             outcome,
+            triage: None,
         });
     }
     counts.pieces_too_short = mined.len() - prompts.len();
+    if let Some(client) = &config.decisions {
+        let triaging = Triaging {
+            client,
+            populated: &populated,
+        };
+        prompts = triage_all(&llm, config, triaging, prompts, &mut mined, &mut counts).await;
+    }
+    counts.miner_prompt_chars = prompts
+        .iter()
+        .map(|job| job.prompt.system.len() + job.prompt.user.len())
+        .sum();
     llm.note(&format!(
         "{} session files, {} pieces, {} to mine ({} prompt chars)",
         counts.session_files,
@@ -334,6 +406,9 @@ async fn run_stages<L: Llm>(
     }
     if let Some(w) = &mut writer {
         store_records(w, &mined)?;
+    }
+    if config.decisions.is_some() {
+        write_triage(&config.artifacts, &mined);
     }
 
     // Entries, keyed per piece: the core's `<session prefix>:<id>` repeats across the
@@ -534,7 +609,7 @@ async fn run_stages<L: Llm>(
             )
         })
         .collect();
-    let (inventory, personal_frozen) = personal_setup(&config.home);
+    let personal = personal_setup(&config.home);
     let curation = Curation {
         llm: &llm,
         config,
@@ -543,8 +618,7 @@ async fn run_stages<L: Llm>(
         records: &records,
         live: &live,
         snapshots: &snapshots,
-        inventory: &inventory,
-        frozen: &personal_frozen,
+        personal: &personal,
         floor: match config.min_people {
             Some(people) => TeamFloor::local(people),
             None => TeamFloor::hosted(u32::try_from(thresholds.team_people).unwrap_or(u32::MAX)),
@@ -572,10 +646,19 @@ async fn run_stages<L: Llm>(
     );
     let mut outcomes = Vec::new();
     if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(curation.scope(None, &personal, Vec::new()).await?);
+        outcomes.push(
+            curation
+                .scope(None, &personal, Vec::new(), BTreeSet::new())
+                .await?,
+        );
     }
     for (repo, members) in &by_repo {
-        outcomes.push(curation.scope(repo.as_ref(), members, Vec::new()).await?);
+        let handed_off = handed_off(&outcomes);
+        outcomes.push(
+            curation
+                .scope(repo.as_ref(), members, Vec::new(), handed_off)
+                .await?,
+        );
     }
     if leftovers_go_personal {
         let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
@@ -593,7 +676,8 @@ async fn run_stages<L: Llm>(
             }
             false => {
                 let carried = carried.into_iter().collect();
-                outcomes.push(curation.scope(None, &members, carried).await?);
+                let handed_off = handed_off(&outcomes);
+                outcomes.push(curation.scope(None, &members, carried, handed_off).await?);
             }
         }
     }
@@ -605,7 +689,7 @@ async fn run_stages<L: Llm>(
     let routed_ids: BTreeSet<&str> = outcomes
         .iter()
         .flat_map(|o| &o.log.routed)
-        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
         .collect();
     // An insight a later scope took up again counts once.
     let skipped_ids: BTreeSet<&str> = outcomes
@@ -621,8 +705,24 @@ async fn run_stages<L: Llm>(
         counts.proposals_routed += o.log.routed.len();
         counts.proposals_rejected += o.log.rejected.len();
     }
+    let decisions = config.decisions.as_ref().map(|client| {
+        write_scores(&config.artifacts, &outcomes);
+        let routed = outcomes.iter().flat_map(|o| &o.log.routed);
+        let scored = routed
+            .clone()
+            .filter(|p| p.decision_score.is_some())
+            .count();
+        DecisionSummary {
+            provider: client.provider(),
+            model: client.model().to_owned(),
+            spend: client.spend(),
+            proposals_scored: scored,
+            proposals_unscored: routed.count() - scored,
+        }
+    });
     Ok(RunResult {
         counts,
+        decisions,
         repos: pins,
         leftover_rule: leftovers_go_personal.then_some(LEFTOVER_RULE),
         insights,
@@ -630,7 +730,17 @@ async fn run_stages<L: Llm>(
     })
 }
 
-fn kind_name(kind: InsightKind) -> &'static str {
+/// The issues the scopes so far handed off.
+fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
+    outcomes
+        .iter()
+        .flat_map(|o| &o.log.routed)
+        .filter(|p| p.routed.change == ChangeKind::Handoff)
+        .map(|p| p.routed.intent_key.clone())
+        .collect()
+}
+
+pub(crate) fn kind_name(kind: InsightKind) -> &'static str {
     match kind {
         InsightKind::Problem => "problem",
         InsightKind::Chore => "chore",
@@ -652,6 +762,7 @@ fn store_records(w: &mut Writer, mined: &[Mined]) -> Result<(), StoreError> {
                 title: &m.title,
                 prompts_reviewed: m.prompts_reviewed,
                 friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+                triage: m.triage.as_ref(),
             }),
             PieceOutcome::Private => w.withdraw_private(&m.key.0)?,
             PieceOutcome::Failed | PieceOutcome::TooShort => {}
@@ -666,7 +777,7 @@ fn store_no_change(w: &Writer, outcomes: &[ScopeOutcome]) -> Result<(), StoreErr
     let routed: BTreeSet<&str> = outcomes
         .iter()
         .flat_map(|o| &o.log.routed)
-        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
         .collect();
     let mut why: BTreeMap<&str, NoChange> = BTreeMap::new();
     for o in outcomes {
@@ -713,7 +824,7 @@ fn leftovers(o: &ScopeOutcome) -> Vec<String> {
         .log
         .routed
         .iter()
-        .flat_map(|r| r.insight_ids.iter().map(|i| i.0.as_str()))
+        .flat_map(|p| p.routed.insight_ids.iter().map(|i| i.0.as_str()))
         .collect();
     o.skipped
         .iter()
@@ -784,8 +895,7 @@ struct Curation<'a, L> {
     records: &'a BTreeMap<PieceKey, PieceEvidence>,
     live: &'a BTreeMap<PieceKey, LivePiece>,
     snapshots: &'a BTreeMap<CanonicalRepo, Arc<Snapshot>>,
-    inventory: &'a PersonalInventory,
-    frozen: &'a [FrozenTarget],
+    personal: &'a PersonalSetup,
     floor: TeamFloor,
     now: Day,
     owner: UserId,
@@ -794,12 +904,14 @@ struct Curation<'a, L> {
 
 impl<L: Llm> Curation<'_, L> {
     /// Curates `members` in a repository's scope, or the person's own (`None`). `carried` names
-    /// the members a repository scope left over.
+    /// the members a repository scope left over; `handed_off`, the issues earlier scopes handed
+    /// off.
     async fn scope(
         &self,
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
+        handed_off: BTreeSet<IntentKey>,
     ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
@@ -850,6 +962,19 @@ impl<L: Llm> Curation<'_, L> {
                 .collect(),
             // No dismissals run locally: what prompts an insight comes from is never compared.
             insight_prompts: BTreeMap::new(),
+            insight_problems: members
+                .iter()
+                .map(|p| {
+                    let problems = p
+                        .evidence
+                        .entries
+                        .iter()
+                        .filter(|e| e.kind == EntryKind::Problem)
+                        .map(|e| e.piece.clone())
+                        .collect();
+                    (p.evidence.id.clone(), problems)
+                })
+                .collect(),
             corpus: CorpusStats {
                 eligible_pieces: stats.eligible_pieces,
                 uploaders: stats.users,
@@ -862,9 +987,12 @@ impl<L: Llm> Curation<'_, L> {
                 .unwrap_or(TokenBudget(0)),
             dismissals: Vec::new(),
             checkout: snapshot.as_ref().map(|s| s.index.clone()),
-            personal: BTreeMap::from([(OwnerId(OWNER.to_owned()), self.inventory.clone())]),
+            personal: BTreeMap::from([(
+                OwnerId(OWNER.to_owned()),
+                self.personal.inventory.clone(),
+            )]),
             documented: BTreeSet::new(),
-            frozen: self.frozen.to_vec(),
+            frozen: self.personal.frozen.clone(),
         };
         let name = scope_name(repo);
         let leftover = match carried.is_empty() {
@@ -881,7 +1009,7 @@ impl<L: Llm> Curation<'_, L> {
             }),
             None => None,
         };
-        let outcome = curate(
+        let mut outcome = curate(
             self.llm,
             self.config,
             repo,
@@ -892,10 +1020,20 @@ impl<L: Llm> Curation<'_, L> {
                 evidence: rendered.files,
                 carried,
                 floor: self.floor,
+                modified: self.personal.modified.clone(),
+                handed_off,
             },
             trajectory.as_ref(),
         )
         .await;
+        // Scored before the proposals are kept, so each keeps its score.
+        if let Some(client) = &self.config.decisions {
+            let cited = members
+                .iter()
+                .map(|p| (&p.evidence.id, &p.evidence))
+                .collect();
+            score_proposals(client, &mut outcome.log.routed, &cited).await;
+        }
         if let Some(t) = &trajectory {
             t.writer.proposals(&outcome.log.routed)?;
             let ended = match &outcome.failure {
@@ -918,6 +1056,137 @@ impl<L: Llm> Curation<'_, L> {
 
 fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
+}
+
+/// What triage asks with, and the pieces it may not leave empty.
+struct Triaging<'a> {
+    client: &'a Arc<DecisionClient>,
+    /// Pieces whose stored record has findings: an empty record would erase them.
+    populated: &'a BTreeSet<String>,
+}
+
+/// Triages each piece the Miner would review, `config.jobs` at a time: a private piece is
+/// skipped as the Miner skips one, a low-signal one gets an empty record with no Miner call
+/// unless its stored record has findings, which the Miner then reviews again.
+/// The jobs left for the Miner.
+async fn triage_all<L: Llm>(
+    llm: &Arc<Metered<L>>,
+    config: &Config,
+    Triaging { client, populated }: Triaging<'_>,
+    jobs: Vec<MinerJob>,
+    mined: &mut [Mined],
+    counts: &mut Counts,
+) -> Vec<MinerJob> {
+    let gate = Arc::new(Semaphore::new(config.jobs.get()));
+    let mut tasks = JoinSet::new();
+    for job in jobs {
+        let (gate, client) = (Arc::clone(&gate), Arc::clone(client));
+        tasks.spawn(async move {
+            let _permit = gate
+                .acquire_owned()
+                .await
+                .expect("the gate is never closed");
+            let triage = triage_piece(&client, &job.prompt.user).await;
+            (job, triage)
+        });
+    }
+    let mut triaged = tasks.join_all().await;
+    triaged.sort_by_key(|(job, _)| job.index);
+    let mut left = Vec::new();
+    let (mut private, mut low_signal) = (0, 0);
+    for (job, triage) in triaged {
+        let m = &mut mined[job.index];
+        match triage {
+            PieceTriage::Private => {
+                m.outcome = PieceOutcome::Private;
+                private += 1;
+            }
+            PieceTriage::LowSignal(triage) if populated.contains(&m.key.0) => {
+                m.triage = Some(Triage {
+                    outcome: TriageOutcome::Mine,
+                    ..triage
+                });
+                left.push(job);
+            }
+            PieceTriage::LowSignal(triage) => {
+                m.outcome = PieceOutcome::Record(Record {
+                    tasks: Vec::new(),
+                    problems: Vec::new(),
+                    next_ids: NextIds::default(),
+                });
+                m.triage = Some(triage);
+                low_signal += 1;
+            }
+            PieceTriage::Mine(triage) => {
+                m.triage = Some(triage);
+                left.push(job);
+            }
+        }
+    }
+    counts.triaged_private = private;
+    counts.triaged_low_signal = low_signal;
+    llm.note(&format!(
+        "triage: {private} private, {low_signal} low signal, {} to mine",
+        left.len()
+    ));
+    left
+}
+
+/// One routed proposal's review score as `decision_scores.json` keeps it.
+#[derive(Serialize)]
+struct ScoreArtifact<'a> {
+    scope: &'a str,
+    /// Its place in routing order, which breaks the review order's last tie.
+    position: usize,
+    destination: String,
+    fingerprint: &'a str,
+    weight: f64,
+    /// None when its call failed.
+    decision_score: Option<&'a DecisionScore>,
+    /// Why its call failed; absent when it was scored or never asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision_failure: Option<&'a UnansweredCall>,
+}
+
+fn write_scores(artifacts: &Artifacts, outcomes: &[ScopeOutcome]) {
+    let scores: Vec<ScoreArtifact<'_>> = outcomes
+        .iter()
+        .flat_map(|o| o.log.routed.iter().map(move |p| (o.scope.as_str(), p)))
+        .enumerate()
+        .map(|(position, (scope, p))| ScoreArtifact {
+            scope,
+            position,
+            destination: p.routed.destination.to_string(),
+            fingerprint: &p.routed.fingerprint.0,
+            weight: p.routed.weight.value(),
+            decision_score: p.decision_score.as_ref(),
+            decision_failure: p.decision_failure.as_ref(),
+        })
+        .collect();
+    artifacts.write("decision_scores.json", &scores);
+}
+
+/// One piece's triage as `triage.json` keeps it.
+#[derive(Serialize)]
+struct TriageArtifact<'a> {
+    piece: &'a str,
+    triage: &'a Triage,
+}
+
+/// The triage of every piece a run kept; none of a piece found private, by the triage or the
+/// Miner, whose content the run let go.
+fn write_triage(artifacts: &Artifacts, mined: &[Mined]) {
+    let kept: Vec<TriageArtifact<'_>> = mined
+        .iter()
+        .filter(|m| !matches!(m.outcome, PieceOutcome::Private))
+        .filter_map(|m| {
+            Some(TriageArtifact {
+                piece: &m.key.0,
+                triage: m.triage.as_ref()?,
+            })
+        })
+        .collect();
+    artifacts.write("triage.json", &kept);
 }
 
 struct MinerJob {
@@ -1191,6 +1460,9 @@ struct ScopeWork {
     /// The insights a repository scope left over for this one.
     carried: Vec<String>,
     floor: TeamFloor,
+    /// When each of the person's own files last changed.
+    modified: BTreeMap<PersonalPath, String>,
+    handed_off: BTreeSet<IntentKey>,
 }
 
 async fn curate<L: Llm>(
@@ -1207,6 +1479,8 @@ async fn curate<L: Llm>(
         evidence,
         carried,
         floor,
+        modified,
+        handed_off,
     } = work;
     let ids: Vec<String> = insights.iter().map(|b| b.insight_id.0.clone()).collect();
     let corpus_stats = json!({
@@ -1223,6 +1497,8 @@ async fn curate<L: Llm>(
         floor,
         OwnerId(OWNER.to_owned()),
         snapshot.clone(),
+        modified,
+        handed_off,
     )));
     let dir = format!("curator/{}", slug(&scope_name(repo)));
     config.artifacts.write(
@@ -1292,6 +1568,7 @@ async fn curate<L: Llm>(
     let server = AbortOnDrop(tokio::spawn(relay.serve(listener)));
 
     let scope = repo.map_or(AgentScope::Personal, |_| AgentScope::Repo);
+    let (org_instructions, personal_instructions) = config.steering.for_scope(repo);
     let into_object = |v: serde_json::Value| match v {
         serde_json::Value::Object(o) => o,
         _ => JsonObject::new(),
@@ -1311,6 +1588,8 @@ async fn curate<L: Llm>(
         merged_proposals: Vec::new(),
         // A local run knows of no repository skill its person uploaded.
         repo_skill_names: Vec::new(),
+        org_instructions,
+        personal_instructions,
         system_prompt: curator_agent_system_prompt(scope),
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,
@@ -1449,6 +1728,20 @@ mod tests {
         let plan = plan(cold_start(60), now(), |_| panic!("no embedding needed")).unwrap();
         assert_eq!(plan.lanes.len(), 1);
         assert_eq!(plan.lanes[0].unseen.len(), 60);
+    }
+
+    #[test]
+    fn a_repository_scope_never_reads_the_persons_own_steering() {
+        let steering = Steering {
+            organization: Some("org".into()),
+            personal: Some("mine".into()),
+        };
+        let repo = dreamer_core::canonical_repo("git@github.com:acme/demo.git").unwrap();
+        assert_eq!(steering.for_scope(Some(&repo)), (Some("org".into()), None));
+        assert_eq!(
+            steering.for_scope(None),
+            (Some("org".into()), Some("mine".into()))
+        );
     }
 
     #[test]

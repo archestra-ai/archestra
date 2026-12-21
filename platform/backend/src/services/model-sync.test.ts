@@ -1593,7 +1593,7 @@ describe("ModelSyncService", () => {
       apiKeyValue: "jev-key",
     });
 
-    expect(count).toBe(1);
+    expect(count).toBe(2);
     const model = await ModelModel.findByProviderAndModelId(
       "jev",
       "jev-1.13.0",

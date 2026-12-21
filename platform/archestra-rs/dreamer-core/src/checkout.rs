@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::repo::CanonicalRepo;
 use crate::sink::{
-    Checkout, Grounding, Package, RepoPath, TargetRef, doc_line, follow_links, grounding_key,
+    Checkout, Grounding, Package, RepoPath, TargetRef, doc_lines, follow_links, grounding_key,
     meaningful_fact, physical,
 };
 
@@ -175,7 +175,7 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
     let doc_lines = texts
         .iter()
         .filter(|(p, _)| rule_files.contains(**p) || skills.contains(**p))
-        .map(|(p, text)| ((*p).clone(), text.lines().filter_map(doc_line).collect()))
+        .map(|(p, text)| ((*p).clone(), doc_lines(text).map(|(n, _)| n).collect()))
         .collect();
     CheckoutIndex {
         checkout: Checkout {
@@ -537,7 +537,7 @@ mod tests {
                 file("unsent/package.json"),
                 text(
                     "AGENTS.md",
-                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n",
+                    "# Run the whole suite before you push anything\n\n- Run **`pnpm lint`** before every single push.\nKeep it short.\n-\n> \n1.\n2)\n```bash\n```\n~~~\n~~~\n---\n***\n| Step | Command |\n| --- | :---: |\n",
                 ),
                 text(
                     "notes/package.md",
@@ -568,7 +568,11 @@ mod tests {
             c.doc_lines.iter().collect::<Vec<_>>(),
             [(
                 &RepoPath::parse("AGENTS.md").unwrap(),
-                &BTreeSet::from(["run pnpm lint before every single push".to_owned()])
+                &BTreeSet::from([
+                    "keep it short".to_owned(),
+                    "run pnpm lint before every single push".to_owned(),
+                    "| step | command |".to_owned(),
+                ])
             )]
         );
     }

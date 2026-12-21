@@ -52,7 +52,11 @@ pub trait Store: Send + Sync {
 
     /// The piece keys (session ids) never to mine again: deleted records, private sessions.
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError>;
-    /// Withdraws a piece the Miner found private, so no later run reads it again.
+    /// The piece keys whose stored record has a task or a problem: an empty record must never
+    /// replace one of these.
+    fn populated_pieces(&self) -> Result<BTreeSet<String>, StoreError>;
+    /// Withdraws a piece found private, so no later run reads it again; a record an earlier run
+    /// mined of it goes as `delete_record` takes one, quotes included.
     fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError>;
     /// Writes the records, replacing those of the same sessions; returns their ids in order.
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError>;

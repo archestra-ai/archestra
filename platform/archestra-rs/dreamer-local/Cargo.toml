@@ -23,6 +23,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
 
+[dev-dependencies]
+# A loopback decision endpoint for the decision client's tests.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+
 [features]
 # A scripted model with no network and no spend (`fake::FakeModel`) and a synthetic home to run
 # it over, for programs that drive a whole run in their own tests. Never in a release build.

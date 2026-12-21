@@ -11,6 +11,7 @@ import {
   type DreamerScope,
   type DreamerSkipReason,
 } from "@archestra/shared/dreamer";
+import { dreamerReviewOrder } from "@archestra/shared/dreamer-decisions";
 import { format } from "date-fns/format";
 import { parseISO } from "date-fns/parseISO";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
@@ -199,15 +200,19 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 
 /**
  * The proposals of the kind (undefined for all): those still to decide on,
- * then the decided ones, each in the server's order, the heaviest first. A
+ * then the decided ones, each in the review order the server lists in
+ * (`dreamerReviewOrder`: the review score, else the weight, first). A
  * proposal's page steps through them in this order.
  */
 export function listProposals<
-  T extends Pick<DreamerProposal, "apply" | "label" | "changeKind">,
+  T extends Pick<
+    DreamerProposal,
+    "apply" | "label" | "changeKind" | "id" | "supportPieces" | "body"
+  >,
 >(proposals: T[], kind: DreamerChangeKind | undefined): T[] {
-  const listed = proposals.filter(
-    (proposal) => kind === undefined || proposal.changeKind === kind,
-  );
+  const listed = proposals
+    .filter((proposal) => kind === undefined || proposal.changeKind === kind)
+    .sort(dreamerReviewOrder);
   return [
     ...listed.filter((proposal) => !isDecided(proposal)),
     ...listed.filter(isDecided),

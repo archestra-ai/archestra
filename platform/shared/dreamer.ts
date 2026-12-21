@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SupportedProvider } from "./model-constants";
 import { PaginationQuerySchema } from "./pagination";
 
 // Limits on what a record may carry.
@@ -124,6 +125,94 @@ const DreamerRecordFieldsSchema = z.object({
 /** A record's own fields, as the Miner writes them. */
 export type DreamerRecordFields = z.infer<typeof DreamerRecordFieldsSchema>;
 
+/** Which System-1 decision service answered: Typesafe's Jev, OpenRouter's decisions, or OpenAI. */
+export const DreamerDecisionProviderSchema = z.enum([
+  "jev",
+  "openrouter",
+  "openai",
+]);
+export type DreamerDecisionProvider = z.infer<
+  typeof DreamerDecisionProviderSchema
+>;
+
+/** What one decision call cost: tokens, time and money (null when the provider reports none and no fallback price is known). */
+export const DreamerDecisionCostSchema = z.object({
+  latencyMs: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative().nullable(),
+  outputTokens: z.number().int().nonnegative().nullable(),
+  costUsd: z.number().nonnegative().nullable(),
+});
+export type DreamerDecisionCost = z.infer<typeof DreamerDecisionCostSchema>;
+
+/**
+ * Pre-Miner triage of one piece: what was asked, of which model, and the
+ * outcome. Kept on the piece's record for debugging; a piece skipped for
+ * privacy keeps no record, so none of this.
+ */
+export const DreamerTriageSchema = z.object({
+  provider: DreamerDecisionProviderSchema,
+  model: z.string(),
+  specVersion: z.string(),
+  renderVersion: z.string(),
+  /** The low-signal threshold in force: both probabilities below it skip mining. */
+  skipThreshold: z.number().min(0).max(1),
+  /** The rendered piece's hash: the same text, spec and model are never asked twice. */
+  contentHash: z.string(),
+  outcome: z.discriminatedUnion("kind", [
+    /** Both probabilities below the threshold: an empty record, still in the corpus. */
+    z.object({ kind: z.literal("low_signal") }),
+    /** Mined as before triage. */
+    z.object({ kind: z.literal("mine") }),
+    /** Longer than triage reads: mined, privacy left to the Miner. */
+    z.object({ kind: z.literal("oversized") }),
+    /**
+     * The call failed or answered malformed probabilities: mined. `status`
+     * and `detail` (the provider's sanitized error message) for an HTTP
+     * failure only; absent in older records.
+     */
+    z.object({
+      kind: z.literal("unanswered"),
+      reason: z.string(),
+      status: z.number().int().optional(),
+      detail: z.string().optional(),
+    }),
+  ]),
+  probabilities: z
+    .object({
+      friction: z.number().min(0).max(1),
+      chore: z.number().min(0).max(1),
+      sensitive: z.number().min(0).max(1),
+    })
+    .nullable(),
+  cost: DreamerDecisionCostSchema.nullable(),
+});
+export type DreamerTriage = z.infer<typeof DreamerTriageSchema>;
+
+/**
+ * The post-Curator review score of a proposal: what was asked, of which
+ * model, and the answers. `review_score` orders the review list; it never
+ * hides a proposal. Snake case, as the rest of the body.
+ */
+export const DreamerDecisionScoreSchema = z.object({
+  provider: DreamerDecisionProviderSchema,
+  model: z.string(),
+  spec_version: z.string(),
+  /** `weight * actionable_quality * (1 - max(flags))`. */
+  review_score: z.number().min(0),
+  /** `sum(i * p_i) / 4` over the five quality levels, in [0, 1]. */
+  actionable_quality: z.number().min(0).max(1),
+  /** Probability of each quality level, lowest first. */
+  distribution: z.array(z.number().min(0).max(1)),
+  flags: z.object({
+    generic_platitude: z.number().min(0).max(1),
+    umbrella_or_bundled: z.number().min(0).max(1),
+    short_lived_or_trivial: z.number().min(0).max(1),
+    rewrites_unrelated_user_text: z.number().min(0).max(1),
+  }),
+  cost: DreamerDecisionCostSchema,
+});
+export type DreamerDecisionScore = z.infer<typeof DreamerDecisionScoreSchema>;
+
 // === Records, as the API returns them ===
 
 export const DreamerRecordSummarySchema = DreamerRecordFieldsSchema.omit({
@@ -152,6 +241,8 @@ export const DreamerRecordSchema = DreamerRecordSummarySchema.extend({
   problems: z.array(
     DreamerProblemSchema.extend({ insight: DreamerEntryInsightSchema }),
   ),
+  /** The pre-Miner triage of the piece; null when none ran. Not shown in the UI. */
+  triage: DreamerTriageSchema.nullable(),
 });
 export type DreamerRecord = z.infer<typeof DreamerRecordSchema>;
 
@@ -251,12 +342,77 @@ export type PutDreamerSettingsBody = z.infer<
   typeof PutDreamerSettingsBodySchema
 >;
 
-export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend({
+/** The longest steering a person or the organization gives the Curator. */
+export const DREAMER_INSTRUCTIONS_MAX = 4_000;
+
+/** Steering for the Curator, trimmed; the service stores empty as null. */
+const DreamerInstructionsInputSchema = z
+  .string()
+  .trim()
+  .max(DREAMER_INSTRUCTIONS_MAX)
+  .nullable();
+
+/** The providers that serve Dreamer's decisions in the Jev wire format. */
+export const DREAMER_DECISION_PROVIDERS = [
+  "jev",
+  "openrouter",
+  "openai",
+] as const satisfies readonly SupportedProvider[];
+
+/**
+ * The organization's shared key for Dreamer's decisions, and a model of its
+ * provider (null: the provider's default). Null: no decision call is made.
+ */
+export const DreamerDecisionSchema = z
+  .object({
+    llmApiKeyId: z.string().uuid(),
+    modelId: z.string().uuid().nullable(),
+  })
+  .nullable();
+export type DreamerDecision = z.infer<typeof DreamerDecisionSchema>;
+
+/** The settings only organization admins write. */
+export const DreamerAdminSettingsSchema = z.object({
+  /** Organization-wide steering every Curator reads; null for none. */
+  instructions: z.string().nullable(),
+  decision: DreamerDecisionSchema,
+});
+export type DreamerAdminSettings = z.infer<typeof DreamerAdminSettingsSchema>;
+
+export const PutDreamerAdminSettingsBodySchema =
+  DreamerAdminSettingsSchema.extend({
+    instructions: DreamerInstructionsInputSchema,
+  });
+export type PutDreamerAdminSettingsBody = z.infer<
+  typeof PutDreamerAdminSettingsBodySchema
+>;
+
+export const DreamerSettingsSchema = DreamerSettingsFieldsSchema.extend(
+  DreamerAdminSettingsSchema.shape,
+).extend({
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
+
+/**
+ * A person's own steering for the Curator of their personal scope. A run
+ * keeps the copy it started with, in its brief, which Dreamer admins can
+ * read in the curator trajectory.
+ */
+export const DreamerUserSettingsSchema = z.object({
+  instructions: z.string().nullable(),
+  updatedAt: z.date().nullable(),
+});
+export type DreamerUserSettings = z.infer<typeof DreamerUserSettingsSchema>;
+
+export const PutDreamerUserSettingsBodySchema = z.object({
+  instructions: DreamerInstructionsInputSchema,
+});
+export type PutDreamerUserSettingsBody = z.infer<
+  typeof PutDreamerUserSettingsBodySchema
+>;
 
 // === Local settings ===
 
@@ -567,6 +723,8 @@ export const DreamerProposalBodySchema = z.object({
       references: z.array(DreamerSkillReferenceSchema),
     })
     .nullable(),
+  /** The review score; absent when no decision model scored it. */
+  decision_score: DreamerDecisionScoreSchema.optional(),
 });
 export type DreamerProposalBody = z.infer<typeof DreamerProposalBodySchema>;
 
@@ -820,7 +978,12 @@ export const DreamerCuratorScopeOutcomeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("done"),
     skipped: z.array(DreamerCuratorSkippedSchema),
   }),
-  z.object({ kind: z.literal("failed"), reason: z.string() }),
+  z.object({
+    kind: z.literal("failed"),
+    reason: z.string(),
+    /** Where and why; absent in outcomes kept before failures were attributed. */
+    failure: z.lazy(() => DreamerCuratorScopeFailureSchema).optional(),
+  }),
 ]);
 export type DreamerCuratorScopeOutcome = z.infer<
   typeof DreamerCuratorScopeOutcomeSchema
@@ -911,3 +1074,52 @@ export type DreamerJson<T> = T extends Date
     : T extends object
       ? { [K in keyof T]: DreamerJson<T[K]> }
       : T;
+
+/** A curator scope as a failure names it: a repository's by its key, a person's by their id. */
+export const DreamerCuratorScopeRefSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("repo"), scopeKey: z.string() }),
+  z.object({ kind: z.literal("personal"), userId: z.string() }),
+]);
+export type DreamerCuratorScopeRef = z.infer<
+  typeof DreamerCuratorScopeRefSchema
+>;
+
+/** Why a curator scope ended without finishing. */
+export const DreamerCuratorFailureReasonSchema = z.enum([
+  "model_failed",
+  "truncated",
+  "timed_out",
+  "aborted",
+  "exited",
+  "invalid_output",
+  "protocol",
+  "host_tool_failed",
+  "foreign_frame",
+]);
+export type DreamerCuratorFailureReason = z.infer<
+  typeof DreamerCuratorFailureReasonSchema
+>;
+
+/** Where in its conversation, and why, a curator scope failed. */
+export const DreamerCuratorScopeFailureSchema = z.object({
+  scope: DreamerCuratorScopeRefSchema,
+  /**
+   * Zero-based ordinal of the model turn the failure is of: the call in
+   * flight or the last one, left unanswered; the answered turn whose
+   * host-tool call failed; or, with every call answered, the next one.
+   */
+  turn: z.number().int().nonnegative(),
+  /** The purpose of that turn; null when every call asked was answered. */
+  purpose: DreamerCuratorTurnPurposeSchema.nullable(),
+  /** No model turn of the attempt, replayed or asked, had been answered. */
+  beforeAnsweredTurn: z.boolean(),
+  reason: DreamerCuratorFailureReasonSchema,
+  /**
+   * How, in the host's own words (status codes, error names, exit codes),
+   * bounded: never a provider's or the model's text, which may quote prompts.
+   */
+  detail: z.string().max(200).nullable(),
+});
+export type DreamerCuratorScopeFailure = z.infer<
+  typeof DreamerCuratorScopeFailureSchema
+>;

@@ -1,0 +1,62 @@
+{
+  "triage": {
+    "spec_version": "dreamer-triage/1",
+    "max_chars": 60000,
+    "privacy_threshold": 0.5,
+    "skip_threshold": {
+      "jev": 0.25,
+      "openrouter": 0.15,
+      "openai": 0.15
+    },
+    "questions": [
+      {
+        "name": "friction",
+        "type": "noul",
+        "levels": null
+      },
+      {
+        "name": "chore",
+        "type": "noul",
+        "levels": null
+      },
+      {
+        "name": "sensitive",
+        "type": "noul",
+        "levels": null
+      }
+    ]
+  },
+  "score": {
+    "spec_version": "dreamer-score/1",
+    "concurrency": 4,
+    "max_field_chars": 20000,
+    "questions": [
+      {
+        "name": "actionable_quality",
+        "type": "score",
+        "levels": 5
+      },
+      {
+        "name": "generic_platitude",
+        "type": "noul",
+        "levels": null
+      },
+      {
+        "name": "umbrella_or_bundled",
+        "type": "noul",
+        "levels": null
+      },
+      {
+        "name": "short_lived_or_trivial",
+        "type": "noul",
+        "levels": null
+      },
+      {
+        "name": "rewrites_unrelated_user_text",
+        "type": "noul",
+        "levels": null
+      }
+    ]
+  },
+  "default_jev_decision_model": "jev-1.16.0"
+}

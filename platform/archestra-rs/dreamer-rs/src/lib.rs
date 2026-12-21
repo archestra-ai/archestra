@@ -10,13 +10,14 @@ use dreamer_core::eligibility::TeamFloor;
 use dreamer_core::evidence::EvidenceInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LaneError, LanePlan};
+use dreamer_core::later_edit::{self, BlameCheck};
 use dreamer_core::partition::PartitionError;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
     AgentScope, CanonicalRepo, DreamerError, EntryOrigin, GrouperLaneInput, GrouperState,
-    MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, Thresholds,
+    MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, Thresholds, TriagePolicy,
 };
 use napi::bindgen_prelude::{Buffer, Float32Array};
 use napi_derive::napi;
@@ -138,12 +139,13 @@ pub fn session_pieces(session_json: String) -> napi::Result<String> {
 /// The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
 /// `up_to_date`, `too_short`, or `continue`/`fresh` with the `part` to review and the
 /// `checkpoint` to store with the record. `thresholds_json` is a `Thresholds` JSON; a field
-/// left out keeps its default.
+/// left out keeps its default. `triage` is a `TriagePolicy`, `"off"` or `"active"`; left out, off.
 #[napi]
 pub fn miner_plan(
     session_json: String,
     thresholds_json: Option<String>,
     checkpoint_json: Option<String>,
+    triage: Option<String>,
 ) -> napi::Result<String> {
     guarded(|| {
         let session: Session = parse(&session_json, "session")?;
@@ -151,10 +153,16 @@ pub fn miner_plan(
             parse_optional(thresholds_json.as_deref(), "thresholds")?;
         let last: Option<MinerCheckpoint> =
             parse_optional(checkpoint_json.as_deref(), "miner checkpoint")?;
+        let triage: TriagePolicy = match triage {
+            None => TriagePolicy::Off,
+            Some(policy) => serde_json::from_value(serde_json::Value::String(policy))
+                .map_err(|e| WireError::invalid_input(format!("invalid triage policy: {e}")))?,
+        };
         to_json(&dreamer_core::plan_review(
             &session,
             &thresholds.unwrap_or_default(),
             last.as_ref(),
+            triage,
         ))
     })
 }
@@ -368,7 +376,7 @@ pub fn sink_resolve(input_json: String) -> napi::Result<String> {
         let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
         let floor = TeamFloor::hosted(input.team_people);
         let outcome = match &input.target {
-            TargetRef::RepoHandoff { .. } => {
+            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
                 match dreamer_core::sink::resolve_scope(
                     &input.target,
                     &input.citations,
@@ -422,14 +430,30 @@ pub fn sink_submit(input_json: String) -> napi::Result<String> {
                 dreamer_core::sink::submit_handoff(&input.draft, resolved, &input.context, floor)
             }
         };
-        let outcome = match routed {
-            Ok(routed) => SinkSubmitOutcome::Routed(Box::new(routed)),
-            Err(rejected) => SinkSubmitOutcome::Rejected(rejected),
+        let (outcome, later_edit) = match routed {
+            // Edits the fit accepted always locate their anchors; were one not to, its lines
+            // would be unknown, which blames nothing.
+            Ok(routed) => {
+                let plan = later_edit::plan(&routed, &input.context).ok().flatten();
+                (SinkSubmitOutcome::Routed(Box::new(routed)), plan)
+            }
+            Err(rejected) => (SinkSubmitOutcome::Rejected(rejected), None),
         };
         to_json(&SinkSubmitAnswer {
             outcome,
             ledger: input.ledger,
+            later_edit,
         })
+    })
+}
+
+/// `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
+/// blame said of a routed draft's `later_edit` lines.
+#[napi]
+pub fn later_edit_check(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: BlameCheck = parse(&input_json, "later edit check input")?;
+        to_json(&later_edit::check(&input).err())
     })
 }
 

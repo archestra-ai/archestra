@@ -30,6 +30,7 @@ pub mod evidence;
 pub mod fit;
 pub mod grouper;
 pub mod lanes;
+pub mod later_edit;
 pub mod partition;
 pub mod person;
 pub mod sink;
@@ -41,7 +42,7 @@ pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
     MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Problem, PromptLabels, Record,
-    SkipReason, Task, miner_prompt, parse_miner_answer, plan_review,
+    SkipReason, Task, TriagePolicy, miner_prompt, parse_miner_answer, plan_review,
 };
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
@@ -92,11 +93,11 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "731b511cdad0";
+pub const PIPELINE_VERSION: &str = "fdc4aeb03cf8";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
-pub const MINER_VERSION: &str = "8b8d5794a4f2";
+pub const MINER_VERSION: &str = "37fc67bc2337";
 
 /// A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
 /// with `id`.

@@ -40,6 +40,12 @@ const agentSetupItemsTable = pgTable(
     description: text("description").notNull(),
     sha256: text("sha256").notNull(),
     text: text("text").notNull(),
+    /**
+     * When the file last changed on the person's computer, read with its
+     * text; null when the upload carried none. Tells the Curator that the
+     * person edited it after the sessions it would cite.
+     */
+    deviceMtime: timestamp("device_mtime", { mode: "date" }),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

@@ -122,6 +122,38 @@ export const dreamerFeedback = {
   },
 
   /**
+   * The canonical repos (null for none) on which the organization dismissed
+   * a person's own handoff: such a dismissal holds for that person whatever
+   * repository the next handoff's evidence comes from.
+   */
+  async personalHandoffDismissalRepos(
+    organizationId: string,
+  ): Promise<Array<string | null>> {
+    const labels = schema.dreamerLabelsTable;
+    const proposals = schema.dreamerProposalsTable;
+    const rows = await db
+      .selectDistinct({ canonicalRepo: labels.canonicalRepo })
+      .from(labels)
+      .innerJoin(
+        proposals,
+        and(
+          eq(proposals.id, labels.targetId),
+          eq(proposals.organizationId, labels.organizationId),
+        ),
+      )
+      .where(
+        and(
+          eq(labels.organizationId, organizationId),
+          eq(labels.label, "bad"),
+          eq(labels.targetType, "proposal"),
+          eq(proposals.changeKind, "handoff"),
+          eq(proposals.scope, "personal"),
+        ),
+      );
+    return rows.map((row) => row.canonicalRepo);
+  },
+
+  /**
    * Whether the organization already has a proposal of this scope with this
    * fingerprint, pending, accepted or dismissed: an exact repeat of it is not
    * proposed again.

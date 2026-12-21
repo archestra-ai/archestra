@@ -82,12 +82,18 @@ export declare function lanesPlan(inputJson: string, vectors?: Float32Array | un
 export declare function lanesReconcile(planJson: string, outputsJson: string, thresholdsJson?: string | undefined | null): string
 
 /**
+ * `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
+ * blame said of a routed draft's `later_edit` lines.
+ */
+export declare function laterEditCheck(inputJson: string): string
+
+/**
  * The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
  * `up_to_date`, `too_short`, or `continue`/`fresh` with the `part` to review and the
  * `checkpoint` to store with the record. `thresholds_json` is a `Thresholds` JSON; a field
- * left out keeps its default.
+ * left out keeps its default. `triage` is a `TriagePolicy`, `"off"` or `"active"`; left out, off.
  */
-export declare function minerPlan(sessionJson: string, thresholdsJson?: string | undefined | null, checkpointJson?: string | undefined | null): string
+export declare function minerPlan(sessionJson: string, thresholdsJson?: string | undefined | null, checkpointJson?: string | undefined | null, triage?: string | undefined | null): string
 
 /**
  * The Miner's `Prompt` JSON (`{ "system", "user" }`) for one `Part` of a `Session`;

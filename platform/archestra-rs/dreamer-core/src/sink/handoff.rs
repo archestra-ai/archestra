@@ -1,9 +1,9 @@
-//! A handoff: friction no file edit of this repository or setup fixes (a product bug that needs
-//! code and tests, a slow review, a missing permission), written up for a coding agent or a
-//! person to act on. It goes to the repository's team, never a file: no base, no fit, no ledger
-//! entry. One handoff is one problem for one owner: its issue key is the repository, the owner
-//! and the problem, so a reworded brief of the same problem is the same issue, and two problems
-//! on the same evidence are two.
+//! A handoff: friction no file edit fixes (a product bug that needs code and tests, a slow
+//! review, a missing permission, a person's broken tool), written up for a coding agent or a
+//! person to act on. It goes to the repository's team, or to one person alone, never a file: no
+//! base, no fit, no ledger entry. One handoff is one problem for one owner: its issue key is its
+//! home (the repository, or the person), the owner and the problem, so a reworded brief of the
+//! same problem is the same issue, and two problems on the same evidence are two.
 
 use super::*;
 
@@ -18,10 +18,41 @@ pub fn resolve_scope(
     resolve_scope_for(target, citations, None, ctx, floor).map(|scope| scope.resolved)
 }
 
-/// A resolved handoff scope with the repository it is bound to, which every handoff has.
+/// Whom a handoff is for. A person's handoff is keyed on the person, not on the repository its
+/// evidence happens to bind to, which changes with what is cited: the same problem re-cited is
+/// the same issue.
+enum Home {
+    Repo(CanonicalRepo),
+    Person(OwnerId),
+}
+
+impl Home {
+    fn key(&self) -> String {
+        match self {
+            Self::Repo(repo) => repo.as_str().to_owned(),
+            Self::Person(owner) => Destination::PersonalScope {
+                owner: owner.clone(),
+            }
+            .to_string(),
+        }
+    }
+
+    /// Whether a dismissal was of a handoff of this home.
+    fn holds(&self, d: &DismissedIntent) -> bool {
+        match self {
+            Self::Repo(repo) => d.canonical_repo.as_ref() == Some(repo),
+            Self::Person(owner) => matches!(
+                &d.destination,
+                Some(Destination::PersonalScope { owner: o }) if o == owner
+            ),
+        }
+    }
+}
+
+/// A resolved handoff scope with whom it is for.
 struct HandoffScope {
     resolved: ResolvedScope,
-    repo: CanonicalRepo,
+    home: Home,
 }
 
 fn resolve_scope_for(
@@ -36,10 +67,17 @@ fn resolve_scope_for(
     })?;
     let pieces = live_pieces(citations, ctx)?;
     let evidence_repo = bound_repo(&pieces);
-    let repo = match target {
+    let home = match target {
         TargetRef::RepoHandoff { repo } => {
             bind(repo, &evidence_repo)?;
-            repo.clone()
+            Home::Repo(repo.clone())
+        }
+        TargetRef::PersonalHandoff { owner } => {
+            // A person's handoff only ever rests on that person's sessions.
+            if pieces.iter().any(|(_, p)| &p.owner != owner) {
+                return Err(Abstain::ForeignEvidence);
+            }
+            Home::Person(owner.clone())
         }
         TargetRef::RepoFile { .. }
         | TargetRef::RepoSkill { .. }
@@ -47,7 +85,12 @@ fn resolve_scope_for(
         | TargetRef::PersonalSkill { .. }
         | TargetRef::PersonalRule { .. } => return Err(Abstain::FileTarget),
     };
-    let destination = Destination::RepoScope { repo: repo.clone() };
+    let destination = match &home {
+        Home::Repo(repo) => Destination::RepoScope { repo: repo.clone() },
+        Home::Person(owner) => Destination::PersonalScope {
+            owner: owner.clone(),
+        },
+    };
     let admits = |kind| kind == ChangeKind::Handoff;
     let weighed = weigh(&destination, &admits, &pieces, insights, ctx, floor)?;
     Ok(HandoffScope {
@@ -62,7 +105,7 @@ fn resolve_scope_for(
             support: weighed.support,
             citations: weighed.citations,
         },
-        repo,
+        home,
     })
 }
 
@@ -98,7 +141,7 @@ pub fn submit_handoff(
     }
     let HandoffScope {
         resolved: fresh,
-        repo,
+        home,
     } = resolve_scope_for(
         &draft.target,
         &draft.citations,
@@ -114,14 +157,30 @@ pub fn submit_handoff(
         return Err(Rejected::ResolutionMismatch);
     }
     let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
+    match (brief.owner, &home) {
+        (HandoffOwner::CodingAgent, Home::Person(_)) => {
+            return Err(Rejected::CodingAgentNeedsRepo);
+        }
+        (HandoffOwner::CodingAgent | HandoffOwner::Human, Home::Repo(_) | Home::Person(_)) => {}
+    }
     verify_handoff_grounding(draft, brief.owner, &fresh, ctx)?;
+    let home_key = home.key();
+    // A person's handoff made before handoffs had an issue key was fingerprinted on the
+    // repository its evidence bound to; a dismissal of one still holds by that fingerprint.
+    let repo_key = fresh
+        .canonical_repo
+        .as_ref()
+        .map_or("", CanonicalRepo::as_str);
 
     let owner = owner_name(brief.owner);
     let fingerprint_of = |normalized: &str| {
         Fingerprint(sha256_hex(&preimage(&[
             &ctx.org.0,
             &fresh.scope.to_string(),
-            repo.as_str(),
+            match home {
+                Home::Repo(_) => &home_key,
+                Home::Person(_) => repo_key,
+            },
             &fresh.destination.to_string(),
             &variant_name(&ChangeKind::Handoff),
             owner,
@@ -133,14 +192,14 @@ pub fn submit_handoff(
     // A handoff dismissed before briefs had a done condition was fingerprinted without one.
     let legacy_fingerprint = fingerprint_of(&legacy_normalized_brief(brief));
     let issue_key = IntentKey(sha256_hex(&preimage(&[
-        repo.as_str(),
+        &home_key,
         &variant_name(&ChangeKind::Handoff),
         owner,
         &issue_text(&brief.problem),
     ])));
     let dismissed = ctx.dismissals.iter().any(|d| {
         d.kind == ChangeKind::Handoff
-            && d.canonical_repo.as_ref() == Some(&repo)
+            && home.holds(d)
             && d.handoff.as_ref().is_some_and(|h| {
                 h.issue_key.as_ref() == Some(&issue_key)
                     || h.fingerprint
@@ -187,7 +246,13 @@ fn verify_handoff_grounding(
     if draft.grounding.is_empty() {
         return Err(Rejected::NoGrounding);
     }
-    let checkout = ctx.checkout.as_ref();
+    // A person's own handoff is about their tools, not the repository's.
+    let checkout = match fresh.destination {
+        Destination::RepoScope { .. } => ctx.checkout.as_ref(),
+        Destination::Repo { .. }
+        | Destination::Personal { .. }
+        | Destination::PersonalScope { .. } => None,
+    };
     let in_evidence = |value: &str| {
         fresh.citations.iter().any(|c| {
             ctx.citations

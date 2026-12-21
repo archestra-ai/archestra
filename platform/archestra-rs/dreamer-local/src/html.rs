@@ -10,6 +10,8 @@ use std::fmt::{self, Write};
 use dreamer_core::evidence::base_session;
 use serde_json::Value;
 
+use crate::dreamer_decisions::{ReviewKey, review_order};
+
 const STAGES: [&str; 3] = ["miner", "grouper", "curator"];
 const DIFF_CONTEXT: usize = 3;
 /// Quotes a proposal card shows from its insights.
@@ -340,9 +342,35 @@ fn gather(scopes: &[Value]) -> Gathered<'_> {
     for skip in g.skipped_by_insight.values() {
         *g.skip_counts.entry(skip.category).or_default() += 1;
     }
-    g.routed
-        .sort_by(|a, b| num(b, "weight").total_cmp(&num(a, "weight")));
+    // Gathered in routing order, which breaks the review order's last tie.
+    let mut keyed: Vec<(ReviewKey, &Value)> = g
+        .routed
+        .iter()
+        .enumerate()
+        .map(|(id, p)| (review_key(p, id), *p))
+        .collect();
+    keyed.sort_by(|a, b| review_order(&a.0, &b.0));
+    g.routed = keyed.into_iter().map(|(_, p)| p).collect();
     g
+}
+
+/// What the review order reads of a routed proposal; a report from before review scores, or
+/// with none, has only weights.
+fn review_key(p: &Value, id: usize) -> ReviewKey {
+    ReviewKey {
+        review_score: review_score(p),
+        weight: p.get("weight").and_then(Value::as_f64).unwrap_or(f64::NAN),
+        support_pieces: p
+            .get("support")
+            .and_then(|s| s.get("supporting"))
+            .and_then(Value::as_u64)
+            .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
+        id,
+    }
+}
+
+fn review_score(p: &Value) -> Option<f64> {
+    p.get("decision_score")?.get("review_score")?.as_f64()
 }
 
 type Insights<'a> = HashMap<&'a str, &'a Value>;
@@ -565,6 +593,7 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
         let sessions: BTreeSet<&str> = piece_keys.iter().map(|k| base_session(k)).collect();
         let days: BTreeSet<&str> = cites.iter().map(|c| text(c, "day")).collect();
         let support = p.get("support").unwrap_or(&Value::Null);
+        let score = review_score(p).map_or(String::new(), |s| format!(" · review score {s:.3}"));
         let budget = token_budget(p).map_or(String::new(), |b| {
             let changed = b.fit.map_or(String::new(), |(changed, net)| {
                 format!(
@@ -577,7 +606,7 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
         });
         write!(
             out,
-            "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3}{budget} · \
+            "<p class=\"evidence\">{} sessions · {} pieces · {} days · weight {:.3}{score}{budget} · \
              support {}/{}</p>",
             sessions.len(),
             cites.len(),
@@ -762,6 +791,21 @@ fn write_cost(out: &mut String, report: &Value) -> fmt::Result {
             }
         }
         write_cost_row(out, stage, &row, &notes)?;
+    }
+    // The decision calls are no stage of the meter's, but the total counts their cost.
+    if let Some(d) = report.get("decisions") {
+        let row = [
+            num(d, "calls"),
+            num(d, "input_tokens"),
+            0.0,
+            num(d, "output_tokens"),
+            0.0,
+            num(d, "cost_usd"),
+        ];
+        for (t, v) in total.iter_mut().zip(row) {
+            *t += v;
+        }
+        write_cost_row(out, "decisions", &row, "")?;
     }
     write_cost_row(out, "total", &total, "")?;
     out.push_str(
@@ -1046,6 +1090,31 @@ mod tests {
             &html,
             "<div class=\"diff-line diff-add\">+drafted line</div>",
         );
+    }
+
+    #[test]
+    fn routed_proposals_are_listed_in_the_review_order() {
+        let routed = |id: &str, weight: f64, score: Option<f64>| {
+            let mut p =
+                json!({"insight_ids": [id], "weight": weight, "support": {"supporting": 1}});
+            if let Some(score) = score {
+                p["decision_score"] = json!({"review_score": score});
+            }
+            p
+        };
+        let scopes = [json!({"scope": "personal", "routed": [
+            routed("zero", 5.0, Some(0.0)),
+            routed("unscored", 0.5, None),
+            routed("high", 0.1, Some(2.0)),
+            json!({"insight_ids": ["broken"]}),
+        ]})];
+        let g = gather(&scopes);
+        let order: Vec<&str> = g
+            .routed
+            .iter()
+            .filter_map(|p| p["insight_ids"][0].as_str())
+            .collect();
+        assert_eq!(order, ["high", "unscored", "zero", "broken"]);
     }
 
     #[test]

@@ -78,6 +78,38 @@ struct Brief<'a> {
     /// Left out when there is none: every repository scope's brief.
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     repo_skill_names: &'a [String],
+    /// Left out when nobody wrote any, so a brief without steering reads as it did before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steering: Option<Steering>,
+}
+
+/// People's steering, quoted as data in its own field: the prompt frames it as guidance under
+/// the sink's rules, and each text is cut to [`STEERING_MAX_CHARS`].
+#[derive(Debug, PartialEq, Serialize)]
+struct Steering {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    organization: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    personal: Option<String>,
+}
+
+/// The longest steering text the brief quotes, as the backend caps what people write.
+pub const STEERING_MAX_CHARS: usize = 4_000;
+
+impl Steering {
+    fn of(organization: Option<&str>, personal: Option<&str>) -> Option<Self> {
+        let bounded = |text: Option<&str>| {
+            let text = text?.trim();
+            (!text.is_empty()).then(|| text.chars().take(STEERING_MAX_CHARS).collect())
+        };
+        match (bounded(organization), bounded(personal)) {
+            (None, None) => None,
+            (organization, personal) => Some(Self {
+                organization,
+                personal,
+            }),
+        }
+    }
 }
 
 fn checkout(input: &CuratorInput) -> Result<Option<Checkout>, CuratorError> {
@@ -132,6 +164,10 @@ fn validate(input: &CuratorInput) -> Result<Validated, CuratorError> {
     if input.model.is_empty() || input.system_prompt.is_empty() {
         return invalid("model and system_prompt are required");
     }
+    // A repository scope's brief is shared with its whole team.
+    if input.canonical_repo.is_some() && input.personal_instructions.is_some() {
+        return invalid("personal_instructions is for a personal scope only");
+    }
     let mut ids = BTreeSet::new();
     for insight in &input.insights {
         if !ids.insert(insight.insight_id.clone()) {
@@ -173,6 +209,10 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         dismissed_insight_keys: &input.dismissed_insight_keys,
         merged_proposals: &input.merged_proposals,
         repo_skill_names: &input.repo_skill_names,
+        steering: Steering::of(
+            input.org_instructions.as_deref(),
+            input.personal_instructions.as_deref(),
+        ),
     };
     let message = format!(
         "Curation input:\n```json\n{}\n```",
@@ -224,5 +264,49 @@ mod tests {
         assert_eq!(at(Some(200_000)), 200_000 - COMPACT_RESERVE_TOKENS);
         assert_eq!(at(Some(100_000)), 50_000);
         assert_eq!(at(Some(0)), 1);
+    }
+
+    fn input(org: Option<&str>, personal: Option<&str>, repo: Option<&str>) -> CuratorInput {
+        serde_json::from_value(serde_json::json!({
+            "socket_path": "/run/relay.sock",
+            "token": "t",
+            "canonical_repo": repo,
+            "commit_sha": null,
+            "corpus_stats": {},
+            "insights": [],
+            "budgets": {},
+            "rejected_feedback": [],
+            "dismissed_insight_keys": [],
+            "merged_proposals": [],
+            "org_instructions": org,
+            "personal_instructions": personal,
+            "system_prompt": "s",
+            "model": "m",
+            "context_window_tokens": null,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn steering_is_left_out_when_blank_and_cut_to_its_bound() {
+        assert_eq!(Steering::of(None, Some("  ")), None);
+        let long = "é".repeat(STEERING_MAX_CHARS + 10);
+        let steering = Steering::of(Some(&long), Some(" keep CI fast ")).unwrap();
+        assert_eq!(
+            steering.organization.map(|t| t.chars().count()),
+            Some(STEERING_MAX_CHARS)
+        );
+        assert_eq!(steering.personal.as_deref(), Some("keep CI fast"));
+    }
+
+    #[test]
+    fn a_repository_scope_takes_no_personal_steering() {
+        let repo = Some("github.com/acme/app");
+        assert!(validate(&input(Some("org"), None, repo)).is_ok());
+        assert!(matches!(
+            validate(&input(Some("org"), Some("mine"), repo)),
+            Err(CuratorError::InvalidInput(_))
+        ));
+        assert!(validate(&input(Some("org"), Some("mine"), None)).is_ok());
     }
 }

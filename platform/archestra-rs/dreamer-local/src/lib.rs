@@ -4,6 +4,8 @@
 //! the backend runs; the agent is not sandboxed (D36) and spend is not capped (D38).
 
 pub mod artifacts;
+pub mod decision;
+pub mod dreamer_decisions;
 #[cfg(feature = "fake-model")]
 pub mod fake;
 pub mod host;
@@ -13,5 +15,7 @@ pub mod llm;
 pub mod local;
 pub mod pipeline;
 pub mod report;
+pub mod score;
 pub mod store;
+pub mod triage;
 pub mod writer;

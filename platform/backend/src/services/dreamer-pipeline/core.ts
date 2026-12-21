@@ -30,12 +30,14 @@ export const dreamerCore = {
     piece: EncodedPiece,
     thresholds: Wire.Thresholds,
     checkpoint: Wire.MinerCheckpoint | null,
+    triage: Wire.TriagePolicy,
   ) =>
     parsed<Wire.MinerPlan>(
       napi.minerPlan(
         piece,
         JSON.stringify(thresholds),
         checkpoint ? JSON.stringify(checkpoint) : undefined,
+        triage,
       ),
     ),
   minerPrompt: (
@@ -137,6 +139,8 @@ export const dreamerCore = {
     parsed<Wire.SinkResolveOutcome>(napi.sinkResolve(JSON.stringify(input))),
   sinkSubmit: (input: Wire.SinkSubmitRequest) =>
     parsed<Wire.SinkSubmitAnswer>(napi.sinkSubmit(JSON.stringify(input))),
+  laterEditCheck: (input: Wire.BlameCheck) =>
+    parsed<Wire.Rejected | null>(napi.laterEditCheck(JSON.stringify(input))),
   canonicalRepo: (input: Wire.CanonicalRepoRequest) =>
     parsed<Wire.CanonicalRepo | null>(
       napi.canonicalRepo(JSON.stringify(input)),

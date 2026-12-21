@@ -24,6 +24,21 @@ pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
 /// What a checkpoint's hash covers; 2 added the piece's `first_prompt`.
 pub(crate) const CHECKPOINT_FORMAT: usize = 2;
 
+/// Whether a model triage screens pieces before the Miner reviews them. With one, the Miner's
+/// length floor would second-guess it: any piece with a prompt and a sane clock goes on to the
+/// triage, which is cheaper than a review and judges by content, not by length.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TriagePolicy {
+    /// No triage: a piece below the thresholds is too short.
+    #[default]
+    Off,
+    /// A triage runs first: only a piece with no prompt, or that ends before it starts, is too
+    /// short. The stored thresholds do not apply.
+    Active,
+}
+
 /// One review of a piece: its events `from..to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -231,15 +246,22 @@ pub enum MinerOutcome {
 }
 
 /// The 5-case cache of the Miner, but for a privacy skip, which the host keeps sticky: what
-/// to review of `session` after `last`. The thresholds come first: a piece below the ones in
-/// force now is too short, whatever an earlier review under other thresholds covered.
+/// to review of `session` after `last`. The length floor comes first: a piece below the one in
+/// force now is too short, whatever an earlier review under another floor covered.
 pub fn plan_review(
     session: &Session,
     thresholds: &Thresholds,
     last: Option<&MinerCheckpoint>,
+    triage: TriagePolicy,
 ) -> MinerPlan {
-    if session.prompts < thresholds.min_prompts || session.minutes() < thresholds.min_minutes as f64
-    {
+    let too_short = match triage {
+        TriagePolicy::Off => {
+            session.prompts < thresholds.min_prompts
+                || session.minutes() < thresholds.min_minutes as f64
+        }
+        TriagePolicy::Active => session.prompts == 0 || session.minutes() < 0.0,
+    };
+    if too_short {
         return MinerPlan::TooShort;
     }
     let total = session.events.len();
@@ -645,7 +667,7 @@ mod tests {
     }
 
     fn reviewed(s: &Session) -> MinerCheckpoint {
-        match plan_review(s, &Thresholds::default(), None) {
+        match plan_review(s, &Thresholds::default(), None, TriagePolicy::Off) {
             MinerPlan::Fresh { checkpoint, .. } => checkpoint,
             other => panic!("not a fresh review: {other:?}"),
         }
@@ -656,7 +678,7 @@ mod tests {
         let s = session(3);
         let last = reviewed(&s);
         assert_eq!(
-            plan_review(&s, &Thresholds::default(), Some(&last)),
+            plan_review(&s, &Thresholds::default(), Some(&last), TriagePolicy::Off),
             MinerPlan::UpToDate
         );
     }
@@ -667,7 +689,12 @@ mod tests {
         let last = reviewed(&s);
         let mut grown = s.clone();
         grown.events.push(assistant("and then it failed"));
-        match plan_review(&grown, &Thresholds::default(), Some(&last)) {
+        match plan_review(
+            &grown,
+            &Thresholds::default(),
+            Some(&last),
+            TriagePolicy::Off,
+        ) {
             MinerPlan::Continue { part, checkpoint } => {
                 assert_eq!(part, Part { from: 3, to: 4 });
                 assert_eq!(checkpoint.events, 4);
@@ -685,13 +712,43 @@ mod tests {
             min_prompts: 5,
             ..Thresholds::default()
         };
-        assert_eq!(plan_review(&s, &raised, Some(&last)), MinerPlan::TooShort);
+        assert_eq!(
+            plan_review(&s, &raised, Some(&last), TriagePolicy::Off),
+            MinerPlan::TooShort
+        );
         let mut grown = s.clone();
         grown.events.push(assistant("and then it failed"));
         assert_eq!(
-            plan_review(&grown, &raised, Some(&last)),
+            plan_review(&grown, &raised, Some(&last), TriagePolicy::Off),
             MinerPlan::TooShort
         );
+    }
+
+    #[test]
+    fn an_active_triage_leaves_only_a_piece_with_no_prompt_too_short() {
+        let mut one = session(1);
+        one.start = None;
+        one.end = None;
+        assert_eq!(
+            plan_review(&one, &Thresholds::default(), None, TriagePolicy::Off),
+            MinerPlan::TooShort
+        );
+        assert!(matches!(
+            plan_review(&one, &Thresholds::default(), None, TriagePolicy::Active),
+            MinerPlan::Fresh { .. }
+        ));
+        let backwards = Session {
+            start: Some("2026-01-02T11:00:00Z".into()),
+            end: Some("2026-01-02T10:00:00Z".into()),
+            ..one.clone()
+        };
+        let none = Session { prompts: 0, ..one };
+        for short in [none, backwards] {
+            assert_eq!(
+                plan_review(&short, &Thresholds::default(), None, TriagePolicy::Active),
+                MinerPlan::TooShort
+            );
+        }
     }
 
     #[test]
@@ -702,7 +759,12 @@ mod tests {
         changed.events[1].text = "prompt one, edited".into();
         changed.events.push(assistant("more"));
         assert!(matches!(
-            plan_review(&changed, &Thresholds::default(), Some(&last)),
+            plan_review(
+                &changed,
+                &Thresholds::default(),
+                Some(&last),
+                TriagePolicy::Off
+            ),
             MinerPlan::Fresh {
                 part: Part { from: 0, to: 4 },
                 ..
@@ -719,7 +781,12 @@ mod tests {
             ..s.clone()
         };
         assert!(matches!(
-            plan_review(&moved, &Thresholds::default(), Some(&last)),
+            plan_review(
+                &moved,
+                &Thresholds::default(),
+                Some(&last),
+                TriagePolicy::Off
+            ),
             MinerPlan::Fresh {
                 part: Part { from: 0, to: 3 },
                 ..
@@ -728,7 +795,12 @@ mod tests {
         let mut grown = moved;
         grown.events.push(assistant("more"));
         assert!(matches!(
-            plan_review(&grown, &Thresholds::default(), Some(&last)),
+            plan_review(
+                &grown,
+                &Thresholds::default(),
+                Some(&last),
+                TriagePolicy::Off
+            ),
             MinerPlan::Fresh { .. }
         ));
     }
@@ -739,11 +811,11 @@ mod tests {
         let mut last = reviewed(&s);
         last.miner_version = "0123456789ab".into();
         assert!(matches!(
-            plan_review(&s, &Thresholds::default(), Some(&last)),
+            plan_review(&s, &Thresholds::default(), Some(&last), TriagePolicy::Off),
             MinerPlan::Fresh { .. }
         ));
         assert_eq!(
-            plan_review(&session(1), &Thresholds::default(), None),
+            plan_review(&session(1), &Thresholds::default(), None, TriagePolicy::Off),
             MinerPlan::TooShort
         );
     }

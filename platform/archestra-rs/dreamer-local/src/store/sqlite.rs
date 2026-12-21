@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use super::types::{
@@ -19,10 +19,14 @@ use super::types::{
     Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
+use crate::dreamer_decisions::Triage;
 use crate::local::OWNER;
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_init.sql"),
+    include_str!("migrations/0002_record_triage.sql"),
+];
 
 pub struct SqliteStore {
     conn: Mutex<Connection>,
@@ -178,11 +182,14 @@ struct RecordRow {
     summary: RecordSummary,
     tasks: Vec<StoredTask>,
     problems: Vec<StoredProblem>,
+    triage: Option<Triage>,
 }
 
-const RECORD_COLUMNS: &str = "id, session_id, repo, project, day, title, prompts_reviewed, miner_version, user_id, created_at, updated_at, tasks, problems";
+const RECORD_COLUMNS: &str = "id, session_id, repo, project, day, title, prompts_reviewed, miner_version, user_id, created_at, updated_at, tasks, problems, triage";
 
-fn record_of(r: &Row<'_>) -> rusqlite::Result<(RecordSummary, String, String)> {
+type RecordColumns = (RecordSummary, String, String, Option<Triage>);
+
+fn record_of(r: &Row<'_>) -> rusqlite::Result<RecordColumns> {
     Ok((
         RecordSummary {
             id: r.get(0)?,
@@ -202,11 +209,12 @@ fn record_of(r: &Row<'_>) -> rusqlite::Result<(RecordSummary, String, String)> {
         },
         r.get(11)?,
         r.get(12)?,
+        json_col(r, 13)?,
     ))
 }
 
 fn record_row(
-    (mut summary, tasks, problems): (RecordSummary, String, String),
+    (mut summary, tasks, problems, triage): RecordColumns,
 ) -> Result<RecordRow, StoreError> {
     let tasks: Vec<StoredTask> = from_json(&tasks)?;
     let problems: Vec<StoredProblem> = from_json(&problems)?;
@@ -216,6 +224,7 @@ fn record_row(
         summary,
         tasks,
         problems,
+        triage,
     })
 }
 
@@ -441,11 +450,17 @@ fn proposal_rows(
 
 /// Each proposal's Sink: a personal one may be applied here unless it is labeled bad or a
 /// newer proposal of the same intent supersedes it.
-/// The order proposals are listed and stepped through, as the cloud lists them: the heaviest
-/// first (one whose body has no weight last), then the one more pieces support, then by id.
+/// The order proposals are listed and stepped through, as the cloud lists them: the highest
+/// review score first, the weight standing in for a proposal without one (one whose body has
+/// neither last), then the one more pieces support, then by id.
 fn review_order(a: &Proposal, b: &Proposal) -> Ordering {
-    let weight = |p: &Proposal| p.body.get("weight").and_then(Value::as_f64);
-    let by_weight = match (weight(a), weight(b)) {
+    let score = |p: &Proposal| {
+        p.body
+            .pointer("/decision_score/review_score")
+            .and_then(Value::as_f64)
+            .or_else(|| p.body.get("weight").and_then(Value::as_f64))
+    };
+    let by_weight = match (score(a), score(b)) {
         (Some(a), Some(b)) => b.total_cmp(&a),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
@@ -579,6 +594,37 @@ fn quotes_without(quotes: &str, record_id: &str) -> Result<String, StoreError> {
     )
 }
 
+/// Removes a record: its entries leave every insight (the schema cascades them), its quotes
+/// leave their insights, and insights left empty go. The caller writes the tombstone.
+fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    let touched: Vec<(String, String)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT DISTINCT i.id, i.quotes FROM dreamer_insights i JOIN dreamer_insight_entries e ON e.insight_id = i.id WHERE e.record_id = ?1",
+            )
+            .map_err(db)?;
+        stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?
+    };
+    tx.execute("DELETE FROM dreamer_records WHERE id = ?1", [id])
+        .map_err(db)?;
+    for (insight, quotes) in touched {
+        tx.execute(
+            "UPDATE dreamer_insights SET quotes = ?2, no_change = NULL, updated_at = ?3 WHERE id = ?1",
+            params![insight, quotes_without(&quotes, id)?, now_iso()],
+        )
+        .map_err(db)?;
+    }
+    tx.execute(
+        "DELETE FROM dreamer_insights WHERE NOT EXISTS (SELECT 1 FROM dreamer_insight_entries e WHERE e.insight_id = dreamer_insights.id)",
+        [],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
 fn ids(n: usize) -> Vec<String> {
     (0..n).map(|_| new_id()).collect()
 }
@@ -686,13 +732,39 @@ impl Store for SqliteStore {
             .map_err(db)
     }
 
-    fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError> {
-        self.conn()
-            .execute(
-                "INSERT OR IGNORE INTO dreamer_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
-                params![OWNER, piece_key, reason, now_iso()],
+    fn populated_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT session_id FROM dreamer_records WHERE user_id = ?1 AND (json_array_length(tasks) > 0 OR json_array_length(problems) > 0)",
             )
             .map_err(db)?;
+        stmt.query_map([OWNER], |r| r.get(0))
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)
+    }
+
+    fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction().map_err(db)?;
+        let mined: Option<String> = tx
+            .query_row(
+                "SELECT id FROM dreamer_records WHERE user_id = ?1 AND session_id = ?2",
+                params![OWNER, piece_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        if let Some(id) = mined {
+            remove_record(&tx, &id)?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO dreamer_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
+            params![OWNER, piece_key, reason, now_iso()],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)?;
         Ok(())
     }
 
@@ -704,11 +776,12 @@ impl Store for SqliteStore {
         for r in records {
             let id: String = tx
                 .query_row(
-                    "INSERT INTO dreamer_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+                    "INSERT INTO dreamer_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
                      ON CONFLICT (user_id, session_id) DO UPDATE SET repo = excluded.repo, project = excluded.project, day = excluded.day,
                        title = excluded.title, prompts_reviewed = excluded.prompts_reviewed, miner_version = excluded.miner_version,
-                       tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at
+                       tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at,
+                       triage = excluded.triage
                      RETURNING id",
                     params![
                         new_id(),
@@ -723,7 +796,8 @@ impl Store for SqliteStore {
                         to_json(&r.tasks)?,
                         to_json(&r.problems)?,
                         r.friction,
-                        now
+                        now,
+                        r.triage.as_ref().map(to_json).transpose()?
                     ],
                     |row| row.get(0),
                 )
@@ -946,6 +1020,7 @@ impl Store for SqliteStore {
                 })
                 .collect(),
             summary: row.summary,
+            triage: row.triage,
         }))
     }
 
@@ -963,35 +1038,11 @@ impl Store for SqliteStore {
         else {
             return Ok(false);
         };
-        let touched: Vec<(String, String)> = {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT DISTINCT i.id, i.quotes FROM dreamer_insights i JOIN dreamer_insight_entries e ON e.insight_id = i.id WHERE e.record_id = ?1",
-                )
-                .map_err(db)?;
-            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(db)?
-                .collect::<Result<_, _>>()
-                .map_err(db)?
-        };
-        tx.execute("DELETE FROM dreamer_records WHERE id = ?1", [id])
-            .map_err(db)?;
+        remove_record(&tx, id)?;
         tx.execute(
             "INSERT INTO dreamer_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, 'deleted', 1, ?3)
              ON CONFLICT (user_id, piece_key) DO UPDATE SET reason = 'deleted', direct = 1",
             params![OWNER, session, now_iso()],
-        )
-        .map_err(db)?;
-        for (insight, quotes) in touched {
-            tx.execute(
-                "UPDATE dreamer_insights SET quotes = ?2, no_change = NULL, updated_at = ?3 WHERE id = ?1",
-                params![insight, quotes_without(&quotes, id)?, now_iso()],
-            )
-            .map_err(db)?;
-        }
-        tx.execute(
-            "DELETE FROM dreamer_insights WHERE NOT EXISTS (SELECT 1 FROM dreamer_insight_entries e WHERE e.insight_id = dreamer_insights.id)",
-            [],
         )
         .map_err(db)?;
         tx.commit().map_err(db)?;

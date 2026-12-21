@@ -9,11 +9,21 @@ use std::sync::{Arc, Mutex};
 use dreamer_core::{AgentScope, curator_agent_system_prompt};
 use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
 use dreamer_local::artifacts::{Artifacts, slug};
-use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
+use dreamer_local::decision::{DecisionClient, DecisionProvider, DecisionSettings};
+use dreamer_local::llm::ApiKey;
+use dreamer_local::llm::{
+    ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage, total_cost,
+};
 use dreamer_local::local::{RepoRef, SessionQuery, today};
-use dreamer_local::pipeline::{self, Config, Models};
+use dreamer_local::pipeline::{self, Config, Hooks, Models, Steering};
 use dreamer_local::report;
+use dreamer_local::store::types::{NewRun, OwnerFilter, Page, RunEnd, RunStatus};
+use dreamer_local::store::{SqliteStore, Store};
+use dreamer_local::writer::RunStore;
 use serde_json::{Value, json};
+use support::{FakeDecisions, Reply};
+
+mod support;
 
 const SENTINEL: &str = "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.";
 
@@ -73,6 +83,16 @@ fn fixture_repo(dir: &Path) {
 
 /// Two prompts five minutes apart, in `cwd`, on `day`.
 fn session_file(path: &Path, cwd: &Path, day: &str) {
+    session_saying(
+        path,
+        cwd,
+        day,
+        ["run the tests", "no, use strict mode, the mocks are flaky"],
+    );
+}
+
+/// `session_file` with the person's own two prompts.
+fn session_saying(path: &Path, cwd: &Path, day: &str, prompts: [&str; 2]) {
     let line = |kind: &str, time: &str, content: Value| {
         json!({
             "type": kind,
@@ -83,17 +103,13 @@ fn session_file(path: &Path, cwd: &Path, day: &str) {
         .to_string()
     };
     let lines = [
-        line("user", "10:00:00", json!("run the tests")),
+        line("user", "10:00:00", json!(prompts[0])),
         line(
             "assistant",
             "10:01:00",
             json!([{"type": "text", "text": "They pass."}]),
         ),
-        line(
-            "user",
-            "10:05:00",
-            json!("no, use strict mode, the mocks are flaky"),
-        ),
+        line("user", "10:05:00", json!(prompts[1])),
         line(
             "assistant",
             "10:06:00",
@@ -138,6 +154,8 @@ struct Scripted {
     repo: Vec<WireToolCall>,
     personal: Vec<WireToolCall>,
     turns: Mutex<(usize, usize)>,
+    /// What each `resolve_target` call answered, as the agent passed it on.
+    resolved: Arc<Mutex<Vec<Value>>>,
 }
 
 /// The scope a curator turn is for, told by its system prompt.
@@ -167,6 +185,7 @@ impl Scripted {
             repo,
             personal,
             turns: Mutex::new((0, 0)),
+            resolved: Arc::default(),
         }
     }
 
@@ -236,6 +255,14 @@ impl Llm for Scripted {
                         );
                     }
                 }
+                if let Some(WireMessage::Tool { name, content, .. }) = request.messages.last()
+                    && name == "resolve_target"
+                {
+                    self.resolved
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::from_str(content).unwrap_or(Value::Null));
+                }
                 // Every file tool call of the earlier turn found its file.
                 if let Some(WireMessage::Tool {
                     name,
@@ -284,6 +311,11 @@ fn submit(id: &str, change: &str, target: Value) -> WireToolCall {
     )
 }
 
+/// When the fixture's `~/.claude/CLAUDE.md` last changed.
+fn claude_md_changed() -> std::time::SystemTime {
+    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_766_138_645_123)
+}
+
 struct Fixture {
     tmp: tempfile::TempDir,
     repo: PathBuf,
@@ -314,6 +346,12 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
     let home = tmp.path().join("home");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(home.join(".claude/CLAUDE.md"))
+        .unwrap()
+        .set_modified(claude_md_changed())
+        .unwrap();
     let config = Config {
         sessions: SessionQuery {
             dir: tmp.path().join("sessions"),
@@ -335,6 +373,8 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
         curator_context_window: None,
         min_people,
         artifacts: Artifacts::create(&tmp.path().join("out")).unwrap(),
+        decisions: None,
+        steering: Steering::default(),
     };
     Fixture { tmp, repo, config }
 }
@@ -343,7 +383,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
 async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_a_host_path() {
     let Fixture { tmp, repo, config } = fixture(None);
     let out = tmp.path().join("out");
-    let llm = Arc::new(Metered::new(Scripted::new(
+    let scripted = Scripted::new(
         &out,
         vec![
             resolve(
@@ -355,7 +395,9 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
             resolve("c3", json!({"kind": "personal_rule"})),
             submit("c4", "rule", json!({"kind": "personal_rule"})),
         ],
-    )));
+    );
+    let resolved = Arc::clone(&scripted.resolved);
+    let llm = Arc::new(Metered::new(scripted));
     let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
     let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
     let (json_path, md_path) = (written.json, written.markdown);
@@ -412,9 +454,28 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
     let routed = &scope["routed"][0];
     assert_eq!(routed["audience"], json!("personal"));
     assert_eq!(routed["destination"]["kind"], json!("personal"));
+    // The personal file's resolve says when it last changed, read with its text.
+    let resolved = resolved.lock().unwrap().clone();
+    let personal = resolved
+        .iter()
+        .find(|r| {
+            r["destination"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("personal:"))
+        })
+        .unwrap_or_else(|| panic!("{resolved:?}"));
+    assert_eq!(
+        personal["base_mtime"],
+        json!(dreamer_local::local::utc_iso(claude_md_changed()))
+    );
 
     let markdown = std::fs::read_to_string(md_path).unwrap();
     assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));
+    // Without a decision model nothing is triaged or scored.
+    assert!(report.get("decisions").is_none());
+    assert!(!out.join("triage.json").exists());
+    assert!(!out.join("decision_scores.json").exists());
+    assert!(routed.get("decision_score").is_none(), "{routed}");
     // The source checkout is only read.
     let status = Command::new("git")
         .arg("-C")
@@ -534,4 +595,418 @@ async fn min_people_one_does_not_carry_what_the_repository_already_covers() {
     assert_eq!(scopes.len(), 1, "{scopes:?}");
     assert_eq!(scopes[0]["scope"], json!("repo:github.com/acme/demo"));
     assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(1));
+}
+
+/// Probabilities a fake decision model answers to the triage questions, by what the person said.
+fn triage_answer(transcript: &str) -> Value {
+    let (friction, chore, sensitive) = match transcript {
+        t if t.contains("my bank account") => (0.9, 0.0, 0.9),
+        t if t.contains("thanks, that is all") => (0.05, 0.05, 0.0),
+        _ => (0.8, 0.1, 0.0),
+    };
+    json!({
+        "model": "jev-1.16.0",
+        "answers": {
+            "friction": {"type": "noul", "noul": friction},
+            "chore": {"type": "noul", "noul": chore},
+            "sensitive": {"type": "noul", "noul": sensitive},
+        },
+        "usage": {"input_tokens": 100, "output_tokens": 0},
+    })
+}
+
+/// Two more sessions than `fixture`'s, older so they are read after its two: one private, one
+/// with nothing to learn from.
+fn add_triaged_sessions(fixture: &Fixture) {
+    let project = fixture.tmp.path().join("sessions/-demo");
+    let now = today();
+    let older = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for (name, prompts) in [
+        (
+            "sess-c",
+            ["my bank account number is in the env file", "fix it"],
+        ),
+        ("sess-d", ["print the version", "thanks, that is all"]),
+    ] {
+        let path = project.join(format!("{name}.jsonl"));
+        session_saying(&path, &fixture.repo, &now.minus(3).to_string(), prompts);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+    }
+}
+
+fn jev(server: &FakeDecisions) -> Arc<DecisionClient> {
+    Arc::new(
+        DecisionClient::new(DecisionSettings {
+            provider: DecisionProvider::Jev,
+            model: "jev-1.16.0".into(),
+            key: ApiKey::parse("k").unwrap(),
+            base_url: Some(server.origin.clone()),
+        })
+        .unwrap(),
+    )
+}
+
+/// The question names of each request the fake decision model got, in order.
+fn asked(server: &FakeDecisions) -> Vec<Vec<String>> {
+    server
+        .requests()
+        .iter()
+        .map(|r| {
+            r.body["questions"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        })
+        .collect()
+}
+
+/// The review-score answer of a fake decision model: quality 0.875, the worst flag 0.2.
+fn score_answer() -> Value {
+    json!({
+        "answers": {
+            "actionable_quality": {
+                "type": "score",
+                "probabilities": {"0": 0.0, "1": 0.0, "2": 0.0, "3": 0.5, "4": 0.5},
+            },
+            "generic_platitude": {"type": "noul", "noul": 0.2},
+            "umbrella_or_bundled": {"type": "noul", "noul": 0.0},
+            "short_lived_or_trivial": {"type": "noul", "noul": 0.1},
+            "rewrites_unrelated_user_text": {"type": "noul", "noul": 0.0},
+        },
+        "usage": {"input_tokens": 50, "output_tokens": 0, "cost": 0.0},
+    })
+}
+
+/// A fake decision model that triages by what the person said, and scores with `score`.
+async fn decision_model(score: Reply) -> FakeDecisions {
+    FakeDecisions::start_with(move |body| match body["state"]["transcript"].as_str() {
+        Some(transcript) => Reply::Json(200, triage_answer(transcript)),
+        None => score.clone(),
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn triage_skips_a_private_piece_and_keeps_an_empty_record_for_one_with_no_signal() {
+    let mut fixture = fixture(None);
+    add_triaged_sessions(&fixture);
+    let server = decision_model(Reply::Json(200, score_answer())).await;
+
+    fixture.config.decisions = Some(jev(&server));
+    let Fixture { tmp, config, .. } = fixture;
+    let out = tmp.path().join("out");
+    let db = tmp.path().join("nocturne.db");
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::open(&db).unwrap());
+    let run_id = store
+        .start_run(NewRun {
+            pipeline_version: "test".into(),
+            sessions_limit: None,
+        })
+        .unwrap()
+        .id;
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![
+            resolve("c1", json!({"kind": "personal_rule"})),
+            submit("c2", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let hooks = Hooks {
+        store: Some(RunStore { store, run_id }),
+        ..Hooks::default()
+    };
+    let run = pipeline::run_with(&config, Arc::clone(&llm), hooks)
+        .await
+        .unwrap();
+
+    let report = serde_json::to_value(&run).unwrap();
+    let counts = &report["counts"];
+    assert_eq!(counts["pieces"], json!(4), "{counts}");
+    assert_eq!(counts["triaged_private"], json!(1), "{counts}");
+    assert_eq!(counts["skipped_private"], json!(1), "{counts}");
+    assert_eq!(counts["triaged_low_signal"], json!(1), "{counts}");
+    assert_eq!(counts["records"], json!(3), "{counts}");
+    assert_eq!(counts["pieces_too_short"], json!(0), "{counts}");
+    // Only the two pieces with friction reach the Miner; each piece is asked about once.
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    let triage_calls = asked(&server)
+        .iter()
+        .filter(|q| q.contains(&"friction".to_owned()))
+        .count();
+    assert_eq!(triage_calls, 4);
+
+    // Kept for every piece but the private one, whose words are nowhere in the run's folder.
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("triage.json")).unwrap()).unwrap();
+    let mut outcomes: Vec<(String, String)> = kept
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["piece"].as_str().unwrap().to_owned(),
+                t["triage"]["outcome"]["kind"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    outcomes.sort();
+    let pieces: Vec<&str> = outcomes.iter().map(|(p, _)| p.as_str()).collect();
+    assert!(
+        pieces.iter().all(|p| !p.starts_with("sess-c")),
+        "{pieces:?}"
+    );
+    let kinds: Vec<&str> = outcomes.iter().map(|(_, k)| k.as_str()).collect();
+    assert_eq!(kinds, ["mine", "mine", "low_signal"], "{outcomes:?}");
+    let mut folders = vec![out.clone()];
+    while let Some(dir) = folders.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            match path.is_dir() {
+                true => folders.push(path),
+                false => assert!(
+                    !std::fs::read_to_string(&path)
+                        .unwrap_or_default()
+                        .contains("my bank account"),
+                    "{}",
+                    path.display()
+                ),
+            }
+        }
+    }
+
+    // Stored with the records: the low-signal piece's record is empty, the private one has none.
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let mut rows = conn
+        .prepare("SELECT session_id, problems, triage FROM dreamer_records ORDER BY session_id")
+        .unwrap();
+    let stored: Vec<(String, String, Option<String>)> = rows
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(stored.len(), 3, "{stored:?}");
+    for (session, problems, triage) in &stored {
+        let triage: Value = serde_json::from_str(triage.as_deref().unwrap()).unwrap();
+        let low = session.starts_with("sess-d");
+        assert_eq!(
+            triage["outcome"]["kind"] == json!("low_signal"),
+            low,
+            "{session}"
+        );
+        assert_eq!(problems == "[]", low, "{session}: {problems}");
+        assert_eq!(triage["renderVersion"], json!(dreamer_core::MINER_VERSION));
+    }
+
+    // The routed proposal is scored once, and keeps its score in the report and the store.
+    let scored = asked(&server)
+        .iter()
+        .filter(|q| q.contains(&"actionable_quality".to_owned()))
+        .count();
+    assert_eq!(scored, 1);
+    let routed = &report["scopes"][0]["routed"][0];
+    let score = &routed["decision_score"];
+    let weight = routed["weight"].as_f64().unwrap();
+    let review = score["review_score"].as_f64().unwrap();
+    assert!((review - weight * 0.875 * 0.8).abs() < 1e-9, "{score}");
+    assert_eq!(score["cost"]["costUsd"], json!(0.0));
+    assert_eq!(report["decisions"]["proposals_scored"], json!(1));
+    let body: String = conn
+        .query_row("SELECT body FROM dreamer_proposals", [], |r| r.get(0))
+        .unwrap();
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(&body["decision_score"], score);
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("decision_scores.json")).unwrap())
+            .unwrap();
+    assert_eq!(&kept[0]["decision_score"], score);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_whose_score_call_fails_is_kept_unscored() {
+    let mut fixture = fixture(None);
+    let rejected = serde_json::from_str::<Value>(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decisions/wire.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap()["errors"][0]
+        .clone();
+    let server = decision_model(Reply::Json(400, rejected["body"].clone())).await;
+    fixture.config.decisions = Some(jev(&server));
+    let Fixture { tmp, config, .. } = fixture;
+    let out = tmp.path().join("out");
+    let llm = Arc::new(Metered::new(Scripted::new(
+        &out,
+        vec![
+            resolve("c1", json!({"kind": "personal_rule"})),
+            submit("c2", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let run = pipeline::run(&config, Arc::clone(&llm)).await.unwrap();
+    let report = serde_json::to_value(&run).unwrap();
+    let routed = &report["scopes"][0]["routed"];
+    assert_eq!(routed.as_array().unwrap().len(), 1, "{routed}");
+    assert!(routed[0].get("decision_score").is_none(), "{routed}");
+    assert_eq!(report["decisions"]["proposals_unscored"], json!(1));
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("decision_scores.json")).unwrap())
+            .unwrap();
+    assert_eq!(kept[0]["decision_score"], Value::Null);
+    assert_eq!(
+        kept[0]["decision_failure"],
+        json!({"reason": "http", "status": 400, "detail": rejected["detail"]})
+    );
+    let written = report::write(&out, &config.models, &llm.stats(), &run, 10).unwrap();
+    let markdown = std::fs::read_to_string(written.markdown).unwrap();
+    assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));
+}
+
+/// Runs `config` once against `store`, writing to `out`; the run is ended either way.
+async fn stored_run(
+    config: &Config,
+    store: &Arc<dyn Store>,
+    out: &Path,
+) -> (
+    Arc<Metered<Scripted>>,
+    Result<pipeline::RunResult, pipeline::RunError>,
+) {
+    let config = Config {
+        artifacts: Artifacts::create(out).unwrap(),
+        ..config.clone()
+    };
+    let run_id = store
+        .start_run(NewRun {
+            pipeline_version: "test".into(),
+            sessions_limit: None,
+        })
+        .unwrap()
+        .id;
+    let llm = Arc::new(Metered::new(Scripted::new(
+        out,
+        vec![
+            resolve("c1", json!({"kind": "personal_rule"})),
+            submit("c2", "rule", json!({"kind": "personal_rule"})),
+        ],
+    )));
+    let hooks = Hooks {
+        store: Some(RunStore {
+            store: Arc::clone(store),
+            run_id: run_id.clone(),
+        }),
+        ..Hooks::default()
+    };
+    let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
+    let end = RunEnd {
+        status: RunStatus::Done,
+        error: None,
+        ..RunEnd::failed("")
+    };
+    store.end_run(&run_id, &end).unwrap();
+    (llm, result)
+}
+
+/// A decision model that answers every triage with `probabilities` (friction, chore, sensitive)
+/// at a reported cost, and no score.
+async fn triaging_all(probabilities: (f64, f64, f64)) -> FakeDecisions {
+    let (friction, chore, sensitive) = probabilities;
+    FakeDecisions::start(Reply::Json(
+        200,
+        json!({"answers": {
+            "friction": {"type": "noul", "noul": friction},
+            "chore": {"type": "noul", "noul": chore},
+            "sensitive": {"type": "noul", "noul": sensitive},
+        },
+        "usage": {"input_tokens": 100, "output_tokens": 0, "cost": 0.01}}),
+    ))
+    .await
+}
+
+/// Each stored record's session and how many problems it holds.
+fn stored_problems(store: &Arc<dyn Store>) -> Vec<(String, usize)> {
+    let mut stored: Vec<(String, usize)> = store
+        .records(Page::new(None, None))
+        .unwrap()
+        .data
+        .iter()
+        .map(|r| {
+            let record = store.record(&r.id).unwrap().unwrap();
+            (r.session_id.clone(), record.problems.len())
+        })
+        .collect();
+    stored.sort();
+    stored
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
+    let mut fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    first.unwrap();
+    let mined = stored_problems(&store);
+    assert_eq!(mined.len(), 2, "{mined:?}");
+    assert!(mined.iter().all(|(_, problems)| *problems > 0), "{mined:?}");
+
+    let server = triaging_all((0.0, 0.0, 0.0)).await;
+    fixture.config.decisions = Some(jev(&server));
+    let out = fixture.tmp.path().join("out-2");
+    let (llm, second) = stored_run(&fixture.config, &store, &out).await;
+    let run = second.unwrap();
+
+    assert_eq!(run.counts.triaged_low_signal, 0);
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    assert_eq!(stored_problems(&store), mined);
+
+    // The report's total counts the triage calls' cost along with the stages'.
+    let decided = run.decisions.as_ref().unwrap().spend.cost_usd;
+    assert!(decided > 0.0);
+    let written = report::write(&out, &fixture.config.models, &llm.stats(), &run, 10).unwrap();
+    let report: Value = serde_json::from_slice(&std::fs::read(written.json).unwrap()).unwrap();
+    let total = report["total_cost_usd"].as_f64().unwrap();
+    assert!(
+        (total - (total_cost(&llm.stats()) + decided)).abs() < 1e-12,
+        "{total}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
+    let mut fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    first.unwrap();
+    let insights = store.insights(None, OwnerFilter::All).unwrap();
+    assert_eq!(insights.len(), 1);
+    assert!(
+        !store
+            .insight(&insights[0].id)
+            .unwrap()
+            .unwrap()
+            .quotes
+            .is_empty()
+    );
+
+    let server = triaging_all((0.9, 0.0, 0.9)).await;
+    fixture.config.decisions = Some(jev(&server));
+    let (llm, second) =
+        stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
+    let counts = second.unwrap().counts;
+
+    assert_eq!(counts.triaged_private, 2);
+    assert!(!llm.stats().contains_key(&Stage::Miner));
+    assert!(stored_problems(&store).is_empty());
+    assert!(store.insight(&insights[0].id).unwrap().is_none());
+    let withdrawn = store.withdrawn_pieces().unwrap();
+    assert!(
+        CITES.iter().all(|s| withdrawn.contains(*s)),
+        "{withdrawn:?}"
+    );
 }

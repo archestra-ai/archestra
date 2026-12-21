@@ -7,11 +7,11 @@ run-name: ${{ inputs.request_id && format('Finalize release request {0}', inputs
 # of a job's 360 minutes. This workflow publishes the GitHub release once the
 # publisher run has succeeded:
 #
-# - Release Gate (infra gcp/cloud-run/release-gate) dispatches it on the
+# - Archestra Release Gate (infra gcp/cloud-run/release-gate) dispatches it on the
 #   release branch with `request_id` when that request's publisher run
 #   succeeds.
 # - The schedule sweeps draft releases and dispatches it for each one whose
-#   newest publisher run succeeded, in case Release Gate missed it.
+#   newest publisher run succeeded, in case Archestra Release Gate missed it.
 #
 # Neither is trusted. The shared workflow (archestra-ai/.github
 # release-finalize.yml) reads the request from this repository's own release
@@ -46,9 +46,12 @@ jobs:
       contents: write # List draft releases (push access only).
       actions: write # Read the release run; the sweep dispatches this workflow on each request's branch.
       attestations: read # Verify the published digests' attestations.
-    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+      id-token: write # The shared workflow mints the release App and publisher tokens through workload federation.
+    uses: archestra-ai/.github/.github/workflows/release-finalize.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
-      # Holds the archestra-releaser App's key; main and release/* only.
+      # archestra-platform-releaser trusts this file on main and each release/X.Y; the
+      # environment keeps every other branch out.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       environment: releaser
       project: archestra
       release-workflow: .github/workflows/release-please.yml
@@ -61,9 +64,6 @@ jobs:
         archestra-platform oci://ghcr.io/archestra-ai/helm-charts
       # `publish` checks the publication policy first, which decides `latest`.
       upload: false
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
 
   publish:
     name: Publish release
@@ -140,7 +140,7 @@ jobs:
       # release-publisher; an older line's patch keeps the newer line latest.
       - name: Publish GitHub release
         id: publish
-        uses: archestra-ai/.github/actions/release-finalize@v1.48.0
+        uses: archestra-ai/.github/actions/release-finalize@v1.50.0
         with:
           operation: publish
           token: ${{ github.token }}
@@ -209,6 +209,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read # Check out the release tooling.
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -216,13 +217,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The App token makes the new pull request run ordinary CI.
+      # The App token makes the new pull request run ordinary CI. The
+      # Archestra Platform Releaser's workload federation policies trust this
+      # file on main and on each supported release branch.
       - name: Generate releaser token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 

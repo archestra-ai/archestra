@@ -71,6 +71,9 @@ beforeEach(() => {
     createdAt: "2026-01-01T00:00:00.000Z",
     isActive: true,
     dismissible: true,
+    tone: "info",
+    linkText: null,
+    linkUrl: null,
   };
   patches = [];
   noticeWrites = [];
@@ -111,6 +114,9 @@ beforeEach(() => {
         content: string;
         expiresAt?: string;
         dismissible?: boolean;
+        tone?: "info" | "warning" | "critical";
+        linkText?: string | null;
+        linkUrl?: string | null;
       };
       noticeWrites.push({ method: "POST", body });
       notification = {
@@ -119,6 +125,9 @@ beforeEach(() => {
         expiresAt: body.expiresAt ?? null,
         isActive: true,
         dismissible: body.dismissible ?? true,
+        tone: body.tone ?? "info",
+        linkText: body.linkText ?? null,
+        linkUrl: body.linkUrl ?? null,
         createdAt: "2026-01-01T00:00:00.000Z",
       };
       return HttpResponse.json(notification);
@@ -300,28 +309,23 @@ describe("Appearance settings", () => {
       await screen.findByRole("button", { name: "Edit site notification" }),
     );
     let dialog = screen.getByRole("dialog");
-    fireEvent.change(
-      within(dialog).getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "# Discard this" } },
-    );
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Message" }), {
+      target: { value: "# Discard this" },
+    });
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await user.click(
       screen.getByRole("button", { name: "Edit site notification" }),
     );
     dialog = screen.getByRole("dialog");
     expect(
-      within(dialog).getByRole("textbox", { name: "Notification content" }),
+      within(dialog).getByRole("textbox", { name: "Message" }),
     ).toHaveValue("**Welcome** to the workspace.");
-    fireEvent.change(
-      within(dialog).getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "# Maintenance" } },
-    );
-    await user.click(
-      within(dialog).getByRole("button", { name: "Preview Markdown" }),
-    );
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Message" }), {
+      target: { value: "# Maintenance" },
+    });
     expect(
-      within(dialog).getByRole("heading", { name: "Maintenance" }),
-    ).toBeVisible();
+      within(dialog).getByRole("region", { name: "Preview" }),
+    ).toHaveTextContent("Maintenance");
     await user.click(within(dialog).getByRole("button", { name: "Expires" }));
     await user.click(screen.getByRole("button", { name: "7 days" }));
     await user.click(
@@ -337,6 +341,9 @@ describe("Appearance settings", () => {
             content: "# Maintenance",
             expiresAt: expect.any(String),
             dismissible: true,
+            tone: "info",
+            linkText: null,
+            linkUrl: null,
             isActive: true,
           },
         },
@@ -389,6 +396,66 @@ describe("Appearance settings", () => {
             content: "**Welcome** to the workspace.",
             expiresAt: null,
             dismissible: false,
+            tone: "info",
+            linkText: null,
+            linkUrl: null,
+            isActive: true,
+          },
+        },
+      ]),
+    );
+  });
+
+  it("saves the tone and link, and a Critical one can't be dismissed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(usePathname).mockReturnValue("/settings/appearance/other");
+    renderSettings();
+    await user.click(
+      await screen.findByRole("button", { name: "Edit site notification" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("radio", { name: /Critical/ }));
+    const toggle = within(dialog).getByRole("switch", {
+      name: "Allow users to dismiss",
+    });
+    expect(toggle).toBeDisabled();
+    expect(toggle).not.toBeChecked();
+    const preview = within(dialog).getByRole("region", { name: "Preview" });
+    expect(
+      within(preview).queryByRole("button", { name: "Dismiss announcement" }),
+    ).not.toBeInTheDocument();
+
+    // A link needs both its text and a web address.
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Link text (optional)" }),
+      "Status page",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep changes" }),
+    );
+    expect(within(dialog).getByText("Enter the link URL.")).toBeVisible();
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Link URL (optional)" }),
+      "https://status.example.com",
+    );
+    expect(
+      within(preview).getByRole("link", { name: "Status page" }),
+    ).toHaveAttribute("href", "https://status.example.com");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Keep changes" }),
+    );
+    await user.click(save());
+    await waitFor(() =>
+      expect(noticeWrites).toEqual([
+        {
+          method: "PUT",
+          body: {
+            content: "**Welcome** to the workspace.",
+            expiresAt: null,
+            dismissible: true,
+            tone: "critical",
+            linkText: "Status page",
+            linkUrl: "https://status.example.com",
             isActive: true,
           },
         },
@@ -404,10 +471,9 @@ describe("Appearance settings", () => {
     await user.click(
       await screen.findByRole("button", { name: "Add notification" }),
     );
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "New announcement" } },
-    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "New announcement" },
+    });
     await user.click(screen.getByRole("button", { name: "Keep changes" }));
     expect(noticeWrites).toEqual([]);
     await user.click(save());
@@ -415,7 +481,13 @@ describe("Appearance settings", () => {
       expect(noticeWrites).toEqual([
         {
           method: "POST",
-          body: { content: "New announcement", dismissible: true },
+          body: {
+            content: "New announcement",
+            dismissible: true,
+            tone: "info",
+            linkText: null,
+            linkUrl: null,
+          },
         },
       ]),
     );
@@ -507,10 +579,9 @@ describe("Appearance settings", () => {
     await user.click(
       await screen.findByRole("button", { name: "Edit site notification" }),
     );
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Notification content" }),
-      { target: { value: "Retry this announcement" } },
-    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Retry this announcement" },
+    });
     await user.click(screen.getByRole("button", { name: "Keep changes" }));
     await user.click(save());
     await waitFor(() => expect(save()).toBeEnabled());

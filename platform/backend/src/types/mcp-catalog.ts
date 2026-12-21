@@ -32,6 +32,7 @@ import {
 import { McpServerHibernationModeSchema } from "./mcp-hibernation";
 import { McpServerAlertMuteSchema } from "./mcp-server-alert-mute";
 import { RetiredSharingFieldSchema } from "./visibility";
+import { WorkloadGrantMcpAuthConfigSchema } from "./workload-grant-mcp-auth";
 // SPDX-SnippetEnd
 
 export const InternalMcpCatalogServerTypeSchema = z.enum([
@@ -163,6 +164,14 @@ const INTERNAL_DISCOVERY_COLUMNS_OMIT = {
   skillsRefreshGeneration: true,
 } as const;
 
+// Synced separately via InternalMcpCatalogSharedEnvironmentModel.
+const SharedEnvironmentIdsInputSchema = z
+  .array(z.string().uuid())
+  .optional()
+  .describe(
+    "Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.",
+  );
+
 export const SelectInternalMcpCatalogSchema = createSelectSchema(
   schema.internalMcpCatalogTable,
 )
@@ -175,6 +184,7 @@ export const SelectInternalMcpCatalogSchema = createSelectSchema(
     enterpriseManagedConfig:
       EnterpriseManagedCredentialConfigResponseSchema.nullable(),
     awsIamConfig: AwsIamMcpAuthConfigSchema.nullable(),
+    workloadGrantConfig: WorkloadGrantMcpAuthConfigSchema.nullable(),
     localConfig: LocalConfigSelectSchema.nullable(),
     desktopConfig: DesktopMcpConfigSchema.nullable(),
     clonedFrom: z.string().uuid().nullable(),
@@ -195,6 +205,9 @@ export const SelectInternalMcpCatalogSchema = createSelectSchema(
         }),
       )
       .default([]),
+    // The additional environments the server is shared with, loaded from the
+    // junction table. Never holds the home environment (`environmentId`).
+    sharedEnvironmentIds: z.array(z.string().uuid()),
     authorName: z.string().nullable().optional(),
     /** The author, in the shape shared by every major object. */
     createdBy: CreatedByNullableSchema.optional(),
@@ -246,6 +259,7 @@ const InsertInternalMcpCatalogSchemaBase = createInsertSchema(
     enterpriseManagedConfig:
       EnterpriseManagedCredentialConfigSchema.nullable().optional(),
     awsIamConfig: AwsIamMcpAuthConfigSchema.nullable().optional(),
+    workloadGrantConfig: WorkloadGrantMcpAuthConfigSchema.nullable().optional(),
     localConfig: LocalConfigSchema.nullable().optional(),
     desktopConfig: DesktopMcpConfigSchema.nullable().optional(),
     clonedFrom: z.string().uuid().nullable().optional(),
@@ -254,6 +268,7 @@ const InsertInternalMcpCatalogSchemaBase = createInsertSchema(
     // Teams for team scope (synced separately). A bare id keeps whatever level
     // is already stored for that team; an object sets it explicitly.
     teams: z.array(CatalogTeamInputSchema).optional(),
+    sharedEnvironmentIds: SharedEnvironmentIdsInputSchema,
   })
   .omit({
     createdAt: true,
@@ -321,10 +336,12 @@ const UpdateInternalMcpCatalogSchemaBase = createUpdateSchema(
     enterpriseManagedConfig:
       EnterpriseManagedCredentialConfigSchema.nullable().optional(),
     awsIamConfig: AwsIamMcpAuthConfigSchema.nullable().optional(),
+    workloadGrantConfig: WorkloadGrantMcpAuthConfigSchema.nullable().optional(),
     localConfig: LocalConfigSchema.nullable().optional(),
     desktopConfig: DesktopMcpConfigSchema.nullable().optional(),
     // Labels are synced separately via McpCatalogLabelModel
     labels: z.array(CatalogLabelSchema).optional(),
+    sharedEnvironmentIds: SharedEnvironmentIdsInputSchema,
   })
   .omit({
     id: true,
@@ -426,6 +443,7 @@ function validateInternalMcpCatalog(
     enterpriseManagedConfig?: unknown;
     oauthConfig?: unknown;
     awsIamConfig?: unknown;
+    workloadGrantConfig?: unknown;
     localConfig?: {
       transportType?: "stdio" | "streamable-http";
       environment?: Array<{ key: string }>;
@@ -437,6 +455,7 @@ function validateInternalMcpCatalog(
 ): void {
   validateEnterpriseManagedTransportConfig(value, ctx);
   validateAwsIamConfig(value, ctx);
+  validateWorkloadGrantConfig(value, ctx);
   validateHeaderMappedUserConfig(value.userConfig, ctx);
   validateDesktopConfigServerType(value, ctx);
 }
@@ -453,6 +472,7 @@ export function awsIamConfigConflict(value: {
   enterpriseManagedConfig?: unknown;
   oauthConfig?: unknown;
   awsIamConfig?: unknown;
+  workloadGrantConfig?: unknown;
 }): string | null {
   if (!value.awsIamConfig) return null;
   if (value.serverType && value.serverType !== "remote") {
@@ -460,6 +480,29 @@ export function awsIamConfigConflict(value: {
   }
   if (value.oauthConfig || value.enterpriseManagedConfig) {
     return "AWS IAM sign-in replaces OAuth and enterprise-managed credentials; remove them first.";
+  }
+  return null;
+}
+
+/**
+ * Why an item's Workload Authorization Grant sign-in conflicts with the rest
+ * of its settings, or null. Like AWS IAM sign-in it is a remote server's one
+ * sign-in, as the calling agent: any other would set another Authorization
+ * header on the same request.
+ */
+export function workloadGrantConfigConflict(
+  value: Parameters<typeof awsIamConfigConflict>[0],
+): string | null {
+  if (!value.workloadGrantConfig) return null;
+  if (value.serverType && value.serverType !== "remote") {
+    return "Workload Authorization Grant sign-in is only for remote MCP servers.";
+  }
+  if (
+    value.oauthConfig ||
+    value.enterpriseManagedConfig ||
+    value.awsIamConfig
+  ) {
+    return "Workload Authorization Grant sign-in replaces OAuth, enterprise-managed credentials and AWS IAM sign-in; remove them first.";
   }
   return null;
 }
@@ -481,6 +524,7 @@ export function mergedAwsIamSettings(params: {
     enterpriseManagedConfig: pick("enterpriseManagedConfig"),
     oauthConfig: pick("oauthConfig"),
     awsIamConfig: pick("awsIamConfig"),
+    workloadGrantConfig: pick("workloadGrantConfig"),
   };
 }
 
@@ -488,7 +532,8 @@ type AwsIamSettingField =
   | "serverType"
   | "enterpriseManagedConfig"
   | "oauthConfig"
-  | "awsIamConfig";
+  | "awsIamConfig"
+  | "workloadGrantConfig";
 
 function validateAwsIamConfig(
   value: Parameters<typeof awsIamConfigConflict>[0],
@@ -582,3 +627,17 @@ function validateHeaderMappedUserConfig(
 type WithEnterpriseManagedSecrets<T> = Omit<T, "enterpriseManagedConfig"> & {
   enterpriseManagedConfig: EnterpriseManagedCredentialConfig | null;
 };
+
+function validateWorkloadGrantConfig(
+  value: Parameters<typeof workloadGrantConfigConflict>[0],
+  ctx: z.RefinementCtx,
+): void {
+  const conflict = workloadGrantConfigConflict(value);
+  if (conflict) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["workloadGrantConfig"],
+      message: conflict,
+    });
+  }
+}

@@ -55,19 +55,28 @@ you cannot name the bug, there is no test to write.
 
 ## Local checks and merge queue
 
-Ordinary PR pushes run the PR policy checks; the expensive build, lint, test,
-and E2E jobs run on `merge_group`. Their skipped PR status is a queue-entry
-signal, not evidence that the code passed those checks. Before marking a PR
-ready, run the relevant checks locally from `platform/` with `pnpm` (including
-focused tests for changed behavior) and review the PR policy results. Use the
-`run-e2e` label when browser coverage is worth getting before queue entry.
+Ordinary PR pushes skip application tests. The queue runs affected backend
+Vitest files for source changes and the full backend suite for shared inputs,
+setup changes and deletions. Unrelated groups skip backend tests. Every night
+on the default branch, CI runs full backend and frontend unit tests and Rust
+tests for the platform, desktop and AI Labs. CI, Cargo workspace manifest and
+container build changes run focused policy tests. For deployable changes,
+the `main` queue builds staging images alongside static checks and codegen.
+A required build failure blocks the merge. After merge, `main` deploys the
+same image digests to staging and demo. A missing receipt triggers a rebuild
+on `main`. Invalid evidence stops deployment.
+A platform version change in the merge group runs the full
+suite, including browser tests. Desktop releases run desktop and CI script
+tests. Migration PRs run upgrade and backport checks. Proxy benchmark and
+timing changes trigger the LLM proxy benchmark. For earlier feedback, run
+focused checks locally from `platform/` or add `run-e2e` to the PR. Remove
+and re-add the label to retest a new commit. Nightly and manual Platform E2E
+runs also cover Firefox, WebKit, SAML, recovery and musl.
 
 When asked to add a PR to the merge queue or repair queue CI, load
 [archestra-merge-queue](../archestra-merge-queue/SKILL.md) and follow it through
 merge or an actionable blocker. It covers queue identity, failure diagnosis,
-local reproduction, fixes, publication, and requeueing. Release-please PRs are
-an exception to queue-only validation: their platform lint/build job also runs
-before queue entry so generated release files can be committed.
+local reproduction, fixes, publication, and requeueing.
 
 ## Pick the level
 

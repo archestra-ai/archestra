@@ -16,6 +16,10 @@ import {
   ProjectModel,
 } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { executeArchestraTool } from "./index";
 import type { ArchestraContext } from "./types";
 
@@ -272,11 +276,9 @@ describe("copy_file", () => {
 
   test("to.overwrite into a project replaces a hand-placed file in place", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "copy-file-overlay-"));
-    const savedProvider = config.fileStorage.provider;
-    const savedRoot = config.fileStorage.filesystemRoot;
-    config.fileStorage.provider = "filesystem";
-    config.fileStorage.filesystemRoot = root;
+    const restoreVolume = useFilesystemVolume(root);
     try {
+      await storeFilesOnFilesystem({ organizationId });
       const project = await ProjectModel.create({
         organizationId,
         userId,
@@ -295,7 +297,12 @@ describe("copy_file", () => {
         conversationId: projectConversation.id,
       };
       // dropped into the project folder by hand: no files row
-      const onDisk = path.join(root, project.slug, "report.csv");
+      const onDisk = path.join(
+        root,
+        organizationId,
+        project.slug,
+        "report.csv",
+      );
       await fs.mkdir(path.dirname(onDisk), { recursive: true });
       await fs.writeFile(onDisk, "old");
       await saveInto(appRuntimeCtx(), "report.csv", "a,b\n1,2");
@@ -319,8 +326,7 @@ describe("copy_file", () => {
       const rows = await fileRows("report.csv");
       expect(rows.map((row) => row.projectId)).toEqual([null]);
     } finally {
-      config.fileStorage.provider = savedProvider;
-      config.fileStorage.filesystemRoot = savedRoot;
+      restoreVolume();
       await fs.rm(root, { recursive: true, force: true });
     }
   });

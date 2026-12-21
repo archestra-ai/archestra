@@ -1,6 +1,7 @@
-//! `prepare`: the sign-in flow and the sync at the start, against the mock
-//! Archestra. No browser is opened (`open_browser: false`, which is
-//! `--no-open`).
+//! `prepare`: the link of the device with the sign-in of this computer and
+//! the sync at the start, against the mock Archestra. Each test has a home
+//! folder of its own, with the sign-in it needs; the device has no sign-in
+//! of its own. No browser is opened (`open_browser: false`).
 
 use std::time::{Duration, SystemTime};
 
@@ -10,7 +11,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::harness::{TestDir, command_entry, url_entry};
-use crate::mock_control_plane::{DEVICE_CODE, MockControlPlane, TUNNEL_ID};
+use crate::mock_control_plane::{MockControlPlane, TUNNEL_ID};
 
 fn options(mock: &MockControlPlane, dir: &TestDir) -> StartOptions {
     StartOptions {
@@ -19,11 +20,19 @@ fn options(mock: &MockControlPlane, dir: &TestDir) -> StartOptions {
         config_path: dir.config_path(),
         open_browser: false,
         setup_code: None,
+        background: false,
+        home: Some(dir.home()),
     }
 }
 
+/// The person signed this computer in to the mock (`archestra login`).
+fn signed_in(mock: &MockControlPlane, dir: &TestDir) {
+    mock.offer_login();
+    archestra_desktop::grant::sign_in_for_tests(&dir.home(), &mock.base_url, "ada@example.com");
+}
+
 #[tokio::test]
-async fn the_first_run_signs_in_and_syncs_the_config_file() {
+async fn the_first_run_links_the_device_with_the_sign_in_and_syncs_the_config_file() {
     let mock = MockControlPlane::start().await;
     mock.set_catalog_items(json!([
         {
@@ -43,6 +52,7 @@ async fn the_first_run_signs_in_and_syncs_the_config_file() {
         {"id": "3f02", "name": "eda-agent", "command": null, "url": null, "enabled": true},
     ]));
     let dir = TestDir::new();
+    signed_in(&mock, &dir);
     let before = SystemTime::now() - Duration::from_secs(1);
 
     let prepared = archestra_desktop::bridge::prepare(&options(&mock, &dir))
@@ -52,10 +62,9 @@ async fn the_first_run_signs_in_and_syncs_the_config_file() {
 
     assert_eq!(config.control_plane.base_url, mock.base_url);
     assert_eq!(config.control_plane.tunnel_id, TUNNEL_ID);
-    assert_eq!(
-        config.control_plane.api_key,
-        format!("archestra_dev_{DEVICE_CODE}")
-    );
+    // No key: the device authenticates with the sign-in's tokens.
+    assert!(config.control_plane.grant);
+    assert!(config.control_plane.api_key.is_empty());
     // One entry for each catalog item. The command is as Archestra sent it.
     assert_eq!(
         config.mcp.commands,
@@ -106,36 +115,39 @@ async fn the_first_run_signs_in_and_syncs_the_config_file() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    let starts = mock.sign_in_starts();
-    assert_eq!(starts.len(), 1);
-    assert_eq!(starts[0]["platform"], json!(std::env::consts::OS));
-    let device_name = starts[0]["deviceName"].as_str().expect("deviceName");
+    let links = mock.device_links();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["withoutKey"], json!(true));
+    assert_eq!(links[0]["platform"], json!(std::env::consts::OS));
+    let device_name = links[0]["deviceName"].as_str().expect("deviceName");
     assert!(!device_name.is_empty() && !device_name.contains('.'));
 }
 
+/// The background starts no sign-in: with none on this computer it waits
+/// for the person's login, and links nothing.
 #[tokio::test]
-async fn a_setup_code_goes_with_the_sign_in_for_the_dialog_to_approve() {
+async fn the_first_run_in_the_background_waits_for_the_login() {
     let mock = MockControlPlane::start().await;
+    mock.offer_login();
     let dir = TestDir::new();
-    let with_code = StartOptions {
-        setup_code: Some("AbCdEfGhIjKlMnOpQrStUv".to_owned()),
+    let background = StartOptions {
+        background: true,
         ..options(&mock, &dir)
     };
-
-    archestra_desktop::bridge::prepare(&with_code)
+    let error = archestra_desktop::bridge::prepare(&background)
         .await
-        .expect("signs in");
+        .expect_err("no sign-in");
+    assert!(error.to_string().contains("archestra login"), "{error}");
+    assert!(mock.device_links().is_empty());
+    assert!(!dir.config_path().exists());
 
-    let starts = mock.sign_in_starts();
-    assert_eq!(starts.len(), 1);
-    assert_eq!(starts[0]["setupCode"], json!("AbCdEfGhIjKlMnOpQrStUv"));
-    // With no setup code, the request has none.
-    let mock = MockControlPlane::start().await;
-    let dir = TestDir::new();
-    archestra_desktop::bridge::prepare(&options(&mock, &dir))
+    // Once the person signed in, the next start links the device with it.
+    signed_in(&mock, &dir);
+    let prepared = archestra_desktop::bridge::prepare(&background)
         .await
-        .expect("signs in");
-    assert!(mock.sign_in_starts()[0].get("setupCode").is_none());
+        .expect("links");
+    assert!(prepared.config.control_plane.grant);
+    assert_eq!(mock.device_links().len(), 1);
 }
 
 #[tokio::test]
@@ -172,7 +184,7 @@ async fn a_later_run_replaces_the_entries_of_the_config_file() {
         .expect("prepare");
     let config = prepared.config;
 
-    assert!(mock.sign_in_starts().is_empty());
+    assert!(mock.device_links().is_empty());
     assert_eq!(config.control_plane, control_plane);
     // Only what Archestra lists: the old command and the entries that
     // Archestra does not list are gone.
@@ -204,13 +216,14 @@ async fn a_later_run_replaces_the_entries_of_the_config_file() {
 }
 
 #[tokio::test]
-async fn a_rejected_key_at_the_start_signs_in_again_and_syncs() {
+async fn a_rejected_key_at_the_start_links_the_device_with_the_sign_in_and_syncs() {
     let mock = MockControlPlane::start().await;
     mock.set_catalog_items(json!([
         {"id": "7c1e", "name": "MATLAB", "command": "/opt/matlab/mcp", "enabled": true},
     ]));
     mock.reject_the_key();
     let dir = TestDir::new();
+    signed_in(&mock, &dir);
     let mut existing = Config {
         control_plane: mock.control_plane_config(),
         synced_at: None,
@@ -226,11 +239,9 @@ async fn a_rejected_key_at_the_start_signs_in_again_and_syncs() {
         .await
         .expect("prepare");
 
-    assert_eq!(mock.sign_in_starts().len(), 1);
-    assert_eq!(
-        prepared.config.control_plane.api_key,
-        format!("archestra_dev_{DEVICE_CODE}")
-    );
+    assert_eq!(mock.device_links().len(), 1);
+    assert!(prepared.config.control_plane.grant);
+    assert!(prepared.config.control_plane.api_key.is_empty());
     assert_eq!(prepared.config.mcp.commands[0].command, "/opt/matlab/mcp");
     assert_eq!(prepared.config.mcp.commands[0].name, "MATLAB");
     assert!(!prepared.sync.failed);
@@ -239,6 +250,76 @@ async fn a_rejected_key_at_the_start_signs_in_again_and_syncs() {
         Config::load(&dir.config_path()).expect("load"),
         Some(prepared.config)
     );
+}
+
+/// `archestra` in the background, after the person revoked this computer:
+/// the rejected key starts no sign-in of the device. The person's connect
+/// signs the computer in again, and the next start links the device with
+/// that sign-in.
+#[tokio::test]
+async fn a_rejected_key_in_the_background_waits_for_the_login() {
+    let mock = MockControlPlane::start().await;
+    mock.reject_the_key();
+    mock.offer_login();
+    let dir = TestDir::new();
+    let mut existing = Config {
+        control_plane: mock.control_plane_config(),
+        synced_at: None,
+        mcp: McpConfig::default(),
+    };
+    existing.control_plane.api_key = "archestra_dev_old".to_owned();
+    existing.save(&dir.config_path()).expect("save");
+    let background = StartOptions {
+        url: None,
+        background: true,
+        ..options(&mock, &dir)
+    };
+
+    let error = archestra_desktop::bridge::prepare(&background)
+        .await
+        .expect_err("no sign-in of its own");
+    assert!(error.to_string().contains("archestra login"), "{error}");
+    assert!(mock.device_links().is_empty());
+    assert_eq!(
+        Config::load(&dir.config_path()).expect("load"),
+        Some(existing)
+    );
+
+    signed_in(&mock, &dir);
+    let prepared = archestra_desktop::bridge::prepare(&background)
+        .await
+        .expect("prepare");
+    assert_eq!(mock.device_links().len(), 1);
+    assert!(prepared.config.control_plane.grant);
+    assert!(!prepared.sync.failed);
+}
+
+/// The person revoked this computer, which ended its sign-in: the next
+/// start in the background finds the sign-in's token refused, forgets the
+/// sign-in, and waits for the login that the person's connect brings.
+#[tokio::test]
+async fn a_revoked_sign_in_in_the_background_waits_for_the_login() {
+    let mock = MockControlPlane::start().await;
+    let dir = TestDir::new();
+    signed_in(&mock, &dir);
+    archestra_desktop::bridge::prepare(&options(&mock, &dir))
+        .await
+        .expect("links");
+
+    mock.end_the_grant();
+    let error = archestra_desktop::bridge::prepare(&StartOptions {
+        url: None,
+        background: true,
+        ..options(&mock, &dir)
+    })
+    .await
+    .expect_err("the sign-in ended");
+    assert!(error.to_string().contains("archestra login"), "{error}");
+    assert!(
+        archestra_desktop::grant::signed_in(&dir.home(), &mock.base_url).is_none(),
+        "the sign-in that ended is forgotten"
+    );
+    assert_eq!(mock.device_links().len(), 1);
 }
 
 #[tokio::test]
@@ -340,5 +421,5 @@ async fn a_failed_sync_at_the_start_leaves_the_config_file_as_it_is() {
         Config::load(&dir.config_path()).expect("load"),
         Some(existing)
     );
-    assert!(mock.sign_in_starts().is_empty());
+    assert!(mock.device_links().is_empty());
 }

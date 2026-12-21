@@ -145,6 +145,95 @@ describe("Archestra CLI OAuth grants", () => {
     expect(thirdParty.json().error).toBe("invalid_client");
   });
 
+  test("a fixed grant ends when asked, whatever its refreshes, with no offline access", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const startedAt = Date.now();
+    const grant = await issueArchestraCliGrantForSetups(
+      [await makeSetup({ organizationId: organization.id, userId: user.id })],
+      undefined,
+      600,
+    );
+    expect(grant.scope).toBe(
+      [
+        CONNECT_OAUTH_SCOPE,
+        MCP_GATEWAY_OAUTH_SCOPE,
+        LLM_PROXY_OAUTH_SCOPE,
+      ].join(" "),
+    );
+    // The connect token ends with the grant, not after the usual 15 minutes.
+    expect(grant.expires_in).toBe(600);
+    const refreshRow = await OAuthRefreshTokenModel.getByTokenHash(
+      OAuthRefreshTokenModel.hashTokenForLookup(grant.refresh_token ?? ""),
+    );
+    const endsAt = refreshRow?.expiresAt.getTime() ?? 0;
+    expect(endsAt).toBeGreaterThanOrEqual(startedAt + 599_000);
+    expect(endsAt).toBeLessThanOrEqual(Date.now() + 600_000);
+
+    // A derived token ends no later than the connect token it came from.
+    const llm = await exchange({
+      subjectToken: grant.access_token,
+      scope: LLM_PROXY_OAUTH_SCOPE,
+    });
+    expect(llm.statusCode, llm.body).toBe(200);
+    expect(llm.json().expires_in).toBeLessThanOrEqual(600);
+    const derived = await OAuthAccessTokenModel.getByTokenHash(
+      OAuthAccessTokenModel.hashTokenForLookup(llm.json().access_token),
+    );
+    expect(derived?.expiresAt.getTime()).toBeLessThanOrEqual(endsAt);
+
+    // A refresh never moves the end of the grant.
+    const refreshed = await token({
+      grant_type: "refresh_token",
+      client_id: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      refresh_token: grant.refresh_token ?? "",
+    });
+    expect(refreshed.statusCode, refreshed.body).toBe(200);
+    expect(refreshed.json().scope).toBe(grant.scope);
+    const rotated = await OAuthRefreshTokenModel.getByTokenHash(
+      OAuthRefreshTokenModel.hashTokenForLookup(refreshed.json().refresh_token),
+    );
+    expect(rotated?.expiresAt.getTime()).toBe(endsAt);
+    expect(refreshed.json().expires_at * 1000).toBeLessThanOrEqual(endsAt);
+  });
+
+  test("a grant with no lifetime keeps offline access and moves its end at each refresh", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+    });
+    expect(grant.scope.split(" ")).toContain("offline_access");
+    expect(grant.expires_in).toBe(900);
+    const before = await OAuthRefreshTokenModel.getByTokenHash(
+      OAuthRefreshTokenModel.hashTokenForLookup(grant.refresh_token),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const refreshed = await token({
+      grant_type: "refresh_token",
+      client_id: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      refresh_token: grant.refresh_token,
+    });
+    expect(refreshed.statusCode, refreshed.body).toBe(200);
+    const after = await OAuthRefreshTokenModel.getByTokenHash(
+      OAuthRefreshTokenModel.hashTokenForLookup(refreshed.json().refresh_token),
+    );
+    expect(after?.expiresAt.getTime()).toBeGreaterThan(
+      before?.expiresAt.getTime() ?? 0,
+    );
+  });
+
   test("keeps derived tokens alive through rotation and revokes the whole family", async ({
     makeAgent,
     makeMember,

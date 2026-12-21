@@ -36,11 +36,43 @@ pub fn run(link: &str, from_os: bool, host: &mut Host<'_>) -> Exit {
     {
         return Exit::Done;
     }
+    #[cfg(target_os = "macos")]
+    if from_os && let Some(exit) = through_the_installed_program(link, host.env.home()) {
+        return exit;
+    }
     let exit = follow(link, host);
     if from_os {
         host.terminal.end_of_window();
     }
     exit
+}
+
+/// The app in `~/Applications`, which the program writes and signs ad hoc,
+/// follows a link through the installed program, which the release signs:
+/// a sign-in that the link makes then goes to the Keychain, not to a file
+/// ([`crate::grant::secrets`]). `None`: this run follows it itself.
+#[cfg(target_os = "macos")]
+fn through_the_installed_program(link: &str, home: &std::path::Path) -> Option<Exit> {
+    if !crate::tray::opened_as_app() || crate::grant::secrets::own_code_signed_by_a_team() {
+        return None;
+    }
+    let installed = crate::layout::program_path(home);
+    let own = std::env::current_exe().ok()?;
+    if !installed.is_file() || crate::connect::install::same_file(&installed, &own) {
+        return None;
+    }
+    let status = std::process::Command::new(&installed)
+        .args(["link", "--from-os", link])
+        .status()
+        .inspect_err(
+            |error| tracing::warn!(%error, "the installed program did not follow the link"),
+        )
+        .ok()?;
+    Some(match status.code() {
+        Some(0) => Exit::Done,
+        Some(2) => Exit::Usage,
+        _ => Exit::Failed,
+    })
 }
 
 /// Gives the link to the tray icon, which this run starts when none runs.

@@ -95,6 +95,11 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     update::remove_stale_downloads(&home);
     // What rooms wrote into the coding agents is as this program has it.
     crate::rooms::refresh(&home);
+    // The setup tokens of the files of an older program go into the
+    // credential store of the system.
+    crate::connect::kept::move_to_store(&crate::connect::paths::Environment::of_this_process_now(
+        &home,
+    ));
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -169,8 +174,11 @@ async fn bridge_loop(home: &Path, pinned: Option<&Path>, in_flight: &Arc<AtomicU
                     error!("signed out; run `archestra bridge start` again to sign in");
                     // Off until the user signs in again: not a new sign-in
                     // at each check. A config file that is gone (its context
-                    // was removed) is off already.
+                    // was removed) is off already. A `stopped` file that is
+                    // there keeps its reason: a logout's lets the next
+                    // sign-in start the bridge again.
                     if config_path.is_file()
+                        && !bridge::stopped_path(config_path).exists()
                         && let Err(error) = bridge::turn_off(config_path)
                     {
                         error!(%error, "cannot turn the MCP bridge off");
@@ -196,6 +204,8 @@ async fn run_bridge(config_path: &Path, in_flight: Arc<AtomicUsize>) -> Result<(
         config_path: config_path.to_owned(),
         open_browser: true,
         setup_code: None,
+        background: true,
+        home: None,
     })
     .await?;
     let mut bridge = Bridge::new(RunOptions {

@@ -1,14 +1,8 @@
 /**
  * The `archestra` app on the Connect page: its download for each system,
- * with the file that names this deployment, and the `archestra://` link that
- * starts the app from the page.
+ * and the `archestra://` link that starts the app from the page.
  */
 
-import {
-  CONNECT_LINKS_MIN_PROGRAM_VERSION,
-  connectContextFileName,
-  programVersionAtLeast,
-} from "@archestra/shared/connect";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 
 /**
@@ -105,24 +99,6 @@ export function defaultProgramTarget(params: {
 }
 
 /**
- * The download of the context file on this deployment: the file that
- * names it, which the page calls its profile. The page saves it to the
- * Downloads folder, beside the program, when the person copies the command
- * that starts a downloaded file, and a person who has the app adds the
- * deployment with it (Manage hosts, or `archestra context add`).
- */
-export const CONTEXT_FILE_DOWNLOAD_PATH = "/api/archestra-cli/context";
-
-/**
- * The name of that file in the Downloads folder: it carries the host of this
- * page (`archestra-context-acme.example.com.json`), so a person with the
- * profiles of two deployments sees which is which.
- */
-export function contextFileName(): string {
-  return connectContextFileName(window.location.origin);
-}
-
-/**
  * The `archestra://` link that asks the app on this computer to connect to
  * the deployment at `origin`: it adds a deployment it does not know (it asks
  * first), signs in with one approval in the browser, and connects the agents
@@ -130,24 +106,4 @@ export function contextFileName(): string {
  */
 export function connectComputerLink(origin: string): string {
   return `archestra://connect?url=${encodeURIComponent(origin)}`;
-}
-
-/**
- * Whether the page offers the `archestra://` link: the deployment serves a
- * program that takes links, with the app that registers them on a Mac. A Mac
- * without the app has only the terminal.
- */
-export function offersProgramLinks(params: {
-  manifest: ConnectManifest | null;
-  platform: "macos" | "linux" | "windows";
-}): boolean {
-  const { manifest, platform } = params;
-  return (
-    (platform !== "macos" || (manifest?.appTargets.length ?? 0) > 0) &&
-    manifest?.programVersion != null &&
-    programVersionAtLeast(
-      manifest.programVersion,
-      CONNECT_LINKS_MIN_PROGRAM_VERSION,
-    )
-  );
 }

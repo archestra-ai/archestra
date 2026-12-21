@@ -6,7 +6,7 @@
 //! The tray icon shows no notifications: a notice goes to the log
 //! ([`actions::log_notice`]). The menu of an app lists every step of its
 //! run, with the step that a person must act on (the approval in the
-//! browser with its code, the sign-in to the MCP gateway). A link on a
+//! browser, the sign-in to the MCP gateway). A link on a
 //! desktop with no tray has no menu: that step and the end of the run show
 //! in dialogs of the helper.
 
@@ -43,7 +43,7 @@ pub(super) struct Screen {
     /// run, by its key, so each text shows once.
     shown: Mutex<HashMap<String, String>>,
     /// With no tray icon: the open dialog of the step that waits for the
-    /// person, for each run. It closes when the run goes on, so an old code
+    /// person, for each run. It closes when the run goes on, so an old step
     /// never stays beside the next step.
     prompts: Mutex<HashMap<String, std::process::Child>>,
 }
@@ -88,7 +88,7 @@ impl Screen {
 
 impl Screen {
     /// A run with no tray icon has no menu to show its steps: the step that
-    /// waits for the person (the code to compare, the address to open, the
+    /// waits for the person (the approval, the address to open, the
     /// sign-in) and the end of the run show in a dialog of the helper, once
     /// for each text. The dialog does not hold the run up. These are dialogs,
     /// not notifications.
@@ -409,7 +409,9 @@ pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
 }
 
 /// A terminal window with `archestra link --from-os <link>`: where nothing
-/// else can show the run, it runs there. `false`: no terminal was found.
+/// else can show the run, it runs there, using the person's default terminal
+/// (`TERMINAL`, `xdg-terminal-exec`, desktop defaults, then known terminals).
+/// `false`: no terminal was found.
 pub(in crate::tray) fn open_terminal(link: &str) -> bool {
     if !in_a_desktop() {
         return false;
@@ -417,26 +419,22 @@ pub(in crate::tray) fn open_terminal(link: &str) -> bool {
     let Ok(program) = std::env::current_exe() else {
         return false;
     };
-    for (terminal, before) in freedesktop::TERMINALS {
-        let Some(path) = on_path(terminal) else {
-            continue;
-        };
-        let mut arguments: Vec<OsString> = before.iter().map(OsString::from).collect();
-        arguments.extend([
-            program.clone().into_os_string(),
-            "link".into(),
-            "--from-os".into(),
-            link.into(),
-        ]);
-        match crate::bridge::autostart::spawn_detached(&path, &arguments) {
-            Ok(_) => {
-                info!(terminal, "a terminal window opened for the link");
-                return true;
-            }
-            Err(error) => warn!(%error, terminal, "the terminal did not start"),
+    let argv = [
+        program.into_os_string(),
+        OsString::from("link"),
+        OsString::from("--from-os"),
+        OsString::from(link),
+    ];
+    match crate::tray::terminal::open_command_on_linux(&argv, None) {
+        Ok(()) => {
+            info!("a terminal window opened for the link");
+            true
+        }
+        Err(error) => {
+            warn!(%error, "no terminal window opened for the link");
+            false
         }
     }
-    false
 }
 
 /// The end of a run that has no terminal and no tray icon: a dialog of the

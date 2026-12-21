@@ -341,6 +341,16 @@ class AgentModel {
     }));
   }
 
+  /** The distinct images that Agents which are not deleted are saved to run. */
+  static async findRuntimeImages(): Promise<string[]> {
+    const image = sql<string>`${schema.agentsTable.runtime}->>'image'`;
+    const rows = await db
+      .selectDistinct({ image })
+      .from(schema.agentsTable)
+      .where(and(notDeleted(schema.agentsTable), isNotNull(image)));
+    return rows.map((row) => row.image);
+  }
+
   /**
    * Visibility snapshot for a bulk route's audit record, used for both the
    * before and after side. Ids, names, scope and team assignment only: enough
@@ -5392,8 +5402,10 @@ class AgentModel {
   /**
    * Bulk-creates personal MCP gateways for every member that lacks one. Uses
    * a single LEFT JOIN to find the missing (userId, organizationId) pairs and
-   * a single bulk INSERT. Intended for the startup backfill — for new members
-   * created at runtime, use {@link AgentModel.ensurePersonalMcpGateway}.
+   * bulk INSERTs of a bounded size, each in its own transaction: one statement
+   * for thousands of members overflows the stack while it is built, and then
+   * no member gets a gateway. Intended for the startup backfill — for new
+   * members created at runtime, use {@link AgentModel.ensurePersonalMcpGateway}.
    * Returns the number of rows actually inserted.
    */
   static async bulkBackfillPersonalMcpGateways(): Promise<number> {
@@ -5447,40 +5459,44 @@ class AgentModel {
       };
     });
 
-    const inserted = await withDbTransaction(async (tx) => {
-      const insertedRows = await tx
-        .insert(schema.agentsTable)
-        .values(rows)
-        .onConflictDoNothing({
-          target: [
-            schema.agentsTable.organizationId,
-            schema.agentsTable.authorId,
-          ],
-          where: sql`${schema.agentsTable.agentType} = 'mcp_gateway' AND ${schema.agentsTable.isPersonalGateway} = true AND ${schema.agentsTable.deletedAt} IS NULL`,
-        })
-        .returning({
-          id: schema.agentsTable.id,
-          accessAllTools: schema.agentsTable.accessAllTools,
-        });
+    let inserted = 0;
+    for (let i = 0; i < rows.length; i += PERSONAL_GATEWAY_BACKFILL_BATCH) {
+      const batch = rows.slice(i, i + PERSONAL_GATEWAY_BACKFILL_BATCH);
+      inserted += await withDbTransaction(async (tx) => {
+        const insertedRows = await tx
+          .insert(schema.agentsTable)
+          .values(batch)
+          .onConflictDoNothing({
+            target: [
+              schema.agentsTable.organizationId,
+              schema.agentsTable.authorId,
+            ],
+            where: sql`${schema.agentsTable.agentType} = 'mcp_gateway' AND ${schema.agentsTable.isPersonalGateway} = true AND ${schema.agentsTable.deletedAt} IS NULL`,
+          })
+          .returning({
+            id: schema.agentsTable.id,
+            accessAllTools: schema.agentsTable.accessAllTools,
+          });
 
-      // Only All-mode gateways need the exclusion pre-fill. Keep it atomic
-      // with their insert, as in the ordinary create path.
-      await AgentExcludedToolModel.prefillManyForAllToolsMode(
-        insertedRows.filter((row) => row.accessAllTools).map((row) => row.id),
-        tx,
-      );
+        // Only All-mode gateways need the exclusion pre-fill. Keep it atomic
+        // with their insert, as in the ordinary create path.
+        await AgentExcludedToolModel.prefillManyForAllToolsMode(
+          insertedRows.filter((row) => row.accessAllTools).map((row) => row.id),
+          tx,
+        );
 
-      return insertedRows;
-    });
+        return insertedRows.length;
+      });
+    }
 
-    if (inserted.length < missing.length) {
+    if (inserted < missing.length) {
       logger.warn(
-        { missing: missing.length, inserted: inserted.length },
+        { missing: missing.length, inserted },
         "bulkBackfillPersonalMcpGateways inserted fewer rows than expected",
       );
     }
 
-    return inserted.length;
+    return inserted;
   }
 
   /**
@@ -6967,6 +6983,8 @@ class AgentModel {
   }
 }
 
+/** Members per transaction of the personal gateway backfill. */
+const PERSONAL_GATEWAY_BACKFILL_BATCH = 200;
 const PERSONAL_MCP_GATEWAY_DESCRIPTION =
   "All MCP servers you install are automatically connected to this gateway.";
 

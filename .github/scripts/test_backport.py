@@ -413,115 +413,18 @@ class BackportTests(unittest.TestCase):
 
 
 class WorkflowPolicyTests(unittest.TestCase):
-    def test_event_gate_only_allows_trusted_merged_backport_requests(self):
-        workflow = Path(__file__).parents[1] / "workflows/backport.yml"
-        condition = next(line.split("if: ", 1)[1] for line in workflow.read_text().splitlines()
+    def test_only_main_branch_events_of_this_repository_run(self):
+        # The Archestra Backport Bot signs in through workload federation,
+        # which trusts this file on main only: a pull request run never
+        # matches, so labels added after a merge wait for the scheduled scan.
+        workflow = (Path(__file__).parents[1] / "workflows/backport.yml").read_text()
+        triggers = workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.MULTILINE),
+                         ["push", "schedule", "workflow_dispatch"])
+        self.assertIn("    branches: [main]", triggers)
+        condition = next(line.split("if: ", 1)[1] for line in workflow.splitlines()
                          if line.startswith("    if: "))
-        program = r"""
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
-const condition = process.argv[1];
-function allowed(eventName, {merged = true, base = 'main', label = 'backport release/1.3', repo = 'archestra-ai/archestra', headRepo = 'archestra-ai/archestra'} = {}) {
-  const github = {repository: repo, event_name: eventName, event: {repository:{default_branch:'main'}}};
-  if (eventName === 'pull_request') {
-    github.event.pull_request = {merged, base:{ref:base}, head:{repo:headRepo === null ? null : {full_name:headRepo}}};
-    github.event.label = {name:label};
-  }
-  return vm.runInNewContext(condition, {github, startsWith:(value, prefix) => value.startsWith(prefix)});
-}
-for (const eventName of ['push', 'schedule', 'workflow_dispatch', 'pull_request']) {
-  assert.equal(allowed(eventName), true, eventName);
-  assert.equal(allowed(eventName, {repo:'contributor/fork'}), false, eventName);
-}
-assert.equal(allowed('pull_request', {merged:false}), false);
-// Fork label events carry no secrets; the scheduled poll backports those PRs.
-assert.equal(allowed('pull_request', {headRepo:'contributor/fork'}), false);
-assert.equal(allowed('pull_request', {base:'release/1.3'}), false);
-assert.equal(allowed('pull_request', {label:'bug'}), false);
-assert.equal(allowed('pull_request', {label:'not-backport release/1.3'}), false);
-"""
-        subprocess.run(["node", "-e", program, condition], check=True)
-
-    def test_expensive_checks_run_in_merge_queue_only(self):
-        workflow = Path(__file__).parents[1] / "workflows/on-pull-requests.yml"
-        lines = workflow.read_text().splitlines()
-        jobs = [
-            "migration-kit-checks",
-            "platform-lint-and-unit-tests",
-            "platform-rust-checks",
-            "openappa-native-tests",
-            "ai-labs-rust-checks",
-            "desktop-checks",
-            "desktop-clean-image",
-            "changed-inputs",
-            "backend-unit-tests",
-            "backend-connect-setup-tests",
-            "backend-unit-tests-gate",
-            "frontend-integration-tests",
-            "frontend-integration-tests-gate",
-            "helm-chart-linting-and-tests",
-        ]
-        conditions = {}
-        for job in jobs:
-            start = lines.index(f"  {job}:") + 1
-            end = next((i for i in range(start, len(lines))
-                        if re.match(r"^  [\w-]+:$", lines[i])), len(lines))
-            condition = next((line.split("if: ", 1)[1] for line in lines[start:end]
-                              if line.startswith("    if: ")), None)
-            self.assertIsNotNone(condition, job)
-            conditions[job] = re.sub(r"^\$\{\{ (.*) \}\}$", r"\1", condition)
-        program = r"""
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
-const conditions = JSON.parse(process.argv[1]);
-for (const [job, condition] of Object.entries(conditions)) {
-  // Job ids contain hyphens, so rewrite needs.<id> as an index.
-  const indexed = condition.replace(/needs\.([\w-]+)/g, "needs['$1']");
-  const pullRequest = (login, ref, headRepo, desktop = 'true') => vm.runInNewContext(indexed, {
-    github: {event_name: 'pull_request', repository: 'archestra-ai/archestra', event: {pull_request: {user: {login}, head: {ref, repo: {full_name: headRepo}}}}},
-    needs: {'changed-inputs': {result: 'success', outputs: {desktop}}},
-    startsWith: (value, prefix) => value.startsWith(prefix), always: () => true, cancelled: () => false});
-  // The desktop checks, and the input check they wait on, also run on pull
-  // requests: only when the pull request changes the desktop program.
-  const onPullRequests = ['changed-inputs', 'desktop-checks'].includes(job);
-  if (job === 'desktop-checks') {
-    assert.equal(pullRequest('contributor', 'fix/example', 'archestra-ai/archestra', 'false'), false, job);
-  }
-  for (const [login, ref, headRepo, expected] of [
-    ['archestra-automation-prs[bot]', 'backport/release-1.3/pr-42', 'archestra-ai/archestra', false],
-    ['archestra-automation-prs[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    // A release PR carries version bumps only; the queue validates it like any other.
-    ['archestra-releaser[bot]', 'release-please--branches--main', 'archestra-ai/archestra', false],
-    ['archestra-releaser[bot]', 'release-please--branches--main--components--platform', 'archestra-ai/archestra', false],
-    ['contributor', 'fix/example', 'archestra-ai/archestra', false],
-    ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', job === 'openappa-native-tests'],
-    ['openappa-archestra-updater[bot]', 'chore/openappa-v1.2.4', 'contributor/fork', false],
-    ['contributor', 'chore/openappa-v1.2.4', 'archestra-ai/archestra', false],
-    ['openappa-archestra-updater[bot]', 'other/change', 'archestra-ai/archestra', false],
-  ]) {
-    assert.equal(pullRequest(login, ref, headRepo), onPullRequests || expected, job);
-  }
-  // Queue jobs additionally wait on the input check reporting a change for
-  // their family. Job ids contain hyphens, so rewrite needs.<id> as an index.
-  const mergeGroupCondition = condition.replace(/needs\.([\w-]+)/g, "needs['$1']");
-  const evaluate = (inputs) => vm.runInNewContext(mergeGroupCondition, {
-    github: {event_name: 'merge_group'}, always: () => true, cancelled: () => false,
-    needs: {'changed-inputs': inputs},
-  });
-  const changed = {result: 'success', outputs: {backend: 'true', frontend: 'true', platform_rust: 'true', ai_labs: 'true', desktop: 'true'}};
-  const unchanged = {result: 'success', outputs: {backend: 'false', frontend: 'false', platform_rust: 'false', ai_labs: 'false', desktop: 'false'}};
-  assert.equal(evaluate(changed), true, job);
-  if (mergeGroupCondition.includes("needs['changed-inputs']")) {
-    assert.equal(evaluate(unchanged), false, `${job} skips without its inputs`);
-    for (const result of ['failure', 'cancelled', 'skipped']) {
-      // Shards skip on a failed classification; their gate turns it red.
-      const expected = !['backend-test-dependencies', 'backend-unit-tests', 'backend-connect-setup-tests'].includes(job);
-      assert.equal(evaluate({result, outputs: {}}), expected, `${job} with ${result} classification`);
-    }
-  }
-}
-"""
-        subprocess.run(["node", "-e", program, json.dumps(conditions)], check=True)
+        self.assertEqual(condition, "github.repository == 'archestra-ai/archestra'")
 
     def test_reviewer_assignment_skips_ci_bot_on_scheduled_and_manual_runs(self):
         workflow = Path(__file__).parents[1] / "workflows/random-issue-pr-assignee.yml"
@@ -552,7 +455,7 @@ function pr(number, login, ref, extra = {}) {
     for (const actor of ['maintainer', 'archestra-automation-prs[bot]']) {
       const prs = [
         pr(1, 'archestra-automation-prs[bot]', 'backport/release-1.4/pr-42', {base: {ref: 'release/1.4'}}),
-        pr(2, 'archestra-releaser[bot]', 'release-please--branches--main'),
+        pr(2, 'archestra-platform-releaser[bot]', 'release-please--branches--main'),
         pr(3, 'archestra-automation-prs[bot]', 'other/change'),
         pr(4, 'contributor', 'fix/example'),
         pr(5, 'contributor', 'backport/manual', {base: {ref: 'release/1.4'}}),

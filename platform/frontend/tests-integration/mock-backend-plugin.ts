@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
+import { connectPlatformOf } from "../../shared/connection-setup";
 import { getAuthSessionCookieNames } from "../../shared/consts";
 import {
   DOCUMENT_BOOT_GLOBAL,
@@ -223,7 +224,11 @@ async function shellSeed(
     return response?.status === 200 ? response.json() : REFUSED;
   };
   const target = new URL(url, "http://localhost");
-  const page = { pathname: target.pathname, search: target.search };
+  const page = {
+    pathname: target.pathname,
+    search: target.search,
+    platform: connectPlatformOf(request.headers["user-agent"] ?? ""),
+  };
   const seeds: DocumentSeedEntry[] = [];
   const readSeeds = (reads: DocumentSeedRead[]) =>
     Promise.all(

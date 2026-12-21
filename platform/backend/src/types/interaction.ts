@@ -228,6 +228,8 @@ export const InteractionRequestSchema = z.union([
   Azure.API.ImageGenerationRequestSchema,
   Azure.API.RealtimeTurnRequestSchema,
   Jev.API.DecisionsRequestSchema,
+  Azure.API.RerankRequestSchema,
+  Azure.API.ParseRequestSchema,
   PassthroughRequestSchema,
   RealtimeInteractionRequestSchema,
 ]);
@@ -286,6 +288,8 @@ export const InteractionResponseSchema = z.union([
   Azure.API.ResponsesResponseSchema,
   Azure.API.ImageGenerationResponseSchema,
   Jev.API.DecisionsResponseSchema,
+  Azure.API.RerankResponseSchema,
+  Azure.API.ParseResponseSchema,
   InteractionErrorResponseSchema,
   PassthroughResponseSchema,
   RealtimeInteractionResponseSchema,
@@ -938,12 +942,32 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["jev:decisions"]),
+    type: z.enum(["jev:decisions", "azure:decisions"]),
     request: withReadFallback(Jev.API.DecisionsRequestSchema),
     processedRequest: withReadFallback(Jev.API.DecisionsRequestSchema)
       .nullable()
       .optional(),
     response: withErrorResponse(Jev.API.DecisionsResponseSchema),
+    /** Resolved prompt name if externalAgentId matches a prompt ID */
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum(["azure:rerank"]),
+    request: withReadFallback(Azure.API.RerankRequestSchema),
+    processedRequest: withReadFallback(Azure.API.RerankRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(Azure.API.RerankResponseSchema),
+    /** Resolved prompt name if externalAgentId matches a prompt ID */
+    externalAgentIdLabel: z.string().nullable().optional(),
+  }),
+  BaseSelectInteractionResponseSchema.extend({
+    type: z.enum(["azure:parse"]),
+    request: withReadFallback(Azure.API.ParseRequestSchema),
+    processedRequest: withReadFallback(Azure.API.ParseRequestSchema)
+      .nullable()
+      .optional(),
+    response: withErrorResponse(Azure.API.ParseResponseSchema),
     /** Resolved prompt name if externalAgentId matches a prompt ID */
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
@@ -958,7 +982,11 @@ export const SelectInteractionSchema = z.discriminatedUnion("type", [
     externalAgentIdLabel: z.string().nullable().optional(),
   }),
   BaseSelectInteractionResponseSchema.extend({
-    type: z.enum(["openai:passthrough", "anthropic:passthrough"]),
+    type: z.enum([
+      "openai:passthrough",
+      "anthropic:passthrough",
+      "gemini:passthrough",
+    ]),
     request: withReadFallback(PassthroughRequestSchema),
     processedRequest: withReadFallback(PassthroughRequestSchema)
       .nullable()

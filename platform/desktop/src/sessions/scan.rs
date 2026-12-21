@@ -9,7 +9,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use dreamer_core::{ClaudeCode, Role, SessionSource};
+use nocturne_core::{Role, Session};
 
 use super::store::{Entry, Scanned, SeenFile, Store};
 use crate::agent_files::sessions::{self, SessionFiles};
@@ -131,7 +131,7 @@ fn scan_one(home: &Path, found: &SessionFiles, before: Entry, folders: &mut Fold
 /// main file.
 fn describe(home: &Path, found: &SessionFiles, folders: &mut Folders) -> Scanned {
     let bytes = fs::read(&found.main).unwrap_or_default();
-    let session = ClaudeCode.read(&found.id, &bytes);
+    let session = Session::read_claude_code(&found.id, &bytes);
     let title = if session.title.is_empty() {
         session
             .events
@@ -147,7 +147,7 @@ fn describe(home: &Path, found: &SessionFiles, folders: &mut Folders) -> Scanned
         cwd: session.cwd,
         title,
         repo: folder.repo.clone(),
-        project: dreamer_core::project(&folder.repo),
+        project: nocturne_core::project(&folder.repo),
         checkout: folder.checkout.clone(),
         started_at: session.start,
         ended_at: session.end,

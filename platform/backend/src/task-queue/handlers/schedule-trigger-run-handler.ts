@@ -26,7 +26,6 @@ import { ProviderError } from "@/routes/chat/errors";
 import { activeChatRunService } from "@/services/active-chat-run";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
-import { SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME } from "@/services/schedule-trigger-management";
 import {
   createAndLinkRunConversation,
   persistRunConversationMessages,
@@ -220,17 +219,14 @@ export async function handleScheduleTriggerRunExecution(
       return;
     }
 
-    // A chat conversation belongs to a person, so a service account's
-    // schedule runs only in an Agent Runtime, which records its own run.
-    if (principal.kind === "serviceAccount") {
-      throw new Error(SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME);
-    }
-
-    // For a project-scoped trigger, materialize the run's chat conversation up
-    // front and execute against it, so the file tools resolve the project scope
-    // (results land in the project). Unscoped triggers keep the headless path.
+    // For a person's project-scoped trigger, materialize the run's chat
+    // conversation up front and execute against it, so the file tools resolve
+    // the project scope (results land in the project). A conversation belongs
+    // to a person, so a service account's run, like an unscoped trigger's,
+    // takes the headless path: its file tools name the project (`project_id`),
+    // and whoever opens the run later gets the transcript as their own chat.
     let conversationId: string | undefined;
-    if (trigger.projectId) {
+    if (trigger.projectId && principal.kind === "user") {
       const conversation = await createAndLinkRunConversation({
         run,
         trigger,

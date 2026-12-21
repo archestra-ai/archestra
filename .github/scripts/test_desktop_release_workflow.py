@@ -172,7 +172,7 @@ class ReleaseStepTests(unittest.TestCase):
             "release list --repo archestra-ai/archestra --json tagName,isDraft "
             f'--jq .[] | select(.isDraft and .tagName == "{TAG}") | .tagName',
             f"release create {TAG} --repo archestra-ai/archestra --target {SHA} "
-            f"--title Archestra Desktop v{VERSION} --notes-file {notes} --draft",
+            f"--title desktop: v{VERSION} --notes-file {notes} --draft",
             f"release upload {TAG} " + " ".join(f"dist/{name}" for name in RELEASE_FILES)
             + " dist/SHA256SUMS --repo archestra-ai/archestra",
             f"release edit {TAG} --repo archestra-ai/archestra --draft=false --latest=false",
@@ -502,18 +502,20 @@ class WorkflowPolicyTests(unittest.TestCase):
         }
         self.assertEqual(permissions, {
             "build": [("contents", "read")],
-            "release-state": [("contents", "read")], "publish": [("contents", "write")], "lock": [("contents", "read")],
+            "release-state": [("contents", "read")], "publish": [("contents", "read")], "lock": [("contents", "read")],
         } | {job: [("contents", "read")] for job in SIGNING_JOBS})
-        # OIDC tokens: Azure login in sign-windows, the attestation in publish.
+        # OIDC tokens: Azure login in sign-windows, the attestation and the
+        # Archestra Desktop Releaser's token in publish,
+        # the Archestra Automation Bot's token in lock.
         for job, text in JOBS.items():
             with self.subTest(job=job):
-                self.assertEqual("      id-token: write" in text, job in ("sign-windows", "publish"))
+                self.assertEqual("      id-token: write" in text, job in ("sign-windows", "publish", "lock"))
         self.assertEqual(WORKFLOW.count("uses: actions/checkout@"), WORKFLOW.count("persist-credentials: false"))
         for job, text in JOBS.items():
             with self.subTest(job=job):
-                self.assertEqual("ARCHESTRA_RELEASER_GITHUB_APP" in text, job == "lock")
+                self.assertEqual("ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID" in text, job == "lock")
                 self.assertTrue("timeout-minutes: " in text)
-        # The job that holds the App key runs no cargo and no build output.
+        # The job that mints the App token runs no cargo and no build output.
         self.assertFalse("cargo" in JOBS["lock"] or "github-download-artifact" in JOBS["lock"])
 
     def test_only_the_main_branch_of_this_repository_publishes(self):
@@ -626,10 +628,10 @@ class WorkflowPolicyTests(unittest.TestCase):
         build = JOBS["build"]
         rows = re.findall(r"- target: (\S+)\n\s+runner: (\S+)\n\s+file: (\S+)\n", build)
         self.assertEqual(sorted(rows), sorted([
-            ("aarch64-apple-darwin", "macos-latest", "archestra-darwin-arm64"),
-            ("x86_64-apple-darwin", "macos-latest", "archestra-darwin-x86_64"),
+            ("aarch64-apple-darwin", "macos-latest-xlarge", "archestra-darwin-arm64"),
+            ("x86_64-apple-darwin", "macos-latest-xlarge", "archestra-darwin-x86_64"),
             ("aarch64-unknown-linux-musl", "ubuntu-24.04-arm-32core", "archestra-linux-arm64"),
-            ("x86_64-unknown-linux-musl", "ubuntu-24.04", "archestra-linux-x86_64"),
+            ("x86_64-unknown-linux-musl", "ubuntu-24.04-16core", "archestra-linux-x86_64"),
             ("aarch64-pc-windows-msvc", "windows-latest", "archestra-windows-arm64.exe"),
             ("x86_64-pc-windows-msvc", "windows-latest", "archestra-windows-x86_64.exe"),
         ]))

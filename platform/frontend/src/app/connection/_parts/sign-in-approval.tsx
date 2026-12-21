@@ -6,13 +6,15 @@
 // in the app, for every agent at once. The server builds each agent's setup,
 // and the app then connects every agent with that one sign-in.
 //
-// It takes the place of the card's headline, actions and line: the code
-// with where it comes from and who signs in, then the answer.
+// It takes the place of the card's headline, actions and line: the computer
+// that asks, then the answer. Nothing is compared between the computer and
+// the page: the answer goes back to the app on this computer only (a
+// redirect to the address it listens on), so a request started elsewhere
+// gets nothing from it.
 
-import { Check, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { Check, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
@@ -24,7 +26,7 @@ import {
   useDecideClientConnection,
 } from "@/lib/client-connection.query";
 import { postConnected } from "@/lib/connect-signal";
-import { PROGRAM_NAME } from "../connect-program.utils";
+import { followLoopbackRedirect } from "@/lib/utils/loopback-redirect";
 import { HEADLINE } from "./headline-slot";
 
 /**
@@ -63,7 +65,7 @@ export function SignInApproval({
   onDenied,
 }: {
   requestId: string;
-  /** The card's headline, whose room the code takes. */
+  /** The card's headline, whose room the approval takes. */
   headline: string;
   /**
    * The person approved: the app on that computer signs in and connects its
@@ -74,16 +76,12 @@ export function SignInApproval({
 }) {
   const request = useClientConnection(requestId);
   const decision = useDecideClientConnection(requestId);
-  const [confirmed, setConfirmed] = useState(false);
-  const computer = request.data?.deviceName ?? "that computer";
 
   const blockedReason = !request.data
     ? "Loading the sign-in request…"
-    : !confirmed
-      ? `Check that the code matches the code ${PROGRAM_NAME} shows on ${computer}, then select the checkbox to confirm it.`
-      : decision.isPending
-        ? "Sending your decision…"
-        : null;
+    : decision.isPending
+      ? "Sending your decision…"
+      : null;
 
   return (
     // The card's own lines keep their room under the approval, so the card
@@ -100,47 +98,44 @@ export function SignInApproval({
         <div className="mt-3 h-5" />
       </div>
       <div className="min-w-0 [grid-area:1/1]">
-        {/* The code to check, then the computer it connects. */}
+        {/* The computer that asks. */}
         <div className="min-w-0">
           <h2 id="connect-hero-title" className="sr-only">
             Approve the sign-in
           </h2>
           {request.data ? (
-            <p className="font-mono text-2xl font-semibold tracking-wider break-all md:text-3xl">
-              {request.data.userCode}
+            <p className="text-2xl font-semibold break-words md:text-3xl">
+              <span>Connect </span>
+              {request.data.deviceName ? (
+                <span>{request.data.deviceName}</span>
+              ) : (
+                <span>this computer</span>
+              )}
             </p>
           ) : (
             <div className="flex h-8 items-center md:h-9">
               <Skeleton className="h-7 w-44" />
             </div>
           )}
-          <p className="mt-1 text-sm text-muted-foreground">
-            <span>Connect </span>
-            {request.data?.deviceName ? (
-              <span className="font-medium text-foreground">
-                {request.data.deviceName}
-              </span>
-            ) : (
-              <span>this computer</span>
-            )}
-            <span>.</span>
-          </p>
+          {request.data?.startedElsewhere ? (
+            // The program reached Archestra from another address than this
+            // browser: someone else may have started it and sent the link.
+            <InlineNotice variant="warning" className="mt-3">
+              <TriangleAlert aria-hidden />
+              <InlineNoticeText>
+                This sign-in was started from another network. Approve only if
+                you started it on that computer.
+              </InlineNoticeText>
+            </InlineNotice>
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Approve only if you started this sign-in on that computer.
+            </p>
+          )}
         </div>
-        {/* The answer: the check of the code, then the buttons. */}
+        {/* The answer. */}
         <div className="mt-6">
-          <label
-            htmlFor="confirm-sign-in-code"
-            className="flex items-center gap-2 text-sm"
-          >
-            <Checkbox
-              id="confirm-sign-in-code"
-              checked={confirmed}
-              disabled={!request.data}
-              onCheckedChange={(value) => setConfirmed(value === true)}
-            />
-            <span>Code matches</span>
-          </label>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Tooltip>
               <TooltipTrigger asChild>
                 {/* A disabled button gets no pointer or focus events, so
@@ -164,6 +159,9 @@ export function SignInApproval({
                               name: request.data?.deviceName ?? null,
                               platform: request.data?.platform ?? null,
                             });
+                            // Then hand the approval to the app, which
+                            // finishes the sign-in.
+                            followLoopbackRedirect(result.redirectTo);
                           },
                         },
                       )
@@ -188,7 +186,16 @@ export function SignInApproval({
               variant="ghost"
               disabled={decision.isPending || !request.data}
               onClick={() =>
-                decision.mutate({ decision: "deny" }, { onSuccess: onDenied })
+                decision.mutate(
+                  { decision: "deny" },
+                  {
+                    onSuccess: (result) => {
+                      onDenied();
+                      // The app stops waiting.
+                      followLoopbackRedirect(result?.redirectTo);
+                    },
+                  },
+                )
               }
             >
               <span>Deny</span>

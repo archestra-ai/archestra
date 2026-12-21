@@ -1,5 +1,4 @@
 import { archestraApiSdk } from "@archestra/shared";
-import { DOCUMENT_BOOT_GLOBAL } from "@archestra/shared/document-boot";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   fireEvent,
@@ -806,7 +805,7 @@ describe("ConversationSearchPalette", () => {
       search("service accounts");
 
       expect(screen.getByText("Settings")).toBeInTheDocument();
-      fireEvent.click(screen.getByText("Service Accounts"));
+      fireEvent.click(screen.getByText("Service accounts"));
       expect(mockRouterPush).toHaveBeenCalledWith("/settings/service-accounts");
     });
 
@@ -955,7 +954,7 @@ describe("ConversationSearchPalette", () => {
     fireEvent.change(screen.getByTestId("command-input"), {
       target: { value: "auto routing" },
     });
-    fireEvent.click(screen.getByText("Auto Routing"));
+    fireEvent.click(screen.getByText("Auto routing"));
     expect(mockRouterPush).toHaveBeenCalledWith("/llm/auto-routing");
   });
 
@@ -1014,7 +1013,7 @@ describe("ConversationSearchPalette", () => {
     fireEvent.change(screen.getByTestId("command-input"), {
       target: { value: "models" },
     });
-    fireEvent.click(screen.getByText("Model Providers"));
+    fireEvent.click(screen.getByText("Model providers"));
     expect(mockRouterPush).toHaveBeenCalledWith("/llm/models");
   });
 
@@ -1040,43 +1039,19 @@ describe("ConversationSearchPalette", () => {
     expect(screen.queryByText("MCP Registry")).not.toBeInTheDocument();
   });
 
-  it.each([
-    { dreamerEnabled: undefined, offered: false },
-    { dreamerEnabled: true, offered: true },
-  ] as const)(
-    "offers Dreamer only where the deployment turns it on: $dreamerEnabled",
-    ({ dreamerEnabled, offered }) => {
-      const boot = window as unknown as Record<string, unknown>;
-      boot[DOCUMENT_BOOT_GLOBAL] = {
-        env: {
-          enterpriseLicenseActivated: false,
-          fullWhiteLabeling: false,
-          ...(dreamerEnabled && { dreamerEnabled }),
-        },
-        hasSessionCookie: true,
-        shell: null,
-      };
-      mockUseConversations.mockReturnValue({
-        data: [],
-        isLoading: false,
-        isFetching: false,
-      });
-      try {
-        render(<ConversationSearchPalette {...defaultProps} />);
-        fireEvent.change(screen.getByTestId("command-input"), {
-          target: { value: "dreamer" },
-        });
+  it("offers Nocturne on every deployment", () => {
+    mockUseConversations.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isFetching: false,
+    });
+    render(<ConversationSearchPalette {...defaultProps} />);
+    fireEvent.change(screen.getByTestId("command-input"), {
+      target: { value: "nocturne" },
+    });
 
-        if (offered) {
-          expect(screen.getByText("Dreamer")).toBeInTheDocument();
-        } else {
-          expect(screen.queryByText("Dreamer")).not.toBeInTheDocument();
-        }
-      } finally {
-        delete boot[DOCUMENT_BOOT_GLOBAL];
-      }
-    },
-  );
+    expect(screen.getByText("Nocturne")).toBeInTheDocument();
+  });
 
   it.each([
     { role: "member", offered: false },

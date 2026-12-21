@@ -28,6 +28,8 @@ import {
   channelDisplayName,
 } from "./channel-details-dialog";
 import { ChannelSection } from "./channel-layout";
+import { useChannelVariant } from "./channel-variant.context";
+import { KitProviderChannels } from "./kit-provider-channels";
 
 type Binding =
   archestraApiTypes.ListChatOpsBindingsResponses["200"]["data"][number];
@@ -39,6 +41,18 @@ type Binding =
  * until asked for.
  */
 export function ProviderChannels({
+  provider,
+}: {
+  provider: "ms-teams" | "telegram";
+}) {
+  return useChannelVariant() === "kit" ? (
+    <KitProviderChannels provider={provider} />
+  ) : (
+    <DefaultProviderChannels provider={provider} />
+  );
+}
+
+function DefaultProviderChannels({
   provider,
 }: {
   provider: "ms-teams" | "telegram";

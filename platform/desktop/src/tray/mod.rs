@@ -35,8 +35,6 @@ mod badge;
 pub mod brand;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod child;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod dreamer_watch;
 #[cfg(any(target_os = "linux", test))]
 mod freedesktop;
 mod handover;
@@ -54,6 +52,9 @@ mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 pub mod model;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod nocturne_watch;
+pub(crate) mod pulse;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod sessions_watch;
@@ -130,6 +131,10 @@ pub fn run(args: TrayArgs) -> ExitCode {
             return ExitCode::FAILURE;
         };
         if args.foreground {
+            // The tray icon is another program than `archestra` for the
+            // Keychain of macOS, which would ask the person for their
+            // password: it reads no secret. What needs one runs `archestra`.
+            crate::grant::secrets::forbid_in_this_process();
             #[cfg(windows)]
             return windows::run(&home, args);
             #[cfg(target_os = "linux")]
@@ -526,6 +531,24 @@ pub(super) fn auto_connect_due(
     let env = crate::connect::paths::Environment::of_this_process(home);
     let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
     (!waiting.is_empty()).then(|| check.clone())
+}
+
+/// After a check of the current deployment: the check, when the MCP bridge
+/// of the connected deployment links itself with the sign-in and the tray
+/// icon is quiet, and no try of it was made lately
+/// ([`actions::auto_link_bridge`] links it on a worker). The first check is
+/// at the start of the tray icon.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn auto_link_due(
+    home: &Path,
+    check: Option<&snapshot::Check>,
+    quiet: bool,
+    memory: &actions::AutoConnect,
+) -> Option<snapshot::Check> {
+    let check = check.filter(|_| quiet)?;
+    actions::bridge_to_link(home, check)
+        .filter(|base_url| memory.link_due(base_url))
+        .map(|_| check.clone())
 }
 
 /// At each check, while the tray icon is quiet: what an earlier version of

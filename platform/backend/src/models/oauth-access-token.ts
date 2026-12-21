@@ -73,11 +73,14 @@ class OAuthAccessTokenModel {
    * Delete access tokens minted for the given refresh token rows. Returns the
    * number of rows removed.
    */
-  static async deleteByRefreshIds(refreshIds: string[]): Promise<number> {
+  static async deleteByRefreshIds(
+    refreshIds: string[],
+    tx?: Transaction,
+  ): Promise<number> {
     if (refreshIds.length === 0) {
       return 0;
     }
-    const rows = await db
+    const rows = await (tx ?? db)
       .delete(schema.oauthAccessTokensTable)
       .where(inArray(schema.oauthAccessTokensTable.refreshId, refreshIds))
       .returning({ id: schema.oauthAccessTokensTable.id });
@@ -118,6 +121,10 @@ class OAuthAccessTokenModel {
     referenceId?: string | null;
     /** Set when the client authenticated with a federated credential. */
     federatedCredentialId?: string | null;
+    /** Set when the token was issued for a Workload Authorization Grant. */
+    workloadAgentId?: string | null;
+    /** The one gateway the token may be used at, or null for no limit. */
+    boundGatewayId?: string | null;
   }) {
     const [accessToken] = await db
       .insert(schema.oauthAccessTokensTable)
@@ -129,6 +136,8 @@ class OAuthAccessTokenModel {
         scopes: params.scopes,
         referenceId: params.referenceId ?? null,
         federatedCredentialId: params.federatedCredentialId ?? null,
+        workloadAgentId: params.workloadAgentId ?? null,
+        boundGatewayId: params.boundGatewayId ?? null,
         createdAt: new Date(),
       })
       .returning();
@@ -240,6 +249,8 @@ class OAuthAccessTokenModel {
         sessionId: schema.oauthAccessTokensTable.sessionId,
         userId: schema.oauthAccessTokensTable.userId,
         referenceId: schema.oauthAccessTokensTable.referenceId,
+        boundGatewayId: schema.oauthAccessTokensTable.boundGatewayId,
+        workloadAgentId: schema.oauthAccessTokensTable.workloadAgentId,
         refreshId: schema.oauthAccessTokensTable.refreshId,
         grantId: schema.oauthAccessTokensTable.authorizationCodeId,
         expiresAt: schema.oauthAccessTokensTable.expiresAt,

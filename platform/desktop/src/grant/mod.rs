@@ -4,10 +4,17 @@
 //!
 //! - The refresh token is in the credential store of the system
 //!   ([`secrets`]), never in the configuration of an app.
-//! - `~/.archestra/grants/<key>.json` (mode 0600) holds who signed in, where
-//!   the refresh token is, and the short-lived tokens while they last: the
-//!   15-minute `connect` token of the program, and the tokens it exchanged
-//!   it for (`mcp` for one gateway, `llm:proxy`).
+//! - `~/.archestra/grants/<key>.json` (mode 0600) holds who signed in and
+//!   where the refresh token is: no secret. The short-lived tokens, while
+//!   they last (the 15-minute `connect` token of the program, and the tokens
+//!   it exchanged it for: `mcp` for one gateway, `llm:proxy`), are in the
+//!   same store as the refresh token: one item of the system store
+//!   ([`tokens_account`]), or the file where the computer has no system
+//!   store. A file of an older program that has them is rewritten without
+//!   them at the next refresh or exchange.
+//! - The tray icon reads only the file ([`signed_in`]): a read of the system
+//!   store from the app of the tray icon, another program than `archestra`
+//!   for the Keychain of macOS, would ask the person for their password.
 //! - A refresh rotates the refresh token, so every refresh runs under the
 //!   grant's lock (`<key>.lock`) and reads the file and the store again once
 //!   it holds the lock: two apps that ask for a token at once refresh once.
@@ -61,6 +68,73 @@ pub fn marked_setup(token: &str) -> Option<&str> {
     token.strip_prefix(MARKER).filter(|id| !id.is_empty())
 }
 
+/// What a file keeps for a setup's own token (a setup of a deployment from
+/// before the CLI grant) that is in the credential store of the system:
+/// the receipt, what a context remembers and a revoke that waits name it,
+/// and only a call to the deployment reads it ([`kept_token`]).
+const KEPT: &str = "archestra-kept:";
+
+/// Keeps a setup's own token in the credential store of the system, under
+/// `id` (the setup's id, else a digest of the token), and gives what files
+/// keep in its place. A marker of the grant, a token kept already, and any
+/// token on a computer with no store (or whose store refuses it) stay as
+/// they are: such a computer keeps it in its files of mode 0600.
+pub fn keep_token(id: &str, token: &str) -> String {
+    if token.starts_with(MARKER)
+        || token.starts_with(KEPT)
+        || token.is_empty()
+        || secrets::preferred() != Store::System
+    {
+        return token.to_owned();
+    }
+    let id = if id.is_empty() {
+        key(token)
+    } else {
+        id.to_owned()
+    };
+    match secrets::write(&kept_account(&id), token) {
+        Ok(()) => format!("{KEPT}{id}"),
+        Err(error) => {
+            tracing::warn!(%error, "the token of the setup stays in its file");
+            token.to_owned()
+        }
+    }
+}
+
+/// A setup's own token for a call to the deployment: from the credential
+/// store when a file keeps it there ([`keep_token`]), else the token
+/// itself. `None`: the store has it no more (removed by hand, or a store of
+/// another computer): the setup can no longer be named. Reads the store: for
+/// `archestra`, never for the tray icon.
+/// A setup's own token that an earlier build kept in the system store,
+/// which a dev build never reads ([`secrets::dev_build`]): only the release
+/// can revoke its setup.
+pub fn kept_out_of_reach(token: &str) -> bool {
+    token.starts_with(KEPT) && secrets::dev_build()
+}
+
+pub fn kept_token(token: &str) -> Result<Option<String>, GrantError> {
+    let Some(id) = token.strip_prefix(KEPT).filter(|id| !id.is_empty()) else {
+        return Ok(Some(token.to_owned()));
+    };
+    Ok(secrets::read(&kept_account(id))?)
+}
+
+/// Takes a token that [`keep_token`] kept out of the credential store: its
+/// setup is revoked. Any other token has nothing there.
+pub fn forget_kept(token: &str) {
+    if let Some(id) = token.strip_prefix(KEPT).filter(|id| !id.is_empty())
+        && let Err(error) = secrets::delete(&kept_account(id))
+    {
+        tracing::warn!(%error, "the token of a revoked setup stays in the credential store");
+    }
+}
+
+/// The account of a setup's own token in the credential store.
+fn kept_account(id: &str) -> String {
+    format!("setup {id}")
+}
+
 /// The person and organization of a grant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +163,10 @@ pub struct SignedIn {
     pub store: Store,
     /// Seconds since 1970.
     pub signed_in_at: u64,
+    /// When the deployment last gave this computer a token of the sign-in,
+    /// in seconds since 1970: the last time an app or the program used it
+    /// there, as the deployment's "Last active" of the device counts it.
+    pub last_used_at: u64,
 }
 
 /// What a short-lived token is for.
@@ -134,18 +212,29 @@ pub enum GrantError {
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Lock(#[from] LockError),
+    /// A dev sign-in past its end whose revoke did not go through: its file
+    /// keeps the only token that revokes it, and no new sign-in takes its
+    /// place until the deployment answers.
+    #[error("the sign-in to {0} ended, and {0} has not revoked it yet. Try again when it answers.")]
+    NotRevoked(String),
 }
 
 /// The sign-in of this computer to `origin`, from its file. Reads no
 /// credential.
 pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
-    let file = GrantFile::read(home, origin).ok().flatten()?;
-    Some(SignedIn {
-        origin: file.origin,
-        account: file.account,
-        store: file.store,
-        signed_in_at: file.signed_in_at,
-    })
+    GrantFile::read(home, origin)
+        .ok()
+        .flatten()
+        // One past its end is over, also while its file waits for the
+        // revoke ([`end_here_and_there`]).
+        .filter(|file| !file.ended())
+        .map(GrantFile::into_signed_in)
+}
+
+/// This computer keeps a sign-in to `origin`, also one past its end whose
+/// file waits for the revoke: what a sign-out ends.
+pub fn holds_sign_in(home: &Path, origin: &str) -> bool {
+    GrantFile::read(home, origin).ok().flatten().is_some()
 }
 
 /// Every deployment this computer is signed in to.
@@ -156,15 +245,12 @@ pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
     let mut found: Vec<SignedIn> = entries
         .filter_map(Result::ok)
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        // A dev build's sign-ins and the release's are apart.
+        .filter(|entry| is_dev_file(&entry.path()) == secrets::dev_build())
         .filter_map(|entry| fs::read(entry.path()).ok())
         .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
-        .filter(|file| file.format == FORMAT)
-        .map(|file| SignedIn {
-            origin: file.origin,
-            account: file.account,
-            store: file.store,
-            signed_in_at: file.signed_in_at,
-        })
+        .filter(|file| file.format == FORMAT && !file.ended())
+        .map(GrantFile::into_signed_in)
         .collect();
     found.sort_by(|a, b| a.origin.cmp(&b.origin));
     found
@@ -172,18 +258,29 @@ pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
 
 /// Redeems an approval for the grant: a new grant, or, when this computer
 /// holds one for the deployment, the approved setups join it.
+///
+/// A dev build asks for a fixed grant of [`DEV_GRANT_LIFETIME_SECONDS`] where
+/// the deployment takes it (`takes_lifetime`), and ends its sign-in then in
+/// any case ([`GrantFile::ends_at`]).
 pub async fn redeem(
     home: &Path,
     remote: &Remote,
     device_code: &str,
+    takes_lifetime: bool,
 ) -> Result<Account, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    let mut held = GrantFile::read(home, &origin)?;
+    let mut held = GrantFile::read_with_tokens(home, &origin)?;
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
             Ok(token) => Some(token),
             Err(GrantError::SignedOut(_)) => {
+                // An ended sign-in whose revoke did not go through keeps its
+                // file: a new one in its place would lose the token that
+                // revokes it.
+                if GrantFile::read(home, &origin)?.is_some_and(|file| file.ended()) {
+                    return Err(GrantError::NotRevoked(origin));
+                }
                 held = None;
                 None
             }
@@ -194,6 +291,10 @@ pub async fn redeem(
     let mut body = json!({ "deviceCode": device_code });
     if let Some(token) = &current {
         body["token"] = json!(token);
+    }
+    let dev_build = secrets::dev_build();
+    if dev_build && takes_lifetime {
+        body["lifetimeSeconds"] = json!(DEV_GRANT_LIFETIME_SECONDS);
     }
     let answer = remote.post(GRANT_ROUTE, &body).await?;
     let granted: Granted =
@@ -206,6 +307,9 @@ pub async fn redeem(
         token: granted.access_token,
         expires_at: now + granted.expires_in,
     };
+    // The store of a sign-in that is still held: one that ended, or that
+    // the deployment refused, says nothing of where a new one goes.
+    let held_store = held.as_ref().map(|file| file.store);
     let mut file = match (granted.refresh_token, held) {
         // A new grant: whatever this computer held before is replaced.
         (Some(refresh_token), _) => {
@@ -214,9 +318,21 @@ pub async fn redeem(
                 origin: origin.clone(),
                 account: granted.account.clone(),
                 signed_in_at: now,
-                store: secrets::preferred(),
+                // A new grant in place of one that the release keeps in the
+                // Keychain stays there, so that no item is left with no
+                // file; any other goes where this build puts a new sign-in.
+                // A dev build holds none there.
+                store: match (held_store, secrets::preferred()) {
+                    (Some(Store::System), Store::File) if !secrets::file_chosen() && !dev_build => {
+                        Store::System
+                    }
+                    (_, preferred) => preferred,
+                },
                 refresh_token: None,
                 tokens: BTreeMap::new(),
+                tokens_in_file: false,
+                used_at: None,
+                ends_at: dev_build.then_some(now + DEV_GRANT_LIFETIME_SECONDS),
             };
             file.keep_refresh_token(&refresh_token)?;
             file
@@ -238,17 +354,56 @@ pub async fn redeem(
     Ok(granted.account)
 }
 
+/// A sign-in past its end ([`GrantFile::ends_at`]): revoked in the
+/// deployment (one of before gave it no end), and forgotten here once the
+/// deployment answered.
+async fn end_here_and_there(home: &Path, remote: &Remote, file: &GrantFile) {
+    if let Ok(Some(refresh_token)) = file.refresh_token() {
+        let form = [
+            ("token", refresh_token.as_str()),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", CLIENT_ID),
+        ];
+        // The file keeps the only token that revokes a grant of before,
+        // which lasts 30 days: it goes only once the deployment answered.
+        // RFC 7009: an unknown token answers 200 too, and a 4xx says that the
+        // deployment holds nothing to revoke.
+        match post_form(remote, REVOKE_ROUTE, &form).await {
+            Ok(FormAnswer::Refused { status, .. }) if status >= 500 => {
+                tracing::info!(
+                    status,
+                    "the ended sign-in was not revoked in the deployment: the next run tries again"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::info!(%error, "the ended sign-in was not revoked in the deployment: the next run tries again");
+                return;
+            }
+            Ok(_) => {}
+        }
+    }
+    if let Err(error) = forget_file(home, file) {
+        tracing::warn!(%error, "the ended sign-in stays in its file");
+    }
+}
+
 /// A `connect` token of the grant, renewed when it is about to end.
 pub async fn connect_token(home: &Path, remote: &Remote) -> Result<String, GrantError> {
     let origin = remote.base_url().to_owned();
-    if let Some(token) = GrantFile::read(home, &origin)?
+    if let Some(token) = GrantFile::read_with_tokens(home, &origin)?
         .as_ref()
+        .filter(|file| !file.tokens_in_file)
         .and_then(|file| file.fresh(CONNECT))
     {
         return Ok(token);
     }
     let _lock = lock(home, &origin)?;
-    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    let mut file =
+        GrantFile::read_with_tokens(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    if file.tokens_in_file {
+        file.write(home)?;
+    }
     connect_locked(home, remote, &mut file).await
 }
 
@@ -264,7 +419,8 @@ pub async fn connect_token_after_refusal(
 ) -> Result<String, GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    let mut file =
+        GrantFile::read_with_tokens(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
     // Another run renewed the token meanwhile: that one is tried.
     if file
         .tokens
@@ -285,14 +441,19 @@ pub async fn token_for(
 ) -> Result<Held, GrantError> {
     let origin = remote.base_url().to_owned();
     let key = purpose.key();
-    if let Some(held) = GrantFile::read(home, &origin)?
+    if let Some(held) = GrantFile::read_with_tokens(home, &origin)?
         .as_ref()
+        .filter(|file| !file.tokens_in_file)
         .and_then(|file| file.fresh_held(&key))
     {
         return Ok(held);
     }
     let _lock = lock(home, &origin)?;
-    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin.clone()))?;
+    let mut file =
+        GrantFile::read_with_tokens(home, &origin)?.ok_or(GrantError::SignedOut(origin.clone()))?;
+    if file.tokens_in_file {
+        file.write(home)?;
+    }
     if let Some(held) = file.fresh_held(&key) {
         return Ok(held);
     }
@@ -346,6 +507,40 @@ pub async fn token_for(
             }
         }
     }
+}
+
+/// The environment variable that hands `archestra login` a setup code. A
+/// program that runs the login for the person passes the code here, not on
+/// the command line, where other users of the computer could read it (`ps`).
+pub const SETUP_CODE_ENV: &str = "ARCHESTRA_SETUP_CODE";
+
+/// Signs this computer in to `base_url` with `archestra login`, in this
+/// terminal: the one sign-in of the computer, which also connects the apps
+/// it finds. With a setup code it needs no browser. `true`: the computer
+/// holds the sign-in now (an app whose step failed is no reason to stop).
+pub(crate) fn sign_in_with_login(
+    home: &Path,
+    base_url: &str,
+    setup_code: Option<&str>,
+    open_browser: bool,
+) -> bool {
+    let Ok(program) = std::env::current_exe() else {
+        return false;
+    };
+    let mut command = std::process::Command::new(program);
+    command.args(["login", "--url", base_url]);
+    // Never on the command line: see SETUP_CODE_ENV.
+    command.env_remove(SETUP_CODE_ENV);
+    if let Some(code) = setup_code {
+        command.env(SETUP_CODE_ENV, code);
+    }
+    if !open_browser {
+        command.arg("--no-open");
+    }
+    if command.status().is_err() {
+        return false;
+    }
+    signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
 }
 
 /// The person and organization of the grant, as the deployment says now.
@@ -427,8 +622,28 @@ struct GrantFile {
     /// Only where the system has no credential store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
-    #[serde(default)]
+    /// The short-lived tokens. Written to the file only where the refresh
+    /// token is there too ([`Store::File`]); else they are in the system
+    /// store ([`tokens_account`]), and [`GrantFile::read_with_tokens`]
+    /// brings them here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tokens: BTreeMap<String, Held>,
+    /// The file has short-lived tokens while the refresh token is in the
+    /// system store: an older program wrote them there. The next write
+    /// moves them.
+    #[serde(skip)]
+    tokens_in_file: bool,
+    /// When the file was last written, in seconds since 1970: each write
+    /// keeps a token that the deployment just gave. `None`: a file of an
+    /// earlier program, which did not note it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    used_at: Option<u64>,
+    /// When the sign-in ends, in seconds since 1970, whatever its refreshes:
+    /// a dev build's ([`DEV_GRANT_LIFETIME_SECONDS`]). The program ends it
+    /// then also where the deployment gave a grant with no end. `None`: it
+    /// ends when the deployment ends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ends_at: Option<u64>,
 }
 
 impl GrantFile {
@@ -437,30 +652,106 @@ impl GrantFile {
         match fs::read(&path) {
             Ok(bytes) => Ok(serde_json::from_slice::<Self>(&bytes)
                 .ok()
-                .filter(|file| file.format == FORMAT && file.origin == origin)),
+                .filter(|file| file.format == FORMAT && file.origin == origin)
+                .map(|mut file| {
+                    file.tokens_in_file = file.store == Store::System && !file.tokens.is_empty();
+                    file
+                })),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(GrantError::File { path, source }),
         }
     }
 
+    /// The file with its short-lived tokens: those of the system store when
+    /// the refresh token is there, with any that an older program left in
+    /// the file (the one that lasts longer of each). Reads the system store:
+    /// never from the tray icon.
+    fn read_with_tokens(home: &Path, origin: &str) -> Result<Option<Self>, GrantError> {
+        let Some(mut file) = Self::read(home, origin)? else {
+            return Ok(None);
+        };
+        if file.store == Store::System {
+            let kept = secrets::read(&tokens_account(origin))?
+                .and_then(|text| serde_json::from_str::<BTreeMap<String, Held>>(&text).ok())
+                .unwrap_or_default();
+            for (key, held) in kept {
+                let longer = file
+                    .tokens
+                    .get(&key)
+                    .is_none_or(|known| known.expires_at < held.expires_at);
+                if longer {
+                    file.tokens.insert(key, held);
+                }
+            }
+        }
+        Ok(Some(file))
+    }
+
+    /// Writes the file: with no secret where the system store keeps the
+    /// refresh token, whose item of the short-lived tokens is written
+    /// first. A system store that refuses them keeps none: the next run
+    /// gets new ones, and the file never has them.
     fn write(&mut self, home: &Path) -> Result<(), GrantError> {
         let now = now();
         self.tokens.retain(|_, held| held.expires_at > now);
+        self.used_at = Some(now);
+        let mut on_disk = self.clone();
+        if self.store == Store::System {
+            on_disk.tokens.clear();
+            let account = tokens_account(&self.origin);
+            let kept = if self.tokens.is_empty() {
+                secrets::delete(&account)
+            } else {
+                secrets::write(
+                    &account,
+                    &serde_json::to_string(&self.tokens).unwrap_or_default(),
+                )
+            };
+            if let Err(error) = kept {
+                tracing::warn!(%error, "the short-lived tokens are not kept: the next run gets new ones");
+            }
+            self.tokens_in_file = false;
+        }
         let path = grant_path(home, &self.origin);
-        let bytes = serde_json::to_vec_pretty(self).unwrap_or_default();
+        let bytes = serde_json::to_vec_pretty(&on_disk).unwrap_or_default();
         crate::connect::files::write_private(&path, &bytes)
             .map_err(|source| GrantError::File { path, source })
+    }
+
+    /// What `archestra status` and the hosts window show of it. The last
+    /// use of a file that did not note it is the sign-in.
+    fn into_signed_in(self) -> SignedIn {
+        SignedIn {
+            last_used_at: self
+                .used_at
+                .unwrap_or(self.signed_in_at)
+                .max(self.signed_in_at),
+            origin: self.origin,
+            account: self.account,
+            store: self.store,
+            signed_in_at: self.signed_in_at,
+        }
     }
 
     fn fresh(&self, key: &str) -> Option<String> {
         self.fresh_held(key).map(|held| held.token)
     }
 
+    /// A token that lasts a while yet. None once the sign-in ended
+    /// ([`Self::ends_at`]): the caller then asks [`connect_locked`], which
+    /// ends it.
     fn fresh_held(&self, key: &str) -> Option<Held> {
+        if self.ended() {
+            return None;
+        }
         self.tokens
             .get(key)
             .filter(|held| held.expires_at > now() + EARLY)
             .cloned()
+    }
+
+    fn ended(&self) -> bool {
+        self.ends_at.is_some_and(|ends_at| ends_at <= now())
     }
 
     fn refresh_token(&self) -> Result<Option<String>, GrantError> {
@@ -515,10 +806,14 @@ async fn connect_locked(
     remote: &Remote,
     file: &mut GrantFile,
 ) -> Result<String, GrantError> {
+    let origin = file.origin.clone();
+    if file.ended() {
+        end_here_and_there(home, remote, file).await;
+        return Err(GrantError::SignedOut(origin));
+    }
     if let Some(token) = file.fresh(CONNECT) {
         return Ok(token);
     }
-    let origin = file.origin.clone();
     let Some(refresh_token) = file.refresh_token()? else {
         forget_file(home, file)?;
         return Err(GrantError::SignedOut(origin));
@@ -566,6 +861,7 @@ async fn connect_locked(
 fn forget_file(home: &Path, file: &GrantFile) -> Result<(), GrantError> {
     if file.store == Store::System {
         secrets::delete(&file.origin)?;
+        secrets::delete(&tokens_account(&file.origin))?;
     }
     let path = grant_path(home, &file.origin);
     match fs::remove_file(&path) {
@@ -643,14 +939,14 @@ fn read<T: serde::de::DeserializeOwned>(remote: &Remote, answer: Value) -> Resul
 /// gives it up at once. It is not refreshed: a holder that waits on the
 /// credential store loses it once it is stale, so the apps' helpers go on.
 fn lock(home: &Path, origin: &str) -> Result<OwnedLock, LockError> {
-    let path = grants_dir(home).join(format!("{}.lock", key(origin)));
+    let path = grants_dir(home).join(format!("{}.lock", file_key(origin)));
     OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)
 }
 
 /// Writes a sign-in of `email` to `origin`, as an approval would, for the
-/// tests of what reads it.
-#[cfg(test)]
-pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
+/// tests of what reads it (the integration tests too).
+#[doc(hidden)]
+pub fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
     GrantFile {
         format: FORMAT,
         origin: origin.to_owned(),
@@ -663,6 +959,9 @@ pub(crate) fn sign_in_for_tests(home: &Path, origin: &str, email: &str) {
         store: Store::File,
         refresh_token: Some("cli_rt_test".to_owned()),
         tokens: BTreeMap::new(),
+        tokens_in_file: false,
+        used_at: None,
+        ends_at: None,
     }
     .write(home)
     .expect("the grant file");
@@ -673,7 +972,37 @@ fn grants_dir(home: &Path) -> PathBuf {
 }
 
 fn grant_path(home: &Path, origin: &str) -> PathBuf {
-    grants_dir(home).join(format!("{}.json", key(origin)))
+    grants_dir(home).join(format!("{}.json", file_key(origin)))
+}
+
+/// The name of the grant file of `origin`, with no extension: a dev build
+/// keeps its own beside the release's ([`secrets::dev_build`]).
+fn file_key(origin: &str) -> String {
+    if secrets::dev_build() {
+        format!("{}{DEV_SUFFIX}", key(origin))
+    } else {
+        key(origin)
+    }
+}
+
+/// The grant file at `path` is a dev build's.
+fn is_dev_file(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.ends_with(DEV_SUFFIX))
+}
+
+const DEV_SUFFIX: &str = ".dev";
+
+/// How long a dev build's sign-in lasts: one hour, then `archestra login`
+/// again. With no refresh beyond it, a copy of the file is of use for an
+/// hour at most.
+pub const DEV_GRANT_LIFETIME_SECONDS: u64 = 60 * 60;
+
+/// The account of the item of the short-lived tokens of `origin` in the
+/// system store: beside the refresh token, whose account is the origin.
+fn tokens_account(origin: &str) -> String {
+    format!("{origin} tokens")
 }
 
 /// The first 16 hex digits of the SHA-256 of the origin.
@@ -692,4 +1021,4 @@ fn now() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

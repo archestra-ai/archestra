@@ -40,6 +40,7 @@ mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
 pub(crate) mod instance;
 mod jsonrpc;
+pub(crate) mod link;
 pub(crate) mod open_url;
 pub(crate) mod process_tree;
 pub mod remove;
@@ -147,6 +148,12 @@ pub struct StartOptions {
     /// From the command of a setup dialog in Archestra, which then approves
     /// the sign-in in place: no approval page is opened.
     pub setup_code: Option<String>,
+    /// `archestra` in the background runs it, and no person asked for a
+    /// sign-in ([`sign_in::SignInOptions::background`]).
+    pub background: bool,
+    /// The home of the sign-in of this computer; `None`: the home of the
+    /// user who runs the program.
+    pub home: Option<PathBuf>,
 }
 
 /// What [`prepare`] made ready.
@@ -173,8 +180,16 @@ pub struct Prepared {
 pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
     let http = control_plane::http_client().map_err(BridgeError::HttpClient)?;
     let path = options.config_path.as_path();
+    let home = options.home.clone().or_else(std::env::home_dir);
 
-    let mut config = match Config::load(path)? {
+    // A key that is gone from the credential store of the system is one
+    // that Archestra does not know: the sync at the start finds it rejected,
+    // and the device signs in again.
+    let loaded = match Config::load_with_key(path) {
+        Err(config::ConfigError::NoKey { .. }) => Config::load(path)?,
+        loaded => loaded?,
+    };
+    let mut config = match loaded {
         Some(config) => {
             let other_url = options
                 .url
@@ -202,27 +217,63 @@ pub async fn prepare(options: &StartOptions) -> Result<Prepared, BridgeError> {
                 return Err(BridgeError::InvalidUrl);
             }
             let control_plane =
-                sign_in::sign_in(&http, &base_url, &sign_in_options(options)).await?;
-            let config = Config::new(control_plane);
-            config.save(path)?;
+                sign_in::sign_in(&http, &base_url, &sign_in_options(options), home.as_deref())
+                    .await?;
+            // Under the lock of the links: a link of the tray icon may
+            // have written the file meanwhile.
+            let config = link::save_signed_in(
+                home.as_deref(),
+                &http,
+                path,
+                None,
+                Config::new(control_plane),
+            )
+            .await?;
             info!(path = %path.display(), "signed in; wrote the config file");
             config
         }
     };
 
-    let mut synced = sync_at_start(&http, &config.control_plane, path).await?;
+    // A device with a key, at a deployment that takes the tokens of the CLI
+    // grant for it, on a computer that holds the grant: it signs in again
+    // with no key, which replaces the device and so ends the key, and the
+    // key leaves the credential store. The program has one credential then.
+    if !config.control_plane.grant
+        && let Some(home) = home.as_deref()
+        && crate::grant::signed_in(
+            home,
+            &crate::connect::remote::origin_of(&config.control_plane.base_url),
+        )
+        .is_some()
+        && sign_in::grant_device(&config.control_plane.base_url).await
+        && let Some(control_plane) =
+            sign_in::with_grant_as(home, &http, &config.control_plane.base_url, true).await
+    {
+        info!("the device signs in with the sign-in of archestra, and has no key any more");
+        let old = config::device_key_account(&config.control_plane.base_url);
+        config.control_plane = control_plane;
+        config.save(path)?;
+        if let Err(error) = crate::grant::secrets::delete(&old) {
+            warn!(%error, "the key of before stays in the credential store of the system");
+        }
+    }
+
+    let mut synced = sync_at_start(&http, &config.control_plane, path, home.as_deref()).await?;
     if matches!(synced, StartSync::KeyRejected) {
         // The terminal says it in plain words: the sign-in prints that the
         // device is not authorized.
         info!("Archestra rejected the device key; signing in again");
+        let rejected = config.control_plane.tunnel_id.clone();
         config.control_plane = sign_in::sign_in(
             &http,
             &config.control_plane.base_url,
             &sign_in_options(options),
+            home.as_deref(),
         )
         .await?;
-        config.save(path)?;
-        synced = sync_at_start(&http, &config.control_plane, path).await?;
+        config =
+            link::save_signed_in(home.as_deref(), &http, path, Some(&rejected), config).await?;
+        synced = sync_at_start(&http, &config.control_plane, path, home.as_deref()).await?;
     }
     Ok(match synced {
         StartSync::Synced(synced) => Prepared {
@@ -250,6 +301,7 @@ fn sign_in_options(options: &StartOptions) -> sign_in::SignInOptions<'_> {
     sign_in::SignInOptions {
         open_browser: options.open_browser,
         setup_code: options.setup_code.as_deref(),
+        background: options.background,
     }
 }
 
@@ -266,8 +318,9 @@ async fn sync_at_start(
     http: &reqwest::Client,
     sign_in: &ControlPlaneConfig,
     path: &Path,
+    home: Option<&Path>,
 ) -> Result<StartSync, ConfigError> {
-    let control_plane = ControlPlane::new(http.clone(), sign_in);
+    let control_plane = ControlPlane::new(http.clone(), sign_in).with_home(home);
     match sync::sync(&control_plane, sign_in, path).await {
         Ok(synced) => {
             info!(path = %path.display(), "synced the config file from Archestra");
@@ -319,6 +372,65 @@ pub fn turn_off(config_path: &Path) -> io::Result<bool> {
     }
     std::fs::write(path, "")?;
     Ok(was_on)
+}
+
+/// What the `stopped` file holds when a logout turned the MCP bridge off:
+/// the next login turns it on again ([`link::with_login`]). The file that
+/// `archestra bridge stop` leaves is empty, and a login leaves it. Older
+/// programs only look whether the file is there.
+const SIGNED_OUT: &str = "signed-out";
+
+/// Turns the MCP bridge off for a logout: Archestra refuses its key from
+/// then on, so the next sign-in gives it a new one. A bridge that the
+/// person stopped keeps its stop. `false`: it was off already.
+pub fn turn_off_for_sign_out(config_path: &Path) -> io::Result<bool> {
+    let was_on = is_on(config_path);
+    if !was_on && stopped_reason(config_path).as_deref() == Some("") {
+        return Ok(false);
+    }
+    let path = stopped_path(config_path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, SIGNED_OUT)?;
+    Ok(was_on)
+}
+
+/// What the `stopped` file holds when a sign-in wrote the config file but
+/// did not start the MCP bridge (the device of the session uploads): its
+/// key is good, and the link starts it with no new device.
+const NOT_STARTED: &str = "not-started";
+
+/// A logout turned the MCP bridge off, and nothing turned it on or off
+/// since.
+pub fn off_for_sign_out(config_path: &Path) -> bool {
+    stopped_reason(config_path).as_deref() == Some(SIGNED_OUT)
+}
+
+/// The MCP bridge was signed in but never started: [`mark_not_started`].
+pub fn never_started(config_path: &Path) -> bool {
+    stopped_reason(config_path).as_deref() == Some(NOT_STARTED)
+}
+
+/// Keeps the MCP bridge off, as signed in but never started, for a sign-in
+/// that writes its config file and does not start it. A `stopped` file of
+/// the person stays as it is; the one of a logout makes way, as the new key
+/// is good.
+pub fn mark_not_started(config_path: &Path) -> io::Result<()> {
+    let path = stopped_path(config_path);
+    if path.exists() && !off_for_sign_out(config_path) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, NOT_STARTED)
+}
+
+fn stopped_reason(config_path: &Path) -> Option<String> {
+    std::fs::read_to_string(stopped_path(config_path))
+        .ok()
+        .map(|text| text.trim().to_owned())
 }
 
 /// How a [`Bridge`] runs.

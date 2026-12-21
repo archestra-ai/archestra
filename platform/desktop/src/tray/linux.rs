@@ -162,7 +162,12 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
-    match show(home) {
+    // The local app: its line opens it. One that does not start greys
+    // its line; the tray icon goes on.
+    crate::local::tray::start(home);
+    let shown = show(home);
+    crate::local::tray::forget();
+    match shown {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -226,7 +231,8 @@ struct Shared {
     menu: Mutex<MenuState>,
     tooltip: Mutex<String>,
     /// The connection that the badge of the icon shows.
-    health: Mutex<Health>,
+    /// The state of the badge, and the faded frame of its pulse.
+    health: Mutex<(Health, bool)>,
     /// The address of the current context, the last time the timer looked.
     base_url: Mutex<Option<String>>,
     /// Wakes the check, at a switch of the context.
@@ -309,13 +315,13 @@ impl Shared {
 
     /// The pixmaps of the icon with the badge of the connection.
     fn icon(&self) -> Vec<Pixmap> {
-        let health = *lock(&self.health);
+        let (health, faded) = *lock(&self.health);
         lock(&self.pixmaps)
             .1
             .iter()
             .map(|image| Pixmap {
                 size: image.size,
-                argb: badge::badged_argb(&image.argb, image.size as usize, health),
+                argb: badge::badged_argb(&image.argb, image.size as usize, health, faded),
             })
             .collect()
     }
@@ -325,9 +331,18 @@ impl Shared {
     /// the menu). What changed: the tooltip, the badge.
     fn refresh_face(&self) -> (bool, bool) {
         let check = lock(&self.check).clone();
-        let leaving = self.runs.leaving();
-        let Face { tooltip, health } =
-            snapshot::face(&self.home, check.as_ref(), leaving.as_deref());
+        let host_run = self.runs.host();
+        let Face {
+            tooltip,
+            health,
+            faded,
+        } = snapshot::face(
+            &self.home,
+            check.as_ref(),
+            host_run
+                .as_ref()
+                .map(|(base_url, run)| (base_url.as_str(), *run)),
+        );
         let base_url = current_base_url(&self.home);
         {
             let mut known = lock(&self.base_url);
@@ -336,7 +351,7 @@ impl Shared {
                 let _ = lock(&self.wake).send(());
             }
         }
-        let badge = std::mem::replace(&mut *lock(&self.health), health) != health;
+        let badge = std::mem::replace(&mut *lock(&self.health), (health, faded)) != (health, faded);
         // Another deployment, or another name or icon of this one: the
         // icon and the entries of the desktop app follow.
         let revision = brand::follow(&self.home);
@@ -420,7 +435,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
             named: HashSet::new(),
         }),
         tooltip: Mutex::new(String::new()),
-        health: Mutex::new(Health::NotConnected),
+        health: Mutex::new((Health::NotConnected, false)),
         base_url: Mutex::new(current_base_url(home)),
         wake: Mutex::new(wake),
         pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
@@ -468,13 +483,17 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || {
+    super::nocturne_watch::start(home, move || {
         let _ = lock(&proposals.wake).send(());
     });
     info!("the tray icon runs");
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The beat of a pulse: the next frame of the badge and of the menu,
+    // while a run that the menu shows is in work. Nothing pulses otherwise.
+    let mut beat = tokio::time::interval(super::pulse::BEAT);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             event = inbox.recv() => {
@@ -484,6 +503,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
                 }
             }
             _ = timer.tick() => refresh(&shared, &conn).await,
+            _ = beat.tick(), if shared.runs.busy() => refresh(&shared, &conn).await,
             owner = next(&mut watcher) => match owner {
                 // The panel started again: the item goes to its new watcher.
                 Some(Ok(message)) => {
@@ -666,10 +686,32 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            // A new app on this computer, signed in: it connects on its own.
-            if let Some(due) =
+            shared.runs.note_check(check.as_ref());
+            // A computer connected and signed in before a connect linked
+            // the MCP bridge: it links itself with the sign-in. First, so
+            // that an app that waits for its connect does not hold it back;
+            // it waits between its tries, and the connect comes then.
+            if let Some(due) = super::auto_link_due(
+                &shared.home,
+                check.as_ref(),
+                shared.runs.quiet(),
+                &shared.auto,
+            ) {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
+            } else if let Some(due) =
                 super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
             {
+                // A new app on this computer, signed in: it connects on its
+                // own.
                 let worker = Arc::clone(&shared);
                 work(&shared, move |seams| {
                     actions::auto_connect(&due, &worker.auto, seams);
@@ -723,9 +765,12 @@ fn current_base_url(home: &Path) -> Option<String> {
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
+    // Counted before the thread starts: the check that dispatched it sees
+    // it at once, and no restart or update comes in between.
+    shared.runs.reserve();
     std::thread::spawn(move || {
         // The restart after an update waits for it ([`Runs::quiet`]).
-        let _working = shared.runs.work();
+        let _working = shared.runs.adopt();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let seams = Seams {

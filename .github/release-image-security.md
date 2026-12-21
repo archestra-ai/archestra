@@ -91,7 +91,7 @@ checks each archive against the sha256 that the scan run's index and
 change what it ships. Scans from before the bucket keep the bytes in the
 artifact, and the relay accepts either form.
 
-The `archestra-releaser` App (App ID 5655681, the release PR author) has
+The `archestra-platform-releaser` App (App ID 5655681, the release PR author) has
 `actions: read`. Its key lives only in the `releaser` environment, which only
 `main` and `release/*` can deploy to. The release job selects the candidates
 and retains the verified selection as a same-run artifact. One relay leg per

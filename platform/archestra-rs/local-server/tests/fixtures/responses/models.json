@@ -1,0 +1,18 @@
+[
+  {
+    "id": "example/curator-model",
+    "name": "example/curator-model"
+  },
+  {
+    "id": "example/grouper-model",
+    "name": "example/grouper-model"
+  },
+  {
+    "id": "example/miner-model",
+    "name": "example/miner-model"
+  },
+  {
+    "id": "example/other-model",
+    "name": "example/other-model"
+  }
+]

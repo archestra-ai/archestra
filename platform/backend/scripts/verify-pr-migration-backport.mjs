@@ -1023,6 +1023,55 @@ const ALLOW_BREAKING_RE =
 
 const DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS = 90_000;
 
+const DRIZZLE_RESOLVE_PROMPT_RE = /created or renamed from another/g;
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+/**
+ * Runs `drizzle-kit generate`, answering every create-vs-rename prompt with its
+ * default (first) choice, "create". Only for probes whose generated SQL is judged
+ * by the final catalog it produces: create+drop and rename end in the same
+ * catalog, so the choice cannot hide a wrong migration.
+ *
+ * Each prompt opens and closes its own readline, so keystrokes sent ahead of a
+ * prompt are lost: answer one Enter per prompt seen on stdout.
+ */
+function runDrizzleGenerateResolvingAsCreate({ drizzleBin, args, cwd, env }) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [drizzleBin, "generate", ...args], {
+      cwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let output = "";
+    let answered = 0;
+    let timedOut = false;
+    const onOutput = (chunk) => {
+      output += chunk;
+      const prompts = (output.match(DRIZZLE_RESOLVE_PROMPT_RE) ?? []).length;
+      for (; answered < prompts; answered += 1) {
+        child.stdin.write("\r");
+      }
+    };
+    child.stdout.setEncoding("utf8").on("data", onOutput);
+    child.stderr.setEncoding("utf8").on("data", onOutput);
+    // A dead child closes its stdin pipe; the exit status reports the failure.
+    child.stdin.on("error", () => {});
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({
+        status,
+        timedOut,
+        answered,
+        output: output.replace(ANSI_ESCAPE_RE, ""),
+      });
+    });
+  });
+}
+
 const defaultBackendDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -1576,33 +1625,39 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
     "ts_expected",
     baseTemplateDb,
   );
-  const genRes = spawnSync(
-    process.execPath,
-    [drizzleBin, "generate", "--name=ts_expected_delta"],
-    {
-      cwd: probeBackend,
-      env: {
-        ...process.env,
-        ARCHESTRA_DATABASE_URL: dbUrlFor(tsExpectedDb),
-      },
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: DRIZZLE_KIT_SUBPROCESS_TIMEOUT_MS,
+  // A PR that drops some tables and creates others makes drizzle-kit ask whether
+  // each new table is a rename. This probe only needs the expected final catalog,
+  // which is then compared with what the PR's real SQL produces, so "create" is safe.
+  const genRes = await runDrizzleGenerateResolvingAsCreate({
+    drizzleBin,
+    args: ["--name=ts_expected_delta"],
+    cwd: probeBackend,
+    env: {
+      ...process.env,
+      ARCHESTRA_DATABASE_URL: dbUrlFor(tsExpectedDb),
     },
-  );
-  const genOut = `${genRes.stdout ?? ""}${genRes.stderr ?? ""}`;
+  });
   if (
     genRes.status !== 0 ||
-    genRes.error?.code === "ETIMEDOUT" ||
-    /❯|created or renamed/i.test(genOut)
+    genRes.timedOut ||
+    /will be renamed/.test(genRes.output)
   ) {
     throw new Error(
-      `Failed to generate TypeScript schema delta for PostgreSQL verification (${contextLabel}):\n${genOut}`,
+      `Failed to generate TypeScript schema delta for PostgreSQL verification (${contextLabel}):\n${genRes.output}`,
     );
   }
 
   const afterJournalPath = path.join(probeMigrations, "meta/_journal.json");
   const afterJournal = JSON.parse(await readFile(afterJournalPath, "utf8"));
+  if (genRes.answered > 0 && afterJournal.entries.length === beforeCount) {
+    throw new Error(
+      `drizzle-kit answered ${genRes.answered} create-or-rename prompt(s) but generated no TypeScript schema delta (${contextLabel}):\n${genRes.output}`,
+    );
+  }
+  const catalogContext =
+    genRes.answered > 0
+      ? `${contextLabel}; ${genRes.answered} create-or-rename prompt(s) resolved as create`
+      : contextLabel;
   if (afterJournal.entries.length > beforeCount) {
     let nextWhen = maxBaseWhen + 1;
     for (let idx = beforeCount; idx < afterJournal.entries.length; idx += 1) {
@@ -1641,7 +1696,7 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
     actualRows: actualCatalog.tables,
     keyFn: tableKey,
     exactBidirectional: true,
-    contextLabel,
+    contextLabel: catalogContext,
   });
   assertCatalogDeltaMatches({
     surface: "columns",
@@ -1650,7 +1705,7 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
     actualRows: actualCatalog.columns,
     keyFn: colKey,
     exactBidirectional: true,
-    contextLabel,
+    contextLabel: catalogContext,
   });
 
   // 2. Every enum value, sequence, constraint, and index added/modified by TypeScript schemas
@@ -1663,7 +1718,7 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
     actualRows: actualCatalog.enums,
     keyFn: (r) => `${r.typname}:${r.enumlabel}`,
     exactBidirectional: false,
-    contextLabel,
+    contextLabel: catalogContext,
   });
   assertCatalogDeltaMatches({
     surface: "sequences",
@@ -1672,7 +1727,7 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
     actualRows: actualCatalog.sequences,
     keyFn: (r) => r.sequencename,
     exactBidirectional: false,
-    contextLabel,
+    contextLabel: catalogContext,
   });
   assertCatalogDeltaMatches({
     surface: "constraints",
@@ -1688,7 +1743,7 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
         def: r.def,
       }),
     exactBidirectional: false,
-    contextLabel,
+    contextLabel: catalogContext,
   });
   assertCatalogDeltaMatches({
     surface: "indexes",
@@ -1697,7 +1752,7 @@ async function verifyTsSchemaDeltaMatchesMigratedDb({
     actualRows: actualCatalog.indexes,
     keyFn: (r) => `${r.tablename}:${r.indexname}`,
     exactBidirectional: false,
-    contextLabel,
+    contextLabel: catalogContext,
   });
 }
 

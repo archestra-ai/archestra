@@ -514,9 +514,11 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
                     other => panic!("not a byte: {other:?}"),
                 })
                 .collect();
-            // 16 pixels: beside the mark, in the row of the middle of the dot.
-            let at = (12 * 16 + 10) * 4;
-            (bytes[at..at + 4] == [0xff, 0xe5, 0x48, 0x4d]).then_some(())
+            // 16 pixels: the dot is about 6 wide in the corner, its middle at
+            // 13.1; this pixel is just left of it, in its row, all inside.
+            // The red of the web app (red-500), as A, R, G, B.
+            let at = (13 * 16 + 12) * 4;
+            (bytes[at..at + 4] == [0xff, 0xfb, 0x2c, 0x36]).then_some(())
         })
         .await;
 

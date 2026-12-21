@@ -74,11 +74,15 @@ export const SupportedProvidersDiscriminatorSchema = z.enum([
   "azure:chatCompletions",
   "azure:responses",
   "azure:images",
+  "azure:decisions",
+  "azure:rerank",
+  "azure:parse",
   "azure:audio",
   "openai:audio",
   "openai:images",
   "openai:passthrough",
   "anthropic:passthrough",
+  "gemini:passthrough",
   "openai:realtime",
   "azure:realtime",
   "github-copilot:chatCompletions",
@@ -1191,6 +1195,15 @@ export const PROVIDER_FAST_MODEL_PATTERNS: Partial<
   openrouter: ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"],
   gemini: ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
 };
+
+/**
+ * Jev's versioned decision models. Jev publishes no model-listing endpoint, so
+ * this static list is its catalog. Pinned versions, not the moving
+ * `jev-latest` / `jev-preview` aliases: a stored scorer spec must keep meaning
+ * the same model.
+ */
+export const JEV_MODEL_IDS = ["jev-1.13.0", "jev-1.16.0"] as const;
+export type JevModelId = (typeof JEV_MODEL_IDS)[number];
 
 /**
  * The default trio per provider: what runs when no agent, organization or

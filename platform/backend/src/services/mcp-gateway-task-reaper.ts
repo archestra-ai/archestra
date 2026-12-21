@@ -62,6 +62,10 @@ class McpGatewayTaskReaper {
       // Keyv expires on reads; disconnected streams and old review history
       // can be abandoned without another reader.
       await cacheManager.deleteExpiredByPrefix(CacheKey.LegacySseMessages);
+      // A person who stops opening the Connect page leaves their entry.
+      await cacheManager.deleteExpiredByPrefix(
+        CacheKey.ConnectedClientLastSeen,
+      );
       await cacheManager.deleteExpiredByPrefix(CacheKey.LegacySseSession);
       await cacheManager.deleteExpiredByPrefix(CacheKey.OAuthTokenRateLimit);
       await cacheManager.deleteExpiredByPrefix(CacheKey.McpGatewayRateLimit);

@@ -1,27 +1,16 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-
-const ScoreQuestionSchema = z.object({
-  type: z.literal("score"),
-  instructions: z.string(),
-  criteria: z.array(z.string()).min(2),
-});
-
-const NoulQuestionSchema = z.object({
-  type: z.literal("noul"),
-  instructions: z.string(),
-});
-
-const JevQuestionSchema = z.discriminatedUnion("type", [
-  ScoreQuestionSchema,
-  NoulQuestionSchema,
-]);
+import {
+  DecisionQuestionSchema,
+  type NoulQuestionSchema,
+  type ScoreQuestionSchema,
+} from "@/decisions/questions";
 
 /** Everything that shapes the scorer's answers; any edit is a new scorer version. */
 export const ScorerSpecSchema = z.object({
   name: z.string().min(1),
   model: z.string().min(1),
-  questions: z.record(z.string(), JevQuestionSchema),
+  questions: z.record(z.string(), DecisionQuestionSchema),
   /** Bump whenever the state the questions are asked about changes shape or truncation. */
   stateTemplateVersion: z.number().int().positive(),
 });

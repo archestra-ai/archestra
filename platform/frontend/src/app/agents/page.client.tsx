@@ -64,6 +64,8 @@ import {
   filterSearchClass,
 } from "@/components/filter-bar";
 import { ImportAgentDialog } from "@/components/import-agent-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
+import { MenuItem } from "@/components/kit/menu";
 import { PageLayout } from "@/components/page-layout";
 import { PERMANENT_DELETE_LABEL } from "@/components/permanent-delete";
 import { PermissionRequirementHint } from "@/components/permission-requirement-hint";
@@ -73,7 +75,6 @@ import {
 } from "@/components/provider-key-filter-select";
 import { QueryLoadError } from "@/components/query-load-error";
 import { ResourceAccessFilter } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ActiveFilterBadges,
   ResourceDeletedStatusFilter,
@@ -88,7 +89,6 @@ import { BulkActions } from "@/components/ui/bulk-actions-bar";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
   Select,
@@ -751,8 +751,10 @@ function Agents() {
             rowLabel: (row) => `Select ${row.value.name}`,
             allLabel: "Select all agents on this page",
             canSelect: canSelectRow,
-            disabledReason: () =>
-              "Requires permission to update external A2A agents",
+            disabledReason: (row) =>
+              row.type === "agent"
+                ? "Managed as code: delete it in its source"
+                : "Requires permission to delete external A2A agents",
           }),
         ]),
     {
@@ -1069,10 +1071,12 @@ function Agents() {
           )}
           <ResourceListActions resource="agent">
             {canCreateAgent && (
-              <DropdownMenuItem onSelect={() => setIsImportDialogOpen(true)}>
-                <Upload className="h-4 w-4" />
-                <span>Import Agent</span>
-              </DropdownMenuItem>
+              <MenuItem
+                icon={<Upload aria-hidden />}
+                onSelect={() => setIsImportDialogOpen(true)}
+              >
+                Import Agent
+              </MenuItem>
             )}
           </ResourceListActions>
         </div>

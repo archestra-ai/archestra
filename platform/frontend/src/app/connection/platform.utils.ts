@@ -1,3 +1,4 @@
+import { connectPlatformOf } from "@archestra/shared/connection-setup";
 import type { CreateConnectionSetupBody } from "@/lib/connection-setup.query";
 
 /** Target OS for the generated setup command (matches the backend enum). */
@@ -36,25 +37,7 @@ export function detectPlatform(): ConnectPlatform {
   const uaData = (
     navigator as Navigator & { userAgentData?: { platform?: string } }
   ).userAgentData;
-  const raw = (
-    uaData?.platform ||
-    navigator.platform ||
-    navigator.userAgent ||
-    ""
-  ).toLowerCase();
-
-  // macOS/darwin must come before the "win" check: "darwin" contains "win".
-  if (
-    raw.includes("mac") ||
-    raw.includes("darwin") ||
-    raw.includes("iphone") ||
-    raw.includes("ipad")
-  ) {
-    return "macos";
-  }
-  if (raw.includes("win")) return "windows";
-  if (raw.includes("linux") || raw.includes("android") || raw.includes("x11")) {
-    return "linux";
-  }
-  return "macos";
+  return connectPlatformOf(
+    uaData?.platform || navigator.platform || navigator.userAgent || "",
+  );
 }

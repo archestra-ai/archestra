@@ -20,41 +20,27 @@ All targets inherit the same tools from `agent-base`:
 | Capability | Included tools |
 | --- | --- |
 | Repository and PR work | Git, GitHub CLI 2.100.0, SSH client, jq, ripgrep |
-| Independent code review | Nitpicker, pinned to a revision with reviewer deadlines and OpenTelemetry support |
-| Browser automation and recording | Playwright 1.64.0, Chromium, shot-scraper 1.12 |
-| Media processing | FFmpeg/ffprobe, H.264 and AAC encoding, subtitle rendering, fonts |
-| Project tooling | Node.js 24, pnpm through corepack 0.36 (a repository's pinned `packageManager` version, else 11.28.7, which a pin elsewhere never replaces), Python 3, uv/uvx, Rust 1.97 with Cargo, C/C++ build tools, OpenSSL headers, pkg-config, tmux |
-| Local database | PostgreSQL 18 with pgvector, from the PostgreSQL project's Debian repository |
+| Project tooling | Node.js 24, pnpm through corepack 0.36 (a repository's pinned `packageManager` version, else 11.28.7, which a pin elsewhere never replaces), Python 3, uv/uvx, C/C++ build tools, OpenSSL headers, pkg-config, tmux |
 
-These are enough to run the Archestra platform itself from a checkout, without
-Docker or Kubernetes. The Rust toolchain is read-only; Cargo's registry and
-`cargo install` output go to `~/.cargo`. PostgreSQL ships without a cluster: an
-agent runs `initdb` under HOME, and the shared `/var/run/postgresql` socket
-directory lets `psql` connect without flags.
+Every catalog image is pulled onto a node before its first run, so the base
+keeps to what every coding agent uses. Browsers, media tools, databases and
+other language toolchains belong in an image built on this one (see
+[custom images](../../../docs/pages/agents/runtime/custom-images.md)), or the
+agent installs them under HOME, which persists with the workspace: `uv tool`,
+`pip --user`, rustup and `cargo install` all write there.
 
-`environment.md` tells the agent what this image installs, and that PostgreSQL
-is not running. Images built on this one inherit it, so it leaves out anything
-they can change, such as the user, sudo, Docker, or the working directory. Every maintained launcher
+`environment.md` tells the agent what this image installs. Images built on this
+one inherit it, so it leaves out anything they can change, such as the user,
+sudo, Docker, or the working directory. Every maintained launcher
 appends it to the Agent's instructions (`archestra-agent-instructions`), after
 the platform's own section on persistent files and forwarded ports. Update it
 whenever the image's tools change.
 
-Browser tools live in `/opt/agent-tools`, with their commands exposed on PATH.
-Python scripts importing Playwright can use `/opt/agent-tools/bin/python`;
-project-specific Python dependencies belong in their own virtual environment.
-The matching Chromium binaries live at `$PLAYWRIGHT_BROWSERS_PATH`
-(`/opt/playwright`), outside the writable home/workspace mounts. The Playwright
-driver runs on the image's Node.js: the Node build its wheel bundles falls
-behind Node's security releases, and the release image scan rejects it. Projects using
-a different Playwright version must install its matching browser into a writable
-cache, or prepare it in a derived image.
-
-Skills supply Nitpicker configuration, review procedures, recording scripts,
-and delivery behavior. The image contains no repository selection, organization
+Skills supply review procedures, scripts and delivery behavior. The image contains no repository selection, organization
 prompts, promotion workflow, model credentials, or messaging destinations.
 Configure these on the Agent and load the relevant skills through its gateway.
-Sending generated media to Slack, email, or another service uses the Agent's
-authorized integrations; installing recording tools does not grant delivery access.
+Sending generated files to Slack, email, or another service uses the Agent's
+authorized integrations.
 
 A fresh runtime starts in `/home/node/workspace` without selecting or cloning a
 repository. Name the repository and setup procedure in the Agent's prompt,

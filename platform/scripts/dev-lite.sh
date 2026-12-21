@@ -254,7 +254,7 @@ if [ "$STATE_DIR" = "$DEFAULT_STATE_DIR" ]; then
 else
   TMUX_SOCKET="archestra-dev-lite-$(printf '%s' "$STATE_DIR" | cksum | cut -d' ' -f1)"
 fi
-CRATES=(app-runtime-rs dreamer-rs image-rs openappa-rs router-rs)
+CRATES=(app-runtime-rs nocturne-rs image-rs openappa-rs router-rs)
 
 usage() {
   sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'

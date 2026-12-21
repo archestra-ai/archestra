@@ -12,7 +12,7 @@ interface DeviceProgramUpdateNotice {
 export function devicePlatformLabel(
   platform: ConnectedDevice["platform"],
 ): string {
-  return PLATFORM_LABEL[platform];
+  return platform ? PLATFORM_LABEL[platform] : "Unknown system";
 }
 
 /**
@@ -37,7 +37,10 @@ export function deviceProgramUpdateNotice(
 
 // ===
 
-const PLATFORM_LABEL: Record<ConnectedDevice["platform"], string> = {
+const PLATFORM_LABEL: Record<
+  NonNullable<ConnectedDevice["platform"]>,
+  string
+> = {
   macos: "macOS",
   linux: "Linux",
   windows: "Windows",

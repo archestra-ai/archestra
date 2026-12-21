@@ -4,7 +4,6 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::Duration;
 
 use serde_json::json;
 use tokio::runtime::Runtime;
@@ -16,7 +15,7 @@ use super::{
     recover_interrupted, report_failed, runtime, shell_word, shell_words, unknown_app, usage,
 };
 use crate::connect::approval::{
-    self, Fresh, Mode, PlanFetchError, PreparedSetup, RequestedApp, Started, Status as Approval,
+    self, Approved, Begun, Fresh, Mode, PlanFetchError, PreparedSetup, RequestedApp, Started,
 };
 use crate::connect::cancel::CancelRequest;
 use crate::connect::command::CommandRunner;
@@ -37,12 +36,11 @@ use crate::connect::transaction::{ConnectError, ConnectOutcome, ConnectRequest, 
 use crate::connect::{apps, config, pending};
 use crate::contexts::{self, Context, ContextError, Shown};
 use crate::links::register::Registered;
+use crate::loopback::Answer;
 
-/// A poll that gets no answer is tried again this many times in a row: the
-/// person is in the browser, and a network that drops for a moment must not
-/// lose the approval.
-const MAX_POLL_MISSES: u32 = 5;
-
+/// The approval page opens by hand: the browser comes back to this
+/// computer, so it is a browser of this computer.
+const BY_HAND: &str = "Open the address in a browser on this computer. On a computer with no browser, copy the login command from the Connect page in Archestra instead.";
 const NO_TERMINAL: &str = "archestra connect asks which apps to connect, and no person is at this terminal. Add --yes to connect the apps it would tick, --list to only see them, or name one app.";
 const NOTHING_CHANGED: &str = "Nothing was changed.";
 /// The last line of [`contexts::NO_CONTEXT`] where links open this program.
@@ -145,6 +143,12 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         if crate::grant::signed_in(&home, remote.base_url()).is_some() {
             match runtime.block_on(crate::grant::whoami(&home, &remote)) {
                 Ok(who) => {
+                    // A computer signed in before the bridge linked itself
+                    // gets its local MCP servers now. Before the last line,
+                    // which the tray icon shows.
+                    if runs_installed_program(&home) {
+                        link_bridge(&home, &remote, &runtime, system.bridge(), true, terminal);
+                    }
                     terminal.say(&format!(
                         "archestra is signed in to {deployment} as {}. Run `archestra connect` to connect more apps.",
                         who.describe()
@@ -216,14 +220,46 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let whole = args.all || args.again || args.login;
     let ids: Vec<String> = match &app {
         Some(id) => vec![named(id, &manifest, &rows, &remote, env)?.app.id.clone()],
-        None if args.login => every_connectable(&rows, &deployment)?,
+        None if args.login => match every_connectable(&rows, &deployment) {
+            Ok(ids) => ids,
+            // No app to connect: the computer still signs in. The MCP
+            // bridge and the uploads need only the sign-in.
+            Err(_) if manifest.cli_grant => {
+                return sign_in_alone(
+                    args,
+                    &remote,
+                    &manifest,
+                    &runtime,
+                    system,
+                    progress,
+                    terminal,
+                    &home,
+                    &host.options.cancel,
+                );
+            }
+            Err(stop) => return Err(stop),
+        },
+        // Every app is connected already (a switch back to a deployment
+        // whose apps the switch put back): the run ends well, and the MCP
+        // bridge links itself as at the end of any connect, with no line:
+        // the last paragraph (the notification of the tray icon) is said.
         None if args.all => match every_unconnected(&rows, &deployment, terminal) {
             Some(ids) => ids,
-            None => return Ok(Exit::Done),
+            None => {
+                if runs_installed_program(&home) {
+                    link_bridge(&home, &remote, &runtime, bridge, false, terminal);
+                }
+                return Ok(Exit::Done);
+            }
         },
         None if args.again => match every_kept(&rows, &manifest, &deployment, terminal)? {
             Some(ids) => ids,
-            None => return Ok(Exit::Done),
+            None => {
+                if runs_installed_program(&home) {
+                    link_bridge(&home, &remote, &runtime, bridge, false, terminal);
+                }
+                return Ok(Exit::Done);
+            }
         },
         None => match choose(&rows, args.yes, terminal)? {
             Some(chosen) => chosen.iter().map(|row| row.app.id.clone()).collect(),
@@ -231,24 +267,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         },
     };
 
-    match system.install_program(&home, false) {
-        Ok(installed) => {
-            // The links open the installed program from now on.
-            if matches!(installed, Installed::Copied { .. }) {
-                register_links(system, &home);
-            }
-            if let Some(line) = installed.line(terminal.is_interactive()) {
-                terminal.say("");
-                terminal.say(&line);
-            }
-        }
-        Err(error) => {
-            return Err(failed(format!(
-                "archestra could not install itself in {}: {error}. {NOTHING_CHANGED}",
-                crate::layout::bin_dir(&home).display()
-            )));
-        }
-    }
+    install_here(system, &home, terminal)?;
     let closed: Vec<&str> = rows
         .iter()
         .filter(|row| row.app.quits_app && ids.contains(&row.app.id))
@@ -547,61 +566,92 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 let signs_in = manifest.cli_grant
                     && run.is_none()
                     && crate::grant::signed_in(&home, remote.base_url()).is_none();
-                let started = runtime
+                let loopback = runtime
+                    .block_on(crate::loopback::Loopback::bind())
+                    .map(|loopback| {
+                        loopback.landing(crate::loopback::Landing::connect(remote.base_url()))
+                    })
+                    .map_err(|error| {
+                        failed(format!(
+                            "archestra could not listen for the browser on this computer: {error}. {nothing_else}"
+                        ))
+                    })?;
+                let setup_code = args.setup_code.as_deref().filter(|_| signs_in);
+                let begun = runtime
                     .block_on(approval::start(
                         &remote,
                         &requested,
                         &system.device_name(),
                         page_run,
                         signs_in,
+                        &loopback,
+                        setup_code,
                     ))
                     .map_err(|error| failed(format!("{error}. {nothing_else}")))?;
-                let approval_url = format!("{}{}", remote.base_url(), started.verification_path);
-                terminal.say("");
-                terminal.say(&approval_text(&started, &approval_url, signs_in));
-                progress.event(&Event::Approval {
-                    state: ApprovalState::Waiting,
-                    url: Some(approval_url.clone()),
-                    code: Some(started.user_code.clone()),
-                });
-                if !args.no_open && !system.open_url(&approval_url) {
-                    terminal.say("archestra could not open the browser. Open the address by hand.");
-                }
-                // An approval that is not given is the person's answer: what
-                // the run connected again stays. A cancel takes that back too.
-                let approved = wait_for_approval(
-                    &remote,
-                    &runtime,
-                    &started,
-                    progress,
-                    nothing_else,
-                    &cancel,
-                )?;
+                let approved = match begun {
+                    Begun::Approved(approved) => Some(approved),
+                    Begun::Waiting(started) => {
+                        let approval_url =
+                            format!("{}{}", remote.base_url(), started.verification_path);
+                        terminal.say("");
+                        terminal.say(&approval_text(&approval_url, signs_in));
+                        progress.event(&Event::Approval {
+                            state: ApprovalState::Waiting,
+                            url: Some(approval_url.clone()),
+                        });
+                        if args.no_open || !system.open_url(&approval_url) {
+                            if !args.no_open {
+                                terminal.say("archestra could not open the browser.");
+                            }
+                            terminal.say(BY_HAND);
+                        }
+                        // An approval that is not given is the person's
+                        // answer: what the run connected again stays. A
+                        // cancel takes that back too.
+                        wait_for_approval(
+                            &remote,
+                            &runtime,
+                            &started,
+                            &loopback,
+                            progress,
+                            nothing_else,
+                            &cancel,
+                        )?
+                    }
+                };
                 stopped = approved.is_none();
                 let approved = approved.unwrap_or_default();
                 if !stopped {
                     progress.event(&Event::Approval {
                         state: ApprovalState::Approved,
                         url: None,
-                        code: None,
                     });
                     terminal.say("Approved.");
                 }
+                let approved_ids: Vec<String> = approved
+                    .clients
+                    .iter()
+                    .map(|client| client.client_id.clone())
+                    .collect();
                 // The approval signs this computer in to the deployment (the
                 // CLI grant), or adds its setups to the sign-in it has: every
                 // plan of the run is for the grant.
-                let grant = !stopped && manifest.cli_grant && !approved.is_empty();
+                // A sign-in is a grant also when no setup came of it (the
+                // apps had nothing to set up): the device needs only it.
+                let grant =
+                    !stopped && manifest.cli_grant && (signs_in || !approved_ids.is_empty());
                 if grant {
                     match runtime.block_on(crate::grant::redeem(
                         &home,
                         &remote,
-                        &started.device_code,
+                        &approved.device_code,
+                        manifest.takes_grant_lifetime(),
                     )) {
                         Ok(who) => terminal.say(&format!("Signed in as {}.", who.describe())),
                         Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
                     }
                 }
-                (Given::Approval { started, grant }, approved)
+                (Given::Approval { approved, grant }, approved_ids)
             }
         };
 
@@ -642,7 +692,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             // A run that starts from the Connect page's choices applies its
             // plan whole.
             let from_page = match &given {
-                Given::Approval { started, .. } => started.from_page,
+                Given::Approval { approved, .. } => approved.from_page,
                 Given::Prepared { run, .. } => run.is_some(),
             };
             let off = offs
@@ -720,6 +770,12 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     if connected && let Err(error) = config::save(&home, remote.base_url()) {
         tracing::warn!(%error, "the address of the deployment could not be saved");
     }
+    // Only a run that ended well: after a failure, the tray icon links the
+    // bridge at its next check. Before the summary, so that the last
+    // paragraph (the notification of the tray icon) stays the run's.
+    if !cancelled && !any_failed {
+        link_bridge(&home, &remote, &runtime, bridge, true, terminal);
+    }
     terminal.say("");
     let mut summary: Vec<(String, String)> = made
         .off
@@ -775,6 +831,45 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         ));
     }
     Ok(if any_failed { Exit::Failed } else { Exit::Done })
+}
+
+/// This run is the program in `~/.archestra/bin`. A link that starts the
+/// bridge before the run installs the program would have the OS run this
+/// copy (a download, which may go): before the install, only the installed
+/// program links, and else the end of a run or the tray icon does.
+fn runs_installed_program(home: &Path) -> bool {
+    let this = std::env::current_exe().and_then(|program| program.canonicalize());
+    let installed = crate::layout::program_path(home).canonicalize();
+    matches!((this, installed), (Ok(this), Ok(installed)) if this == installed)
+}
+
+/// The MCP bridge of the deployment of a run that ended well links itself
+/// with the sign-in of this computer, and starts ([`crate::bridge::link`]):
+/// the local MCP servers run with no second approval. `say`: a line says
+/// that they run; a bridge that did not start is said in any case.
+fn link_bridge(
+    home: &Path,
+    remote: &Remote,
+    runtime: &tokio::runtime::Runtime,
+    bridge: &dyn crate::contexts::BridgeControl,
+    say: bool,
+    terminal: &mut dyn Terminal,
+) {
+    use crate::bridge::link::{Linked, with_login};
+    match runtime.block_on(with_login(home, remote.base_url(), bridge)) {
+        Linked::Nothing => {}
+        Linked::Started if !say => {}
+        Linked::Started => {
+            terminal.say("");
+            terminal.say(&format!(
+                "The local MCP servers of {} run on this computer.",
+                host_of(remote.base_url())
+            ));
+        }
+        Linked::NotStarted(reason) => terminal.warn(&format!(
+            "The local MCP servers did not start: {reason}. Run `archestra bridge start` to start them."
+        )),
+    }
 }
 
 /// The context of the deployment of a run, when it has one: by its
@@ -876,6 +971,185 @@ fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, 
         return Err(failed(format!("{text} {NOTHING_CHANGED}")));
     }
     Ok(ids)
+}
+
+/// `archestra login` on a computer with no app to connect: the computer
+/// signs in alone, with the same one approval (or setup code). The MCP
+/// bridge and the uploads need only the sign-in. It ends as any login that
+/// went well: the program is installed, the deployment is kept as a
+/// context (the others stay), and the MCP bridge links with the sign-in.
+#[allow(clippy::too_many_arguments)]
+fn sign_in_alone(
+    args: &ConnectArgs,
+    remote: &Remote,
+    manifest: &Manifest,
+    runtime: &Runtime,
+    system: &dyn System,
+    progress: &dyn Progress,
+    terminal: &mut dyn Terminal,
+    home: &Path,
+    cancel: &CancelRequest,
+) -> Result<Exit, Stop> {
+    let deployment = host_of(remote.base_url());
+    let no_app = "archestra found no app on this computer to connect. Install Claude Code or Codex, then run `archestra connect`.";
+    if crate::grant::signed_in(home, remote.base_url()).is_some() {
+        terminal.say(&format!("archestra is signed in to {deployment}. {no_app}"));
+        return Ok(Exit::Done);
+    }
+    install_here(system, home, terminal)?;
+    let loopback = runtime
+        .block_on(crate::loopback::Loopback::bind())
+        .map(|loopback| loopback.landing(crate::loopback::Landing::connect(remote.base_url())))
+        .map_err(|error| {
+            failed(format!(
+                "archestra could not listen for the browser on this computer: {error}. {NOTHING_CHANGED}"
+            ))
+        })?;
+    let begun = runtime
+        .block_on(approval::start(
+            remote,
+            &[],
+            &system.device_name(),
+            None,
+            true,
+            &loopback,
+            args.setup_code.as_deref(),
+        ))
+        .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
+    let approved = match begun {
+        Begun::Approved(approved) => Some(approved),
+        Begun::Waiting(started) => {
+            let approval_url = format!("{}{}", remote.base_url(), started.verification_path);
+            terminal.say("");
+            terminal.say(&approval_text(&approval_url, true));
+            progress.event(&Event::Approval {
+                state: ApprovalState::Waiting,
+                url: Some(approval_url.clone()),
+            });
+            if args.no_open || !system.open_url(&approval_url) {
+                if !args.no_open {
+                    terminal.say("archestra could not open the browser.");
+                }
+                terminal.say(BY_HAND);
+            }
+            wait_for_approval(
+                remote,
+                runtime,
+                &started,
+                &loopback,
+                progress,
+                NOTHING_CHANGED,
+                cancel,
+            )?
+        }
+    };
+    let Some(approved) = approved else {
+        return Ok(Exit::Done);
+    };
+    progress.event(&Event::Approval {
+        state: ApprovalState::Approved,
+        url: None,
+    });
+    terminal.say("Approved.");
+    let who = runtime
+        .block_on(crate::grant::redeem(
+            home,
+            remote,
+            &approved.device_code,
+            manifest.takes_grant_lifetime(),
+        ))
+        .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
+    terminal.say(&format!("Signed in as {}.", who.describe()));
+    // As at the end of a login that connected apps: this deployment is the
+    // connected one, also on a computer whose current context is another,
+    // and its MCP bridge links with the sign-in.
+    make_connected_alone(home, remote, manifest, system.bridge(), terminal);
+    note(home, remote.base_url(), manifest);
+    if let Err(error) = config::save(home, remote.base_url()) {
+        tracing::warn!(%error, "the address of the deployment could not be saved");
+    }
+    link_bridge(home, remote, runtime, system.bridge(), true, terminal);
+    terminal.say("");
+    terminal.say(no_app);
+    Ok(Exit::Done)
+}
+
+/// Makes the deployment of a sign-in with no app the connected context, as
+/// a login that connects apps does before it links the MCP bridge: the
+/// context is added when this computer has none for it, and the switch
+/// moves the MCP bridge. Apps connected to another deployment stay as they
+/// are, and the run says so. A step that fails is logged: the sign-in
+/// stands.
+fn make_connected_alone(
+    home: &Path,
+    remote: &Remote,
+    manifest: &Manifest,
+    bridge: &dyn contexts::BridgeControl,
+    terminal: &mut dyn Terminal,
+) {
+    let contexts::Loaded::Ready(mut contexts) = contexts::load(home) else {
+        return;
+    };
+    let known = contexts
+        .by_address(remote.base_url())
+        .or_else(|| {
+            manifest
+                .deployment_id
+                .as_deref()
+                .and_then(|id| contexts.by_deployment(id))
+        })
+        .map(|context| context.id.clone());
+    let id = match known {
+        Some(id) => id,
+        None => contexts.add(remote.base_url(), None),
+    };
+    if contexts
+        .by_id(&id)
+        .is_some_and(|context| contexts::same_address(&context.base_url, remote.base_url()))
+    {
+        contexts::fill_from(&mut contexts, &id, manifest);
+    }
+    match contexts::switch(
+        home,
+        &mut contexts,
+        &id,
+        bridge,
+        contexts::BridgeStart::Connect,
+    ) {
+        Ok(switched) => {
+            for warning in &switched.warnings {
+                terminal.warn(warning);
+            }
+            for (label, other) in &switched.elsewhere {
+                terminal.say(&format!("{label} stays connected to `{other}`."));
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the deployment did not become the connected one");
+        }
+    }
+}
+
+/// Installs this program in `~/.archestra/bin`, as a connect or a login does
+/// before it changes anything: the links open the installed program from
+/// then on.
+fn install_here(system: &dyn System, home: &Path, terminal: &mut dyn Terminal) -> Result<(), Stop> {
+    match system.install_program(home, false) {
+        Ok(installed) => {
+            if matches!(installed, Installed::Copied { .. }) {
+                register_links(system, home);
+            }
+            if let Some(line) = installed.line(terminal.is_interactive()) {
+                terminal.say("");
+                terminal.say(&line);
+            }
+            Ok(())
+        }
+        Err(error) => Err(failed(format!(
+            "archestra could not install itself in {}: {error}. {NOTHING_CHANGED}",
+            crate::layout::bin_dir(home).display()
+        ))),
+    }
 }
 
 /// The clients of `archestra connect --again`: every client that is
@@ -1655,98 +1929,62 @@ fn named<'r, 'm>(
 }
 
 /// What the terminal says while the run waits for the person.
-fn approval_text(started: &Started, approval_url: &str, signs_in: bool) -> String {
-    let code = &started.user_code;
+fn approval_text(approval_url: &str, signs_in: bool) -> String {
     let what = if signs_in { "sign-in" } else { "connection" };
     format!(
         "Approve the {what} in the browser:\n\
          {approval_url}\n\
-         Make sure the code {code} matches the code in the browser.\n\
          \n\
          Waiting for approval..."
     )
 }
 
-/// How often a wait looks for the request to cancel.
-const CANCEL_TICK: Duration = Duration::from_millis(200);
-
-/// Waits for the person's answer. The ids of the apps the approval bound.
-/// `nothing_else`: what a refusal says of the rest of the run. `None`: the
-/// person asked the run to cancel (`cancel`) before the answer came.
+/// Waits for the person's answer in the browser, then exchanges the code
+/// it brought back. `nothing_else`: what a refusal says of the rest of the
+/// run. `None`: the person asked the run to cancel (`cancel`) before the
+/// answer came.
 fn wait_for_approval(
     remote: &Remote,
     runtime: &Runtime,
     started: &Started,
+    loopback: &crate::loopback::Loopback,
     progress: &dyn Progress,
     nothing_else: &str,
     cancel: &CancelRequest,
-) -> Result<Option<Vec<String>>, Stop> {
+) -> Result<Option<Approved>, Stop> {
     let answered = |state| {
-        progress.event(&Event::Approval {
-            state,
-            url: None,
-            code: None,
-        });
+        progress.event(&Event::Approval { state, url: None });
     };
     runtime.block_on(async {
-        let interval = started.poll_interval();
-        let mut misses = 0;
-        loop {
-            // The interval, in ticks: a cancel does not wait for its end.
-            let mut left = interval;
-            while !left.is_zero() {
-                if cancel.is_requested() {
-                    return Ok(None);
-                }
-                let tick = left.min(CANCEL_TICK);
-                tokio::time::sleep(tick).await;
-                left -= tick;
+        let deadline = crate::loopback::deadline_of(started.expires_at.as_deref());
+        let answer = loopback
+            .wait(deadline, &|| cancel.is_requested())
+            .await
+            .map_err(|error| {
+                failed(format!(
+                    "archestra stopped listening for the browser: {error}. {nothing_else}"
+                ))
+            })?;
+        match answer {
+            Answer::Cancelled => Ok(None),
+            Answer::Denied => {
+                answered(ApprovalState::Declined);
+                Err(failed(format!(
+                    "The connection was denied in Archestra. {nothing_else}"
+                )))
             }
-            let polled = match approval::poll(remote, &started.device_code).await {
-                Ok(polled) => polled,
-                Err(error) if passes(&error) && misses < MAX_POLL_MISSES => {
-                    misses += 1;
-                    continue;
-                }
-                Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
-            };
-            misses = 0;
-            match polled.status {
-                Approval::Pending => {}
-                Approval::Denied => {
-                    answered(ApprovalState::Declined);
-                    return Err(failed(format!(
-                        "The connection was denied in Archestra. {nothing_else}"
-                    )));
-                }
-                Approval::Expired => {
-                    answered(ApprovalState::Expired);
-                    return Err(failed(format!(
-                        "The approval did not come in time. {nothing_else} Run the command again."
-                    )));
-                }
-                Approval::Approved => {
-                    return Ok(Some(
-                        polled
-                            .clients
-                            .into_iter()
-                            .map(|client| client.client_id)
-                            .collect(),
-                    ));
-                }
+            Answer::Expired => {
+                answered(ApprovalState::Expired);
+                Err(failed(format!(
+                    "The approval did not come in time. {nothing_else} Run the command again."
+                )))
             }
+            Answer::Code(code) => approval::exchange(remote, started, &code, loopback.verifier())
+                .await
+                .map(Some)
+                .map_err(|error| failed(format!("{error}. {nothing_else}"))),
         }
     })
-}
-
-/// A poll that failed in a way that passes: the network dropped, or the
-/// deployment restarts or is busy. The wait goes on for a few of them.
-fn passes(error: &RemoteError) -> bool {
-    match error {
-        RemoteError::NoAnswer { .. } => true,
-        RemoteError::Status { status, .. } => matches!(status, 429 | 502 | 503 | 504),
-        _ => false,
-    }
 }
 
 /// How one app of the run ended.
@@ -1865,12 +2103,12 @@ fn apply(
         Err(error) => return Ended::Failed(error.to_string()),
     };
     let fetched = match given {
-        Given::Approval { started, grant } => {
+        Given::Approval { approved, grant } => {
             let for_grant = grant.then(|| GrantPlan {
                 home: &home,
                 app_version: apps::version_of(id, engine.env, engine.runner),
             });
-            plan_of(remote, runtime, started, id, for_grant.as_ref())
+            plan_of(remote, runtime, approved, id, for_grant.as_ref())
         }
         Given::Prepared { setups, run } => {
             let Some(setup) = setups.iter().find(|setup| setup.client_id == id) else {
@@ -1954,7 +2192,7 @@ fn apply(
 enum Given<'g> {
     /// The person approved the run. `grant`: the approval signed this
     /// computer in, and every plan is for the grant.
-    Approval { started: Started, grant: bool },
+    Approval { approved: Approved, grant: bool },
     /// This computer is signed in: the deployment built the setups for the
     /// grant, with no approval. `run`: the run of the Connect page.
     Prepared {
@@ -2139,11 +2377,11 @@ struct GrantPlan<'h> {
 fn plan_of(
     remote: &Remote,
     runtime: &Runtime,
-    started: &Started,
+    approved: &Approved,
     client_id: &str,
     grant: Option<&GrantPlan<'_>>,
 ) -> Result<Plan, PlanFetchError> {
-    let ticket = approval::ticket(&started.device_code, client_id);
+    let ticket = approval::ticket(&approved.device_code, client_id);
     let ask = || {
         runtime.block_on(async {
             let token = match grant {
@@ -2166,7 +2404,7 @@ fn plan_of(
     match ask() {
         Err(PlanFetchError::Remote(error)) if error.status() == Some(410) => {
             runtime
-                .block_on(approval::reissue(remote, &started.device_code, client_id))
+                .block_on(approval::reissue(remote, &approved.device_code, client_id))
                 .map_err(|_| PlanFetchError::Remote(error))?;
             ask()
         }
@@ -2453,19 +2691,12 @@ mod tests {
 
     #[test]
     fn the_terminal_names_where_to_approve() {
-        let started = Started {
-            device_code: "device".to_owned(),
-            user_code: "ABCD-1234".to_owned(),
-            verification_path: "/connection/approve?request=r1".to_owned(),
-            interval: 1.0,
-            from_page: false,
-        };
         let url = "https://archestra.example.com/connection/approve?request=r1";
-        let text = approval_text(&started, url, false);
+        let text = approval_text(url, false);
         assert!(text.starts_with("Approve the connection in the browser:\n"));
         assert!(text.contains(url));
-        assert!(text.contains("Make sure the code ABCD-1234 matches"));
-        let text = approval_text(&started, url, true);
+        assert!(!text.contains("code"));
+        let text = approval_text(url, true);
         assert!(text.starts_with("Approve the sign-in in the browser:\n"));
     }
 }

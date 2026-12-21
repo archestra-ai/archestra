@@ -35,15 +35,16 @@ import {
   UserModel,
 } from "@/models";
 import AuditLogModel from "@/models/audit-log";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
-import DreamerRunModel from "@/models/dreamer-run";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
+import NocturneRunModel from "@/models/nocturne-run";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import { publishOver } from "@/test/nocturne-evidence";
+import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import {
   deployGithubWithRoster,
   storedHostMembers,
@@ -5747,7 +5748,7 @@ describe("SSO account linking onto existing password users", () => {
   });
 });
 
-describe("dreamer evidence of a deleted account", () => {
+describe("nocturne evidence of a deleted account", () => {
   /** Alice's and Bob's pieces, and a proposal citing both. */
   async function citedByBoth(fixtures: {
     makeOrganization: () => Promise<{ id: string }>;
@@ -5763,7 +5764,7 @@ describe("dreamer evidence of a deleted account", () => {
     const bob = await fixtures.makeUser();
     for (const { id } of [alice, bob]) {
       await fixtures.makeMember(id, organizationId, { role: "member" });
-      await dreamerEvidence.publish({
+      await publishOver({
         piece: { organizationId, userId: id, pieceKey: "s1" },
         record: {
           repo: "git@github.com:acme/app.git",
@@ -5774,6 +5775,8 @@ describe("dreamer evidence of a deleted account", () => {
           minerVersion: "test",
           tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
           problems: [],
+          friction: 0,
+          promptHashes: [],
         },
       });
     }
@@ -5782,33 +5785,32 @@ describe("dreamer evidence of a deleted account", () => {
       userId,
       canonicalRepo: "github.com/acme/app",
       day: "2026-12-01",
-      contentHash: null,
     });
-    const run = await DreamerRunModel.create({
+    const run = await NocturneRunModel.create({
       organizationId,
       startedByUserId: null,
       pipelineVersion: "test",
     });
     const [proposal] = await db
-      .insert(schema.dreamerProposalsTable)
+      .insert(schema.nocturneProposalsTable)
       .values({
         organizationId,
         runId: run.id,
         changeKind: "rule",
         scope: "team",
         target: "CLAUDE.md",
-        body: {},
+        body: nocturneProposalBody(),
         sessionsN: 2,
         sessionsM: 2,
         citations: [cite(alice.id), cite(bob.id)],
       })
-      .returning({ id: schema.dreamerProposalsTable.id });
+      .returning({ id: schema.nocturneProposalsTable.id });
     const citations = async () =>
       (
         await db
-          .select({ citations: schema.dreamerProposalsTable.citations })
-          .from(schema.dreamerProposalsTable)
-          .where(eq(schema.dreamerProposalsTable.id, proposal.id))
+          .select({ citations: schema.nocturneProposalsTable.citations })
+          .from(schema.nocturneProposalsTable)
+          .where(eq(schema.nocturneProposalsTable.id, proposal.id))
       )[0]?.citations;
     return { alice, bob, cite, citations };
   }
@@ -5870,11 +5872,11 @@ describe("dreamer evidence of a deleted account", () => {
       makeMember,
     });
     await db.execute(sql`
-      create function dreamer_test_refuse() returns trigger language plpgsql as $$
+      create function nocturne_test_refuse() returns trigger language plpgsql as $$
       begin raise exception 'refused'; end; $$`);
     await db.execute(sql`
-      create trigger dreamer_test_refuse before update on dreamer_proposals
-      for each row execute function dreamer_test_refuse()`);
+      create trigger nocturne_test_refuse before update on dreamer_proposals
+      for each row execute function nocturne_test_refuse()`);
     const session = await makeSession(alice.id);
     try {
       const deleted = await requestAuth({
@@ -5886,9 +5888,9 @@ describe("dreamer evidence of a deleted account", () => {
       expect(deleted.status).not.toBe(200);
     } finally {
       await db.execute(
-        sql`drop trigger dreamer_test_refuse on dreamer_proposals`,
+        sql`drop trigger nocturne_test_refuse on dreamer_proposals`,
       );
-      await db.execute(sql`drop function dreamer_test_refuse()`);
+      await db.execute(sql`drop function nocturne_test_refuse()`);
     }
     expect(
       await db

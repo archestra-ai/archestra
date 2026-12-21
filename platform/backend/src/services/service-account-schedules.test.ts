@@ -7,7 +7,6 @@ import { projectService } from "./project";
 import {
   createScheduleTrigger,
   createScheduleTriggerWithProject,
-  SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME,
   updateScheduleTrigger,
 } from "./schedule-trigger-management";
 
@@ -74,7 +73,7 @@ describe("projects and schedules owned by a service account", () => {
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
-  test("its schedule runs as the account, and only on an agent with an Agent Runtime", async ({
+  test("its schedule runs as the account, on any internal agent", async ({
     makeOrganization,
     makeServiceAccount,
     makeInternalAgent,
@@ -94,21 +93,10 @@ describe("projects and schedules owned by a service account", () => {
       runtime,
     });
 
-    await expect(
-      createScheduleTrigger({
-        organizationId: org.id,
-        userId,
-        body: { ...schedule, projectId: project.id, agentId: chatAgent.id },
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      message: SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME,
-    });
-
     const trigger = await createScheduleTrigger({
       organizationId: org.id,
       userId,
-      body: { ...schedule, projectId: project.id, agentId: runtimeAgent.id },
+      body: { ...schedule, projectId: project.id, agentId: chatAgent.id },
     });
     expect(trigger.actorUserId).toBe(userId);
     const [row] = await db
@@ -120,21 +108,73 @@ describe("projects and schedules owned by a service account", () => {
       actingServiceAccountId: account.id,
     });
 
-    // Moving it to an agent without a runtime is refused the same way.
-    await expect(
-      updateScheduleTrigger({
-        id: trigger.id,
-        organizationId: org.id,
-        userId,
-        body: { agentId: chatAgent.id },
-      }),
-    ).rejects.toMatchObject({
-      statusCode: 400,
-      message: SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME,
+    await updateScheduleTrigger({
+      id: trigger.id,
+      organizationId: org.id,
+      userId,
+      body: { agentId: runtimeAgent.id },
     });
     expect((await ScheduleTriggerModel.findById(trigger.id))?.agentId).toBe(
       runtimeAgent.id,
     );
+  });
+
+  test("someone who can issue the account a credential can schedule a run as it", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeServiceAccount,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const account = await makeServiceAccount(org.id, { role: "member" });
+    const agent = await makeInternalAgent({
+      organizationId: org.id,
+      access: "org",
+    });
+    const admin = await makeUser();
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const member = await makeUser();
+    await makeMember(member.id, org.id, { role: "member" });
+
+    const project = await projectService.create({
+      organizationId: org.id,
+      userId: admin.id,
+      name: "Automation",
+      description: null,
+    });
+    const trigger = await createScheduleTrigger({
+      organizationId: org.id,
+      userId: admin.id,
+      body: {
+        ...schedule,
+        projectId: project.id,
+        agentId: agent.id,
+        serviceAccountId: account.id,
+      },
+    });
+    expect(trigger.actorUserId).toBe(serviceAccountUserId(account.id));
+
+    // A member cannot make the account act, even in a project of their own:
+    // an account they cannot edit reads as missing.
+    const ownProject = await projectService.create({
+      organizationId: org.id,
+      userId: member.id,
+      name: "Mine",
+      description: null,
+    });
+    await expect(
+      createScheduleTrigger({
+        organizationId: org.id,
+        userId: member.id,
+        body: {
+          ...schedule,
+          projectId: ownProject.id,
+          agentId: agent.id,
+          serviceAccountId: account.id,
+        },
+      }),
+    ).rejects.toMatchObject({ statusCode: 404 });
   });
 
   test("a schedule made without a project gets a project the account owns", async ({

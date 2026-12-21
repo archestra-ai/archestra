@@ -143,7 +143,16 @@ impl Remote {
     /// token of the grant and the setup's id.
     pub async fn credential(&self, token: &str) -> Result<(String, Option<String>), RemoteError> {
         let Some(setup_id) = crate::grant::marked_setup(token) else {
-            return Ok((token.to_owned(), None));
+            // A setup's own token, from the credential store of the system
+            // when its file names it there. One that the store has no more
+            // names no setup, as a sign-in that ended: a revoke of it is
+            // unknown, and a connect asks for a new approval.
+            let token = crate::grant::kept_token(token)
+                .map_err(|error| RemoteError::Grant(error.to_string()))?
+                .ok_or_else(|| RemoteError::SignedOut {
+                    base_url: self.base_url.clone(),
+                })?;
+            return Ok((token, None));
         };
         Ok((self.connect_token().await?, Some(setup_id.to_owned())))
     }
@@ -211,6 +220,14 @@ impl Remote {
     /// Revokes one setup with the token of its receipt. It revokes the
     /// setup and its skills link, and nothing else of the user.
     pub async fn revoke(&self, token: &str) -> Result<Revoked, RemoteError> {
+        // A dev build cannot read it: the revoke waits for the release
+        // ([`crate::connect::pending`]), and the setup stays revocable.
+        if crate::grant::kept_out_of_reach(token) {
+            return Err(RemoteError::Grant(
+                "a dev build does not read the token of this setup in the Keychain: the release revokes it".to_owned(),
+            ));
+        }
+        let receipt_token = token;
         let (token, setup_id) = match self.credential(token).await {
             Ok(credential) => credential,
             // Signed out: the sign-out ended the grant's setups, or this
@@ -222,11 +239,16 @@ impl Remote {
         if let Some(setup_id) = setup_id {
             body["setupId"] = json!(setup_id);
         }
-        match self.post("/api/client-connections/revoke", &body).await {
+        let revoked = match self.post("/api/client-connections/revoke", &body).await {
             Ok(_) => Ok(Revoked::Done),
             Err(error) if error.status() == Some(404) => Ok(Revoked::Unknown),
             Err(error) => Err(error),
+        };
+        // A revoked setup's own token leaves the credential store.
+        if revoked.is_ok() {
+            crate::grant::forget_kept(receipt_token);
         }
+        revoked
     }
 
     /// Reports how one app's run ended. `Failed` revokes the setup.

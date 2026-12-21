@@ -1,7 +1,10 @@
 import { PROJECT_INSTRUCTIONS_MAX_LENGTH } from "@archestra/shared";
 import { z } from "zod";
 import { hasAnyAgentTypeAdminPermission, userHasPermission } from "@/auth";
-import { isServiceAccountUserId } from "@/auth/service-account-user-id";
+import {
+  serviceAccountIdFromUserId,
+  serviceAccountUserId,
+} from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import { AgentModel, AgentTeamModel, ScheduleTriggerModel } from "@/models";
 import {
@@ -24,13 +27,7 @@ import {
 } from "./agent-runtime/credentials";
 import { projectService } from "./project";
 import { findAccessibleScheduleTriggerOrThrow } from "./schedule-trigger-access";
-
-/**
- * A scheduled run outside an Agent Runtime is a chat conversation, and a
- * conversation belongs to a person.
- */
-export const SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME =
-  "A schedule that runs as a service account needs an agent with an Agent Runtime";
+import { requireCredentialAuthority } from "./service-account";
 
 /** The chat/ChatOps shortcut: a private project supplies instructions and run history. */
 export async function createScheduleTriggerWithProject(params: {
@@ -158,7 +155,14 @@ export async function createScheduleTrigger(params: {
     agentName = defaultAgent.name;
   }
 
-  await requireRuntimeForServiceAccountActor({ actorUserId: userId, agentId });
+  const actorUserId = body.serviceAccountId
+    ? await requireServiceAccountActor({
+        userId,
+        organizationId,
+        serviceAccountId: body.serviceAccountId,
+        agentId,
+      })
+    : userId;
 
   const name = body.name?.trim();
   return ScheduleTriggerModel.create({
@@ -170,7 +174,7 @@ export async function createScheduleTrigger(params: {
     cronExpression: body.cronExpression,
     timezone: body.timezone,
     enabled: body.enabled ?? true,
-    actorUserId: userId,
+    actorUserId,
   });
 }
 
@@ -223,10 +227,6 @@ export async function updateScheduleTrigger(params: {
         "The stored trigger actor must have access to the selected agent",
       );
     }
-    await requireRuntimeForServiceAccountActor({
-      actorUserId: existing.actorUserId,
-      agentId: body.agentId,
-    });
   }
 
   // A schedule runs as its actor, so rewriting someone else's on an Agent
@@ -236,6 +236,17 @@ export async function updateScheduleTrigger(params: {
     (body.messageTemplate ?? existing.messageTemplate) !==
       existing.messageTemplate;
   if (changesRun && userId !== existing.actorUserId) {
+    // What a service account's schedule runs is what the account does.
+    const actorServiceAccountId = serviceAccountIdFromUserId(
+      existing.actorUserId,
+    );
+    if (actorServiceAccountId) {
+      await requireCredentialAuthority({
+        userId,
+        organizationId,
+        id: actorServiceAccountId,
+      });
+    }
     const agent = await AgentModel.findById(body.agentId ?? existing.agentId);
     if (
       organizationCredentialKeys(agent?.runtime).length > 0 &&
@@ -307,7 +318,9 @@ async function findMatchingScheduledProject(
   const triggers = await ScheduleTriggerModel.listByOrganization({
     organizationId,
     projectId: project.id,
-    actorUserId: userId,
+    actorUserId: body.serviceAccountId
+      ? serviceAccountUserId(body.serviceAccountId)
+      : userId,
     limit: 2,
   });
   const [trigger] = triggers;
@@ -322,13 +335,38 @@ async function findMatchingScheduledProject(
     : null;
 }
 
-async function requireRuntimeForServiceAccountActor(params: {
-  actorUserId: string;
+/**
+ * A schedule that runs as a service account acts as it, so creating one takes
+ * what issuing the account a credential takes, and the account itself must be
+ * able to use the agent. Returns the actor's principal id.
+ */
+async function requireServiceAccountActor(params: {
+  userId: string;
+  organizationId: string;
+  serviceAccountId: string;
   agentId: string;
-}): Promise<void> {
-  if (!isServiceAccountUserId(params.actorUserId)) return;
-  const agent = await AgentModel.findById(params.agentId);
-  if (!agent?.runtime) {
-    throw new ApiError(400, SERVICE_ACCOUNT_SCHEDULE_NEEDS_RUNTIME);
+}): Promise<string> {
+  const { userId, organizationId, serviceAccountId, agentId } = params;
+  await requireCredentialAuthority({
+    userId,
+    organizationId,
+    id: serviceAccountId,
+  });
+  const actorUserId = serviceAccountUserId(serviceAccountId);
+  const canUse = await AgentTeamModel.userHasAgentAccess({
+    userId: actorUserId,
+    agentId,
+    isAgentAdmin: await hasAnyAgentTypeAdminPermission({
+      userId: actorUserId,
+      organizationId,
+    }),
+    action: "use",
+  });
+  if (!canUse) {
+    throw new ApiError(
+      400,
+      "The service account must have access to the selected agent",
+    );
   }
+  return actorUserId;
 }

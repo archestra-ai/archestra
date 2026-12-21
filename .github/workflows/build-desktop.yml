@@ -83,15 +83,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Releases are rare and the release profile (one codegen unit, LTO)
+          # compiles slowly, so the builds take larger runners where the
+          # organization has them.
           # macOS: both CPUs on the arm64 runner; x86_64 is a cross build with
           # the same Apple toolchain.
           - target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: macos-latest-xlarge
             file: archestra-darwin-arm64
             runs-here: true
             app: Archestra-darwin-arm64.dmg
           - target: x86_64-apple-darwin
-            runner: macos-latest
+            runner: macos-latest-xlarge
             file: archestra-darwin-x86_64
             runs-here: false
             app: Archestra-darwin-x86_64.dmg
@@ -99,7 +102,7 @@ jobs:
           # Each CPU builds on a runner of that CPU: musl-tools provides
           # musl-gcc for the runner's own CPU only.
           - target: x86_64-unknown-linux-musl
-            runner: ubuntu-24.04
+            runner: ubuntu-24.04-16core
             file: archestra-linux-x86_64
             runs-here: true
           - target: aarch64-unknown-linux-musl
@@ -155,6 +158,22 @@ jobs:
           workspaces: platform/desktop
           targets: ${{ matrix.target }}
           cache: "false"
+
+      # The pages of the local app (macOS and Linux), built before the
+      # program, which embeds them (ARCHESTRA_LOCAL_UI_DIR). Windows has no
+      # local app.
+      - name: Setup node and pnpm for the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      - name: Build the local app's pages
+        if: ${{ !contains(matrix.target, 'windows') }}
+        working-directory: ./platform
+        run: |
+          pnpm --dir frontend build:local
+          echo "ARCHESTRA_LOCAL_UI_DIR=$PWD/frontend/dist-local" >> "$GITHUB_ENV"
 
       - name: Build release binary
         env:
@@ -531,8 +550,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # Create and publish the release.
-      id-token: write # Sign the build provenance attestation.
+      contents: read # Check out the release scripts.
+      id-token: write # Sign the build provenance attestation, and mint the release App token.
       attestations: write # Store the attestation.
     env:
       PUBLISHED: ${{ needs.release-state.outputs.published }}
@@ -569,10 +588,20 @@ jobs:
             dist/archestra-*
             dist/Archestra-*
 
+      # Archestra Desktop Releaser creates the tag and the release. Its
+      # workload federation policy trusts this file on main only.
+      - name: Mint the release App token
+        if: env.PUBLISHED == 'false'
+        id: release-app
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
+        with:
+          client-id: ${{ vars.ARCHESTRA_DESKTOP_RELEASER_GITHUB_APP_CLIENT_ID }}
+          permission-contents: write
+
       - name: Create and publish release
         if: env.PUBLISHED == 'false'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
           VERSION: ${{ needs.release-state.outputs.version }}
           TAG: ${{ needs.release-state.outputs.tag }}
         run: |
@@ -608,7 +637,7 @@ jobs:
           gh release create "${TAG}" \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
-            --title "Archestra Desktop v${VERSION}" \
+            --title "desktop: v${VERSION}" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             --draft
           gh release upload "${TAG}" dist/archestra-* dist/Archestra-* dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}"
@@ -635,7 +664,7 @@ jobs:
 
   # Opens the pull request that pins the published release in
   # platform/desktop/release.lock.json, the way update-client-versions.yml
-  # opens its pull requests: the releaser App's token pushes the automation
+  # opens its pull requests: the Archestra Automation Bot's token pushes the automation
   # branch, so the pull request runs ordinary CI. Auto-merge is on: a Core
   # member already approved the release (archestra-cli-release), the lock is
   # computed here from the published files, and the merge queue builds the
@@ -657,6 +686,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read # Check out main and download the published release.
+      id-token: write # Mints the GitHub App token through workload federation.
     env:
       BRANCH: automation/desktop-release-lock
       LOCK_FILE: platform/desktop/release.lock.json
@@ -692,12 +722,11 @@ jobs:
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release"
 
       # The App token makes pushes and the new PR trigger ordinary CI.
-      - name: Generate releaser token
+      - name: Generate automation token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 

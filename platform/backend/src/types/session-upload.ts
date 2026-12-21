@@ -1,3 +1,5 @@
+import type * as Wire from "@archestra/nocturne-rs/wire";
+import type { NocturneTriage } from "@archestra/shared/nocturne";
 import { z } from "zod";
 
 // Limits on what an upload may carry. Defined first: the schemas below read
@@ -31,7 +33,7 @@ export const AgentSetupItemScopeSchema = z.union([
 export type AgentSetupItemScope = z.infer<typeof AgentSetupItemScopeSchema>;
 
 /**
- * Where the dreamer's review of an uploaded session got to. The Miner reviews
+ * Where the nocturne's review of an uploaded session got to. The Miner reviews
  * the session in pieces, cut at its compactions; `pieces` holds each piece by
  * its id (`<session id>`, then `<session id>-c<n>`).
  */
@@ -41,23 +43,20 @@ export type CodingSessionMinerState = {
 };
 
 /**
- * One piece of a session. `record` is the Miner's record (its JSON from
- * `dreamer_core`), which the next review goes on from, and `checkpoint` how
- * much of the piece it covers (`dreamer_core::MinerCheckpoint`); a piece the
- * Miner skipped as private has `skipped` instead. A state written before
- * checkpoints has none, and its piece is reviewed again from scratch.
+ * One piece of a session: the Miner's record, which the next review goes on
+ * from, and its checkpoint, how much of the piece the record covers; a piece
+ * the Miner skipped as private has `skipped` instead.
  */
 export type CodingSessionPieceState = {
-  checkpoint?: CodingSessionMinerCheckpoint | null;
-  record: unknown | null;
+  checkpoint: Wire.MinerCheckpoint | null;
+  record: Wire.Record | null;
   skipped: string | null;
-};
-
-/** `dreamer_core::MinerCheckpoint`: the first `events` events, hashed, under one Miner. */
-export type CodingSessionMinerCheckpoint = {
-  miner_version: string;
-  events: number;
-  hash: string;
+  /**
+   * The triage of the review in flight, kept until its record is published:
+   * a request re-planned (a batch's revalidation, an answer applied) reuses
+   * it instead of asking again. Never kept for a piece skipped as private.
+   */
+  triage?: NocturneTriage;
 };
 
 // === Request bodies ===
@@ -113,6 +112,8 @@ export const AgentSetupItemInputSchema = z.object({
   sha256: Sha256Schema,
   /** Left out when the deployment has the file at this hash already. */
   text: z.string().max(SETUP_TEXT_MAX).optional(),
+  /** When the file last changed on the computer, read with its text. */
+  mtime: z.coerce.date().optional(),
 });
 export type AgentSetupItemInput = z.infer<typeof AgentSetupItemInputSchema>;
 

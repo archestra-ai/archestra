@@ -2,9 +2,13 @@ import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import ArchestraCliGrantModel from "@/models/archestra-cli-grant";
 import ConnectionSetupModel from "@/models/connection-setup";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { authenticateArchestraCliConnectToken } from "@/services/archestra-cli-grant";
+import {
+  authenticateArchestraCliConnectToken,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import { desktopTunnelService } from "@/services/desktop-mcp/desktop-tunnel";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { connectTestDevice } from "@/test/desktop-mcp";
@@ -12,6 +16,7 @@ import type { User } from "@/types";
 import {
   buildConnectedDeviceTestApp,
   signInTestApp,
+  signInWithNoApp,
 } from "./connected-device.test-helpers";
 
 describe("DELETE /api/connected-devices/:id", () => {
@@ -155,6 +160,174 @@ describe("DELETE /api/connected-devices/:id", () => {
     expect(await list()).toEqual([
       expect.objectContaining({ id: desktop.grantId, name: "home-desktop" }),
     ]);
+  });
+
+  test("revokes a computer with nothing set up: its sign-in and its device", async () => {
+    const { grantId, connectToken } = await signInWithNoApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "old-mini",
+    });
+
+    expect((await revoke(grantId)).statusCode).toBe(200);
+
+    expect(await DesktopDeviceModel.findByUserId(user.id)).toBeNull();
+    expect(await ArchestraCliGrantModel.findByGrantId(grantId)).toBeNull();
+    await expect(
+      authenticateArchestraCliConnectToken(connectToken),
+    ).rejects.toMatchObject({ statusCode: 401 });
+    expect(await list()).toEqual([]);
+    // The audit row says which computer it was, with no setup to name it.
+    await vi.waitFor(async () => {
+      const rows = await db
+        .select()
+        .from(schema.auditLogsTable)
+        .where(
+          and(
+            eq(schema.auditLogsTable.resourceId, grantId),
+            eq(schema.auditLogsTable.outcome, "success"),
+          ),
+        );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.before).toMatchObject({
+        id: grantId,
+        name: "old-mini",
+        userId: user.id,
+        agents: [],
+      });
+    });
+  });
+
+  test("ends the gateway sign-ins of the computer's agents that no other computer has", async ({
+    makeOAuthClient,
+    makeOAuthAccessToken,
+  }) => {
+    const codexSignIn = async (login: string) => {
+      const { clientId } = await makeOAuthClient({
+        clientId: `https://chatgpt.com/oauth/codex/${login}/client.json`,
+        name: "Codex",
+      });
+      await makeOAuthAccessToken(clientId, user.id);
+      return clientId;
+    };
+    const tokensOf = async (clientId: string) =>
+      db
+        .select()
+        .from(schema.oauthAccessTokensTable)
+        .where(
+          and(
+            eq(schema.oauthAccessTokensTable.clientId, clientId),
+            eq(schema.oauthAccessTokensTable.userId, user.id),
+          ),
+        );
+    const laptop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+      agents: ["codex"],
+    });
+    const desktop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "home-desktop",
+      agents: ["codex"],
+    });
+    const first = await codexSignIn("a1b2c3");
+
+    // Codex is still on home-desktop: its sign-in stays.
+    expect((await revoke(laptop.grantId)).statusCode).toBe(200);
+    expect(await tokensOf(first)).toHaveLength(1);
+
+    // The last computer with Codex: its sign-in ends with it.
+    const second = await codexSignIn("d4e5f6");
+    expect((await revoke(desktop.grantId)).statusCode).toBe(200);
+    expect(await tokensOf(first)).toEqual([]);
+    expect(await tokensOf(second)).toEqual([]);
+  });
+
+  test("keeps an agent's gateway sign-in for a computer of another organization, and claude.ai's hosted connector", async ({
+    makeOAuthClient,
+    makeOAuthAccessToken,
+    makeOrganization,
+    makeMember,
+  }) => {
+    const signIn = async (clientId: string, name: string) => {
+      await makeOAuthClient({ clientId, name });
+      await makeOAuthAccessToken(clientId, user.id);
+      return clientId;
+    };
+    const tokenCount = async (clientId: string) =>
+      (
+        await db
+          .select()
+          .from(schema.oauthAccessTokensTable)
+          .where(eq(schema.oauthAccessTokensTable.clientId, clientId))
+      ).length;
+    const laptop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+      agents: ["codex"],
+    });
+    // Codex on a computer of the user's other organization.
+    const other = await makeOrganization();
+    await makeMember(user.id, other.id);
+    await signInTestApp({
+      organizationId: other.id,
+      userId: user.id,
+      deviceName: "home-desktop",
+      agents: ["codex"],
+    });
+    const codex = await signIn(
+      "https://chatgpt.com/oauth/codex/a1b2c3/client.json",
+      "Codex",
+    );
+    // A Claude Desktop setup on the laptop, and claude.ai's web connector.
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({ clientId: "claude-desktop" })
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, laptop.grantId));
+    const hosted = await signIn(
+      "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      "Claude",
+    );
+
+    expect((await revoke(laptop.grantId)).statusCode).toBe(200);
+    expect(await tokenCount(codex)).toBe(1);
+    expect(await tokenCount(hosted)).toBe(1);
+  });
+
+  // `archestra logout` and a replayed refresh token end the sign-in the
+  // same way, not through the page.
+  test("the app signing out ends its agents' gateway sign-ins too, ChatGPT's as Codex's", async ({
+    makeOAuthClient,
+    makeOAuthAccessToken,
+  }) => {
+    const laptop = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+      agents: ["codex"],
+    });
+    // The app connected ChatGPT there: it signs in as Codex.
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({ clientId: "chatgpt" })
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, laptop.grantId));
+    const { clientId } = await makeOAuthClient({
+      clientId: "https://chatgpt.com/oauth/codex/a1b2c3/client.json",
+      name: "Codex",
+    });
+    await makeOAuthAccessToken(clientId, user.id);
+
+    await revokeArchestraCliGrant(laptop.grantId);
+
+    expect(
+      await db
+        .select()
+        .from(schema.oauthAccessTokensTable)
+        .where(eq(schema.oauthAccessTokensTable.clientId, clientId)),
+    ).toEqual([]);
   });
 
   test("unlinks a device that has no sign-in of the app", async () => {

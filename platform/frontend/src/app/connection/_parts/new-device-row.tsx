@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { useDesktopDeviceSetupCode } from "@/lib/desktop-device.query";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ScriptBlock, useCopy } from "../connect-page-parts";
@@ -23,9 +24,16 @@ export function NewDeviceRow({ overview }: { overview: ConnectOverview }) {
   // The CLI's command shows under the row when the reader asks for it.
   const [cli, setCli] = useState(false);
   const { copied, copy } = useCopy();
+  // The command signs in with this code, with no browser: fetched once the
+  // reader asks for the command.
+  const { data: setupCode } = useDesktopDeviceSetupCode({
+    enabled: cli,
+    command: "login",
+  });
   const command = loginCommand(
     window.location.origin,
     programTargetOs(target) === "windows",
+    setupCode ?? undefined,
   );
   const label = (
     <>

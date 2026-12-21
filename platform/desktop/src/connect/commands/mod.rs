@@ -30,6 +30,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(crate) use account::apps_of_grant;
 pub use account::{
     LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
     logout, parts, run_without_llm_proxy, token,
@@ -85,6 +86,10 @@ pub struct ConnectArgs {
     pub json: bool,
     /// Print the approval address; do not open the browser.
     pub no_open: bool,
+    /// `archestra login --setup-code`: from the login command copied from
+    /// Archestra. It is the approval of this computer's sign-in: no browser
+    /// opens. Sent only when the run signs in.
+    pub setup_code: Option<String>,
     /// Leave out the sign-in to the MCP gateway.
     pub no_sign_in: bool,
     /// Only the sign-in of the named app, which is set up.
@@ -329,6 +334,9 @@ fn columns(rows: &[(String, String)]) -> Vec<String> {
 /// setup in Archestra. A setup that is kept is never reported so: see
 /// [`report_recovery`].
 fn recover_interrupted(engine: &Engine<'_>, runtime: &Runtime, terminal: &mut dyn Terminal) {
+    // The setup tokens of the files of an older program go into the
+    // credential store of the system first.
+    crate::connect::kept::move_to_store(engine.env);
     let home = engine.env.home().to_path_buf();
     for app in APPS {
         if !journal::journal_path(&home, app.id).exists() {

@@ -92,7 +92,7 @@ fn parts_done() -> Vec<Value> {
 
 fn approval() -> Vec<Value> {
     vec![
-        json!({ "event": "approval", "state": "waiting", "url": format!("<deployment>{APPROVAL_PATH}"), "code": USER_CODE }),
+        json!({ "event": "approval", "state": "waiting", "url": format!("<deployment>{APPROVAL_PATH}") }),
         json!({ "event": "approval", "state": "approved" }),
     ]
 }
@@ -273,7 +273,7 @@ fn a_declined_approval_ends_the_events_with_nothing_changed() {
         assert_eq!(
             shape(&events, &world.mock.base_url),
             [
-                json!({ "event": "approval", "state": "waiting", "url": format!("<deployment>{APPROVAL_PATH}"), "code": USER_CODE }),
+                json!({ "event": "approval", "state": "waiting", "url": format!("<deployment>{APPROVAL_PATH}") }),
                 json!({ "event": "approval", "state": state }),
                 json!({ "event": "end", "code": 1 }),
             ]
@@ -906,6 +906,7 @@ fn a_cancelled_run_ends_its_sign_in() {
             "--events",
         ])
         .env_clear()
+        .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
         .env("HOME", &home)
         .env("PATH", &path)
         .env("CLAUDE_STUB_LOGIN", "wait")

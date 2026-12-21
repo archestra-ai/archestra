@@ -1952,6 +1952,7 @@ mod tests {
             base_url: "https://bridge.example.com".to_owned(),
             tunnel_id: "tunnel_test".to_owned(),
             api_key: format!("{}key", control_plane::DEVICE_KEY_PREFIX),
+            grant: false,
         };
         std::fs::create_dir_all(layout::bridge_dir(home.path())).expect("mkdir");
         Config::new(bridge)

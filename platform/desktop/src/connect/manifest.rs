@@ -62,6 +62,11 @@ pub struct Manifest {
     /// (`exclude`). A deployment of before has none.
     #[serde(default)]
     pub start_fields: Vec<String>,
+    /// The optional fields that the grant route takes (`lifetimeSeconds`).
+    /// A deployment of before has none, and gives every grant the same
+    /// lifetime.
+    #[serde(default)]
+    pub grant_fields: Vec<String>,
     /// The deployment gives a setup's fresh plan for the setup's token, and
     /// takes the outcome `disconnected` in a result: a client that was
     /// taken off this computer connects again with no approval. A
@@ -75,6 +80,12 @@ pub struct Manifest {
     /// each setup has a token of its own.
     #[serde(default)]
     pub cli_grant: bool,
+    /// The MCP bridge, the session uploads and the Nocturne polls
+    /// authenticate with the `connect` tokens of the CLI grant, and the
+    /// device has no key of its own: one credential for everything. A
+    /// deployment of before has no such field: there the device has a key.
+    #[serde(default)]
+    pub grant_device: bool,
     /// The icon of the deployment, for the tray icon. `None`: it has none,
     /// or it is a deployment from before the field.
     #[serde(default, deserialize_with = "icon_or_none")]
@@ -221,6 +232,13 @@ impl Manifest {
     /// The start of an approval takes the parts that an app starts without.
     pub fn takes_start_exclude(&self) -> bool {
         self.start_fields.iter().any(|field| field == "exclude")
+    }
+
+    /// The grant route takes the lifetime of a fixed grant.
+    pub fn takes_grant_lifetime(&self) -> bool {
+        self.grant_fields
+            .iter()
+            .any(|field| field == "lifetimeSeconds")
     }
 
     pub fn app(&self, id: &str) -> Option<&ManifestApp> {

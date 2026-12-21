@@ -96,7 +96,7 @@ vi.mock("sonner");
 // The shared permission editors have their own tests. Here they only need to
 // show up, and the create form's one to hand back a starting grant.
 const savePermissions = vi.fn(async () => {});
-vi.mock("@/components/resource-permissions", async () => {
+vi.mock("@/components/kit/access/resource-permissions", async () => {
   const { useEffect } = await import("react");
   return {
     ResourcePermissions: ({

@@ -181,7 +181,7 @@ class CodingSessionModel {
   }
 
   /**
-   * The sessions a dreamer run reviews: each person's newest `limit` (all
+   * The sessions a nocturne run reviews: each person's newest `limit` (all
    * when `limit` is null) whose transcript arrived, newest first.
    */
   static async findForRun(
@@ -215,7 +215,7 @@ class CodingSessionModel {
     }));
   }
 
-  /** A session as the dreamer's review reads it, with its transcript's bytes. */
+  /** A session as the nocturne's review reads it, with its transcript's bytes. */
   static async findForMining(id: string) {
     const sessions = schema.codingSessionsTable;
     const files = schema.codingSessionFilesTable;
@@ -256,6 +256,24 @@ class CodingSessionModel {
       .update(sessions)
       .set({ minerState: params.minerState })
       .where(eq(sessions.id, params.id));
+  }
+
+  /**
+   * The Miner reviews every piece of the organization's sessions from scratch
+   * next time; a piece it skipped as private stays skipped.
+   */
+  static async resetMinerStates(
+    tx: Transaction,
+    organizationId: string,
+  ): Promise<void> {
+    await tx.execute(sql`
+      update coding_sessions cs set miner_state = jsonb_set(cs.miner_state, '{pieces}', (
+        select coalesce(jsonb_object_agg(
+          p.key, p.value || '{"record": null, "checkpoint": null}'::jsonb), '{}'::jsonb)
+        from jsonb_each(cs.miner_state -> 'pieces') p
+      ))
+      where cs.organization_id = ${organizationId}
+        and jsonb_typeof(cs.miner_state -> 'pieces') = 'object'`);
   }
 }
 

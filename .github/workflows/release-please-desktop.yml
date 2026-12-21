@@ -35,15 +35,13 @@ jobs:
   release-pr:
     name: Update the desktop release pull request
     if: github.repository == 'archestra-ai/archestra'
-    permissions: {} # The shared workflow writes with the release App token only.
-    uses: archestra-ai/.github/.github/workflows/release-please.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    permissions:
+      id-token: write # The shared workflow mints the release App token through workload federation; every write uses that token.
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
       config-file: .github/release-please/desktop/release-please-config.json
       manifest-file: .github/release-please/desktop/.release-please-manifest.json
       skip-github-release: true
-      # The archestra-releaser App's key lives only in this environment, which
-      # main and release/* alone can deploy to.
-      environment: releaser
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+      # Archestra Desktop Releaser has no private key: its workload
+      # federation policy trusts this file on main.
+      client-id: ${{ vars.ARCHESTRA_DESKTOP_RELEASER_GITHUB_APP_CLIENT_ID }}

@@ -43,7 +43,7 @@ runs:
   using: composite
   steps:
     - name: Authenticate to read the alerting webhook
-      uses: archestra-ai/.github/actions/google-auth@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+      uses: archestra-ai/.github/actions/google-auth@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
       with:
         service_account: ${{ inputs.service-account }}
         workload_identity_provider: ${{ inputs.workload-identity-provider }}
@@ -90,14 +90,14 @@ runs:
         if [[ "$TEST_ALERT" == "true" ]]; then
           message=":test_tube: Test of the ${WORKFLOW} failure alert; nothing ran, nothing to do. <$RUN_URL|View workflow run>"
         elif [[ -n "$DETAILS" ]]; then
-          message=":rotating_light: ${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"$DETAILS"
+          message="${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"$DETAILS"
         else
           # One line per failed job, with its first failed step.
           failures="$(gh api --paginate "$JOBS_URL?per_page=100" --jq '
             .jobs[] | select(.conclusion == "failure") |
             ([.steps[] | select(.conclusion == "failure") | .name][0] // "setup") as $step |
             "• <\(.html_url)|\(.name)>: failed at \($step)"')"
-          message=":rotating_light: ${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"${failures:-• No failed job was listed; check the run.}"
+          message="${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"${failures:-• No failed job was listed; check the run.}"
         fi
         if [[ -z "$SLACK_CHANNEL" ]]; then
           jq -n --arg text "$message" '{text: $text}' |

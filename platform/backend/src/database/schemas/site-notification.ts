@@ -1,4 +1,5 @@
 import { boolean, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import type { SiteNotificationTone } from "@/types/site-notification";
 import organizationsTable from "./organization";
 
 const siteNotificationsTable = pgTable("site_notification", {
@@ -13,6 +14,10 @@ const siteNotificationsTable = pgTable("site_notification", {
   isActive: boolean("is_active").notNull().default(true),
   /** When false, the banner shows no close button and ignores past dismissals. */
   dismissible: boolean("dismissible").notNull().default(true),
+  tone: text("tone").$type<SiteNotificationTone>().notNull().default("info"),
+  /** An optional link shown after the text. */
+  linkText: text("link_text"),
+  linkUrl: text("link_url"),
 });
 
 export default siteNotificationsTable;

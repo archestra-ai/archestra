@@ -612,6 +612,7 @@ the injection.
 {{- end }}
 {{- end }}
 {{- if eq .Values.archestra.fileStorage.provider "filesystem" }}
+{{- /* Deprecated in 1.6.0, removed in 1.7.0: on startup they create a filesystem blob provider for the volume. */}}
 - name: ARCHESTRA_FILE_STORAGE_PROVIDER
   value: "filesystem"
 - name: ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT

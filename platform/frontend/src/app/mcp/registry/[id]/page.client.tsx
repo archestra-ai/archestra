@@ -93,7 +93,10 @@ import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { formatCompactNumber } from "@/lib/utils/format-compact-number";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "../_parts/catalog-edit-access";
-import { resolveCatalogEnvironmentLabel } from "../_parts/catalog-environment-label";
+import {
+  resolveCatalogEnvironmentLabel,
+  resolveSharedEnvironmentNames,
+} from "../_parts/catalog-environment-label";
 import { shouldShowMcpCardChatButton } from "../_parts/chat-button-visibility";
 import { collapseMultitenantInstalls } from "../_parts/collapse-multitenant-installs";
 import { DeleteCatalogDialog } from "../_parts/delete-catalog-dialog";
@@ -261,13 +264,40 @@ export function McpCatalogItemPage({ id }: { id: string }) {
   );
 }
 
-function CatalogItemDetails({
+/**
+ * What the page shows, handed to a caller that draws its own frame (the
+ * /next server page): the header's facts and actions as data, and the body,
+ * which stays this page's own sections.
+ */
+export interface CatalogItemFrameParts {
+  item: CatalogItem;
+  isBeta: boolean;
+  /** The header's status, or null when an issue notice says it instead. */
+  status: ReactNode;
+  description: string | null;
+  tabs: { id: string; label: string; count?: number; href: string }[];
+  activeTab: string;
+  chat: { busy: boolean; start: () => void } | null;
+  /** Shown to editors; `lockedReason` set when it cannot be used. */
+  edit: { lockedReason: string | null } | null;
+  connectClient: boolean;
+  rulesHref: string | null;
+  restartPods: { pending: boolean; run: () => void } | null;
+  clone: boolean;
+  remove: { lockedReason: string | null; request: () => void } | null;
+  body: ReactNode;
+}
+
+export function CatalogItemDetails({
   item,
   onDeleted,
+  frame,
 }: {
   item: CatalogItem;
   /** Owned by the page so it can suppress its not-found state on the way out. */
   onDeleted: () => void;
+  /** Draws the page around the parts; without it, the page's own layout. */
+  frame?: (parts: CatalogItemFrameParts) => ReactNode;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -490,6 +520,10 @@ function CatalogItemDetails({
       runsInEnvironment(item.serverType) && !isPlaywright
         ? (environmentLabel ?? defaultEnvironment.name)
         : null,
+    sharedEnvironmentNames: resolveSharedEnvironmentNames({
+      sharedEnvironmentIds: item.sharedEnvironmentIds,
+      environments: environmentList?.environments ?? [],
+    }),
   });
 
   const tabHref = (tab: DetailTab) =>
@@ -636,161 +670,8 @@ function CatalogItemDetails({
     document.getElementById(sectionId)?.scrollIntoView?.({ block: "start" });
   }, [showAccessSection, showConnectionsTab, tabParam]);
 
-  return (
-    <PageLayout
-      // The wizard's column, so Edit opens in the same one this page reads in.
-      maxWidth="wizard"
-      icon={<McpCatalogIcon icon={item.icon} catalogId={item.id} size={24} />}
-      title={
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate">{item.name}</span>
-          {item.serverType === "desktop_mcp" && <BetaBadge />}
-        </span>
-      }
-      status={
-        statusIssue ? undefined : (
-          <ServerStatus
-            variant={variant}
-            deploymentSummary={deploymentSummary}
-            deploymentFeedState={deploymentFeedState}
-            isInstalledForViewer={isInstalledForViewer}
-            singleInstallation={isMemberView}
-            desktopState={desktopState}
-          />
-        )
-      }
-      documentTitle={item.name}
-      backLink={<PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>}
-      description={
-        effectiveTab === "yaml" ? undefined : (item.description ?? "")
-      }
-      tabs={tabs}
-      // Saved logins adds a tab only the Playwright server has; on a phone
-      // the diagnostics fold into "More" so the row does not crowd.
-      mobileVisibleCount={tabIds.includes("logins") ? 2 : undefined}
-      actionButton={
-        <div className="flex shrink-0 items-center gap-2">
-          {showChatButton && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isChatCreating}
-              onClick={() => startChat(item)}
-            >
-              <MessageSquare className="h-4 w-4" />
-              <span className="max-sm:sr-only">
-                {isChatCreating ? "Creating..." : "Chat"}
-              </span>
-            </Button>
-          )}
-          {canModify &&
-            effectiveTab !== "yaml" &&
-            (lockedReason ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="cursor-not-allowed">
-                    <Button size="sm" disabled>
-                      <Pencil className="h-4 w-4" />
-                      <span className="max-sm:sr-only">{editAction.label}</span>
-                    </Button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-64">
-                  {lockedReason}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              <Button size="sm" asChild>
-                <Link href={mcpServerActionHref(editAction)}>
-                  <Pencil className="h-4 w-4" />
-                  <span className="max-sm:sr-only">{editAction.label}</span>
-                </Link>
-              </Button>
-            ))}
-          {/* Two actions lead the header: use the server, change it.
-              Everything else is one menu, so the title keeps its room. */}
-          {(showChatButton ||
-            serverRulesHref ||
-            canRestartPods ||
-            (userCanCreateCatalogItem && !isPlaywright) ||
-            (canModify && !isPlaywright)) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-sm">
-                  <MoreHorizontal className="h-4 w-4" />
-                  <span className="sr-only">More actions</span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {/* Once installed, the next step is a client: the Connect
-                    page puts these tools into Claude Code, Cursor and the
-                    rest. "a client" keeps it apart from a desktop MCP
-                    server's "Connected". */}
-                {showChatButton && (
-                  <DropdownMenuItem asChild>
-                    <Link href="/connection">
-                      <Cable className="h-4 w-4" />
-                      Connect a client
-                    </Link>
-                  </DropdownMenuItem>
-                )}
-                {/* The server's own Guardrails rules, for its editors while
-                    self-service is on. */}
-                {serverRulesHref && (
-                  <DropdownMenuItem asChild>
-                    <Link href={serverRulesHref}>
-                      <OpenAppaIcon />
-                      {SERVER_RULES_LABEL}
-                    </Link>
-                  </DropdownMenuItem>
-                )}
-                {(showChatButton || serverRulesHref) &&
-                  (canRestartPods ||
-                    (userCanCreateCatalogItem && !isPlaywright)) && (
-                    <DropdownMenuSeparator />
-                  )}
-                {canRestartPods && (
-                  <DropdownMenuItem
-                    disabled={refreshImageMutation.isPending}
-                    onClick={() => refreshImageMutation.mutate(item.id)}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        "h-4 w-4",
-                        refreshImageMutation.isPending && "animate-spin",
-                      )}
-                    />
-                    Restart pods with a fresh image
-                  </DropdownMenuItem>
-                )}
-                {userCanCreateCatalogItem && !isPlaywright && (
-                  <DropdownMenuItem
-                    onClick={() =>
-                      router.push(mcpServerActionHref(cloneAction))
-                    }
-                  >
-                    <Copy className="h-4 w-4" />
-                    {cloneAction.label}
-                  </DropdownMenuItem>
-                )}
-                {canModify && !isPlaywright && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <KebabItem
-                      variant="destructive"
-                      icon={<Trash2 className="h-4 w-4" />}
-                      label={deleteAction.label}
-                      reason={lockedReason}
-                      onSelect={() => setDeleteRequested(true)}
-                    />
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </div>
-      }
-    >
+  const body = (
+    <>
       <div className="space-y-4">
         {tabParam === "inspector" && !canUseRegistryEntry && (
           <InlineNotice variant="info">
@@ -958,6 +839,246 @@ function CatalogItemDetails({
         }}
         onDiscard={guard.discardChanges}
       />
+    </>
+  );
+
+  if (frame) {
+    const status = statusIssue ? null : (
+      <ServerStatus
+        variant={variant}
+        deploymentSummary={deploymentSummary}
+        deploymentFeedState={deploymentFeedState}
+        isInstalledForViewer={isInstalledForViewer}
+        singleInstallation={isMemberView}
+        desktopState={desktopState}
+      />
+    );
+    return frame({
+      item,
+      isBeta: item.serverType === "desktop_mcp",
+      status,
+      description: item.description ?? null,
+      tabs: [
+        { id: "overview", label: "Overview", href: tabHref("overview") },
+        ...(tabIds.includes("logins")
+          ? [
+              {
+                id: "logins",
+                label: "Saved logins",
+                count: savedLogins?.length ?? 0,
+                href: tabHref("logins"),
+              },
+            ]
+          : []),
+        ...diagnosticTabs
+          .filter((panel) => panel.id !== "yaml")
+          .map((panel) => ({
+            id: panel.id,
+            label: panel.title,
+            href: tabHref(panel.id),
+          })),
+        ...(tabIds.includes("usage")
+          ? [
+              {
+                id: "usage",
+                label: "Usage",
+                count: agentUsageCount,
+                href: tabHref("usage"),
+              },
+            ]
+          : []),
+        ...diagnosticTabs
+          .filter((panel) => panel.id === "yaml")
+          .map((panel) => ({
+            id: panel.id,
+            label: panel.title,
+            href: tabHref(panel.id),
+          })),
+      ],
+      activeTab: effectiveTab,
+      chat: showChatButton
+        ? { busy: isChatCreating, start: () => startChat(item) }
+        : null,
+      edit:
+        canModify && effectiveTab !== "yaml"
+          ? { lockedReason: lockedReason ?? null }
+          : null,
+      connectClient: showChatButton,
+      rulesHref: serverRulesHref,
+      restartPods: canRestartPods
+        ? {
+            pending: refreshImageMutation.isPending,
+            run: () => refreshImageMutation.mutate(item.id),
+          }
+        : null,
+      clone: !!userCanCreateCatalogItem && !isPlaywright,
+      remove:
+        canModify && !isPlaywright
+          ? {
+              lockedReason: lockedReason ?? null,
+              request: () => setDeleteRequested(true),
+            }
+          : null,
+      body,
+    });
+  }
+
+  return (
+    <PageLayout
+      // The wizard's column, so Edit opens in the same one this page reads in.
+      maxWidth="wizard"
+      icon={<McpCatalogIcon icon={item.icon} catalogId={item.id} size={24} />}
+      title={
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">{item.name}</span>
+          {item.serverType === "desktop_mcp" && <BetaBadge />}
+        </span>
+      }
+      status={
+        statusIssue ? undefined : (
+          <ServerStatus
+            variant={variant}
+            deploymentSummary={deploymentSummary}
+            deploymentFeedState={deploymentFeedState}
+            isInstalledForViewer={isInstalledForViewer}
+            singleInstallation={isMemberView}
+            desktopState={desktopState}
+          />
+        )
+      }
+      documentTitle={item.name}
+      backLink={<PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>}
+      description={
+        effectiveTab === "yaml" ? undefined : (item.description ?? "")
+      }
+      tabs={tabs}
+      // Saved logins adds a tab only the Playwright server has; on a phone
+      // the diagnostics fold into "More" so the row does not crowd.
+      mobileVisibleCount={tabIds.includes("logins") ? 2 : undefined}
+      actionButton={
+        <div className="flex shrink-0 items-center gap-2">
+          {showChatButton && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isChatCreating}
+              onClick={() => startChat(item)}
+            >
+              <MessageSquare className="h-4 w-4" />
+              <span className="max-sm:sr-only">
+                {isChatCreating ? "Creating..." : "Chat"}
+              </span>
+            </Button>
+          )}
+          {canModify &&
+            effectiveTab !== "yaml" &&
+            (lockedReason ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="cursor-not-allowed">
+                    <Button size="sm" disabled>
+                      <Pencil className="h-4 w-4" />
+                      <span className="max-sm:sr-only">{editAction.label}</span>
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">
+                  {lockedReason}
+                </TooltipContent>
+              </Tooltip>
+            ) : (
+              <Button size="sm" asChild>
+                <Link href={mcpServerActionHref(editAction)}>
+                  <Pencil className="h-4 w-4" />
+                  <span className="max-sm:sr-only">{editAction.label}</span>
+                </Link>
+              </Button>
+            ))}
+          {/* Two actions lead the header: use the server, change it.
+              Everything else is one menu, so the title keeps its room. */}
+          {(showChatButton ||
+            serverRulesHref ||
+            canRestartPods ||
+            (userCanCreateCatalogItem && !isPlaywright) ||
+            (canModify && !isPlaywright)) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon-sm">
+                  <MoreHorizontal className="h-4 w-4" />
+                  <span className="sr-only">More actions</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {/* Once installed, the next step is a client: the Connect
+                    page puts these tools into Claude Code, Cursor and the
+                    rest. "a client" keeps it apart from a desktop MCP
+                    server's "Connected". */}
+                {showChatButton && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/connection">
+                      <Cable className="h-4 w-4" />
+                      Connect a client
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {/* The server's own Guardrails rules, for its editors while
+                    self-service is on. */}
+                {serverRulesHref && (
+                  <DropdownMenuItem asChild>
+                    <Link href={serverRulesHref}>
+                      <OpenAppaIcon />
+                      {SERVER_RULES_LABEL}
+                    </Link>
+                  </DropdownMenuItem>
+                )}
+                {(showChatButton || serverRulesHref) &&
+                  (canRestartPods ||
+                    (userCanCreateCatalogItem && !isPlaywright)) && (
+                    <DropdownMenuSeparator />
+                  )}
+                {canRestartPods && (
+                  <DropdownMenuItem
+                    disabled={refreshImageMutation.isPending}
+                    onClick={() => refreshImageMutation.mutate(item.id)}
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "h-4 w-4",
+                        refreshImageMutation.isPending && "animate-spin",
+                      )}
+                    />
+                    Restart pods with a fresh image
+                  </DropdownMenuItem>
+                )}
+                {userCanCreateCatalogItem && !isPlaywright && (
+                  <DropdownMenuItem
+                    onClick={() =>
+                      router.push(mcpServerActionHref(cloneAction))
+                    }
+                  >
+                    <Copy className="h-4 w-4" />
+                    {cloneAction.label}
+                  </DropdownMenuItem>
+                )}
+                {canModify && !isPlaywright && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <KebabItem
+                      variant="destructive"
+                      icon={<Trash2 className="h-4 w-4" />}
+                      label={deleteAction.label}
+                      reason={lockedReason}
+                      onSelect={() => setDeleteRequested(true)}
+                    />
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      }
+    >
+      {body}
     </PageLayout>
   );
 }
@@ -1021,10 +1142,12 @@ function useMcpServerSpec({
   item,
   appName,
   environmentName,
+  sharedEnvironmentNames,
 }: {
   item: CatalogItem;
   appName: string;
   environmentName: string | null;
+  sharedEnvironmentNames: string[];
 }): McpServerSpec {
   const values = useMemo(() => transformCatalogItemToFormValues(item), [item]);
   const _hibernation = useIdleHibernationFact(item);
@@ -1048,6 +1171,7 @@ function useMcpServerSpec({
             ? "User's device"
             : "External server",
     environment: environmentName,
+    sharedEnvironments: sharedEnvironmentNames,
     serverUrl:
       serverType === "remote" ? (item.serverUrl ?? undefined) : undefined,
     transport:
@@ -1289,6 +1413,7 @@ const AUTH_METHOD_LABEL: Record<McpCatalogFormValues["authMethod"], string> = {
   enterprise_managed: "Identity provider exchange",
   idp_jwt: "Identity provider JWT",
   aws_iam: "AWS IAM (SigV4)",
+  workload_grant: "Workload Authorization Grant",
 };
 
 function _OverviewField({

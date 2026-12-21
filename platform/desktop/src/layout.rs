@@ -30,6 +30,11 @@
 //! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
 //! ~/.archestra/tray/tray.sock              where it takes links (other systems)
 //! ~/.archestra/tray/tray.log               the log file of the tray icon
+//! ~/.archestra/local/nocturne.db           the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
+//! ~/.archestra/local/nocturne/openrouter.key  its model key; mode 0600, never in the database
+//! ~/.archestra/local/nocturne/runs/run-<UTC>-<id>/  the debug output of one local run
+//! ~/.archestra/local/server.json           the port of the running local server and what makes its launch links; mode 0600, removed when it stops
+//! ~/.archestra/local/app.lock              held by the window of the local app (macOS) while it is open; its process id
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
@@ -156,10 +161,28 @@ pub fn tray_program_path(home: &Path) -> PathBuf {
     tray_dir(home).join("tray.program")
 }
 
-/// The git repository of the files that Dreamer proposals changed here
-/// (`crate::dreamer::history`).
-pub fn dreamer_history_dir(home: &Path) -> PathBuf {
-    archestra_dir(home).join("dreamer").join("history")
+/// The git repository of the files that Nocturne proposals changed here
+/// (`crate::nocturne::history`).
+pub fn nocturne_history_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("nocturne").join("history")
+}
+
+/// The folder of the local app: its database, its model key and the debug
+/// output of its runs (`nocturne_local::job::LocalPaths`).
+pub fn local_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("local")
+}
+
+/// The port of the local server that runs, and the secret that makes a
+/// launch link for it (`local_server::ServerInfo`). Mode 0600.
+pub fn local_server_path(home: &Path) -> PathBuf {
+    local_dir(home).join("server.json")
+}
+
+/// Held by the window of the local app while it is open: one window per
+/// user. It holds the process id of that window.
+pub fn local_app_lock_path(home: &Path) -> PathBuf {
+    local_dir(home).join("app.lock")
 }
 
 /// The folder of all the files above. Other Archestra tools can keep files
@@ -213,6 +236,14 @@ mod tests {
         assert_eq!(
             tray_address_path(home),
             PathBuf::from("/Users/someone/.archestra/tray/tray.address")
+        );
+        assert_eq!(
+            local_dir(home),
+            PathBuf::from("/Users/someone/.archestra/local")
+        );
+        assert_eq!(
+            local_server_path(home),
+            PathBuf::from("/Users/someone/.archestra/local/server.json")
         );
     }
 }

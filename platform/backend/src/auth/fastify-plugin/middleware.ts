@@ -27,7 +27,7 @@ import {
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
   DESKTOP_DEVICE_GRANT_PATH,
-  DESKTOP_DEVICE_SIGN_IN_PATH,
+  RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_TUNNEL_PREFIX,
   GITHUB_ACTIONS_TOKEN_PATH,
   GUARDRAILS_NOOP_ANNOTATOR_PATH,
@@ -46,6 +46,8 @@ import {
   SKILL_MARKETPLACE_PREFIX,
   SKILL_MARKETPLACE_STATIC_PATH,
   SPIFFE_ISSUER_PATH,
+  WORKLOAD_GRANT_ISSUER_METADATA_PATH,
+  WORKLOAD_GRANT_ISSUER_PATH,
   WELL_KNOWN_ACME_PREFIX,
   WELL_KNOWN_OAUTH_PREFIX,
   WORKLOAD_IDENTITY_TOKEN_PATH,
@@ -219,12 +221,13 @@ export class Authnz {
       // validated in-route (HTTP Basic), or the org publishes it anonymously
       url === SKILL_MARKETPLACE_STATIC_PATH ||
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
-      // The `archestra` program's grant, plan, refresh, setups, reissue,
-      // result and revoke calls carry a ticket, the device code, a legacy setup token or
+      // The `archestra` program's token, grant, plan, refresh, setups, reissue,
+      // result and revoke calls carry an authorization code with its PKCE
+      // verifier, a ticket, the device code, a legacy setup token or
       // the CLI grant's connect token in the body instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
-          url === "/api/client-connections/poll" ||
+          url === "/api/client-connections/token" ||
           url === "/api/client-connections/grant" ||
           url === "/api/client-connections/whoami" ||
           url === "/api/client-connections/plan" ||
@@ -238,17 +241,20 @@ export class Authnz {
       // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
-      // So do its reads and reports of personal Dreamer proposals.
+      // So do its calls for Nocturne proposals.
       ((isGetOrHead || method === "PUT") &&
-        url.startsWith("/api/dreamer-device/")) ||
+        url.startsWith("/api/nocturne-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
-      // device key in-route, and sign-in start and poll carry a polling proof.
+      // device key or the CLI grant's connect token in-route.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||
+      // The CLI grant's connect token in the body: checked in-route.
+      (method === "POST" && url === DESKTOP_DEVICE_GRANT_PATH) ||
+      // Programs from before the one login still call these: they answer
+      // that the program needs an update.
       (method === "POST" &&
-        (url === DESKTOP_DEVICE_SIGN_IN_PATH ||
-          url === `${DESKTOP_DEVICE_SIGN_IN_PATH}/poll` ||
-          // The CLI grant's connect token in the body: checked in-route.
-          url === DESKTOP_DEVICE_GRANT_PATH)) ||
+        (url === RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH ||
+          url === `${RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH}/poll` ||
+          url === "/api/client-connections/poll")) ||
       // The download of the `archestra` program is not secret.
       (isGetOrHead && url.startsWith(`${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/`)) ||
       // Public connection-setup script endpoint: one-time token in URL, no session
@@ -302,6 +308,11 @@ export class Authnz {
       // The SPIFFE issuer's discovery document, key set and trust bundle are
       // public by design: verifiers fetch them to trust agents' JWT-SVIDs.
       (isGetOrHead && url.startsWith(`${SPIFFE_ISSUER_PATH}/`)) ||
+      // The issuers of agents' Workload Authorization Grants: public
+      // metadata and keys, like the SPIFFE issuer's.
+      (isGetOrHead &&
+        (url.startsWith(`${WORKLOAD_GRANT_ISSUER_PATH}/`) ||
+          url.startsWith(`${WORKLOAD_GRANT_ISSUER_METADATA_PATH}/`))) ||
       // This instance's OAuth Client ID Metadata Document: remote MCP
       // servers' authorization servers fetch it without credentials. It holds
       // no secret, only the client's name and redirect URI.

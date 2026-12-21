@@ -610,7 +610,7 @@ const WINDOW_DESCRIPTIONS: Record<LimitCleanupInterval, string> = {
   "1h": "in the last hour",
 };
 
-function formatWholeDollars(value: number): string {
+export function formatWholeDollars(value: number): string {
   return Number.isInteger(value)
     ? `$${value.toLocaleString("en-US")}`
     : formatCurrency(value);

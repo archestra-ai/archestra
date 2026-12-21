@@ -9,9 +9,12 @@ import {
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
-export function useChatOpsStatus() {
+export function useChatOpsStatus({
+  enabled = true,
+}: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["chatops", "status"],
+    enabled,
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getChatOpsStatus();
       throwOnApiError(error);

@@ -53,6 +53,7 @@
     "src/utils/schedule-trigger.ts",
     "src/utils/uuid.ts",
     // Files of these directories that layers.mjs pins to a higher layer.
+    "src/blob-providers/resolve.ts",
     "src/observability/index.ts",
     "src/observability/metrics/active-users.ts",
     "src/observability/metrics/agent-runtime-health.ts",

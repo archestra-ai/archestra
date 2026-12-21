@@ -24,10 +24,11 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
    python3 .github/scripts/stable-line.py plan --rc-tag platform-v1.5.0-rc.N
    python3 .github/scripts/stable-line.py cut  --rc-tag platform-v1.5.0-rc.N
    ```
-4. Approve the two PRs `cut` opens: `release/1.5` configuration and `main`'s `1.6.0-rc.1`. They merge on their own.
-5. Get the finished upgrade guide (`docs/pages/admin/upgrade-v1-4-to-v1-5.md`, no `draft: true`) onto `release/1.5`.
-6. Run `python3 .github/scripts/stable-line.py handoff --line 1.5` until it passes.
-7. When you are ready to announce, merge the `1.5.0` release PR and get the second approval.
+4. Add the three workload federation policies `cut` prints (an organization owner or App manager, in each App's settings → Credentials → Workload federation). `release/1.5`'s release runs cannot sign in without them.
+5. Approve the two PRs `cut` opens: `release/1.5` configuration and `main`'s `1.6.0-rc.1`. They merge on their own.
+6. Get the finished upgrade guide (`docs/pages/admin/upgrade-v1-4-to-v1-5.md`, no `draft: true`) onto `release/1.5`.
+7. Run `python3 .github/scripts/stable-line.py handoff --line 1.5` until it passes.
+8. When you are ready to announce, merge the `1.5.0` release PR and get the second approval.
 8. Approve the follow-up PRs that Release Finalize and Move Release Line open.
 
 ---
@@ -36,12 +37,38 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 ## How Releases Work
 
+**When tests run**
+
+GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
+
+Ordinary PR pushes skip the full application suite and platform production build. Changes to CI, container recipes or `platform/archestra-rs/Cargo.toml` run focused policy tests, including a check that both Docker build stages include every Rust workspace member.
+
+The queue runs static checks, policy checks, code generation and affected backend unit tests. Vitest traces imports from changed backend TypeScript files. Shared packages, native code, migrations, test setup, deleted modules or an empty selection trigger the full backend unit suite. Unrelated groups skip it. Import tracing can miss dynamic dependencies and files read at runtime.
+
+**On Pull Requests** also runs on the default branch nightly at 02:23 UTC. It runs full backend and frontend unit tests, PostgreSQL and native runtime tests, and Rust tests for the platform, desktop and AI Labs. A failure can surface after staging deployment. Each stable branch uses its own copy of the workflows for merge groups.
+
+For earlier feedback, run focused tests locally or add `run-e2e` to the PR. Remove and re-add the label to test a new commit. **Platform E2E Tests** runs nightly and on manual dispatch with additional Firefox, WebKit, SAML, recovery and musl coverage. Migration PRs trigger upgrade simulations. Changes to the proxy benchmarks, timing instrumentation, benchmark workflow or docs updater trigger **LLM Proxy Benchmark**. The daily AI agent benchmark uses the signed staging slim image by digest.
+
+**How changes reach staging**
+
+For deployable changes the `main` merge queue builds the `linux/amd64` `platform-slim` image in parallel with static checks. It reuses unchanged companion images only after verifying their signed provenance. Automatic staging builds have no source-map upload credentials. Manual development builds and releases still produce both platform variants. The last layer of the slim image holds the current frontend. The next build can fetch that layer by digest from a verified image so tabs opened before the rollout can still load their files.
+
+The required **Merge E2E Test Reports** check verifies the build result and saves every staging image digest in `staging-images-<attempt>`. Missing images or a failed upload block the merge. Retry the entire queue run because the tags and receipt are specific to the attempt. Changes confined to excluded tests, desktop sources, screenshot tooling or unrelated CI files skip staging. The desktop release lock, Helm chart and image recipes still trigger it.
+
+For a deployable push, **On commits to main** checks the exact SHA and the latest queue attempt.
+
+- With a valid receipt, it verifies every signed image against the workflow, SHA and run attempt before tagging any image for deployment.
+- With no queue run (for example, an admin bypass) or no staging receipt after a successful gate, it rebuilds on `main` using **Deploy Dev Platform Images**. This recovery builds images only. It does not run the release test suite.
+- A failed gate, mismatched attempt, expired or invalid receipt, failed verification or API error stops deployment. Investigate the failure before using manual recovery.
+
+Both paths serialize publication per SHA and skip the staging and demo rollout if a newer deployable change has landed. A manual dispatch of **On commits to main** on `main` rebuilds and deploys the current revision.
+
 - **RC:** merging the release PR on `main` publishes `X.Y.0-rc.N`.
 - **Stable:** merging the release PR on `release/X.Y` publishes `X.Y.Z`.
 - [Release Please](https://github.com/googleapis/release-please-action#supporting-multiple-release-branches) manages versions and changelogs. It counts only commits under `platform/`. GitHub Actions builds, scans, and publishes every artifact; never push images, publish charts, or move tags by hand.
 - `archestra/platform:latest` follows the newest published release, RCs included, and never moves backward. Every other image's `latest` moves only on stable releases, because stable platforms reference the agent images by that tag.
 - The platform image is on Docker Hub (`archestra/platform`). Companion and agent images publish to `ghcr.io/archestra-ai`. The Helm OCI chart is on GAR. Scanned OCI archives upload by immutable digest.
-- Publication: the **Release Please** run builds and scans, hands a request to archestra-ai/release-publisher, and ends. The publisher run waits (up to GitHub's 30 days) for a second Engineering member (not whoever merged or started the release run) to approve its `stable-release` environment, then pushes the public names. **Release Finalize** publishes the GitHub release once that publisher run succeeds (dispatched by the infra Release Gate, with a scheduled sweep as backup).
+- Publication: the **Release Please** run builds and scans, hands a request to archestra-ai/release-publisher, and ends. The publisher run waits (up to GitHub's 30 days) for a second Engineering member (not whoever merged or started the release run) to approve its `stable-release` environment, then pushes the public names. **Release Finalize** publishes the GitHub release once that publisher run succeeds (dispatched by the infra Archestra Release Gate, with a scheduled sweep as backup).
 - Until a release publishes, the required **Previous Release Published** check fails the next release PR on the same branch, and a comment names the draft it waits for. It re-runs once the release publishes or its draft is deleted.
 
 ## Release A Candidate
@@ -67,6 +94,7 @@ If a breaking commit makes Release Please propose a new major version during an 
 ### Backport Targets And Recovery
 
 - `.github/backport-targets.json` lists the branches that accept automatic backports. The automation reads it from the default branch, including for manual retries. Keep the release-line `docker` entries in `.github/dependabot.yml` on the same branches; `test_base_image_pins.py` fails until they agree. The nightly release image scan follows the list on its own.
+- The weekly **Docs Refresh** (docs screenshots and LLM proxy benchmark numbers) runs on `main` and starts a run on each listed branch that has `.github/workflows/docs-refresh.yml`. A listed line without that file is skipped, and its published docs (`/docs/vX.Y`) keep the screenshots and numbers it was cut with. A line cut from a `main` that has the workflow carries it.
 - A new line is enabled once the cut's `main` pull request merges (it adds the line after the supported one), not when `X.Y.0` publishes. Backports merged before `X.Y.0` publishes ship in `X.Y.1`: Release Please opens no new release PR on the line while its `release-as: X.Y.0` is set, and `Previous Release Published` holds the `X.Y.1` release PR until `X.Y.0` is out. A `backport release/X.Y` label added before the line is enabled stays: the five-minute schedule opens its backport once it is. Do not open those backports by hand.
 - Only merged PRs from branches in this repository that target the default branch are eligible. Fork PRs are not, including through retries.
 - Retry with **Open Backport PRs → Run workflow**: the merged main PR number and, optionally, one target. An existing backport PR (open or closed) is not duplicated or reopened, and an existing backport branch is never force-pushed or reset; investigate an unexpected one instead of deleting it.
@@ -108,6 +136,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
    - Creating the branch starts a **Release Please** run on it that fails its release policy check, because the branch still has main's RC configuration. That is expected and changes nothing.
    - Opens a PR to `release/1.5` (branch `automation/stable-cut-1.5`) with the **Stable cut** settings below and a new `platform/release-line.json` recording the cut. The file is under `platform/`, so Release Please opens the `1.5.0` release PR once it merges.
    - Opens a PR to `main` (branch `automation/release-as-1.6.0-rc.1`) with the **Next RC** `release-as`, a copy of each `release/1.4` Dependabot entry for `release/1.5`, and `release/1.5` added to `.github/backport-targets.json` after `release/1.4`, so `backport release/1.5` works as soon as it merges. Release Please renames main's open release PR to `1.6.0-rc.1`. **Do not merge main's release PR until this PR merges**: as another `1.5.0-rc` it would ship main commits that `release/1.5` lacks.
+   - Prints the workload federation policies `release/1.5` needs. The release workflows mint their GitHub App tokens without a stored key: each App (archestra-platform-releaser for Release Please and Release Finalize, archestra-automation-bot for Docs Refresh) trusts one workflow file on one branch, and policies have no API. **Before approving the PRs below**, an organization owner or App manager adds each printed policy in the App's settings (Credentials → Workload federation → New policy: repository `archestra`, the workflow file, branch `release/1.5`, the printed events). Without them every Release Please run on `release/1.5` fails at its token step with `401`. An App holds at most 10 policies, which fits main plus three lines during a cutover.
    - Both PRs are set to auto-merge. They change release configuration, so they need a Core reviewer's approval (ruleset "CI and release paths need a second approval").
    - Rerunning `cut` resumes: it keeps what exists and stops on anything it did not make. If it reports that a ruleset did not restore, dispatch the infra **Terraform apply** workflow for `github/org` before anything else.
 6. [ ] Until `1.5.0` publishes, automatic backports still target only `release/1.4`. Recreate every still-required `release/1.4` fix that merged after the cut as a `cherry-pick -x` PR to `release/1.5` from `backport/release-1.5/pr-<main PR>`, so `handoff` recognizes it.
@@ -122,7 +151,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
    ```
    - No `release/1.4` Release Please run is active, and no `1.4.Z` draft release awaits publication.
    - Every PR merged into `release/1.4` after the cut is on `release/1.5`: its source commit is in `release/1.5`'s history, or a `backport/release-1.5/pr-<N>` PR merged. Other PRs (hand-made backports, and Dependabot PRs merged before `release/1.5`'s own entries landed) are listed for you to check by hand; `handoff` does not block on them.
-   - Optional lock: move `"1.4"` from `mergeQueue` to `readOnly` in archestra-ai/infra, label that PR `terraform-allow-destroy` (it destroys the line's queue ruleset), merge, wait for the apply, and rerun `handoff`; it then closes `release/1.4`'s open PRs with an end-of-life comment. Left open, the line keeps its merge queue and open PRs.
+   - Optional lock: move `"1.4"` from `mergeQueue` to `readOnly` in archestra-ai/infra, label that PR `terraform-allow-destroy` (it destroys the line's queue ruleset), merge, wait for the apply, and rerun `handoff`; it then closes `release/1.4`'s open PRs with an end-of-life comment and prints `release/1.4`'s workload federation policies: delete them in each App's settings. Left open, the line keeps its merge queue and open PRs.
 10. [ ] When the operator says to publish, merge the `1.5.0` release PR through the queue, get the publisher approval, and complete **Verify Stable Publication**.
 
 **After publication (automatic; approve the PRs)**
@@ -131,6 +160,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
 - **Release Finalize** opens the PR removing the consumed `release-as` on `release/1.5` (patches continue at `1.5.1`), and does the same on `main` once `1.6.0-rc.1` publishes, which resumes rolling RCs.
 - **Move Release Line** opens the PR on `main` that leaves `release/1.5` alone in `.github/backport-targets.json` (backports, the nightly image scan, client-version updates) and removes the `release/1.4` Dependabot entries.
 - archestra.ai serves `/docs/v1.5` at the next `main` commit after the branch exists.
+- The next Monday's **Docs Refresh** opens `automation/docs-refresh/release/1.5`, once the Docs Refresh federation policy for `release/1.5` is in place. Its PR waits for review like any release-line change.
 
 ### Write The Upgrade Guide
 
@@ -169,8 +199,8 @@ Workflow changes reach a release branch only through its own PR; changing `main`
 
 ## Image CVE Gate
 
-- **Release PRs** (on `main` and `release/X.Y`) must pass image scanning before queue entry: Platform full/slim, MCP Server Base, and p4 Shim, built from that event's synthetic merge commit. A pass applies only to that head, base, and merge candidate. Any API, build, or scanner error, cancellation, or missing result blocks. Policy: fixable critical/high CVEs.
-- **Ordinary PRs and merge groups** report an explicit no-scan decision; their other checks are unchanged. For an ad hoc scan, dispatch **Docker Image Scanning** with the exact E2E image SHA.
+- **Platform release groups** on `main` and `release/X.Y` build and scan both architectures of every release image before merge. A pass applies to the combined candidate. An API, build or scanner error, cancellation or missing result blocks the release.
+- **PR pushes and ordinary merge groups** report an explicit no-scan decision. The staging build runs independently. For an ad hoc scan, dispatch **Docker Image Scanning** with the exact E2E image SHA.
 - **Release builds** scan the exact per-architecture digests of every published image (Platform, MCP, p4, Sandbox Base, Agent Catalog) before tagging. Digests must come from the same run and source revision with the full architecture set; nothing reuses earlier images or scans. A failure blocks that image's tag and the GitHub release; sibling images and the prerelease chart may already exist, so recover in the same run (see **Troubleshooting**).
 
 ### Catch Findings Before A Release
@@ -191,7 +221,7 @@ Every deployed stable version must upgrade cleanly to the next patch, to any lat
 
 - **Pre-1.3 lines (`release/1.2` and earlier) and un-injected branches:** must remain a timestamp-ordered prefix of `main`'s migration history; stable fixes there ship without schema migrations.
 - **`release/1.3+` occasional migration backports (including different backports across `1.3`, `release/1.4`, `release/1.5`):** allowed once the migration-backport infrastructure PR has been backported onto the target `release/X.Y` branch, when the migration landed on `main` first, is strictly expand-only (never `allow-breaking`) and commutes with skipped `main` migrations, keeps byte-identical SQL (same SHA-256 hash as `main`), and regenerates branch-local Drizzle snapshots + compact fork-gap timestamps (`maxPriorWhen + 1`) on the stable branch via `pnpm --dir backend db:backport-migration`. Adding `backport release/X.Y` requires no additional label: when a PR touches database schemas or migrations, **Open Backport PRs** automatically hands it to the Backport Fixer agent, which runs `db:backport-migration` instead of pushing a raw cherry-pick.
-- **Checks:** `.github/workflows/database-migration-checks.yml` (**Database Migration & Backport Checks**) runs on `pull_request` (including `labeled`/`unlabeled`) and `merge_group` before merging: it enforces the `release/1.3+` floor on `main` PRs touching database schemas/migrations, runs static cross-track upgrade & fork-gap checks (`check-migration-upgrades.py`), Drizzle journal/SQL lint (`check:migrations`), PGlite released-tag upgrade replays (`test:migration-upgrades`), and real PostgreSQL 18 (`pgvector/pgvector:pg18`) `migrate-with-lock.mjs` verification plus pre-merge backport simulation (`check:migration-backports:postgres`) onto every `backport release/X.Y` target, requiring 100% `pg_catalog` convergence (tables, columns, constraints, indexes, enums, views, triggers, functions), zero invalid concurrent indexes, zero duplicate migration hashes, and surviving data. Release creation repeats the upgrade check.
+- **Checks** in `.github/workflows/database-migration-checks.yml` enforce the `release/1.3+` floor for backport labels on `main` PRs that touch database schemas or migrations. PRs that change schemas, migrations or migration tooling and every platform release group run PGlite released-tag replays (`test:migration-upgrades`) and PostgreSQL 18 verification (`check:migration-backports:postgres`). Each labeled target gets a backport simulation. Ordinary queue groups check labels, static upgrade paths, the Drizzle journal and SQL without repeating the database replays.
 - **Repairing a shipped gap or non-commuting SQL:** add a new idempotent repair migration on `main`, newer than both histories, covering every skipped or diverged change and preserving values on already-migrated databases. Register its SQL hashes in `backend/src/database/migrations/upgrade-repairs.json`, test it with `test:migration-upgrades`, and land it on `main` before merging the affected stable change.
 - Never edit shipped migration SQL, renumber shipped timestamps, or rewind a database's migration ledger.
 
@@ -199,7 +229,7 @@ See [migration upgrade checks](../backend/src/database/migrations/README.md) for
 
 ## Troubleshooting
 
-- **Build failure:** use **Re-run all jobs** on the same run (or the Release Gate message's *Retry*), never **Re-run failed jobs**: digests and candidate selections are per-attempt artifacts, so a partial re-run fails with `Incomplete release digest set`. A full re-run promotes the same queue-scanned archives again without rebuilding, while that scan is under 24 hours old.
+- **Build failure:** use **Re-run all jobs** on the same run (or the Archestra Release Gate message's *Retry*), never **Re-run failed jobs**: digests and candidate selections are per-attempt artifacts, so a partial re-run fails with `Incomplete release digest set`. A full re-run promotes the same queue-scanned archives again without rebuilding, while that scan is under 24 hours old.
 - **Release PR dropped from the queue, or Release Please fails with `Error updating ref heads/release-please--…`:** Release Please cannot push to a release PR's branch while that PR waits in the merge queue. A commit landing on the branch meanwhile fails that Release Please run and leaves the queued PR stale, and the queue then drops it. Take the PR out of the queue if it is still there, re-run the failed Release Please run (all jobs), confirm the PR now sits on the branch head and lists the new commits, then queue it again.
 - **No release PR after a change outside `platform/`:** Release Please logs `No commits for path: platform, skipping`. Merge a small change under `platform/` to the branch.
 - **Qualification fails before merging:** fix the candidate first. If a failed build already created an unpublished draft, abandon it as below.

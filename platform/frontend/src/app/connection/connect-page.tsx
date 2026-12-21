@@ -18,10 +18,14 @@
 // says why the request cannot be approved, and nothing on the page speaks of
 // connected agents. A request that is gone (answered, or past its time) is
 // no request: the address loses it, and the page is the usual one.
+//
+// After the approval the browser goes to the app on the computer, which sends
+// it straight back here with how it ended (`?signIn=approved` or `=denied`):
+// the page then says the computer is connected while it connects its agents.
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -40,13 +44,30 @@ import {
   CONNECTION_REQUEST_EXPIRED,
   useSignInRequestProblem,
 } from "./_parts/sign-in-approval";
+import {
+  approvedComputer,
+  forgetApprovedComputer,
+  rememberApprovedComputer,
+  SignedInNotice,
+  signInLandingOf,
+} from "./_parts/signed-in-landing";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
 export function ConnectPage() {
   usePageTitle("Connect");
   const appName = useAppName();
   const overview = useConnectOverview();
-  const signInRequest = useSearchParams().get("connectRequest");
+  const searchParams = useSearchParams();
+  const signInRequest = searchParams.get("connectRequest");
+  // How the app on the computer sent the browser back, read once: the
+  // address loses it right away.
+  const [landing] = useState(() => signInLandingOf(searchParams.get("signIn")));
+  // The computer that just signed in, when the browser came back from it.
+  const [landed, setLanded] = useState<ApprovedComputer | null>(() =>
+    landing === "approved"
+      ? (approvedComputer() ?? { name: null, platform: null })
+      : null,
+  );
   // Same access as the Usage page it links to.
   const { data: canSeeStatistics } = useHasPermissions(
     requiredPagePermissionsMap["/usage"] ?? {},
@@ -54,9 +75,11 @@ export function ConnectPage() {
   const router = useRouter();
   // The person approved it here: the app on that computer signs in a moment
   // later.
-  const [approved, setApproved] = useState<ApprovedComputer | null>(null);
+  const [approved, setApproved] = useState<ApprovedComputer | null>(landed);
   const onApproved = (computer: ApprovedComputer) => {
     setApproved(computer);
+    // For the page the app sends this tab back to.
+    rememberApprovedComputer(computer);
     // The request is answered: the address is the page's own again.
     router.replace("/connection");
   };
@@ -67,6 +90,16 @@ export function ConnectPage() {
     const timer = setTimeout(() => setApproved(null), CONNECTING_FOR_MS);
     return () => clearTimeout(timer);
   }, [approved]);
+  // Back from the app: its agents arrive within seconds, so the page asks
+  // for them often for a while. Once per load.
+  const watchForApp = useRef(overview.watchForApp);
+  watchForApp.current = overview.watchForApp;
+  useEffect(() => {
+    if (!landing) return;
+    forgetApprovedComputer();
+    if (landing === "approved") watchForApp.current({ soon: true });
+    router.replace("/connection");
+  }, [landing, router]);
   const onConnected = useCallback(() => {
     if (overview.appSignedIn) setApproved(null);
   }, [overview.appSignedIn]);
@@ -111,10 +144,20 @@ export function ConnectPage() {
         )}
       </header>
 
-      {overview.loading ? (
+      {/* A sign-in request shows its approval at once: the card needs only
+          the request, which loads beside the rest. The page waits for the
+          rest only without one. */}
+      {overview.loading && !pendingRequest ? (
         <LoadingState />
       ) : signedIn ? (
         <div className="mt-8 space-y-10">
+          {landed && (
+            <SignedInNotice
+              computer={landed}
+              appName={appName}
+              onDismiss={() => setLanded(null)}
+            />
+          )}
           {/* The computers first: the app's sign-in on each is what the
               rest of the page comes from. */}
           <DevicesTable
@@ -139,13 +182,18 @@ export function ConnectPage() {
             overview={overview}
             appName={appName}
             signInRequest={pendingRequest}
+            denied={landing === "denied"}
             onApproved={onApproved}
           />
-          <ReadyTiles
-            overview={overview}
-            connected={false}
-            onBrowse={(tab) => setBrowse({ tab, agent: null })}
-          />
+          {overview.loading ? (
+            <Skeleton className="h-32 rounded-2xl" />
+          ) : (
+            <ReadyTiles
+              overview={overview}
+              connected={false}
+              onBrowse={(tab) => setBrowse({ tab, agent: null })}
+            />
+          )}
           {/* A computer from before the app's own sign-in: the reader can
               still revoke it. Never on the page of a sign-in request. */}
           {!pendingRequest && <DevicesTable />}
@@ -168,4 +216,4 @@ function LoadingState() {
 
 // ===
 
-const CONNECTING_FOR_MS = 30_000;
+export const CONNECTING_FOR_MS = 30_000;

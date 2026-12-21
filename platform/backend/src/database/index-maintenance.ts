@@ -140,13 +140,28 @@ export async function createMcpServerIndexes(
  * Built the same way as {@link createAgentToolsIndexes}: concurrently, so
  * proxy writes to interactions are never blocked.
  *
- * Also the partial index behind "the LLM calls sent with these passthrough
- * keys": `interactions (passthrough_virtual_key_id) WHERE
- * passthrough_virtual_key_id IS NOT NULL`. The Connect page attributes a call
- * sent with a passthrough key to the key's author, and finds the calls of the
- * keys a user authored through it; without it, every Connect page load scans
- * the window's interactions. It also serves the ON DELETE SET NULL lookup when
- * a virtual key is deleted. Partial, as most calls carry no passthrough key.
+ * Also the partial index behind "the LLM calls sent with this passthrough
+ * key": `interactions (passthrough_virtual_key_id) WHERE
+ * passthrough_virtual_key_id IS NOT NULL`. It serves the ON DELETE SET NULL
+ * lookup when a virtual key is deleted, which without it scans the table.
+ * Partial, as most calls carry no passthrough key.
+ *
+ * And those calls in time order, without runs: `interactions
+ * (passthrough_virtual_key_id, created_at) INCLUDE (...) WHERE
+ * passthrough_virtual_key_id IS NOT NULL AND run_id IS NULL`. The Connect page
+ * attributes a call sent with a passthrough key to the key's author, and reads
+ * the last 30 days of the keys a user authored through it, index-only, instead
+ * of every call those keys ever made. It cannot take over from the index
+ * above: that lookup needs the runs' calls too, and carrying run_id instead of
+ * filtering on it would put two ids of the caller's choice in one index row,
+ * which fails the write when they are long together (2704 bytes at most).
+ *
+ * And the partial index of a person's own calls in time order: `interactions
+ * (user_id, created_at) INCLUDE (...) WHERE run_id IS NULL`. The Connect
+ * page's "Last active" (`ConnectedClientModel.getLastSeenForUser`) reads a
+ * person's last 30 days of LLM calls through it, index-only, instead of every
+ * call they ever made through `interactions_user_id_idx`. Agent Runtime runs
+ * are left out, as that read leaves them out.
  *
  * And the partial index of calls whose media cost is unavailable:
  * `interactions (created_at, id) WHERE response->'__mediaUsage'->>
@@ -165,6 +180,25 @@ export async function createInteractionsIndexes(
   return ensureMaintainedIndexes({
     indexes: INTERACTIONS_INDEXES,
     lockKey: INTERACTIONS_INDEX_LOCK,
+    options,
+  });
+}
+
+/**
+ * Build the partial index of a person's own gateway calls in time order:
+ * `mcp_tool_calls (user_id, created_at) INCLUDE (...) WHERE run_id IS NULL`,
+ * the gateway half of the Connect page's "Last active", as
+ * {@link createInteractionsIndexes} builds the LLM half. Every gateway tool
+ * call writes a row, so it is built the same way: concurrently, on a
+ * dedicated connection, under its own advisory lock, checked rather than
+ * trusted, and retried on the next boot after a failure.
+ */
+export async function createMcpToolCallsIndexes(
+  options: IndexMaintenanceOptions = {},
+): Promise<Record<string, MaintainedIndexResult>> {
+  return ensureMaintainedIndexes({
+    indexes: MCP_TOOL_CALLS_INDEXES,
+    lockKey: MCP_TOOL_CALLS_INDEX_LOCK,
     options,
   });
 }
@@ -351,14 +385,44 @@ const INTERACTIONS_INDEXES: readonly MaintainedIndex[] = [
   },
   {
     table: "interactions",
+    name: "interactions_passthrough_key_activity_idx",
+    columns: ["passthrough_virtual_key_id", "created_at"],
+    include: ["external_agent_id", "profile_id", "source"],
+    predicate:
+      "((passthrough_virtual_key_id IS NOT NULL) AND (run_id IS NULL))",
+  },
+  {
+    table: "interactions",
     name: "interactions_media_cost_unavailable_idx",
     columns: ["created_at", "id"],
     predicate:
       "(((response -> '__mediaUsage'::text) ->> 'costAvailable'::text) = 'false'::text)",
   },
   MODEL_HISTORY_INDEX,
+  {
+    table: "interactions",
+    name: "interactions_user_activity_idx",
+    columns: ["user_id", "created_at"],
+    include: [
+      "external_agent_id",
+      "profile_id",
+      "source",
+      "passthrough_virtual_key_id",
+    ],
+    predicate: "(run_id IS NULL)",
+  },
 ];
 const INTERACTIONS_INDEX_LOCK = "index-maintenance:interactions";
+const MCP_TOOL_CALLS_INDEXES: readonly MaintainedIndex[] = [
+  {
+    table: "mcp_tool_calls",
+    name: "mcp_tool_calls_user_activity_idx",
+    columns: ["user_id", "created_at"],
+    include: ["oauth_client_id", "agent_id", "source", "auth_method"],
+    predicate: "(run_id IS NULL)",
+  },
+];
+const MCP_TOOL_CALLS_INDEX_LOCK = "index-maintenance:mcp_tool_calls";
 // The concurrent build and drop wait for every older transaction to finish,
 // and lock_timeout bounds those waits too. A short bound fails the build
 // behind any long transaction and leaves an invalid index that every write

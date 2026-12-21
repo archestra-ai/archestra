@@ -25,7 +25,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use crate::connect::{Computer, FIXTURES};
-use crate::mock_deployment::{APPROVAL_PATH, MockDeployment, USER_CODE};
+use crate::mock_deployment::{APPROVAL_PATH, MockDeployment};
 
 const EVERYTHING: &str = "claude-code-all-macos.json";
 const FIXTURE_ORIGIN: &str = "https://archestra.example.com";
@@ -622,7 +622,18 @@ fn a_run_connects_the_ticked_apps_with_one_approval() {
         std::slice::from_ref(&approval_url)
     );
     assert!(text.contains(&approval_url));
-    assert!(text.contains(&format!("Make sure the code {USER_CODE} matches")));
+    assert!(!text.contains("code"), "no code to compare: {text}");
+    // The request names this computer's loopback address and a challenge,
+    // and the code the browser brought back goes with the verifier.
+    let (redirect, challenge, _) = world.mock.loopbacks()[0].clone();
+    assert!(redirect.starts_with("http://127.0.0.1:"), "{redirect}");
+    let exchange = &world.mock.exchanges()[0];
+    assert_eq!(
+        archestra_desktop::loopback::challenge_of(
+            exchange["codeVerifier"].as_str().expect("the verifier")
+        ),
+        challenge
+    );
     assert_eq!(machine.installs.get(), 1);
 
     // The app is set up, and Archestra knows it.
@@ -695,6 +706,109 @@ fn a_run_connects_the_ticked_apps_with_one_approval() {
 /// A plugin that does not install is a warning, and the run goes on: the
 /// summary then says that the part needs a manual step, never that it is
 /// installed.
+/// `archestra login` on a computer with no app it can connect: the computer
+/// signs in alone, and the run ends as any login that went well. The
+/// program is installed, the deployment is kept as the connected context,
+/// and the MCP bridge links with the sign-in, with no approval of its own.
+#[test]
+fn a_login_with_no_app_to_connect_signs_in_installs_and_links_the_bridge() {
+    let world = World::new();
+    let mut no_app = manifest();
+    for app in no_app["apps"].as_array_mut().expect("the apps") {
+        app["enabled"] = json!(false);
+    }
+    no_app["cliGrant"] = json!(true);
+    no_app["grantDevice"] = json!(true);
+    world.mock.set_manifest(no_app);
+    world.mock.decide("approved", 2);
+    let (mut person, machine) = (Person::default(), Machine::default());
+
+    let exit = world.connect(
+        world.args(ConnectArgs {
+            login: true,
+            yes: true,
+            ..ConnectArgs::default()
+        }),
+        &mut person,
+        &machine,
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Done, "{text}\n{:?}", person.warned);
+
+    // One sign-in with no app, then the grant.
+    assert_eq!(world.mock.starts()[0]["clients"], json!([]));
+    assert_eq!(world.mock.grant_redeems(), 1);
+    assert!(text.contains("Signed in as ada@example.com"), "{text}");
+    // Installed, as any login.
+    assert_eq!(machine.installs.get(), 1);
+    // The deployment is the connected context: commands use it from now on.
+    let contexts = contexts::load(&world.computer.home())
+        .ready()
+        .expect("contexts");
+    assert_eq!(
+        contexts
+            .connected()
+            .map(|context| context.base_url.as_str()),
+        Some(world.mock.base_url.as_str())
+    );
+    // The bridge links with the sign-in: one device, no key, started.
+    let links = world.mock.device_links();
+    assert_eq!(links.len(), 1, "{links:?}");
+    assert_eq!(links[0]["withoutKey"], json!(true));
+    assert_eq!(
+        machine
+            .bridge
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("start"))
+            .count(),
+        1,
+        "{:?}",
+        machine.bridge.calls()
+    );
+}
+
+/// The same login on a computer whose connected context is another
+/// deployment: this one becomes the connected context, so commands use it,
+/// and its MCP bridge links. The other context stays, disconnected.
+#[test]
+fn a_login_with_no_app_to_connect_makes_its_deployment_the_connected_one() {
+    let world = World::new();
+    let home = world.computer.home();
+    let mut contexts = contexts::Contexts::empty();
+    let other = contexts.add("https://other.example.com", Some("other"));
+    contexts.current = Some(other.clone());
+    contexts::save(&home, &contexts).expect("save");
+    let mut no_app = manifest();
+    for app in no_app["apps"].as_array_mut().expect("the apps") {
+        app["enabled"] = json!(false);
+    }
+    no_app["cliGrant"] = json!(true);
+    no_app["grantDevice"] = json!(true);
+    world.mock.set_manifest(no_app);
+    world.mock.decide("approved", 2);
+    let (mut person, machine) = (Person::default(), Machine::default());
+
+    let exit = world.connect(
+        world.args(ConnectArgs {
+            login: true,
+            yes: true,
+            ..ConnectArgs::default()
+        }),
+        &mut person,
+        &machine,
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Done, "{text}\n{:?}", person.warned);
+
+    let contexts = contexts::load(&home).ready().expect("contexts");
+    let connected = contexts.connected().expect("a connected context");
+    assert_eq!(connected.base_url, world.mock.base_url);
+    assert_ne!(connected.id, other);
+    assert!(contexts.by_id(&other).is_some(), "the other context stays");
+    assert_eq!(world.mock.device_links().len(), 1);
+}
+
 #[test]
 fn a_plugin_that_does_not_install_needs_a_manual_step_in_the_summary() {
     let world = World::new();
@@ -869,6 +983,7 @@ fn a_computer_from_before_contexts_uses_the_archestra_of_its_bridge() {
         base_url: world.mock.base_url.clone(),
         tunnel_id: "tunnel_abc".to_owned(),
         api_key: "archestra_dev_key".to_owned(),
+        grant: false,
     })
     .save(&layout::bridge_config_path(&world.computer.home()))
     .expect("bridge config");
@@ -996,7 +1111,7 @@ fn a_run_with_no_person_opens_the_approval_page_and_signs_in_with_no_terminal() 
     let approval_url = format!("{}{APPROVAL_PATH}", world.mock.base_url);
     assert_eq!(*machine.opened.borrow(), [approval_url]);
     let text = person.text();
-    assert!(text.contains(&format!("Make sure the code {USER_CODE} matches")));
+    assert!(!text.contains("Make sure the code"), "{text}");
     // With no person to ask, the sign-in runs with no terminal: no
     // question, and no command for a terminal in what it says.
     assert!(machine.sign_ins.borrow().is_empty());
@@ -1257,24 +1372,16 @@ fn a_connect_with_no_sign_in_still_signs_out_and_the_sign_in_alone_asks_nothing(
 }
 
 #[test]
-fn a_deployment_that_restarts_during_the_wait_is_waited_for() {
-    // A few polls with no answer, or with 502, 503 or 504, pass.
+fn an_exchange_that_fails_changes_nothing() {
     let world = World::new();
-    world.mock.answer_polls_busy(3);
-    let (mut person, machine) = (Person::away(), Machine::default());
-    let args = world.args(named("claude-code"));
-    assert_eq!(world.connect(args, &mut person, &machine), Exit::Done);
-    assert!(world.receipt().is_some());
-
-    // A deployment that stays down ends the run, with nothing changed.
-    let world = World::new();
-    world.mock.answer_polls_busy(100);
+    world.mock.refuse_exchange(StatusCode::SERVICE_UNAVAILABLE);
     let (mut person, machine) = (Person::away(), Machine::default());
     let args = world.args(named("claude-code"));
     assert_eq!(world.connect(args, &mut person, &machine), Exit::Failed);
     let warned = person.warned.join("\n");
     assert!(warned.contains("(503)"), "{warned}");
     assert!(warned.contains("Nothing was changed."), "{warned}");
+    assert!(world.mock.redeemed().is_empty());
     assert_eq!(world.computer.tree(), world.before);
 }
 
@@ -1864,12 +1971,16 @@ fn an_app_that_was_removed_shows_its_setup_left_behind_and_a_disconnect_removes_
         json!({})
     );
     let installed = world.computer.json(&plugins.join("installed_plugins.json"));
+    // By name: on Unix serde_json keeps the order of the file (a crate of the
+    // local app turns on its `preserve_order`), elsewhere it sorts.
+    let mut names: Vec<&String> = installed["plugins"]
+        .as_object()
+        .expect("plugins")
+        .keys()
+        .collect();
+    names.sort();
     assert_eq!(
-        installed["plugins"]
-            .as_object()
-            .expect("plugins")
-            .keys()
-            .collect::<Vec<_>>(),
+        names,
         [
             "Acme Review@acme-skills",
             "acme-skills@acme-skills",
@@ -1933,6 +2044,7 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         let output = Command::new(program)
             .args(args)
             .env_clear()
+            .env("ARCHESTRA_CLI_CREDENTIAL_STORE", "file")
             .env("HOME", &home)
             .env("PATH", &path)
             .stdin(Stdio::null())

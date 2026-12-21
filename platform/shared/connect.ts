@@ -419,6 +419,12 @@ export const ConnectManifestSchema = z.object({
    */
   startFields: z.array(z.enum(["exclude"])),
   /**
+   * The optional fields that `POST /api/client-connections/grant` takes. A
+   * program sends `lifetimeSeconds` only when it is listed: a deployment of
+   * before has no such field and gives every grant the same lifetime.
+   */
+  grantFields: z.array(z.enum(["lifetimeSeconds"])).optional(),
+  /**
    * This deployment gives a redeemed setup's fresh plan for the setup's
    * token (`POST /api/client-connections/refresh`) and takes the outcome
    * `disconnected` in a result. A deployment of before has no such field:
@@ -432,6 +438,14 @@ export const ConnectManifestSchema = z.object({
    * a program of before ignores it.
    */
   cliGrant: z.boolean().optional(),
+  /**
+   * The MCP bridge, the session uploads and the Nocturne polls of the program
+   * authenticate with the `connect` tokens of its CLI grant, and its device
+   * has no key of its own (`POST /api/desktop-devices/grant` with
+   * `withoutKey`): one credential for everything. Optional: a deployment of
+   * before has no such field, and its program keeps a device key.
+   */
+  grantDevice: z.boolean().optional(),
   /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
@@ -593,13 +607,6 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
 
 /** The first program version with `connect`; the Connect page shows its commands from it on. */
 export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
-
-/**
- * The first program version that opens `archestra://` links, which it
- * registers on its first run. The Connect page and the Disconnect dialog offer
- * the links from it on.
- */
-export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
 
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<

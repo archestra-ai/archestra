@@ -9,7 +9,7 @@ ARG DOCKER_CLI_COMMIT=5927d80c76b3ce5cf782be818922966e8a0d87a3
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:8b95a5e0101b0561f92ebfeada8f19e3e699d778a70891a3927b4f3e0f329c37 AS go-builder-base
+FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:e01e5cd7cc00a180e4ffe5db4be0c3c4b5a537e255ed6d4964e27951dd823786 AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
@@ -117,7 +117,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # framework-neutral IL (net472 assemblies zipped into a .mfappx), so the
 # stage always runs on the build platform — never under target-arch
 # emulation — and the same bytes land in every target arch.
-FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:9a08415cb0087d974160b725569e3991aad1754d265b015f91c683873e55a506 AS vaf-add-on-builder
+FROM --platform=$BUILDPLATFORM dhi.io/dotnet:8.0-sdk-alpine3.23@sha256:bff69c02a9c4fa23668396e92c1f67c9dfb7cd05f248f735302d225643a3905f AS vaf-add-on-builder
 WORKDIR /src
 COPY backend/src/knowledge-base/connectors/mfiles/vaf-add-on/ ./
 # The csproj's packaging target writes exactly one versioned
@@ -151,7 +151,7 @@ RUN --mount=type=cache,id=nuget,target=/root/.nuget/packages \
 # The script uses paths relative to / so that
 # .github/scripts/test_desktop_image_stage.py can run it in a directory
 # of its own.
-FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS desktop-release
+FROM --platform=$BUILDPLATFORM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS desktop-release
 WORKDIR /
 COPY desktop/release.lock.json ./release.lock.json
 RUN <<'ARCHESTRA_CLI_RELEASE'
@@ -220,7 +220,7 @@ rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json
 ARCHESTRA_CLI_RELEASE
 
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS base
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS base
 
 # Enable pnpm
 ENV PNPM_HOME="/pnpm"
@@ -245,7 +245,7 @@ COPY frontend/package.json frontend/
 COPY shared/package.json shared/
 COPY archestra-rs/napi-loader/package.json archestra-rs/napi-loader/
 COPY archestra-rs/app-runtime-rs/package.json archestra-rs/app-runtime-rs/
-COPY archestra-rs/dreamer-rs/package.json archestra-rs/dreamer-rs/
+COPY archestra-rs/nocturne-rs/package.json archestra-rs/nocturne-rs/
 COPY archestra-rs/image-rs/package.json archestra-rs/image-rs/
 COPY archestra-rs/openappa-rs/package.json archestra-rs/openappa-rs/
 COPY archestra-rs/router-rs/package.json archestra-rs/router-rs/
@@ -283,30 +283,31 @@ ARG TARGETARCH
 COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
-COPY archestra-rs/dreamer-core/Cargo.toml ./archestra-rs/dreamer-core/
-COPY archestra-rs/dreamer-curator-agent/Cargo.toml ./archestra-rs/dreamer-curator-agent/
-COPY archestra-rs/dreamer-local/Cargo.toml ./archestra-rs/dreamer-local/
-COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
+COPY archestra-rs/nocturne-core/Cargo.toml ./archestra-rs/nocturne-core/
+COPY archestra-rs/nocturne-curator-agent/Cargo.toml ./archestra-rs/nocturne-curator-agent/
+COPY archestra-rs/nocturne-local/Cargo.toml ./archestra-rs/nocturne-local/
+COPY archestra-rs/nocturne-rs/Cargo.toml archestra-rs/nocturne-rs/build.rs ./archestra-rs/nocturne-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
+COPY archestra-rs/local-server/Cargo.toml ./archestra-rs/local-server/
 COPY archestra-rs/openappa-rs/Cargo.toml archestra-rs/openappa-rs/build.rs ./archestra-rs/openappa-rs/
 COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs nocturne-core nocturne-curator-agent nocturne-local nocturne-rs image-core image-rs local-server openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
-    printf 'fn main() {}\n' > archestra-rs/dreamer-curator-agent/src/main.rs && \
-    printf 'fn main() {}\n' > archestra-rs/dreamer-local/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/nocturne-curator-agent/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/nocturne-local/src/main.rs && \
     cd archestra-rs && \
     case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    for package in app_runtime_rs dreamer_rs dreamer-curator-agent image_rs openappa_rs router_rs; do \
+    for package in app_runtime_rs nocturne_rs nocturne-curator-agent image_rs openappa_rs router_rs; do \
       cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
@@ -318,7 +319,7 @@ FROM rust-builder-base AS builder-base
 # backend/frontend/shared changes can reuse the exported N-API build layer.
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/archestra-rs/app-runtime-rs/node_modules ./archestra-rs/app-runtime-rs/node_modules
-COPY --from=deps /app/archestra-rs/dreamer-rs/node_modules ./archestra-rs/dreamer-rs/node_modules
+COPY --from=deps /app/archestra-rs/nocturne-rs/node_modules ./archestra-rs/nocturne-rs/node_modules
 COPY --from=deps /app/archestra-rs/image-rs/node_modules ./archestra-rs/image-rs/node_modules
 COPY --from=deps /app/archestra-rs/openappa-rs/node_modules ./archestra-rs/openappa-rs/node_modules
 COPY --from=deps /app/archestra-rs/router-rs/node_modules ./archestra-rs/router-rs/node_modules
@@ -327,13 +328,15 @@ COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/napi-loader ./archestra-rs/napi-loader
 COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
-COPY archestra-rs/dreamer-core ./archestra-rs/dreamer-core
-COPY archestra-rs/dreamer-curator-agent ./archestra-rs/dreamer-curator-agent
+COPY archestra-rs/nocturne-core ./archestra-rs/nocturne-core
+COPY archestra-rs/nocturne-curator-agent ./archestra-rs/nocturne-curator-agent
 # A local-only CLI; the image does not build it, but the workspace lists it.
-COPY archestra-rs/dreamer-local ./archestra-rs/dreamer-local
-COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
+COPY archestra-rs/nocturne-local ./archestra-rs/nocturne-local
+COPY archestra-rs/nocturne-rs ./archestra-rs/nocturne-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs
+# The desktop app's local server; the image does not build it, but the workspace lists it.
+COPY archestra-rs/local-server ./archestra-rs/local-server
 COPY archestra-rs/openappa-rs ./archestra-rs/openappa-rs
 COPY archestra-rs/router-core ./archestra-rs/router-core
 COPY archestra-rs/router-rs ./archestra-rs/router-rs
@@ -343,7 +346,7 @@ COPY archestra-rs/router-rs ./archestra-rs/router-rs
 # so ordinary application source changes no longer recompile Rust. Touch real
 # sources after importing dummy-crate fingerprints so Cargo always recompiles
 # local crates while retaining the manifest-keyed dependency artifacts.
-# The Dreamer's curator agent is a plain binary, not an addon: it is copied out
+# The Nocturne's curator agent is a plain binary, not an addon: it is copied out
 # of the bind-mounted target to /app/bin, which the runtime stage takes.
 ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cargo/registry \
@@ -351,7 +354,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     find archestra-rs -type f -path '*/src/*.rs' -exec touch {} + && \
     pnpm --filter @archestra/app-runtime-rs \
-         --filter @archestra/dreamer-rs \
+         --filter @archestra/nocturne-rs \
          --filter @archestra/image-rs \
          --filter @archestra/openappa-rs \
          --filter @archestra/router-rs build && \
@@ -361,29 +364,32 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     (cd archestra-rs && cargo build --release --locked \
-      --target "${RUST_TARGET}" -p dreamer-curator-agent) && \
-    install -D -m 0755 "archestra-rs/target/${RUST_TARGET}/release/dreamer-curator-agent" \
-      /app/bin/dreamer-curator-agent
+      --target "${RUST_TARGET}" -p nocturne-curator-agent) && \
+    install -D -m 0755 "archestra-rs/target/${RUST_TARGET}/release/nocturne-curator-agent" \
+      /app/bin/nocturne-curator-agent
 
-# VERSION is intentionally declared after the native RUN. Build args implicitly
-# participate in following RUN cache keys, and every staging commit has a new
-# VERSION even when the Rust workspace is unchanged.
-ARG VERSION=dev
-
+# Keep VERSION and the application sources off the deployment path. pnpm
+# needs the actual workspace packages, including the compiled native addons
+# and their nested loader, even when neither application has been built yet.
 COPY --from=deps /app/backend/node_modules ./backend/node_modules
 COPY --from=deps /app/frontend/node_modules ./frontend/node_modules
 COPY --from=deps /app/shared/node_modules ./shared/node_modules
-COPY turbo.json ./
-COPY vitest.resources.ts ./
-COPY Tiltfile .env.example ./
-COPY scripts ./scripts
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
 COPY patches ./patches
-COPY backend ./backend
-COPY frontend ./frontend
 COPY shared ./shared
 
-# VERSION is exported as env var for child processes (used by Sentry source map upload)
-ENV VERSION=${VERSION}
+FROM builder-base AS backend-deploy
+# All backend package files except dist, which both images add separately.
+# Let pnpm apply the package's exclusions (notably the schema snapshots).
+COPY backend/scripts ./backend/scripts
+COPY backend/drizzle.config.ts ./backend/
+COPY backend/src/database/migrations ./backend/src/database/migrations
+# --legacy keeps local workspace symlinks usable for native watch builds.
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
+    pnpm deploy --filter=@backend --prod --legacy /prod/backend
+COPY docker/scripts/prune-backend-deploy.mjs /tmp/prune-backend-deploy.mjs
+RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 
 FROM builder-base AS rust-napi-musl-smoke
 # Reuse manifest-keyed release dependencies, plus local cargo caches for the
@@ -394,69 +400,46 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     --mount=type=cache,id=rust-napi-debug,target=/app/archestra-rs/target/debug \
-    pnpm --filter @archestra/app-runtime-rs --filter @archestra/dreamer-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
+    pnpm --filter @archestra/app-runtime-rs --filter @archestra/nocturne-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
 
-# <----- Builder stage ----->
-FROM builder-base AS builder
+FROM builder-base AS app-build
+COPY turbo.json vitest.resources.ts Tiltfile .env.example ./
+COPY scripts ./scripts
 
-# Use Docker secrets to securely pass various sensitive environment variables during build
-# These environment variables are NOT persisted in the final image
-#
-# SENTRY_AUTH_TOKEN is used by backend/frontend builds to upload source maps
-# SENTRY_URL points to the EU region where the archestra org is hosted
-#
-# https://docs.docker.com/build/building/secrets/#using-build-secrets
-# https://docs.docker.com/build/building/secrets/#target
-# Native artifacts were built in builder-base before application source was
-# copied. Include shared's synthetic build task so its source remains in the
-# backend/frontend Turbo cache keys while excluding the four N-API tasks.
+# The server reads its version at runtime. Export the compiled Turbo output
+# as a normal BuildKit layer so a fresh runner can reuse it on frontend edits.
+# Keep uploads outside that layer as they belong to one specific revision.
+FROM app-build AS backend-builder
+COPY backend ./backend
+RUN --mount=type=cache,target=/app/.turbo \
+    pnpm exec turbo build --filter=@backend --filter=@archestra/shared --only
+COPY docker/scripts/prune-backend-deploy.mjs /tmp/prune-backend-deploy.mjs
+RUN node /tmp/prune-backend-deploy.mjs /app/backend --check-bundle
+ARG VERSION=dev
+RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
+    SENTRY_URL=https://de.sentry.io/ \
+    pnpm --dir backend run upload:sourcemaps
+
+# The browser bundle embeds the version. Build it concurrently with the
+# backend and never reuse another revision's compiled frontend.
+FROM app-build AS frontend-builder
+COPY frontend ./frontend
+ARG VERSION=dev
 RUN --mount=type=cache,target=/app/.turbo \
     --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
     SENTRY_URL=https://de.sentry.io/ \
-    pnpm exec turbo build --filter=@backend --filter=@frontend \
-      --filter=@archestra/shared --only \
-    # The frontend's source maps are for error reporting, uploaded by its
-    # build; no browser is served one, so the image carries none.
+    pnpm exec turbo build --filter=@frontend --filter=@archestra/shared --only \
     && find frontend/dist -name '*.map' -delete
 
-# Assemble the production backend with `pnpm deploy` — pnpm's recommended
-# monorepo packaging step (https://pnpm.io/cli/deploy). It produces a
-# self-contained /prod/backend whose node_modules includes every workspace
-# dependency (the four NAPI crates, @archestra/napi-loader, @archestra/shared)
-# alongside their transitive production deps, with each crate able to resolve
-# @archestra/napi-loader from a nested store. This replaces the old hand-rolled
-# COPY of each crate's *.node / index.cjs into a workspace-shaped, root-hoisted
-# node_modules (the layout that dropped @archestra/napi-loader and crashed the
-# image with MODULE_NOT_FOUND).
-#
-# Ordering matters: this runs after both build steps, so the compiled *.node
-# addons already exist in each crate dir. deploy copies them via the crates' `files`
-# globs — it never rebuilds (install scripts are disabled repo-wide).
-#
-# --legacy keeps pnpm's original deploy implementation, which does not require
-# inject-workspace-packages=true. We deliberately avoid enabling that setting:
-# injecting would copy workspace packages into node_modules instead of
-# symlinking them, changing the dev/Tilt layout and breaking the NAPI crates'
-# watch-mode rebuilds. --legacy scopes the deploy semantics to this build step
-# only, leaving local development untouched. The frontend needs no deploy step:
-# its build (frontend/dist) is static files, copied below.
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
-    pnpm deploy --filter=@backend --prod --legacy /prod/backend
-
-# Trim the deployed tree to what the server loads: drop the optional peers
-# pnpm resolved for better-auth, drizzle-orm and ext-apps (Vitest with
-# msw/vite/TypeScript, PGlite, React), every third-party source map and
-# type declaration, and the Markdown, tests, docs and examples that
-# third-party packages publish. The server keeps its own dist/*.map for
-# ARCHESTRA_NODE_SOURCE_MAPS=true. About 700 MB of the 1.4 GB tree; the script fails the
-# build if the bundle ever imports a package it removes.
-COPY docker/scripts/prune-backend-deploy.mjs /tmp/prune-backend-deploy.mjs
-RUN node /tmp/prune-backend-deploy.mjs /prod/backend
+# Only keep the previous build's flat, content-hashed files. The current
+# build's files go on top and are kept in their own layer for the next build.
+FROM base AS previous-assets
+COPY docker/prev-static-assets/ /assets/
+RUN find /assets -mindepth 1 -type d -prune -exec rm -rf {} +
 
 # <----- Runtime stage (shared by both published images) ----->
-# Everything both images run: the backend, the built frontend it serves, the Node supervisor
-# (docker/scripts/supervisor.mjs) and git. Two images
-# are built on it:
+# Both images share the production dependencies, Node supervisor and git.
+# Each adds the application bundles after assembling its base filesystem.
 #   unified-slim  the Kubernetes image (archestra/platform:<version>-slim, the
 #                 Helm chart's default): no bundled PostgreSQL, no quickstart.
 #   unified       the docker run image (archestra/platform:<version>): adds
@@ -478,8 +461,8 @@ RUN node /tmp/prune-backend-deploy.mjs /prod/backend
 # The same hardened Node release without the -dev tools: no shell, no apk, only
 # node and its libraries. The Kubernetes image is built on it (unified-slim).
 # Keep its digest on the same Node release as the -dev pin below.
-FROM dhi.io/node:24.24.0-alpine3.23@sha256:bf95aad83c6e0a405fb18c2fd523f7d3e5f81e18b0a5341753d64ea2bc8b0bae AS runtime-base-distroless
-FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:a1daffc85f0ca7e8559f8e4538336bea18ec8b3f97bca1eb49072b73046f6003 AS runtime
+FROM dhi.io/node:24.24.0-alpine3.23@sha256:cb35792a9233793da0ba7e5b471b75ec352baaa2c1c8ff7d3a4b68f16192d123 AS runtime-base-distroless
+FROM dhi.io/node:24.24.0-alpine3.23-dev@sha256:201852f59538a3eb2379227807499f74f03b28476292ef269f39ed8a29e23708 AS runtime
 WORKDIR /app
 # The hardened image runs as UID 1000 by default. This stage installs packages,
 # and the full image starts as root (see the archestra user below).
@@ -489,7 +472,7 @@ ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-17
+ARG OS_PACKAGES_REFRESHED=2026-12-21
 
 ENV NODE_ENV=production
 
@@ -603,24 +586,15 @@ RUN addgroup -g 10001 archestra && \
 
 VOLUME /app/data
 
-# Runtime files. The backend and its full node_modules arrive as a single
-# self-contained tree from the builder's `pnpm deploy` output (copied below),
-# and the frontend is static files the backend serves, so no package manifests
-# or `pnpm install` are needed in this stage.
+# Keep the runtime filesystem independent of both application bundles. The
+# slim assembly still scans the deployed native modules and the curator.
 COPY docker/scripts/docker-entrypoint.sh /docker-entrypoint.sh
 COPY docker/scripts/docker-banner.mjs docker/scripts/entrypoint.mjs \
      docker/scripts/shutdown-budget.mjs docker/scripts/start-backend.mjs \
      docker/scripts/supervisor.mjs docker/scripts/with-vault-env.mjs /app/
 
 
-# Copy the fully-assembled backend from the builder's `pnpm deploy` output.
-# /prod/backend contains backend/dist, scripts, drizzle.config.ts and the
-# migrations (scoped by the backend package's `files` field) plus a
-# self-contained node_modules — including the four NAPI crates with their
-# compiled *.node addons and a resolvable @archestra/napi-loader. This single
-# tree replaces the previous per-crate .node/index.cjs copy choreography and
-# the runtime `pnpm install`.
-COPY --from=builder /prod/backend ./backend
+COPY --from=backend-deploy /prod/backend ./backend
 RUN chmod +x /app/backend/scripts/start-production.sh
 
 # The M-Files VAF Add On package built from this checkout's source (versioned
@@ -636,36 +610,12 @@ COPY --link --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 # computers from this directory. It is empty while the lock pins no release.
 COPY --link --from=desktop-release /out/ ./archestra-cli/
 
-# The Dreamer's curator agent, a binary the backend spawns per curation scope.
+# The Nocturne's curator agent, a binary the backend spawns per curation scope.
 # Under /app, so the Kubernetes image's rootfs takes it and the libraries it
 # loads (docker/scripts/build-slim-rootfs.sh).
-COPY --from=builder /app/bin/dreamer-curator-agent ./bin/dreamer-curator-agent
-
-# The built frontend, which the backend serves from ../frontend/dist.
-#
-# A browser tab left open across a deployment asks for the previous release's
-# content-hashed files, so those are kept beside the new ones: the previous
-# release's first (from the CI build context), this build's on top. File
-# names carry a hash of their content, so the two never collide.
-COPY docker/prev-static-assets/ ./frontend/dist/assets/
-# Vite's assets folder is flat. The release before this one kept its assets
-# in subfolders, which nothing asks for any more; this line can go once no
-# previous release has them.
-RUN find /app/frontend/dist/assets -mindepth 1 -type d -prune -exec rm -rf {} +
-COPY --from=builder /app/frontend/dist ./frontend/dist
-
-# Only this build's hashed files (not the accumulated set), which CI extracts
-# for the next release's build.
-COPY --from=builder /app/frontend/dist/assets /static-assets-source/
+COPY --from=builder-base /app/bin/nocturne-curator-agent ./bin/nocturne-curator-agent
 
 RUN chmod +x /docker-entrypoint.sh
-
-# VERSION is declared last, as in builder-base: a build arg joins the cache key
-# of every RUN after it, and each staging commit and merge group has a new one.
-# Declared at the top, it rebuilt every layer of this stage, and each push
-# uploaded the unchanged ones again (about 0.5 GB of a 0.8 GB image).
-ARG VERSION=dev
-ENV ARCHESTRA_VERSION=${VERSION}
 
 # Expose ports
 EXPOSE 3000 9050 9000
@@ -719,7 +669,6 @@ ENV ARCHESTRA_SENTRY_FRONTEND_DSN=""
 ENV ARCHESTRA_SENTRY_ENVIRONMENT=""
 ENV ARCHESTRA_HTTP_KEEP_ALIVE_TIMEOUT_MS="620000"
 ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/cloud-database-ca-bundle.pem"
-# Last, in the runtime stage's order (see there).
 ARG VERSION=dev
 ENV ARCHESTRA_VERSION=${VERSION}
 WORKDIR /app
@@ -733,6 +682,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # Kubernetes can verify runAsNonRoot.
 USER 10001
 ENTRYPOINT ["node", "/app/entrypoint.mjs"]
+COPY --link --from=backend-builder /app/backend/dist /app/backend/dist
+COPY --link --from=previous-assets /assets/ /app/frontend/dist/assets/
+# Staging downloads just the last filesystem layer for the next deploy.
+# Keep the current frontend last, separate from previous builds' chunks.
+COPY --link --from=frontend-builder /app/frontend/dist /app/frontend/dist
 
 # <----- docker run image (archestra/platform:<version>, default target) ----->
 # The runtime plus the bundled PostgreSQL and the quickstart. This MUST remain
@@ -766,3 +720,11 @@ RUN chmod +x /usr/local/bin/kubectl
 RUN apk del --no-cache apk-tools && \
     test -s /lib/apk/db/installed && \
     ! test -e /usr/bin/curl && ! test -e /sbin/apk
+
+COPY --link --from=backend-builder /app/backend/dist /app/backend/dist
+COPY --link --from=previous-assets /assets/ /app/frontend/dist/assets/
+COPY --link --from=frontend-builder /app/frontend/dist /app/frontend/dist
+# Release builders extract only the current assets from the full image.
+COPY --from=frontend-builder /app/frontend/dist/assets /static-assets-source/
+ARG VERSION=dev
+ENV ARCHESTRA_VERSION=${VERSION}

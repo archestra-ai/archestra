@@ -223,6 +223,7 @@ const activeAuthFormSchema = z
       "enterprise_managed",
       "idp_jwt",
       "aws_iam",
+      "workload_grant",
     ]),
     includeBearerPrefix: z.boolean(),
     authHeaderName: headerNameSchema.optional().or(z.literal("")),
@@ -238,6 +239,29 @@ const activeAuthFormSchema = z
         region: z.string(),
         service: z.string(),
         audience: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
+    // Workload Authorization Grant sign-in. Scopes are typed as one line, and
+    // the external provider's settings are flat.
+    workloadGrantConfig: z
+      .object({
+        scopes: z.string().optional(),
+        accessTokenScopes: z.string().optional(),
+        authorizationServer: z
+          .string()
+          .trim()
+          .url({ message: "Enter the authorization server's issuer URL." })
+          .optional()
+          .or(z.literal("")),
+        audience: z.string().optional(),
+        providerTokenEndpoint: z
+          .string()
+          .trim()
+          .url({ message: "Enter the provider's token endpoint URL." })
+          .optional()
+          .or(z.literal("")),
+        subjectTokenAudience: z.string().optional(),
       })
       .nullable()
       .optional(),
@@ -271,6 +295,8 @@ const activeAuthFormSchema = z
       .optional(),
     // Deployment environment assignment (null = the default environment)
     environmentId: z.string().uuid().nullable().optional(),
+    // Further environments whose agents and gateways may use the server
+    sharedEnvironmentIds: z.array(z.string().uuid()).optional(),
     // Read-only setup instructions (markdown) surfaced from the catalog item.
     // Rendered at the top of the form; not part of the submitted payload.
     instructions: z.string().optional(),

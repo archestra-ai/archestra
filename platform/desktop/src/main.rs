@@ -19,7 +19,7 @@ use archestra_desktop::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_desktop::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_desktop::windowless::{End, WindowlessTerminal};
 use archestra_desktop::{
-    background, bridge, contexts, dreamer, install, links, rooms, sessions, startup_check, tray,
+    background, bridge, contexts, install, links, nocturne, rooms, sessions, startup_check, tray,
     uninstall, update,
 };
 use cli::{Command, Enabled, Invocation};
@@ -103,6 +103,13 @@ fn main() -> ExitCode {
         // A command for a person, from the Run dialog or a shortcut: with
         // no console it would run where nobody sees it.
         _ => archestra_desktop::windowless::open_console_for_a_person(),
+    }
+
+    // Who signed the program is settled before an update can replace it on
+    // disk. The hook of the rooms, which runs at each step of an agent,
+    // checks only if it needs it.
+    if !matches!(&command, Command::Rooms(_)) {
+        archestra_desktop::grant::secrets::settle();
     }
 
     // `archestra` in the background writes to the log file of the MCP
@@ -270,8 +277,9 @@ fn main() -> ExitCode {
             }
             result => or_report(result),
         },
-        Command::Dreamer(command) => match dreamer::run(&command) {
-            Err(dreamer::DreamerError::Context(error)) => {
+        Command::App => or_report(archestra_desktop::local::app()),
+        Command::Nocturne(command) => match nocturne::run(&command) {
+            Err(nocturne::NocturneError::Context(error)) => {
                 eprintln!("{error}");
                 ExitCode::from(error.exit().code())
             }

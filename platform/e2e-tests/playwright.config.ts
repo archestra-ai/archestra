@@ -82,7 +82,6 @@ const uiTestMatch = [
   "**/outbound-a2a.spec.ts",
   "**/project-panel-overflow.spec.ts",
   "**/quickstart.spec.ts",
-  "**/settings-section-nav-scroll.spec.ts",
   "**/skill-page-editing.spec.ts",
   "**/skill-share.spec.ts",
   "**/skill-version-history.spec.ts",
@@ -102,6 +101,7 @@ const apiTestMatch = [
   "**/mcp-gateway-jwks-credential-priority.ee.spec.ts",
   "**/mcp-gateway-jwks.ee.spec.ts",
   "**/orchestrator.spec.ts",
+  "**/workload-authorization-grant.ee.spec.ts",
   testPatterns.llmProxy,
 ];
 

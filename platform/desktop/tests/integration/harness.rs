@@ -66,6 +66,14 @@ impl TestDir {
         self.dir.path().join("config.yaml")
     }
 
+    /// The home folder of this test: what the program keeps of its
+    /// sign-in is there, never in the home of the computer.
+    pub fn home(&self) -> PathBuf {
+        let home = self.dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("home folder");
+        home
+    }
+
     pub fn pid_file(&self) -> PathBuf {
         self.dir.path().join("server.pid")
     }
@@ -236,6 +244,27 @@ impl Drop for HttpFixture {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// Runs `command` to its end, as [`Command::output`] does. A program this
+/// test has just copied can be "Text file busy" for a moment: the tests of
+/// this binary share one process, and a test that starts a child at that
+/// moment hands it the descriptor of the copy until the child execs. Start
+/// it again then, for up to 5 s. Only Unix has the error.
+#[cfg(unix)]
+pub fn output_of(command: &mut Command) -> std::process::Output {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match command.output() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result.expect("the program runs"),
+        }
     }
 }
 

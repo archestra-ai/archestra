@@ -40,6 +40,9 @@ jobs:
       GROK_FILE: platform/backend/src/services/xai-subscription-token.ts
       COPILOT_FILE: platform/backend/src/services/github-copilot-token.ts
       COPILOT_CLI_FILE: platform/backend/src/services/agent-connection-setup/agents/copilot-cli.ts
+    permissions:
+      contents: read
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       - name: Checkout trusted main branch
         uses: actions/checkout@v7.0.1
@@ -170,12 +173,11 @@ jobs:
           echo "api-version=$api_versions" >> "$GITHUB_OUTPUT"
 
       # The App token makes pushes and the new PR trigger ordinary CI.
-      - name: Generate releaser token
+      - name: Generate automation token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 
@@ -401,6 +403,9 @@ jobs:
     env:
       BRANCH: automation/agent-runtime-clis
       AGENT_DIR: platform/docker_images/agent
+    permissions:
+      contents: read
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       - name: Checkout trusted main branch
         uses: actions/checkout@v7.0.1
@@ -412,12 +417,11 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: $/.github/actions/setup-env
 
-      - name: Generate releaser token
+      - name: Generate automation token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 
@@ -551,6 +555,9 @@ jobs:
     env:
       BRANCH: automation/playwright-mcp
       IMAGE_FILE: platform/backend/src/playwright-mcp-image.json
+    permissions:
+      contents: read
+      id-token: write # Mints the GitHub App token through workload federation.
     steps:
       - name: Checkout trusted main branch
         uses: actions/checkout@v7.0.1
@@ -562,12 +569,11 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: $/.github/actions/setup-env
 
-      - name: Generate releaser token
+      - name: Generate automation token
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 
@@ -681,7 +687,7 @@ jobs:
       # The webhook lives in GCP Secret Manager. A dedicated service account
       # reads only the alerting secrets, so no repository secret holds it.
       - name: Authenticate to read the alerting webhook
-        uses: archestra-ai/.github/actions/google-auth@v1.48.0
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
         with:
           service_account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -728,7 +734,7 @@ jobs:
           report() {
             local title="$1" result="$2" pushed="$3" summary="$4" links="$5" ask="$6"
             if [[ "$result" == "failure" ]]; then
-              local line=":rotating_light: $title update failed. <$RUN_URL|View workflow run>"
+              local line="$title update failed. <$RUN_URL|View workflow run>"
               # One client can fail after another one pushed its update.
               if [[ "$pushed" == "true" && -n "$links" ]]; then
                 line+=" The run still proposed $summary: $links"

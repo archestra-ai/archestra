@@ -1,5 +1,123 @@
 # Changelog
 
+## [1.6.0-rc.7](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.6...platform-v1.6.0-rc.7) (2026-12-20)
+
+
+### Features
+
+* **archestra-cli:** serve the newest desktop release from GitHub on staging ([#12642](https://github.com/archestra-ai/archestra/issues/12642)) ([6d33f1b](https://github.com/archestra-ai/archestra/commit/6d33f1bafc8b8e6f3eb735a78e8bfd4fe451b7e8))
+* **dreamer:** accept padded targets, date landed guidance, group by meaning ([#12635](https://github.com/archestra-ai/archestra/issues/12635)) ([619dcff](https://github.com/archestra-ai/archestra/commit/619dcffcace758b7089069a4908a1133526b8ae4))
+* **dreamer:** clean all runs data from settings and filter proposals by type ([#12677](https://github.com/archestra-ai/archestra/issues/12677)) ([2c8d0d2](https://github.com/archestra-ai/archestra/commit/2c8d0d22947a38358a005385e398d280c03f37b9))
+* **dreamer:** clear proposal status in the list, title on its page ([#12676](https://github.com/archestra-ai/archestra/issues/12676)) ([998729d](https://github.com/archestra-ai/archestra/commit/998729dba551cd83e97742e0e70192d85692c732))
+* **dreamer:** give the Grouper its own key and tidy Nocturne settings ([#12678](https://github.com/archestra-ai/archestra/issues/12678)) ([227bb37](https://github.com/archestra-ai/archestra/commit/227bb37a51d428c52ca382beb586d73639c2a52e))
+* **dreamer:** redesign the Nocturne proposals, proposal and settings pages ([#12684](https://github.com/archestra-ai/archestra/issues/12684)) ([1359c66](https://github.com/archestra-ai/archestra/commit/1359c661144c8812e0e982801cae530302349e5a))
+* **dreamer:** token budgets, focused handoffs and new-skill limits ([#12681](https://github.com/archestra-ai/archestra/issues/12681)) ([8907a7d](https://github.com/archestra-ai/archestra/commit/8907a7d3f1cd36a22203acbce219d02eae38259b))
+* **dreamer:** turn Nocturne on for every deployment ([#12699](https://github.com/archestra-ai/archestra/issues/12699)) ([2ab3af7](https://github.com/archestra-ai/archestra/commit/2ab3af7c5949df4466af8e4e67575140231eb10a))
+* **frontend:** /next LLM, MCP and agent pages from the kit, with page tabs and setup steps ([#12688](https://github.com/archestra-ai/archestra/issues/12688)) ([6cc0c4a](https://github.com/archestra-ai/archestra/commit/6cc0c4a8034418c043ebc8cee6e8afac9fa06e68))
+* **frontend:** LLM Proxy pages under /next built from a curated kit ([#12685](https://github.com/archestra-ai/archestra/issues/12685)) ([4e66fa0](https://github.com/archestra-ai/archestra/commit/4e66fa06ffe4f391f141fd4f3aaa7413bb795ee4))
+* **local:** Connect page and the app's sidebar in the local app ([#12672](https://github.com/archestra-ai/archestra/issues/12672)) ([191ed0f](https://github.com/archestra-ai/archestra/commit/191ed0f6aeb92d23560ab1eaa675b4ba88033fb0))
+* **openappa:** use each member's Google Drive account for private reads ([#12602](https://github.com/archestra-ai/archestra/issues/12602)) ([7fa89cc](https://github.com/archestra-ai/archestra/commit/7fa89cc3e1e3eb1bc0923b1e5b62416e82848614))
+
+
+### Bug Fixes
+
+* **account:** keep a delegation's status clear of its actions, and its count beside the title on phones ([#12667](https://github.com/archestra-ai/archestra/issues/12667)) ([49ee501](https://github.com/archestra-ai/archestra/commit/49ee501d5d820fd17f9a10770dfdbd71777ad714))
+* **agents:** allow saving a copied agent without re-picking its model ([#12690](https://github.com/archestra-ai/archestra/issues/12690)) ([fc44a6f](https://github.com/archestra-ai/archestra/commit/fc44a6fccff073886dbd5e3ebe3dd9504f5e7873))
+* **chat:** scroll the run terminal with a finger drag on phones ([#12663](https://github.com/archestra-ai/archestra/issues/12663)) ([394939c](https://github.com/archestra-ai/archestra/commit/394939c5848eca98ba492999f0622c94cc7a189b))
+* **connect:** list agents only on signed-in devices and grey out offline ones ([#12620](https://github.com/archestra-ai/archestra/issues/12620)) ([6224df6](https://github.com/archestra-ai/archestra/commit/6224df68650d7fe964731d9db5b0a9dfbce92e48))
+* **desktop:** use the macOS Keychain only in team-signed builds ([#12595](https://github.com/archestra-ai/archestra/issues/12595)) ([c4ce62a](https://github.com/archestra-ai/archestra/commit/c4ce62a8ab28b58abf0a401577a58bc6206baf1a))
+
+
+### Miscellaneous Chores
+
+* **m-files:** stop publishing the VAF add-on as its own release ([#12712](https://github.com/archestra-ai/archestra/issues/12712)) ([cbc5e43](https://github.com/archestra-ai/archestra/commit/cbc5e436aa10a4d2d7d0592fe0f76a496ac48a54))
+* update agent runtime CLIs ([#12687](https://github.com/archestra-ai/archestra/issues/12687)) ([1659d8e](https://github.com/archestra-ai/archestra/commit/1659d8e0b3d4c76c6e4d0464af1dc6f57cfef972))
+* update platform/scripts/check-workspace.ts ([#12675](https://github.com/archestra-ai/archestra/issues/12675)) ([0cec3b1](https://github.com/archestra-ai/archestra/commit/0cec3b176dff2ad6e054de221deb1239d1f65672))
+
+## [1.6.0-rc.6](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.5...platform-v1.6.0-rc.6) (2026-12-19)
+
+
+### Features
+
+* **credentials:** add and connect credentials inline, and through a shared agent ([#12644](https://github.com/archestra-ai/archestra/issues/12644)) ([38f5a05](https://github.com/archestra-ai/archestra/commit/38f5a05ac0a7111d8b4ee41d2661d5fdf513dab7))
+* **desktop:** polish the tray login flow and keep one credential in the system store ([#12587](https://github.com/archestra-ai/archestra/issues/12587)) ([93a97f9](https://github.com/archestra-ai/archestra/commit/93a97f9d5a3161201d5f53891dcfb4793aa19f8f))
+* **desktop:** run Nocturne locally inside the archestra app ([#12616](https://github.com/archestra-ai/archestra/issues/12616)) ([0cfeab0](https://github.com/archestra-ai/archestra/commit/0cfeab005fa4687ddcb1dd793e4345cdff861cdc))
+* **dreamer:** one models table in Nocturne settings ([#12607](https://github.com/archestra-ai/archestra/issues/12607)) ([e1be417](https://github.com/archestra-ai/archestra/commit/e1be4171517107dd8089bf0a21e65eb424b87d11))
+* **dreamer:** weighted line budgets, multi-file setup and handoffs ([#12584](https://github.com/archestra-ai/archestra/issues/12584)) ([491f5be](https://github.com/archestra-ai/archestra/commit/491f5bec709e7aa4a16cbb0ad06acf0b09f94fd4))
+* **files:** store files in a blob provider chosen per organization ([#12249](https://github.com/archestra-ai/archestra/issues/12249)) ([c2bcdd4](https://github.com/archestra-ai/archestra/commit/c2bcdd4ef5469ccc365f75b8f797bb1c3e67a9fc))
+* **mcp:** allow listed private hosts for hardened MCP OAuth ([#12621](https://github.com/archestra-ai/archestra/issues/12621)) ([9791343](https://github.com/archestra-ai/archestra/commit/979134346537e5fd20dfeadaece9a2d3a266216f))
+* **mcp:** share an MCP server with more environments, with a copy running in each ([#12269](https://github.com/archestra-ai/archestra/issues/12269)) ([125507c](https://github.com/archestra-ai/archestra/commit/125507c0244193837e95a50c5c10271ac3123db3))
+* **schedules:** run a schedule as a service account, on any agent ([#12594](https://github.com/archestra-ai/archestra/issues/12594)) ([2456a3a](https://github.com/archestra-ai/archestra/commit/2456a3ac4cbc4fea0d2d7df05d46076bea69acba))
+
+
+### Bug Fixes
+
+* **agent-runtime:** drop pnpm's store from the OpenClaw image ([#12657](https://github.com/archestra-ai/archestra/issues/12657)) ([7e09793](https://github.com/archestra-ai/archestra/commit/7e09793c463e868257366ab08d23df8aad8fd2c7))
+* **agent-runtime:** leave OpenClaw's Beam helper out of the agent image ([#12646](https://github.com/archestra-ai/archestra/issues/12646)) ([61d2cb6](https://github.com/archestra-ai/archestra/commit/61d2cb6f7b7563ad27883bfc9f700a825dba7de8))
+* **agent-runtime:** pick up a rotated GitHub user token in running runs ([#12628](https://github.com/archestra-ai/archestra/issues/12628)) ([0db8bf1](https://github.com/archestra-ai/archestra/commit/0db8bf182aff1a66181faf0fb3c3da7cc30a82a5))
+* **azure:** type Meta Muse models on Foundry as chat models ([#12615](https://github.com/archestra-ai/archestra/issues/12615)) ([81a1b01](https://github.com/archestra-ai/archestra/commit/81a1b01d6fc4cf49d9057f11e426d0d121dd9a9f))
+* **backend:** import test APIs from vitest in the filesystem blob provider test ([#12647](https://github.com/archestra-ai/archestra/issues/12647)) ([3e7e201](https://github.com/archestra-ai/archestra/commit/3e7e201e0734902bcc2f2567da9d123c01c02d6e))
+* **chat:** declutter mobile run terminal ([#12609](https://github.com/archestra-ai/archestra/issues/12609)) ([583e1df](https://github.com/archestra-ai/archestra/commit/583e1df799fbe86542160dc26758d3624311e0f7))
+* **chat:** give the run terminal the whole page and drop its headings ([#12652](https://github.com/archestra-ai/archestra/issues/12652)) ([3fc9b9f](https://github.com/archestra-ai/archestra/commit/3fc9b9f0039dd2963e664517ebfe5e4e49f017b1))
+* **files:** keep the app name out of the filesystem blob provider's copy ([#12650](https://github.com/archestra-ai/archestra/issues/12650)) ([5aac3fa](https://github.com/archestra-ai/archestra/commit/5aac3fa2407bcc706b233b9d9781a75b073249b9))
+* **frontend:** name the credentials a service account signs in with, not their subject ([#12606](https://github.com/archestra-ai/archestra/issues/12606)) ([df0e86a](https://github.com/archestra-ai/archestra/commit/df0e86a84a1ae2c030d22d159ef921ec1708081d))
+* **mcp:** read a registry page's shared environments with its rows ([#12645](https://github.com/archestra-ai/archestra/issues/12645)) ([814abd1](https://github.com/archestra-ai/archestra/commit/814abd170309bd2fdf1d52833f57ac99540f8550))
+* **projects:** a project's owner manages its sharing without a grant of its own ([#12605](https://github.com/archestra-ai/archestra/issues/12605)) ([fad6184](https://github.com/archestra-ai/archestra/commit/fad6184bbb3c9f2360be76945db8b9f369673a40))
+* **projects:** a project's owner reads it without a grant of its own ([#12598](https://github.com/archestra-ai/archestra/issues/12598)) ([f32399c](https://github.com/archestra-ai/archestra/commit/f32399c86ef301202d584146d6634c27345d4c3c))
+* **projects:** keep header readable beside resized panel ([#12627](https://github.com/archestra-ai/archestra/issues/12627)) ([646f774](https://github.com/archestra-ai/archestra/commit/646f7740169f44aaea158d301841a8418079fc83))
+* **service-accounts:** let a service account propose on-behalf-of ([#12593](https://github.com/archestra-ai/archestra/issues/12593)) ([5e901ab](https://github.com/archestra-ai/archestra/commit/5e901abc7626c89f6b60f2e5c6eda4b0bbb9bf8d))
+
+
+### Code Refactoring
+
+* **dreamer:** one evidence model, staged run, generated wire types, and a reset of derived data ([#12570](https://github.com/archestra-ai/archestra/issues/12570)) ([3ffb1de](https://github.com/archestra-ai/archestra/commit/3ffb1deac52cfcf71298df180531a97b3cce1fa4))
+
+
+### Miscellaneous Chores
+
+* **app-runtime:** clarify diagnostics trust note ([#12625](https://github.com/archestra-ai/archestra/issues/12625)) ([b9bc5c6](https://github.com/archestra-ai/archestra/commit/b9bc5c6c862526ffa2d1253717bde74627a1864d))
+* **backend:** document asRecord ([#12623](https://github.com/archestra-ai/archestra/issues/12623)) ([f187c07](https://github.com/archestra-ai/archestra/commit/f187c071981e9d87e04b2fe83cc6d43336ce923d))
+* **deps:** bump python to 3.14.11 in agent-hermes ([#12640](https://github.com/archestra-ai/archestra/issues/12640)) ([541464f](https://github.com/archestra-ai/archestra/commit/541464f336d11d34e0661fa3ea1443b5de85a437))
+* **frontend:** document hook language detection ([#12624](https://github.com/archestra-ai/archestra/issues/12624)) ([9492ddb](https://github.com/archestra-ai/archestra/commit/9492ddb96e4820ad8a10f72187e4ef30269fe01f))
+* update agent runtime CLIs ([#12308](https://github.com/archestra-ai/archestra/issues/12308)) ([af040bb](https://github.com/archestra-ai/archestra/commit/af040bbfd6dc15ba2590b5f306f213e3a8495c61))
+* update client versions ([#12613](https://github.com/archestra-ai/archestra/issues/12613)) ([37e385b](https://github.com/archestra-ai/archestra/commit/37e385b88f9f66ea5c45ddad8df03e0e19c434f8))
+
+## [1.6.0-rc.5](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.4...platform-v1.6.0-rc.5) (2026-12-18)
+
+
+### Features
+
+* **agent-runtime:** cut the agent catalog images to what every coding agent uses ([#12559](https://github.com/archestra-ai/archestra/issues/12559)) ([6e040e1](https://github.com/archestra-ai/archestra/commit/6e040e128490aa297a55d8c4fa9dd50020d6a2bd))
+* **agent-runtime:** prefetch only in-use agent images on request, 15-minute idle stop ([#12558](https://github.com/archestra-ai/archestra/issues/12558)) ([f22837a](https://github.com/archestra-ai/archestra/commit/f22837a465caf919f924d31421a56e34cad55f61))
+* **dreamer:** call the page Nocturne and give it a spinning top icon ([#12554](https://github.com/archestra-ai/archestra/issues/12554)) ([8e9e5f3](https://github.com/archestra-ai/archestra/commit/8e9e5f35a903a5af1df26cad23bb9f5c5a39ccaa))
+* **dreamer:** keep host answers and scope outcomes in curator trajectories, and a page to read them ([#12552](https://github.com/archestra-ai/archestra/issues/12552)) ([2af1572](https://github.com/archestra-ai/archestra/commit/2af157280a17e1d0e5dc5d1696dc9c5955d1cc72))
+* **dreamer:** keep Mine to your own proposals, and list and apply team ones in the CLI ([#12569](https://github.com/archestra-ai/archestra/issues/12569)) ([0b17932](https://github.com/archestra-ai/archestra/commit/0b1793201ab0be59b577ef73ed1246b0639786c6))
+* **llm-proxy:** Azure vendor routes, Bedrock embeddings, Gemini on Vertex and Live, catalog check ([#12572](https://github.com/archestra-ai/archestra/issues/12572)) ([de698a8](https://github.com/archestra-ai/archestra/commit/de698a823773b36c3c57d2f9a675848b1dd44291))
+* **service-accounts:** let a service account act on behalf of a person ([#12578](https://github.com/archestra-ai/archestra/issues/12578)) ([45b8466](https://github.com/archestra-ai/archestra/commit/45b846661ede4b38f9dc329b834af00f2177ea27))
+* Workload Authorization Grant support and organization-level workload identity providers ([#12224](https://github.com/archestra-ai/archestra/issues/12224)) ([6c4316e](https://github.com/archestra-ai/archestra/commit/6c4316eedeb09612707971ed44498a3c058a67f9))
+
+
+### Bug Fixes
+
+* **agent-runtime:** stop pods of failed runs, unblock retries, and keep a typed image tag honest ([#12555](https://github.com/archestra-ai/archestra/issues/12555)) ([4dbc983](https://github.com/archestra-ai/archestra/commit/4dbc98306b47d9119c39697852dda6de0d48565a))
+* **backend:** send pinned outbound requests through the environment proxy ([#12565](https://github.com/archestra-ai/archestra/issues/12565)) ([05d87a4](https://github.com/archestra-ai/archestra/commit/05d87a48a2ce0bf3bcdc94f08b96cecbc2a4db6a))
+* **dreamer:** show when a proposal's pull request is merged or closed ([#12556](https://github.com/archestra-ai/archestra/issues/12556)) ([4511f0b](https://github.com/archestra-ai/archestra/commit/4511f0b3358cf3b4601ef893896a042dc5302783))
+* **llm-proxy:** count Gemini tokens on Vertex AI and refuse unsupported pass-through methods ([#12575](https://github.com/archestra-ai/archestra/issues/12575)) ([d8b7adc](https://github.com/archestra-ai/archestra/commit/d8b7adc1fd479b67e2287dd5eac8dcff27890c96))
+* **service-accounts:** keep the product name out of on-behalf-of copy ([#12583](https://github.com/archestra-ai/archestra/issues/12583)) ([f2e87d9](https://github.com/archestra-ai/archestra/commit/f2e87d98a515cca396f2a75fd53d3d7f44b72b79))
+* **workload-grant:** name the deployment's app in the SPIFFE refusal message ([#12567](https://github.com/archestra-ai/archestra/issues/12567)) ([bad8fb4](https://github.com/archestra-ai/archestra/commit/bad8fb436eff63adbec2c7ddfd6b2d0aab1792bf))
+
+
+### Dependencies
+
+* bump semver from 7.7.4 to 7.8.6 in /platform ([#12281](https://github.com/archestra-ai/archestra/issues/12281)) ([eb61983](https://github.com/archestra-ai/archestra/commit/eb61983ce19d7e0c12f4c9599f7f4473b4b68699))
+* bump the base-images group across 4 directories with 5 updates ([#12500](https://github.com/archestra-ai/archestra/issues/12500)) ([1b3c85f](https://github.com/archestra-ai/archestra/commit/1b3c85f4833431789537d796eda418ca3e94b97b))
+* bump the sandbox-base-images group across 1 directory with 2 updates ([#12495](https://github.com/archestra-ai/archestra/issues/12495)) ([8223c11](https://github.com/archestra-ai/archestra/commit/8223c11671a26d2c20bd9899ba3c9f45dc31a6c9))
+
+
+### Miscellaneous Chores
+
+* update client versions ([#12580](https://github.com/archestra-ai/archestra/issues/12580)) ([3e0416d](https://github.com/archestra-ai/archestra/commit/3e0416d8bf4e6fb2979ba5b50d4bf16f325a4699))
+
 ## [1.6.0-rc.4](https://github.com/archestra-ai/archestra/compare/platform-v1.6.0-rc.3...platform-v1.6.0-rc.4) (2026-12-18)
 
 

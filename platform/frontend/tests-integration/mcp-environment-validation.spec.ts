@@ -184,7 +184,7 @@ test.describe("MCP environment validation rule", () => {
       name: item.name,
     });
     const editor = page;
-    await editor.getByRole("button", { name: "Add Variable" }).click();
+    await editor.getByRole("button", { name: "Add setting" }).click();
 
     const varDialog = page.getByRole("dialog", {
       name: /Add environment variable/i,
@@ -336,7 +336,7 @@ test.describe("MCP environment validation rule", () => {
       name: item.name,
     });
     const editor = page;
-    await editor.getByRole("button", { name: "Add Variable" }).click();
+    await editor.getByRole("button", { name: "Add setting" }).click();
 
     const varDialog = page.getByRole("dialog", {
       name: /Add environment variable/i,

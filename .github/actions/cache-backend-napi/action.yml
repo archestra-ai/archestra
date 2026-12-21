@@ -35,11 +35,11 @@ runs:
       with:
         path: |
           platform/archestra-rs/app-runtime-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/dreamer-rs/index.linux-x64-gnu.node
+          platform/archestra-rs/nocturne-rs/index.linux-x64-gnu.node
           platform/archestra-rs/image-rs/index.linux-x64-gnu.node
           platform/archestra-rs/openappa-rs/index.linux-x64-gnu.node
           platform/archestra-rs/router-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/target/release/dreamer-curator-agent
+          platform/archestra-rs/target/release/nocturne-curator-agent
         key: ${{ steps.key.outputs.value }}
 
     - name: Restore native addons without saving
@@ -49,11 +49,11 @@ runs:
       with:
         path: |
           platform/archestra-rs/app-runtime-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/dreamer-rs/index.linux-x64-gnu.node
+          platform/archestra-rs/nocturne-rs/index.linux-x64-gnu.node
           platform/archestra-rs/image-rs/index.linux-x64-gnu.node
           platform/archestra-rs/openappa-rs/index.linux-x64-gnu.node
           platform/archestra-rs/router-rs/index.linux-x64-gnu.node
-          platform/archestra-rs/target/release/dreamer-curator-agent
+          platform/archestra-rs/target/release/nocturne-curator-agent
         key: ${{ steps.key.outputs.value }}
 
     - name: Verify cached native addons
@@ -63,9 +63,9 @@ runs:
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit || steps.restore.outputs.cache-hit }}
       run: |
-        if [ "$CACHE_HIT" = "true" ] && node -e 'for (const name of ["@archestra/app-runtime-rs", "@archestra/dreamer-rs", "@archestra/image-rs", "@archestra/openappa-rs", "@archestra/router-rs"]) require(name)' && [ -x ../archestra-rs/target/release/dreamer-curator-agent ]; then
+        if [ "$CACHE_HIT" = "true" ] && node -e 'for (const name of ["@archestra/app-runtime-rs", "@archestra/nocturne-rs", "@archestra/image-rs", "@archestra/openappa-rs", "@archestra/router-rs"]) require(name)' && [ -x ../archestra-rs/target/release/nocturne-curator-agent ]; then
           echo "usable=true" >> "$GITHUB_OUTPUT"
         else
           echo "usable=false" >> "$GITHUB_OUTPUT"
-          rm -f ../archestra-rs/{app-runtime-rs,dreamer-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node ../archestra-rs/target/release/dreamer-curator-agent
+          rm -f ../archestra-rs/{app-runtime-rs,nocturne-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node ../archestra-rs/target/release/nocturne-curator-agent
         fi

@@ -145,21 +145,21 @@ check_steps() {
         for shell in bash zsh; do
           [ "$(jq -r ".shells.$shell // empty" "$step")" ] || continue
           profile=$home/.${shell}rc
-          if ! grep -qxF "# >>> archestra $block >>>" "$profile" ||
-            ! grep -qxF "# <<< archestra $block <<<" "$profile"; then
+          if ! grep -qxF -- "# >>> archestra $block >>>" "$profile" ||
+            ! grep -qxF -- "# <<< archestra $block <<<" "$profile"; then
             die "$name: step $id: no $block block in $profile" "$dir/apply.out"
           fi
         done
         ;;
       tomlSet)
         file=$(file_of "$(jq -r .file.base "$step")" "$(jq -r .file.rel "$step")")
-        grep -qxF "$(jq -r "$TOML_LINE" "$step")" "$file" ||
+        grep -qxF -- "$(jq -r "$TOML_LINE" "$step")" "$file" ||
           die "$name: step $id is not in $file" "$dir/apply.out"
         ;;
       codexMarketplace)
-        grep -qxF "[marketplaces.$(jq -r .name "$step")]" "$home/.codex/config.toml" ||
+        grep -qxF -- "[marketplaces.$(jq -r .name "$step")]" "$home/.codex/config.toml" ||
           die "$name: step $id: the marketplace is not in config.toml" "$dir/apply.out"
-        grep -qxF "plugin marketplace add $(jq -r .cloneUrl "$step")" "$dir/app.log" ||
+        grep -qxF -- "plugin marketplace add $(jq -r .cloneUrl "$step")" "$dir/app.log" ||
           die "$name: step $id: codex did not add the marketplace" "$dir/apply.out"
         ;;
       claudeCodeMarketplace)
@@ -167,18 +167,18 @@ check_steps() {
           '.extraKnownMarketplaces[$step[0].name].source.url == $step[0].cloneUrl' \
           "$home/.claude/settings.json" >/dev/null ||
           die "$name: step $id: the marketplace is not declared" "$dir/apply.out"
-        grep -qxF "plugin marketplace add --scope user $(jq -r .cloneUrl "$step")" "$dir/app.log" ||
+        grep -qxF -- "plugin marketplace add --scope user $(jq -r .cloneUrl "$step")" "$dir/app.log" ||
           die "$name: step $id: claude did not add the marketplace" "$dir/apply.out"
         ;;
       command)
-        grep -qxF "$(jq -r '.argv[1:] | join(" ")' "$step")" "$dir/app.log" ||
+        grep -qxF -- "$(jq -r '.argv[1:] | join(" ")' "$step")" "$dir/app.log" ||
           die "$name: step $id: the app did not run $(jq -c .argv "$step")" "$dir/apply.out"
         if [ "$(jq -r '.present // empty' "$step")" ]; then
           file=$(file_of "$(jq -r .present.file.base "$step")" "$(jq -r .present.file.rel "$step")")
           case $file in
             *.toml)
               # A table: its header.
-              grep -qxF "$(jq -r '{at: .present.at, value: {}} | '"$TOML_LINE" "$step")" "$file"
+              grep -qxF -- "$(jq -r '{at: .present.at, value: {}} | '"$TOML_LINE" "$step")" "$file"
               ;;
             *)
               jq -e --slurpfile doc "$file" '. as $step | $doc[0] | getpath($step.present.at) != null' "$step" \
@@ -235,11 +235,11 @@ for plan in "$plans"/*.json; do
     run "$dir/apply.out" dev apply-plan "$plan"
     refusal=$code
     [ "$refusal" -ne 0 ] || die "$name: dev apply-plan connected without git" "$dir/apply.out"
-    grep -qF "$GIT_MESSAGE" "$dir/apply.out" || die "$name: no git message (exit $refusal)" "$dir/apply.out"
+    grep -qF -- "$GIT_MESSAGE" "$dir/apply.out" || die "$name: no git message (exit $refusal)" "$dir/apply.out"
     [ ! -s "$dir/app.log" ] || die "$name: the app ran: $(cat "$dir/app.log")"
     same_tree "$before" "after the refusal"
     run "$dir/undo.out" dev undo "$app"
-    if [ "$code" -ne 0 ] || ! grep -qF "There is nothing to remove." "$dir/undo.out"; then
+    if [ "$code" -ne 0 ] || ! grep -qF -- "There is nothing to remove." "$dir/undo.out"; then
       die "$name: dev undo after the refusal (exit $code)" "$dir/undo.out"
     fi
     same_tree "$before" "after dev undo"

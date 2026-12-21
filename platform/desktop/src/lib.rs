@@ -9,7 +9,9 @@
 //! is what a connected app asks at each start. [`contexts`] are the
 //! Archestras this computer knows, [`grant`] is the sign-in to one of them
 //! (`archestra login`), and the one that commands use. [`links`]
-//! are the `archestra://` links of Archestra pages. [`layout`] has the files
+//! are the `archestra://` links of Archestra pages. [`local`] is the local
+//! app: the Archestra pages served from this computer with no deployment.
+//! [`layout`] has the files
 //! that the program keeps in the home folder of the user, [`rooms`] has the
 //! rooms that coding sessions share (off by default), [`sessions`] uploads
 //! the person's Claude Code sessions, less those of their skip list, [`shell_path`] puts
@@ -23,11 +25,13 @@ pub mod background;
 pub mod bridge;
 pub mod connect;
 pub mod contexts;
-pub mod dreamer;
 pub mod grant;
 pub mod install;
 pub mod layout;
 pub mod links;
+pub mod local;
+pub mod loopback;
+pub mod nocturne;
 pub(crate) mod pipes;
 pub mod program;
 pub mod rooms;

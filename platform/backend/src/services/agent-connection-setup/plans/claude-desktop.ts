@@ -32,8 +32,11 @@ import { skillsPart } from "./startup-descriptor";
  * then fills it key by key. The program closes Desktop before the first
  * change and opens it again after.
  *
- * - Tools: the gateway as a managed MCP server. Desktop signs in to it
- *   itself (Settings, then Connectors).
+ * - Tools: the gateway as a managed MCP server. With the program's sign-in
+ *   (a CLI grant) Desktop gets the gateway's token from the program, as
+ *   Claude Code and Codex do: the tools are there with no sign-in in
+ *   Desktop. Without one, Desktop signs in to the gateway itself (Settings,
+ *   then Connectors).
  * - LLM proxy: Desktop in third-party mode, with the proxy as its gateway.
  *   Its credential (the person's Claude subscription, or a virtual key) is
  *   kept in the credential store of the system; Desktop reads it through
@@ -59,7 +62,9 @@ export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
       name: `${ctx.appName} Desktop`,
     },
     ...(ctx.proxy ? proxySteps(ctx.proxy) : []),
-    ...(ctx.mcp ? toolsSteps(ctx, ctx.mcp) : []),
+    ...(ctx.mcp
+      ? toolsSteps(ctx, ctx.mcp, input.grant ? input.plan.baseUrl : null)
+      : []),
     ...(ctx.skills ? skillsSteps(ctx.skills) : []),
   ];
   const ending = buildEnding(ctx, "Claude Desktop", {
@@ -78,10 +83,11 @@ export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
     steps,
     ending: {
       parts: ending.parts,
-      // Desktop signs in to the gateway itself.
+      // With a grant the program signs Desktop in to the gateway; without
+      // one Desktop does, in its own settings.
       signIn: null,
       launch: null,
-      notes: [...ending.notes, ...desktopNotes(ctx)],
+      notes: [...ending.notes, ...desktopNotes(ctx, Boolean(input.grant))],
     },
   };
 }
@@ -192,27 +198,45 @@ function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {
   ];
 }
 
+/**
+ * `grantBaseUrl`: the setup belongs to a CLI grant on that deployment, and
+ * Desktop gets the gateway's token from `archestra token` (its headers
+ * helper). Without one, Desktop signs in to the gateway with OAuth.
+ */
 function toolsSteps(
   ctx: SetupScriptContext,
   mcp: SetupScriptMcpSection,
+  grantBaseUrl: string | null,
 ): ConnectStep[] {
   const steps: ConnectStep[] = [
-    {
-      id: "claude-desktop.mcp",
-      part: "tools",
-      say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
-      type: "jsonSet",
-      file: PROFILE,
-      at: ["managedMcpServers"],
-      value: [
-        {
+    grantBaseUrl
+      ? {
+          id: "claude-desktop.mcp",
+          part: "tools",
+          say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
+          type: "claudeDesktopGateway",
+          file: PROFILE,
+          at: ["managedMcpServers"],
           name: mcp.serverName,
-          transport: "http",
           url: mcp.url,
-          oauth: { mode: "dcr" },
+          deployment: grantBaseUrl,
+        }
+      : {
+          id: "claude-desktop.mcp",
+          part: "tools",
+          say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
+          type: "jsonSet",
+          file: PROFILE,
+          at: ["managedMcpServers"],
+          value: [
+            {
+              name: mcp.serverName,
+              transport: "http",
+              url: mcp.url,
+              oauth: { mode: "dcr" },
+            },
+          ],
         },
-      ],
-    },
   ];
   const instructions = ctx.runtimeHandoffInstructions;
   if (instructions) {
@@ -273,10 +297,13 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
   ];
 }
 
-/** What the person does in Desktop after the setup. */
-function desktopNotes(ctx: SetupScriptContext): string[] {
+/**
+ * What the person does in Desktop after the setup. `signedIn`: the program
+ * signs Desktop in to the gateway, so there is nothing to connect there.
+ */
+function desktopNotes(ctx: SetupScriptContext, signedIn: boolean): string[] {
   const notes: string[] = [];
-  if (ctx.mcp) {
+  if (ctx.mcp && !signedIn) {
     notes.push(
       `In Claude Desktop, open Settings, then Connectors, and connect "${ctx.mcp.serverName}". Then turn it on in each conversation under + and Connectors.`,
     );

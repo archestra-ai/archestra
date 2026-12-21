@@ -8,7 +8,7 @@
 //! that is applied, and each profile is a file `<id>.json` beside it. The
 //! setup has one profile of its own, with an id that is the same on every
 //! computer. The plan fills it with `jsonSet` steps, so each key is undone
-//! by itself, and four steps do the rest:
+//! by itself, and these steps do the rest:
 //!
 //! - `claudeDesktopProfile` ([`profile`]) makes the profile the applied one.
 //! - `claudeDesktopCredential` ([`credential`]) checks the credential of the
@@ -16,6 +16,9 @@
 //!   and makes this program the profile's credential helper: a key of
 //!   Archestra, or the person's Claude subscription, which they sign in to
 //!   with the browser ([`sign_in`]).
+//! - `claudeDesktopGateway` ([`gateway`]) adds the MCP gateway as a
+//!   connector that takes its token from the program's sign-in, with no
+//!   sign-in of its own in Claude Desktop.
 //! - `claudeDesktopMarketplace` ([`marketplace`]) pins the organization's
 //!   marketplace to its revision of now.
 //!
@@ -26,6 +29,7 @@
 
 pub(crate) mod app;
 pub(crate) mod credential;
+pub(crate) mod gateway;
 mod http;
 pub(crate) mod marketplace;
 pub(crate) mod profile;

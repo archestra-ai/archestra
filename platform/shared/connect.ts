@@ -290,6 +290,23 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...StepBase,
     /**
+     * The MCP gateway as a connector of Claude Desktop that needs no sign-in
+     * of its own, at `at` of `file` (`managedMcpServers`). The program names
+     * itself as the connector's headers helper: Desktop runs `archestra
+     * token --for mcp`, which prints the gateway's header with a token of the
+     * program's sign-in to `deployment`. Only a setup of a signed-in program
+     * (a CLI grant) gets this step. Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopGateway"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    name: z.string().min(1),
+    url: z.string().min(1),
+    deployment: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
      * Allows the marketplace at `cloneUrl` in Claude Desktop's profile, at
      * `at` of `file`, pinned to the commit of its `HEAD` so that Desktop
      * installs it by itself (over HTTPS). Program 0.5.13 and later.

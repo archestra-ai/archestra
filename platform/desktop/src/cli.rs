@@ -147,7 +147,7 @@ Options:
   -h, --help        Show this text.";
 
 const TOKEN_HELP: &str = "\
-Usage: archestra token --url <url> --for mcp|llm|claude-desktop [--resource <url>] [--format headers|raw]
+Usage: archestra token --url <url> --for mcp|llm|claude-desktop [--resource <url>] [--format headers|raw] [--lasting <seconds>]
 
 Prints a short-lived token of the sign-in, for an app that archestra set
 up. Apps run it themselves; you do not need it.
@@ -160,6 +160,8 @@ Options:
   --resource <url>   The address of the MCP gateway.
   --format headers   A JSON object of HTTP headers (the default).
   --format raw       The token alone.
+  --lasting <seconds>  A token that lasts that long yet, for an app that
+                     keeps it for a while.
   -h, --help         Show this text.";
 
 const CONNECT_HELP: &str = "\
@@ -1735,7 +1737,7 @@ fn parse_token(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
         command: Help::Token,
         text: text.to_owned(),
     };
-    let (mut url, mut purpose, mut resource) = (None, None, None);
+    let (mut url, mut purpose, mut resource, mut lasting) = (None, None, None, None);
     let mut format = TokenFormat::Headers;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -1758,6 +1760,14 @@ fn parse_token(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
                     _ => return Err(refuse("--format takes headers or raw")),
                 };
             }
+            "--lasting" => {
+                lasting = Some(
+                    arguments
+                        .next()
+                        .and_then(|seconds| seconds.parse::<u64>().ok())
+                        .ok_or(refuse("--lasting takes a number of seconds"))?,
+                );
+            }
             "-h" | "--help" => return Ok(Invocation::Help(Help::Token)),
             _ => {
                 return Err(CliError::UnknownArgument {
@@ -1777,6 +1787,7 @@ fn parse_token(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
         purpose,
         resource,
         format,
+        lasting,
     })))
 }
 
@@ -3492,6 +3503,7 @@ mod tests {
                 purpose: TokenFor::Llm,
                 resource: None,
                 format: TokenFormat::Headers,
+                lasting: None,
             })))
         );
         assert_eq!(
@@ -3505,12 +3517,15 @@ mod tests {
                 "https://a.example.com/v1/mcp/1",
                 "--format",
                 "raw",
+                "--lasting",
+                "420",
             ]),
             Ok(Invocation::Run(Command::Token(TokenArgs {
                 url: "https://a.example.com".to_owned(),
                 purpose: TokenFor::Mcp,
                 resource: Some("https://a.example.com/v1/mcp/1".to_owned()),
                 format: TokenFormat::Raw,
+                lasting: Some(420),
             })))
         );
         for words in [

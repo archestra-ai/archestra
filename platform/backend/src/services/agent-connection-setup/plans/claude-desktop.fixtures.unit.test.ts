@@ -63,14 +63,18 @@ const FIXTURES: Record<string, SetupScriptContext> = {
   "all-macos": context(),
   "virtual-key-windows": context({ platform: "windows", proxy: VIRTUAL_KEY }),
   "mcp-only-macos": context({ proxy: null, skills: null }),
+  "no-grant-macos": context({ proxy: null, skills: null }),
 };
+
+/** The fixtures of a program with no sign-in of its own (no CLI grant). */
+const NO_GRANT_FIXTURES = new Set(["no-grant-macos"]);
 
 describe("Claude Desktop plan fixtures for the archestra program", () => {
   test.each(Object.entries(FIXTURES))(
     "claude-desktop-%s.json is the plan the builder renders",
     (name, ctx) => {
       const file = path.join(FIXTURE_DIR, `claude-desktop-${name}.json`);
-      const text = `${JSON.stringify(plan(ctx), null, 2)}\n`;
+      const text = `${JSON.stringify(plan(ctx, !NO_GRANT_FIXTURES.has(name)), null, 2)}\n`;
       if (UPDATE) {
         writeFileSync(file, text);
         return;
@@ -104,12 +108,12 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(ctx: SetupScriptContext, grant: boolean): ConnectPlan {
   return ConnectPlanSchema.parse(
     buildClaudeDesktopPlan({
       setup: {} as never,
       context: ctx,
-      grant: { appVersion: null },
+      grant: grant ? { appVersion: null } : null,
       plan: {
         format: 1,
         clientId: "claude-desktop",

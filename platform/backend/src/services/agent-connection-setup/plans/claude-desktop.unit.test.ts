@@ -71,7 +71,7 @@ describe("buildClaudeDesktopPlan", () => {
       ["claude-desktop.proxy.egress", "jsonSet", "proxy"],
       ["claude-desktop.proxy.import", "jsonSet", "proxy"],
       ["claude-desktop.proxy.mode", "jsonSet", "proxy"],
-      ["claude-desktop.mcp", "jsonSet", "tools"],
+      ["claude-desktop.mcp", "claudeDesktopGateway", "tools"],
       ["claude-desktop.permissions", "jsonListAdd", "tools"],
       ["claude-desktop.marketplace", "claudeDesktopMarketplace", "skills"],
     ]);
@@ -133,13 +133,27 @@ describe("buildClaudeDesktopPlan", () => {
     }
   });
 
-  test("the gateway is a managed server that Desktop signs in to itself", () => {
+  test("a signed-in program signs Desktop in to the gateway: nothing to connect in Desktop", () => {
     const built = plan(context({ proxy: null, skills: null }));
     expect(built.steps.map((s) => s.id)).toEqual([
       "claude-desktop.profile",
       "claude-desktop.mcp",
       "claude-desktop.permissions",
     ]);
+    expect(
+      step(built, "claude-desktop.mcp", "claudeDesktopGateway"),
+    ).toMatchObject({
+      file: PROFILE,
+      at: ["managedMcpServers"],
+      name: "prod_gateway",
+      url: MCP.url,
+      deployment: ORIGIN,
+    });
+    expect(built.ending.notes.join(" ")).not.toContain("Connectors");
+  });
+
+  test("without the program's sign-in, the gateway is a server Desktop signs in to itself", () => {
+    const built = plan(context({ proxy: null, skills: null }), null);
     expect(step(built, "claude-desktop.mcp", "jsonSet")).toMatchObject({
       file: PROFILE,
       at: ["managedMcpServers"],
@@ -202,13 +216,16 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(
+  ctx: SetupScriptContext,
+  grant: { appVersion: string | null } | null = { appVersion: null },
+): ConnectPlan {
   // Every plan is valid as the route returns it.
   return ConnectPlanSchema.parse(
     buildClaudeDesktopPlan({
       setup: {} as never,
       context: ctx,
-      grant: { appVersion: null },
+      grant,
       plan: {
         format: 1,
         clientId: "claude-desktop",

@@ -60,6 +60,10 @@ pub struct TokenArgs {
     /// The gateway (`<origin>/v1/mcp/<gateway>`), for `mcp`.
     pub resource: Option<String>,
     pub format: TokenFormat,
+    /// `--lasting <seconds>`: the token lasts that long yet, for an app
+    /// that keeps what it was given (Claude Desktop keeps a helper's
+    /// headers for five minutes). `None`: any token that still works.
+    pub lasting: Option<u64>,
 }
 
 /// `archestra --no-llm-proxy <app> [<args>]`.
@@ -165,13 +169,12 @@ fn device_of_grant(home: &Path, origin: &str) -> bool {
 /// off for the session, or signed out, the proxy's headers are none: the
 /// app's model requests go out as they would without Archestra.
 pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
+    // An app runs this as its helper, and may start it with another `HOME`
+    // than the one the program was installed for.
+    let installed = home_of_program();
+    let home = installed.as_deref().unwrap_or(home);
     if args.purpose == TokenFor::ClaudeDesktop {
-        return claude_desktop_token(
-            args,
-            &home_of_program().unwrap_or_else(|| home.to_path_buf()),
-            out,
-            err,
-        );
+        return claude_desktop_token(args, home, out, err);
     }
     let off = std::env::var(LLM_PROXY_VARIABLE).is_ok_and(|value| value == "off");
     if args.purpose == TokenFor::Llm && off {
@@ -198,7 +201,12 @@ pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn W
             return Exit::Usage;
         }
     };
-    match runtime().block_on(grant::token_for(home, &remote, &purpose)) {
+    match runtime().block_on(grant::token_lasting(
+        home,
+        &remote,
+        &purpose,
+        args.lasting.unwrap_or(0),
+    )) {
         Ok(held) => match args.format {
             TokenFormat::Raw => {
                 let _ = writeln!(out, "{}", held.token);
@@ -572,6 +580,7 @@ mod tests {
 
     fn args(purpose: TokenFor, format: TokenFormat) -> TokenArgs {
         TokenArgs {
+            lasting: None,
             url: "https://a.example.com".to_owned(),
             purpose,
             resource: (purpose == TokenFor::Mcp)

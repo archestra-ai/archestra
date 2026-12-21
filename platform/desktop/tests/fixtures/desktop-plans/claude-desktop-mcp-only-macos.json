@@ -18,7 +18,7 @@
       "id": "claude-desktop.mcp",
       "say": "Adding Archestra tools as \"prod_gateway\"",
       "part": "tools",
-      "type": "jsonSet",
+      "type": "claudeDesktopGateway",
       "file": {
         "base": "claudeDesktopDir",
         "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
@@ -26,16 +26,9 @@
       "at": [
         "managedMcpServers"
       ],
-      "value": [
-        {
-          "name": "prod_gateway",
-          "transport": "http",
-          "url": "https://archestra.example.com/v1/mcp/prod-gateway",
-          "oauth": {
-            "mode": "dcr"
-          }
-        }
-      ]
+      "name": "prod_gateway",
+      "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+      "deployment": "https://archestra.example.com"
     },
     {
       "id": "claude-desktop.permissions",
@@ -70,9 +63,7 @@
     ],
     "signIn": null,
     "launch": null,
-    "notes": [
-      "In Claude Desktop, open Settings, then Connectors, and connect \"prod_gateway\". Then turn it on in each conversation under + and Connectors."
-    ]
+    "notes": []
   },
   "revokeToken": "archestra_cst_fixture_revoke_token"
 }

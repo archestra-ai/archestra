@@ -305,7 +305,23 @@ fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
         json!(super::credential::HELPER_TTL_SECONDS)
     );
     const { assert!(super::credential::HELPER_TOKEN_LASTS > super::credential::HELPER_TTL_SECONDS) };
-    assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
+    // The gateway takes its token from the program's sign-in: Desktop has
+    // nothing to sign in to, and the profile holds no token.
+    assert_eq!(
+        profile["managedMcpServers"],
+        json!([{
+            "name": "prod_gateway",
+            "transport": "http",
+            "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+            "headersHelper": program.to_string_lossy(),
+            "headersHelperArgs": [
+                "token", "--url", BASE_URL, "--for", "mcp",
+                "--resource", "https://archestra.example.com/v1/mcp/prod-gateway",
+                "--lasting", "420",
+            ],
+            "headersHelperTtlSec": 300,
+        }])
+    );
     assert_eq!(
         profile["allowedPluginMarketplaces"],
         json!([{
@@ -454,6 +470,25 @@ fn a_setup_of_the_tools_alone_leaves_the_mode_of_desktop() {
             .as_object()
             .map(|object| object.keys().cloned().collect::<Vec<_>>()),
         Some(vec!["managedMcpServers".to_owned()])
+    );
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
+#[test]
+fn a_setup_with_no_sign_in_of_the_program_leaves_the_gateway_to_desktops_own_sign_in() {
+    let run = Run::new();
+    let before = run.files();
+    run.connect(&plan("no-grant-macos")).expect("connect");
+    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(
+        profile["managedMcpServers"],
+        json!([{
+            "name": "prod_gateway",
+            "transport": "http",
+            "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+            "oauth": { "mode": "dcr" },
+        }])
     );
     run.disconnect();
     assert_eq!(run.files(), before);

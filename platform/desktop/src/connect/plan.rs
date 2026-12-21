@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 16] = [
+const STEP_TYPES: [&str; 17] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -37,6 +37,7 @@ const STEP_TYPES: [&str; 16] = [
     "codexMarketplace",
     "claudeDesktopProfile",
     "claudeDesktopCredential",
+    "claudeDesktopGateway",
     "claudeDesktopMarketplace",
     "note",
 ];
@@ -161,6 +162,7 @@ pub enum Action {
     CodexMarketplace(Marketplace),
     ClaudeDesktopProfile(DesktopProfile),
     ClaudeDesktopCredential(DesktopCredential),
+    ClaudeDesktopGateway(DesktopGateway),
     ClaudeDesktopMarketplace(DesktopMarketplace),
     Note(Note),
 }
@@ -504,6 +506,27 @@ impl fmt::Debug for DesktopCredential {
             .field("subscription", &self.key.is_none())
             .finish_non_exhaustive()
     }
+}
+
+/// The MCP gateway as a connector of Claude Desktop that needs no sign-in
+/// of its own: the program names itself as the connector's headers helper
+/// (`headersHelper`, `headersHelperArgs`, `headersHelperTtlSec`), and
+/// Claude Desktop runs `archestra token --for mcp`, which prints the
+/// gateway's header with a token of the program's sign-in. Only a setup of
+/// a signed-in program gets this step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGateway {
+    /// The profile.
+    pub file: PathRef,
+    /// The list of the managed MCP servers in it.
+    pub at: Vec<String>,
+    /// The name of the connector in Claude Desktop.
+    pub name: String,
+    /// The address of the gateway.
+    pub url: String,
+    /// The deployment of the setup: its sign-in gives the token.
+    pub deployment: String,
 }
 
 /// The organization's marketplace in the setup's profile, pinned to the
@@ -985,7 +1008,8 @@ impl Place {
                 removal: false,
             })
             .collect(),
-            Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
+            Action::ClaudeDesktopGateway(DesktopGateway { file, at, .. })
+            | Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
                 vec![Self::Json {
                     file: file.clone(),
                     at: key(at),
@@ -1199,6 +1223,31 @@ impl Step {
                 }
                 Ok(())
             }
+            Action::ClaudeDesktopGateway(gateway) => {
+                check_at(&gateway.at)?;
+                if gateway.name.trim().is_empty() || gateway.name.chars().any(char::is_control) {
+                    return Err("the gateway has no name".to_owned());
+                }
+                // Claude Desktop passes neither to its helper otherwise.
+                let argument = |text: &str| {
+                    !text.is_empty()
+                        && !text.chars().any(|c| c.is_control() || c == '"' || c == '%')
+                };
+                if !crate::bridge::config::is_secure_base_url(&gateway.deployment)
+                    || !argument(&gateway.deployment)
+                {
+                    return Err(
+                        "the address of its deployment is not one archestra uses".to_owned()
+                    );
+                }
+                if !crate::bridge::config::is_http_url(&gateway.url) || !argument(&gateway.url) {
+                    return Err(
+                        "the address of the gateway cannot be an argument of Claude Desktop's helper"
+                            .to_owned(),
+                    );
+                }
+                Ok(())
+            }
             Action::ClaudeDesktopMarketplace(marketplace) => {
                 check_at(&marketplace.at)?;
                 if marketplace.name.is_empty() || marketplace.name.chars().any(char::is_control) {
@@ -1232,6 +1281,7 @@ impl Action {
                 }
             }
             Self::ClaudeDesktopCredential(step) => visit(&step.file),
+            Self::ClaudeDesktopGateway(step) => visit(&step.file),
             Self::ClaudeDesktopMarketplace(step) => visit(&step.file),
             Self::ProfileBlock(_)
             | Self::ClaudeCodeMarketplace(_)

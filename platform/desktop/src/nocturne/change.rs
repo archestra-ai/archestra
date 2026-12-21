@@ -115,6 +115,7 @@ pub(crate) enum ChangeError {
     #[error("archestra could not read {path}: {reason}")]
     Read { path: String, reason: String },
     #[error("{0} is not a path in the repository.")]
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
     NotInRepo(String),
     #[error(
         "{target} in your checkout is not as the run read it: the text edit {edit} replaces is there {count} times, not once. Make the change by hand, or update the checkout and run again."
@@ -127,6 +128,7 @@ pub(crate) enum ChangeError {
 }
 
 /// Another file of the same repository a setup change edits at once.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct OtherFile {
     pub path: String,
@@ -143,6 +145,7 @@ pub(crate) fn plan(home: &Path, proposal: &Proposal) -> Result<Vec<Write>, Chang
 /// with their new text: its target, then `others`. Unlike a personal change, an edit
 /// whose text is not exactly once in the file stops it, as the checkout may differ from what
 /// the run read: added at the end of a script or a doc, it would not be what was meant.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
 pub(crate) fn plan_repo(
     checkout: &Path,
     proposal: &Proposal,
@@ -250,6 +253,7 @@ fn anchors_once(target: &str, text: &str, edits: &[Edit]) -> Result<(), ChangeEr
 }
 
 /// `a/b` as a path in `checkout`: parts with no `.`, `..`, `.git` or empty one.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
 pub(crate) fn repo_path(checkout: &Path, target: &str) -> Result<PathBuf, ChangeError> {
     let not_in_repo = || ChangeError::NotInRepo(target.to_owned());
     let mut path = checkout.to_path_buf();

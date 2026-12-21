@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use axum::Json;
 use axum::Router;
 use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -181,7 +183,11 @@ async fn no_stream() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-async fn handle(State(tools): State<Arc<McpTools>>, headers: HeaderMap, body: String) -> Response {
+async fn handle(
+    State(tools): State<Arc<McpTools>>,
+    headers: HeaderMap,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Response {
     let authorized = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -189,7 +195,7 @@ async fn handle(State(tools): State<Arc<McpTools>>, headers: HeaderMap, body: St
     if !authorized {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Ok(request) = serde_json::from_str::<Value>(&body) else {
+    let Ok(Json(request)) = body else {
         let error = json!({
             "jsonrpc": "2.0",
             "id": null,

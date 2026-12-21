@@ -4,22 +4,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use nocturne_core::checkout::{CheckoutIndex, Lookup};
+use nocturne_core::checkout::CheckoutIndex;
 use nocturne_core::decisions::{
     DecisionScore, DecisionSpec, PieceTriage, ReviewKey, ScoreAsk, ScoreSettle, TriagePlan,
     TriageRequest, TriageSettle,
 };
 use nocturne_core::eligibility::Eligibility;
 use nocturne_core::evidence::{EvidenceInput, EvidenceOutput};
+use nocturne_core::host_tools::{ToolRequest, ToolStep};
 use nocturne_core::lanes::LanePlan;
-use nocturne_core::later_edit::BlameCheck;
 use nocturne_core::person::PersonAlias;
 use nocturne_core::run::{Command, Event, LaneProgress, RunInsight, StoredInsight};
 use nocturne_core::weight::WeightInputs;
 use nocturne_core::{Entry, MinerOutcome, MinerPlan, Session, TriagePolicy};
 use nocturne_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
-    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
+    ResolveTargetArgs, SubmitProposalArgs,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -100,15 +100,10 @@ fn generate() -> String {
     d.visit::<WeighAnswer>();
     d.visit::<EligibilityRequest>();
     d.visit::<Eligibility>();
-    d.visit::<SinkResolveRequest>();
-    d.visit::<SinkResolveOutcome>();
-    d.visit::<SinkSubmitRequest>();
-    d.visit::<SinkSubmitAnswer>();
-    d.visit::<BlameCheck>();
+    d.visit::<ToolRequest>();
+    d.visit::<ToolStep>();
     d.visit::<CheckoutIndexRequest>();
     d.visit::<CheckoutIndex>();
-    d.visit::<CheckoutBasePathRequest>();
-    d.visit::<Lookup>();
     d.visit::<EvidenceInput>();
     d.visit::<EvidenceOutput>();
     d.visit::<CanonicalRepoRequest>();
@@ -133,9 +128,7 @@ fn generate() -> String {
     d.visit::<ChatTurnRequest>();
     d.visit::<ChatTurnReply>();
     d.visit::<HostToolRequest<ResolveTargetArgs>>();
-    d.visit::<ResolveTargetResult>();
     d.visit::<SubmitProposalArgs>();
-    d.visit::<SubmitProposalResult>();
     assert!(
         d.clashes.is_empty(),
         "two types are declared under one TypeScript name: {:?}",

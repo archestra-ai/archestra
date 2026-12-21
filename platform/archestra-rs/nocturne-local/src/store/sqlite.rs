@@ -1237,6 +1237,28 @@ impl Store for SqliteStore {
         Ok(())
     }
 
+    fn has_pending_handoff(&self, intent_key: &str) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (
+            SELECT 1 FROM nocturne_proposals p JOIN nocturne_runs r ON r.id = p.run_id
+            WHERE p.change_kind = 'handoff' AND p.scope = 'personal' AND p.intent_key = ?1
+              AND r.status = 'done' AND NOT EXISTS (
+                SELECT 1 FROM nocturne_labels l
+                WHERE l.target_type = 'proposal' AND l.target_id = p.id))";
+        self.conn()
+            .query_row(sql, [intent_key], |r| r.get(0))
+            .map_err(db)
+    }
+
+    fn has_fingerprint(&self, scope: &str, fingerprint: &str) -> Result<bool, StoreError> {
+        // The cloud stores a run's proposals only once it is done.
+        let sql = "SELECT EXISTS (
+            SELECT 1 FROM nocturne_proposals p JOIN nocturne_runs r ON r.id = p.run_id
+            WHERE p.scope = ?1 AND p.fingerprint = ?2 AND r.status = 'done')";
+        self.conn()
+            .query_row(sql, [scope, fingerprint], |r| r.get(0))
+            .map_err(db)
+    }
+
     fn records(&self, page: Page) -> Result<Paged<RecordSummary>, StoreError> {
         let conn = self.conn();
         let total: i64 = conn

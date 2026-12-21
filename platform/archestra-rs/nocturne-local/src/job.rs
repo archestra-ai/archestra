@@ -445,6 +445,7 @@ mod tests {
             skipped: Vec::new(),
             carried: Vec::new(),
             log: Default::default(),
+            receipts: Vec::new(),
         }
     }
 

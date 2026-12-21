@@ -13,12 +13,6 @@ export declare function applyEdits(inputJson: string): string
 export declare function canonicalRepo(inputJson: string): string
 
 /**
- * The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
- * `CheckoutBasePathRequest` JSON to its `RepoPath` JSON, or `null`.
- */
-export declare function checkoutBasePath(inputJson: string): string
-
-/**
  * `CheckoutIndexRequest` JSON to `CheckoutIndex` JSON: the scope's checkout index from its
  * tracked files.
  */
@@ -39,6 +33,13 @@ export declare function curatorAgentSystemPrompt(scope: string): string
  */
 export declare function curatorBrief(insightsJson: string): string
 
+/**
+ * One step of a Curator tool call: `ToolRequest` JSON to `ToolStep` JSON, the answer with the
+ * receipt to keep, or the facts to find and ask again with. `team_people` is
+ * `Thresholds::team_people`: the hosted team floor.
+ */
+export declare function curatorTool(requestJson: string, teamPeople: number): string
+
 /** The `DecisionSpec` JSON: the numbers of the Nocturne's decisions a host reads. */
 export declare function decisionSpec(): string
 
@@ -57,18 +58,6 @@ export declare function evidenceFiles(inputJson: string): string
 
 /** A frozen target's hash: the SHA-256 of `text`, lowercase hex (not JSON). */
 export declare function frozenTargetHash(text: string): string
-
-/**
- * The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
- * normalized as the sink compares them: `Lookup[]` JSON, `pattern` for `git grep -E`.
- */
-export declare function groundingLookups(groundingJson: string): string
-
-/**
- * `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
- * blame said of a routed draft's `later_edit` lines.
- */
-export declare function laterEditCheck(inputJson: string): string
 
 /**
  * The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
@@ -153,27 +142,11 @@ export declare function scoreSettle(settleJson: string): string
  */
 export declare function sessionPieces(sessionJson: string): string
 
-/** An empty `SinkLedger` JSON, for the first draft of a batch. */
-export declare function sinkLedgerNew(): string
-
 /**
  * `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a
  * repo-relative path; `null` when it is not one.
  */
 export declare function sinkPath(raw: string, personal: boolean): string | null
-
-/**
- * `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON: a file target's
- * `resolved`, a handoff target's `resolved_scope`, or the abstention.
- */
-export declare function sinkResolve(inputJson: string): string
-
-/**
- * `submit_proposal`: `SinkSubmitRequest` JSON to `SinkSubmitAnswer` JSON, the routed draft
- * with the ledger that now holds its edits, or the rejection with the ledger unchanged.
- * Fingerprints are SHA-256.
- */
-export declare function sinkSubmit(inputJson: string): string
 
 /**
  * `TriageRequest` JSON to `TriagePlan` JSON: the piece's triage when it needs no call, else

@@ -53,34 +53,14 @@ export type ScopeProgress = {
    * Absent until then; `null` when unknown.
    */
   contextWindow?: number | null;
-  receipts: Receipt[];
+  /** Its tool calls' answers, without the texts of the bases: the whole state is written on every receipt. */
+  receipts: Wire.Receipt[];
   outcome: ScopeOutcome | null;
 };
 
 type ScopeOutcome =
   | NocturneCuratorKeptOutcome
   | { kind: "abstained"; reason: string };
-
-export type Receipt =
-  | {
-      tool: "resolve_target";
-      turn: number;
-      callId: string;
-      target: string;
-      result: KeptResolveResult;
-      resolved: KeptResolved | null;
-      /** A handoff target's resolve: a scope, no file. */
-      resolvedScope?: Wire.ResolvedScope | null;
-    }
-  | {
-      tool: "submit_proposal";
-      turn: number;
-      callId: string;
-      result: Wire.SubmitProposalResult;
-      routed: Wire.Routed | null;
-      /** This scope's own ledger after this receipt; null when it did not change. */
-      ledger: Wire.SinkLedger | null;
-    };
 
 /**
  * The steering is frozen with the rest when the run plans its scopes, so a
@@ -147,25 +127,6 @@ export type PersonalSetup = {
    * setup pinned before these were kept, have none.
    */
   modified?: Record<string, string>;
-};
-
-/**
- * A resolve answer as a receipt keeps it: an existing base by its hash. The
- * whole state is written on every receipt, so a base's text stays out of it
- * and comes again from the pinned checkout.
- */
-export type KeptResolveResult =
-  | Omit<Extract<Wire.ResolveTargetResult, { status: "resolved" }>, "base_text">
-  | Extract<
-      Wire.ResolveTargetResult,
-      { status: "resolved_scope" } | { status: "abstain" }
-    >;
-
-export type KeptResolved = Omit<Wire.Resolved, "base"> & {
-  base:
-    | { state: "existing"; hash: string }
-    | { state: "new" }
-    | { state: "unread" };
 };
 
 /**

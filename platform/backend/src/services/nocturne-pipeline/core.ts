@@ -105,17 +105,11 @@ export const nocturneCore = {
     ),
   checkoutIndex: (input: Wire.CheckoutIndexRequest) =>
     parsed<Wire.CheckoutIndex>(napi.checkoutIndex(JSON.stringify(input))),
-  checkoutBasePath: (input: Wire.CheckoutBasePathRequest) =>
-    parsed<Wire.RepoPath | null>(napi.checkoutBasePath(JSON.stringify(input))),
-  groundingLookups: (grounding: Wire.Grounding[]) =>
-    parsed<Wire.Lookup[]>(napi.groundingLookups(JSON.stringify(grounding))),
-  sinkLedgerNew: () => parsed<Wire.SinkLedger>(napi.sinkLedgerNew()),
-  sinkResolve: (input: Wire.SinkResolveRequest) =>
-    parsed<Wire.SinkResolveOutcome>(napi.sinkResolve(JSON.stringify(input))),
-  sinkSubmit: (input: Wire.SinkSubmitRequest) =>
-    parsed<Wire.SinkSubmitAnswer>(napi.sinkSubmit(JSON.stringify(input))),
-  laterEditCheck: (input: Wire.BlameCheck) =>
-    parsed<Wire.Rejected | null>(napi.laterEditCheck(JSON.stringify(input))),
+  /** One step of a Curator tool call: its answer, or the facts it needs first. */
+  curatorTool: (request: Wire.ToolRequest, teamPeople: number) =>
+    parsed<Wire.ToolStep>(
+      napi.curatorTool(JSON.stringify(request), teamPeople),
+    ),
   canonicalRepo: (input: Wire.CanonicalRepoRequest) =>
     parsed<Wire.CanonicalRepo | null>(
       napi.canonicalRepo(JSON.stringify(input)),

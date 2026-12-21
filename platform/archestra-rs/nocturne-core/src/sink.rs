@@ -286,6 +286,7 @@ pub enum GroundingKind {
 /// A concrete fact of the repo or tool the proposal rests on; the sink verifies each one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct Grounding {
     pub kind: GroundingKind,
     pub value: String,
@@ -294,6 +295,7 @@ pub struct Grounding {
 /// One `references/<file>` of a new skill: detail the compact `SKILL.md` routes to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct SkillReference {
     /// `<name>.md`, placed in the new skill's `references/` folder.
     pub file: String,
@@ -344,6 +346,7 @@ pub enum HandoffOwner {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct HandoffBrief {
     pub title: String,
     pub owner: HandoffOwner,
@@ -649,6 +652,8 @@ pub enum Base {
     /// The file does not exist yet: an empty base.
     New,
     Existing {
+        /// A kept resolve has none: it is read again.
+        #[serde(default)]
         text: String,
         hash: ContentHash,
     },

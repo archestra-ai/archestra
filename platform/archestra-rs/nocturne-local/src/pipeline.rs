@@ -12,15 +12,13 @@ use nocturne_core::evidence::{
     BriefInsight, EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts,
     InsightQuote, PieceEvidence, base_session, brief, evidence,
 };
+use nocturne_core::host_tools::{Receipt, ToolScope};
 use nocturne_core::partition::InsightId;
 use nocturne_core::run::{
     self, Command, EmbeddedItem, EntryRow, Event, Memo, RecordRow, Run, RunEntry, RunInsight,
     advance,
 };
-use nocturne_core::sink::{
-    BatchContext, ChangeKind, CorpusStats, IntentKey, LivePiece, OrgId, OwnerId, PersonalPath,
-    PromptHash,
-};
+use nocturne_core::sink::{BatchContext, CorpusStats, LivePiece, OrgId, OwnerId, PromptHash};
 use nocturne_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use nocturne_core::{
     AgentScope, CanonicalRepo, Entry, EntryKind, InsightKind, MinerOutcome, MinerPlan, NextIds,
@@ -239,6 +237,8 @@ pub struct ScopeOutcome {
     pub carried: Vec<String>,
     #[serde(flatten)]
     pub log: ScopeLog,
+    #[serde(skip)]
+    pub receipts: Vec<Receipt>,
 }
 
 /// The run's decision calls, when it had a decision model.
@@ -832,19 +832,16 @@ async fn run_stages<L: Llm>(
     );
     let mut outcomes = Vec::new();
     if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(
-            curation
-                .scope(None, &personal, Vec::new(), BTreeSet::new())
-                .await?,
-        );
+        let outcome = curation
+            .scope(None, &personal, Vec::new(), &outcomes)
+            .await?;
+        outcomes.push(outcome);
     }
     for (repo, members) in &by_repo {
-        let handed_off = handed_off(&outcomes);
-        outcomes.push(
-            curation
-                .scope(repo.as_ref(), members, Vec::new(), handed_off)
-                .await?,
-        );
+        let outcome = curation
+            .scope(repo.as_ref(), members, Vec::new(), &outcomes)
+            .await?;
+        outcomes.push(outcome);
     }
     if leftovers_go_personal {
         let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
@@ -862,8 +859,8 @@ async fn run_stages<L: Llm>(
             }
             false => {
                 let carried = carried.into_iter().collect();
-                let handed_off = handed_off(&outcomes);
-                outcomes.push(curation.scope(None, &members, carried, handed_off).await?);
+                let outcome = curation.scope(None, &members, carried, &outcomes).await?;
+                outcomes.push(outcome);
             }
         }
     }
@@ -915,16 +912,6 @@ async fn run_stages<L: Llm>(
         scopes: outcomes,
         seen,
     })
-}
-
-/// The issues the scopes so far handed off.
-fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
-    outcomes
-        .iter()
-        .flat_map(|o| &o.log.routed)
-        .filter(|p| p.routed.change == ChangeKind::Handoff)
-        .map(|p| p.routed.intent_key.clone())
-        .collect()
 }
 
 pub(crate) fn kind_name(kind: InsightKind) -> &'static str {
@@ -1108,14 +1095,13 @@ struct Curation<'a, L> {
 
 impl<L: Llm> Curation<'_, L> {
     /// Curates `members` in a repository's scope, or the person's own (`None`). `carried` names
-    /// the members a repository scope left over; `handed_off`, the issues earlier scopes handed
-    /// off.
+    /// the members a repository scope left over; `earlier` are the run's scopes so far.
     async fn scope(
         &self,
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
-        handed_off: BTreeSet<IntentKey>,
+        earlier: &[ScopeOutcome],
     ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
@@ -1234,7 +1220,7 @@ impl<L: Llm> Curation<'_, L> {
                 .max()
                 .unwrap_or(TokenBudget(0)),
             dismissals: fed.dismissals,
-            checkout: snapshot.as_ref().map(|s| s.index.clone()),
+            checkout: None,
             personal: BTreeMap::from([(
                 OwnerId(OWNER.to_owned()),
                 self.personal.inventory.clone(),
@@ -1269,7 +1255,7 @@ impl<L: Llm> Curation<'_, L> {
                 carried,
                 floor: self.floor,
                 modified: self.personal.modified.clone(),
-                handed_off,
+                earlier: earlier.iter().map(|o| o.receipts.clone()).collect(),
                 rejected: fed.rejected,
                 dismissed,
                 merged: merged_proposals(self.feedback, repo),
@@ -1742,8 +1728,9 @@ struct ScopeWork {
     carried: Vec<String>,
     floor: TeamFloor,
     /// When each of the person's own files last changed.
-    modified: BTreeMap<PersonalPath, String>,
-    handed_off: BTreeSet<IntentKey>,
+    modified: BTreeMap<String, String>,
+    /// The receipts of the run's scopes before this one.
+    earlier: Vec<Vec<Receipt>>,
     /// The person's rejected items of the scope's sources, `{change, target, feedback}`.
     rejected: Vec<serde_json::Value>,
     /// The insights of this run that mean the same as one the person dismissed.
@@ -1768,7 +1755,7 @@ async fn curate<L: Llm>(
         carried,
         floor,
         modified,
-        handed_off,
+        earlier,
         rejected,
         dismissed,
         merged,
@@ -1784,13 +1771,18 @@ async fn curate<L: Llm>(
         "max_tokens": ctx.weight.max_tokens,
         "context_cap_tokens": ctx.weight.context_cap_tokens,
     });
+    let owner = OwnerId(OWNER.to_owned());
     let host = Arc::new(Mutex::new(ScopeHost::new(
-        ctx,
+        ToolScope {
+            context: ctx,
+            checkout: snapshot.as_ref().map(|s| s.checkout.clone()),
+            owner: Some(owner.clone()),
+            modified: BTreeMap::from([(owner, modified)]),
+        },
         floor,
-        OwnerId(OWNER.to_owned()),
         snapshot.clone(),
-        modified,
-        handed_off,
+        trajectory.map(|t| Arc::clone(t.writer.store())),
+        earlier,
     )));
     let dir = format!("curator/{}", slug(&scope_name(repo)));
     config.artifacts.write(
@@ -1808,14 +1800,15 @@ async fn curate<L: Llm>(
         }),
     );
     let finish = |failure: Option<String>, skipped| {
-        let log = std::mem::take(&mut host.lock().unwrap_or_else(|p| p.into_inner()).log);
+        let mut host = host.lock().unwrap_or_else(|p| p.into_inner());
         let outcome = ScopeOutcome {
             scope: scope_name(repo),
             insights: ids.clone(),
             failure,
             skipped,
             carried: carried.clone(),
-            log,
+            log: std::mem::take(&mut host.log),
+            receipts: host.take_receipts(),
         };
         config
             .artifacts
@@ -1873,7 +1866,7 @@ async fn curate<L: Llm>(
         socket_path: socket,
         token,
         canonical_repo: repo.map(|r| r.as_str().to_owned()),
-        commit_sha: snapshot.as_ref().map(|s| s.commit.clone()),
+        commit_sha: snapshot.as_ref().map(|s| s.checkout.commit.clone()),
         repo_root: snapshot.as_ref().map(|s| s.root.clone()),
         corpus_stats: into_object(corpus_stats),
         insights,

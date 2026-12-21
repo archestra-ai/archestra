@@ -276,61 +276,8 @@ const context = {
     },
   ],
 };
-const target = { kind: "repo_skill", repo: REPO, skill_path: SKILL };
-const citations = ["a1", "a2", "b1"];
-const ledger = JSON.parse(nocturne.sinkLedgerNew());
-assert.deepEqual(ledger, { targets: [] });
-const sink = (name, request) =>
-  JSON.parse(nocturne[name](JSON.stringify({ ledger, context, team_people: 2, ...request })));
-const { resolved } = sink("sinkResolve", { target, citations });
-assert.equal(resolved.audience, "team");
-const draft = {
-  change: "skill_edit",
-  target,
-  edits: [
-    {
-      replace: {
-        anchor: "2. Wait for CI.\n",
-        with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n",
-      },
-    },
-  ],
-  citations,
-  grounding: [{ kind: "skill", value: "archestra-merge-queue" }],
-  insight_ids: ["i-1"],
-  rationale: "seen three times",
-};
-const submitted = sink("sinkSubmit", { draft, receipt: { file: { resolved } } });
-assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
-assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
-assert.equal(submitted.ledger.targets.length, 1);
-const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, receipt: { file: { resolved } } });
-assert.equal(ungrounded.rejected.code, "no_grounding");
-assert.deepEqual(ungrounded.ledger, ledger);
-assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
 
-// --- Later edits: blame's porcelain of a routed draft's lines
-const blamed = `${"a".repeat(40)} 1 1 1\ncommitter-time 1772411400\nfilename AGENTS.md\n\trule\n`;
-const laterEdit = (evidence_day, porcelain) =>
-  JSON.parse(
-    nocturne.laterEditCheck(
-      JSON.stringify({ evidence_day, shallow: [], blames: [{ path: "AGENTS.md", porcelain }] }),
-    ),
-  );
-assert.equal(laterEdit("2026-03-01", blamed).code, "touched_lines_edited_after_evidence");
-assert.equal(laterEdit("2026-03-02", blamed), null);
-assert.equal(laterEdit("2026-01-01", null), null);
-// A host that does not say which pieces hold problems is refused, not trusted.
-const { insight_problems: _, ...unknownProblems } = context;
-assert.throws(
-  () =>
-    nocturne.sinkResolve(
-      JSON.stringify({ ledger, context: unknownProblems, team_people: 2, target, citations }),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" },
-);
-
-// --- Checkout index, base path and grounding lookups
+// --- Checkout index
 const index = JSON.parse(
   nocturne.checkoutIndex(
     JSON.stringify({
@@ -348,29 +295,77 @@ assert.deepEqual(index.checkout.rule_files, ["AGENTS.md"]);
 assert.deepEqual(index.checkout.symlinks, { "CLAUDE.md": "AGENTS.md" });
 assert.deepEqual(index.checkout.skill_roots, [".agents/skills"]);
 assert.deepEqual(index.docs, [SKILL, "AGENTS.md", "README.md"]);
-assert.equal(
+
+// --- Curator tools: each step answers the call or names the facts it needs first
+const BASE = "# Merge queue\n\n1. Open the PR.\n2. Wait for CI.\n";
+const { checkout: _checkout, frozen: _frozen, ...pinned } = context;
+const receipts = [];
+const toolFacts = { bases: [], git: [], pending_handoff: null, proposed_before: null };
+const toolStep = (call, scope = {}) =>
   JSON.parse(
-    nocturne.checkoutBasePath(
+    nocturne.curatorTool(
       JSON.stringify({
-        checkout: index.checkout,
-        target: { kind: "repo_file", repo: REPO, rel_path: "CLAUDE.md" },
+        scope: {
+          context: { ...pinned, checkout: null },
+          checkout: { commit: "a".repeat(40), index, shallow: [] },
+          owner: null,
+          modified: {},
+          ...scope,
+        },
+        run: [receipts],
+        at: 0,
+        facts: toolFacts,
+        turn: receipts.length,
+        call_id: "call-1",
+        call,
       }),
+      2,
     ),
-  ),
-  "AGENTS.md",
-);
-assert.deepEqual(
-  JSON.parse(
-    nocturne.groundingLookups(
-      JSON.stringify([
-        { kind: "command", value: "`pnpm enqueue`" },
-        { kind: "path", value: "./AGENTS.md" },
-      ]),
-    ),
-  ).map(({ value }) => value),
-  // Paths and skills are looked up in the docs as well, in one spelling.
-  ["AGENTS.md", "pnpm enqueue"],
-);
+  );
+const target = { kind: "repo_skill", skill_path: SKILL };
+const citations = ["a1", "a2", "b1"];
+const resolve = { resolve_target: { target, citations } };
+assert.deepEqual(toolStep(resolve), { need: { bases: [SKILL] } });
+toolFacts.bases.push({ path: SKILL, text: BASE, unfit: null });
+const { done: resolved } = toolStep(resolve);
+assert.equal(resolved.result.base_text, BASE);
+assert.equal(resolved.receipt.result.base_text, "");
+assert.equal(resolved.receipt.resolved.audience, "team");
+const submit = (grounding) => ({
+  submit_proposal: {
+    change: "skill_edit",
+    target,
+    edits: [{ old: "2. Wait for CI.\n", new: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n" }],
+    citations,
+    grounding,
+    insight_ids: ["i-1"],
+    rationale: "seen three times",
+  },
+});
+assert.equal(toolStep(submit([])).done.refused, "not_resolved");
+receipts.push(resolved.receipt);
+assert.equal(toolStep(submit([])).done.refused, "no_grounding");
+// Answers each need as a repository whose lines are older than the evidence would.
+const submitted = (() => {
+  for (;;) {
+    const step = toolStep(submit([{ kind: "skill", value: "archestra-merge-queue" }]));
+    if (step.done) return step.done;
+    if (step.need.git) {
+      toolFacts.git.push(...step.need.git.map(({ args }) => ({ args, code: args[0] === "grep" ? 1 : 128, stdout: "" })));
+    } else {
+      assert.ok(step.need.proposed_before.fingerprint);
+      toolFacts.proposed_before = false;
+    }
+  }
+})();
+assert.equal(submitted.result.status, "accepted");
+assert.match(submitted.receipt.routed.fingerprint, /^[0-9a-f]{64}$/);
+assert.equal(submitted.receipt.ledger.targets.length, 1);
+// A host that does not say which pieces hold problems is refused, not trusted.
+const { insight_problems: _, ...unknownProblems } = pinned;
+assert.throws(() => toolStep(resolve, { context: { ...unknownProblems, checkout: null } }), {
+  code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
+});
 
 // --- Curator evidence files
 const evidenceInput = JSON.stringify({

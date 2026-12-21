@@ -1,5 +1,5 @@
 //! Thin NAPI adapter over `nocturne_core`. JSON strings in and out keep the TS↔Rust contract on
-//! the core's serde types; the host keeps the Grouper's state and the Curator's sink ledger
+//! the core's serde types; the host keeps the run's state and the Curator's receipts
 //! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
@@ -11,12 +11,12 @@ use nocturne_core::corpus::{Corpus, CorpusError};
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::EvidenceInput;
+use nocturne_core::host_tools::{self, ToolRequest};
 use nocturne_core::lanes::LaneError;
-use nocturne_core::later_edit::{self, BlameCheck};
 use nocturne_core::partition::PartitionError;
 use nocturne_core::person::PersonAlias;
 use nocturne_core::run::{self, RunError};
-use nocturne_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
+use nocturne_core::sink::{ContentHash, PersonalPath, RepoPath};
 use nocturne_core::weight::{WeightConfig, WeightError, WeightInputs};
 use nocturne_core::{
     AgentScope, CanonicalRepo, MinerCheckpoint, NextIds, NocturneError, Part, PromptLabels, Record,
@@ -29,9 +29,8 @@ mod wire;
 
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
-    CheckoutBasePathRequest, CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest,
-    ErrorCode, ScoreAskRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
-    SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
+    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
+    ScoreAskRequest, WeighAnswer, WireError,
 };
 
 impl WireError {
@@ -439,98 +438,14 @@ pub fn sink_path(raw: String, personal: bool) -> Option<String> {
     }
 }
 
-/// An empty `SinkLedger` JSON, for the first draft of a batch.
+/// One step of a Curator tool call: `ToolRequest` JSON to `ToolStep` JSON, the answer with the
+/// receipt to keep, or the facts to find and ask again with. `team_people` is
+/// `Thresholds::team_people`: the hosted team floor.
 #[napi]
-pub fn sink_ledger_new() -> napi::Result<String> {
-    guarded(|| to_json(&SinkLedger::default()))
-}
-
-/// `resolve_target`: `SinkResolveRequest` JSON to `SinkResolveOutcome` JSON: a file target's
-/// `resolved`, a handoff target's `resolved_scope`, or the abstention.
-#[napi]
-pub fn sink_resolve(input_json: String) -> napi::Result<String> {
+pub fn curator_tool(request_json: String, team_people: u32) -> napi::Result<String> {
     guarded(|| {
-        let input: SinkResolveRequest = parse(&input_json, "sink resolve input")?;
-        let floor = TeamFloor::hosted(input.team_people);
-        let outcome = match &input.target {
-            TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
-                match nocturne_core::sink::resolve_scope(
-                    &input.target,
-                    &input.citations,
-                    &input.context,
-                    floor,
-                ) {
-                    Ok(resolved) => SinkResolveOutcome::ResolvedScope(Box::new(resolved)),
-                    Err(abstain) => SinkResolveOutcome::Abstain(abstain),
-                }
-            }
-            TargetRef::RepoFile { .. }
-            | TargetRef::RepoSkill { .. }
-            | TargetRef::PersonalSettings { .. }
-            | TargetRef::PersonalSkill { .. }
-            | TargetRef::PersonalRule { .. } => match nocturne_core::sink::resolve(
-                &input.target,
-                &input.citations,
-                &input.ledger,
-                &input.context,
-                floor,
-            ) {
-                Ok(resolved) => SinkResolveOutcome::Resolved(Box::new(resolved)),
-                Err(abstain) => SinkResolveOutcome::Abstain(abstain),
-            },
-        };
-        to_json(&outcome)
-    })
-}
-
-/// `submit_proposal`: `SinkSubmitRequest` JSON to `SinkSubmitAnswer` JSON, the routed draft
-/// with the ledger that now holds its edits, or the rejection with the ledger unchanged.
-/// Fingerprints are SHA-256.
-#[napi]
-pub fn sink_submit(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let mut input: SinkSubmitRequest = parse(&input_json, "sink submit input")?;
-        let floor = TeamFloor::hosted(input.team_people);
-        let routed = match &input.receipt {
-            SinkReceipt::File {
-                resolved,
-                additional,
-            } => nocturne_core::sink::submit(
-                &input.draft,
-                resolved,
-                additional,
-                &mut input.ledger,
-                &input.context,
-                floor,
-            ),
-            SinkReceipt::Scope(resolved) => {
-                nocturne_core::sink::submit_handoff(&input.draft, resolved, &input.context, floor)
-            }
-        };
-        let (outcome, later_edit) = match routed {
-            // Edits the fit accepted always locate their anchors; were one not to, its lines
-            // would be unknown, which blames nothing.
-            Ok(routed) => {
-                let plan = later_edit::plan(&routed, &input.context).ok().flatten();
-                (SinkSubmitOutcome::Routed(Box::new(routed)), plan)
-            }
-            Err(rejected) => (SinkSubmitOutcome::Rejected(rejected), None),
-        };
-        to_json(&SinkSubmitAnswer {
-            outcome,
-            ledger: input.ledger,
-            later_edit,
-        })
-    })
-}
-
-/// `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
-/// blame said of a routed draft's `later_edit` lines.
-#[napi]
-pub fn later_edit_check(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: BlameCheck = parse(&input_json, "later edit check input")?;
-        to_json(&later_edit::check(&input).err())
+        let request: ToolRequest = parse(&request_json, "curator tool request")?;
+        to_json(&host_tools::step(&request, TeamFloor::hosted(team_people)))
     })
 }
 
@@ -541,29 +456,6 @@ pub fn checkout_index(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: CheckoutIndexRequest = parse(&input_json, "checkout index input")?;
         to_json(&nocturne_core::checkout::index(input.repo, &input.files))
-    })
-}
-
-/// The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
-/// `CheckoutBasePathRequest` JSON to its `RepoPath` JSON, or `null`.
-#[napi]
-pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: CheckoutBasePathRequest = parse(&input_json, "checkout base path input")?;
-        to_json(&nocturne_core::checkout::base_path(
-            &input.checkout,
-            &input.target,
-        ))
-    })
-}
-
-/// The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
-/// normalized as the sink compares them: `Lookup[]` JSON, `pattern` for `git grep -E`.
-#[napi]
-pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
-        to_json(&nocturne_core::checkout::lookups(&grounding))
     })
 }
 

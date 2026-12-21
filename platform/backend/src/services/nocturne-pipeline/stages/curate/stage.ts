@@ -32,7 +32,7 @@ import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
-import { type ScopeCheckout, trackedFiles } from "./checkout";
+import { type ScopeCheckout, shallowCommits, trackedFiles } from "./checkout";
 import {
   scopeEvidence,
   windowInsights,
@@ -270,7 +270,8 @@ async function curateScope(params: ScopeParams): Promise<void> {
     }
     await runScopeAgent(params, {
       root: checkout.repoRoot,
-      commitSha: checkout.commitSha,
+      commit: checkout.commitSha,
+      shallow: await shallowCommits(checkout.repoRoot),
       index: nocturneCore.checkoutIndex({
         repo: scope.repo,
         files: await trackedFiles(checkout.repoRoot),
@@ -395,7 +396,7 @@ async function startScopeAgent(
       org_instructions: scope.input.org_instructions ?? null,
       personal_instructions: scope.input.personal_instructions ?? null,
       canonical_repo: scope.repo,
-      commit_sha: repo?.commitSha ?? null,
+      commit_sha: repo?.commit ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,
       system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),

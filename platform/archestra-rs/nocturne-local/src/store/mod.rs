@@ -92,6 +92,11 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<String>, StoreError>;
     fn set_no_change(&self, insight_id: &str, no_change: &NoChange) -> Result<(), StoreError>;
 
+    /// Whether the person's handoff of this issue from an earlier run is still pending.
+    fn has_pending_handoff(&self, intent_key: &str) -> Result<bool, StoreError>;
+    /// Whether an earlier run proposed exactly this change of the scope.
+    fn has_fingerprint(&self, scope: &str, fingerprint: &str) -> Result<bool, StoreError>;
+
     // --- Reads ----------------------------------------------------------------------------
 
     /// The newest session day first.

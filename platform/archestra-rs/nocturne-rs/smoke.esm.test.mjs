@@ -16,7 +16,6 @@ assert.deepEqual(esmKeys, cjsKeys, "every CJS export is a named ESM export");
 // JSON refuse a non-JSON argument with the coded error.
 const infallible = {
   defaultThresholds: [],
-  sinkLedgerNew: [],
   pipelineVersion: [],
   minerVersion: [],
   decisionSpec: [],
@@ -36,6 +35,7 @@ const jsonOnly = new Set(["runAdvance"]);
 // Exports whose invalid-input test needs non-string argument types (e.g. Buffer).
 const customFail = {
   readClaudeCodeGzipPieces: ["s1", Buffer.from("not gzip")],
+  curatorTool: ["not json", 2],
 };
 for (const name of esmKeys) {
   const fn = mod[name];

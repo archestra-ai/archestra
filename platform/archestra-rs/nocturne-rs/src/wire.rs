@@ -8,11 +8,7 @@ use nocturne_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window
 use nocturne_core::decisions::{Answers, CitedInsight, Questions};
 use nocturne_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
 use nocturne_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
-use nocturne_core::later_edit::BlamePlan;
-use nocturne_core::sink::{
-    Abstain, BatchContext, Checkout, ProposalDraft, Rejected, Resolved, ResolvedScope, Routed,
-    SinkLedger, TargetRef,
-};
+use nocturne_core::sink::Routed;
 use nocturne_core::weight::{PieceFriction, Support, TokenBudget, Weight};
 use serde::{Deserialize, Serialize};
 
@@ -113,90 +109,12 @@ impl From<EligibilityRequest> for EligibilityInput {
     }
 }
 
-/// `sinkResolve`'s input. `team_people` is `Thresholds::team_people`: the hosted team floor.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct SinkResolveRequest {
-    pub target: TargetRef,
-    pub citations: Vec<PieceKey>,
-    pub ledger: SinkLedger,
-    pub context: BatchContext,
-    pub team_people: u32,
-}
-
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum SinkResolveOutcome {
-    /// A file target.
-    Resolved(Box<Resolved>),
-    /// A handoff target: a scope, no file.
-    ResolvedScope(Box<ResolvedScope>),
-    Abstain(Abstain),
-}
-
-/// `sinkSubmit`'s input; `receipt` is what `sinkResolve` returned for the draft's targets.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct SinkSubmitRequest {
-    pub draft: ProposalDraft,
-    pub receipt: SinkReceipt,
-    pub ledger: SinkLedger,
-    pub context: BatchContext,
-    pub team_people: u32,
-}
-
-/// The resolves a draft rests on: its file's, with those of a multi-file setup's other files in
-/// draft order, or its handoff scope's, which leaves the ledger as it is.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum SinkReceipt {
-    File {
-        resolved: Box<Resolved>,
-        #[serde(default)]
-        #[cfg_attr(test, ts(optional = nullable))]
-        additional: Vec<Resolved>,
-    },
-    Scope(Box<ResolvedScope>),
-}
-
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum SinkSubmitOutcome {
-    Routed(Box<Routed>),
-    Rejected(Rejected),
-}
-
-/// `sinkSubmit`'s output: the ledger holds the routed draft's edits, or is unchanged.
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct SinkSubmitAnswer {
-    #[serde(flatten)]
-    pub outcome: SinkSubmitOutcome,
-    pub ledger: SinkLedger,
-    /// A routed draft's lines to blame before the host keeps the ledger; absent when nothing
-    /// needs it (`later_edit::plan`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub later_edit: Option<BlamePlan>,
-}
-
 /// `checkoutIndex`'s input: the `git ls-files -s` listing of the scope's checkout.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CheckoutIndexRequest {
     pub repo: CanonicalRepo,
     pub files: Vec<TrackedFile>,
-}
-
-/// `checkoutBasePath`'s input.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct CheckoutBasePathRequest {
-    pub checkout: Checkout,
-    pub target: TargetRef,
 }
 
 /// `canonicalRepo`'s input: a raw git remote to parse, or a stored canonical value to check.

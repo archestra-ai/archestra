@@ -491,10 +491,18 @@ pub(crate) fn refresh_app(home: &Path) {
     }
 }
 
-/// The app of this user for `program`.
+/// The app of this user for `program`. The program of the release's app
+/// gives the served copy that the app carries instead
+/// ([`crate::connect::install::program_to_install`]): its own executable
+/// has the signature of that app, which binds that app's Info.plist and
+/// files: away from them, macOS may stop it at launch.
 #[cfg(target_os = "macos")]
 pub(crate) fn app_of_this_user(home: &Path, program: PathBuf) -> AppBundle<SystemLaunchServices> {
-    AppBundle::new(app_path(home), program, SystemLaunchServices)
+    AppBundle::new(
+        app_path(home),
+        crate::connect::install::program_to_install(program),
+        SystemLaunchServices,
+    )
 }
 
 /// Moves the app at `app` to the Trash of the user, as the Finder does:

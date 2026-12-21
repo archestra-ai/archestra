@@ -5,8 +5,9 @@
 //!
 //! - Unix: a socket of mode 0600 in a folder that only the user reads (its
 //!   mode is made 0700).
-//! - Windows: a named pipe that takes no remote client. Its name has a
-//!   random part and is in a file that only the user reads.
+//! - Windows: a named pipe that takes no remote client and that only the
+//!   user opens. Its name has a random part and is in a file that only the
+//!   user reads.
 //!
 //! One process listens at an endpoint at a time: it holds the lock file
 //! beside it (`<socket>.lock`, on Windows `<address>.lock`) for as long as
@@ -199,7 +200,15 @@ mod windows {
 
     use windows_sys::Win32::Foundation::{
         ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-        HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
@@ -210,7 +219,9 @@ mod windows {
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
-    use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
     use super::Endpoint;
@@ -357,25 +368,142 @@ mod windows {
         }
     }
 
+    /// Who may open a pipe: the user of this process, and no other account.
+    /// Without it Windows lets every account of the computer open a pipe to
+    /// read it, and each such connection holds the listener for the time of
+    /// one read.
+    struct OnlyThisUser {
+        /// From the system, which frees it with `LocalFree`.
+        descriptor: PSECURITY_DESCRIPTOR,
+    }
+
+    // SAFETY: the descriptor is memory of this process that is only read
+    // after it was made, and freed one time, when this value goes.
+    unsafe impl Send for OnlyThisUser {}
+
+    impl OnlyThisUser {
+        fn new() -> io::Result<Self> {
+            // All rights for the user of this process, and a list that takes
+            // nothing from a folder above ("P").
+            let rule = wide(format!("D:P(A;;GA;;;{})", sid_of_this_user()?));
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            // SAFETY: the rule is a NUL-terminated UTF-16 string that lives
+            // for the call, and `descriptor` takes the result.
+            let made = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    rule.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            };
+            if made == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { descriptor })
+        }
+
+        fn attributes(&self) -> SECURITY_ATTRIBUTES {
+            SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: self.descriptor,
+                bInheritHandle: 0,
+            }
+        }
+    }
+
+    impl Drop for OnlyThisUser {
+        fn drop(&mut self) {
+            // SAFETY: the system made the descriptor with `LocalAlloc`, and
+            // nothing uses it after this value.
+            unsafe { LocalFree(self.descriptor) };
+        }
+    }
+
+    /// The SID of the user of this process, as text (`S-1-5-21-…`).
+    fn sid_of_this_user() -> io::Result<String> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: the handle of this process needs no close, and `token`
+        // takes the result.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = owned_handle(token)?;
+        let mut needed = 0u32;
+        // SAFETY: no buffer: the call only says how large one must be.
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                std::ptr::null_mut(),
+                0,
+                &mut needed,
+            )
+        };
+        // Words of 8 bytes: the record starts with a pointer.
+        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
+        // SAFETY: the buffer has `needed` bytes at least and is aligned for
+        // a TOKEN_USER.
+        let read = unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                buffer.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the system wrote a TOKEN_USER at the start of the buffer.
+        let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: the SID is in the buffer, which lives for the call, and
+        // `text` takes the result.
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the system wrote a NUL-terminated UTF-16 string at `text`.
+        let length = (0..)
+            .take_while(|&at| unsafe { *text.add(at) } != 0)
+            .count();
+        // SAFETY: `length` units before the NUL, as counted above.
+        let sid = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, length) });
+        // SAFETY: the system made the string with `LocalAlloc`, and nothing
+        // uses it after this.
+        unsafe { LocalFree(text.cast()) };
+        Ok(sid)
+    }
+
     /// The pipe of a listener: always one instance that waits for the next
     /// connection.
     pub(super) struct Pipe {
         name: Vec<u16>,
         waiting: OwnedHandle,
         connected: OwnedHandle,
+        /// `None`: the rule could not be made, and the pipe has the one
+        /// that Windows gives it.
+        only_this_user: Option<OnlyThisUser>,
     }
 
     impl Pipe {
         pub(super) fn create(endpoint: &Endpoint) -> io::Result<Self> {
             let name = format!("{}{:016x}", endpoint.pipe_prefix, fastrand::u64(..));
             let wide_name = wide(&name);
-            let waiting = instance(&wide_name, true)?;
+            let only_this_user = OnlyThisUser::new()
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "a local pipe is not limited to this user");
+                })
+                .ok();
+            let waiting = instance(&wide_name, true, only_this_user.as_ref())?;
             let connected = event()?;
             crate::connect::files::write_private(&endpoint.address, name.as_bytes())?;
             Ok(Self {
                 name: wide_name,
                 waiting,
                 connected,
+                only_this_user,
             })
         }
 
@@ -400,26 +528,32 @@ mod windows {
                     // A run connected and left before the call: its
                     // instance takes no other run. The next one waits.
                     Err((Some(code), _)) if code == ERROR_NO_DATA as i32 => {
-                        self.waiting = instance(&self.name, false)?;
+                        self.waiting = instance(&self.name, false, self.only_this_user.as_ref())?;
                     }
                     Err((_, error)) => return Err(error),
                 }
             }
-            let next = instance(&self.name, false)?;
+            let next = instance(&self.name, false, self.only_this_user.as_ref())?;
             PipeStream::new(std::mem::replace(&mut self.waiting, next), wait)
         }
     }
 
     /// One instance of the pipe, for overlapped I/O. `first`: no other
-    /// process may hold the name already.
-    fn instance(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
+    /// process may hold the name already. `only_this_user`: who may open
+    /// it; without it, the accounts that Windows lets by default.
+    fn instance(
+        name: &[u16],
+        first: bool,
+        only_this_user: Option<&OnlyThisUser>,
+    ) -> io::Result<OwnedHandle> {
         let first = if first {
             FILE_FLAG_FIRST_PIPE_INSTANCE
         } else {
             0
         };
+        let attributes = only_this_user.map(OnlyThisUser::attributes);
         // SAFETY: the name is a NUL-terminated UTF-16 string that lives for
-        // the call; no security attributes: the default one of the user.
+        // the call, and so do the attributes and their descriptor.
         let handle = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
@@ -429,7 +563,9 @@ mod windows {
                 BUFFER,
                 BUFFER,
                 0,
-                std::ptr::null(),
+                attributes
+                    .as_ref()
+                    .map_or(std::ptr::null(), std::ptr::from_ref),
             )
         };
         if handle == INVALID_HANDLE_VALUE {

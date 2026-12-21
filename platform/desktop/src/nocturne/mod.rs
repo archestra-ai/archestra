@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use self::change::{ChangeError, Proposal};
 use crate::contexts::{self, Context, ContextError};
@@ -242,16 +242,16 @@ fn watch(home: &Path) -> ! {
 
 /// Starts what `archestra nocturne watch` does, as a part of the agent,
 /// which waits for the proposals of this computer for as long as it runs.
-/// `applied` is called after proposals came and were applied, and
-/// `applying` counts an apply that is in work: an update and the end of
-/// the agent wait for it.
+/// `applied` is called after proposals came and were applied. `applies`
+/// counts an apply that is in work, for an update and the end of the agent
+/// to wait for, and stops new ones when the agent ends.
 ///
 /// On a thread and a runtime of its own: each poll reads the device key
 /// from the credential store of the system, which can wait for the person,
 /// and an apply writes files. Neither holds the other parts of the agent.
 pub(crate) fn watch_in_agent(
     home: &Path,
-    applying: Arc<AtomicUsize>,
+    applies: Arc<Applies>,
     applied: impl Fn() + Send + 'static,
 ) -> std::io::Result<()> {
     let home = home.to_owned();
@@ -262,7 +262,7 @@ pub(crate) fn watch_in_agent(
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(watch_for_the_agent(&home, &applying, applied)),
+                Ok(runtime) => runtime.block_on(watch_for_the_agent(&home, &applies, applied)),
                 Err(error) => {
                     tracing::warn!(%error, "the agent cannot wait for Nocturne proposals")
                 }
@@ -279,7 +279,7 @@ pub(crate) fn watch_in_agent(
 /// not end for an agent, so the agent leaves the proposals to it for as
 /// long as that tray icon runs: after an update it starts again from this
 /// program.
-async fn watch_for_the_agent(home: &Path, applying: &AtomicUsize, applied: impl Fn()) {
+async fn watch_for_the_agent(home: &Path, applies: &Applies, applied: impl Fn()) {
     let _lock = loop {
         if !crate::tray::watches_nocturne_itself(home) {
             match WatchLock::try_acquire(home) {
@@ -294,7 +294,7 @@ async fn watch_for_the_agent(home: &Path, applying: &AtomicUsize, applied: impl 
     };
     let mut handled = Handled::load(home);
     loop {
-        match watch_once(home, &mut handled, Some(applying)).await {
+        match watch_once(home, &mut handled, Some(applies)).await {
             Watched::Applied => applied(),
             Watched::Nothing => {}
             Watched::Pause => tokio::time::sleep(WATCH_PAUSE).await,
@@ -311,25 +311,57 @@ enum Watched {
     Pause,
 }
 
+/// The applies of the watch of the agent: how many are in work, and
+/// whether the agent ends. The agent that ends calls [`Applies::end`] and
+/// then waits for [`Applies::in_work`] to be zero: an apply that began
+/// ends, and no other begins, so no change is left half written.
+#[derive(Debug, Default)]
+pub(crate) struct Applies {
+    in_work: AtomicUsize,
+    ended: AtomicBool,
+}
+
+impl Applies {
+    /// The count of the applies that are in work.
+    pub(crate) fn in_work(&self) -> &AtomicUsize {
+        &self.in_work
+    }
+
+    /// No apply begins from now on.
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+    }
+
+    /// Begins an apply. `None`: the agent ends, and nothing is written.
+    ///
+    /// It counts first and looks then, and [`Applies::end`] is called
+    /// before the count is read: one of the two sees the other.
+    fn begin(&self) -> Option<InWork<'_>> {
+        let in_work = InWork::start(&self.in_work);
+        (!self.ended.load(Ordering::SeqCst)).then_some(in_work)
+    }
+}
+
 /// Counts one piece of work in `count` for as long as it lives.
 struct InWork<'a>(&'a AtomicUsize);
 
 impl<'a> InWork<'a> {
     fn start(count: &'a AtomicUsize) -> Self {
-        count.fetch_add(1, Ordering::AcqRel);
+        count.fetch_add(1, Ordering::SeqCst);
         Self(count)
     }
 }
 
 impl Drop for InWork<'_> {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// One poll, and the apply of what it brought. `applying` counts that
-/// apply while it is in work.
-async fn watch_once(home: &Path, handled: &mut Handled, applying: Option<&AtomicUsize>) -> Watched {
+/// One poll, and the apply of what it brought. `applies`: the applies of
+/// the agent, which count this one and refuse it when the agent ends; the
+/// proposals then wait for the next agent.
+async fn watch_once(home: &Path, handled: &mut Handled, applies: Option<&Applies>) -> Watched {
     let Some(context) = contexts::load(home)
         .ready()
         .ok()
@@ -346,7 +378,11 @@ async fn watch_once(home: &Path, handled: &mut Handled, applying: Option<&Atomic
     match api.nocturne_waiting(WATCH_WAIT).await {
         Ok(proposals) if proposals.is_empty() => Watched::Nothing,
         Ok(proposals) => {
-            let _in_work = applying.map(InWork::start);
+            let _in_work = match applies.map(Applies::begin) {
+                Some(None) => return Watched::Pause,
+                Some(Some(in_work)) => Some(in_work),
+                None => None,
+            };
             if apply_waiting(home, &api, &proposals, handled).await {
                 Watched::Applied
             } else {
@@ -872,20 +908,19 @@ mod tests {
     }
 
     /// The agent waits for no proposal while the watch of a tray icon
-    /// holds the lock, and an update counts an apply only while it is in
-    /// work.
+    /// holds the lock.
     #[tokio::test]
-    async fn the_agent_waits_for_the_lock_of_the_watch_and_counts_an_apply() {
+    async fn the_agent_waits_for_the_lock_of_the_watch() {
         let home = tempfile::tempdir().expect("home");
         let held = WatchLock::try_acquire(home.path())
             .expect("the lock")
             .expect("free");
-        let applying = AtomicUsize::new(0);
+        let applies = Applies::default();
         // No context: with the lock the agent would look and pause; without
         // it, it only tries the lock again.
         let waited = tokio::time::timeout(
             std::time::Duration::from_millis(300),
-            watch_for_the_agent(home.path(), &applying, || {}),
+            watch_for_the_agent(home.path(), &applies, || {}),
         )
         .await;
         assert!(waited.is_err(), "it does not return");
@@ -896,11 +931,22 @@ mod tests {
             "the agent took no lock beside the holder"
         );
         drop(held);
+    }
 
-        let in_work = InWork::start(&applying);
-        assert_eq!(applying.load(Ordering::Relaxed), 1);
+    /// An apply is counted while it is in work, and none begins after the
+    /// agent said that it ends.
+    #[test]
+    fn no_apply_begins_after_the_agent_ends() {
+        let applies = Applies::default();
+        let in_work = applies.begin().expect("the agent runs");
+        assert_eq!(applies.in_work().load(Ordering::SeqCst), 1);
+        // The agent ends while that apply is in work: it still counts.
+        applies.end();
+        assert_eq!(applies.in_work().load(Ordering::SeqCst), 1);
+        assert!(applies.begin().is_none(), "no other begins");
+        assert_eq!(applies.in_work().load(Ordering::SeqCst), 1);
         drop(in_work);
-        assert_eq!(applying.load(Ordering::Relaxed), 0);
+        assert_eq!(applies.in_work().load(Ordering::SeqCst), 0);
     }
 
     /// What one process applied, the next one knows from the file, and

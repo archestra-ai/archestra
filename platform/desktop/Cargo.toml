@@ -215,15 +215,17 @@ wry = { version = "0.58", default-features = false }
 # (OpenProcess), and the tray icon: its icon, menu, notifications and dialogs
 # (Shell_NotifyIconW, the window functions, GDI for the text, the scale of
 # the screen, the clipboard of the details), their look (the build of
-# Windows through RtlGetVersion, high contrast) and the named pipe that takes
-# links from other runs. The platform bindings only; the version is the one
-# that tokio already brings.
+# Windows through RtlGetVersion, high contrast) and the named pipes that take
+# links from other runs and the requests of the tray icon, which only the
+# user opens. The platform bindings only; the version is the one that tokio
+# already brings.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",

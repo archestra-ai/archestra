@@ -408,10 +408,10 @@ impl<L: LaunchServices> AppBundle<L> {
             let _ = std::fs::remove_file(&temporary);
             match std::fs::hard_link(&self.program, &temporary) {
                 Ok(()) => {
+                    // A rename onto the same file (another process linked
+                    // it first) does nothing: the temporary name goes too.
                     let renamed = std::fs::rename(&temporary, &inside);
-                    if renamed.is_err() {
-                        let _ = std::fs::remove_file(&temporary);
-                    }
+                    let _ = std::fs::remove_file(&temporary);
                     renamed?;
                     return Ok(true);
                 }

@@ -164,18 +164,17 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
             tracing::warn!(%error, "the agent does not wait for Nocturne proposals");
         }
     }
+    // A task of its own: the parts below share one, and one of them that
+    // waits (the MCP bridge reads the credential store of the system) must
+    // not hold the watch that the tray icon reads.
+    if api_runs {
+        runtime.spawn(crate::agent::watch::run(home.clone(), Arc::clone(&watch)));
+    }
     runtime.block_on(async {
-        let archestra = async {
-            if api_runs {
-                crate::agent::watch::run(&home, Arc::clone(&watch)).await;
-            }
-            std::future::pending::<()>().await
-        };
         let busy = [in_flight.as_ref(), applies.in_work()];
         tokio::select! {
             () = update::auto_update_loop(auto_update.as_ref(), &busy) => {}
             () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
-            () = archestra => {}
             () = shutdown.wait() => info!("stopping"),
         }
         // No apply begins from now on, and one that is in work ends first:

@@ -172,15 +172,26 @@ pub fn check_of(home: &Path, observation: &Observation) -> Check {
             })
             .map(|app| app.id.clone())
             .collect(),
+        // A line of the menu opens its link: only one to a page.
         proposals: observation
             .proposals
             .iter()
+            .filter(|proposal| is_page_link(&proposal.url))
             .map(|proposal| ProposalLine {
                 label: proposal.label.clone(),
                 url: proposal.url.clone(),
             })
             .collect(),
     }
+}
+
+/// A link to a page: `http` or `https`. The menu opens nothing else for a
+/// proposal, whatever said its link.
+fn is_page_link(url: &str) -> bool {
+    let scheme = url.split_once("://").map(|(scheme, _)| scheme);
+    scheme.is_some_and(|scheme| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    })
 }
 
 /// Whether the Archestra at `base_url` answers, as [`check`] finds it:
@@ -928,6 +939,40 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// A proposal of the menu opens its link, so only a link to a page is
+    /// a line: what else an observation names is left out.
+    #[test]
+    fn only_a_proposal_with_a_link_to_a_page_is_a_line() {
+        let home = tempfile::tempdir().expect("home");
+        let proposal = |url: &str| ObservedProposal {
+            label: "rule to ~/.claude/CLAUDE.md".to_owned(),
+            url: url.to_owned(),
+        };
+        let observation = Observation {
+            reachable: true,
+            proposals: vec![
+                proposal("https://acme.example.com/nocturne/proposals/1"),
+                proposal(r"\\host\share\run.exe"),
+                proposal("file:///Applications/Calculator.app"),
+                proposal("HTTP://localhost:3000/nocturne/proposals/2"),
+                proposal("archestra://connect"),
+            ],
+            ..Observation::unreachable("https://acme.example.com")
+        };
+        let lines: Vec<String> = check_of(home.path(), &observation)
+            .proposals
+            .into_iter()
+            .map(|line| line.url)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "https://acme.example.com/nocturne/proposals/1",
+                "HTTP://localhost:3000/nocturne/proposals/2",
+            ]
+        );
+    }
     use crate::agent::autostart::Status;
 
     /// A failure of a client is old news once its setup was written after it,

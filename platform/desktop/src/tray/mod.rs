@@ -508,12 +508,13 @@ fn list_among_the_apps(home: &Path) {
 const AGENT_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What the agent found at the Archestra at `base_url`, as the menu takes
-/// it. `None`: no agent answers the local API. `Some(None)`: one answers,
+/// it. `None`: no agent answers the local API, or the watch of the one that
+/// answers does not turn (what it found is old). `Some(None)`: one answers,
 /// and found nothing there yet (it starts, or the context changed just
 /// now).
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn from_agent(home: &Path, base_url: &str) -> Option<Option<snapshot::Check>> {
-    let state = crate::agent::api::state(home)?;
+    let state = crate::agent::api::state(home).filter(|state| !state.is_stale())?;
     let origin = crate::connect::remote::origin_of(base_url);
     Some(
         state
@@ -541,7 +542,9 @@ const AGENT_FIRST_LOOK_EVERY: std::time::Duration = std::time::Duration::from_mi
 /// icon waits a moment for it. Where no agent answers (none runs yet, or
 /// one of an older program), or it did not find it in that moment, the
 /// tray icon asks Archestra itself: the menu is never without a check for
-/// long.
+/// long. It asks itself too when the agent says that Archestra does not
+/// answer: the agent may not reach it where this session does (a proxy
+/// that only the session knows).
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn look(home: &Path, base_url: Option<&str>) -> (Option<snapshot::Check>, std::time::Duration) {
     look_with(home, base_url, AGENT_FIRST_LOOK, snapshot::check)
@@ -557,7 +560,8 @@ fn look_with(
     own_check: impl Fn(&Path, &str) -> snapshot::Check,
 ) -> (Option<snapshot::Check>, std::time::Duration) {
     let check = base_url.map(|base_url| match from_agent(home, base_url) {
-        Some(Some(found)) => found,
+        Some(Some(found)) if found.reachable => found,
+        Some(Some(_)) => own_check(home, base_url),
         Some(None) => {
             crate::agent::api::ask_again(home);
             crate::bridge::wait::wait_until(first_look, AGENT_FIRST_LOOK_EVERY, || {
@@ -565,6 +569,7 @@ fn look_with(
             })
             .ok()
             .flatten()
+            .filter(|found| found.reachable)
             .unwrap_or_else(|| own_check(home, base_url))
         }
         None => own_check(home, base_url),
@@ -588,8 +593,8 @@ enum Waited {
 }
 
 /// Waits for the next check: for `wait`, until the tray icon is woken, or
-/// until the agent found something else at the Archestra at `base_url`
-/// than `last`, the check that the menu shows. So the menu follows the
+/// until the agent reached the Archestra at `base_url` and found something
+/// else than `last`, the check that the menu shows. So the menu follows the
 /// agent in seconds, and what comes after a check (the connect of an app
 /// that waits, the sweep, the start from an updated program) runs about
 /// once a minute as before, and when something changed.
@@ -634,9 +639,12 @@ fn wait_for_the_next_check_every(
             Err(RecvTimeoutError::Timeout) => {}
         }
         // Nothing found there yet is no change: the menu keeps what it
-        // shows until the agent found something.
+        // shows until the agent found something. No answer of Archestra to
+        // the agent is none either: the check asks itself then, at its own
+        // times.
         if let Some(base_url) = base_url
             && let Some(Some(found)) = from_agent(home, base_url)
+            && found.reachable
             && Some(&found) != last
         {
             return Waited::Due;
@@ -916,10 +924,19 @@ mod tests {
             }]),
             ..Observation::unreachable(base_url)
         };
-        // The ask of the tray icon itself, here: nothing answers.
+        // The ask of the tray icon itself, here: an Archestra from before
+        // the command answers it, which no agent of this test found.
         let own = |home: &Path, base_url: &str| {
-            snapshot::check_of(home, &Observation::unreachable(base_url))
+            snapshot::check_of(
+                home,
+                &Observation {
+                    reachable: true,
+                    before_the_program: true,
+                    ..Observation::unreachable(base_url)
+                },
+            )
         };
+        let own_ask = |check: &snapshot::Check| check.offered.as_deref() == Some(&[][..]);
         let moment = Duration::from_millis(100);
         watch.keep(found(base_url));
         let (check, wait) = look_with(home, Some(base_url), moment, own);
@@ -954,7 +971,19 @@ mod tests {
         let (check, _) = look_with(home, Some(other), moment, own);
         let check = check.expect("the ask of the tray icon");
         assert_eq!(check.base_url, other);
-        assert!(!check.reachable, "from its own ask");
+        assert!(own_ask(&check), "from its own ask");
+
+        // The agent says that Archestra does not answer: it may be the
+        // agent that cannot reach it, so the tray icon asks itself.
+        watch.keep(Observation::unreachable(base_url));
+        let (check, _) = look_with(home, Some(base_url), moment, own);
+        assert!(own_ask(&check.expect("the ask of the tray icon")));
+
+        // What the agent found long ago: its watch does not turn, and the
+        // tray icon asks itself.
+        watch.keep_from(found(base_url), Duration::from_secs(600));
+        let (check, _) = look_with(home, Some(base_url), moment, own);
+        assert!(own_ask(&check.expect("the ask of the tray icon")));
 
         // No context: no check.
         assert_eq!(look_with(home, None, moment, own).0, None);
@@ -1003,11 +1032,18 @@ mod tests {
         assert_eq!(waited, Waited::Due);
         assert!(took >= Duration::from_millis(200), "{took:?}");
 
-        // What the agent found at another Archestra changes nothing here.
-        watch.keep(Observation::unreachable("https://staging.example.com"));
-        let (waited, took) = wait_for(Duration::from_millis(200), shown.as_ref());
-        assert_eq!(waited, Waited::Due);
-        assert!(took >= Duration::from_millis(200), "{took:?}");
+        // What the agent found at another Archestra changes nothing here,
+        // and no answer to the agent does not end the wait either: the
+        // check asks itself then, at its own times.
+        for other in [
+            Observation::unreachable("https://staging.example.com"),
+            Observation::unreachable(base_url),
+        ] {
+            watch.keep(other);
+            let (waited, took) = wait_for(Duration::from_millis(200), shown.as_ref());
+            assert_eq!(waited, Waited::Due);
+            assert!(took >= Duration::from_millis(200), "{took:?}");
+        }
 
         // A wake ends the wait, and so does the end of the tray icon.
         wake.send(()).expect("wake");

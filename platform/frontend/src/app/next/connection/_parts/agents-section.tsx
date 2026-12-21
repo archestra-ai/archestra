@@ -16,7 +16,7 @@ import { isAgentOnline, needOf } from "../../../connection/_parts/agents-table";
 import {
   type ConnectedAgent,
   type ConnectOverview,
-  clientOf,
+  connectedAgents,
 } from "../../../connection/_parts/use-connect-overview";
 import { ClientIcon } from "../../../connection/client-icon";
 
@@ -78,10 +78,7 @@ export function AgentsSection({
 export function LocalAgentsSection() {
   const connected = useConnectedClients();
   const agents = useMemo(
-    () =>
-      (connected.data?.clients ?? [])
-        .filter((record) => !record.disconnectedAt)
-        .map((record) => ({ ...record, client: clientOf(record) })),
+    () => connectedAgents(connected.data?.clients),
     [connected.data?.clients],
   );
   if (connected.isPending)

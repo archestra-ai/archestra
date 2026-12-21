@@ -629,6 +629,36 @@ describe("Connect under /next (no sign-in request)", () => {
     expect(screen.queryByText("Online")).not.toBeInTheDocument();
   });
 
+  it("lists the local app's agents in the order of the app's menu too", () => {
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      // Newest connect first, as the server answers.
+      clients: [
+        {
+          ...CLAUDE_CODE,
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:01.000Z",
+        },
+        CLAUDE_CODE,
+      ],
+    });
+    render(
+      <LocalModeProvider>
+        <ConnectionPage />
+      </LocalModeProvider>,
+    );
+
+    const text =
+      screen.getByRole("region", { name: "Agents on work-laptop" })
+        .textContent ?? "";
+    expect(text.indexOf("Claude Code")).toBeGreaterThan(-1);
+    expect(text.indexOf("Claude Code")).toBeLessThan(text.indexOf("Codex"));
+  });
+
   it("reads the connected agents again when another tab approves the sign-in", async () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();

@@ -7,6 +7,7 @@
 import { DEFAULT_RESOURCE_ACCESS_RELATIONS } from "@archestra/shared";
 import { programAcceptsDeploymentUrl } from "@archestra/shared/connect";
 import { defaultConnectGatewayId } from "@archestra/shared/connect-defaults";
+import { INSTALLER_CLIENT_IDS } from "@archestra/shared/connection-setup";
 import { useMemo, useState } from "react";
 import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
@@ -180,22 +181,10 @@ export function useConnectOverview(): ConnectOverview {
     ).filter((client) => offered?.has(client.id) ?? false);
   }, [manifest, org?.connectionShownClientIds, org?.connectionClientOrder]);
 
-  const agents = useMemo(() => {
-    // The order of the app's own menu, which lists them as the manifest
-    // does; one it does not list comes last, newest connect first.
-    const order = (manifest?.apps ?? []).map((app) => app.id as string);
-    const place = (id: string) => {
-      const at = order.indexOf(id);
-      return at === -1 ? order.length : at;
-    };
-    return (
-      (connected.data?.clients ?? [])
-        // One the app took off its computer is not connected.
-        .filter((record) => !record.disconnectedAt)
-        .map((record) => ({ ...record, client: clientOf(record) }))
-        .sort((a, b) => place(a.clientId) - place(b.clientId))
-    );
-  }, [connected.data?.clients, manifest]);
+  const agents = useMemo(
+    () => connectedAgents(connected.data?.clients),
+    [connected.data?.clients],
+  );
 
   return {
     loading:
@@ -233,6 +222,24 @@ export function useConnectOverview(): ConnectOverview {
     },
     canManage: canManage === true,
   };
+}
+
+/**
+ * The agents connected now, in the order of the app's menu (the order of
+ * the apps it connects); one it does not connect comes last, newest
+ * connect first. One the app took off its computer is not connected.
+ */
+export function connectedAgents(
+  clients: ConnectedClient[] | undefined,
+): ConnectedAgent[] {
+  const place = (id: string) => {
+    const at = (INSTALLER_CLIENT_IDS as readonly string[]).indexOf(id);
+    return at === -1 ? INSTALLER_CLIENT_IDS.length : at;
+  };
+  return (clients ?? [])
+    .filter((record) => !record.disconnectedAt)
+    .map((record) => ({ ...record, client: clientOf(record) }))
+    .sort((a, b) => place(a.clientId) - place(b.clientId));
 }
 
 /**

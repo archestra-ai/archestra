@@ -482,37 +482,13 @@ fn list_among_the_apps(home: &Path) {
 }
 
 /// After each check of the tray icon. `archestra` in the background is the
-/// one updater of the program: the installed tray icon keeps it running
-/// ([`crate::agent::autostart::ensure_running`]). When an update installed
+/// one updater of the program. When an update installed
 /// another program meanwhile, the tray icon starts again from it, as soon as
 /// it is `quiet` (no run, window, question or open menu): `true`, it starts
 /// again now ([`instance::restart_for_installed`]).
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn follow_updates(home: &Path, quiet: bool) -> bool {
     let running = instance::at_start(home);
-    if running.installed {
-        // A start may copy the program and wait for the OS: not on the
-        // thread of the checks. Only one runs at a time.
-        let home = home.to_owned();
-        let spawned = std::thread::Builder::new()
-            .name("start the agent".to_owned())
-            .spawn(
-                move || match crate::agent::autostart::ensure_running(&home) {
-                    Ok(true) => {
-                        tracing::info!(
-                            "archestra in the background started: it updates the program"
-                        )
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "archestra in the background did not start")
-                    }
-                },
-            );
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "the agent is not looked after");
-        }
-    }
     instance::restart_for_installed(home, running, quiet)
 }
 

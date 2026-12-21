@@ -141,6 +141,22 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
     if !program.is_file() || os::status(home)?.running {
         return Ok(false);
     }
+    // An update in work stops `archestra` in the background and starts the
+    // new program itself: this waits for none, and a start in between
+    // would stop the one the update just started. With the lock, it looks
+    // again, as the update may have ended meanwhile.
+    let lock = match crate::update::UpdateLock::try_acquire(home) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(false),
+        Err(error) => {
+            tracing::info!(%error, "the lock of the update");
+            return Ok(false);
+        }
+    };
+    if os::status(home)?.running {
+        return Ok(false);
+    }
+    let _lock = lock;
     os::start(&options(
         home,
         &program,

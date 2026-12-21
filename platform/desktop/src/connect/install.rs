@@ -106,7 +106,7 @@ fn is_of_an_app(current: &Path) -> bool {
 /// app's own executable has the signature of the app, so its bytes differ
 /// from the program that Archestra serves, and the update check compares
 /// checksums: an installed copy of it would be an update at once.
-fn program_to_install(current: PathBuf) -> PathBuf {
+pub(crate) fn program_to_install(current: PathBuf) -> PathBuf {
     #[cfg(any(target_os = "macos", test))]
     {
         use crate::tray::launcher;

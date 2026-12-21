@@ -13,6 +13,7 @@ import type { OpenAppaSession } from "@/openappa/service";
 import {
   agentRunGatewayTokenId,
   isAgentRunGatewayToken,
+  RUNTIME_BINDING_ENV,
 } from "@/services/agent-runtime/runtime-contract";
 import { type AgentRunActorKind, type AgentRunRecord, ApiError } from "@/types";
 import type { AgentWorkspace } from "@/types/agent-workspace";
@@ -22,19 +23,6 @@ import type { AgentWorkspace } from "@/types/agent-workspace";
  * User actors stay `user:<id>`. This is not a user id.
  */
 const WORKLOAD_PRINCIPAL_PREFIX = "agent-workspace:";
-
-/**
- * Server-signed origin for a gateway call. A team or organization token plus
- * a client-selected session or run id proves the actor can use the gateway,
- * not which workspace originated the call. Without this binding the gateway
- * does not assign a workload principal and does not retarget a sibling.
- * Launch must mint the token and the runtime must send it; a header the
- * client composes is not a substitute.
- */
-export const RUNTIME_BINDING_HEADER = "X-Archestra-Runtime-Binding";
-
-/** Secret env only. Do not copy this into logged launch env. */
-const RUNTIME_BINDING_ENV = "ARCHESTRA_AGENT_RUNTIME_BINDING";
 
 const BINDING_DOMAIN = "archestra.runtime-identity.v1";
 const BINDING_VERSION = 1;

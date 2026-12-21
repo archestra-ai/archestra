@@ -195,6 +195,7 @@ A failed run carries a stable `failure.code`, so a script can retry or stop with
 | `launch.kubernetes_unavailable` | Yes | The Kubernetes API was overloaded or unavailable. |
 | `launch.kubernetes_rejected` | No | Kubernetes refused the run's objects. |
 | `launch.controller_missing` | No | Agent Runtime has no Kubernetes cluster to run on. |
+| `launch.computer_unavailable` | No | Agents run on people's own computers here, and the caller has none connected that can take the run. |
 | `launch.misconfigured` | No | The agent's settings or the caller's credentials do not allow a start. |
 | `launch.capacity_timeout` | Yes | The pod did not start or resume in time. |
 | `launch.credentials_timeout` | Yes | The run's credentials did not reach the pod in time. |

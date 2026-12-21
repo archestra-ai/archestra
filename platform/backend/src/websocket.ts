@@ -810,39 +810,42 @@ export class WebSocketService {
       }
 
       const { stdin, stdout, stderr } = subscription;
-      const { resourceName, command, socket } =
-        await resolveAgentRuntimeBackendDriver(session.backend).attach({
-          session,
-          stdin,
-          stdout,
-          stderr,
-          // Attaching waits on scheduling, the image pull and the agent's own
-          // session — minutes, on a cold node. Relay each wait as it is entered
-          // so the terminal can name what it is waiting for instead of showing
-          // an unqualified "Connecting…" for the whole of it.
-          onProgress: (progress) => {
-            if (!isCurrent() || ws.readyState !== WS.OPEN) return;
+      const backend = resolveAgentRuntimeBackendDriver(session.backend);
+      if (!backend.attach) {
+        throw new Error("This run has no terminal. Follow its output instead.");
+      }
+      const { resourceName, command, socket } = await backend.attach({
+        session,
+        stdin,
+        stdout,
+        stderr,
+        // Attaching waits on scheduling, the image pull and the agent's own
+        // session — minutes, on a cold node. Relay each wait as it is entered
+        // so the terminal can name what it is waiting for instead of showing
+        // an unqualified "Connecting…" for the whole of it.
+        onProgress: (progress) => {
+          if (!isCurrent() || ws.readyState !== WS.OPEN) return;
+          this.sendToClient(ws, {
+            type: "agent_run_attach_progress",
+            payload: {
+              runId,
+              phase: progress.phase,
+              message: progress.message,
+              detail: progress.detail ?? null,
+              resourceName: progress.resourceName ?? null,
+            },
+          });
+        },
+        onStatus: (status) => {
+          if (!isCurrent()) return;
+          if (status.outcome === "failure") {
             this.sendToClient(ws, {
-              type: "agent_run_attach_progress",
-              payload: {
-                runId,
-                phase: progress.phase,
-                message: progress.message,
-                detail: progress.detail ?? null,
-                resourceName: progress.resourceName ?? null,
-              },
+              type: "agent_run_attach_closed",
+              payload: { runId, reason: status.message ?? undefined },
             });
-          },
-          onStatus: (status) => {
-            if (!isCurrent()) return;
-            if (status.outcome === "failure") {
-              this.sendToClient(ws, {
-                type: "agent_run_attach_closed",
-                payload: { runId, reason: status.message ?? undefined },
-              });
-            }
-          },
-        });
+          }
+        },
+      });
 
       if (!isCurrent()) {
         if (socket.readyState <= 1) socket.close();

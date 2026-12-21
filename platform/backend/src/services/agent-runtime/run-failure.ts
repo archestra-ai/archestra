@@ -18,6 +18,8 @@ const AGENT_RUN_FAILURE_CODES = {
   "launch.kubernetes_rejected": { retriable: false },
   /** Agent Runtime has no cluster to run on. */
   "launch.controller_missing": { retriable: false },
+  /** No computer of the person can take the run right now. */
+  "launch.computer_unavailable": { retriable: false },
   /** The pod did not start or resume within the startup timeout. */
   "launch.capacity_timeout": { retriable: true },
   /**

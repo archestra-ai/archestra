@@ -1,5 +1,6 @@
 import {
   AGENT_RUN_ATTACH_PHASES,
+  AGENT_RUNTIME_BACKENDS,
   AGENT_RUNTIME_TIER_MAX_CPU_LIMIT,
   AGENT_RUNTIME_TIER_NAME_MAX_LENGTH,
   ApiError,
@@ -19,7 +20,7 @@ import type { NetworkPolicy } from "./environment";
  * seam where other backends (a VM per task or a managed sandbox) can slot in
  * without changing the layers above it.
  */
-export const AgentRuntimeBackendSchema = z.enum(["kubernetes"]);
+export const AgentRuntimeBackendSchema = z.enum(AGENT_RUNTIME_BACKENDS);
 export type AgentRuntimeBackend = z.infer<typeof AgentRuntimeBackendSchema>;
 export const AgentWorkspaceStateSchema = z.enum([
   "active",

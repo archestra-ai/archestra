@@ -12,9 +12,11 @@ import {
   AgentRunModel,
   AgentWorkspaceModel,
 } from "@/models";
+import type { AgentRuntimeBackend } from "@/types";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
 import type { AgentWorkspace } from "@/types/agent-workspace";
 import {
+  isAgentRuntimeBackendDriverEnabled,
   isAnyAgentRuntimeBackendDriverEnabled,
   resolveAgentRuntimeBackendDriver,
 } from "./backends";
@@ -62,13 +64,19 @@ class AgentRunReconciler {
     if (this.isReconciling || !isAnyAgentRuntimeBackendDriverEnabled()) return;
     this.isReconciling = true;
     try {
+      // A deployment that got a cluster, or lost one, still has the runs of
+      // its earlier backend. Nothing here can reach them.
+      const reachable = (row: { backend: AgentRuntimeBackend }) =>
+        isAgentRuntimeBackendDriverEnabled(row.backend);
       const workspaces = await AgentWorkspaceModel.listForReaping(
         config.agentRuntime.defaultIdleTimeoutMinutes,
       );
-      for (const workspace of workspaces)
+      for (const workspace of workspaces.filter(reachable))
         await this.reconcileWorkspace(workspace);
-      const sessions = await AgentRunModel.listOpen();
-      const retained = await AgentRunModel.listRetainedForCredentialRefresh();
+      const sessions = (await AgentRunModel.listOpen()).filter(reachable);
+      const retained = (
+        await AgentRunModel.listRetainedForCredentialRefresh()
+      ).filter(reachable);
       for (const session of [...sessions, ...retained]) {
         try {
           const reconnect =

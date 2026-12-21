@@ -14,8 +14,6 @@ const AGENT_RUNTIME_DEFINITION_LABEL = "archestra.io/agent-runtime-id";
 const AGENT_RUNTIME_PURPOSE_LABEL = "archestra.io/purpose";
 const AGENT_RUNTIME_PURPOSE_VALUE = "agent-runtime";
 
-export const AGENT_RUNTIME_LEASE_SCOPE = "agent-run-transition";
-
 export function agentRuntimeNames(frozenName: string): {
   sandbox: string;
   secret: string;

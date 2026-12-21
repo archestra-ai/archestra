@@ -41,10 +41,13 @@ export async function persistAgentRunInputs(params: {
 export function taskWithAgentRunInputs(params: {
   task: string | null | undefined;
   inputs: AgentRunInput[];
+  /** Where a file is for the run, if not at its persisted path. */
+  inputPath?: (runtimePath: string) => string;
 }): string | null | undefined {
   if (params.inputs.length === 0) return params.task;
+  const { inputPath = (runtimePath) => runtimePath } = params;
   const paths = params.inputs
-    .map((input) => `- ${input.runtimePath}`)
+    .map((input) => `- ${inputPath(input.runtimePath)}`)
     .join("\n");
   return `${params.task ?? ""}\n\nAttached files are available for this run:\n${paths}`.trim();
 }

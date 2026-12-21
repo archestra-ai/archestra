@@ -19,7 +19,11 @@ import type {
 } from "@/types";
 import { ApiError, OWN_ACCOUNT_ONLY } from "@/types";
 import { checkCompanyConnection } from "./account-resolution";
-import { isAnyAgentRuntimeBackendDriverEnabled } from "./backends";
+import {
+  deploymentAgentRuntimeBackendName,
+  isAgentRuntimeBackendDriverEnabled,
+  isAnyAgentRuntimeBackendDriverEnabled,
+} from "./backends";
 import {
   mayRunWithOrganizationCredentials,
   organizationCredentialKeys,
@@ -32,7 +36,7 @@ import { organizationAgentRuntimeTiers } from "./runtime-tiers";
 // so neither can store a runtime or model pairing the other would refuse.
 
 /**
- * Whether a runtime may run here at all: the cluster has a runtime backend,
+ * Whether a runtime may run here at all: the deployment has its backend,
  * the agent is an Agent, and privileged mode is allowed. Who may use which
  * Agent Runtime is `applyAgentRuntimeAccess`'s question.
  */
@@ -45,7 +49,13 @@ export async function requireAgentRuntimePermission(params: {
   if (!isAnyAgentRuntimeBackendDriverEnabled()) {
     throw new ApiError(
       400,
-      "Agent Runtime is unavailable: it has no Kubernetes cluster to run on",
+      "Agent Runtime is unavailable: this deployment has nowhere to run Agents",
+    );
+  }
+  if (!isAgentRuntimeBackendDriverEnabled(params.runtime.backend)) {
+    throw new ApiError(
+      400,
+      `This deployment cannot run Agents on the "${params.runtime.backend}" backend. Use "${deploymentAgentRuntimeBackendName()}".`,
     );
   }
   if (params.agentType !== "agent") {

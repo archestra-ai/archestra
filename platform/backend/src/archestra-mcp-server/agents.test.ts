@@ -36,6 +36,7 @@ import {
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { makeKeyWithModel } from "@/routes/agent-runtime/agent-runtime-account.test-helpers";
+import { computerAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/computer";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { grantRoleEverywhere } from "@/test/wildcard-grants";
@@ -1596,7 +1597,7 @@ describe("agent runtime and model tools", () => {
 
   afterEach(() => {
     config.agentRuntime.allowPrivileged = previousAllowPrivileged;
-    sandboxInstalled.mockRestore();
+    vi.restoreAllMocks();
   });
 
   const call = (
@@ -2189,12 +2190,17 @@ describe("agent runtime and model tools", () => {
     );
 
     sandboxInstalled.mockReturnValue(false);
+    vi.spyOn(
+      computerAgentRuntimeBackendDriver,
+      "isEnabled",
+      "get",
+    ).mockReturnValue(false);
     const disabled = await call(TOOL_CREATE_AGENT_SHORT_NAME, {
       name: "Runtime off",
       runtime: { template: "claude-code" },
     });
     expect((disabled.content[0] as any).text).toContain(
-      "no Kubernetes cluster",
+      "nowhere to run Agents",
     );
 
     const after = await AgentModel.findAllPaginated(

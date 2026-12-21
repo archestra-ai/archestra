@@ -563,6 +563,7 @@ export class A2AManager {
           agent,
           actor,
           ephemeralCredentials: systemParams?.ephemeralCredentials,
+          resumeFromTaskId,
         });
       }
 

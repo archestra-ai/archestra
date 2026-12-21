@@ -6,6 +6,7 @@ import {
 import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import { OrganizationModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import { computerAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/computer";
 import {
   afterEach,
   beforeEach,
@@ -222,6 +223,9 @@ describe("config routes", () => {
     const sandboxInstalled = vi
       .spyOn(agentSandboxApi, "isInstalled", "get")
       .mockReturnValue(false);
+    const computersEnabled = vi
+      .spyOn(computerAgentRuntimeBackendDriver, "isEnabled", "get")
+      .mockReturnValue(false);
     try {
       const missing = (
         await app.inject({ method: "GET", url: "/api/config" })
@@ -251,7 +255,20 @@ describe("config routes", () => {
         name: "kubernetes",
         available: true,
       });
+
+      // Without a cluster, Agents run on people's own computers.
+      sandboxInstalled.mockReturnValue(false);
+      computersEnabled.mockReturnValue(true);
+      const withoutCluster = (
+        await app.inject({ method: "GET", url: "/api/config" })
+      ).json();
+      expect(withoutCluster.features.agentRuntime).toBe(true);
+      expect(withoutCluster.features.agentRuntimeBackend).toMatchObject({
+        name: "computer",
+        available: true,
+      });
     } finally {
+      computersEnabled.mockRestore();
       sandboxInstalled.mockRestore();
     }
   });

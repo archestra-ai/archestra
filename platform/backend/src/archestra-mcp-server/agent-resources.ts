@@ -61,6 +61,7 @@ import {
   assertAccountLockWrite,
   withStoredAccountLock,
 } from "@/services/agent-runtime/agent-runtime-access";
+import { deploymentAgentRuntimeBackendName } from "@/services/agent-runtime/backends";
 import { resolveDefaultEnvironmentForNewResource } from "@/services/environments/environment";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { SKILL_CATALOG_UNTRUSTED_NOTE } from "@/skills/skill-catalog-prompt";
@@ -1322,7 +1323,10 @@ async function resolveAgentRuntimeToolInput(params: {
   const { input } = params;
   if (!("template" in input)) {
     return AgentRuntimeSchema.parse({
-      ...buildCustomAgentRuntime({ image: input.image }),
+      ...buildCustomAgentRuntime({
+        image: input.image,
+        backend: deploymentAgentRuntimeBackendName(),
+      }),
       ...input,
     });
   }
@@ -1349,6 +1353,7 @@ async function resolveAgentRuntimeToolInput(params: {
     runtime: buildAgentCatalogRuntime({
       id: template,
       image: config.agentRuntime.catalogImages[template],
+      backend: deploymentAgentRuntimeBackendName(),
     }),
     defaults: builtIns[template]?.settings,
   });

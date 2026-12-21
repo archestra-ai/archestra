@@ -24,8 +24,9 @@ import type { RuntimeSystemPromptParts } from "../runtime-tiers";
  *
  * The control plane resolves identity, credentials, inference, tools, limits,
  * and network intent before crossing this boundary. A backend translates the
- * result into its own vocabulary: a Kubernetes Sandbox today, and potentially a
- * VM or managed sandbox later.
+ * result into its own vocabulary: a Kubernetes Sandbox, or a harness that is
+ * installed on a person's computer. A backend that cannot honour a field that
+ * limits the run (its network policy, for one) refuses the launch.
  */
 export type AgentRunLaunchSpec = {
   /** Organization and Environment identity for compatible warm capacity. */
@@ -33,7 +34,7 @@ export type AgentRunLaunchSpec = {
   taskId: string;
   agentRuntimeId: string;
   frozenName: string;
-  /** Backend placement scope (a namespace, VM pool, region, or sandbox tier). */
+  /** Backend placement scope (a namespace, a computer, a VM pool or a region). */
   runtimeScope: string;
   image: string;
   command: string[] | null;
@@ -54,6 +55,12 @@ export type AgentRunLaunchSpec = {
   }>;
   env: Record<string, string>;
   secretEnv: Record<string, string>;
+  /**
+   * Names in `env` and `secretEnv` that the Agent itself brings: its own
+   * environment and credentials. The rest describes the platform to a
+   * maintained image, and means nothing to a harness outside one.
+   */
+  agentEnvKeys?: string[];
   /**
    * The system prompt in `secretEnv` around its volume sentence, so a run
    * served by another tier's pool is told that tier's volume. Holds the
@@ -94,9 +101,14 @@ export type AgentRunLaunchSpec = {
  * The run path above this deliberately knows nothing about Kubernetes.
  * A session is a place that runs a command, produces a stream of output,
  * reaches an outcome, accepts an interjection and can be torn down — and a
- * pod, a VM and an agent-sandbox all satisfy that. Keeping the seam here means
- * adding a backend is a new file plus a registry entry, not a change to the
- * A2A task lifecycle.
+ * pod, a VM and a person's own computer all satisfy that. Keeping the seam
+ * here means adding a backend is a new file plus a registry entry, not a
+ * change to the A2A task lifecycle.
+ *
+ * Every backend carries a run from launch to teardown. The optional members
+ * are what only some places have: a terminal to attach to, files the platform
+ * may read, credentials it can renew. A caller refuses, or leaves the feature
+ * out, where a member is missing.
  *
  * Deliberately not on this interface: anything that names a Kubernetes object.
  * A backend owns how it schedules work and how it addresses what it scheduled.
@@ -112,11 +124,21 @@ export interface AgentRuntimeBackendDriver {
    * Select the backend-owned placement scope for a new run.
    * Existing Environment/organization scopes are hints; an adapter may map
    * them to a namespace, VM pool, region, sandbox tier, or another target.
+   * `run` names the turn to place, for a backend whose places belong to
+   * people; without it the answer is the deployment's default scope.
+   * Throws when the run has nowhere to go.
    */
   resolveRuntimeScope(params: {
     environmentScope?: string | null;
     organizationScope?: string | null;
+    run?: AgentRunPlacement;
   }): string;
+
+  /**
+   * What differs in this scope from the container a maintained image runs in.
+   * Without it, the run is told about that container.
+   */
+  describeRuntimeScope?(runtimeScope: string): AgentRunSurroundings;
 
   /** Throw an actionable error when the backend's infrastructure is missing. */
   assertReady(): Promise<void>;
@@ -154,7 +176,11 @@ export interface AgentRuntimeBackendDriver {
     hostname: string;
     shellCommand: string;
   } | null>;
-  accessWorkspaceFile(params: {
+  /**
+   * The next three reach into the workspace for its owner. A backend has all
+   * of them or none; `resolveWorkspaceFilesDriver` narrows to one that has.
+   */
+  accessWorkspaceFile?(params: {
     session: AgentRunRecord;
     request: AgentWorkspaceFileRequest;
   }): Promise<AgentWorkspaceFileResult>;
@@ -163,14 +189,14 @@ export interface AgentRuntimeBackendDriver {
    * Replies are small JSON, so they are collected. Upload bodies arrive through
    * stdin and are never held in memory.
    */
-  runWorkspaceTransferCommand(params: {
+  runWorkspaceTransferCommand?(params: {
     session: AgentRunRecord;
     args: string[];
     stdin?: Readable;
     timeoutMs: number;
   }): Promise<unknown>;
   /** Stream a snapshot's bytes from an offset. Length -1 reads to the end. */
-  readWorkspaceTransferRange(params: {
+  readWorkspaceTransferRange?(params: {
     session: AgentRunRecord;
     transferId: string;
     offset: number;
@@ -237,14 +263,15 @@ export interface AgentRuntimeBackendDriver {
   }): Promise<void>;
 
   /**
-   * Attach an interactive terminal to the run.
+   * Attach an interactive terminal to the run. Missing where a run has none;
+   * its output can still be followed.
    *
    * A backend that has to wait — for placement, for an image, for the agent's
    * session — reports those waits through `onProgress` rather than leaving the
    * caller to stare at an unresolved promise. Reporting is best-effort: a
    * backend that knows nothing about its own startup simply never calls it.
    */
-  attach(params: {
+  attach?(params: {
     session: AgentRunRecord;
     stdin: Readable;
     stdout: Writable;
@@ -276,6 +303,35 @@ export interface AgentRuntimeBackendDriver {
 
 /** Mirrors `AgentRuntimeBackendSchema`; durable runs store exactly these. */
 export type AgentRuntimeBackendName = AgentRuntimeBackend;
+
+/** A driver that also reaches into the workspace. */
+export type AgentRuntimeWorkspaceFilesDriver = AgentRuntimeBackendDriver &
+  Required<
+    Pick<
+      AgentRuntimeBackendDriver,
+      | "accessWorkspaceFile"
+      | "runWorkspaceTransferCommand"
+      | "readWorkspaceTransferRange"
+    >
+  >;
+
+/** A turn that needs a place. */
+export interface AgentRunPlacement {
+  organizationId: string;
+  actor: { kind: AgentRunRecord["actorKind"]; id: string };
+  command: string[] | null;
+  /** Scope of the run's earlier turns: its files and its session are there. */
+  priorScope?: string;
+}
+
+export interface AgentRunSurroundings {
+  /** Where the platform's proxy and gateway answer, as seen from there. */
+  platformBaseUrl: string;
+  /** Tells the Agent where it is and what survives between turns. */
+  prompt: string;
+  /** Where a turn's attached files are, by their persisted runtime path. */
+  inputPath(runtimePath: string): string;
+}
 
 export interface AgentRunCompletion {
   outcome: "succeeded" | "failed" | "aborted";

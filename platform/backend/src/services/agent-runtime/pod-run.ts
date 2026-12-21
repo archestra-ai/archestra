@@ -67,7 +67,11 @@ import {
   classifyAgentRunFailure,
   tagAgentRunFailure,
 } from "./run-failure";
-import { constructStableRunName } from "./runtime-contract";
+import {
+  AGENT_RUNTIME_FINAL_ANSWER_END,
+  AGENT_RUNTIME_FINAL_ANSWER_START,
+  constructStableRunName,
+} from "./runtime-contract";
 import {
   admitRuntimeSteer,
   bindRuntimeChild,
@@ -162,10 +166,6 @@ async function startAgentRunSession(params: {
       )
     : null;
   const organization = await OrganizationModel.getById(params.organizationId);
-  const runtimeScope = backend.resolveRuntimeScope({
-    environmentScope: environment?.namespace,
-    organizationScope: organization?.defaultEnvironmentNamespace,
-  });
   const effectiveNetworkPolicy = await resolveEffectiveNetworkPolicy({
     organizationId: params.organizationId,
     agentNetworkPolicy: params.runtime.agentNetworkPolicy,
@@ -179,6 +179,16 @@ async function startAgentRunSession(params: {
   const priorRun = params.resumeFromTaskId
     ? await AgentRunModel.findByTaskId(params.resumeFromTaskId)
     : null;
+  const runtimeScope = backend.resolveRuntimeScope({
+    environmentScope: environment?.namespace,
+    organizationScope: organization?.defaultEnvironmentNamespace,
+    run: {
+      organizationId: params.organizationId,
+      actor: params.actor,
+      command: params.runtime.command ?? null,
+      priorScope: priorRun?.runtimeScope,
+    },
+  });
   const workspace = priorRun
     ? await AgentWorkspaceModel.findByWorkloadName(priorRun.workloadName)
     : null;
@@ -223,6 +233,7 @@ async function startAgentRunSession(params: {
     }
   }
 
+  const surroundings = backend.describeRuntimeScope?.(runtimeScope);
   // A continuation keeps the first turn's tier and limits; its workspace
   // already has that size and that expiry.
   const tiers = await organizationAgentRuntimeTiers(params.organizationId);
@@ -238,7 +249,9 @@ async function startAgentRunSession(params: {
     // workspace from before sizes were recorded has none.
     workspaceGiB: priorRun
       ? priorRun.runtimeLimits?.workspaceGiB
-      : resolveRunWorkspaceGiB(chosen.tier, tiers),
+      : surroundings
+        ? undefined
+        : resolveRunWorkspaceGiB(chosen.tier, tiers),
   });
   const {
     spec,
@@ -257,6 +270,7 @@ async function startAgentRunSession(params: {
     actor: params.actor,
     organizationId: params.organizationId,
     runtimeScope,
+    surroundings,
     effectiveNetworkPolicy,
     appName: organization?.appName ?? DEFAULT_APP_NAME,
     task,
@@ -1467,29 +1481,25 @@ function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Fence a maintained image writes its final answer between when the agent
- * ran under a full-screen TUI. The pane transcript is then a screen
- * recording — cursor moves, redraws, box glyphs — and joining it produces
- * an unreadable "answer". A runtime that renders a TUI prints the fence and
- * the answer once, after the session ends, so the reader gets prose.
+ * A maintained image fences its final answer when the agent ran under a
+ * full-screen TUI. The pane transcript is then a screen recording — cursor
+ * moves, redraws, box glyphs — and joining it produces an unreadable
+ * "answer". A runtime that renders a TUI prints the fence and the answer
+ * once, after the session ends, so the reader gets prose.
  *
  * Absent (every one-shot runtime, and any image that predates this), the
  * whole transcript is the answer, exactly as before.
- */
-const FINAL_ANSWER_FENCE = "===ARCHESTRA-FINAL-ANSWER===";
-const FINAL_ANSWER_END_FENCE = "===ARCHESTRA-FINAL-ANSWER-END===";
-
-/**
+ *
  * Take what a runtime fenced as its final answer, else the whole transcript.
  * The LAST fence wins: a TUI can scroll an earlier one back into view, and
  * the runtime prints the real one after the session is over.
  */
 /** @public — exercised through pod-run.test.ts */
 export function extractFinalAnswer(transcript: string): string {
-  const start = transcript.lastIndexOf(FINAL_ANSWER_FENCE);
+  const start = transcript.lastIndexOf(AGENT_RUNTIME_FINAL_ANSWER_START);
   if (start === -1) return transcript;
-  const answerStart = start + FINAL_ANSWER_FENCE.length;
-  const end = transcript.indexOf(FINAL_ANSWER_END_FENCE, answerStart);
+  const answerStart = start + AGENT_RUNTIME_FINAL_ANSWER_START.length;
+  const end = transcript.indexOf(AGENT_RUNTIME_FINAL_ANSWER_END, answerStart);
   const answer = transcript.slice(answerStart, end === -1 ? undefined : end);
   // A fence with nothing after it means the runtime died mid-write; the
   // transcript is worth more than an empty string.

@@ -24,11 +24,14 @@ import { OrganizationModel } from "@/models";
 import { ngrokTunnelManager } from "@/ngrok-tunnel-manager";
 import { telemetryPreference } from "@/observability/telemetry-preference";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
-import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
+import {
+  deploymentAgentRuntimeBackendName,
+  isAnyAgentRuntimeBackendDriverEnabled,
+} from "@/services/agent-runtime/backends";
 import { devFeedbackService } from "@/services/dev-feedback";
 import { spiffeIssuer } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
-import { EmailProviderTypeSchema } from "@/types";
+import { AgentRuntimeBackendSchema, EmailProviderTypeSchema } from "@/types";
 import {
   PUBLIC_CONFIG_PATH,
   SPIFFE_BUNDLE_PATH,
@@ -132,15 +135,16 @@ export const ConfigResponseSchema = z.strictObject({
     sandbox: z.boolean(),
     /**
      * Delegated Agent tasks in dedicated runtimes.
-     * True only when the cluster serves the Agent Sandbox API — the
-     * UI must not offer to start a runtime nothing can schedule.
+     * True only when the cluster serves the Agent Sandbox API, or when there
+     * is no cluster and Agents run on people's own computers — the UI must
+     * not offer to start a runtime nothing can schedule.
      */
     agentRuntime: z.boolean(),
     /** Maintained catalog image per template, as this deployment pulls it. */
     agentRuntimeCatalogImages: z.record(z.string(), z.string()),
     /** Operator-owned defaults and health for the runtime backend. */
     agentRuntimeBackend: z.object({
-      name: z.literal("kubernetes"),
+      name: AgentRuntimeBackendSchema,
       available: z.boolean(),
       defaultTtlHours: z.number(),
       defaultIdleTimeoutMinutes: z.number(),
@@ -258,7 +262,7 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
       agentRuntime: isAnyAgentRuntimeBackendDriverEnabled(),
       agentRuntimeCatalogImages: config.agentRuntime.catalogImages,
       agentRuntimeBackend: {
-        name: "kubernetes" as const,
+        name: deploymentAgentRuntimeBackendName(),
         available: isAnyAgentRuntimeBackendDriverEnabled(),
         defaultTtlHours: config.agentRuntime.defaultTtlHours,
         defaultIdleTimeoutMinutes:

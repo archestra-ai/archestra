@@ -3,6 +3,7 @@ import { agentSandboxApi } from "@/k8s/agent-runtime/sandbox-api";
 import { AgentRunModel, AgentWorkspaceModel } from "@/models";
 import type { AgentWorkspace } from "@/types/agent-workspace";
 import { resolveAgentRuntimeBackendDriver } from "./backends";
+import { computerAgentRuntimeBackendDriver } from "./backends/computer";
 import { agentRunReconciler } from "./reconciler";
 
 vi.mock("./backends", async (importOriginal) => {
@@ -20,6 +21,11 @@ describe("AgentRunReconciler", () => {
 
   test("idles until the cluster serves the Agent Sandbox API", async () => {
     vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
+    vi.spyOn(
+      computerAgentRuntimeBackendDriver,
+      "isEnabled",
+      "get",
+    ).mockReturnValue(false);
     const reapSpy = vi
       .spyOn(AgentWorkspaceModel, "listForReaping")
       .mockResolvedValue([]);

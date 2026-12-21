@@ -71,6 +71,11 @@ export const AGENT_RUNTIME_READABLE_TRANSCRIPT_PROTOCOL_START =
 export const AGENT_RUNTIME_READABLE_TRANSCRIPT_PROTOCOL_END =
   "\u001b]777;archestra-readable-transcript=end\u0007";
 
+/** A runtime prints its final answer between these lines, last of all. */
+export const AGENT_RUNTIME_FINAL_ANSWER_START = "===ARCHESTRA-FINAL-ANSWER===";
+export const AGENT_RUNTIME_FINAL_ANSWER_END =
+  "===ARCHESTRA-FINAL-ANSWER-END===";
+
 /** A second readable copy stays useful without doubling very large run logs. */
 export const AGENT_RUNTIME_READABLE_TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -115,6 +120,19 @@ export function constructStableRunName(
 export function agentRunLlmSessionId(run: { workloadName: string }): string {
   return run.workloadName;
 }
+
+/**
+ * Server-signed origin for a gateway call. A team or organization token plus
+ * a client-selected session or run id proves the actor can use the gateway,
+ * not which workspace originated the call. Without this binding the gateway
+ * does not assign a workload principal and does not retarget a sibling.
+ * Launch must mint the token and the runtime must send it; a header the
+ * client composes is not a substitute.
+ */
+export const RUNTIME_BINDING_HEADER = "X-Archestra-Runtime-Binding";
+
+/** Secret env only. Do not copy this into logged launch env. */
+export const RUNTIME_BINDING_ENV = "ARCHESTRA_AGENT_RUNTIME_BINDING";
 
 /** Platform-issued OAuth client ID for per-run Agent Runtime gateway tokens. */
 export const AGENT_RUNTIME_OAUTH_CLIENT_ID = "archestra-agent-runtime";

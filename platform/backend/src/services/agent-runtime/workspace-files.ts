@@ -6,7 +6,10 @@ import {
   type AgentWorkspaceFileRequest,
   AgentWorkspaceFileRequestSchema,
 } from "@/types/agent-workspace-file";
-import { resolveAgentRuntimeBackendDriver } from "./backends";
+import {
+  resolveAgentRuntimeBackendDriver,
+  resolveWorkspaceFilesDriver,
+} from "./backends";
 
 /** Shared owner-only file access for API and MCP callers. Shared run viewers
  * must not gain access to the owner's live filesystem or credentials. */
@@ -17,7 +20,7 @@ export async function accessAgentWorkspaceFile(params: {
 }) {
   const request = AgentWorkspaceFileRequestSchema.parse(params.request);
   const session = await authorizeAgentWorkspaceAccess(params);
-  return resolveAgentRuntimeBackendDriver(session.backend).accessWorkspaceFile({
+  return resolveWorkspaceFilesDriver(session.backend).accessWorkspaceFile({
     session,
     request,
   });

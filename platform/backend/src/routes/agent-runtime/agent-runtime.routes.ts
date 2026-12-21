@@ -43,6 +43,7 @@ import {
 } from "@/services/agent-runtime/account-resolution";
 import { agentRunAttachmentsSchema } from "@/services/agent-runtime/agent-run-attachments";
 import {
+  hasAgentRuntimeTerminal,
   isAnyAgentRuntimeBackendDriverEnabled,
   resolveAgentRuntimeBackendDriver,
 } from "@/services/agent-runtime/backends";
@@ -1137,7 +1138,7 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
               }
             : null,
           viewerRole: "owner" as const,
-          canAttach: true,
+          canAttach: hasAgentRuntimeTerminal(owned.backend),
           startupProgress: await inspectStartupProgress(owned),
           scheduledRun: await ScheduleTriggerRunModel.findByRuntimeWorkload({
             organizationId: request.organizationId,
@@ -1154,10 +1155,12 @@ const agentRuntimeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         organizationId: request.organizationId,
       });
       if (shared) {
-        const canAttach = await mayAttachAgentRun(shared, {
-          userId: request.user.id,
-          organizationId: request.organizationId,
-        });
+        const canAttach =
+          hasAgentRuntimeTerminal(shared.backend) &&
+          (await mayAttachAgentRun(shared, {
+            userId: request.user.id,
+            organizationId: request.organizationId,
+          }));
         if (canAttach && shared.actorKind === "serviceAccount") {
           shared =
             (await AgentRunModel.findCurrentSessionForActor({

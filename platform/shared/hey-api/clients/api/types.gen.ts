@@ -17384,6 +17384,10 @@ export type GetAgentBridgeHostsResponses = {
             available: boolean;
         }>;
         workspaces: Array<string>;
+        /**
+         * Whether the computer's owner lets Agent runs work on it.
+         */
+        agentRuns: boolean;
         connectedAt: string;
     }>;
 };
@@ -17700,6 +17704,7 @@ export type GetAgentBridgeRunResponses = {
             at: string;
             kind: 'turn';
             state: 'working' | 'idle';
+            prompt?: string;
             result?: string;
             isError?: boolean;
         }>;
@@ -18064,7 +18069,7 @@ export type GetAgentCatalogResponses = {
                     image: string;
                     command: Array<string> | null;
                     inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                    backend: 'kubernetes';
+                    backend: 'kubernetes' | 'computer';
                     steerMode: 'pipe' | 'tmux_keys';
                     privileged: boolean;
                     tier?: string | null;
@@ -18469,7 +18474,7 @@ export type GetAgentsResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: boolean;
                 tier?: string | null;
@@ -18641,7 +18646,7 @@ export type CreateAgentData = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -18927,7 +18932,7 @@ export type CreateAgentResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -19334,7 +19339,7 @@ export type GetChatAgentRosterResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -19485,7 +19490,7 @@ export type GetChatAgentRosterPageResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: boolean;
                 tier?: string | null;
@@ -19655,7 +19660,7 @@ export type GetAgentOptionsResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: boolean;
                 tier?: string | null;
@@ -19841,7 +19846,7 @@ export type GetAgentOptionsPageResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: boolean;
                 tier?: string | null;
@@ -20225,7 +20230,7 @@ export type GetDefaultMcpGatewayResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -20549,7 +20554,7 @@ export type ImportAgentResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: boolean;
                 tier?: string | null;
@@ -20882,7 +20887,7 @@ export type GetAgentResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -21036,7 +21041,7 @@ export type UpdateAgentData = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -21228,7 +21233,7 @@ export type UpdateAgentResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -22028,7 +22033,7 @@ export type RestoreAgentVersionResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -22293,7 +22298,7 @@ export type CloneAgentResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -24863,7 +24868,7 @@ export type RestoreAgentResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: boolean;
             tier?: string | null;
@@ -27299,7 +27304,7 @@ export type GetAgentRunsResponses = {
         pinnedAt: string | null;
         projectId: string | null;
         workloadName: string;
-        backend: 'kubernetes';
+        backend: 'kubernetes' | 'computer';
         runtimeScope: string;
         runtimeLimits: {
             tier: string | null;
@@ -27566,7 +27571,7 @@ export type GetMyAgentRunsResponses = {
             pinnedAt: string | null;
             projectId: string | null;
             workloadName: string;
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             runtimeScope: string;
             runtimeLimits: {
                 tier: string | null;
@@ -27802,7 +27807,7 @@ export type GetMyAgentRunResponses = {
         pinnedAt: string | null;
         projectId: string | null;
         workloadName: string;
-        backend: 'kubernetes';
+        backend: 'kubernetes' | 'computer';
         runtimeScope: string;
         runtimeLimits: {
             tier: string | null;
@@ -27967,7 +27972,7 @@ export type UpdateAgentRunResponses = {
         pinnedAt: string | null;
         projectId: string | null;
         workloadName: string;
-        backend: 'kubernetes';
+        backend: 'kubernetes' | 'computer';
         runtimeScope: string;
         runtimeLimits: {
             tier: string | null;
@@ -29335,7 +29340,7 @@ export type GetRuntimeTemplateSettingsResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: false;
                 tier?: string | null;
@@ -29466,7 +29471,7 @@ export type SaveRuntimeTemplateSettingsData = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: false;
                 tier?: string | null;
@@ -29669,7 +29674,7 @@ export type SaveRuntimeTemplateSettingsResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: false;
                 tier?: string | null;
@@ -29892,7 +29897,7 @@ export type GetAgentRuntimeTemplateResponses = {
             image: string;
             command: Array<string> | null;
             inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-            backend: 'kubernetes';
+            backend: 'kubernetes' | 'computer';
             steerMode: 'pipe' | 'tmux_keys';
             privileged: false;
             tier?: string | null;
@@ -49305,7 +49310,7 @@ export type GetBootstrapResponses = {
                     [key: string]: string;
                 };
                 agentRuntimeBackend: {
-                    name: 'kubernetes';
+                    name: 'kubernetes' | 'computer';
                     available: boolean;
                     defaultTtlHours: number;
                     defaultIdleTimeoutMinutes: number;
@@ -49509,7 +49514,7 @@ export type GetNewChatBootstrapResponses = {
                 image: string;
                 command: Array<string> | null;
                 inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                backend: 'kubernetes';
+                backend: 'kubernetes' | 'computer';
                 steerMode: 'pipe' | 'tmux_keys';
                 privileged: boolean;
                 tier?: string | null;
@@ -49732,7 +49737,7 @@ export type GetNewChatBootstrapResponses = {
                     image: string;
                     command: Array<string> | null;
                     inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                    backend: 'kubernetes';
+                    backend: 'kubernetes' | 'computer';
                     steerMode: 'pipe' | 'tmux_keys';
                     privileged: boolean;
                     tier?: string | null;
@@ -50149,7 +50154,7 @@ export type GetConversationBootstrapResponses = {
                     image: string;
                     command: Array<string> | null;
                     inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                    backend: 'kubernetes';
+                    backend: 'kubernetes' | 'computer';
                     steerMode: 'pipe' | 'tmux_keys';
                     privileged: boolean;
                     tier?: string | null;
@@ -50372,7 +50377,7 @@ export type GetConversationBootstrapResponses = {
                         image: string;
                         command: Array<string> | null;
                         inferenceProtocol: 'openai_responses' | 'openai_chat' | 'anthropic';
-                        backend: 'kubernetes';
+                        backend: 'kubernetes' | 'computer';
                         steerMode: 'pipe' | 'tmux_keys';
                         privileged: boolean;
                         tier?: string | null;
@@ -60451,7 +60456,7 @@ export type GetConfigResponses = {
                 [key: string]: string;
             };
             agentRuntimeBackend: {
-                name: 'kubernetes';
+                name: 'kubernetes' | 'computer';
                 available: boolean;
                 defaultTtlHours: number;
                 defaultIdleTimeoutMinutes: number;
@@ -147938,7 +147943,7 @@ export type GetProjectRunsResponses = {
         pinnedAt: string | null;
         projectId: string | null;
         workloadName: string;
-        backend: 'kubernetes';
+        backend: 'kubernetes' | 'computer';
         runtimeScope: string;
         runtimeLimits: {
             tier: string | null;

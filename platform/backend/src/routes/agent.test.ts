@@ -2,6 +2,7 @@ import {
   ARCHESTRA_MCP_CATALOG_ID,
   BUILT_IN_AGENT_IDS,
   buildAgentCatalogRuntime,
+  buildCustomAgentRuntime,
   DEFAULT_ARCHESTRA_TOOL_SHORT_NAMES,
   REQUIRED_OPENAPPA_TOOL_SHORT_NAMES,
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
@@ -23,6 +24,7 @@ import {
   ToolModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { computerAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/computer";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 
@@ -746,6 +748,9 @@ describe("agent routes", () => {
       const sandboxInstalled = vi
         .spyOn(agentSandboxApi, "isInstalled", "get")
         .mockReturnValue(false);
+      const computersEnabled = vi
+        .spyOn(computerAgentRuntimeBackendDriver, "isEnabled", "get")
+        .mockReturnValue(false);
       try {
         const response = await app.inject({
           method: "POST",
@@ -770,11 +775,32 @@ describe("agent routes", () => {
 
         expect(response.statusCode).toBe(400);
         expect(response.json().error.message).toBe(
-          "Agent Runtime is unavailable: it has no Kubernetes cluster to run on",
+          "Agent Runtime is unavailable: this deployment has nowhere to run Agents",
         );
       } finally {
+        computersEnabled.mockRestore();
         sandboxInstalled.mockRestore();
       }
+    });
+
+    test("rejects a runtime for a backend this deployment does not have", async () => {
+      // No cluster in tests, so Agents would run on people's computers.
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/agents",
+        payload: {
+          name: `Cluster Agent ${crypto.randomUUID().slice(0, 8)}`,
+          agentType: "agent",
+          runtime: buildCustomAgentRuntime({
+            image: "example.com/coding-agent:latest",
+          }),
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.message).toBe(
+        'This deployment cannot run Agents on the "kubernetes" backend. Use "computer".',
+      );
     });
 
     test("rejects Agent Runtime on an MCP Gateway", async () => {

@@ -63414,6 +63414,10 @@
                           "type": "string"
                         }
                       },
+                      "agentRuns": {
+                        "type": "boolean",
+                        "description": "Whether the computer's owner lets Agent runs work on it."
+                      },
                       "connectedAt": {
                         "type": "string"
                       }
@@ -63425,6 +63429,7 @@
                       "platform",
                       "harnesses",
                       "workspaces",
+                      "agentRuns",
                       "connectedAt"
                     ],
                     "additionalProperties": false
@@ -64515,6 +64520,9 @@
                                   "working",
                                   "idle"
                                 ]
+                              },
+                              "prompt": {
+                                "type": "string"
                               },
                               "result": {
                                 "type": "string"
@@ -65927,7 +65935,8 @@
                                       "backend": {
                                         "type": "string",
                                         "enum": [
-                                          "kubernetes"
+                                          "kubernetes",
+                                          "computer"
                                         ]
                                       },
                                       "steerMode": {
@@ -67780,7 +67789,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -68985,7 +68995,8 @@
                       "backend": {
                         "type": "string",
                         "enum": [
-                          "kubernetes"
+                          "kubernetes",
+                          "computer"
                         ]
                       },
                       "steerMode": {
@@ -69921,7 +69932,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -71649,7 +71661,8 @@
                           "backend": {
                             "type": "string",
                             "enum": [
-                              "kubernetes"
+                              "kubernetes",
+                              "computer"
                             ]
                           },
                           "steerMode": {
@@ -72340,7 +72353,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -73054,7 +73068,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -73906,7 +73921,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -75426,7 +75442,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -76974,7 +76991,8 @@
                             "backend": {
                               "type": "string",
                               "enum": [
-                                "kubernetes"
+                                "kubernetes",
+                                "computer"
                               ]
                             },
                             "steerMode": {
@@ -78189,7 +78207,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -79326,7 +79345,8 @@
                       "backend": {
                         "type": "string",
                         "enum": [
-                          "kubernetes"
+                          "kubernetes",
+                          "computer"
                         ]
                       },
                       "steerMode": {
@@ -79970,7 +79990,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -83493,7 +83514,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -84852,7 +84874,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -93159,7 +93182,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -101906,7 +101930,8 @@
                       "backend": {
                         "type": "string",
                         "enum": [
-                          "kubernetes"
+                          "kubernetes",
+                          "computer"
                         ]
                       },
                       "runtimeScope": {
@@ -102986,7 +103011,8 @@
                           "backend": {
                             "type": "string",
                             "enum": [
-                              "kubernetes"
+                              "kubernetes",
+                              "computer"
                             ]
                           },
                           "runtimeScope": {
@@ -103583,7 +103609,8 @@
                     "backend": {
                       "type": "string",
                       "enum": [
-                        "kubernetes"
+                        "kubernetes",
+                        "computer"
                       ]
                     },
                     "runtimeScope": {
@@ -104280,7 +104307,8 @@
                     "backend": {
                       "type": "string",
                       "enum": [
-                        "kubernetes"
+                        "kubernetes",
+                        "computer"
                       ]
                     },
                     "runtimeScope": {
@@ -109262,7 +109290,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -110084,7 +110113,8 @@
                             "backend": {
                               "type": "string",
                               "enum": [
-                                "kubernetes"
+                                "kubernetes",
+                                "computer"
                               ]
                             },
                             "steerMode": {
@@ -110651,7 +110681,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -111526,7 +111557,8 @@
                         "backend": {
                           "type": "string",
                           "enum": [
-                            "kubernetes"
+                            "kubernetes",
+                            "computer"
                           ]
                         },
                         "steerMode": {
@@ -183576,7 +183608,8 @@
                                 "name": {
                                   "type": "string",
                                   "enum": [
-                                    "kubernetes"
+                                    "kubernetes",
+                                    "computer"
                                   ]
                                 },
                                 "available": {
@@ -184487,7 +184520,8 @@
                               "backend": {
                                 "type": "string",
                                 "enum": [
-                                  "kubernetes"
+                                  "kubernetes",
+                                  "computer"
                                 ]
                               },
                               "steerMode": {
@@ -185788,7 +185822,8 @@
                                 "backend": {
                                   "type": "string",
                                   "enum": [
-                                    "kubernetes"
+                                    "kubernetes",
+                                    "computer"
                                   ]
                                 },
                                 "steerMode": {
@@ -188065,7 +188100,8 @@
                                   "backend": {
                                     "type": "string",
                                     "enum": [
-                                      "kubernetes"
+                                      "kubernetes",
+                                      "computer"
                                     ]
                                   },
                                   "steerMode": {
@@ -189366,7 +189402,8 @@
                                     "backend": {
                                       "type": "string",
                                       "enum": [
-                                        "kubernetes"
+                                        "kubernetes",
+                                        "computer"
                                       ]
                                     },
                                     "steerMode": {
@@ -227719,7 +227756,8 @@
                             "name": {
                               "type": "string",
                               "enum": [
-                                "kubernetes"
+                                "kubernetes",
+                                "computer"
                               ]
                             },
                             "available": {
@@ -576951,7 +576989,8 @@
                       "backend": {
                         "type": "string",
                         "enum": [
-                          "kubernetes"
+                          "kubernetes",
+                          "computer"
                         ]
                       },
                       "runtimeScope": {

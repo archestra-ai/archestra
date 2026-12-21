@@ -31,10 +31,12 @@ import {
   sessionFromHeaders,
 } from "@/openappa/service";
 import { llmProxyTiming } from "@/server/llm-proxy-timing";
-import { isAgentRunGatewayToken } from "@/services/agent-runtime/runtime-contract";
+import {
+  isAgentRunGatewayToken,
+  RUNTIME_BINDING_HEADER,
+} from "@/services/agent-runtime/runtime-contract";
 import {
   isRuntimeWorkspaceSession,
-  RUNTIME_BINDING_HEADER,
   resolveGatewayRuntimeSession,
   resolveRuntimeSessionForWorkspace,
 } from "@/services/agent-runtime/runtime-identity";

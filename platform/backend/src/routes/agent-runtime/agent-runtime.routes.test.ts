@@ -28,6 +28,7 @@ import MemberModel from "@/models/member";
 import OrganizationModel from "@/models/organization";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import ServiceAccountModel from "@/models/service-account";
+import { computerAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/computer";
 import { claudeCodeAccountManager } from "@/services/agent-runtime/claude-code-account";
 import { resolveAgentRuntimeCredentials } from "@/services/agent-runtime/credentials";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
@@ -818,6 +819,11 @@ describe("Agent Runtime routes", () => {
 
   test("keeps every run endpoint unavailable when no run backend is enabled", async () => {
     vi.spyOn(agentSandboxApi, "isInstalled", "get").mockReturnValue(false);
+    vi.spyOn(
+      computerAgentRuntimeBackendDriver,
+      "isEnabled",
+      "get",
+    ).mockReturnValue(false);
 
     const response = await app.inject({
       method: "GET",

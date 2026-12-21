@@ -1,11 +1,18 @@
 import { ApiError } from "@/types";
+import { computerAgentRuntimeBackendDriver } from "./computer";
 import { kubernetesAgentRuntimeBackendDriver } from "./kubernetes";
 import type {
   AgentRuntimeBackendDriver,
   AgentRuntimeBackendName,
+  AgentRuntimeWorkspaceFilesDriver,
 } from "./types";
 
-export type { AgentRunLaunchSpec, AgentRuntimeBackendDriver } from "./types";
+export type {
+  AgentRunLaunchSpec,
+  AgentRunSurroundings,
+  AgentRuntimeBackendDriver,
+  AgentRuntimeWorkspaceFilesDriver,
+} from "./types";
 
 /**
  * Every Agent Runtime backend this deployment knows how to drive.
@@ -13,9 +20,13 @@ export type { AgentRunLaunchSpec, AgentRuntimeBackendDriver } from "./types";
  * Adding one — a VM per task, a hosted session — is a
  * new implementation of `AgentRuntimeBackendDriver` plus an entry here. Nothing in the A2A
  * task lifecycle, the routes or the UI changes.
+ *
+ * A deployment runs Agents on one of them: on its cluster where it has one,
+ * and otherwise on the computers of the people who use it.
  */
 const BACKENDS: Record<AgentRuntimeBackendName, AgentRuntimeBackendDriver> = {
   kubernetes: kubernetesAgentRuntimeBackendDriver,
+  computer: computerAgentRuntimeBackendDriver,
 };
 
 /**
@@ -49,6 +60,50 @@ export async function prepareAgentRuntimeBackendDriver(
 /** Whether this installation has at least one usable Agent Runtime backend. */
 export function isAnyAgentRuntimeBackendDriverEnabled(): boolean {
   return Object.values(BACKENDS).some((backend) => backend.isEnabled);
+}
+
+/** Whether runs recorded on this backend can still be reached. */
+export function isAgentRuntimeBackendDriverEnabled(
+  name: AgentRuntimeBackendName,
+): boolean {
+  return BACKENDS[name]?.isEnabled ?? false;
+}
+
+/** Whether a run on this backend has a terminal to attach to. */
+export function hasAgentRuntimeTerminal(
+  name: AgentRuntimeBackendName,
+): boolean {
+  return Boolean(BACKENDS[name]?.attach);
+}
+
+/** The backend new Agents of this deployment run on. */
+export function deploymentAgentRuntimeBackendName(): AgentRuntimeBackendName {
+  const enabled = Object.values(BACKENDS).find((backend) => backend.isEnabled);
+  return enabled?.name ?? "kubernetes";
+}
+
+/** The backend of a run whose files the platform can reach. */
+export function resolveWorkspaceFilesDriver(
+  name: AgentRuntimeBackendName,
+): AgentRuntimeWorkspaceFilesDriver {
+  const backend = resolveAgentRuntimeBackendDriver(name);
+  if (!hasWorkspaceFiles(backend)) {
+    throw new ApiError(
+      409,
+      "This run worked on its owner's computer, and its files are only there. Open them on that computer.",
+    );
+  }
+  return backend;
+}
+
+function hasWorkspaceFiles(
+  backend: AgentRuntimeBackendDriver,
+): backend is AgentRuntimeWorkspaceFilesDriver {
+  return Boolean(
+    backend.accessWorkspaceFile &&
+    backend.runWorkspaceTransferCommand &&
+    backend.readWorkspaceTransferRange,
+  );
 }
 
 function getAgentRuntimeBackendDriver(

@@ -44,10 +44,10 @@ import authRoutes from "@/routes/auth";
 import {
   AGENT_RUNTIME_OAUTH_CLIENT_ID,
   agentRunGatewayTokenId,
+  RUNTIME_BINDING_HEADER,
 } from "@/services/agent-runtime/runtime-contract";
 import {
   issueRuntimeBinding,
-  RUNTIME_BINDING_HEADER,
   resolveGatewayRuntimeSession,
   runtimeOpenAppaSession,
   stampRuntimeBinding,

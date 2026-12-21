@@ -56,7 +56,7 @@ import {
   assertRunHonoursAccountLock,
   withResolvedClaudeAccount,
 } from "./account-resolution";
-import type { AgentRunLaunchSpec } from "./backends";
+import type { AgentRunLaunchSpec, AgentRunSurroundings } from "./backends";
 import { resolveAgentRuntimeCredentials } from "./credentials";
 import { taskWithAgentRunInputs } from "./input-files";
 import { preflightAgentRuntimeModelCompatibility } from "./model-compatibility";
@@ -127,6 +127,8 @@ export async function buildAgentRunLaunchSpec(params: {
   actor: A2AActor;
   organizationId: string;
   runtimeScope: string;
+  /** Where the run works, if not in the platform's own container. */
+  surroundings?: AgentRunSurroundings;
   effectiveNetworkPolicy: EffectiveNetworkPolicy;
   /** White-label product name rendered by the built-in terminal UI. */
   appName: string;
@@ -159,10 +161,10 @@ export async function buildAgentRunLaunchSpec(params: {
   /** Optional personal credentials the run starts without. */
   unavailableCredentials: AgentRunUnavailableCredential[];
 }> {
-  const platformBaseUrl = config.agentRuntime.platformBaseUrl.replace(
-    /\/+$/,
-    "",
-  );
+  const { surroundings } = params;
+  const platformBaseUrl = (
+    surroundings?.platformBaseUrl ?? config.agentRuntime.platformBaseUrl
+  ).replace(/\/+$/, "");
   if (!platformBaseUrl) {
     // Refusing beats starting a session that would call providers directly,
     // outside every policy and cost record the proxy exists to keep.
@@ -476,6 +478,7 @@ export async function buildAgentRunLaunchSpec(params: {
   const task = taskWithAgentRunInputs({
     task: params.task,
     inputs: params.inputFiles ?? [],
+    inputPath: surroundings?.inputPath,
   });
   const deadline = boundWorkspace
     ? Math.max(
@@ -539,10 +542,18 @@ export async function buildAgentRunLaunchSpec(params: {
         "Read a variable by name (printenv NAME): the environment also holds this run's credentials.",
     ],
     runtime: params.runtime,
+    surroundings,
     // After the workspace facts: kept as written when the volume sentence
     // is rebuilt for a served tier.
     trail: [
-      describeScaleupDisabledPrompt(params.runtime, tiers, params.limits.tier),
+      // A tier sizes the platform's container.
+      surroundings
+        ? null
+        : describeScaleupDisabledPrompt(
+            params.runtime,
+            tiers,
+            params.limits.tier,
+          ),
     ],
   });
   const secretEnv: Record<string, string> = {
@@ -627,6 +638,12 @@ export async function buildAgentRunLaunchSpec(params: {
         : [],
       env: nonSecretEnv,
       secretEnv,
+      agentEnvKeys: [
+        ...(params.runtime.environment ?? [])
+          .map(({ key }) => key)
+          .filter((key) => !RESERVED_RUNTIME_ENV_KEYS.has(key)),
+        ...Object.keys(credentialEnv),
+      ],
       systemPromptParts,
       ...(Object.keys(credentials.renewableCredentials).length
         ? { renewableCredentials: credentials.renewableCredentials }
@@ -852,20 +869,25 @@ function virtualKeyVisibility(actor: A2AActor): {
  * whatever the image installs: what survives between turns, how large the
  * volume is (added by `runtimeSystemPrompt`), and which ports a user can open
  * from it; then the trailing notes, such as a fixed scaleup. The image
- * describes its own tools; see `docker_images/agent/environment.md`.
+ * describes its own tools; see `docker_images/agent/environment.md`. A place
+ * that is not the platform's container describes itself instead.
  */
 function runtimeSystemPromptParts(params: {
   lead: Array<string | null | undefined>;
   runtime: Pick<ResolvedAgentRuntime, "ports">;
+  surroundings?: AgentRunSurroundings;
   trail: Array<string | null | undefined>;
 }): RuntimeSystemPromptParts {
-  const ports = [...new Set(params.runtime.ports ?? [])];
+  const ports = params.surroundings
+    ? []
+    : [...new Set(params.runtime.ports ?? [])];
   const trail = params.trail.filter(Boolean);
   return {
     beforeVolume: [
       ...params.lead,
-      "Files under /home/node persist across this conversation's turns; " +
-        "other paths reset when the container is replaced.",
+      params.surroundings?.prompt ??
+        "Files under /home/node persist across this conversation's turns; " +
+          "other paths reset when the container is replaced.",
     ]
       .filter(Boolean)
       .join("\n\n"),

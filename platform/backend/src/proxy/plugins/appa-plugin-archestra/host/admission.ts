@@ -42,9 +42,9 @@ import {
 import type { AppaTrustedContext } from "@/proxy/plugins/appa-plugin-archestra/types";
 import { withCallerScope } from "@/proxy/plugins/appa-plugin-archestra/utils";
 import type { GatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
+import { RUNTIME_BINDING_HEADER } from "@/services/agent-runtime/runtime-contract";
 import {
   isRuntimeWorkspaceSession,
-  RUNTIME_BINDING_HEADER,
   resolveRuntimeIdentityByVirtualKeys,
   resolveRuntimeSessionForWorkspace,
   runtimeBindingAuthorizes,

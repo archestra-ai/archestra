@@ -23,7 +23,7 @@ import {
   WorkspaceUploadReceiptSchema,
 } from "@/types/agent-workspace-transfer";
 import { sanitizeUploadFilename } from "@/utils/upload-filename";
-import { resolveAgentRuntimeBackendDriver } from "./backends";
+import { resolveWorkspaceFilesDriver } from "./backends";
 import { AGENT_RUNTIME_ATTACHMENTS_DIR } from "./runtime-contract";
 import {
   heldFileRefusal,
@@ -107,7 +107,7 @@ class WorkspaceTransferTickets {
     crossing?: { child: OpenAppaSession; operationId: string };
   }): Promise<{ ticket: WorkspaceTransferTicket; token: string }> {
     const session = await authorizeAgentWorkspaceAccess(params);
-    const driver = resolveAgentRuntimeBackendDriver(session.backend);
+    const driver = resolveWorkspaceFilesDriver(session.backend);
     // Pin the current version before any byte moves. Cancellation does not
     // prove the runtime stopped writing, so export must not depend on it.
     const snapshot = WorkspaceSnapshotSchema.parse(
@@ -222,7 +222,7 @@ class WorkspaceTransferTickets {
     const session = await authorizeAgentWorkspaceAccess(params);
     return WorkspaceSnapshotSchema.parse(
       camelize(
-        await resolveAgentRuntimeBackendDriver(
+        await resolveWorkspaceFilesDriver(
           session.backend,
         ).runWorkspaceTransferCommand({
           session,
@@ -248,7 +248,7 @@ class WorkspaceTransferTickets {
       ? await runningRuntimeSession(params)
       : await authorizeAgentWorkspaceAccess(params);
     const bytes = await readSnapshotRange({
-      driver: resolveAgentRuntimeBackendDriver(session.backend),
+      driver: resolveWorkspaceFilesDriver(session.backend),
       session,
       transferId: params.snapshot.transferId,
       offset: 0,
@@ -287,7 +287,7 @@ class WorkspaceTransferTickets {
       : await authorizeAgentWorkspaceAccess(params);
     return advanceExportOn({
       ...params,
-      driver: resolveAgentRuntimeBackendDriver(session.backend),
+      driver: resolveWorkspaceFilesDriver(session.backend),
       session,
       timeoutMs: params.drain ? DRAIN_READ_TIMEOUT_MS : TRANSFER_TIMEOUT_MS,
     });
@@ -302,7 +302,7 @@ class WorkspaceTransferTickets {
     progress: ProtectedExportProgress;
   }): Promise<{ ticket: WorkspaceTransferTicket; token: string }> {
     const session = await authorizeAgentWorkspaceAccess(params);
-    const driver = resolveAgentRuntimeBackendDriver(session.backend);
+    const driver = resolveWorkspaceFilesDriver(session.backend);
     const { snapshot } = params.progress;
     await verifyAdmittedSnapshot({
       driver,
@@ -339,7 +339,7 @@ class WorkspaceTransferTickets {
     });
     if (!session) return;
     await discardSnapshot({
-      driver: resolveAgentRuntimeBackendDriver(session.backend),
+      driver: resolveWorkspaceFilesDriver(session.backend),
       session,
       transferId: params.transferId,
     });
@@ -435,7 +435,7 @@ class WorkspaceTransferTickets {
         : { path: params.path };
     const destination = WorkspaceFileStatSchema.parse(
       camelize(
-        await resolveAgentRuntimeBackendDriver(
+        await resolveWorkspaceFilesDriver(
           session.backend,
         ).runWorkspaceTransferCommand({
           session,
@@ -513,7 +513,7 @@ class WorkspaceTransferTickets {
     }
     if (params.ticket.chunkDigests) {
       return verifiedSnapshotRead({
-        driver: resolveAgentRuntimeBackendDriver(session.backend),
+        driver: resolveWorkspaceFilesDriver(session.backend),
         session,
         ticket: params.ticket,
         digests: params.ticket.chunkDigests,
@@ -521,7 +521,7 @@ class WorkspaceTransferTickets {
         length: params.length,
       });
     }
-    return resolveAgentRuntimeBackendDriver(
+    return resolveWorkspaceFilesDriver(
       session.backend,
     ).readWorkspaceTransferRange({
       session,
@@ -552,7 +552,7 @@ class WorkspaceTransferTickets {
         operationId: `file-upload:${params.ticket.crossing.operationId}:${params.ticket.id}`,
       });
     }
-    const driver = resolveAgentRuntimeBackendDriver(session.backend);
+    const driver = resolveWorkspaceFilesDriver(session.backend);
     // A relayed ticket takes several attempts, and the helper stages each
     // entry exclusively: every attempt stages under its own id, so one that
     // left something behind cannot block the next.
@@ -636,7 +636,7 @@ class WorkspaceTransferTickets {
     // only one attempt holds the target at a time.
     if (!ticket.relayed) await this.forget(ticket.id);
     const session = await authorizeAgentWorkspaceAccess(ticket);
-    await resolveAgentRuntimeBackendDriver(
+    await resolveWorkspaceFilesDriver(
       session.backend,
     ).runWorkspaceTransferCommand({
       session,
@@ -828,7 +828,7 @@ export function nextProtectedChunkBytes(
   );
 }
 
-type TransferDriver = ReturnType<typeof resolveAgentRuntimeBackendDriver>;
+type TransferDriver = ReturnType<typeof resolveWorkspaceFilesDriver>;
 type TransferSession = Awaited<
   ReturnType<typeof authorizeAgentWorkspaceAccess>
 >;
@@ -1085,7 +1085,7 @@ async function discardSnapshot(params: {
  * of changing what the parent receives.
  */
 function verifiedSnapshotRead(params: {
-  driver: ReturnType<typeof resolveAgentRuntimeBackendDriver>;
+  driver: ReturnType<typeof resolveWorkspaceFilesDriver>;
   session: Awaited<ReturnType<typeof authorizeAgentWorkspaceAccess>>;
   ticket: StoredTicket;
   digests: readonly string[];

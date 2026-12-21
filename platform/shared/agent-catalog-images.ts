@@ -9,6 +9,13 @@ import {
 
 export type AgentCatalogId = keyof typeof AGENT_CATALOG_IMAGE_NAMES;
 
+/**
+ * Where a deployment can run Agents: in containers on its Kubernetes cluster,
+ * or on the computers of the people who start them.
+ */
+export const AGENT_RUNTIME_BACKENDS = ["kubernetes", "computer"] as const;
+export type AgentRuntimeBackend = (typeof AGENT_RUNTIME_BACKENDS)[number];
+
 /** Public registry the maintained catalog images are published to. */
 export const AGENT_CATALOG_IMAGE_REGISTRY = "ghcr.io/archestra-ai";
 
@@ -171,6 +178,17 @@ export const AGENT_CATALOG_IDS = Object.keys(
 ) as AgentCatalogId[];
 
 /**
+ * Whether a template can run on a backend. A computer runs the harness its
+ * owner installed, so only the ones its host program knows how to start.
+ */
+export function agentCatalogRunsOn(
+  id: AgentCatalogId,
+  backend: AgentRuntimeBackend,
+): boolean {
+  return backend === "kubernetes" || id === "claude-code" || id === "codex";
+}
+
+/**
  * The runtime a maintained CLI template starts from. The catalog UI and the
  * create_agent MCP tool both build from this, so an Agent made either way
  * launches the same image with the same wrapper, protocol, and steering.
@@ -178,13 +196,14 @@ export const AGENT_CATALOG_IDS = Object.keys(
 export function buildAgentCatalogRuntime(params: {
   id: AgentCatalogId;
   image: string;
+  backend?: AgentRuntimeBackend;
 }) {
   const { inferenceProtocol } = CATALOG_RUNTIME_PROFILES[params.id];
   return {
     image: params.image,
     command: [`archestra-${params.id}`],
     inferenceProtocol,
-    backend: "kubernetes" as const,
+    backend: params.backend ?? "kubernetes",
     steerMode: "tmux_keys" as const,
     privileged: false,
     environment: null,
@@ -202,12 +221,15 @@ export function buildAgentCatalogRuntime(params: {
 }
 
 /** The runtime a custom-image Agent starts from before its fields are set. */
-export function buildCustomAgentRuntime(params: { image: string }) {
+export function buildCustomAgentRuntime(params: {
+  image: string;
+  backend?: AgentRuntimeBackend;
+}) {
   return {
     image: params.image,
     command: null,
     inferenceProtocol: "openai_responses" as const,
-    backend: "kubernetes" as const,
+    backend: params.backend ?? "kubernetes",
     steerMode: "pipe" as const,
     privileged: false,
     environment: null,

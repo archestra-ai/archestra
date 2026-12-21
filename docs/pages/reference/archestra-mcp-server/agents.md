@@ -410,7 +410,7 @@ Required RBAC permission: None
 | `toolAssignments[].credentialResolutionMode` | `"static" \| "dynamic" \| "enterprise_managed"` | No |  |
 | `toolAssignments[].mcpServerId` | `string \| null` | No | Optional MCP server installation to pin the tool to when using static credential resolution. |
 | `runtime` | `object` | No | Run this agent in its own container (Agent Runtime) instead of the built-in chat harness. Pass { template } for a maintained CLI, or { image } for a custom image. Other fields override the defaults: claudeCode.authentication is 'subscription' (each user signs in with their own Claude account, the default for the claude-code template) or 'provider' (bill through llmApiKeyId/modelId); a custom image that runs Claude Code may set claudeCode too, and uses provider billing without it; credentials declares environment variables a run needs (users supply values later, or use transfer_credential); ttlHours, idleTimeoutMinutes, and maxCostUsd bound each run; privileged requires an agent administrator. |
-| `runtime.backend` | `"kubernetes"` | No |  |
+| `runtime.backend` | `"kubernetes" \| "computer"` | No |  |
 | `runtime.steerMode` | `"pipe" \| "tmux_keys"` | No |  |
 | `runtime.privileged` | `boolean` | No |  |
 | `runtime.tier` | `string \| null` | No |  |
@@ -487,7 +487,7 @@ Required RBAC permission: None
 | `runtime.image` | `string` | Yes |  |
 | `runtime.command` | `string[] \| null` | Yes |  |
 | `runtime.inferenceProtocol` | `"openai_responses" \| "openai_chat" \| "anthropic"` | Yes |  |
-| `runtime.backend` | `"kubernetes"` | Yes |  |
+| `runtime.backend` | `"kubernetes" \| "computer"` | Yes |  |
 | `runtime.steerMode` | `"pipe" \| "tmux_keys"` | Yes |  |
 | `runtime.privileged` | `boolean` | Yes |  |
 | `runtime.tier` | `string \| null` | No |  |

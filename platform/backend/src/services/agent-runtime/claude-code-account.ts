@@ -185,7 +185,7 @@ class ClaudeCodeAccountManager {
   async requireConnection(
     params: AccountOwner & { runtimeScope: string },
   ): Promise<string> {
-    const owner = await this.placement(params);
+    const owner = await this.placement(params, params.runtimeScope);
     if (owner.namespace !== params.runtimeScope)
       throw new ApiError(
         409,
@@ -267,7 +267,8 @@ class ClaudeCodeAccountManager {
     };
   }
 
-  private async placement(params: AccountOwner) {
+  /** `runScope` is where a run was placed already; without it there is none. */
+  private async placement(params: AccountOwner, runScope?: string) {
     if (!runtimeSupportsClaudeSubscription(params.runtime))
       throw new ApiError(
         400,
@@ -287,6 +288,16 @@ class ClaudeCodeAccountManager {
     ).resolveRuntimeScope({
       environmentScope: environment?.namespace,
       organizationScope: organization?.defaultEnvironmentNamespace,
+      ...(runScope !== undefined
+        ? {
+            run: {
+              organizationId: params.runtime.organizationId,
+              actor: { kind: "user" as const, id: params.userId },
+              command: params.runtime.command ?? null,
+              priorScope: runScope,
+            },
+          }
+        : {}),
     });
     return {
       organizationId: params.runtime.organizationId,

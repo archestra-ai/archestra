@@ -14,6 +14,7 @@ import type { A2AActor } from "@/agents/a2a/a2a-base";
 import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import logger from "@/logging";
 import {
+  AgentRunModel,
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
@@ -465,10 +466,23 @@ export async function preflightAgentRuntimeLaunch(params: {
   agent: Agent;
   actor: A2AActor;
   ephemeralCredentials?: Record<string, string>;
+  resumeFromTaskId?: string;
 }) {
   const { runtime, agent, actor } = params;
   const userId = actor.kind === "user" ? actor.id : null;
-  await prepareAgentRuntimeBackendDriver(runtime.backend);
+  const backend = await prepareAgentRuntimeBackendDriver(runtime.backend);
+  const priorRun = params.resumeFromTaskId
+    ? await AgentRunModel.findByTaskId(params.resumeFromTaskId)
+    : null;
+  // Refuses a run that has nowhere to go; the launch places it for real.
+  backend.resolveRuntimeScope({
+    run: {
+      organizationId: actor.organizationId,
+      actor,
+      command: runtime.command ?? null,
+      priorScope: priorRun?.runtimeScope,
+    },
+  });
   const modelCompatibility = await preflightAgentRuntimeModelCompatibility({
     runtime,
     agent,

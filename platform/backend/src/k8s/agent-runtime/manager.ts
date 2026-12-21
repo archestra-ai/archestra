@@ -27,14 +27,8 @@ import {
   AgentRunInputModel,
   AgentRunModel,
   AgentWorkspaceModel,
-  OAuthAccessTokenModel,
   OrganizationModel,
-  VirtualApiKeyModel,
 } from "@/models";
-import McpDeploymentLeaseModel, {
-  ClusterLeaseHeldError,
-} from "@/models/mcp-deployment-lease";
-import ServiceAccountModel from "@/models/service-account";
 import { reportAgentRuntimeSteer } from "@/observability/metrics/agent-runtime";
 import type { AgentRunLaunchSpec } from "@/services/agent-runtime/backends/types";
 import {
@@ -47,11 +41,14 @@ import {
   tagAgentRunFailure,
 } from "@/services/agent-runtime/run-failure";
 import {
+  revokeAgentRunCredentials,
+  withAgentRunLease,
+} from "@/services/agent-runtime/run-ownership";
+import {
   AGENT_RUNTIME_ATTACH_SCRIPT,
   AGENT_RUNTIME_ATTACHMENTS_MANIFEST,
   AGENT_RUNTIME_CREDENTIALS_SECRET_KEY,
   AGENT_RUNTIME_INPUTS_READY_FILE,
-  agentRunGatewayTokenId,
 } from "@/services/agent-runtime/runtime-contract";
 import { resolveCredential } from "@/services/credentials";
 import { resolveEffectiveNetworkPolicy } from "@/services/environments/network-policy";
@@ -103,7 +100,6 @@ import {
 } from "./memory-kill";
 import {
   AGENT_RUNTIME_CREDENTIALS_TASK_ANNOTATION,
-  AGENT_RUNTIME_LEASE_SCOPE,
   AGENT_RUNTIME_TASK_LABEL,
   AGENT_RUNTIME_WORKSPACE_LABEL,
   agentRuntimeNames,
@@ -880,7 +876,7 @@ class AgentRuntimeManager {
       (await this.hasRetainedTerminal(session)),
     );
     if (!retainCredentials) {
-      await this.revokeRunCredentials(session);
+      await revokeAgentRunCredentials(session);
     }
     const clients = this.requireClients();
     // Keep the names for continuation's inherited-env unset list, but prevent
@@ -929,7 +925,7 @@ class AgentRuntimeManager {
   }
 
   async stopRun(session: AgentRunRecord): Promise<"suspended" | undefined> {
-    await this.revokeRunCredentials(session);
+    await revokeAgentRunCredentials(session);
     const pod = await this.findPod(session);
     if (pod?.status?.phase !== "Running" || !pod.metadata?.name) {
       await this.suspendWorkspace(session);
@@ -1705,7 +1701,7 @@ class AgentRuntimeManager {
   async teardown(session: AgentRunRecord): Promise<void> {
     // The key outlives the pod otherwise: a finished session's API key would
     // keep working, still charging the person it acted as.
-    await this.revokeRunCredentials(session);
+    await revokeAgentRunCredentials(session);
     await this.deleteWorkspace(session);
   }
 
@@ -1815,19 +1811,7 @@ class AgentRuntimeManager {
     session: AgentRunRecord,
     operation: () => Promise<void>,
   ): Promise<boolean> {
-    try {
-      await McpDeploymentLeaseModel.withLease(
-        { scope: AGENT_RUNTIME_LEASE_SCOPE, key: session.id },
-        async (lease) => {
-          await operation();
-          await lease.assertOwned();
-        },
-      );
-      return true;
-    } catch (error) {
-      if (error instanceof ClusterLeaseHeldError) return false;
-      throw error;
-    }
+    return withAgentRunLease(session, operation);
   }
 
   // ===================== internals =====================
@@ -2142,31 +2126,6 @@ class AgentRuntimeManager {
         setHeaderOptions("Content-Type", PatchStrategy.JsonPatch),
       );
     }
-  }
-
-  private async revokeRunCredentials(session: AgentRunRecord): Promise<void> {
-    if (session.actorKind === "serviceAccount" && session.gatewayTokenId) {
-      await ServiceAccountModel.deleteToken({
-        serviceAccountId: session.actorId,
-        organizationId: session.organizationId,
-        tokenId: session.gatewayTokenId,
-      });
-    } else if (session.actorKind === "user") {
-      await OAuthAccessTokenModel.deleteById(
-        agentRunGatewayTokenId(session.id),
-      );
-    }
-    if (!session.virtualApiKeyId) return;
-    try {
-      await VirtualApiKeyModel.delete(session.virtualApiKeyId);
-    } catch (error) {
-      logger.warn(
-        { error, sessionId: session.id },
-        "Failed to revoke an Agent Runtime run session's virtual key",
-      );
-      return;
-    }
-    await AgentRunModel.clearVirtualApiKey(session.id);
   }
 
   private async readTurnOutput(params: {

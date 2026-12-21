@@ -23,8 +23,9 @@ import {
   ToolSearchTextModel,
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import { computerAgentRuntimeBackendDriver } from "@/services/agent-runtime/backends/computer";
 import { agentToolExclusionsService } from "@/services/agent-tool-exclusions";
-import { beforeEach, describe, expect, test } from "@/test";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { ArchestraContext } from ".";
 import { executeArchestraTool } from ".";
 import { hashToolDefinition } from "./search-text";
@@ -116,7 +117,15 @@ describe("search_tools", () => {
   beforeEach(() => {
     // Search ranking tests control their candidate set; OpenAPPA tests opt in.
     config.openappa.enabled = false;
+    // Without a cluster Agents run on computers, which adds the run tools.
+    vi.spyOn(
+      computerAgentRuntimeBackendDriver,
+      "isEnabled",
+      "get",
+    ).mockReturnValue(false);
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   describe("generated search text", () => {
     test("finds a tool through a term only its generated text contains", () => {

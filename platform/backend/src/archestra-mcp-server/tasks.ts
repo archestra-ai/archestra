@@ -53,6 +53,7 @@ import { RouteCategory } from "@/observability/tracing";
 import { AGENT_WORKSPACE_TRANSFER_PREFIX } from "@/routes/route-paths";
 import { agentRunAttachmentsSchema } from "@/services/agent-runtime/agent-run-attachments";
 import {
+  hasAgentRuntimeTerminal,
   prepareAgentRuntimeBackendDriver,
   resolveAgentRuntimeBackendDriver,
 } from "@/services/agent-runtime/backends";
@@ -1964,7 +1965,9 @@ const registry = defineArchestraTools([
             : null,
           session: session
             ? {
-                attachable: session.endedAt === null,
+                attachable:
+                  session.endedAt === null &&
+                  hasAgentRuntimeTerminal(session.backend),
                 started_at: session.startedAt?.toISOString() ?? null,
               }
             : null,

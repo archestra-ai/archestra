@@ -1194,6 +1194,64 @@ async function startSession(params: {
 }
 // SPDX-SnippetEnd
 
+const NO_PREPARED_FORK =
+  "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.";
+
+/**
+ * Releases, on the parent, a spawn the host started without a spawn call, so
+ * that the child it already started can bind to it. The parent's policy rules
+ * it as an ordinary call of `tool`, and the child joins it as the one member
+ * of a fan-out keyed by `callId`: it inherits the parent's label and its
+ * return crosses as a spawned child's does. Replaying the same `callId`
+ * returns the recorded decision.
+ */
+export async function releaseHostLaunchedSpawn(params: {
+  parent: OpenAppaSession;
+  callId: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}): Promise<{ released: true } | { released: false; reason: string }> {
+  const [policy, principal] = await Promise.all([
+    effectivePolicy(params.parent.organization_id, { source: "dispatch" }),
+    sessionPrincipal(params.parent),
+  ]);
+  await startSession({ session: params.parent, policy, principal });
+  const decision = await dispatchWithPrincipal({
+    session: params.parent,
+    event: {
+      event: "tool_call",
+      operation_id: `call:${params.callId}`,
+      tool: params.tool,
+      presentation: nativePresentation(undefined, undefined),
+      arguments: policyArguments(params.tool, params.arguments),
+      spawn: true,
+      fan_out_spawn: true,
+      fan_out_keyed: true,
+      declares: spawnReturnDeclares({ kind: "as_spoken" }),
+    },
+    policy,
+    principal,
+  });
+  if (decision.decision === "allow_call" && decision.spawn_binding) {
+    return { released: true };
+  }
+  // A spawn released without a fork (no context control) or handed to the
+  // control tool starts no child: it is withdrawn, as an unforked spawn call is.
+  if (
+    decision.decision === "allow_call" ||
+    decision.decision === "pass_control"
+  ) {
+    await dispatchWithPrincipal({
+      session: params.parent,
+      event: { event: "cancel_call", tool_call_id: params.callId },
+      policy,
+      principal,
+    });
+    return { released: false, reason: NO_PREPARED_FORK };
+  }
+  return { released: false, reason: decisionMessage(decision) };
+}
+
 /** Binds the prepared fork before a runtime receives any prompt or file. */
 export async function startRuntimeChild(params: {
   session: OpenAppaSession;
@@ -2066,8 +2124,7 @@ export async function evaluateToolCalls(
               });
             return {
               kind: "deny" as const,
-              feedback:
-                "OpenAPPA did not prepare a child fork. Enable policy.deployment.context_control and approve a child return contract before spawning a subagent.",
+              feedback: NO_PREPARED_FORK,
               outcome: INTEGRITY,
             };
           }

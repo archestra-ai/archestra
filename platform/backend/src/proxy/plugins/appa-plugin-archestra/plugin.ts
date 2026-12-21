@@ -135,6 +135,7 @@ import {
   notePrompt,
   type OpenAppaSession,
   processProxyResults,
+  releaseHostLaunchedSpawn,
   returnSubagentValue,
   type SpawnReturnDeclaration,
   SpawnReturnNotReported,
@@ -530,6 +531,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           trajectory.adapter?.nativeConversationId(trajectory.matchContext);
       }
       binding.child = trajectory.child;
+      await releaseHostLaunchedChildSpawn({
+        binding,
+        child: trajectory.child,
+        requestBody: context.requestBody,
+        canonicalize: (call) => this.canonicalize(binding, call),
+      });
       issueChildTrajectoryReceipt(
         context,
         binding.session,
@@ -8005,6 +8012,74 @@ function withDelegationMarker(params: {
       appended,
     },
   };
+}
+
+/**
+ * Gives a child the host started without a spawn call the checked spawn it
+ * binds to. Claude Code runs a skill whose frontmatter sets `context: fork` in
+ * a subagent of its own, also when the user types the skill's command or a
+ * background `Skill` call returns before the subagent starts: no fork is
+ * prepared for that child. The parent's policy rules the launch as the call
+ * the adapter names, and the child joins it keyed by its own native id, so it
+ * forks from the parent's label and its return crosses as a spawned child's.
+ * A child that names its spawn, or a request that is not such a launch, is
+ * left as it is.
+ */
+async function releaseHostLaunchedChildSpawn(params: {
+  binding: AppaPluginBinding;
+  child: AppaChildTrajectory;
+  requestBody: unknown;
+  canonicalize: (call: { name: string; namespace?: string }) => string;
+}): Promise<void> {
+  const { binding, child } = params;
+  const lineage = child.lineage;
+  if (
+    !lineage ||
+    lineage.source !== "native" ||
+    lineage.spawnCallId !== undefined ||
+    !lineage.childNativeId
+  ) {
+    return;
+  }
+  const parentId = binding.session.parent_id;
+  if (!parentId) return;
+  const launch = binding.adapter?.hostLaunchedSpawn?.(params.requestBody);
+  if (!launch) return;
+  const grandparentId = await OpenAppaSessionModel.parentId({
+    organizationId: binding.session.organization_id,
+    sessionId: parentId,
+  });
+  const parent: OpenAppaSession = {
+    organization_id: binding.session.organization_id,
+    ...(binding.session.caller_id
+      ? { caller_id: binding.session.caller_id }
+      : {}),
+    ...(binding.session.agent_id ? { agent_id: binding.session.agent_id } : {}),
+    ...(binding.session.presenter
+      ? { presenter: binding.session.presenter }
+      : {}),
+    session_id: parentId,
+    ...(grandparentId ? { parent_id: grandparentId } : {}),
+  };
+  const callId = hostLaunchCallId(lineage.childNativeId);
+  const released = await releaseHostLaunchedSpawn({
+    parent,
+    callId,
+    tool: params.canonicalize({ name: launch.tool }),
+    arguments: launch.arguments,
+  });
+  if (!released.released) {
+    // The parent's policy refused the launch: retrying asks it again.
+    const refusal = new ApiError(409, released.reason);
+    refusal.shouldRetry = false;
+    throw refusal;
+  }
+  child.lineage = { ...lineage, spawnCallId: callId, fanOut: true };
+}
+
+/** The call id a host-launched child's spawn is recorded under on its parent. */
+function hostLaunchCallId(childNativeId: string): string {
+  return `host-launch-${childNativeId}`;
 }
 
 /** The prompt of a spawn call that a delegation marker can close, if any. */

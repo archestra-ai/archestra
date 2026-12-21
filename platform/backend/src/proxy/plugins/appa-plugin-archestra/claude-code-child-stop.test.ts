@@ -24,6 +24,7 @@ import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, describe, expect, type TestFixtures, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { openappaLedgerUrl } from "@/test/openappa-ledger";
+import { ApiError } from "@/types";
 import { asRecord } from "@/utils/as-record";
 import { AppaClaudeCodeAdapter } from "./adapters/claude-code";
 import { scrubOpenappaIngress } from "./host/ingress";
@@ -2592,6 +2593,245 @@ context_control = true
     await plugin.onCleanup(fourthChild);
   },
 );
+
+// Claude Code runs a skill whose frontmatter sets `context: fork` in a
+// subagent of its own. No spawn call on the parent precedes it when the user
+// types the skill's command, and a background `Skill` call returns before the
+// subagent starts: the parent's policy rules the launch when it starts.
+describe("a Claude Code skill that forks a subagent", () => {
+  const SKILL_POLICY = `${DEFERRAL_POLICY}[[policy.tool]]
+name = "host/archestra/Skill"
+delta = {}
+`;
+  const SKILL_TOOLS = [
+    ...DEFERRAL_TOOLS,
+    {
+      name: "Skill",
+      description: "Skill",
+      input_schema: { type: "object", properties: {} },
+    },
+  ];
+  const skillOpening = (skill = "review") => ({
+    role: "user",
+    content: [
+      {
+        type: "text",
+        text: "<system-reminder>\nAs you answer, use this context.\n</system-reminder>",
+      },
+      {
+        type: "text",
+        text: `Base directory for this skill: /repo/.claude/skills/${skill}\n\nReview the diff.\n`,
+      },
+    ],
+  });
+  type Root = Awaited<ReturnType<typeof startRoot>>;
+
+  /** One request of the skill's subagent `agentId` that proposes `name`; whether it was released. */
+  const skillCall = async (
+    root: Root,
+    agentId: string,
+    callId: string,
+    name: string,
+  ) => {
+    const context = root.request({ agentId, messages: [skillOpening()] });
+    await root.plugin.onSessionInit(context);
+    await root.plugin.onToolResults({ ...context, toolResults: [] });
+    const outcome = await root.plugin.onToolCalls(
+      toolCalls(context, [{ id: callId, name, arguments: {} }]),
+    );
+    await root.plugin.onCleanup(context);
+    return (
+      outcome?.decision === "allow" &&
+      outcome.toolCalls.some((call) => call.id === callId && call.name === name)
+    );
+  };
+
+  /** One root request that proposes `name`; whether it was released. */
+  const rootCall = async (root: Root, callId: string, name: string) => {
+    const context = root.request({ messages: [root.task()] });
+    await root.plugin.onSessionInit(context);
+    await root.plugin.onToolResults({ ...context, toolResults: [] });
+    const outcome = await root.plugin.onToolCalls(
+      toolCalls(context, [{ id: callId, name, arguments: {} }]),
+    );
+    await root.plugin.onCleanup(context);
+    return (
+      outcome?.decision === "allow" &&
+      outcome.toolCalls.some((call) => call.id === callId && call.name === name)
+    );
+  };
+
+  /** The root reads the payroll, consenting to the narrowing its block offers. */
+  const rootReadsPayroll = async (root: Root) => {
+    expect(await rootCall(root, "toolu-read-1", "ReadSalaries")).toBe(false);
+    const offers = await root.offersFor("toolu-read-1");
+    expect(offers).toHaveLength(1);
+    const consented = await root.remedy("toolu-consent", {
+      offer_id: offers[0].offer_id,
+    });
+    expect(consented.result.isError).toBeFalsy();
+    expect(await rootCall(root, "toolu-read-2", "ReadSalaries")).toBe(true);
+    const ran = root.request({
+      messages: [
+        root.task(),
+        ...toolRound("toolu-read-2", "ReadSalaries", "3 above band"),
+      ],
+    });
+    await root.plugin.onSessionInit(ran);
+    await root.plugin.onToolResults({
+      ...ran,
+      toolResults: [toolResult("toolu-read-2", "ReadSalaries", "3 above band")],
+    });
+    await root.plugin.onCleanup(ran);
+    expect(await rootCall(root, "toolu-root-publish", "Publish")).toBe(false);
+  };
+
+  const launches = async (root: Root) =>
+    (await root.ledgerRows("operations")).filter((row) =>
+      String(row.operation_id).startsWith("call:host-launch-"),
+    );
+
+  ledgerTest(
+    "its subagent starts on a launch the parent's policy releases, once",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: SKILL_POLICY, tools: SKILL_TOOLS },
+      );
+      await root.plugin.onCleanup(root.parent);
+
+      expect(await skillCall(root, "s1", "toolu-bash-1", "Bash")).toBe(true);
+      // Every later turn of the subagent binds to the same launch.
+      expect(await skillCall(root, "s1", "toolu-bash-2", "Bash")).toBe(true);
+
+      const rows = await launches(root);
+      expect(rows.map((row) => row.operation_id)).toEqual([
+        "call:host-launch-s1",
+      ]);
+      expect(rows[0].decision).toMatchObject({ decision: "allow_call" });
+    },
+  );
+
+  ledgerTest(
+    "two skills forked side by side each start on a launch of their own",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: SKILL_POLICY, tools: SKILL_TOOLS },
+      );
+      await root.plugin.onCleanup(root.parent);
+
+      expect(await skillCall(root, "s1", "toolu-bash-s1", "Bash")).toBe(true);
+      expect(await skillCall(root, "s2", "toolu-bash-s2", "Bash")).toBe(true);
+
+      expect(
+        (await launches(root)).map((row) => row.operation_id).sort(),
+      ).toEqual(["call:host-launch-s1", "call:host-launch-s2"]);
+    },
+  );
+
+  ledgerTest(
+    "its subagent forks from the parent's label, so it cannot launder it",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const clean = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: SKILL_POLICY, tools: SKILL_TOOLS },
+      );
+      await clean.plugin.onCleanup(clean.parent);
+      expect(await skillCall(clean, "s1", "toolu-publish", "Publish")).toBe(
+        true,
+      );
+
+      const narrowed = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: SKILL_POLICY, tools: SKILL_TOOLS },
+      );
+      await narrowed.plugin.onCleanup(narrowed.parent);
+      await rootReadsPayroll(narrowed);
+      expect(await skillCall(narrowed, "s1", "toolu-publish", "Publish")).toBe(
+        false,
+      );
+    },
+  );
+
+  /** The first request of the skill's subagent s1; the error it is refused with, if any. */
+  const startRefusal = async (root: Root) => {
+    const context = root.request({ agentId: "s1", messages: [skillOpening()] });
+    return root.plugin.onSessionInit(context).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  };
+
+  ledgerTest(
+    "a launch the parent's policy refuses refuses the subagent without a retry",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        {
+          policy: SKILL_POLICY.replace(
+            'name = "host/archestra/Skill"\ndelta = {}\n',
+            'name = "host/archestra/Skill"\ndelta = {}\nrequires = { attention = ["blocked"] }\n',
+          ),
+          tools: SKILL_TOOLS,
+        },
+      );
+      await root.plugin.onCleanup(root.parent);
+
+      const refused = await startRefusal(root);
+
+      expect(refused).toBeInstanceOf(ApiError);
+      expect(refused).toMatchObject({ statusCode: 409, shouldRetry: false });
+      expect(String((refused as Error).message)).toContain("[appa] Blocked");
+      expect(String((refused as Error).message)).not.toContain(
+        "did not start through a checked spawn",
+      );
+    },
+  );
+
+  ledgerTest(
+    "a policy that does not declare the skill tool names it, without a retry",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        { policy: DEFERRAL_POLICY, tools: SKILL_TOOLS },
+      );
+      await root.plugin.onCleanup(root.parent);
+
+      const refused = await startRefusal(root);
+
+      expect(refused).toMatchObject({ shouldRetry: false });
+      expect(String((refused as Error).message)).toContain(
+        "does not declare it",
+      );
+      expect(String((refused as Error).message)).toContain("Skill");
+    },
+  );
+
+  ledgerTest(
+    "a launch released without context control refuses the subagent as an unforked spawn",
+    async ({ makeOrganization, makeAdmin, makeMember }) => {
+      const root = await startRoot(
+        { makeOrganization, makeAdmin, makeMember },
+        {
+          policy: SKILL_POLICY.replace(
+            "context_control = true",
+            "context_control = false",
+          ),
+          tools: SKILL_TOOLS,
+        },
+      );
+      await root.plugin.onCleanup(root.parent);
+
+      const refused = await startRefusal(root);
+
+      expect(refused).toMatchObject({ statusCode: 409, shouldRetry: false });
+      expect(String((refused as Error).message)).toContain(
+        "Enable policy.deployment.context_control",
+      );
+    },
+  );
+});
 
 const BASH_TOOL = {
   name: "Bash",

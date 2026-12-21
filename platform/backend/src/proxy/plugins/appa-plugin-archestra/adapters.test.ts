@@ -28,6 +28,99 @@ describe("APPA child trajectory adapters", () => {
   const openCode = new AppaOpenCodeAdapter();
   const chat = new AppaChatAdapter();
 
+  describe("a Claude Code skill that forks", () => {
+    /** How Claude Code opens a forked skill's subagent: reminders, then the skill. */
+    const opening = (skill: string) => ({
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "<system-reminder>\nContext.\n</system-reminder>",
+            },
+            {
+              type: "text",
+              text: `Base directory for this skill: ${skill}\n\nReview the diff.\n`,
+            },
+          ],
+        },
+      ],
+    });
+
+    test.each([
+      ["a project skill", "/repo/.claude/skills/review", "review"],
+      [
+        "a folder with a trailing slash",
+        "/repo/.claude/skills/review/",
+        "review",
+      ],
+      ["a plugin skill", "/home/me/.claude/plugins/tools/skills/lint", "lint"],
+      ["a Windows folder", "C:\\Users\\me\\.claude\\skills\\triage", "triage"],
+    ])("names %s by its folder", (_name, folder, skill) => {
+      expect(claudeCode.hostLaunchedSpawn(opening(folder))).toEqual({
+        tool: "Skill",
+        arguments: { skill },
+      });
+    });
+
+    test("reads the opening sent as one string", () => {
+      expect(
+        claudeCode.hostLaunchedSpawn({
+          messages: [
+            {
+              role: "user",
+              content: "Base directory for this skill: /repo/skills/review",
+            },
+          ],
+        }),
+      ).toEqual({ tool: "Skill", arguments: { skill: "review" } });
+    });
+
+    test.each([
+      [
+        "an agent's own prompt",
+        { messages: [{ role: "user", content: "Audit the triggers." }] },
+      ],
+      [
+        "a skill header past the opening message",
+        {
+          messages: [
+            { role: "user", content: "Audit the triggers." },
+            { role: "assistant", content: "Loading the skill." },
+            {
+              role: "user",
+              content: "Base directory for this skill: /repo/skills/review",
+            },
+          ],
+        },
+      ],
+      [
+        "a header quoted inside other text",
+        {
+          messages: [
+            {
+              role: "user",
+              content:
+                "Explain this line: Base directory for this skill: /repo/skills/review",
+            },
+          ],
+        },
+      ],
+      [
+        "a header that names no folder",
+        {
+          messages: [
+            { role: "user", content: "Base directory for this skill: /" },
+          ],
+        },
+      ],
+      ["no messages", {}],
+    ])("is no launch for %s", (_name, body) => {
+      expect(claudeCode.hostLaunchedSpawn(body)).toBeUndefined();
+    });
+  });
+
   test("reads native Claude child ids without composing or binding a trajectory", () => {
     expect(
       claudeCodeNativeChildIds({

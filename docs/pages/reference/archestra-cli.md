@@ -18,7 +18,7 @@ The first start on a device does three things:
 
 - It links the device to your account, after you approve it in Archestra.
 - It puts the `archestra` command on your `PATH`. Open a new terminal to use it.
-- It runs `archestra` in the background, now and each time you log in. In the background it keeps itself up to date and runs the MCP bridge.
+- It runs `archestra` in the background, now and each time you log in. In the background it keeps itself up to date, and runs the MCP bridge while the bridge is on.
 
 ## Commands
 

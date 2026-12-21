@@ -85,4 +85,4 @@ export async function group(params: {
 
 // === internal ===
 
-const GROUPER_CONCURRENCY = 4;
+const GROUPER_CONCURRENCY = 12;

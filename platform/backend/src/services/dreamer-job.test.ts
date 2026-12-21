@@ -43,6 +43,7 @@ import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
+import { MINER_CONCURRENCY } from "./dreamer-pipeline/stages/mine";
 import { LANE_TOO_LARGE_MESSAGE } from "./dreamer-pipeline/stages/prepare";
 import { getDreamerSettings } from "./dreamer-settings";
 
@@ -893,13 +894,13 @@ async function runUntilShutdown(id: string, shutdown: AbortController) {
   ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
 }
 
-/** Five of Alice's sessions, each long enough for the Miner to review. */
-async function fiveLongSessions(world: World) {
-  for (const [k, session] of ENTRIES.slice(0, 5).entries()) {
+/** Alice's sessions, each long enough for the Miner to review. */
+async function longSessions(world: World, count: number) {
+  for (let k = 0; k < count; k++) {
     await world.upload({
       user: world.alice,
-      sessionId: `${session.split(":")[0]}-000${k + 1}`,
-      day: daysAgo(10 + k),
+      sessionId: `long-session-${String(k + 1).padStart(4, "0")}`,
+      day: daysAgo(10 + (k % 30)),
       prompts: 3,
     });
   }
@@ -1316,12 +1317,12 @@ describe("handleDreamerRun", () => {
   test("a Miner write that fails stops the Miner: no session starts after it, and the reviews out are stopped and write nothing", async ({
     world,
   }) => {
-    await fiveLongSessions(world);
+    await longSessions(world, MINER_CONCURRENCY + 1);
     serveModel();
     let asked = 0;
     let out = 0;
     let stopped = 0;
-    // Once four reviews are out, the first answer comes back to a run whose
+    // Once every slot is out, the first answer comes back to a run whose
     // count can take no more, so the write after its review fails; the
     // others wait for their stop.
     server.use(
@@ -1329,7 +1330,7 @@ describe("handleDreamerRun", () => {
         if ((await modelOf(request)) !== MINER_MODEL) return undefined;
         asked += 1;
         if (asked === 1) {
-          await waitFor(() => asked === 4);
+          await waitFor(() => asked === MINER_CONCURRENCY);
           await db.execute(sql`
             update dreamer_runs set sessions_mined = 2147483647
             where organization_id = ${world.organization.id}`);
@@ -1352,17 +1353,17 @@ describe("handleDreamerRun", () => {
     // Whatever the answers still out say, nothing takes them any more.
     await waitFor(() => out === 0);
     await settle();
-    // Every review out was stopped, the fifth session was never sent, and
+    // Every review out was stopped, the queued session was never sent, and
     // no stopped review wrote a record.
-    expect(stopped).toBe(3);
-    expect(asked).toBe(4);
+    expect(stopped).toBe(MINER_CONCURRENCY - 1);
+    expect(asked).toBe(MINER_CONCURRENCY);
     expect(await db.select().from(schema.dreamerRecordsTable)).toHaveLength(1);
   });
 
   test("a worker that loses the run while the Miner's calls are out makes no further call and leaves the run to the worker that took it", async ({
     world,
   }) => {
-    await fiveLongSessions(world);
+    await longSessions(world, MINER_CONCURRENCY + 1);
     serveModel();
     let asked = 0;
     let out = 0;
@@ -1390,7 +1391,7 @@ describe("handleDreamerRun", () => {
     await waitFor(() => out === 0);
     await settle();
 
-    expect(asked).toBeLessThan(5);
+    expect(asked).toBeLessThan(MINER_CONCURRENCY + 1);
     expect(await runRow(id)).toMatchObject({
       status: "running",
       claimToken: taker,

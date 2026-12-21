@@ -490,12 +490,19 @@ fn reply(response: CompletionResponse) -> Result<ChatReply, LlmError> {
 /// The file, in the local app's folder, that holds the OpenRouter key: never in the database.
 pub const KEY_FILE: &str = "openrouter.key";
 
-/// How a local run reaches its models: OpenRouter with the key in a file of its own, or (for
-/// tests of the programs that embed a run) a scripted model with no network and no spend.
+/// How a local run reaches its models: OpenRouter with the key in a file of its own, the
+/// person's own subscription through a program on this computer, or (for tests of the programs
+/// that embed a run) a scripted model with no network and no spend.
 #[derive(Clone, Debug)]
 pub enum ModelAccess {
     OpenRouter {
         key_file: std::path::PathBuf,
+    },
+    /// `claude` or `codex`, signed in as the person: no key.
+    Subscription {
+        program: crate::subscription::Program,
+        /// The empty folder the program runs in.
+        workdir: std::path::PathBuf,
     },
     /// The scripted model. With a key file, the key is saved and read there as for OpenRouter
     /// (the scripted model itself never reads it); with none, a key is always there.
@@ -506,9 +513,27 @@ pub enum ModelAccess {
     },
 }
 
+/// Where a local run's model calls go (`NocturneLocalModelSourceSchema`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSource {
+    #[serde(rename = "openrouter")]
+    OpenRouter,
+    ClaudeSubscription,
+    CodexSubscription,
+}
+
+impl ModelSource {
+    /// A subscription is not billed per call.
+    pub fn is_subscription(self) -> bool {
+        matches!(self, Self::ClaudeSubscription | Self::CodexSubscription)
+    }
+}
+
 /// The model of a local run, as `ModelAccess::open` makes it.
 pub enum Model {
     OpenRouter(OpenRouter),
+    Subscription(crate::subscription::Subscription),
     #[cfg(feature = "fake-model")]
     Fake(crate::fake::FakeModel),
 }
@@ -517,6 +542,7 @@ impl Llm for Model {
     async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
         match self {
             Self::OpenRouter(m) => m.chat(stage, request).await,
+            Self::Subscription(m) => m.chat(request).await,
             #[cfg(feature = "fake-model")]
             Self::Fake(m) => m.chat(stage, request).await,
         }
@@ -527,6 +553,8 @@ impl Llm for Model {
 pub struct Opened {
     pub model: Model,
     pub curator_context_window: Option<std::num::NonZeroU64>,
+    /// Claude Code, when the subscription is reached through it: it runs the Curator itself.
+    pub curator_agent: Option<crate::pipeline::CuratorAgent>,
 }
 
 impl ModelAccess {
@@ -543,15 +571,49 @@ impl ModelAccess {
     fn key_file(&self) -> Option<&std::path::Path> {
         match self {
             Self::OpenRouter { key_file } => Some(key_file),
+            Self::Subscription { .. } => None,
             #[cfg(feature = "fake-model")]
             Self::Fake { key_file, .. } => key_file.as_deref(),
         }
+    }
+
+    /// Where the calls go, as the settings page shows it.
+    pub fn source(&self) -> ModelSource {
+        match self {
+            Self::Subscription { program, .. } => match program.cli {
+                crate::subscription::Cli::Claude => ModelSource::ClaudeSubscription,
+                crate::subscription::Cli::Codex => ModelSource::CodexSubscription,
+            },
+            Self::OpenRouter { .. } => ModelSource::OpenRouter,
+            #[cfg(feature = "fake-model")]
+            Self::Fake { .. } => ModelSource::OpenRouter,
+        }
+    }
+
+    /// The Miner's, Grouper's and Curator's models when Settings name none: a subscription's
+    /// program has its own; OpenRouter has no default.
+    pub fn default_models(&self) -> Option<[&'static str; 3]> {
+        match self {
+            Self::Subscription { program, .. } => Some(program.cli.default_models()),
+            _ => None,
+        }
+    }
+
+    /// Model calls in flight at once, per stage: a subscription's limits are the person's own,
+    /// and each call is a program of its own.
+    pub fn parallel_calls(&self) -> std::num::NonZeroUsize {
+        let n = match self {
+            Self::Subscription { .. } => 4,
+            _ => 8,
+        };
+        std::num::NonZeroUsize::new(n).unwrap_or(std::num::NonZeroUsize::MIN)
     }
 
     /// The models a step can run on: OpenRouter's list, or the scripted model's ids.
     pub async fn models(&self) -> Result<Vec<ListedModel>, String> {
         match self {
             Self::OpenRouter { .. } => listed_models().await,
+            Self::Subscription { program, .. } => Ok(program.cli.models()),
             #[cfg(feature = "fake-model")]
             Self::Fake { .. } => Ok(crate::fake::MODELS
                 .iter()
@@ -578,6 +640,12 @@ impl ModelAccess {
     /// inside, a control character, or none at all is refused.
     pub fn save_key(&self, raw: &str) -> Result<(), String> {
         let key = ApiKey::parse(raw).ok_or("the key is empty or malformed")?;
+        if let Self::Subscription { program, .. } = self {
+            return Err(format!(
+                "runs use your subscription through `{}`: no key is saved",
+                program.cli.program_name()
+            ));
+        }
         match self.key_file() {
             // A temp file is created with mode 0600, and the rename keeps it.
             Some(key_file) => crate::artifacts::write_atomic(key_file, key.expose().as_bytes())
@@ -613,12 +681,28 @@ impl ModelAccess {
                 Ok(Opened {
                     model: Model::OpenRouter(client.priced(prices)),
                     curator_context_window,
+                    curator_agent: None,
                 })
             }
+            Self::Subscription { program, workdir } => Ok(Opened {
+                model: Model::Subscription(crate::subscription::Subscription::new(
+                    program.clone(),
+                    workdir.clone(),
+                )),
+                // Unknown: the agent compacts at its own threshold.
+                curator_context_window: None,
+                curator_agent: (program.cli == crate::subscription::Cli::Claude).then(|| {
+                    crate::pipeline::CuratorAgent {
+                        program: program.path.clone(),
+                        workdir: workdir.clone(),
+                    }
+                }),
+            }),
             #[cfg(feature = "fake-model")]
             Self::Fake { options, .. } => Ok(Opened {
                 model: Model::Fake(crate::fake::FakeModel::new(options.clone())),
                 curator_context_window: None,
+                curator_agent: None,
             }),
         }
     }
@@ -798,29 +882,46 @@ impl<L: Llm> Metered<L> {
         let started = Instant::now();
         let result = self.llm.chat(stage, request).await;
         let latency = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(step) = self.lock().step.as_mut().filter(|step| step.stage == stage) {
+            step.calls += 1;
+        }
+        self.record(stage, 1, latency, result.as_ref().ok().map(|r| &r.usage));
+        result
+    }
+
+    /// Calls a program made on its own, such as Claude Code running the Curator: `calls` of
+    /// them in `latency_ms`, and what they used together; none when they failed.
+    pub fn record(&self, stage: Stage, calls: u64, latency_ms: u64, usage: Option<&Usage>) {
         let mut meter = self.lock();
         let s = meter.stages.entry(stage).or_default();
-        s.calls += 1;
-        s.latency_ms += latency;
-        match &result {
-            Ok(reply) => {
-                s.input_tokens += reply.usage.input_tokens;
-                s.output_tokens += reply.usage.output_tokens;
-                s.cached_input_tokens += reply.usage.cached_input_tokens;
-                s.cache_write_tokens += reply.usage.cache_write_tokens;
-                match reply.usage.cost_usd {
+        s.calls += calls;
+        s.latency_ms += latency_ms;
+        match usage {
+            Some(usage) => {
+                s.input_tokens += usage.input_tokens;
+                s.output_tokens += usage.output_tokens;
+                s.cached_input_tokens += usage.cached_input_tokens;
+                s.cache_write_tokens += usage.cache_write_tokens;
+                match usage.cost_usd {
                     Some(cost) => s.cost_usd += cost,
-                    None => s.calls_without_cost += 1,
+                    None => s.calls_without_cost += calls,
                 }
             }
-            Err(_) => s.failed_calls += 1,
+            None => s.failed_calls += calls,
         }
+        self.tell(&meter);
+        self.paint(&mut meter, false);
+    }
+
+    /// One more turn of the stage's unit under way, for the progress line: a program's turn
+    /// that is metered only at its end.
+    pub fn tick(&self, stage: Stage) {
+        let mut meter = self.lock();
         if let Some(step) = meter.step.as_mut().filter(|step| step.stage == stage) {
             step.calls += 1;
         }
         self.tell(&meter);
         self.paint(&mut meter, false);
-        result
     }
 
     pub fn stats(&self) -> BTreeMap<Stage, StageStats> {

@@ -11,8 +11,9 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use super::types::{
-    Apply, ApplyState, Citation, DecisionChoice, Entry, EntryInsight, InsightDetail, InsightQuote,
-    InsightSummary, Label, LabelTarget, LabelValue, LabelWithTarget, NewInsight, NewProposal,
+    Apply, ApplyState, BadLabel, Citation, DecisionChoice, Discoveries, Entry, EntryInsight,
+    FoundInsight, FoundProblem, FoundProposal, InsightDetail, InsightQuote, InsightSummary, Label,
+    LabelTarget, LabelValue, LabelWithTarget, LabeledPiece, LandedApply, NewInsight, NewProposal,
     NewRecord, NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged,
     Pagination, Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem,
     RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem,
@@ -280,6 +281,78 @@ fn entry_of(record: &RecordRow, entry_id: &str) -> Option<Entry> {
         })
 }
 
+/// The hashes of the prompts an entry of a record comes from; empty when unknown or gone.
+fn entry_prompt_hashes<'a>(record: &'a RecordRow, entry_id: &str) -> &'a [String] {
+    match record.tasks.iter().find(|t| t.id == entry_id) {
+        Some(task) => &task.prompt_hashes,
+        None => record
+            .problems
+            .iter()
+            .find(|p| p.id == entry_id)
+            .map_or(&[], |p| &p.prompt_hashes),
+    }
+}
+
+/// The prompts behind the entries of `insight_ids`, by piece, each `<user>:<hash>` as the
+/// cloud's `nocturneIntentPrompt`: none for a piece with an entry that names no prompt.
+fn intent_prompts_by_piece(
+    conn: &Connection,
+    insight_ids: &[String],
+) -> Result<BTreeMap<String, Option<BTreeSet<String>>>, StoreError> {
+    let mut stmt = conn
+        .prepare("SELECT record_id, entry_id FROM nocturne_insight_entries WHERE insight_id = ?1")
+        .map_err(db)?;
+    let mut records: BTreeMap<String, Option<RecordRow>> = BTreeMap::new();
+    let mut found: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+    for id in insight_ids {
+        let refs: Vec<(String, String)> = stmt
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        for (record_id, entry_id) in refs {
+            if !records.contains_key(&record_id) {
+                records.insert(record_id.clone(), get_record(conn, &record_id)?);
+            }
+            let Some(Some(record)) = records.get(&record_id) else {
+                continue;
+            };
+            let s = &record.summary;
+            let hashes = entry_prompt_hashes(record, &entry_id);
+            let slot = found
+                .entry(s.session_id.clone())
+                .or_insert_with(|| Some(BTreeSet::new()));
+            match (slot.as_mut(), hashes.is_empty()) {
+                (Some(known), false) => {
+                    known.extend(hashes.iter().map(|h| format!("{}:{h}", s.user_id)));
+                }
+                _ => *slot = None,
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The pieces as a label keeps them, with the prompts behind them where known.
+fn labeled_pieces(
+    pieces: impl IntoIterator<Item = (String, String)>,
+    prompts: &BTreeMap<String, Option<BTreeSet<String>>>,
+) -> Vec<LabeledPiece> {
+    pieces
+        .into_iter()
+        .map(|(user_id, piece_key)| LabeledPiece {
+            intent_prompts: prompts
+                .get(&piece_key)
+                .cloned()
+                .flatten()
+                .filter(|p| !p.is_empty())
+                .map(|p| p.into_iter().collect()),
+            user_id,
+            piece_key,
+        })
+        .collect()
+}
+
 /// The entries of an insight in order of day, record and id, each with its record.
 fn insight_entries(conn: &Connection, insight_id: &str) -> Result<Vec<Entry>, StoreError> {
     let mut stmt = conn
@@ -477,8 +550,10 @@ fn with_sinks(conn: &Connection, rows: Vec<ProposalRow>) -> Result<Vec<Proposal>
                 .as_ref()
                 .is_some_and(|l| l.label == LabelValue::Bad);
             let mut proposal = row.proposal;
-            proposal.sink = (proposal.scope == "personal" && !bad && !superseded)
-                .then(|| PERSONAL_SINK.to_owned());
+            // A repository's change is written to the person's checkout of it; a handoff
+            // changes no file.
+            let writable = proposal.scope == "personal" || proposal.change_kind != "handoff";
+            proposal.sink = (writable && !bad && !superseded).then(|| PERSONAL_SINK.to_owned());
             proposal
         })
         .collect())
@@ -715,6 +790,84 @@ impl Store for SqliteStore {
 
     fn run(&self, id: &str) -> Result<Option<Run>, StoreError> {
         get_run(&self.conn(), id)
+    }
+
+    fn discoveries(&self, run_id: &str) -> Result<Option<Discoveries>, StoreError> {
+        let conn = self.conn();
+        let Some(run) = get_run(&conn, run_id)? else {
+            return Ok(None);
+        };
+        let mut found = Discoveries::default();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project, day, problems FROM nocturne_records
+                 WHERE user_id = ?1 AND updated_at >= ?2 AND (?3 IS NULL OR updated_at <= ?3)
+                 ORDER BY updated_at, id",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map(params![OWNER, run.started_at, run.finished_at], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    json_col::<Vec<StoredProblem>>(r, 3)?,
+                ))
+            })
+            .map_err(db)?;
+        for row in rows {
+            let (record_id, project, day, problems) = row.map_err(db)?;
+            found
+                .problems
+                .extend(problems.into_iter().map(|p| FoundProblem {
+                    record_id: record_id.clone(),
+                    entry_id: p.id,
+                    what: p.what,
+                    project: project.clone(),
+                    day: day.clone(),
+                }));
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT i.id, i.what, i.kind,
+                   (SELECT COUNT(*) FROM nocturne_insight_entries e WHERE e.insight_id = i.id)
+                 FROM nocturne_insights i WHERE i.updated_run_id = ?1
+                 ORDER BY i.created_at, i.rowid",
+            )
+            .map_err(db)?;
+        found.insights = stmt
+            .query_map([run_id], |r| {
+                Ok(FoundInsight {
+                    id: r.get(0)?,
+                    what: r.get(1)?,
+                    kind: r.get(2)?,
+                    entries: r.get(3)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, change_kind, scope, target, body FROM nocturne_proposals
+                 WHERE run_id = ?1 ORDER BY created_at, rowid",
+            )
+            .map_err(db)?;
+        found.proposals = stmt
+            .query_map([run_id], |r| {
+                let body: Value = json_col(r, 4)?;
+                Ok(FoundProposal {
+                    id: r.get(0)?,
+                    change_kind: r.get(1)?,
+                    scope: r.get(2)?,
+                    target: r.get(3)?,
+                    rationale: body["rationale"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        Ok(Some(found))
     }
 
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
@@ -1288,8 +1441,8 @@ impl Store for SqliteStore {
         feedback: &str,
     ) -> Result<LabelWithTarget, StoreError> {
         let conn = self.conn();
-        // What it cites when labeled, as the cloud keeps it.
-        let (repo, pieces): (Option<String>, Value) = match target {
+        // What it cites when labeled, and the prompts behind it, as the cloud keeps them.
+        let (repo, pieces): (Option<String>, Vec<LabeledPiece>) = match target {
             LabelTarget::Proposal => {
                 let row: Option<(Option<String>, String)> = conn
                     .query_row(
@@ -1301,23 +1454,36 @@ impl Store for SqliteStore {
                     .map_err(db)?;
                 let (repo, citations) = row.ok_or(StoreError::NotFound)?;
                 let citations: Vec<Citation> = from_json(&citations)?;
-                let pieces = citations
-                    .iter()
-                    .map(|c| json!({"userId": c.user_id, "pieceKey": c.piece_key}))
-                    .collect();
-                (repo, Value::Array(pieces))
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT insight_id FROM nocturne_proposal_insights WHERE proposal_id = ?1",
+                    )
+                    .map_err(db)?;
+                let insights: Vec<String> = stmt
+                    .query_map([target_id], |r| r.get(0))
+                    .map_err(db)?
+                    .collect::<Result<_, _>>()
+                    .map_err(db)?;
+                let prompts = intent_prompts_by_piece(&conn, &insights)?;
+                let pieces = citations.into_iter().map(|c| (c.user_id, c.piece_key));
+                (repo, labeled_pieces(pieces, &prompts))
             }
             LabelTarget::Insight => {
-                let summary = insight_summary(&conn, target_id)?.ok_or(StoreError::NotFound)?;
-                let pieces: BTreeSet<String> = insight_entries(&conn, target_id)?
-                    .into_iter()
-                    .map(|e| e.session_id)
-                    .collect();
-                let pieces = pieces
-                    .into_iter()
-                    .map(|p| json!({"userId": OWNER, "pieceKey": p}))
-                    .collect();
-                (summary.repo, Value::Array(pieces))
+                insight_summary(&conn, target_id)?.ok_or(StoreError::NotFound)?;
+                let entries = insight_entries(&conn, target_id)?;
+                // The one repository every entry's record is of, as the cloud's `insightRepo`:
+                // a record keeps it canonical, or as its remote when it had none.
+                let repos: BTreeSet<&str> = entries.iter().map(|e| e.repo.as_str()).collect();
+                let repo = match repos.into_iter().collect::<Vec<_>>().as_slice() {
+                    [one] => nocturne_core::canonical_repo(one)
+                        .or_else(|| nocturne_core::canonical_repo(&format!("https://{one}")))
+                        .map(|r| r.as_str().to_owned()),
+                    _ => None,
+                };
+                let pieces: BTreeSet<String> = entries.into_iter().map(|e| e.session_id).collect();
+                let prompts = intent_prompts_by_piece(&conn, &[target_id.to_owned()])?;
+                let pieces = pieces.into_iter().map(|p| (OWNER.to_owned(), p));
+                (repo, labeled_pieces(pieces, &prompts))
             }
         };
         let value = match label {
@@ -1388,6 +1554,113 @@ impl Store for SqliteStore {
             )
             .map_err(db)?;
         Ok(())
+    }
+
+    fn bad_labels(&self) -> Result<Vec<BadLabel>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT l.target_type, l.target_id, l.feedback, l.canonical_repo, l.pieces, l.updated_at,
+                        p.change_kind, p.target, p.scope, p.intent_key, p.fingerprint,
+                        (SELECT json_group_array(json_extract(f.value, '$.path'))
+                           FROM json_each(coalesce(json_extract(p.body, '$.additional_files'), '[]')) f),
+                        i.what
+                 FROM nocturne_labels l
+                 LEFT JOIN nocturne_proposals p ON l.target_type = 'proposal' AND p.id = l.target_id
+                 LEFT JOIN nocturne_insights i ON l.target_type = 'insight' AND i.id = l.target_id
+                 WHERE l.label = 'bad'
+                 ORDER BY l.updated_at DESC, l.id DESC",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map([], |r| {
+                let target_type: String = r.get(0)?;
+                Ok((
+                    target_type,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    json_col::<Vec<LabeledPiece>>(r, 4)?,
+                    r.get::<_, String>(5)?,
+                    (
+                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<String>>(8)?,
+                        r.get::<_, Option<String>>(9)?,
+                        r.get::<_, Option<String>>(10)?,
+                    ),
+                    json_col::<Option<Vec<Option<String>>>>(r, 11)?,
+                    r.get::<_, Option<String>>(12)?,
+                ))
+            })
+            .map_err(db)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(
+                |(
+                    kind,
+                    target_id,
+                    feedback,
+                    canonical_repo,
+                    pieces,
+                    labeled_at,
+                    proposal,
+                    more,
+                    what,
+                )| {
+                    let target_type = match kind.as_str() {
+                        "insight" => LabelTarget::Insight,
+                        "proposal" => LabelTarget::Proposal,
+                        _ => return None,
+                    };
+                    let (change_kind, target, scope, intent_key, fingerprint) = proposal;
+                    Some(BadLabel {
+                        target_type,
+                        target_id,
+                        feedback,
+                        canonical_repo,
+                        pieces,
+                        labeled_at,
+                        change_kind,
+                        target,
+                        scope,
+                        intent_key,
+                        fingerprint,
+                        additional_targets: more.into_iter().flatten().flatten().collect(),
+                        insight_what: what,
+                    })
+                },
+            )
+            .collect())
+    }
+
+    fn landed(&self) -> Result<Vec<LandedApply>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT p.id, p.change_kind, p.scope, p.repo, json_extract(p.body, '$.to.path'),
+                        coalesce(json_extract(p.body, '$.rationale'), ''), a.updated_at
+                 FROM nocturne_applies a JOIN nocturne_proposals p ON p.id = a.proposal_id
+                 WHERE a.state = 'done'
+                 ORDER BY a.updated_at DESC, p.id",
+            )
+            .map_err(db)?;
+        stmt.query_map([], |r| {
+            Ok(LandedApply {
+                proposal_id: r.get(0)?,
+                change_kind: r.get(1)?,
+                scope: r.get(2)?,
+                repo: r.get(3)?,
+                path: r.get(4)?,
+                rationale: r.get(5)?,
+                applied_at: r.get(6)?,
+            })
+        })
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)
     }
 
     fn settings(&self) -> Result<StoredSettings, StoreError> {

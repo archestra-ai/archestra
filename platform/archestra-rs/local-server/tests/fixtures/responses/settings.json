@@ -22,6 +22,7 @@
     "teamPeople": 2
   },
   "defaultWindowDays": 90,
+  "modelSource": "openrouter",
   "hasKey": true,
   "hasDecisionKey": false,
   "updatedAt": "2026-12-18T09:00:00.000Z"

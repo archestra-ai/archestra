@@ -31,16 +31,55 @@ type Paginated<T> = {
   pagination: { total: number };
 };
 
-export function useNocturneRuns() {
+/**
+ * The runs, newest first. `watchFirstRun` (the local app) also reads them
+ * while there are none, since the first run starts by itself, and more often
+ * while that first run goes, so its page follows it closely.
+ */
+export function useNocturneRuns({ watchFirstRun = false } = {}) {
   return useQuery({
     queryKey: nocturneKeys.runs,
     queryFn: async () =>
       (await read<NocturneRun[]>({ url: "/api/nocturne/runs" })) ?? [],
     // A run takes minutes: read the list again until it ends.
-    refetchInterval: (query) =>
-      query.state.data?.some(isRunActive) ? RUN_REFRESH_MS : false,
+    refetchInterval: (query) => {
+      const runs = query.state.data;
+      const active = runs?.some(isRunActive) ?? false;
+      if (watchFirstRun && runs && !runs.some(isRunDone)) {
+        if (active) return DISCOVERY_REFRESH_MS;
+        if (runs.length === 0) return RUN_REFRESH_MS;
+      }
+      return active ? RUN_REFRESH_MS : false;
+    },
   });
 }
+
+/**
+ * What a local run has found so far, oldest first: read every two seconds
+ * while it goes, and once more when it ends.
+ */
+export function useNocturneLocalDiscoveries(params: {
+  runId: string | undefined;
+  active: boolean;
+}) {
+  const query = useQuery({
+    queryKey: [...nocturneKeys.discoveries, params.runId],
+    queryFn: async () =>
+      (await read<shared.NocturneLocalDiscoveries>({
+        url: `/api/nocturne/runs/${params.runId}/discoveries`,
+      })) ?? EMPTY_DISCOVERIES,
+    enabled: !!params.runId,
+    refetchInterval: params.active ? DISCOVERY_REFRESH_MS : false,
+  });
+  useRefetchWhenRunEnds(params.active, query.refetch);
+  return query;
+}
+
+const EMPTY_DISCOVERIES: shared.NocturneLocalDiscoveries = {
+  problems: [],
+  insights: [],
+  proposals: [],
+};
 
 export function useStartNocturneRun() {
   const queryClient = useQueryClient();
@@ -286,6 +325,10 @@ export function isRunActive(run: NocturneRun): boolean {
   return run.status === "queued" || run.status === "running";
 }
 
+function isRunDone(run: NocturneRun): boolean {
+  return run.status === "done";
+}
+
 /**
  * Whether the caller is a nocturne admin, and the people the owner filter
  * offers them (names anonymized but their own).
@@ -424,8 +467,9 @@ export function useNocturneLocalSettings() {
 }
 
 /**
- * The models the local app's steps can run on: OpenRouter's list, read once
- * a model select opens.
+ * The models the local app's steps can run on: OpenRouter's list, or with a
+ * subscription the few names its program takes; read once a model select
+ * opens.
  */
 export function useNocturneLocalModels({ enabled }: { enabled: boolean }) {
   return useQuery({
@@ -500,6 +544,9 @@ async function put<T>(url: string, body: object): Promise<T | undefined> {
 /** How often the runs are read again while one is queued or running. */
 const RUN_REFRESH_MS = 5_000;
 
+/** How often the local app's first run, and what it found, are read again. */
+const DISCOVERY_REFRESH_MS = 2_000;
+
 const nocturneKeys = {
   all: ["nocturne"] as const,
   runs: ["nocturne", "runs"] as const,
@@ -512,6 +559,7 @@ const nocturneKeys = {
   repoAccess: ["nocturne", "settings", "repo-access"] as const,
   people: ["nocturne", "people"] as const,
   trajectories: ["nocturne", "trajectories"] as const,
+  discoveries: ["nocturne", "discoveries"] as const,
 };
 
 function runItemsQuery(params: {

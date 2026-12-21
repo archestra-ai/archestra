@@ -55,8 +55,9 @@ export function ApplyStatus({
 // === internal ===
 
 /**
- * The local app applies only personal changes, to the files on this
- * computer: a repository change has no Sink there and no pull request.
+ * The local app writes every change on this computer: a personal one to the
+ * person's files, a repository's to their checkout of it. It opens no pull
+ * request.
  */
 function localProposal<
   T extends Pick<NocturneProposal, "sink" | "apply" | "fromViewer">,

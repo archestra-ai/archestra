@@ -183,6 +183,23 @@ fn session_files(
     Ok(files)
 }
 
+/// How many session files under `dir` that `keep` keeps were written after `since`: what the
+/// local app counts to start a run by itself.
+pub fn sessions_written_since(
+    dir: &Path,
+    since: SystemTime,
+    keep: &dyn Fn(&Path) -> bool,
+) -> Result<usize, InputError> {
+    let query = SessionQuery {
+        dir: dir.to_owned(),
+        project: None,
+        limit: None,
+        window_days: 3650,
+    };
+    let files = session_files(&query, keep)?;
+    Ok(files.iter().filter(|f| f.modified > since).count())
+}
+
 /// One piece of a session (the part between two compactions), with what the host knows of it.
 #[derive(Clone, Debug)]
 pub struct LocalPiece {
@@ -279,9 +296,7 @@ impl RepoMap {
         let mut repos = Vec::new();
         for path in paths {
             let path = path.canonicalize().map_err(io_error(path))?;
-            let remote = git(&path, &["config", "--get", "remote.origin.url"])?
-                .trim()
-                .to_owned();
+            let remote = remote_url(&path)?;
             let canonical =
                 canonical_repo(&remote).ok_or_else(|| InputError::NotCanonical(path.clone()))?;
             repos.push(LocalRepo {
@@ -300,19 +315,130 @@ impl RepoMap {
     }
 
     /// The remote of a session folder: a `--repo` it is in (worktrees under it included), else
-    /// the folder's own origin remote when it still exists, else "".
+    /// the folder's own main remote (see [`main_remote`]) when it still exists, else "".
     fn remote_of(&self, cwd: &str) -> String {
         let cwd = Path::new(cwd);
         if let Some(repo) = self.repos.iter().find(|r| cwd.starts_with(&r.path)) {
             return repo.remote.clone();
         }
         match cwd.is_dir() {
-            true => git(cwd, &["config", "--get", "remote.origin.url"])
-                .map(|r| r.trim().to_owned())
-                .unwrap_or_default(),
+            true => remote_url(cwd).unwrap_or_default(),
             false => String::new(),
         }
     }
+}
+
+/// Binds the pieces of no repository whose folder lies in one of `repos`: a session folder
+/// gone since a run named its checkout, such as a removed worktree.
+pub fn bind_pieces(pieces: &mut [LocalPiece], repos: &RepoMap) {
+    let mut remotes: BTreeMap<String, String> = BTreeMap::new();
+    for p in pieces.iter_mut().filter(|p| p.remote.is_empty()) {
+        let cwd = Path::new(&p.session.cwd);
+        let remote = remotes
+            .entry(p.session.cwd.clone())
+            .or_insert_with(|| {
+                repos
+                    .iter()
+                    .find(|r| cwd.starts_with(&r.path))
+                    .map(|r| r.remote.clone())
+                    .unwrap_or_default()
+            })
+            .clone();
+        if !remote.is_empty() {
+            p.canonical = canonical_repo(&remote);
+            p.remote = remote;
+        }
+    }
+}
+
+/// The main checkouts the sessions of `pieces` ran in, for the repositories with at least
+/// `min_sessions` sessions there that `explicit` does not name: what a run reads as if the
+/// person had named them. A worktree counts for its main checkout, and a session folder that
+/// is gone counts for the checkout whose folder holds it. Of two checkouts of one repository,
+/// the one with more sessions is kept. Git runs once per folder, not per session.
+pub fn detect_repos(
+    pieces: &[LocalPiece],
+    explicit: &RepoMap,
+    min_sessions: usize,
+) -> Vec<PathBuf> {
+    let mut sessions_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for p in pieces {
+        sessions_of
+            .entry(p.session.cwd.as_str())
+            .or_default()
+            .insert(nocturne_core::evidence::base_session(&p.session.id));
+    }
+    // Each folder that is still there, to the main checkout it belongs to.
+    let mut main_of: BTreeMap<&str, PathBuf> = BTreeMap::new();
+    let mut canonical_of: BTreeMap<PathBuf, Option<CanonicalRepo>> = BTreeMap::new();
+    for cwd in sessions_of.keys().copied() {
+        let dir = Path::new(cwd);
+        if cwd.is_empty() || !dir.is_dir() {
+            continue;
+        }
+        let Some(main) = main_checkout(dir) else {
+            continue;
+        };
+        canonical_of
+            .entry(main.clone())
+            .or_insert_with(|| remote_url(&main).ok().and_then(|r| canonical_repo(&r)));
+        main_of.insert(cwd, main);
+    }
+    let mains: Vec<PathBuf> = canonical_of
+        .iter()
+        .filter(|(_, canonical)| canonical.is_some())
+        .map(|(main, _)| main.clone())
+        .collect();
+    // The sessions of each main checkout, those of folders gone since included.
+    let mut sessions: BTreeMap<&Path, BTreeSet<&str>> = BTreeMap::new();
+    for (cwd, ids) in &sessions_of {
+        let main = main_of.get(cwd).map(PathBuf::as_path).or_else(|| {
+            mains
+                .iter()
+                .filter(|m| Path::new(cwd).starts_with(m))
+                .max_by_key(|m| m.as_os_str().len())
+                .map(PathBuf::as_path)
+        });
+        if let Some(main) = main {
+            sessions
+                .entry(main)
+                .or_default()
+                .extend(ids.iter().copied());
+        }
+    }
+    let named: BTreeSet<&CanonicalRepo> = explicit.iter().map(|r| &r.canonical).collect();
+    let mut best: BTreeMap<&CanonicalRepo, (&Path, usize)> = BTreeMap::new();
+    for (main, ids) in &sessions {
+        let Some(Some(canonical)) = canonical_of.get(*main) else {
+            continue;
+        };
+        if named.contains(canonical) || ids.len() < min_sessions {
+            continue;
+        }
+        let entry = best.entry(canonical).or_insert((main, ids.len()));
+        if ids.len() > entry.1 {
+            *entry = (main, ids.len());
+        }
+    }
+    best.into_values()
+        .map(|(main, _)| main.to_owned())
+        .collect()
+}
+
+/// The main checkout of the git working tree `dir` is in: for a worktree, the checkout it
+/// was added from. None when `dir` is in no working tree.
+fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    let common = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    let common = PathBuf::from(common.trim());
+    // A bare repository has no working tree to read.
+    if common.file_name() != Some(OsStr::new(".git")) {
+        return None;
+    }
+    common.parent()?.canonicalize().ok()
 }
 
 /// Which commit of a `--repo` the run reads.
@@ -355,28 +481,55 @@ impl RepoRef {
     }
 }
 
-/// `origin/<default branch>` after a fetch: the local record of origin's HEAD when there is one,
-/// else origin's answer.
+/// The remotes a checkout's shared history is read from, in order: a fork or a clone made with
+/// `-o upstream` has no `origin`.
+const MAIN_REMOTES: [&str; 2] = ["origin", "upstream"];
+
+/// The first of [`MAIN_REMOTES`] the checkout has.
+fn main_remote(repo: &Path) -> Result<&'static str, InputError> {
+    let mut last = None;
+    for name in MAIN_REMOTES {
+        match git(repo, &["config", "--get", &format!("remote.{name}.url")]) {
+            Ok(_) => return Ok(name),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.expect("MAIN_REMOTES is not empty"))
+}
+
+/// The URL of the checkout's main remote.
+fn remote_url(repo: &Path) -> Result<String, InputError> {
+    let name = main_remote(repo)?;
+    Ok(
+        git(repo, &["config", "--get", &format!("remote.{name}.url")])?
+            .trim()
+            .to_owned(),
+    )
+}
+
+/// `<remote>/<default branch>` of the main remote after a fetch: the local record of its HEAD
+/// when there is one, else the remote's answer.
 fn origin_default(repo: &Path) -> Result<String, InputError> {
-    git(repo, &["fetch", "--quiet", "origin"])?;
-    const TRACKING: &str = "refs/remotes/origin/";
+    let remote = main_remote(repo)?;
+    git(repo, &["fetch", "--quiet", remote])?;
+    let tracking = format!("refs/remotes/{remote}/");
     if let Ok(head) = git(
         repo,
-        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-    ) && let Some(branch) = head.trim().strip_prefix(TRACKING)
+        &["symbolic-ref", "--quiet", &format!("{tracking}HEAD")],
+    ) && let Some(branch) = head.trim().strip_prefix(&tracking)
     {
-        return Ok(format!("origin/{branch}"));
+        return Ok(format!("{remote}/{branch}"));
     }
     // `ref: refs/heads/<branch>\tHEAD`
-    let listed = git(repo, &["ls-remote", "--symref", "origin", "HEAD"])?;
+    let listed = git(repo, &["ls-remote", "--symref", remote, "HEAD"])?;
     listed
         .lines()
         .find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
-        .map(|branch| format!("origin/{branch}"))
+        .map(|branch| format!("{remote}/{branch}"))
         .ok_or_else(|| InputError::Git {
             dir: repo.to_owned(),
-            args: "ls-remote --symref origin HEAD".into(),
-            stderr: "origin names no default branch".into(),
+            args: format!("ls-remote --symref {remote} HEAD"),
+            stderr: format!("{remote} names no default branch"),
         })
 }
 
@@ -659,6 +812,27 @@ pub fn personal_setup(home: &Path) -> PersonalSetup {
     }
 }
 
+/// The names of the skills of the checkouts of `worked`, the repositories the person worked in:
+/// `<checkout>/.claude/skills/<name>/SKILL.md` and `.agents/skills`, as the app's setup upload
+/// lists a repository's skills. A new personal skill must not take one of them.
+pub fn repo_skill_names(repos: &RepoMap, worked: &BTreeSet<CanonicalRepo>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for repo in repos.iter().filter(|r| worked.contains(&r.canonical)) {
+        for folder in [".claude", ".agents"] {
+            let Ok(entries) = std::fs::read_dir(repo.path.join(folder).join("skills")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if entry.path().join("SKILL.md").is_file() {
+                    names.insert(entry.file_name().to_string_lossy().trim().to_owned());
+                }
+            }
+        }
+    }
+    names.retain(|n| !n.is_empty());
+    names
+}
+
 /// The person's own setup as a run reads it once, up front.
 pub struct PersonalSetup {
     pub inventory: PersonalInventory,
@@ -838,6 +1012,122 @@ mod tests {
             .status()
             .unwrap();
         assert!(!recorded.success(), "the pin came from ls-remote");
+    }
+
+    #[test]
+    fn the_skills_of_a_checkout_the_person_worked_in_are_their_repository_skills() {
+        let r = repos();
+        let main = r.local.path.canonicalize().unwrap();
+        run(
+            &main,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/demo.git",
+            ],
+        );
+        for skill in [".claude/skills/deploy", ".agents/skills/tidy"] {
+            std::fs::create_dir_all(main.join(skill)).unwrap();
+            std::fs::write(main.join(skill).join("SKILL.md"), "# Skill\n").unwrap();
+        }
+        std::fs::create_dir_all(main.join(".claude/skills/no-skill-file")).unwrap();
+        let repos = RepoMap::open(std::slice::from_ref(&main)).unwrap();
+        let demo = canonical_repo("https://github.com/acme/demo.git").unwrap();
+
+        assert_eq!(
+            repo_skill_names(&repos, &BTreeSet::from([demo])),
+            BTreeSet::from(["deploy".to_owned(), "tidy".to_owned()])
+        );
+        assert!(repo_skill_names(&repos, &BTreeSet::new()).is_empty());
+    }
+
+    /// A piece of session `id` that ran in `cwd`, of no repository yet.
+    fn piece(id: &str, cwd: &Path) -> LocalPiece {
+        LocalPiece {
+            session: Session {
+                id: id.to_owned(),
+                cwd: cwd.to_string_lossy().into_owned(),
+                ..Session::default()
+            },
+            day: Day::try_from("2026-12-01").unwrap(),
+            remote: String::new(),
+            canonical: None,
+        }
+    }
+
+    #[test]
+    fn the_sessions_name_the_main_checkout_of_their_worktrees_and_folders_gone_since() {
+        let r = repos();
+        let main = r.local.path.canonicalize().unwrap();
+        run(
+            &main,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/demo.git",
+            ],
+        );
+        let worktree = main.join(".claude/worktrees/fix");
+        run(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                worktree.to_str().unwrap(),
+                "-b",
+                "fix",
+            ],
+        );
+        let gone = main.join(".claude/worktrees/removed");
+        let mut pieces = vec![
+            piece("s1", &worktree),
+            piece("s1", &worktree),
+            piece("s2", &main),
+            piece("s3", &gone),
+        ];
+        let explicit = RepoMap::default();
+        // Three sessions: s1 twice (two pieces of one session) counts once.
+        assert_eq!(detect_repos(&pieces, &explicit, 3), vec![main.clone()]);
+        assert!(
+            detect_repos(&pieces, &explicit, 4).is_empty(),
+            "below the threshold"
+        );
+
+        let repos = RepoMap::open(std::slice::from_ref(&main)).unwrap();
+        // A repository named in the settings is not found again.
+        assert!(detect_repos(&pieces, &repos, 1).is_empty());
+        bind_pieces(&mut pieces, &repos);
+        let gone_piece = &pieces[3];
+        assert_eq!(gone_piece.remote, "https://github.com/acme/demo.git");
+        assert_eq!(
+            gone_piece.canonical.as_ref().map(CanonicalRepo::as_str),
+            Some("github.com/acme/demo")
+        );
+    }
+
+    #[test]
+    fn a_folder_in_no_repository_names_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let pieces = vec![
+            piece("s1", dir.path()),
+            piece("s2", dir.path()),
+            piece("s3", dir.path()),
+        ];
+        assert!(detect_repos(&pieces, &RepoMap::default(), 1).is_empty());
+    }
+
+    #[test]
+    fn a_checkout_without_origin_is_read_from_upstream() {
+        let r = repos();
+        run(&r.local.path, &["remote", "rename", "origin", "upstream"]);
+        let pinned = RepoRef::OriginDefault.pin(&r.local.path).unwrap();
+        assert_eq!(pinned.reference, "upstream/trunk");
+        assert_eq!(pinned.commit, r.trunk);
+        let url = run(&r.local.path, &["config", "--get", "remote.upstream.url"]);
+        assert_eq!(remote_url(&r.local.path).unwrap(), url.trim());
     }
 
     #[test]

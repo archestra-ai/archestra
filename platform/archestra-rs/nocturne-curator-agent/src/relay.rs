@@ -147,6 +147,34 @@ impl HostLink {
         lock(&self.fatal).get_or_insert(message);
     }
 
+    /// A call an agent program made itself, which no relayed turn named: one more agent turn,
+    /// and, for a host tool, its id for [`Self::call_host_tool`] to find. A program that runs its
+    /// own turns shows only its calls, so each call counts as a turn.
+    #[cfg_attr(not(feature = "claude"), allow(dead_code))]
+    pub(crate) fn expect_call(&self, name: &str, arguments: &JsonObject, id: String, host: bool) {
+        if host {
+            lock(&self.pending_calls)
+                .entry(call_key(name, arguments))
+                .or_default()
+                .push_back(id);
+        }
+        self.agent_turns.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Drops a call's id that no host exchange took, such as one whose arguments were bad, so a
+    /// later identical call is not kept under it.
+    #[cfg_attr(not(feature = "claude"), allow(dead_code))]
+    pub(crate) fn forget_call(&self, name: &str, arguments: &JsonObject, id: &str) {
+        let mut pending = lock(&self.pending_calls);
+        let key = call_key(name, arguments);
+        if let Some(ids) = pending.get_mut(&key) {
+            ids.retain(|pending| pending != id);
+            if ids.is_empty() {
+                pending.remove(&key);
+            }
+        }
+    }
+
     fn take_call_id(&self, name: &str, arguments: &JsonObject) -> Option<String> {
         lock(&self.pending_calls)
             .get_mut(&call_key(name, arguments))

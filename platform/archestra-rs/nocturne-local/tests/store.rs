@@ -5,8 +5,9 @@ use std::path::Path;
 
 use nocturne_local::local::OWNER;
 use nocturne_local::store::types::{
-    Citation, EntryRef, InsightQuote, LabelTarget, LabelValue, NewInsight, NewProposal, NewRecord,
-    NewRun, OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
+    ApplyState, Citation, EntryRef, InsightQuote, LabelTarget, LabelValue, LabeledPiece,
+    NewInsight, NewProposal, NewRecord, NewRun, OwnerFilter, Page, RunEnd, RunStatus,
+    StoredProblem,
 };
 use nocturne_local::store::{SqliteStore, Store, StoreError};
 use serde_json::json;
@@ -50,6 +51,7 @@ fn record(session: &str, day: &str) -> NewRecord {
             quote: Some("use strict mode".into()),
             skill: None,
             needed: None,
+            prompt_hashes: vec![format!("{session}-prompt")],
         }],
         friction: 0,
         triage: None,
@@ -250,10 +252,16 @@ fn proposals_without_a_run_are_the_last_finished_runs_and_unlabeled_older_ones_n
             .as_deref(),
         Some("archestra_cli")
     );
-    // A repository proposal is shown, never applied here.
+    // A repository proposal is written to the person's checkout of it.
     assert_eq!(
-        store.proposal(&old[2]).unwrap().unwrap().proposal.sink,
-        None
+        store
+            .proposal(&old[2])
+            .unwrap()
+            .unwrap()
+            .proposal
+            .sink
+            .as_deref(),
+        Some("archestra_cli")
     );
     let shared = store.proposals(Some(&first), OwnerFilter::Shared).unwrap();
     assert_eq!(shared.len(), 1);
@@ -435,4 +443,43 @@ fn only_a_record_with_a_task_or_a_problem_is_populated() {
             .collect::<Vec<_>>(),
         ["sess-found"]
     );
+}
+
+#[test]
+fn a_bad_label_keeps_the_prompts_behind_it_and_an_apply_lands_until_undone() {
+    let store = SqliteStore::in_memory().unwrap();
+    let run = run(&store);
+    let records = store
+        .put_records(&[record("sess-a", "2026-12-01")])
+        .unwrap();
+    let insight = insight(&store, &run, &records);
+    let id = store
+        .put_proposals(&run, &[NewProposal {
+            body: json!({"to": {"path": "~/.claude/CLAUDE.md"}, "rationale": "keeps forgetting"}),
+            ..proposal("personal", "k", &insight)
+        }])
+        .unwrap()
+        .remove(0);
+    store
+        .set_label(LabelTarget::Proposal, &id, LabelValue::Bad, "too generic")
+        .unwrap();
+    store.set_apply(&id, ApplyState::Done, None).unwrap();
+
+    let [label] = store.bad_labels().unwrap().try_into().unwrap();
+    assert_eq!(label.feedback, "too generic");
+    assert_eq!(label.change_kind.as_deref(), Some("rule"));
+    assert_eq!(
+        label.pieces,
+        [LabeledPiece {
+            user_id: OWNER.into(),
+            piece_key: "sess-a".into(),
+            intent_prompts: Some(vec![format!("{OWNER}:sess-a-prompt")]),
+        }]
+    );
+    let [landed] = store.landed().unwrap().try_into().unwrap();
+    assert_eq!(landed.path.as_deref(), Some("~/.claude/CLAUDE.md"));
+    assert_eq!(landed.rationale, "keeps forgetting");
+
+    store.clear_apply(&id).unwrap();
+    assert!(store.landed().unwrap().is_empty());
 }

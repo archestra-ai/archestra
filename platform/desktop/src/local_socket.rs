@@ -7,7 +7,8 @@
 //!   mode is made 0700).
 //! - Windows: a named pipe that takes no remote client and that only the
 //!   user opens. Its name has a random part and is in a file that only the
-//!   user reads.
+//!   user reads. A run that connects checks that a process of this user
+//!   listens there: the name is free again when its listener ended.
 //!
 //! One process listens at an endpoint at a time: it holds the lock file
 //! beside it (`<socket>.lock`, on Windows `<address>.lock`) for as long as
@@ -212,15 +213,16 @@ mod windows {
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
-        WriteFile,
+        SECURITY_IDENTIFICATION, WriteFile,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
+        CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken,
+        PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
@@ -385,7 +387,9 @@ mod windows {
         fn new() -> io::Result<Self> {
             // All rights for the user of this process, and a list that takes
             // nothing from a folder above ("P").
-            let rule = wide(format!("D:P(A;;GA;;;{})", sid_of_this_user()?));
+            // SAFETY: the handle of this process, which needs no close.
+            let this_user = sid_of_the_user_of(unsafe { GetCurrentProcess() })?;
+            let rule = wide(format!("D:P(A;;GA;;;{this_user})"));
             let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
             // SAFETY: the rule is a NUL-terminated UTF-16 string that lives
             // for the call, and `descriptor` takes the result.
@@ -420,12 +424,12 @@ mod windows {
         }
     }
 
-    /// The SID of the user of this process, as text (`S-1-5-21-…`).
-    fn sid_of_this_user() -> io::Result<String> {
+    /// The SID of the user that `process` runs as, as text (`S-1-5-21-…`).
+    fn sid_of_the_user_of(process: HANDLE) -> io::Result<String> {
         let mut token: HANDLE = std::ptr::null_mut();
-        // SAFETY: the handle of this process needs no close, and `token`
-        // takes the result.
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        // SAFETY: a process handle of the caller, and `token` takes the
+        // result.
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
             return Err(io::Error::last_os_error());
         }
         let token = owned_handle(token)?;
@@ -476,27 +480,42 @@ mod windows {
         Ok(sid)
     }
 
+    /// The process that listens on the pipe runs as the user of this
+    /// process. The name of a pipe is in a file, and it is free again when
+    /// its listener ended: another account of the computer could take it,
+    /// and answer in the place of the tray icon or the agent. A process of
+    /// another account that this one may not look at is not of this user.
+    fn served_by_this_user(pipe: HANDLE) -> io::Result<bool> {
+        let mut server = 0u32;
+        // SAFETY: an open end of a pipe, and `server` takes the result.
+        if unsafe { GetNamedPipeServerProcessId(pipe, &mut server) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: plain call; a process that cannot be opened is an error.
+        let process =
+            owned_handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server) })?;
+        // SAFETY: the handle of this process, which needs no close.
+        let this_user = sid_of_the_user_of(unsafe { GetCurrentProcess() })?;
+        Ok(sid_of_the_user_of(process.as_raw_handle())? == this_user)
+    }
+
     /// The pipe of a listener: always one instance that waits for the next
     /// connection.
     pub(super) struct Pipe {
         name: Vec<u16>,
         waiting: OwnedHandle,
         connected: OwnedHandle,
-        /// `None`: the rule could not be made, and the pipe has the one
-        /// that Windows gives it.
-        only_this_user: Option<OnlyThisUser>,
+        only_this_user: OnlyThisUser,
     }
 
     impl Pipe {
+        /// An error when the rule of the pipe cannot be made: no pipe that
+        /// other accounts open.
         pub(super) fn create(endpoint: &Endpoint) -> io::Result<Self> {
             let name = format!("{}{:016x}", endpoint.pipe_prefix, fastrand::u64(..));
             let wide_name = wide(&name);
-            let only_this_user = OnlyThisUser::new()
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "a local pipe is not limited to this user");
-                })
-                .ok();
-            let waiting = instance(&wide_name, true, only_this_user.as_ref())?;
+            let only_this_user = OnlyThisUser::new()?;
+            let waiting = instance(&wide_name, true, &only_this_user)?;
             let connected = event()?;
             crate::connect::files::write_private(&endpoint.address, name.as_bytes())?;
             Ok(Self {
@@ -528,30 +547,30 @@ mod windows {
                     // A run connected and left before the call: its
                     // instance takes no other run. The next one waits.
                     Err((Some(code), _)) if code == ERROR_NO_DATA as i32 => {
-                        self.waiting = instance(&self.name, false, self.only_this_user.as_ref())?;
+                        self.waiting = instance(&self.name, false, &self.only_this_user)?;
                     }
                     Err((_, error)) => return Err(error),
                 }
             }
-            let next = instance(&self.name, false, self.only_this_user.as_ref())?;
+            let next = instance(&self.name, false, &self.only_this_user)?;
             PipeStream::new(std::mem::replace(&mut self.waiting, next), wait)
         }
     }
 
     /// One instance of the pipe, for overlapped I/O. `first`: no other
     /// process may hold the name already. `only_this_user`: who may open
-    /// it; without it, the accounts that Windows lets by default.
+    /// it.
     fn instance(
         name: &[u16],
         first: bool,
-        only_this_user: Option<&OnlyThisUser>,
+        only_this_user: &OnlyThisUser,
     ) -> io::Result<OwnedHandle> {
         let first = if first {
             FILE_FLAG_FIRST_PIPE_INSTANCE
         } else {
             0
         };
-        let attributes = only_this_user.map(OnlyThisUser::attributes);
+        let attributes = only_this_user.attributes();
         // SAFETY: the name is a NUL-terminated UTF-16 string that lives for
         // the call, and so do the attributes and their descriptor.
         let handle = unsafe {
@@ -563,9 +582,7 @@ mod windows {
                 BUFFER,
                 BUFFER,
                 0,
-                attributes
-                    .as_ref()
-                    .map_or(std::ptr::null(), std::ptr::from_ref),
+                &attributes,
             )
         };
         if handle == INVALID_HANDLE_VALUE {
@@ -577,6 +594,8 @@ mod windows {
 
     /// Opens the pipe of the listener of `endpoint`. `wait`: how long it
     /// waits for a listener that is busy, and then for each read and write.
+    /// The listener learns who this process is and cannot act as it, and a
+    /// pipe that a process of another account serves is refused.
     pub(super) fn connect(endpoint: &Endpoint, wait: Duration) -> io::Result<PipeStream> {
         use std::os::windows::fs::OpenOptionsExt;
 
@@ -601,6 +620,7 @@ mod windows {
                 .read(true)
                 .write(true)
                 .custom_flags(FILE_FLAG_OVERLAPPED)
+                .security_qos_flags(SECURITY_IDENTIFICATION)
                 .open(name)
             {
                 Ok(file) => Ok(Some(file)),
@@ -610,7 +630,14 @@ mod windows {
         )?;
         let file = opened
             .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the listener is busy"))?;
-        PipeStream::new(OwnedHandle::from(file), wait)
+        let handle = OwnedHandle::from(file);
+        if !served_by_this_user(handle.as_raw_handle()).unwrap_or(false) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the pipe is not one of this user",
+            ));
+        }
+        PipeStream::new(handle, wait)
     }
 }
 

@@ -11,10 +11,12 @@
 //! tray icon, and prints a line for each apply. Its stdin is a pipe that
 //! ends with the tray icon, and so does it.
 //!
-//! An agent with the local API ([`crate::agent::api`]) waits for the
-//! proposals itself: the tray icon starts no watch while one answers, and a
-//! watch that runs ends when it sees one. So the watch runs only next to
-//! the agent of an older program, or with no agent.
+//! An agent with the local API ([`crate::agent::api`]) that reaches
+//! Archestra waits for the proposals itself: the tray icon starts no watch
+//! then, and a watch that runs ends when it sees one. So the watch runs
+//! only with no agent, next to the agent of an older program, or next to
+//! one that cannot reach Archestra where this session can (a proxy that
+//! only the session knows).
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -30,7 +32,7 @@ pub fn start(home: &Path, changed: impl Fn() + Send + 'static) {
     let home = home.to_owned();
     std::thread::spawn(move || {
         loop {
-            if crate::agent::api::state(&home).is_none()
+            if !crate::agent::api::reaches_archestra(&home)
                 && let Err(error) = watch(&home, &changed)
             {
                 tracing::warn!(%error, "the tray icon cannot wait for Nocturne proposals");

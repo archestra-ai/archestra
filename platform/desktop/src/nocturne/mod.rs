@@ -195,8 +195,10 @@ impl WatchLock {
 /// never writes a change twice.
 ///
 /// It polls only while it holds the lock of the watch, and ends as soon as
-/// an agent with the local API runs: that agent waits for the proposals
-/// itself, after this watch let go of the lock.
+/// an agent with the local API reaches Archestra: that agent waits for the
+/// proposals itself, after this watch let go of the lock. An agent that
+/// cannot reach Archestra (as behind a proxy that only the session of the
+/// tray icon knows) leaves them to this watch.
 fn watch(home: &Path) -> ! {
     std::thread::spawn(|| {
         let mut sink = Vec::new();
@@ -212,7 +214,7 @@ fn watch(home: &Path) -> ! {
     };
     let mut watching: Option<(WatchLock, Handled)> = None;
     loop {
-        if crate::agent::api::state(home).is_some() {
+        if crate::agent::api::reaches_archestra(home) {
             tracing::info!("the agent waits for Nocturne proposals: this watch ends");
             std::process::exit(0);
         }
@@ -273,32 +275,41 @@ pub(crate) fn watch_in_agent(
 
 /// The watch of the agent. It does not return.
 ///
-/// It starts only with the lock of the watch: a watch of the tray icon that
-/// still runs lets go of it when it sees the local API of this agent. The
-/// watch of a tray icon from before the local API takes no lock and does
-/// not end for an agent, so the agent leaves the proposals to it for as
-/// long as that tray icon runs: after an update it starts again from this
-/// program.
+/// It polls only with the lock of the watch: a watch of the tray icon that
+/// still runs lets go of it when it sees that this agent reaches
+/// Archestra. The watch of a tray icon from before the local API takes no
+/// lock and does not end for an agent, so the agent leaves the proposals
+/// to it for as long as that tray icon runs: after an update it starts
+/// again from this program.
+///
+/// It lets go of the lock for each pause (no signed-in context, or no
+/// answer of Archestra): a watch of the tray icon, which may reach an
+/// Archestra that the agent does not, takes it then.
 async fn watch_for_the_agent(home: &Path, applies: &Applies, applied: impl Fn()) {
-    let _lock = loop {
-        if !crate::tray::watches_nocturne_itself(home) {
-            match WatchLock::try_acquire(home) {
-                Ok(Some(lock)) => break lock,
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "cannot take the lock of the watch of Nocturne")
+    loop {
+        let lock = loop {
+            if !crate::tray::watches_nocturne_itself(home) {
+                match WatchLock::try_acquire(home) {
+                    Ok(Some(lock)) => break lock,
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot take the lock of the watch of Nocturne")
+                    }
                 }
             }
+            tokio::time::sleep(WATCH_LOCK_RETRY).await;
+        };
+        // What the holder before this one applied is in the file.
+        let mut handled = Handled::load(home);
+        loop {
+            match watch_once(home, &mut handled, Some(applies)).await {
+                Watched::Applied => applied(),
+                Watched::Nothing => {}
+                Watched::Pause => break,
+            }
         }
-        tokio::time::sleep(WATCH_LOCK_RETRY).await;
-    };
-    let mut handled = Handled::load(home);
-    loop {
-        match watch_once(home, &mut handled, Some(applies)).await {
-            Watched::Applied => applied(),
-            Watched::Nothing => {}
-            Watched::Pause => tokio::time::sleep(WATCH_PAUSE).await,
-        }
+        drop(lock);
+        tokio::time::sleep(WATCH_PAUSE).await;
     }
 }
 

@@ -213,16 +213,23 @@ async fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
 /// at once.
 #[derive(Debug, Default)]
 pub struct Watch {
-    last: Mutex<Option<Observation>>,
+    /// The observation, and when it was made.
+    last: Mutex<Option<(Observation, std::time::Instant)>>,
     again: tokio::sync::Notify,
 }
 
 impl Watch {
     pub fn last(&self) -> Option<Observation> {
+        self.last_and_age().map(|(observation, _)| observation)
+    }
+
+    /// The last observation, and how long ago it was made.
+    pub fn last_and_age(&self) -> Option<(Observation, Duration)> {
         self.last
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .as_ref()
+            .map(|(observation, at)| (observation.clone(), at.elapsed()))
     }
 
     /// The next look asks the current Archestra at once.
@@ -231,7 +238,17 @@ impl Watch {
     }
 
     pub(crate) fn keep(&self, observation: Observation) {
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(observation);
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((observation, std::time::Instant::now()));
+    }
+
+    /// [`Watch::keep`], with an observation that was made `ago`.
+    #[cfg(test)]
+    pub(crate) fn keep_from(&self, observation: Observation, ago: Duration) {
+        let at = std::time::Instant::now()
+            .checked_sub(ago)
+            .expect("a time before now");
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some((observation, at));
     }
 }
 
@@ -246,8 +263,11 @@ fn current_base_url(home: &Path) -> Option<String> {
 
 /// Asks the current Archestra once a minute (15 seconds after no answer),
 /// at once after a switch of the context and when [`Watch::ask_again`] is
-/// called, and keeps what it found in `watch`. It does not return.
-pub async fn run(home: &Path, watch: Arc<Watch>) {
+/// called, and keeps what it found in `watch`. It does not return. The
+/// agent runs it as a task of its own: a part of the agent that waits (for
+/// the credential store of the system) does not hold it.
+pub async fn run(home: std::path::PathBuf, watch: Arc<Watch>) {
+    let home = home.as_path();
     let mut asked: Option<(String, std::time::Instant, Duration)> = None;
     loop {
         let current = current_base_url(home);

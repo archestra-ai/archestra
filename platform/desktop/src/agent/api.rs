@@ -6,7 +6,8 @@
 //! One request per connection, one line of JSON each way:
 //!
 //! ```text
-//! {"get":"state"}   -> {"format":1,"version":"0.6.0","observation":{...}|null}
+//! {"get":"state"}   -> {"format":1,"version":"0.6.0","observation":{...}|null,
+//!                       "observation_age_seconds":12|null}
 //! {"ask":"again"}   -> {"ok":true}
 //! ```
 //!
@@ -42,6 +43,11 @@ const SERVE_WAIT: Duration = Duration::from_millis(500);
 /// The pause after the agent could not take a connection.
 const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
+/// How old an observation may be: about two asks of the agent, with the
+/// time of an ask. An older one says that its watch does not turn, and the
+/// tray icon asks Archestra itself.
+const FRESH_FOR: Duration = Duration::from_secs(180);
+
 /// What the agent says of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -51,6 +57,29 @@ pub struct State {
     /// What it last found at the current Archestra. `None`: nothing yet.
     #[serde(default)]
     pub observation: Option<Observation>,
+    /// How long ago it found it, in seconds.
+    #[serde(default)]
+    pub observation_age_seconds: Option<u64>,
+}
+
+impl State {
+    /// The observation is older than the agent lets one get: its watch
+    /// does not turn.
+    pub fn is_stale(&self) -> bool {
+        self.observation.is_some()
+            && self
+                .observation_age_seconds
+                .is_some_and(|age| age > FRESH_FOR.as_secs())
+    }
+
+    /// The last look of the agent reached Archestra, and is not old.
+    pub fn reaches_archestra(&self) -> bool {
+        !self.is_stale()
+            && self
+                .observation
+                .as_ref()
+                .is_some_and(|observation| observation.reachable)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,11 +135,15 @@ fn answer(stream: &mut (impl Read + Write), watch: &Watch) -> io::Result<()> {
     let reply = match serde_json::from_str::<Request>(&line) {
         Ok(Request {
             get: Some(what), ..
-        }) if what == "state" => serde_json::to_string(&State {
-            format: FORMAT,
-            version: crate::connect::plan::PROGRAM_VERSION.to_owned(),
-            observation: watch.last(),
-        })?,
+        }) if what == "state" => {
+            let (observation, age) = watch.last_and_age().unzip();
+            serde_json::to_string(&State {
+                format: FORMAT,
+                version: crate::connect::plan::PROGRAM_VERSION.to_owned(),
+                observation,
+                observation_age_seconds: age.map(|age: Duration| age.as_secs()),
+            })?
+        }
         Ok(Request {
             ask: Some(what), ..
         }) if what == "again" => {
@@ -139,6 +172,14 @@ pub fn state(home: &Path) -> Option<State> {
     serde_json::from_str::<State>(&reply)
         .ok()
         .filter(|state| state.format >= FORMAT)
+}
+
+/// An agent answers, and its last look reached Archestra: it is the one
+/// that waits for the Nocturne proposals. One that cannot reach Archestra
+/// (as behind a proxy that only the session of the tray icon knows) leaves
+/// them to the watch of the tray icon.
+pub fn reaches_archestra(home: &Path) -> bool {
+    state(home).is_some_and(|state| state.reaches_archestra())
 }
 
 /// Asks the agent to ask the current Archestra again now, as after a switch
@@ -184,6 +225,41 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    /// The state says how old the observation is; one that the agent let
+    /// get old, or that did not reach Archestra, is not one to rely on.
+    #[test]
+    fn an_old_observation_and_one_with_no_answer_are_not_relied_on() {
+        let home = tempfile::tempdir().expect("home");
+        assert!(!reaches_archestra(home.path()), "no agent runs");
+        let watch = Arc::new(Watch::default());
+        serve(home.path(), Arc::clone(&watch)).expect("serve");
+        assert!(!reaches_archestra(home.path()), "nothing found yet");
+
+        let found = Observation {
+            reachable: true,
+            ..Observation::unreachable("https://acme.example.com")
+        };
+        watch.keep(found.clone());
+        let fresh = state(home.path()).expect("the state");
+        assert!(fresh.observation_age_seconds.is_some_and(|age| age < 60));
+        assert!(!fresh.is_stale() && fresh.reaches_archestra());
+        assert!(reaches_archestra(home.path()));
+
+        watch.keep(Observation::unreachable("https://acme.example.com"));
+        assert!(!reaches_archestra(home.path()), "Archestra did not answer");
+
+        watch.keep_from(found, FRESH_FOR + Duration::from_secs(5));
+        let old = state(home.path()).expect("the state");
+        assert!(old.is_stale() && !old.reaches_archestra());
+
+        // The state of an agent that does not say the age is taken as it is.
+        let unaged: State = serde_json::from_str(
+            r#"{"format":1,"version":"0.6.0","observation":{"baseUrl":"https://a.example.com","reachable":true}}"#,
+        )
+        .expect("a state");
+        assert!(!unaged.is_stale() && unaged.reaches_archestra());
     }
 
     /// A second agent of the same user does not take the API of the one

@@ -118,11 +118,11 @@ assert.equal(lanes[0].repo, "cross_repo");
 assert.deepEqual(lanes[0].unseen, [entries[0].id]);
 // More unseen entries than one call takes: the first pass asks for the texts to embed, the
 // final pass without any vector splits them by id.
-const many = Array.from({ length: 61 }, (_, k) => ({ ...entries[0], id: `aaaa1111:t${k}` }));
+const many = Array.from({ length: 121 }, (_, k) => ({ ...entries[0], id: `aaaa1111:t${k}` }));
 const firstPass = JSON.parse(
   nocturne.lanesPlan(JSON.stringify({ unseen: many, earlier: [], insights: [], now: "2026-01-03" })),
 );
-assert.equal(firstPass.embeddings_required.length, 61);
+assert.equal(firstPass.embeddings_required.length, 121);
 assert.deepEqual(firstPass.embeddings_required[0].id, { unseen: "aaaa1111:t0" });
 const finalPass = JSON.parse(
   nocturne.lanesPlan(
@@ -136,10 +136,10 @@ const finalPass = JSON.parse(
   ),
 );
 assert.equal(finalPass.plan.lanes.length, 2);
-assert.equal(finalPass.plan.lanes.flatMap((lane) => lane.unseen).length, 61);
+assert.equal(finalPass.plan.lanes.flatMap((lane) => lane.unseen).length, 121);
 // The final pass's vectors travel packed beside the JSON, here from a view into a larger
 // buffer: two topics by parity of the entry, so each lane is one topic.
-const backing = new Float32Array(1 + 61 * 2);
+const backing = new Float32Array(1 + 121 * 2);
 const packed = backing.subarray(1);
 many.forEach((_, k) => packed.set(k % 2 === 0 ? [1, 0] : [0, 1], k * 2));
 const embedded = JSON.parse(
@@ -224,6 +224,16 @@ assert.deepEqual(
 assert.throws(() => nocturne.lanesReconcile(lanePlan, "[]"), {
   code: "ARCHESTRA_NOCTURNE_LANES",
 });
+const consolidateItems = JSON.stringify([
+  { id: "i-1", existing: true, kind: "problem", what: "flaky test", description: "d1", entries_count: 3 },
+  { id: "i-2", existing: false, kind: "problem", what: "flaky test dup", description: "d2", entries_count: 2 },
+]);
+const consolidateCall = JSON.parse(nocturne.grouperConsolidateCall(consolidateItems));
+assert.equal(consolidateCall.id, "grouper:consolidate:0");
+assert.deepEqual(
+  JSON.parse(nocturne.grouperConsolidateApply(consolidateItems, '{"merges": [{"keep": "C1", "drop": ["C2"]}]}')),
+  [{ keep: "i-1", drop: "i-2" }],
+);
 
 // A Grouper state persisted by the v1 pipeline is refused with a coded error,
 // so the host starts the stage again instead of resuming a mixed state.

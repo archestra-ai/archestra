@@ -12,18 +12,18 @@ use serde_json::Value;
 
 use crate::entry::{Entry, EntryKind, line};
 use crate::evidence::{InsightKind, InsightQuote};
-use crate::lanes::{LaneError, LanePlan};
+use crate::lanes::{CHARS_PER_TOKEN, LaneConfig, LaneError, LanePlan};
 use crate::partition::{Chars, InsightId, LaneId, LaneOutput, ProblemId};
-use crate::prompts::{GROUPER, Prompt};
+use crate::prompts::{GROUPER, GROUPER_CONSOLIDATE, Prompt};
+use crate::repo::CanonicalRepo;
 use crate::text::{flat, json_object, objects, or_none, raw_str, str_list, variant_name};
 use crate::{Call, NocturneError, Thresholds};
 
 // Threshold of the Grouper: a new insight needs entries from 2 sessions, and at least one of the entries is new.
 // It is checked in apply, over the entries the model lists for the insight, and again in merge. From the experiment.
 pub(crate) const INSIGHT_SESSIONS: usize = 2;
-// Sizes of one call of the Grouper: new entries, and the characters of `needed` shown for a task. Chosen for the
-// experiment; other values were not compared.
-pub(crate) const PER_CALL: usize = 60;
+// Sizes of one call of the Grouper: new entries, and the characters of `needed` shown for a task.
+pub(crate) const PER_CALL: usize = 120;
 pub(crate) const NEEDED_CHARS: usize = 400;
 // Quotes an insight keeps: enough to show its variants, few enough for the Curator's index.
 pub(crate) const QUOTES_MAX: usize = 3;
@@ -579,18 +579,182 @@ fn is_problem(facts: &BTreeMap<String, EntryFacts>, id: &str) -> bool {
     facts.get(id).is_some_and(|f| f.kind == EntryKind::Problem)
 }
 
-/// The list position of a `G<k>` label (or a bare number), 1-based in the prompt.
-fn label(value: Option<&Value>) -> Option<usize> {
+/// The list position of a `<prefix><k>` label (or a bare number), 1-based in the prompt.
+fn prefixed_label(prefix: char, value: Option<&Value>) -> Option<usize> {
     let raw = match value? {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
         _ => return None,
     };
-    let digits = raw.trim().trim_start_matches('G');
+    let digits = raw.trim().trim_start_matches(prefix);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// The list position of a `G<k>` label (or a bare number), 1-based in the prompt.
+fn label(value: Option<&Value>) -> Option<usize> {
+    prefixed_label('G', value)
+}
+
+/// One insight as the post-lane consolidation pass sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ConsolidateInsight {
+    pub id: InsightId,
+    pub existing: bool,
+    pub kind: InsightKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub what: String,
+    pub description: String,
+    pub entries_count: usize,
+}
+
+/// One approved merge from post-lane consolidation: fold `drop` (always a new insight) into `keep`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ConsolidateMerge {
+    pub keep: InsightId,
+    pub drop: InsightId,
+    /// Optional merged description for `keep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub description: Option<String>,
+}
+
+/// Builds the post-lane consolidation call for a set of insights, or `None` when consolidation
+/// cannot merge anything (no `(canonical_repo, kind)` group has 2+ insights with at least one new
+/// insight) or when the rendered prompt exceeds the lane prompt budget.
+pub fn consolidate_call(insights: &[ConsolidateInsight]) -> Option<Call> {
+    let mut group_counts: BTreeMap<(&Option<CanonicalRepo>, InsightKind), (usize, usize)> =
+        BTreeMap::new();
+    for i in insights {
+        let entry = group_counts.entry((&i.canonical_repo, i.kind)).or_default();
+        entry.0 += 1;
+        if !i.existing {
+            entry.1 += 1;
+        }
+    }
+    let has_legal_merge = group_counts
+        .values()
+        .any(|&(total, fresh)| total >= 2 && fresh >= 1);
+    if !has_legal_merge {
+        return None;
+    }
+    let listing: Vec<String> = insights
+        .iter()
+        .enumerate()
+        .map(|(k, i)| {
+            let origin = if i.existing { "existing" } else { "new" };
+            let repo = i
+                .canonical_repo
+                .as_ref()
+                .map_or("(none)", CanonicalRepo::as_str);
+            let mut s = format!(
+                "- C{} [{origin}] ({}, repo={repo}, {} entries): {}",
+                k + 1,
+                variant_name(&i.kind),
+                i.entries_count,
+                flat(&i.what),
+            );
+            if !i.description.trim().is_empty() {
+                s += &format!("\n  description: {}", flat(&i.description));
+            }
+            s
+        })
+        .collect();
+    let prompt = Prompt::of(
+        GROUPER_CONSOLIDATE,
+        format!("INSIGHTS:\n{}", listing.join("\n")),
+    );
+    let max_chars = LaneConfig::default().insights_budget.0 * CHARS_PER_TOKEN;
+    if prompt_chars(&prompt) > max_chars {
+        return None;
+    }
+    Some(Call {
+        id: "grouper:consolidate:0".to_owned(),
+        prompt,
+    })
+}
+
+/// Parses and validates the model's consolidation answer against `insights`.
+/// Enforces:
+/// - `drop` must be a new insight (`existing == false`); persisted insights are never dropped.
+/// - `keep` and `drop` must have the same `kind` and `canonical_repo`.
+/// - Each insight is dropped at most once; chained merges redirect to the surviving root `keep`.
+/// - The optional merged `description` is forwarded only when `keep` was not redirected and every
+///   requested entry in `drop` was accepted unchanged.
+pub fn parse_consolidate_answer(
+    insights: &[ConsolidateInsight],
+    answer: &str,
+) -> Result<Vec<ConsolidateMerge>, NocturneError> {
+    let d = json_object(answer).ok_or_else(|| NocturneError::no_json(answer))?;
+    let mut dropped: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut merges: Vec<ConsolidateMerge> = Vec::new();
+
+    for entry in objects(d.get("merges")) {
+        let Some(orig_keep_idx) =
+            prefixed_label('C', entry.get("keep")).filter(|&k| k < insights.len())
+        else {
+            continue;
+        };
+        // Follow redirect chain if `keep_idx` was already folded into an earlier survivor.
+        let mut keep_idx = orig_keep_idx;
+        while let Some(&parent) = dropped.get(&keep_idx) {
+            keep_idx = parent;
+        }
+        let redirected = keep_idx != orig_keep_idx;
+        let keep = &insights[keep_idx];
+        let desc = {
+            let raw = raw_str(entry.get("description")).trim().to_owned();
+            (!raw.is_empty()).then_some(raw)
+        };
+        let drop_values: Vec<&Value> = match entry.get("drop") {
+            Some(Value::Array(arr)) => arr.iter().collect(),
+            Some(single) => vec![single],
+            None => continue,
+        };
+        let mut accepted: Vec<usize> = Vec::new();
+        let mut all_accepted = !drop_values.is_empty();
+        for val in &drop_values {
+            let Some(drop_idx) = prefixed_label('C', Some(val)).filter(|&k| k < insights.len())
+            else {
+                all_accepted = false;
+                continue;
+            };
+            if drop_idx == keep_idx || dropped.contains_key(&drop_idx) {
+                all_accepted = false;
+                continue;
+            }
+            let drop_item = &insights[drop_idx];
+            // Never drop an existing persisted insight, nor merge across kinds or repos.
+            if drop_item.existing
+                || drop_item.kind != keep.kind
+                || drop_item.canonical_repo != keep.canonical_repo
+            {
+                all_accepted = false;
+                continue;
+            }
+            dropped.insert(drop_idx, keep_idx);
+            accepted.push(drop_idx);
+        }
+        let forward_desc = if !redirected && all_accepted {
+            desc
+        } else {
+            None
+        };
+        for (i, drop_idx) in accepted.into_iter().enumerate() {
+            merges.push(ConsolidateMerge {
+                keep: keep.id.clone(),
+                drop: insights[drop_idx].id.clone(),
+                description: if i == 0 { forward_desc.clone() } else { None },
+            });
+        }
+    }
+    Ok(merges)
 }
 
 #[cfg(test)]
@@ -1347,5 +1511,92 @@ mod tests {
         let mut added = x.added.clone();
         added.sort();
         assert_eq!(added, ["k1", "k2"]);
+    }
+
+    fn consolidate_item(
+        id: &str,
+        existing: bool,
+        kind: InsightKind,
+        repo: Option<&str>,
+    ) -> ConsolidateInsight {
+        ConsolidateInsight {
+            id: InsightId(id.into()),
+            existing,
+            kind,
+            canonical_repo: repo.map(|r| CanonicalRepo::try_from(r.to_owned()).unwrap()),
+            what: format!("what {id}"),
+            description: format!("desc {id}"),
+            entries_count: 3,
+        }
+    }
+
+    #[test]
+    fn consolidate_call_skips_when_nothing_can_be_merged_or_over_budget() {
+        let existing_a = consolidate_item("a", true, InsightKind::Problem, Some("github.com/o/r"));
+        let existing_b = consolidate_item("b", true, InsightKind::Problem, Some("github.com/o/r"));
+        let fresh_a = consolidate_item("c", false, InsightKind::Problem, Some("github.com/o/r"));
+        let fresh_chore = consolidate_item("d", false, InsightKind::Chore, Some("github.com/o/r"));
+        // Fewer than 2 insights.
+        assert!(consolidate_call(std::slice::from_ref(&fresh_a)).is_none());
+        // Only existing insights: none may be dropped.
+        assert!(consolidate_call(&[existing_a.clone(), existing_b]).is_none());
+        // Cross-kind only: no legal same-kind merge exists.
+        assert!(consolidate_call(&[existing_a.clone(), fresh_chore]).is_none());
+        // Over lane prompt budget: optional consolidation is skipped rather than failing the run.
+        let mut huge = fresh_a.clone();
+        huge.description = "x".repeat(400_000);
+        assert!(consolidate_call(&[existing_a.clone(), huge]).is_none());
+        // One existing + one new of the same kind and repo: consolidation runs.
+        let call = consolidate_call(&[existing_a, fresh_a]).unwrap();
+        assert!(call.prompt.user.contains("C1 [existing]"));
+        assert!(call.prompt.user.contains("C2 [new]"));
+    }
+
+    #[test]
+    fn consolidate_answer_enforces_existing_kind_repo_and_chain_invariants() {
+        let items = vec![
+            consolidate_item("ex1", true, InsightKind::Problem, Some("github.com/o/r")),
+            consolidate_item("new1", false, InsightKind::Problem, Some("github.com/o/r")),
+            consolidate_item("new2", false, InsightKind::Problem, Some("github.com/o/r")),
+            consolidate_item("chore1", false, InsightKind::Chore, Some("github.com/o/r")),
+            consolidate_item("other", false, InsightKind::Problem, Some("github.com/o/x")),
+        ];
+        // First merge has rejected drops (C4 cross-kind, C5 cross-repo, C1 self), so its joint
+        // description is discarded; second merge redirects keep C2 -> C1, so its description is
+        // also discarded.
+        let answer = r#"{"merges": [
+            {"keep": "C1", "drop": ["C2", "C4", "C5", "C1"], "description": "tainted joint desc"},
+            {"keep": "C2", "drop": ["C3", "C1"], "description": "redirected desc"}
+        ]}"#;
+        let merges = parse_consolidate_answer(&items, answer).unwrap();
+        assert_eq!(
+            merges,
+            vec![
+                ConsolidateMerge {
+                    keep: InsightId("ex1".into()),
+                    drop: InsightId("new1".into()),
+                    description: None,
+                },
+                ConsolidateMerge {
+                    keep: InsightId("ex1".into()),
+                    drop: InsightId("new2".into()),
+                    description: None,
+                },
+            ]
+        );
+        // A clean unredirected merge where every requested drop is accepted forwards description.
+        let clean = parse_consolidate_answer(
+            &items,
+            r#"{"merges": [{"keep": "C1", "drop": ["C2"], "description": "clean desc"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            clean,
+            vec![ConsolidateMerge {
+                keep: InsightId("ex1".into()),
+                drop: InsightId("new1".into()),
+                description: Some("clean desc".into()),
+            }]
+        );
     }
 }

@@ -11,7 +11,7 @@ use nocturne_core::decisions::{
 };
 use nocturne_core::eligibility::Eligibility;
 use nocturne_core::evidence::{EvidenceInput, EvidenceOutput};
-use nocturne_core::grouper::GrouperLaneOutput;
+use nocturne_core::grouper::{ConsolidateInsight, ConsolidateMerge, GrouperLaneOutput};
 use nocturne_core::lanes::{LanesInput, LanesOutcome};
 use nocturne_core::later_edit::BlameCheck;
 use nocturne_core::person::PersonAlias;
@@ -94,6 +94,8 @@ fn generate() -> String {
     d.visit::<LanesOutcome>();
     d.visit::<GrouperLaneOutput>();
     d.visit::<GrouperLaneInput>();
+    d.visit::<ConsolidateInsight>();
+    d.visit::<ConsolidateMerge>();
     d.visit::<Call>();
     d.visit::<CorpusRequest>();
     d.visit::<CorpusAnswer>();

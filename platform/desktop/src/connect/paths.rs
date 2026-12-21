@@ -24,6 +24,9 @@ pub const CODEX_HOME: &str = "CODEX_HOME";
 /// Where zsh reads `.zshrc` from, when it is not the home folder.
 pub const ZDOTDIR: &str = "ZDOTDIR";
 
+/// The name of Claude Desktop's folder for third-party configuration.
+const CLAUDE_DESKTOP_DIR: &str = "Claude-3p";
+
 /// The bases this program knows. A new base is one more variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +42,11 @@ pub enum Base {
     ClaudeConfigHome,
     /// `CODEX_HOME` when set and not empty, else `{home}/.codex`.
     CodexHome,
+    /// The folder where Claude Desktop keeps its third-party configuration
+    /// (`Claude-3p`): in `{home}/Library/Application Support` on macOS, in
+    /// `LOCALAPPDATA` (else `{home}/AppData/Local`) on Windows, and in
+    /// `XDG_CONFIG_HOME` (else `{home}/.config`) on Linux.
+    ClaudeDesktopDir,
 }
 
 impl Base {
@@ -50,13 +58,14 @@ impl Base {
             Self::ClaudeConfigDir => "claudeConfigDir",
             Self::ClaudeConfigHome => "claudeConfigHome",
             Self::CodexHome => "codexHome",
+            Self::ClaudeDesktopDir => "claudeDesktopDir",
         }
     }
 }
 
 /// What the paths and the commands of a run depend on: the home folder, a
 /// few variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR`, `PATH`,
-/// `PATHEXT`), and on
+/// `PATHEXT`, `LOCALAPPDATA`, `XDG_CONFIG_HOME`), and on
 /// Windows the Documents folder (where the PowerShell profiles are).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Environment {
@@ -97,6 +106,8 @@ impl Environment {
         let mut user_path = user_path;
         // `XDG_STATE_HOME` and `LOCALAPPDATA`: where the startup guard of
         // an earlier version kept the time of its last refresh.
+        // `LOCALAPPDATA` and `XDG_CONFIG_HOME`: where Claude Desktop keeps
+        // its third-party configuration.
         for name in [
             CLAUDE_CONFIG_DIR,
             CODEX_HOME,
@@ -104,6 +115,7 @@ impl Environment {
             "PATH",
             "PATHEXT",
             "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
             "LOCALAPPDATA",
         ] {
             let value = match name {
@@ -160,6 +172,23 @@ impl Environment {
             Base::CodexHome => self
                 .var(CODEX_HOME)
                 .map_or_else(|| self.home.join(".codex"), PathBuf::from),
+            Base::ClaudeDesktopDir => self
+                .claude_desktop_parent(std::env::consts::OS)
+                .join(CLAUDE_DESKTOP_DIR),
+        }
+    }
+
+    /// The folder that holds Claude Desktop's folders on the system `os`
+    /// (`macos`, `windows`, or another name for Linux).
+    pub(crate) fn claude_desktop_parent(&self, os: &str) -> PathBuf {
+        match os {
+            "macos" => self.home.join("Library").join("Application Support"),
+            "windows" => self
+                .var("LOCALAPPDATA")
+                .map_or_else(|| self.home.join("AppData").join("Local"), PathBuf::from),
+            _ => self
+                .var("XDG_CONFIG_HOME")
+                .map_or_else(|| self.home.join(".config"), PathBuf::from),
         }
     }
 }
@@ -357,6 +386,38 @@ mod tests {
         assert!(paths.uses_claude_lock(&home.join(".claude").join("plugins").join("x.json")));
         // A base the setup did not resolve is refused.
         assert!(paths.path(&path_ref(Base::ArchestraDir, "x")).is_err());
+    }
+
+    #[test]
+    fn claude_desktop_keeps_its_folder_where_each_system_has_it() {
+        let home = Path::new("/home/u");
+        let plain = Environment::new(home);
+        assert_eq!(
+            plain.claude_desktop_parent("macos"),
+            home.join("Library").join("Application Support")
+        );
+        assert_eq!(
+            plain.claude_desktop_parent("windows"),
+            home.join("AppData").join("Local")
+        );
+        assert_eq!(plain.claude_desktop_parent("linux"), home.join(".config"));
+        let set = Environment::new(home)
+            .with("LOCALAPPDATA", "/data/local")
+            .with("XDG_CONFIG_HOME", "/data/config");
+        assert_eq!(
+            set.claude_desktop_parent("windows"),
+            Path::new("/data/local")
+        );
+        assert_eq!(
+            set.claude_desktop_parent("linux"),
+            Path::new("/data/config")
+        );
+        assert_eq!(
+            plain.resolve(Base::ClaudeDesktopDir),
+            plain
+                .claude_desktop_parent(std::env::consts::OS)
+                .join("Claude-3p")
+        );
     }
 
     #[test]

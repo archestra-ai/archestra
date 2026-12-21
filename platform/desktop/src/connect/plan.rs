@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 13] = [
+const STEP_TYPES: [&str; 16] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -35,6 +35,9 @@ const STEP_TYPES: [&str; 13] = [
     "profileBlock",
     "claudeCodeMarketplace",
     "codexMarketplace",
+    "claudeDesktopProfile",
+    "claudeDesktopCredential",
+    "claudeDesktopMarketplace",
     "note",
 ];
 
@@ -156,6 +159,9 @@ pub enum Action {
     ProfileBlock(ProfileBlock),
     ClaudeCodeMarketplace(Marketplace),
     CodexMarketplace(Marketplace),
+    ClaudeDesktopProfile(DesktopProfile),
+    ClaudeDesktopCredential(DesktopCredential),
+    ClaudeDesktopMarketplace(DesktopMarketplace),
     Note(Note),
 }
 
@@ -431,6 +437,92 @@ impl fmt::Debug for Marketplace {
         f.debug_struct("Marketplace")
             .field("name", &self.name)
             .field("auto_update", &self.auto_update)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Makes the setup's profile the one Claude Desktop applies
+/// (`configLibrary/_meta.json` of its third-party folder). The profile is
+/// the file `configLibrary/<id>.json`, which the other steps fill key by
+/// key. A profile with this id that an installer of before made is the
+/// setup's own: the step takes it away first, so that nothing of it stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProfile {
+    /// The id of the profile: a UUID, the same on every computer.
+    pub profile_id: String,
+    /// The name Claude Desktop shows for the profile.
+    pub name: String,
+}
+
+/// The credential Claude Desktop sends to the LLM proxy. The program checks
+/// it with one small request to the proxy, keeps it in the credential store
+/// of the system, and names itself as the profile's credential helper
+/// (`inferenceCredentialHelper` and `inferenceCredentialHelperArgs`): Claude
+/// Desktop runs `archestra token --for claude-desktop`, which prints the
+/// credential with the sign-in's own header. No credential is in a file.
+///
+/// With no `key` it is the person's Claude subscription: the program keeps
+/// the one it has while the proxy takes it, else the one an installer of
+/// before wrote into the profile, else it signs the person in with the
+/// browser.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopCredential {
+    /// The profile.
+    pub file: PathRef,
+    /// The deployment of the setup: the credential is kept for it.
+    pub deployment: String,
+    /// The address of the LLM proxy, as the profile has it.
+    pub url: String,
+    /// The headers Claude Desktop sends with each request.
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// The model of the check.
+    pub model: String,
+    /// A key of Archestra. `None`: the person's Claude subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl DesktopCredential {
+    /// The keys of the profile the step writes.
+    pub const HELPER: &str = "inferenceCredentialHelper";
+    pub const HELPER_ARGS: &str = "inferenceCredentialHelperArgs";
+    /// Where an installer of before kept the credential, in the clear.
+    pub const API_KEY: &str = "inferenceGatewayApiKey";
+}
+
+impl fmt::Debug for DesktopCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopCredential")
+            .field("file", &self.file)
+            .field("deployment", &self.deployment)
+            .field("url", &self.url)
+            .field("subscription", &self.key.is_none())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The organization's marketplace in the setup's profile, pinned to the
+/// revision it has now: Claude Desktop installs a marketplace by itself
+/// only when it names a commit.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopMarketplace {
+    pub file: PathRef,
+    pub at: Vec<String>,
+    pub name: String,
+    /// Carries the link of the snapshot: never printed.
+    pub clone_url: String,
+}
+
+impl fmt::Debug for DesktopMarketplace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopMarketplace")
+            .field("file", &self.file)
+            .field("at", &self.at)
+            .field("name", &self.name)
             .finish_non_exhaustive()
     }
 }
@@ -798,6 +890,9 @@ impl Plan {
                 Action::CodexMarketplace(_) => {
                     bases.insert(Base::CodexHome);
                 }
+                Action::ClaudeDesktopProfile(_) => {
+                    bases.insert(Base::ClaudeDesktopDir);
+                }
                 _ => {}
             }
         }
@@ -817,6 +912,8 @@ enum Place {
     File(PathRef),
     Block(String),
     Marketplace(String),
+    /// A place only one step type changes, by its name.
+    Own(&'static str),
 }
 
 impl Place {
@@ -866,6 +963,31 @@ impl Place {
                     removal: false,
                 },
             ],
+            // The list of profiles: no other step changes that file.
+            Action::ClaudeDesktopProfile(_) => vec![
+                Self::Own("claudeDesktopProfile"),
+                Self::File(PathRef {
+                    base: Base::ClaudeDesktopDir,
+                    rel: super::desktop::META_REL.to_owned(),
+                }),
+            ],
+            Action::ClaudeDesktopCredential(DesktopCredential { file, .. }) => {
+                [DesktopCredential::HELPER, DesktopCredential::HELPER_ARGS]
+                    .into_iter()
+                    .map(|name| Self::Json {
+                        file: file.clone(),
+                        at: key(&[name.to_owned()]),
+                        removal: false,
+                    })
+                    .collect()
+            }
+            Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
+                vec![Self::Json {
+                    file: file.clone(),
+                    at: key(at),
+                    removal: false,
+                }]
+            }
             Action::Command(_) | Action::Note(_) => Vec::new(),
         }
     }
@@ -901,6 +1023,7 @@ impl Place {
             (Self::Block(a), Self::Block(b)) | (Self::Marketplace(a), Self::Marketplace(b)) => {
                 a == b
             }
+            (Self::Own(a), Self::Own(b)) => a == b,
             _ => false,
         }
     }
@@ -1029,6 +1152,55 @@ impl Step {
                     .map(|_| ())
                     .map_err(|_| "its clone URL is not a URL".to_owned())
             }
+            Action::ClaudeDesktopProfile(profile) => {
+                if !super::desktop::is_uuid(&profile.profile_id) {
+                    return Err(format!("the profile id \"{}\" is not a UUID", profile.profile_id));
+                }
+                if profile.name.trim().is_empty() || profile.name.chars().any(char::is_control) {
+                    return Err("the profile has no name a person can read".to_owned());
+                }
+                Ok(())
+            }
+            Action::ClaudeDesktopCredential(credential) => {
+                if !crate::bridge::config::is_secure_base_url(&credential.deployment) {
+                    return Err(
+                        "the address of its deployment is not one archestra uses".to_owned()
+                    );
+                }
+                if !crate::bridge::config::is_secure_base_url(&credential.url) {
+                    return Err(
+                        "the address of its LLM proxy must start with https:// (http:// works only for this computer)"
+                            .to_owned(),
+                    );
+                }
+                let token = |text: &str| {
+                    !text.is_empty()
+                        && text
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                };
+                if credential.headers.iter().any(|(name, value)| {
+                    !token(name) || value.chars().any(|c| c.is_control() || !c.is_ascii())
+                }) {
+                    return Err("a header of its LLM proxy cannot be sent".to_owned());
+                }
+                if !token(&credential.model.replace([':', '/', '@'], "-")) {
+                    return Err("the model of its check has no name".to_owned());
+                }
+                if credential.key.as_deref().is_some_and(str::is_empty) {
+                    return Err("its key is empty".to_owned());
+                }
+                Ok(())
+            }
+            Action::ClaudeDesktopMarketplace(marketplace) => {
+                check_at(&marketplace.at)?;
+                if marketplace.name.is_empty() || marketplace.name.chars().any(char::is_control) {
+                    return Err("the marketplace has no name".to_owned());
+                }
+                reqwest::Url::parse(&marketplace.clone_url)
+                    .map(|_| ())
+                    .map_err(|_| "its clone URL is not a URL".to_owned())
+            }
             Action::FileWrite(_) | Action::Note(_) => Ok(()),
         }
     }
@@ -1052,9 +1224,12 @@ impl Action {
                     visit(&present.file);
                 }
             }
+            Self::ClaudeDesktopCredential(step) => visit(&step.file),
+            Self::ClaudeDesktopMarketplace(step) => visit(&step.file),
             Self::ProfileBlock(_)
             | Self::ClaudeCodeMarketplace(_)
             | Self::CodexMarketplace(_)
+            | Self::ClaudeDesktopProfile(_)
             | Self::Note(_) => {}
         }
     }

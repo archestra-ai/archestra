@@ -50,6 +50,7 @@ mod codex_marketplace;
 pub mod command;
 pub mod commands;
 pub mod config;
+pub mod desktop;
 mod earlier;
 mod edit;
 pub mod events;
@@ -193,4 +194,7 @@ pub struct Options {
     /// The person's request to cancel a connect or a disconnect
     /// ([`cancel`]). No one asks, unless the command listens for it.
     pub cancel: cancel::CancelRequest,
+    /// What Claude Desktop's steps reach outside the files: the network,
+    /// the browser and the app. A test gives stand-ins.
+    pub desktop: desktop::Desktop,
 }

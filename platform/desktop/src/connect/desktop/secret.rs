@@ -1,0 +1,133 @@
+//! The credential of Claude Desktop's LLM proxy, kept where the program
+//! keeps its own sign-in: in the credential store of the system (the
+//! Keychain, the Credential Manager, the Secret Service), under an account
+//! of its own for each deployment. A computer whose program keeps its
+//! sign-in in a file ([`secrets::Store::File`]: a dev build, a Linux with no
+//! Secret Service, `ARCHESTRA_CLI_CREDENTIAL_STORE=file`) keeps this
+//! credential in a file of mode 0600 beside it.
+//!
+//! Claude Desktop reads it through `archestra token --for claude-desktop`,
+//! which the same program runs: the Keychain asks no question.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::connect::files;
+use crate::connect::remote::origin_of;
+use crate::grant::secrets;
+
+/// What is kept for a deployment.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Kept {
+    /// What Claude Desktop sends as its bearer token.
+    pub token: String,
+    /// The token is the person's Claude subscription: the program's
+    /// sign-in names the person beside it.
+    pub subscription: bool,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept")
+            .field("subscription", &self.subscription)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The account of `deployment` in the credential store. It never is the
+/// account of the program's own sign-in (the origin alone).
+pub fn account(deployment: &str) -> String {
+    format!("claude-desktop {}", origin_of(deployment))
+}
+
+/// The file of `account` where the program keeps its sign-in in a file.
+fn file_of(home: &Path, account: &str) -> PathBuf {
+    let name = &files::bytes_hash(account.as_bytes())[..32];
+    crate::layout::connect_dir(home)
+        .join("claude-desktop")
+        .join(format!("{name}.json"))
+}
+
+fn in_a_file() -> bool {
+    secrets::preferred() == secrets::Store::File
+}
+
+/// What is kept for `account`, wherever it is: the file first, where a
+/// program that keeps its sign-in in a file put it, then the system store.
+/// Claude Desktop runs the helper with an environment of its own, which may
+/// choose otherwise than the run that kept it.
+pub fn read(home: &Path, account: &str) -> Result<Option<Kept>, String> {
+    let text = match std::fs::read_to_string(file_of(home, account)) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            secrets::read(account).map_err(|error| error.to_string())?
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+/// Keeps `kept` for `account`, in place of what was there.
+pub fn write(home: &Path, account: &str, kept: &Kept) -> Result<(), String> {
+    let text = serde_json::to_string(kept).map_err(|error| error.to_string())?;
+    if in_a_file() {
+        files::write_private(&file_of(home, account), text.as_bytes())
+            .map_err(|error| error.to_string())
+    } else {
+        secrets::write(account, &text).map_err(|error| error.to_string())
+    }
+}
+
+/// Removes what is kept for `account`. What is not there is removed
+/// already.
+pub fn delete(home: &Path, account: &str) -> Result<(), String> {
+    let file = file_of(home, account);
+    match std::fs::remove_file(&file) {
+        Ok(()) => {
+            if let Some(folder) = file.parent() {
+                files::remove_empty_folders(&[folder.to_path_buf()]);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    if in_a_file() {
+        return Ok(());
+    }
+    secrets::delete(account).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_credential_is_kept_read_and_removed_for_its_deployment() {
+        let home = tempfile::tempdir().expect("home");
+        let account = account("https://a.example.com/connection");
+        assert_eq!(account, "claude-desktop https://a.example.com");
+        assert_ne!(account, origin_of("https://a.example.com"));
+        assert_eq!(read(home.path(), &account), Ok(None));
+        let kept = Kept {
+            token: "sk-ant-oat01-x".to_owned(),
+            subscription: true,
+        };
+        write(home.path(), &account, &kept).expect("write");
+        assert_eq!(read(home.path(), &account), Ok(Some(kept)));
+        // Tests keep it in a file of mode 0600, with no credential in its name.
+        let file = file_of(home.path(), &account);
+        assert!(!file.to_string_lossy().contains("example"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).expect("file").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        delete(home.path(), &account).expect("delete");
+        assert_eq!(read(home.path(), &account), Ok(None));
+        assert!(!file.parent().expect("folder").exists());
+        delete(home.path(), &account).expect("again");
+    }
+}

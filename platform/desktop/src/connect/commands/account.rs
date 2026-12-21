@@ -38,6 +38,9 @@ pub struct LogoutArgs {
 pub enum TokenFor {
     Mcp,
     Llm,
+    /// Claude Desktop's credential helper: the credential of its LLM proxy,
+    /// with the sign-in's header beside it.
+    ClaudeDesktop,
 }
 
 /// How `archestra token` prints it.
@@ -162,13 +165,21 @@ fn device_of_grant(home: &Path, origin: &str) -> bool {
 /// off for the session, or signed out, the proxy's headers are none: the
 /// app's model requests go out as they would without Archestra.
 pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
+    if args.purpose == TokenFor::ClaudeDesktop {
+        return claude_desktop_token(
+            args,
+            &home_of_program().unwrap_or_else(|| home.to_path_buf()),
+            out,
+            err,
+        );
+    }
     let off = std::env::var(LLM_PROXY_VARIABLE).is_ok_and(|value| value == "off");
     if args.purpose == TokenFor::Llm && off {
         return print_headers(out, args, None);
     }
     let origin = origin_of(&args.url);
     let purpose = match (args.purpose, &args.resource) {
-        (TokenFor::Llm, _) => Purpose::Llm,
+        (TokenFor::Llm | TokenFor::ClaudeDesktop, _) => Purpose::Llm,
         (TokenFor::Mcp, Some(resource)) => Purpose::Mcp {
             resource: resource.clone(),
         },
@@ -256,11 +267,74 @@ pub fn run_without_llm_proxy(args: &RunAppArgs) -> Result<u8, String> {
 // ===================================================================
 // Internal helpers
 
+/// The home folder that the running program was installed for, when it
+/// runs from `<home>/.archestra/bin`: an app that runs it as a helper may
+/// start it with another `HOME`.
+fn home_of_program() -> Option<std::path::PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let home = program.parent()?.parent()?.parent()?.to_path_buf();
+    (crate::layout::program_path(&home) == program).then_some(home)
+}
+
+/// What Claude Desktop reads from its credential helper: the credential it
+/// sends as its bearer token, and the headers to add. A Claude
+/// subscription goes with the header of the sign-in, which names the
+/// person; signed out, it goes alone.
+fn claude_desktop_token(
+    args: &TokenArgs,
+    home: &Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Exit {
+    use crate::connect::desktop::secret;
+    let kept = match secret::read(home, &secret::account(&args.url)) {
+        Ok(Some(kept)) => kept,
+        Ok(None) => {
+            let _ = writeln!(
+                err,
+                "Claude Desktop's credential for {} is not on this computer. Run `archestra connect claude-desktop` again.",
+                origin_of(&args.url)
+            );
+            return Exit::Failed;
+        }
+        Err(reason) => {
+            let _ = writeln!(err, "{reason}");
+            return Exit::Failed;
+        }
+    };
+    let mut headers = serde_json::Map::new();
+    if kept.subscription
+        && let Ok(remote) = Remote::new(&origin_of(&args.url))
+    {
+        match runtime().block_on(grant::token_for(
+            home,
+            &remote.with_home(home),
+            &Purpose::Llm,
+        )) {
+            Ok(held) => {
+                headers.insert(
+                    "X-Archestra-Virtual-Key".to_owned(),
+                    json!(format!("Bearer {}", held.token)),
+                );
+            }
+            Err(error) => {
+                let _ = writeln!(err, "{error}");
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "{}",
+        json!({ "token": kept.token, "headers": headers })
+    );
+    Exit::Done
+}
+
 fn print_headers(out: &mut dyn Write, args: &TokenArgs, token: Option<&str>) -> Exit {
     let headers = match (token, args.purpose) {
         (None, _) => json!({}),
         (Some(token), TokenFor::Mcp) => json!({ "Authorization": format!("Bearer {token}") }),
-        (Some(token), TokenFor::Llm) => {
+        (Some(token), TokenFor::Llm | TokenFor::ClaudeDesktop) => {
             json!({ "X-Archestra-Virtual-Key": format!("Bearer {token}") })
         }
     };

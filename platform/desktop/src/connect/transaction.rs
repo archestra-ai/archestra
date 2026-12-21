@@ -233,6 +233,9 @@ pub struct AppSession<'s, 'a> {
     app: AppSpec,
     lock: Option<AppLock>,
     recovered: Option<Recovery>,
+    /// The app that a setup closes ([`super::desktop::app`]) was closed by
+    /// this run, and opens again at its end.
+    closed: Cell<bool>,
 }
 
 impl<'a> Engine<'a> {
@@ -267,6 +270,7 @@ impl<'a> Engine<'a> {
             app,
             lock: Some(lock),
             recovered: None,
+            closed: Cell::new(false),
         };
         session.recovered = session.recover()?;
         // What an earlier version left of a setup from before receipts, and
@@ -424,6 +428,8 @@ impl<'r, 'a> RunCx<'r, 'a> {
             app: self.app,
             old,
             earlier: &self.earlier,
+            desktop: self.engine.options.desktop.services(),
+            cancel: &self.engine.options.cancel,
         }
     }
 
@@ -607,7 +613,8 @@ impl AppSession<'_, '_> {
             if stopped.replace(true) {
                 return Ok(());
             }
-            self.checkpoint(index, StopAt::BeforeChange)
+            self.checkpoint(index, StopAt::BeforeChange)?;
+            self.close_app()
         };
         let mut cx = run.step_cx(old, &before_change);
         // A part that is off: what it takes out of an earlier setup is not
@@ -756,9 +763,63 @@ impl AppSession<'_, '_> {
         request: &ConnectRequest,
     ) -> Result<ConnectOutcome, ConnectError> {
         let sessions = self.sessions_watch();
-        let outcome = self.connect_run(plan, request)?;
+        let outcome = self.connect_run(plan, request);
+        self.open_app();
+        let outcome = outcome?;
         self.settle_sessions(sessions);
         Ok(outcome)
+    }
+
+    /// Where the app of the run is, for its quit and its start.
+    fn app_location<'l>(
+        &self,
+        home: &'l Path,
+        command_env: &'l CommandEnv,
+    ) -> super::desktop::Location<'l> {
+        super::desktop::Location { home, command_env }
+    }
+
+    /// Closes the app before the first change, when it is one that reads
+    /// its settings only at its start (Claude Desktop) and it runs. Once a
+    /// run: the app opens again at its end ([`Self::open_app`]).
+    fn close_app(&self) -> Result<(), StepError> {
+        if self.app.client_id != super::desktop::CLIENT_ID || self.closed.get() {
+            return Ok(());
+        }
+        let env = self.engine.env;
+        let command_env = command_env(env, &Paths::resolve([], env, None));
+        let at = self.app_location(env.home(), &command_env);
+        let services = self.engine.options.desktop.services();
+        if !services.is_running(&at) {
+            return Ok(());
+        }
+        self.say(Line::Say(
+            "Closing Claude Desktop to change its settings".to_owned(),
+        ));
+        services.quit(&at).map_err(|reason| {
+            StepError::Failed(format!(
+                "{}. Nothing of Claude Desktop was changed",
+                reason.trim_end_matches('.')
+            ))
+        })?;
+        self.closed.set(true);
+        Ok(())
+    }
+
+    /// Opens the app again that this run closed.
+    fn open_app(&self) {
+        if !self.closed.replace(false) {
+            return;
+        }
+        let env = self.engine.env;
+        let command_env = command_env(env, &Paths::resolve([], env, None));
+        let at = self.app_location(env.home(), &command_env);
+        self.say(Line::Say("Opening Claude Desktop again".to_owned()));
+        if let Err(reason) = self.engine.options.desktop.services().open(&at) {
+            self.say(Line::Warn(format!(
+                "Could not open Claude Desktop again ({reason}). Open it yourself."
+            )));
+        }
     }
 
     /// The settings file of Claude Code before a run, for the sessions
@@ -1073,7 +1134,17 @@ impl AppSession<'_, '_> {
         adopted: Option<Vec<UndoEntry>>,
     ) -> Result<DisconnectOutcome, DisconnectError> {
         let sessions = self.sessions_watch();
-        let outcome = self.take_out_run(parts, adopted)?;
+        // Nothing of the app changes while it runs: a disconnect has no
+        // network to wait for, so it closes the app first.
+        if let Err(error) = self.close_app() {
+            return Err(DisconnectError::Failed {
+                message: error.to_string(),
+                put_back: Rollback::default(),
+            });
+        }
+        let outcome = self.take_out_run(parts, adopted);
+        self.open_app();
+        let outcome = outcome?;
         self.settle_sessions(sessions);
         Ok(outcome)
     }

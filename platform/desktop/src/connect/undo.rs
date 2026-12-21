@@ -54,6 +54,11 @@ pub enum Undo {
     /// A TOML key the setup removed; `position` and `text` are not used.
     TomlKeyRemoved(JsonKeyRemoved),
     CodexMarketplace(CodexMarketplaceEntry),
+    /// The setup's profile, listed and applied in Claude Desktop.
+    ClaudeDesktopProfile(DesktopProfileEntry),
+    /// The credential of Claude Desktop's LLM proxy in the credential
+    /// store.
+    ClaudeDesktopSecret(DesktopSecretEntry),
 }
 
 /// The state of a key before a change: absent, or a value.
@@ -518,6 +523,35 @@ impl fmt::Debug for CodexMarketplaceEntry {
     }
 }
 
+/// The setup's profile in Claude Desktop's list of profiles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProfileEntry {
+    /// The list: `configLibrary/_meta.json`.
+    pub meta: PathBuf,
+    /// The id of the setup's profile.
+    pub id: String,
+    /// The profile that was applied before the first setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_applied: Option<String>,
+    #[serde(default)]
+    pub created_file: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_dirs: Vec<PathBuf>,
+}
+
+/// The credential of Claude Desktop's LLM proxy, by its account in the
+/// credential store. The credential itself is kept nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopSecretEntry {
+    pub account: String,
+    /// In a journal: the run found a credential there, so a rollback leaves
+    /// one there.
+    #[serde(default)]
+    pub was_present: bool,
+}
+
 /// What an entry changes: two entries with the same target are the same
 /// change of two setups (contract §5, "same target").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +561,7 @@ pub(crate) enum Target {
     Block(PathBuf, String),
     Step(String),
     Marketplace(String),
+    Secret(String),
 }
 
 impl UndoEntry {
@@ -545,6 +580,8 @@ impl UndoEntry {
             Undo::TomlKey(e) => Target::Json("tomlKey", e.file.clone(), e.at.clone()),
             Undo::TomlKeyRemoved(e) => Target::Json("tomlKeyRemoved", e.file.clone(), e.at.clone()),
             Undo::CodexMarketplace(e) => Target::Marketplace(format!("codex:{}", e.name)),
+            Undo::ClaudeDesktopProfile(e) => Target::File(e.meta.clone()),
+            Undo::ClaudeDesktopSecret(e) => Target::Secret(e.account.clone()),
         }
     }
 
@@ -573,6 +610,8 @@ impl UndoEntry {
             Undo::TomlKey(e) => vec![e.file.clone()],
             Undo::TomlKeyRemoved(e) => vec![e.file.clone()],
             Undo::CodexMarketplace(e) => vec![e.codex_home.join("config.toml")],
+            Undo::ClaudeDesktopProfile(e) => vec![e.meta.clone()],
+            Undo::ClaudeDesktopSecret(_) => Vec::new(),
         }
     }
 
@@ -581,7 +620,10 @@ impl UndoEntry {
     pub fn is_command(&self) -> bool {
         matches!(
             self.undo,
-            Undo::Command(_) | Undo::ClaudeCodeMarketplace(_) | Undo::CodexMarketplace(_)
+            Undo::Command(_)
+                | Undo::ClaudeCodeMarketplace(_)
+                | Undo::CodexMarketplace(_)
+                | Undo::ClaudeDesktopSecret(_)
         )
     }
 }
@@ -607,6 +649,12 @@ impl fmt::Display for UndoEntry {
             },
             Undo::ClaudeCodeMarketplace(e) => write!(f, "the \"{}\" marketplace", e.name),
             Undo::CodexMarketplace(e) => write!(f, "the \"{}\" Codex marketplace", e.name),
+            Undo::ClaudeDesktopProfile(e) => {
+                write!(f, "the profile of the setup in {}", e.meta.display())
+            }
+            Undo::ClaudeDesktopSecret(_) => {
+                write!(f, "the credential of Claude Desktop's LLM proxy")
+            }
         }
     }
 }
@@ -753,6 +801,19 @@ pub(crate) fn undo_one(
             super::steps::toml::undo_key_removed(e, cx, &reverse, journal)
         }
         Undo::CodexMarketplace(e) => super::codex_marketplace::undo(e, mode, cx),
+        Undo::ClaudeDesktopProfile(e) => super::desktop::profile::undo(e, cx, &reverse, journal),
+        Undo::ClaudeDesktopSecret(e) => {
+            if mode == Mode::Rollback && e.was_present {
+                return Ok(Undone::default());
+            }
+            let home = cx
+                .paths
+                .home()
+                .ok_or_else(|| StepError::Failed("the home folder is not known".to_owned()))?;
+            super::desktop::secret::delete(home, &e.account)
+                .map(|()| Undone::default())
+                .map_err(StepError::Failed)
+        }
     }
 }
 

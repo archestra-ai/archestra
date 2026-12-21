@@ -506,6 +506,8 @@ fn described(home: &Home, setup: &LegacySetup) -> Vec<String> {
                 Undo::TomlKey(e) => format!("toml key {} {}", rel(&e.file), e.at.join(".")),
                 Undo::TomlKeyRemoved(e) => format!("toml removed {}", e.at.join(".")),
                 Undo::CodexMarketplace(e) => format!("codex marketplace {}", e.name),
+                Undo::ClaudeDesktopProfile(e) => format!("desktop profile {}", e.id),
+                Undo::ClaudeDesktopSecret(e) => format!("desktop secret {}", e.account),
             };
             format!("{part} {} {what}", entry.step_id)
         })

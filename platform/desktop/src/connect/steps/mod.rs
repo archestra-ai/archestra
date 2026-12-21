@@ -41,6 +41,10 @@ pub(crate) struct StepCx<'a> {
     pub old: &'a [UndoEntry],
     /// What names the setup, and where an earlier one is in place.
     pub earlier: &'a Earlier,
+    /// What Claude Desktop's steps reach outside the files.
+    pub desktop: &'a dyn super::desktop::Services,
+    /// The person's request to cancel: a sign-in in the browser hears it.
+    pub cancel: &'a super::cancel::CancelRequest,
 }
 
 impl StepCx<'_> {
@@ -145,6 +149,15 @@ pub(crate) fn apply(
         Action::CodexMarketplace(marketplace) => {
             super::codex_marketplace::apply(step, marketplace, cx, record)
         }
+        Action::ClaudeDesktopProfile(profile) => {
+            super::desktop::profile::apply(step, profile, cx, record)
+        }
+        Action::ClaudeDesktopCredential(credential) => {
+            super::desktop::credential::apply(step, credential, cx, record)
+        }
+        Action::ClaudeDesktopMarketplace(marketplace) => {
+            super::desktop::marketplace::apply(step, marketplace, cx, record)
+        }
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -245,6 +258,13 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         Action::TomlSet(set) => toml::holds(set, cx),
         Action::TomlRemove(remove) => toml::removal_holds(remove, cx),
         Action::CodexMarketplace(marketplace) => super::codex_marketplace::holds(marketplace, cx),
+        Action::ClaudeDesktopProfile(profile) => super::desktop::profile::holds(profile, cx),
+        Action::ClaudeDesktopCredential(credential) => {
+            super::desktop::credential::holds(credential, cx)
+        }
+        Action::ClaudeDesktopMarketplace(marketplace) => {
+            super::desktop::marketplace::holds(marketplace, cx)
+        }
         Action::Note(_) => true,
     }
 }

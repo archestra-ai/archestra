@@ -1,0 +1,213 @@
+//! The `claudeDesktopCredential` step: the credential Claude Desktop sends
+//! to the LLM proxy.
+//!
+//! The program checks the credential with one small request before the
+//! first change, so a setup whose proxy does not take it changes nothing.
+//! It keeps the credential in the credential store of the system
+//! ([`super::secret`]) and names itself as the profile's credential helper:
+//! Claude Desktop runs `archestra token --url <deployment> --for
+//! claude-desktop` and reads the credential from what it prints. The
+//! profile holds the program's path and those arguments, never the
+//! credential.
+//!
+//! A key of Archestra comes with the plan. The person's Claude subscription
+//! does not: the program keeps the one it has while the proxy takes it,
+//! else takes the one an installer of before wrote into the profile, else
+//! signs the person in with the browser ([`super::sign_in`]).
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::secret::{self, Kept};
+use super::sign_in::SUBSCRIPTION_PREFIX;
+use super::{Check, Checked, SignInAsk};
+use crate::connect::edit::StepError;
+use crate::connect::journal::JournalEntry;
+use crate::connect::json_text::Document;
+use crate::connect::plan::{DesktopCredential, Step};
+use crate::connect::progress::Line;
+use crate::connect::steps::{Record, StepCx, journal_change, set_key};
+use crate::connect::undo::{DesktopSecretEntry, Undo};
+
+/// What every failure of the step ends with: the check comes before the
+/// first change.
+const UNCHANGED: &str = "Claude Desktop's LLM proxy was not changed";
+
+/// The arguments Claude Desktop runs the program with.
+pub(crate) fn helper_args(deployment: &str) -> Vec<String> {
+    [
+        "token",
+        "--url",
+        &crate::connect::remote::origin_of(deployment),
+        "--for",
+        "claude-desktop",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+pub(crate) fn apply(
+    step: &Step,
+    credential: &DesktopCredential,
+    cx: &StepCx<'_>,
+    record: &mut Record<'_>,
+) -> Result<Vec<JournalEntry>, StepError> {
+    let file = cx.path(&credential.file)?;
+    let home = cx.env.home();
+    let account = secret::account(&credential.deployment);
+    let kept = obtain(credential, cx, home, &account, &file)?;
+
+    // The store first: the helper the profile names reads it.
+    let before = secret::read(home, &account)
+        .map_err(|reason| StepError::Failed(format!("{reason}. {UNCHANGED}")))?;
+    // A rollback leaves what was kept before the run; a disconnect takes
+    // it away.
+    let mut entries = vec![journal_change(
+        step,
+        Some(Undo::ClaudeDesktopSecret(DesktopSecretEntry {
+            account: account.clone(),
+            was_present: before.is_some(),
+        })),
+        Some(Undo::ClaudeDesktopSecret(DesktopSecretEntry {
+            account: account.clone(),
+            was_present: false,
+        })),
+    )];
+    record(&entries)?;
+    if before.as_ref() != Some(&kept) {
+        (cx.edit.before_change)()?;
+        secret::write(home, &account, &kept).map_err(|reason| {
+            StepError::Failed(format!(
+                "archestra could not keep the credential of the LLM proxy: {reason}"
+            ))
+        })?;
+    }
+
+    let program = crate::layout::program_path(home);
+    for (name, value) in [
+        (
+            DesktopCredential::HELPER,
+            Value::String(program.to_string_lossy().into_owned()),
+        ),
+        (
+            DesktopCredential::HELPER_ARGS,
+            json!(helper_args(&credential.deployment)),
+        ),
+    ] {
+        let first = entries.clone();
+        let outcome = set_key(
+            step,
+            cx,
+            &file,
+            &[name.to_owned()],
+            &value,
+            false,
+            false,
+            &|current| cx.earlier.owns(step.part, current, current == &value),
+            &mut |more| {
+                let mut all = first.clone();
+                all.extend_from_slice(more);
+                record(&all)
+            },
+        )?;
+        entries.extend(outcome.entries);
+    }
+    Ok(entries)
+}
+
+/// The profile names this program as its helper, for this deployment.
+pub(crate) fn holds(credential: &DesktopCredential, cx: &StepCx<'_>) -> bool {
+    let program = crate::layout::program_path(cx.env.home());
+    cx.path(&credential.file)
+        .ok()
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| Document::parse(&bytes).ok())
+        .is_some_and(|document| {
+            document.get(&[DesktopCredential::HELPER.to_owned()])
+                == Some(&Value::String(program.to_string_lossy().into_owned()))
+                && document.get(&[DesktopCredential::HELPER_ARGS.to_owned()])
+                    == Some(&json!(helper_args(&credential.deployment)))
+        })
+}
+
+/// The credential, checked with the LLM proxy.
+fn obtain(
+    credential: &DesktopCredential,
+    cx: &StepCx<'_>,
+    home: &Path,
+    account: &str,
+    file: &Path,
+) -> Result<Kept, StepError> {
+    let check = |token: &str| {
+        cx.desktop.check(&Check {
+            url: &credential.url,
+            headers: &credential.headers,
+            model: &credential.model,
+            token,
+        })
+    };
+    let failed = |reason: String| StepError::Failed(format!("{reason}. {UNCHANGED}"));
+    if let Some(key) = &credential.key {
+        return match check(key) {
+            Checked::Accepted => Ok(Kept {
+                token: key.clone(),
+                subscription: false,
+            }),
+            Checked::Refused => Err(failed(
+                "The LLM proxy did not take the key of this setup".to_owned(),
+            )),
+            Checked::Failed(reason) => Err(failed(reason)),
+        };
+    }
+    // The subscription the program keeps, then the one an installer of
+    // before wrote into the profile, while the proxy takes it. A check that
+    // does not pass for another reason is no reason to keep one either:
+    // the sign-in gives a fresh one.
+    let stored = secret::read(home, account)
+        .ok()
+        .flatten()
+        .filter(|kept| kept.subscription)
+        .map(|kept| kept.token);
+    let in_profile = std::fs::read(file)
+        .ok()
+        .and_then(|bytes| Document::parse(&bytes).ok())
+        .and_then(|document| {
+            document
+                .get(&[DesktopCredential::API_KEY.to_owned()])
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let kept = stored
+        .into_iter()
+        .chain(in_profile)
+        .filter(|token| token.starts_with(SUBSCRIPTION_PREFIX))
+        .find(|token| check(token) == Checked::Accepted);
+    if let Some(token) = kept {
+        cx.progress.line(Line::Ok(
+            "Claude Desktop keeps its sign-in to your Claude subscription.".to_owned(),
+        ));
+        return Ok(Kept {
+            token,
+            subscription: true,
+        });
+    }
+    let token = cx
+        .desktop
+        .subscription(&SignInAsk {
+            progress: cx.progress,
+            cancel: cx.cancel,
+            limit: cx.edit.timings.sign_in_limit,
+        })
+        .map_err(failed)?;
+    match check(&token) {
+        Checked::Accepted => Ok(Kept {
+            token,
+            subscription: true,
+        }),
+        Checked::Refused => Err(failed(
+            "The LLM proxy did not take your Claude subscription".to_owned(),
+        )),
+        Checked::Failed(reason) => Err(failed(reason)),
+    }
+}

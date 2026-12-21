@@ -1,0 +1,202 @@
+//! The network calls of Claude Desktop's steps: the check of a credential
+//! of the LLM proxy, and the revision of the marketplace.
+//!
+//! A step is not async. Each call runs on a thread of its own with a small
+//! runtime, so it works wherever the step runs. No call follows a redirect:
+//! a credential never goes to another host.
+
+use std::future::Future;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::{Check, Checked};
+use crate::connect::plan::PROGRAM_VERSION;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Runs `work` to its end on a thread of its own.
+pub(super) fn block_on<T, F>(
+    work: impl FnOnce(reqwest::Client) -> F + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, String>>,
+{
+    let run = move || -> Result<T, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| format!("archestra could not start its network client: {error}"))?;
+        let client = reqwest::Client::builder()
+            .user_agent(format!("archestra/{PROGRAM_VERSION}"))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| format!("archestra could not start its network client: {error}"))?;
+        runtime.block_on(work(client))
+    };
+    std::thread::Builder::new()
+        .name("desktop-network".to_owned())
+        .spawn(run)
+        .map_err(|error| format!("archestra could not start its network client: {error}"))?
+        .join()
+        .map_err(|_| "archestra's network client stopped".to_owned())?
+}
+
+/// One small request to the LLM proxy, as Claude Desktop sends its own:
+/// the headers of the setup, and the credential as a bearer token.
+pub(super) fn check(check: &Check<'_>) -> Checked {
+    let url = format!("{}/v1/messages", check.url.trim_end_matches('/'));
+    let headers = check.headers.clone();
+    let token = check.token.to_owned();
+    let body = json!({
+        "model": check.model,
+        "max_tokens": 8,
+        "messages": [{ "role": "user", "content": "Reply with exactly OK." }],
+    })
+    .to_string();
+    let session = super::uuid4();
+    let answered = block_on(move |client| async move {
+        let mut request = client
+            .post(&url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header("anthropic-version", "2023-06-01")
+            // The proxy groups the requests of one session by this id.
+            .header("X-Claude-Code-Session-Id", session)
+            .bearer_auth(token);
+        for (name, value) in &headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = request
+            .body(body)
+            .send()
+            .await
+            .map_err(|error| format!("The LLM proxy did not answer: {}", plain(&error)))?;
+        let status = response.status().as_u16();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| format!("The LLM proxy did not answer: {}", plain(&error)))?;
+        Ok((status, bytes))
+    });
+    match answered {
+        Err(reason) => Checked::Failed(reason),
+        Ok((401, _)) => Checked::Refused,
+        Ok((status, _)) if !(200..300).contains(&status) => Checked::Failed(format!(
+            "The LLM proxy answered the check with an error ({status}). Check the access to the model, the quota and the routing of the proxy"
+        )),
+        Ok((_, bytes)) => {
+            let completion = serde_json::from_slice::<Value>(&bytes).is_ok_and(|answer| {
+                answer.get("type").and_then(Value::as_str) == Some("message")
+                    && answer
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .is_some_and(|content| !content.is_empty())
+            });
+            if completion {
+                Checked::Accepted
+            } else {
+                Checked::Failed("The LLM proxy returned no completion to the check".to_owned())
+            }
+        }
+    }
+}
+
+/// The commit that `HEAD` of the Git repository at `clone_url` names, from
+/// the list of its references (`info/refs` of Git's HTTP protocol).
+pub(super) fn head_revision(clone_url: &str) -> Result<String, String> {
+    const NOT_REACHED: &str =
+        "archestra could not reach the shared marketplace. Check the network, then try again";
+    let mut url = reqwest::Url::parse(clone_url)
+        .map_err(|_| "the address of the shared marketplace is not a URL".to_owned())?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(
+            "Claude Desktop needs a link of a snapshot for the shared marketplace, and this address holds a sign-in"
+                .to_owned(),
+        );
+    }
+    let path = format!("{}/info/refs", url.path().trim_end_matches('/'));
+    url.set_path(&path);
+    url.set_query(Some("service=git-upload-pack"));
+    let refs = block_on(move |client| async move {
+        let response = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| NOT_REACHED.to_owned())?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!(
+                "the shared marketplace answered with an error ({})",
+                status.as_u16()
+            ));
+        }
+        response.bytes().await.map_err(|_| NOT_REACHED.to_owned())
+    })?;
+    head_of(&refs).ok_or_else(|| "the shared marketplace did not name a Git revision".to_owned())
+}
+
+/// The commit of `HEAD` in the answer of `info/refs`: 40 hexadecimal
+/// digits, a space and `HEAD`, which a NUL (the capabilities follow) or the
+/// end of the line ends.
+fn head_of(refs: &[u8]) -> Option<String> {
+    const NAME: &[u8] = b" HEAD";
+    let mut from = 0;
+    while let Some(found) = refs[from..]
+        .windows(NAME.len())
+        .position(|window| window == NAME)
+    {
+        let at = from + found;
+        let ends = matches!(refs.get(at + NAME.len()), Some(0 | b'\n'));
+        if ends && at >= 40 {
+            let hash = &refs[at - 40..at];
+            if hash
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+            {
+                return String::from_utf8(hash.to_vec()).ok();
+            }
+        }
+        from = at + NAME.len();
+    }
+    None
+}
+
+/// An error of the client with no address in it: an address can hold the
+/// link of a snapshot.
+pub(super) fn plain(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        "it took too long".to_owned()
+    } else if error.is_connect() {
+        "no connection".to_owned()
+    } else {
+        "the request did not go through".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_revision_of_head_is_read_from_the_references() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let first = format!(
+            "001e# service=git-upload-pack\n000000f5{hash} HEAD\0multi_ack symref=HEAD:refs/heads/main\n003d{hash} refs/heads/main\n0000"
+        );
+        assert_eq!(head_of(first.as_bytes()).as_deref(), Some(hash));
+        let plain = format!("0032{hash} HEAD\n0000");
+        assert_eq!(head_of(plain.as_bytes()).as_deref(), Some(hash));
+        // A branch named after HEAD, an upper-case hash and no hash name none.
+        assert_eq!(head_of(format!("{hash} HEADS\n").as_bytes()), None);
+        assert_eq!(
+            head_of(format!("{} HEAD\n", hash.to_uppercase()).as_bytes()),
+            None
+        );
+        assert_eq!(head_of(b"0000"), None);
+        assert_eq!(head_of(b" HEAD\n"), None);
+    }
+}

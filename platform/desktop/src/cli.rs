@@ -147,7 +147,7 @@ Options:
   -h, --help        Show this text.";
 
 const TOKEN_HELP: &str = "\
-Usage: archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]
+Usage: archestra token --url <url> --for mcp|llm|claude-desktop [--resource <url>] [--format headers|raw]
 
 Prints a short-lived token of the sign-in, for an app that archestra set
 up. Apps run it themselves; you do not need it.
@@ -155,6 +155,8 @@ up. Apps run it themselves; you do not need it.
 Options:
   --url <url>        The Archestra of the sign-in.
   --for mcp|llm      For the MCP gateway (with --resource), or the LLM proxy.
+  --for claude-desktop  Claude Desktop's credential for the LLM proxy, as
+                     its credential helper reads it.
   --resource <url>   The address of the MCP gateway.
   --format headers   A JSON object of HTTP headers (the default).
   --format raw       The token alone.
@@ -1742,7 +1744,8 @@ fn parse_token(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
                 purpose = Some(match arguments.next().as_deref() {
                     Some("mcp") => TokenFor::Mcp,
                     Some("llm") => TokenFor::Llm,
-                    _ => return Err(refuse("--for takes mcp or llm")),
+                    Some("claude-desktop") => TokenFor::ClaudeDesktop,
+                    _ => return Err(refuse("--for takes mcp, llm or claude-desktop")),
                 });
             }
             "--resource" => {

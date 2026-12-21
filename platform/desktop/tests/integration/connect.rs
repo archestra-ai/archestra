@@ -985,6 +985,7 @@ fn marks_left(
             Base::ArchestraDir => home.join(".archestra"),
             Base::ClaudeConfigDir => home.join(".claude"),
             Base::CodexHome => home.join(".codex"),
+            Base::ClaudeDesktopDir => home.join("Library/Application Support/Claude-3p"),
         };
         base.join(&file.rel)
     };

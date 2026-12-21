@@ -1699,11 +1699,14 @@ mod tests {
         // not answer.
         let url = &answered.base_url;
         let at = |now: u64| Check::answered_no_manifest(home.path(), url, now);
-        assert_eq!(at(299).offered, None, "it stands for five minutes");
+        for now in [60, 120, 180, 240, 299] {
+            assert_eq!(at(now).offered, None, "it stands for five minutes");
+        }
         // A check with no answer in between: the time starts again.
         note_no_answer(home.path(), url);
-        assert_eq!(at(300).offered, None);
-        assert_eq!(at(599).offered, None);
+        for now in [300, 360, 420, 480, 540, 599] {
+            assert_eq!(at(now).offered, None, "{now}");
+        }
         let back = at(600);
         assert_eq!(back.offered.as_deref(), Some(&[][..]));
         for check in [Some(&back), None, Some(&no_answer), Some(&at(601))] {

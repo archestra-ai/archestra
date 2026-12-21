@@ -3,5 +3,5 @@
   "apps": ["claude-code", "codex"],
   "pageOnly": ["cursor"],
   "signIn": true,
-  "noManifestSince": 1798000000
+  "noManifest": { "since": 1798000000, "last": 1798000060 }
 }

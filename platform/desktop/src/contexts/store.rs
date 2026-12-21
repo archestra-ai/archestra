@@ -107,11 +107,22 @@ struct OfferFile {
     format: u64,
     #[serde(flatten)]
     offer: Offer,
-    /// The deployment answers with no manifest since then, in seconds since
-    /// 1970 ([`Context::note_no_manifest`]). Any other answer, and none,
-    /// takes it out.
+    /// The deployment answers with no manifest now
+    /// ([`Context::note_no_manifest`]). Any other answer, and none, takes
+    /// it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    no_manifest_since: Option<u64>,
+    no_manifest: Option<NoManifest>,
+}
+
+/// The answers with no manifest that a deployment gave in a row, in seconds
+/// since 1970.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct NoManifest {
+    /// The first of them.
+    since: u64,
+    /// The last of them. An answer long after it is not in a row with it:
+    /// no check ran in between.
+    last: u64,
 }
 
 impl OfferFile {
@@ -133,6 +144,11 @@ impl OfferFile {
 /// until it is taken at its word, in seconds: longer than a proxy answers
 /// for one that starts.
 const NO_MANIFEST_STANDS: u64 = 5 * 60;
+
+/// The longest time between two answers that are in a row, in seconds: the
+/// tray icon checks each minute. After more, the computer slept or nothing
+/// checked, and the time starts again.
+const NO_MANIFEST_APART: u64 = 3 * 60;
 
 impl Offer {
     /// What an Archestra from before `archestra connect` offers: it sets
@@ -212,14 +228,14 @@ impl Context {
     pub(super) fn keep_offer(&self, home: &Path, offer: &Offer) -> io::Result<bool> {
         let path = self.offer_path(home);
         if OfferFile::read(&path)
-            .is_some_and(|file| file.offer == *offer && file.no_manifest_since.is_none())
+            .is_some_and(|file| file.offer == *offer && file.no_manifest.is_none())
         {
             return Ok(false);
         }
         OfferFile {
             format: FORMAT,
             offer: offer.clone(),
-            no_manifest_since: None,
+            no_manifest: None,
         }
         .write(&path)?;
         Ok(true)
@@ -229,8 +245,8 @@ impl Context {
     /// offered before still stands, as a proxy may have answered in its
     /// place. `false`: it offers what an Archestra from before the program
     /// does. It never gave a manifest here, or it answers so for
-    /// [`NO_MANIFEST_STANDS`]: it was put back to such a version, and the
-    /// file says so from then on.
+    /// [`NO_MANIFEST_STANDS`], check after check: it was put back to such a
+    /// version, and the file says so from then on.
     pub(super) fn note_no_manifest(&self, home: &Path, now: u64) -> io::Result<bool> {
         let path = self.offer_path(home);
         let Some(mut file) = OfferFile::read(&path) else {
@@ -239,18 +255,19 @@ impl Context {
         if file.offer == Offer::before_the_program() {
             return Ok(false);
         }
-        match file.no_manifest_since.filter(|since| *since <= now) {
-            Some(since) if now - since >= NO_MANIFEST_STANDS => {
-                self.keep_offer(home, &Offer::before_the_program())?;
-                Ok(false)
-            }
-            Some(_) => Ok(true),
-            None => {
-                file.no_manifest_since = Some(now);
-                file.write(&path)?;
-                Ok(true)
-            }
+        // A clock that went back, and a time with no check, start again.
+        let since = file
+            .no_manifest
+            .filter(|no| no.since <= no.last && no.last <= now)
+            .filter(|no| now - no.last <= NO_MANIFEST_APART)
+            .map_or(now, |no| no.since);
+        if now - since >= NO_MANIFEST_STANDS {
+            self.keep_offer(home, &Offer::before_the_program())?;
+            return Ok(false);
         }
+        file.no_manifest = Some(NoManifest { since, last: now });
+        file.write(&path)?;
+        Ok(true)
     }
 
     /// The deployment did not answer, or gave a manifest that this program
@@ -258,8 +275,8 @@ impl Context {
     pub(super) fn note_no_answer(&self, home: &Path) -> io::Result<()> {
         let path = self.offer_path(home);
         match OfferFile::read(&path) {
-            Some(file) if file.no_manifest_since.is_some() => OfferFile {
-                no_manifest_since: None,
+            Some(file) if file.no_manifest.is_some() => OfferFile {
+                no_manifest: None,
                 ..file
             }
             .write(&path),

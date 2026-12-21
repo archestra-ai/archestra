@@ -1220,10 +1220,10 @@ mod tests {
     }
 
     /// A deployment that gave a manifest before, and answers with none now:
-    /// what it offered stands for five minutes of such answers. The file
-    /// keeps since when, so the tray icon counts on after a start, and
-    /// `archestra status` counts with it. Then it is one from before the
-    /// program, and the file says so.
+    /// what it offered stands for five minutes of such answers, check
+    /// after check. The file keeps since when, so the tray icon counts on
+    /// after a start, and `archestra status` counts with it. Then it is one
+    /// from before the program, and the file says so.
     #[test]
     fn a_deployment_that_gives_no_manifest_for_minutes_is_taken_at_its_word() {
         let home = tempfile::tempdir().expect("home");
@@ -1247,25 +1247,34 @@ mod tests {
         let said = Offer::of(&manifest(true));
         note_answer(home.path(), url, "Acme AI", &said).expect("noted");
         assert!(stands(1_000));
-        assert!(file().contains("\"noManifestSince\": 1000"), "{}", file());
-        assert!(stands(1_299));
+        assert!(file().contains("\"since\": 1000"), "{}", file());
+        for now in [1_060, 1_120, 1_180, 1_240, 1_299] {
+            assert!(stands(now), "{now}");
+        }
         // A check with no answer ends it, and so does the next manifest.
         note_no_answer(home.path(), url).expect("noted");
-        assert!(!file().contains("noManifestSince"));
+        assert!(!file().contains("noManifest"));
         assert!(stands(1_300));
         note_answer(home.path(), url, "Acme AI", &said).expect("noted");
-        assert!(!file().contains("noManifestSince"));
+        assert!(!file().contains("noManifest"));
         // A clock that went back starts the time again.
         assert!(stands(2_000));
         assert!(stands(1_500));
-        assert!(file().contains("\"noManifestSince\": 1500"), "{}", file());
-        assert!(stands(1_799));
+        assert!(file().contains("\"since\": 1500"), "{}", file());
+        // So does a time with no check: the computer slept, or the tray
+        // icon did not run. Two answers hours apart are not in a row.
+        assert!(stands(1_560));
+        assert!(stands(9_000));
+        assert!(file().contains("\"since\": 9000"), "{}", file());
+        for now in [9_060, 9_120, 9_180, 9_240, 9_299] {
+            assert!(stands(now), "{now}");
+        }
         assert_eq!(context().offer(), Some(&said));
 
-        assert!(!stands(1_800));
+        assert!(!stands(9_300));
         assert_eq!(context().offer(), Some(&Offer::before_the_program()));
-        assert!(!file().contains("noManifestSince"));
-        assert!(!stands(1_801));
+        assert!(!file().contains("noManifest"));
+        assert!(!stands(9_301));
 
         // An address that is no context has nothing that stands.
         let other = "https://other.example.com";

@@ -27,12 +27,15 @@ const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 /// The person's own profile, applied before the setup.
 const MINE: &str = "11111111-2222-4333-8444-555555555555";
 
+/// A check the proxy got: the token, the headers and the address.
+type Asked = (String, BTreeMap<String, String>, String);
+
 /// The stand-ins, and what each was asked.
 #[derive(Default)]
 struct Fake {
     /// The tokens the LLM proxy takes.
     accepted: Mutex<Vec<String>>,
-    checks: Mutex<Vec<(String, BTreeMap<String, String>, String)>>,
+    checks: Mutex<Vec<Asked>>,
     sign_ins: AtomicUsize,
     running: AtomicBool,
     quits: AtomicUsize,

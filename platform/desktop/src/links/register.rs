@@ -48,7 +48,14 @@ pub fn register(home: &Path, program: &Path) -> io::Result<Registered> {
     }
     #[cfg(target_os = "macos")]
     {
-        let written = crate::tray::launcher::app_of_this_user(home, program.to_owned()).ensure()?;
+        // The app opens the links, and it runs the installed program only.
+        let _ = program;
+        let Some(app) = crate::tray::launcher::app_of_this_user(home) else {
+            return Err(io::Error::other(
+                "archestra is not installed yet: links open the installed program",
+            ));
+        };
+        let written = app.ensure()?;
         Ok(if written {
             Registered::Written
         } else {
@@ -96,7 +103,7 @@ pub fn unregister(home: &Path) -> io::Result<bool> {
     }
     #[cfg(target_os = "macos")]
     {
-        crate::tray::launcher::app_of_this_user(home, std::path::PathBuf::new()).unregister()
+        crate::tray::launcher::unregister_app(home)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

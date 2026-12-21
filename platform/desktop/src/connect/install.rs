@@ -100,11 +100,10 @@ fn is_of_an_app(current: &Path) -> bool {
     }
 }
 
-/// [`program_to_install`] for the home folder `home`. The program of the
-/// app of this user, when it is the installed one itself (a hard link to
-/// it), is that: never an older served copy that the app may still carry.
-/// A release's app that the person dragged there, before an install, gives
-/// its served copy as any release's app does.
+/// [`program_to_install`] for the home folder `home`. From the app of this
+/// user: the installed program when it runs it, else the served copy of a
+/// release's app that the person dragged there, else the installed
+/// program, never the app's own executable.
 pub(crate) fn program_to_install_at(home: &Path, current: PathBuf) -> PathBuf {
     if !in_the_app_of_this_user(home, &current) {
         return program_to_install(current);
@@ -113,31 +112,14 @@ pub(crate) fn program_to_install_at(home: &Path, current: PathBuf) -> PathBuf {
     if same_file(&current, &installed) {
         return current;
     }
+    // A release's app dragged there: its served copy. Never the app's own
+    // program otherwise (a release's executable, or a copy that an older
+    // tray icon signed ad hoc): the installed program stays.
     let served = program_to_install(current.clone());
     if served != current {
         return served;
     }
-    // Another file in the app of this user: a copy of the program, as an
-    // older tray icon made and signed ad hoc after an update. It takes the
-    // place of the installed program only when it is newer: the same
-    // version there is the program as served.
-    if installed.is_file() && !newer_than(&installed) {
-        return installed;
-    }
-    current
-}
-
-/// This program is newer than the program at `program`, or that one names
-/// no version or does not start. One that did not answer in time may be of
-/// any version: not older.
-pub(crate) fn newer_than(program: &Path) -> bool {
-    match probe_version(program) {
-        Probe::Named(theirs) => {
-            update::version_core(PROGRAM_VERSION).is_some_and(|own| own > theirs)
-        }
-        Probe::Unnamed | Probe::Broken => true,
-        Probe::Unknown => false,
-    }
+    installed
 }
 
 /// The file that puts the program that runs into `~/.archestra/bin`: the
@@ -794,18 +776,12 @@ mod tests {
             std::fs::remove_file(&own).expect("relink");
             std::fs::hard_link(layout::program_path(&home), &own).expect("link");
             assert_eq!(program_to_install_at(&home, own.clone()), own);
-            // A copy in the app (an older tray icon's, signed ad hoc) next to
-            // an installed program of the same or a newer version: that one.
+            // A copy in the app (an older tray icon's, signed ad hoc): the
+            // installed program, never the copy.
             std::fs::remove_file(&own).expect("unlink");
             // The app of this user carries no served copy once it is written.
             std::fs::remove_dir_all(&user_helpers).expect("Helpers");
             let copy = program(&user_macos, "archestra", "#!/bin/sh\n# ad hoc\n");
-            std::fs::remove_file(layout::program_path(&home)).expect("installed");
-            program(
-                &home.join(".archestra/bin"),
-                "archestra",
-                "#!/bin/sh\necho 'archestra 999.0.0'\n",
-            );
             assert_eq!(
                 program_to_install_at(&home, copy),
                 layout::program_path(&home)

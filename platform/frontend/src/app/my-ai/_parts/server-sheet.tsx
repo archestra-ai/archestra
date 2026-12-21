@@ -8,15 +8,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { useAppName } from "@/lib/hooks/use-app-name";
 import { HarnessIcons } from "./harness-icons";
 import type { MyAiServer } from "./my-ai.query";
-import { inlineValuesLine, serverOutcome, sourceLine } from "./my-ai.utils";
+import { inlineValuesLine, serverAddress, sourceLine } from "./my-ai.utils";
 
-/**
- * What happens to one server, every place it was found in, and its config as
- * the deployment keeps it.
- */
+/** One server: every place it was found in, and its config without values. */
 export function ServerSheet({
   server,
   onClose,
@@ -24,7 +20,6 @@ export function ServerSheet({
   server: MyAiServer | null;
   onClose: () => void;
 }) {
-  const appName = useAppName();
   const inlineValues = server && inlineValuesLine(server);
   return (
     <Sheet open={server !== null} onOpenChange={(open) => !open && onClose()}>
@@ -33,8 +28,8 @@ export function ServerSheet({
           <>
             <SheetHeader>
               <SheetTitle>{server.name}</SheetTitle>
-              <SheetDescription>
-                {serverOutcome(server, appName)}
+              <SheetDescription className="line-clamp-2 break-all">
+                {serverAddress(server)}
               </SheetDescription>
             </SheetHeader>
             <div className="space-y-6 px-4 pb-4">

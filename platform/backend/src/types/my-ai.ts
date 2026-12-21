@@ -225,31 +225,6 @@ export type PutMyAiInventoryResponse = z.infer<
   typeof PutMyAiInventoryResponseSchema
 >;
 
-export const MyAiServerNoteSchema = z.object({
-  kind: z.enum([
-    "inline_secrets",
-    "depends_on_computer",
-    "already_archestra",
-    "disabled",
-  ]),
-  /** How many: the inline secrets' keys; null for the other notes. */
-  count: z.number().int().nullable(),
-});
-export type MyAiServerNote = z.infer<typeof MyAiServerNoteSchema>;
-
-/**
- * What happens to a server: it moves to the deployment, it stays on the
- * computer it runs from, or it is left alone (it already goes through the
- * deployment, or the person turned it off).
- */
-export const MyAiServerOutcomeSchema = z.enum([
-  "moves",
-  "stays_on_computer",
-  "already_archestra",
-  "disabled",
-]);
-export type MyAiServerOutcome = z.infer<typeof MyAiServerOutcomeSchema>;
-
 export const MyAiServerSourceSchema = z.object({
   harness: MyAiHarnessIdSchema,
   scope: MyAiServerScopeSchema,
@@ -265,8 +240,8 @@ export const MyAiServerSchema = z.object({
   transport: MyAiTransportSchema,
   /** Every place the server was found; the first is the one shown. */
   sources: z.array(MyAiServerSourceSchema),
-  notes: z.array(MyAiServerNoteSchema),
-  outcome: MyAiServerOutcomeSchema,
+  /** How many env and header values are written in the config itself. */
+  inlineValueCount: z.number().int(),
   /**
    * The server's config as the deployment would keep it, with key names
    * only: each env and header value is a reference to a secret.

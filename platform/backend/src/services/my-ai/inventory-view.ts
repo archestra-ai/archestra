@@ -1,8 +1,6 @@
 import type {
   MyAiReportedServer,
   MyAiServer,
-  MyAiServerNote,
-  MyAiServerOutcome,
   MyAiSkill,
   MyAiSkillMarketplace,
   MyAiStoredSkill,
@@ -105,7 +103,6 @@ function toServer(key: string, group: MyAiReportedServer[]): MyAiServer {
       SCOPE_ORDER[a.scope] - SCOPE_ORDER[b.scope],
   );
   const primary = ordered[0];
-  const notes = serverNotes(primary, ordered);
   return {
     id: key,
     name: primary.name,
@@ -117,8 +114,7 @@ function toServer(key: string, group: MyAiReportedServer[]): MyAiServer {
       name: server.name,
       enabled: server.enabled,
     })),
-    notes,
-    outcome: outcomeOf(notes),
+    inlineValueCount: new Set(primary.inlineSecretKeys).size,
     config: normalizedConfig(primary),
   };
 }
@@ -160,112 +156,6 @@ function normalizeArgs(command: string, args: string[]): string[] {
     }
   }
   return result;
-}
-
-function serverNotes(
-  primary: MyAiReportedServer,
-  all: MyAiReportedServer[],
-): MyAiServerNote[] {
-  const notes: MyAiServerNote[] = [];
-  if (primary.url && isArchestraGatewayUrl(primary.url)) {
-    notes.push({ kind: "already_archestra", count: null });
-  }
-  if (all.every((server) => !server.enabled)) {
-    notes.push({ kind: "disabled", count: null });
-  }
-  if (dependsOnComputer(primary)) {
-    notes.push({ kind: "depends_on_computer", count: null });
-  }
-  const inlineSecrets = new Set(primary.inlineSecretKeys).size;
-  if (inlineSecrets > 0) {
-    notes.push({ kind: "inline_secrets", count: inlineSecrets });
-  }
-  return notes;
-}
-
-function outcomeOf(notes: MyAiServerNote[]): MyAiServerOutcome {
-  const has = (kind: MyAiServerNote["kind"]) =>
-    notes.some((note) => note.kind === kind);
-  if (has("already_archestra")) return "already_archestra";
-  if (has("disabled")) return "disabled";
-  if (has("depends_on_computer")) return "stays_on_computer";
-  return "moves";
-}
-
-function isArchestraGatewayUrl(url: string): boolean {
-  return /\/v1\/mcp(\/|$|\?)/.test(url);
-}
-
-/**
- * The server cannot run anywhere but this computer: a stdio command that
- * names a local file or an app bundle, or a URL of this computer or its
- * private network, or one a variable of the computer's environment fills in.
- */
-function dependsOnComputer(server: MyAiReportedServer): boolean {
-  if (server.transport === "stdio") {
-    return [server.command ?? "", ...server.args].some(isLocalPath);
-  }
-  const url = server.url ?? "";
-  if (/\$\{[^}]*\}|\$[A-Za-z_]|%[A-Za-z_]+%/.test(url)) return true;
-  try {
-    return isPrivateHost(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function isLocalPath(arg: string): boolean {
-  // `--config=/path` names a file too.
-  const value =
-    arg.startsWith("-") && arg.includes("=")
-      ? arg.slice(arg.indexOf("=") + 1)
-      : arg;
-  return (
-    value.startsWith("/") ||
-    value.startsWith("./") ||
-    value.startsWith("../") ||
-    value.startsWith("~/") ||
-    value.startsWith(".\\") ||
-    value.startsWith("..\\") ||
-    value.startsWith("~\\") ||
-    value.startsWith("\\\\") ||
-    /^[A-Za-z]:[\\/]/.test(value) ||
-    /\.app([\\/]|$)/.test(value)
-  );
-}
-
-function isPrivateHost(rawHostname: string): boolean {
-  const hostname = rawHostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (hostname.includes(":")) {
-    // IPv6: loopback, unspecified, unique local (fc00::/7), link-local.
-    return (
-      hostname === "::1" ||
-      hostname === "::" ||
-      /^f[cd][0-9a-f]{0,2}:/.test(hostname) ||
-      hostname.startsWith("fe80:")
-    );
-  }
-  if (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname.endsWith(".local") ||
-    hostname === "host.docker.internal"
-  ) {
-    return true;
-  }
-  const octets = hostname.split(".");
-  if (octets.length !== 4 || !octets.every((o) => /^\d{1,3}$/.test(o))) {
-    return false;
-  }
-  const [a, b] = octets.map(Number);
-  return (
-    a === 127 ||
-    a === 10 ||
-    a === 0 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254)
-  );
 }
 
 /**

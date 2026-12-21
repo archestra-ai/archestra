@@ -98,50 +98,11 @@ export function sourceLine(source: MyAiServer["sources"][number]): string {
  * side panel. The app counts them all: it cannot tell a secret from a setting.
  */
 export function inlineValuesLine(server: MyAiServer): string | null {
-  const count =
-    server.notes.find((note) => note.kind === "inline_secrets")?.count ?? 0;
+  const count = server.inlineValueCount;
   if (count === 0) return null;
   return count === 1
     ? "1 value is written in the config on this computer. It may be a secret."
     : `${count} values are written in the config on this computer. They may be secrets.`;
-}
-
-/** What happens to the server, in the few words of its Status. */
-export function serverStatus(server: MyAiServer, appName: string): string {
-  const label: Record<MyAiServer["outcome"], string> = {
-    moves: `Can move to ${appName}`,
-    stays_on_computer: "Stays on this computer",
-    already_archestra: `Already in ${appName}`,
-    disabled: "Turned off",
-  };
-  return label[server.outcome];
-}
-
-/** One sentence on what happens to the server. */
-export function serverOutcome(server: MyAiServer, appName: string): string {
-  const sentence: Record<MyAiServer["outcome"], string> = {
-    moves: `This server can move to ${appName}, which keeps the config below and asks for each secret before it runs it.`,
-    stays_on_computer:
-      "This server needs files or addresses of this computer, so it stays here.",
-    already_archestra: `This server already goes through ${appName}, so nothing moves.`,
-    disabled:
-      "This server is turned off on this computer, so it does not move.",
-  };
-  return sentence[server.outcome];
-}
-
-/** The servers that can move first, those that are left alone last. */
-export function byOutcome(servers: MyAiServer[]): MyAiServer[] {
-  return [...servers].sort(
-    (a, b) => OUTCOME_ORDER[a.outcome] - OUTCOME_ORDER[b.outcome],
-  );
-}
-
-/** A server that will not move: its row is greyed. */
-export function isServerLeftAlone(server: MyAiServer): boolean {
-  return (
-    server.outcome === "already_archestra" || server.outcome === "disabled"
-  );
 }
 
 /** One page with every row: the table shows no pagination. */
@@ -150,13 +111,6 @@ export function allRows(count: number) {
 }
 
 // === internal ===
-
-const OUTCOME_ORDER: Record<MyAiServer["outcome"], number> = {
-  moves: 0,
-  stays_on_computer: 1,
-  already_archestra: 2,
-  disabled: 3,
-};
 
 function groupBy(
   skills: MyAiSkill[],

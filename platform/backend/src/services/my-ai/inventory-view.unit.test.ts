@@ -25,7 +25,6 @@ describe("mergeServers", () => {
       "claude_code",
       "codex",
     ]);
-    expect(rows[0].outcome).toBe("moves");
   });
 
   test("merges stdio servers whose command and args differ only by a trailing transport flag, npx -y and the server's name", () => {
@@ -56,74 +55,6 @@ describe("mergeServers", () => {
     ]);
   });
 
-  test("a stdio server that runs a file of this computer stays on it", () => {
-    const [local, bundle, packaged] = [
-      stdio({ name: "a", command: "node", args: ["/Users/me/mcp/index.js"] }),
-      stdio({
-        name: "b",
-        command: "/Applications/Figma.app/Contents/MacOS/mcp",
-      }),
-      stdio({ name: "c", command: "uvx", args: ["mcp-server-fetch"] }),
-    ].map((server) => mergeServers([server])[0]);
-
-    expect(local.outcome).toBe("stays_on_computer");
-    expect(bundle.outcome).toBe("stays_on_computer");
-    expect(packaged.outcome).toBe("moves");
-  });
-
-  test("a URL on this computer, the private network or filled in from the environment stays on the computer", () => {
-    const outcomes = [
-      "http://localhost:3845/mcp",
-      "http://127.0.0.1:8080/sse",
-      "http://192.168.1.20/mcp",
-      "http://[::1]:9000/mcp",
-      // An env-interpolated URL, as the harness config has it.
-      `\${MCP_URL}/mcp`,
-      "https://mcp.example.com/mcp",
-    ].map((url) => mergeServers([http({ name: url, url })])[0].outcome);
-
-    expect(outcomes).toEqual([
-      "stays_on_computer",
-      "stays_on_computer",
-      "stays_on_computer",
-      "stays_on_computer",
-      "stays_on_computer",
-      "moves",
-    ]);
-  });
-
-  test("a server that already goes through an MCP gateway is left alone, before any other note decides", () => {
-    const [row] = mergeServers([
-      http({
-        name: "archestra",
-        url: "http://localhost:3000/v1/mcp/0d7c8e4e-profile",
-        headerKeys: ["Authorization"],
-        inlineSecretKeys: ["Authorization"],
-      }),
-    ]);
-
-    expect(row.outcome).toBe("already_archestra");
-    expect(row.notes).toEqual([
-      { kind: "already_archestra", count: null },
-      { kind: "depends_on_computer", count: null },
-      { kind: "inline_secrets", count: 1 },
-    ]);
-  });
-
-  test("a server is disabled only when every harness turned it off", () => {
-    const halfOff = mergeServers([
-      http({ harness: "claude_code", enabled: false }),
-      http({ harness: "codex", enabled: true }),
-    ])[0];
-    const allOff = mergeServers([
-      http({ harness: "claude_code", enabled: false }),
-      http({ harness: "codex", enabled: false }),
-    ])[0];
-
-    expect(halfOff.outcome).toBe("moves");
-    expect(allOff.outcome).toBe("disabled");
-  });
-
   test("the config keeps key names only, each value a reference to a secret", () => {
     const [row] = mergeServers([
       stdio({
@@ -145,7 +76,7 @@ describe("mergeServers", () => {
         },
       },
     });
-    expect(row.notes).toEqual([{ kind: "inline_secrets", count: 1 }]);
+    expect(row.inlineValueCount).toBe(1);
   });
 });
 

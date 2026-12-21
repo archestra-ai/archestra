@@ -101,7 +101,7 @@ describe("My AI", () => {
     expect(within(projects).queryByText("release")).toBeNull();
   });
 
-  it("lists the servers on their own tab, those that can move first, and opens one", async () => {
+  it("lists the servers on their own tab and opens one", async () => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams("tab=servers") as never,
     );
@@ -110,14 +110,14 @@ describe("My AI", () => {
 
     const rows = await screen.findAllByRole("row");
     expect(rows).toHaveLength(3);
-    expect(rows[1]).toHaveTextContent(/github.*Can move to Archestra/);
-    expect(rows[2]).toHaveTextContent(/archestra.*Already in Archestra/);
+    expect(rows[1]).toHaveTextContent("example.com/v1/mcp/1");
+    expect(rows[2]).toHaveTextContent(/github.*All projects, app/);
 
-    fireEvent.click(within(rows[1]).getByRole("button", { name: "github" }));
+    fireEvent.click(within(rows[2]).getByRole("button", { name: "github" }));
 
     const sheet = await screen.findByRole("dialog");
-    expect(sheet).toHaveTextContent(/can move to Archestra/);
     expect(sheet).toHaveTextContent("/code/app");
+    expect(sheet).toHaveTextContent(/1 value is written in the config/);
     expect(sheet).toHaveTextContent('"secret": "github-token"');
   });
 });
@@ -184,8 +184,7 @@ function report(overrides: Partial<MyAi> = {}): MyAi {
             enabled: true,
           },
         ],
-        notes: [{ kind: "already_archestra", count: null }],
-        outcome: "already_archestra",
+        inlineValueCount: 0,
         config: { type: "http", url: "https://example.com/v1/mcp/1" },
       },
       {
@@ -208,8 +207,7 @@ function report(overrides: Partial<MyAi> = {}): MyAi {
             enabled: true,
           },
         ],
-        notes: [{ kind: "inline_secrets", count: 1 }],
-        outcome: "moves",
+        inlineValueCount: 1,
         config: {
           type: "stdio",
           command: "npx",

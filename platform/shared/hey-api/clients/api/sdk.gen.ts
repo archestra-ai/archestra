@@ -10329,7 +10329,7 @@ export const modelRouterChatCompletionsWithAgent = <ThrowOnError extends boolean
 });
 
 /**
- * The MCP servers and skills the caller's computer last reported, merged across harnesses, with notes on each server and what became of each skill in the marketplace
+ * The MCP servers and skills the caller's computer last reported, merged across harnesses, with what became of each skill in the marketplace
  *
  * Authentication:
  *

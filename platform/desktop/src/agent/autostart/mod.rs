@@ -136,7 +136,51 @@ pub fn start_at(home: &Path, pinned: Option<&Path>) -> Result<(), AutostartError
     // of the agent: a tray icon that looks in between ([`ensure_running`])
     // does not start it a second time.
     let _update = lock_for_copy(home)?;
-    os::start(&options(home, &current_program, pinned))
+    os::start(&options(home, &current_program, pinned))?;
+    remember_pinned(home, pinned);
+    Ok(())
+}
+
+/// [`start_at`] with the config file that the last start pinned the MCP
+/// bridge to ([`started_pinned`]): an install starts the MCP bridge of that
+/// file again.
+pub fn start_again_at(home: &Path) -> Result<(), AutostartError> {
+    let pinned = started_pinned(home);
+    start_at(home, pinned.as_deref())
+}
+
+/// The config file that the last start pinned the MCP bridge to
+/// ([`crate::layout::bridge_started_config_path`]). `None`: the MCP bridge
+/// of the connected context.
+fn started_pinned(home: &Path) -> Option<PathBuf> {
+    std::fs::read_to_string(crate::layout::bridge_started_config_path(home))
+        .ok()
+        .map(|text| PathBuf::from(text.trim_end_matches(['\r', '\n'])))
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+/// Keeps the pinned config file of a start for the starts after it; a
+/// start with none clears the record. A failure is only a line in the log.
+fn remember_pinned(home: &Path, pinned: Option<&Path>) {
+    let record = crate::layout::bridge_started_config_path(home);
+    let result = match pinned.map(Path::to_str) {
+        None => match std::fs::remove_file(&record) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+        Some(Some(text)) => {
+            let folder = record.parent().map(std::fs::create_dir_all).transpose();
+            folder.and_then(|_| {
+                crate::bridge::files::replace_file(&record, |temporary| {
+                    std::fs::write(temporary, format!("{text}\n"))
+                })
+            })
+        }
+        Some(None) => Ok(()),
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, "the config file of this start is not kept for the next");
+    }
 }
 
 /// One start of the agent at a time in this process: the tray icon starts
@@ -157,7 +201,23 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
         Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
     };
     if !program.is_file() || os::status(home)?.running {
+        *DOWN_SINCE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         return Ok(false);
+    }
+    // An install that replaces the agent leaves it stopped for a moment,
+    // and may not hold the lock of the update in that moment (on Windows it
+    // follows the process that started it): only an agent that stays
+    // stopped is started.
+    {
+        let mut down_since = DOWN_SINCE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let since = *down_since.get_or_insert_with(std::time::Instant::now);
+        if since.elapsed() < STAYS_DOWN {
+            return Ok(false);
+        }
     }
     // An update in work stops the agent and starts the new program itself:
     // a start in between would stop the agent that the update just started.
@@ -176,9 +236,21 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
     if os::status(home)?.running {
         return Ok(false);
     }
-    os::start(&options(home, &program, None))?;
+    let pinned = started_pinned(home);
+    os::start(&options(home, &program, pinned.as_deref()))?;
+    *DOWN_SINCE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     Ok(true)
 }
+
+/// Since when [`ensure_running`] has seen the agent stopped, look after
+/// look.
+static DOWN_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// How long the agent stays stopped before the tray icon starts it: longer
+/// than an install that replaces it.
+const STAYS_DOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Stops the agent, with the MCP bridge it runs. The config file and the
 /// device key stay, and the agent starts again at the next login. `false`:
@@ -653,6 +725,20 @@ pub(crate) fn started_message() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The config file that a start pinned is kept for the starts after it;
+    /// a start with none forgets it.
+    #[test]
+    fn the_config_of_a_start_is_kept_for_the_next() {
+        let home = tempfile::tempdir().expect("home");
+        assert_eq!(started_pinned(home.path()), None);
+        let custom = home.path().join("custom.yaml");
+        remember_pinned(home.path(), Some(&custom));
+        assert_eq!(started_pinned(home.path()), Some(custom));
+        remember_pinned(home.path(), None);
+        assert_eq!(started_pinned(home.path()), None);
+        assert!(!crate::layout::bridge_started_config_path(home.path()).exists());
+    }
 
     /// A system tool that ends while a process it started keeps its output
     /// open holds nothing past the time of a tool.

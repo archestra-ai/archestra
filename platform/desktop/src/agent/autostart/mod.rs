@@ -178,6 +178,13 @@ pub fn status_at(home: &Path) -> Result<Status, AutostartError> {
     os::status(home)
 }
 
+/// Whether the agent of this program runs. [`status_at`] counts an older
+/// program's agent too; a start does not: only a start of this agent
+/// retires the older one and writes this one's start at login.
+pub fn agent_runs_at(home: &Path) -> Result<bool, AutostartError> {
+    os::agent_runs(home)
+}
+
 fn home() -> Result<PathBuf, AutostartError> {
     std::env::home_dir().ok_or(AutostartError::NoHome)
 }

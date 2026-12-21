@@ -459,12 +459,15 @@ fn start_the_bridge(home: &Path) {
         else {
             // No MCP bridge to run: the agent still updates the program. One
             // that an older program ran may have been retired at this start.
-            let runs = crate::agent::autostart::status_at(&home).is_ok_and(|status| status.running);
-            if !runs
-                && crate::layout::program_path(&home).is_file()
-                && let Err(error) = crate::agent::autostart::start_at(&home, None)
-            {
-                tracing::warn!(%error, "the agent did not start with the tray icon");
+            match crate::agent::autostart::agent_runs_at(&home) {
+                Ok(false) if crate::layout::program_path(&home).is_file() => {
+                    if let Err(error) = crate::agent::autostart::start_at(&home, None) {
+                        tracing::warn!(%error, "the agent did not start with the tray icon");
+                    }
+                }
+                Ok(_) => {}
+                // Not known: an agent that runs is not stopped for a start.
+                Err(error) => tracing::warn!(%error, "whether the agent runs is not known"),
             }
             return;
         };

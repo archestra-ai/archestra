@@ -390,6 +390,7 @@ impl<L: LaunchServices> AppBundle<L> {
 
     /// The program of the app only, and the register again when it was
     /// written. `true`: it was written.
+    #[cfg(target_os = "macos")]
     pub(crate) fn relink(&self) -> io::Result<bool> {
         let wrote = self.ensure_program()?;
         if wrote {

@@ -22,7 +22,7 @@ export function prepareTerminalRecording(content: string): {
   content: string;
   dimensions: TerminalDimensions;
 } {
-  content = content
+  content = withoutRepeatedAnswer(content)
     .replace(FENCED_ANSWER_BEFORE_CAPTURE, "")
     .replace(CAPTURED_SCREEN, (screen, rows: string) => {
       let remaining = Number(rows);
@@ -94,6 +94,24 @@ export function prepareTerminalRecording(content: string): {
 const FENCED_ANSWER_BEFORE_CAPTURE =
   // oxlint-disable-next-line no-control-regex -- the clear that starts the capture is a terminal control
   /\r?\n?===ARCHESTRA-FINAL-ANSWER===(?:(?!===ARCHESTRA-FINAL-ANSWER===)[\s\S])*?===ARCHESTRA-FINAL-ANSWER-END===\r?\n?(?=(?:\x1b\[[0-?]*[ -/]*[@-~])*?\x1b\[2J)/g;
+
+const ANSWER_START = "===ARCHESTRA-FINAL-ANSWER===";
+const ANSWER_END = "===ARCHESTRA-FINAL-ANSWER-END===";
+
+/**
+ * A run on a person's computer has no screen to capture: it prints the
+ * conversation, and then the last message once more between the fences.
+ */
+function withoutRepeatedAnswer(content: string): string {
+  const printed = content.trimEnd();
+  const start = printed.lastIndexOf(ANSWER_START);
+  if (start === -1 || !printed.endsWith(ANSWER_END)) return content;
+  const answer = printed
+    .slice(start + ANSWER_START.length, -ANSWER_END.length)
+    .trim();
+  const before = printed.slice(0, start).trimEnd();
+  return answer && before.endsWith(answer) ? `${before}\n` : content;
+}
 
 // The captured screen: its size, then `tmux capture-pane -e` output, which is
 // text, SGR attributes carried from line to line, and hyperlinks. tmux drops

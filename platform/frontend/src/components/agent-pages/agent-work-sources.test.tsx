@@ -11,6 +11,7 @@ import {
   useAllChatOpsBindings,
   useChatOpsStatus,
 } from "@/lib/chatops/chatops.query";
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { AgentWorkSources } from "./agent-work-sources";
 
@@ -20,6 +21,9 @@ vi.mock("@/lib/hooks/use-app-name");
 vi.mock("@/lib/chatops/chatops.query", () => ({
   useAllChatOpsBindings: vi.fn(),
   useChatOpsStatus: vi.fn(),
+}));
+vi.mock("@/lib/hooks/use-agents-run-on-computers", () => ({
+  useAgentsRunOnComputers: vi.fn(() => false),
 }));
 vi.mock("@/lib/config/config.query", () => ({
   useConfig: () => ({ data: { features: { chatopsTelegramEnabled: true } } }),
@@ -166,6 +170,26 @@ describe("AgentWorkSources", () => {
     expect(
       screen.queryByRole("link", { name: "Set up Agent Runtime" }),
     ).toBeNull();
+  });
+
+  it("offers no handoff where runs already work on people's computers", () => {
+    vi.mocked(useAgentsRunOnComputers).mockReturnValueOnce(true);
+    render(
+      <AgentWorkSources
+        agentId="agent-1"
+        hasRuntime
+        runtimeAvailable
+        chatHref="/chat"
+      />,
+    );
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "From your laptop" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Each run works on the computer of the person who starts it.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("offers an agent on the built-in harness A2A and a dedicated runtime", async () => {

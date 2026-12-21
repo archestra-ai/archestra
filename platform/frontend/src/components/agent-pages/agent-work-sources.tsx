@@ -32,6 +32,7 @@ import {
   useChatOpsStatus,
 } from "@/lib/chatops/chatops.query";
 import { useConfig } from "@/lib/config/config.query";
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
 import { agentEditHref } from "./agent-page-config";
@@ -64,6 +65,7 @@ export function AgentWorkSources({
   runBlock?: string | null;
 }) {
   const appName = useAppName();
+  const onComputers = useAgentsRunOnComputers();
   const { data: canReadChannels } = useHasPermissions({
     organizationSettings: ["read"],
   });
@@ -109,7 +111,9 @@ export function AgentWorkSources({
             }
           >
             {hasRuntime
-              ? "Chat with it and watch the live terminal while it works."
+              ? onComputers
+                ? "Each run works on the computer of the person who starts it."
+                : "Chat with it and watch the live terminal while it works."
               : "Answers in seconds. Tool calls, approvals and files show right in the conversation."}
           </WorkSourceCard>
           {canReadChannels && (
@@ -129,7 +133,7 @@ export function AgentWorkSources({
             </WorkSourceCard>
           )}
         </div>
-        {hasRuntime && (
+        {hasRuntime && !onComputers && (
           <div className="flex flex-wrap items-start gap-x-5 gap-y-4 rounded-xl border bg-card p-5">
             <span
               aria-hidden="true"

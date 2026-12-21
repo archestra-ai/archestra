@@ -1,21 +1,27 @@
 "use client";
 
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppName } from "@/lib/hooks/use-app-name";
 
 /**
- * What happens when someone gives a container-runtime agent a task, in the
+ * What happens when someone gives an agent with a runtime a task, in the
  * four steps a reader needs before the settings below make sense.
  */
 export function AgentRuntimeHowItWorks() {
   const appName = useAppName();
+  const onComputers = useAgentsRunOnComputers();
   const steps = [
     {
       title: "Someone gives it a task",
-      body: `In ${appName} chat, a Slack thread, or handed off from a coding agent on their laptop.`,
+      body: onComputers
+        ? `In ${appName} chat, or a Slack thread.`
+        : `In ${appName} chat, a Slack thread, or handed off from a coding agent on their laptop.`,
     },
     {
       title: "It starts a run",
-      body: "In its own container. Live terminal, files kept between messages.",
+      body: onComputers
+        ? "On that person's computer, in a folder of its own that is kept between messages."
+        : "In its own container. Live terminal, files kept between messages.",
     },
     {
       title: `Through ${appName}`,
@@ -23,7 +29,9 @@ export function AgentRuntimeHowItWorks() {
     },
     {
       title: "The result returns where it started",
-      body: "The same chat or thread, or as a patch back on the laptop.",
+      body: onComputers
+        ? "The same chat or thread. The files stay on the computer."
+        : "The same chat or thread, or as a patch back on the laptop.",
     },
   ];
   return (

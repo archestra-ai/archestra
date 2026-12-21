@@ -24,7 +24,7 @@ describe("personalSubscriptionCard", () => {
       // The account is the provider's: "ChatGPT account", not "ChatGPT
       // Subscription account".
       expect(card.description).toBe(
-        `Everyone connects their own ${name} account once. No cost limits. A run's container only gets a short-lived key.`,
+        `Everyone connects their own ${name} account once. No cost limits. A run only gets a short-lived key.`,
       );
     },
   );
@@ -35,7 +35,7 @@ describe("namedEnterprisePlanCard", () => {
     expect(namedEnterprisePlanCard("GitHub Copilot Example Org")).toEqual({
       title: "Enterprise plan: GitHub Copilot Example Org",
       description:
-        "Billed to the organization on GitHub. A run's container only gets a short-lived key.",
+        "Billed to the organization on GitHub. A run only gets a short-lived key.",
     });
   });
 

@@ -35,6 +35,7 @@ import {
   useChatOpsStatus,
 } from "@/lib/chatops/chatops.query";
 import { useConfig } from "@/lib/config/config.query";
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useMessagingChannelCatalog } from "@/lib/integration-overrides";
 
@@ -65,6 +66,7 @@ export function GiveItWorkSection({
   account?: ReactNode;
 }) {
   const appName = useAppName();
+  const onComputers = useAgentsRunOnComputers();
   const { data: canReadChannels } = useHasPermissions({
     organizationSettings: ["read"],
   });
@@ -92,7 +94,9 @@ export function GiveItWorkSection({
           title={`In ${appName} chat`}
           description={
             hasRuntime
-              ? "Chat with it and watch the live terminal while it works."
+              ? onComputers
+                ? "Each run works on the computer of the person who starts it."
+                : "Chat with it and watch the live terminal while it works."
               : "Answers in seconds. Tool calls, approvals and files show in the conversation."
           }
           actions={
@@ -126,7 +130,7 @@ export function GiveItWorkSection({
           />
         )}
       </TileGrid>
-      {hasRuntime && (
+      {hasRuntime && !onComputers && (
         <Card className="flex flex-wrap items-start gap-x-6 gap-y-4">
           <span
             aria-hidden

@@ -40,6 +40,7 @@ import {
 
 import { useResolveRuntimeTemplate } from "@/lib/agent-runtime-templates.query";
 import { useFeature } from "@/lib/config/config.query";
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppIconLogo, useAppName } from "@/lib/hooks/use-app-name";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -86,6 +87,7 @@ export function AgentRuntimePicker({
   const id = useId();
   const appName = useAppName();
   const runtimeEnabled = useFeature("agentRuntime");
+  const onComputers = useAgentsRunOnComputers();
   const resolver = useResolveRuntimeTemplate();
   const { templates, canUseCustomImage, isError, isFetching, refetch } =
     useAvailableAgentCatalogTemplates();
@@ -149,7 +151,12 @@ export function AgentRuntimePicker({
         {!showsTemplateSummary && (
           <p className="text-sm text-muted-foreground">
             Choose what runs your agent. {appName} uses its built-in harness;
-            other options run their harness in a container.
+            other options run their harness{" "}
+            <span>
+              {onComputers
+                ? "on the computer of the person who starts a run."
+                : "in a container."}
+            </span>
           </p>
         )}
       </div>
@@ -166,10 +173,12 @@ export function AgentRuntimePicker({
           </span>
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="text-sm font-medium">
-              {selectedOption.name} in its own container
+              {`${selectedOption.name} ${onComputers ? "on each person's computer" : "in its own container"}`}
             </p>
             <p className="text-xs text-muted-foreground">
-              Each task starts a run. Idle runs pause and keep their files.
+              {onComputers
+                ? "Each task starts a run in a folder of its own."
+                : "Each task starts a run. Idle runs pause and keep their files."}
             </p>
           </div>
         </div>
@@ -257,46 +266,48 @@ export function AgentRuntimePicker({
         </ConfigurationRow>
         {value && (
           <>
-            <ConfigurationRow
-              id={`${id}-image`}
-              value="image"
-              title="Image"
-              description="The container image each run starts from."
-              attention={
-                !value.image.trim()
-                  ? "Set a container image before creating the agent"
-                  : !value.command?.length
-                    ? "Set a command before creating the agent"
-                    : undefined
-              }
-              summary={
-                showsTemplateSummary
-                  ? value.image.split("/").at(-1) || "No image set"
-                  : `${value.image.split("/").slice(-2).join("/") || "No image set"}. ${value.command?.join(" ") || "No command set"}`
-              }
-            >
-              <AgentRuntimeImageFields
-                value={value}
-                onChange={(next) => {
-                  const allowedProtocols = getAgentRuntimeAllowedProtocols(
-                    next.command,
-                  );
-                  const inferenceProtocol = allowedProtocols.includes(
-                    next.inferenceProtocol,
-                  )
-                    ? next.inferenceProtocol
-                    : allowedProtocols[0];
-                  const { claudeCode: _claudeCode, ...withoutClaudeCode } =
-                    next;
-                  onChange({
-                    ...(inferenceProtocol === "anthropic"
-                      ? next
-                      : withoutClaudeCode),
-                    inferenceProtocol,
-                  });
-                }}
-              />
-            </ConfigurationRow>
+            {!onComputers && (
+              <ConfigurationRow
+                id={`${id}-image`}
+                value="image"
+                title="Image"
+                description="The container image each run starts from."
+                attention={
+                  !value.image.trim()
+                    ? "Set a container image before creating the agent"
+                    : !value.command?.length
+                      ? "Set a command before creating the agent"
+                      : undefined
+                }
+                summary={
+                  showsTemplateSummary
+                    ? value.image.split("/").at(-1) || "No image set"
+                    : `${value.image.split("/").slice(-2).join("/") || "No image set"}. ${value.command?.join(" ") || "No command set"}`
+                }
+              >
+                <AgentRuntimeImageFields
+                  value={value}
+                  onChange={(next) => {
+                    const allowedProtocols = getAgentRuntimeAllowedProtocols(
+                      next.command,
+                    );
+                    const inferenceProtocol = allowedProtocols.includes(
+                      next.inferenceProtocol,
+                    )
+                      ? next.inferenceProtocol
+                      : allowedProtocols[0];
+                    const { claudeCode: _claudeCode, ...withoutClaudeCode } =
+                      next;
+                    onChange({
+                      ...(inferenceProtocol === "anthropic"
+                        ? next
+                        : withoutClaudeCode),
+                      inferenceProtocol,
+                    });
+                  }}
+                />
+              </ConfigurationRow>
+            )}
             {!protocolIsFixed && (
               <ConfigurationRow
                 id={`${id}-inference`}
@@ -315,33 +326,41 @@ export function AgentRuntimePicker({
                 </fieldset>
               </ConfigurationRow>
             )}
-            <ConfigurationRow
-              id={`${id}-steering`}
-              value="steering"
-              title="Follow-up messages"
-              description={agentRuntimeSectionDescriptions(appName).followUps}
-              summary={steering}
-            >
-              <fieldset disabled={!!readOnlyBy}>
-                <AgentRuntimeSteeringField
-                  value={value}
-                  onChange={onChange}
-                  hideLabel
-                />
-              </fieldset>
-            </ConfigurationRow>
+            {!onComputers && (
+              <ConfigurationRow
+                id={`${id}-steering`}
+                value="steering"
+                title="Follow-up messages"
+                description={agentRuntimeSectionDescriptions(appName).followUps}
+                summary={steering}
+              >
+                <fieldset disabled={!!readOnlyBy}>
+                  <AgentRuntimeSteeringField
+                    value={value}
+                    onChange={onChange}
+                    hideLabel
+                  />
+                </fieldset>
+              </ConfigurationRow>
+            )}
             <ConfigurationRow
               id={`${id}-controls`}
               value="controls"
               title="Limits"
-              description="Idle timeout, maximum duration, spend cap, CPU and memory."
+              description={
+                onComputers
+                  ? "Idle timeout, maximum duration and spend cap."
+                  : "Idle timeout, maximum duration, spend cap, CPU and memory."
+              }
               summary={runControlsSummary(value)}
             >
               <div className="space-y-5">
                 <fieldset disabled={!!readOnlyBy}>
                   <AgentRuntimeLimitFields value={value} onChange={onChange} />
                 </fieldset>
-                <AgentRuntimeAccessFields value={value} onChange={onChange} />
+                {!onComputers && (
+                  <AgentRuntimeAccessFields value={value} onChange={onChange} />
+                )}
               </div>
             </ConfigurationRow>
           </>

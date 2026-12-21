@@ -217,3 +217,60 @@ it("allows retry after a resume request fails", async () => {
   await waitFor(() => expect(requests).toBe(2));
   client.clear();
 });
+
+it("continues a run on the person's computer with a message, as it has no terminal", async () => {
+  const user = userEvent.setup();
+  let body: unknown;
+  const onComputer = { ...previous, backend: "computer", canAttach: false };
+  server.use(
+    http.get(`${origin}/api/agent-runs/session`, () =>
+      HttpResponse.json(onComputer),
+    ),
+    http.get(`${origin}/api/agent-runs/next`, () =>
+      HttpResponse.json({
+        ...onComputer,
+        taskId: "next",
+        state: "TASK_STATE_WORKING",
+        endedAt: null,
+      }),
+    ),
+    http.get(`${origin}/api/agent-runs`, () =>
+      HttpResponse.json({ data: [], pagination: {} }),
+    ),
+    http.post(
+      `${origin}/api/agent-runs/session/continue`,
+      async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ taskId: "next", sessionId: "session" });
+      },
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AgentRunChatSession taskId="session" />
+    </QueryClientProvider>,
+  );
+  const message = await screen.findByRole("textbox", {
+    name: "Follow-up message",
+  });
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Its files are on your computer",
+  );
+
+  await user.type(message, "And now the tests");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+
+  await waitFor(() => expect(body).toEqual({ message: "And now the tests" }));
+  // The new turn works; there is nothing to send until it ends.
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", { name: "Follow-up message" }),
+    ).toBeNull(),
+  );
+  expect(screen.queryByText(/Live terminal/)).toBeNull();
+  client.clear();
+});

@@ -3,6 +3,7 @@ import {
   AGENT_CATALOG_IMAGE_REGISTRY,
   AGENT_CATALOG_NAMES,
   type AgentCatalogId,
+  agentCatalogRunsOn,
   buildAgentCatalogRuntime,
   buildAgentCatalogSystemPrompt,
   buildCustomAgentRuntime,
@@ -152,6 +153,9 @@ export function getAgentCatalogTemplates(
 export function useAvailableAgentCatalogTemplates() {
   const appName = useAppName();
   const images = useAgentCatalogImages();
+  const backend = useFeature("agentRuntimeBackend")?.name ?? "kubernetes";
+  // A person's computer runs its own harnesses, never an image.
+  const runsImages = backend === "kubernetes";
   const {
     data: organization,
     isError,
@@ -179,7 +183,11 @@ export function useAvailableAgentCatalogTemplates() {
   const builtIns = orderedPopularAgentIds(
     organization?.popularAgentOverrides ?? null,
     AGENT_CATALOG_IDS,
-  ).flatMap((id) => catalog.filter((item) => item.id === id && usable.has(id)));
+  )
+    .filter((id) => agentCatalogRunsOn(id, backend))
+    .flatMap((id) =>
+      catalog.filter((item) => item.id === id && usable.has(id)),
+    );
   const templates =
     organization &&
     access.data &&
@@ -191,7 +199,7 @@ export function useAvailableAgentCatalogTemplates() {
       ? [
           ...builtIns,
           ...(custom.data ?? [])
-            .filter((item) => !item.hidden && usable.has(item.id))
+            .filter((item) => runsImages && !item.hidden && usable.has(item.id))
             .map((item): AgentCatalogTemplate => ({
               id: item.id,
               customTemplateId: item.id,
@@ -229,6 +237,7 @@ export function useAvailableAgentCatalogTemplates() {
     templates,
     /** Whether the reader may run an image that is none of the runtimes. */
     canUseCustomImage:
+      runsImages &&
       access.data?.canConfigureAny === true &&
       !!organization &&
       !isIntegrationHidden(

@@ -35,6 +35,22 @@ describe("recording geometry", () => {
     );
   });
 
+  it.each([
+    {
+      name: "leaves out an answer that the text above already ends with",
+      above: "> go on\n\nAll done.\n\n",
+      shown: "> go on\n\nAll done.\n",
+    },
+    {
+      name: "keeps an answer that is not in the text above",
+      above: "> go on\n\n",
+      shown: null,
+    },
+  ])("$name", ({ above, shown }) => {
+    const content = `${above}\n===ARCHESTRA-FINAL-ANSWER===\nAll done.\n===ARCHESTRA-FINAL-ANSWER-END===\n`;
+    expect(prepareTerminalRecording(content).content).toBe(shown ?? content);
+  });
+
   it("uses the supervisor grid for ordinary text without reliable geometry", () => {
     const content = "A long log line\r\n\x1b[115GRight edge";
     expect(prepareTerminalRecording(content)).toEqual({

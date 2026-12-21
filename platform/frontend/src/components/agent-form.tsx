@@ -2064,6 +2064,7 @@ export function AgentForm({
       (canConfigureRuntime === true && runtimeLeavesAccountToAgent));
 
   const agentRuntimeEnabled = useFeature("agentRuntime") === true;
+  const agentRuntimeBackend = useFeature("agentRuntimeBackend")?.name;
   // The agent runs in a runtime, so its accounts show as that runtime's
   // cards.
   const runtimeCards = !!runtime && agentRuntimeEnabled;
@@ -3230,9 +3231,12 @@ export function AgentForm({
         llmApiKeyId || connectionLockedByRuntime
           ? withPlanModels(withModels, {})
           : withModels;
-      runtimeToSave = accountLockChanged
-        ? { ...rest, accountLock: lock ?? null }
-        : rest;
+      runtimeToSave = {
+        ...rest,
+        // Where agents run is the deployment's to say, not this form's.
+        backend: agentRuntimeBackend ?? rest.backend,
+        ...(accountLockChanged && { accountLock: lock ?? null }),
+      };
     }
 
     // A connection the runtime fixes is never the agent's to store: no
@@ -3793,6 +3797,7 @@ export function AgentForm({
     companyModelId,
     runtimeFixedModelId,
     companyPairUnused,
+    agentRuntimeBackend,
   ]);
 
   const handleSave = useCallback(async () => {

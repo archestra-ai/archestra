@@ -31,7 +31,8 @@ export function Computers() {
       [
         `ARCHESTRA_AGENT_BRIDGE_TOKEN=${result.token} \\`,
         "  node platform/tools/agent-bridge-host/host.mjs \\",
-        `  --url ${window.location.origin} --workspace ~/code`,
+        `  --url ${window.location.origin} --workspace ~/code \\`,
+        "  --agent-runs ~/agent-runs",
       ].join("\n"),
     );
   };
@@ -60,7 +61,10 @@ export function Computers() {
             <p className="text-sm text-muted-foreground">
               Run this in a checkout of the repository on the computer. It needs
               Node 22 or newer. The token is shown once;{" "}
-              <code>--workspace</code> is the folder runs may work in.
+              <code>--workspace</code> is the folder runs may work in.{" "}
+              <code>--agent-runs</code> also lets Agents you start work on this
+              computer, each in its own folder there; leave it out to keep them
+              off.
             </p>
             <CopyableCode value={command}>
               <pre className="text-xs whitespace-pre-wrap break-all">
@@ -88,6 +92,7 @@ export function Computers() {
                 <span className="text-xs text-muted-foreground">
                   {host.platform}
                 </span>
+                {host.agentRuns && <Badge variant="outline">Agent runs</Badge>}
               </div>
               <div className="mt-1 flex flex-wrap gap-1">
                 {host.harnesses.map((harness) => (

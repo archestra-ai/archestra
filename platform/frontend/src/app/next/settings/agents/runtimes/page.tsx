@@ -16,6 +16,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Box,
   GripVertical,
+  Laptop,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -97,6 +98,7 @@ export default function NextAgentRuntimesPage() {
   usePageTitle("Runtimes");
   const runtimeEnabled = useFeature("agentRuntime");
   const runtimeBackend = useFeature("agentRuntimeBackend");
+  const onComputers = runtimeBackend?.name === "computer";
   const canEdit = useCanEditOrgSettings();
   return (
     <SettingsFrame
@@ -115,25 +117,33 @@ export default function NextAgentRuntimesPage() {
         {runtimeEnabled === false && <RuntimeUnavailableNotice />}
         {canEdit === false && <ReadOnlyNotice />}
         <RuntimesSection disabled={runtimeEnabled !== true} />
-        {runtimeBackend && (
+        {runtimeBackend && !onComputers && (
           <TiersSection canEdit={canEdit === true && runtimeEnabled === true} />
         )}
         {runtimeBackend && (
           <Section title="Backend">
             <RowList>
-              <RowListItem
-                icon={
-                  <svg
-                    aria-hidden
-                    viewBox="0 0 24 24"
-                    fill={`#${siKubernetes.hex}`}
-                  >
-                    <path d={siKubernetes.path} />
-                  </svg>
-                }
-                title="Kubernetes"
-                description="Runs each delegated task in an isolated Kubernetes Job. Set by the deployment; other backends are coming."
-              />
+              {onComputers ? (
+                <RowListItem
+                  icon={<Laptop aria-hidden />}
+                  title="People's computers"
+                  description="Each task runs on the computer of the person who starts it, with the Claude Code or Codex installed there."
+                />
+              ) : (
+                <RowListItem
+                  icon={
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 24 24"
+                      fill={`#${siKubernetes.hex}`}
+                    >
+                      <path d={siKubernetes.path} />
+                    </svg>
+                  }
+                  title="Kubernetes"
+                  description="Runs each delegated task in an isolated Kubernetes Job. Set by the deployment."
+                />
+              )}
             </RowList>
           </Section>
         )}

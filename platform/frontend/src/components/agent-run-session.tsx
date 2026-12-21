@@ -26,6 +26,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
 import { runActionConfirmCopy } from "@/components/agent-pages/agent-run-actions-copy";
+import { AgentRunFollowUp } from "@/components/agent-run-follow-up";
 import { AgentRunHeader } from "@/components/agent-run-header";
 import {
   AgentRunLiveness,
@@ -184,6 +185,8 @@ export function AgentRunChatSession({
   // to attach without granting ownership actions.
   const isOwner = run?.viewerRole === "owner";
   const canAttach = run?.canAttach ?? isOwner;
+  // No terminal there, and the files are on the owner's own disk.
+  const worksOnComputer = run?.backend === "computer";
 
   if (!query.isPending && !run) {
     // Sit in the same centered terminal-box placement the attach loader
@@ -220,6 +223,7 @@ export function AgentRunChatSession({
     ? workspaceNoticeFor({
         state: run.workspace.state,
         canReattach,
+        worksOnComputer,
         failed: run.state === "TASK_STATE_FAILED",
       })
     : null;
@@ -241,7 +245,13 @@ export function AgentRunChatSession({
       onSelect: () => setShowHistory(!showHistory),
     });
   }
-  if (canContinue && !showLiveTerminal) {
+  // Follow the accepted turn, not the session's stale completed snapshot.
+  const followTurn = (result: { taskId: string } | undefined) => {
+    if (!result) return;
+    setResumedRun({ sourceId: taskId, taskId: result.taskId });
+    setShowHistory(false);
+  };
+  if (canContinue && !showLiveTerminal && !worksOnComputer) {
     actions.push({
       label: continuation.isPending ? "Resuming…" : "Resume",
       icon: continuation.isPending ? Loader2 : Play,
@@ -255,14 +265,7 @@ export function AgentRunChatSession({
         }
         continuation.mutate(
           { taskId: activeTaskId },
-          {
-            onSuccess: (result) => {
-              if (!result) return;
-              // Follow the accepted turn, not the session's stale completed snapshot.
-              setResumedRun({ sourceId: taskId, taskId: result.taskId });
-              setShowHistory(false);
-            },
-          },
+          { onSuccess: followTurn },
         );
       },
     });
@@ -429,14 +432,17 @@ export function AgentRunChatSession({
                   </Link>
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem
-                disabled={!availableConnectionCommand}
-                onSelect={() => setConnectionDialogOpen(true)}
-              >
-                <TerminalSquare className="size-4" />
-                <span>View connection details</span>
-              </DropdownMenuItem>
+              {!worksOnComputer && (
+                <DropdownMenuItem
+                  disabled={!availableConnectionCommand}
+                  onSelect={() => setConnectionDialogOpen(true)}
+                >
+                  <TerminalSquare className="size-4" />
+                  <span>View connection details</span>
+                </DropdownMenuItem>
+              )}
               {run.workspace &&
+                !worksOnComputer &&
                 ["idle", "suspended", "deleting"].includes(
                   run.workspace.state,
                 ) && (
@@ -664,7 +670,8 @@ export function AgentRunChatSession({
               role={run.state === "TASK_STATE_FAILED" ? "alert" : "status"}
               className="shrink-0"
               action={
-                run.workspace.state !== "deleted" && (
+                run.workspace.state !== "deleted" &&
+                !worksOnComputer && (
                   <WorkspaceRetention expiresAt={run.workspace.expiresAt} />
                 )
               }
@@ -702,9 +709,29 @@ export function AgentRunChatSession({
               run={run}
               compact={mobileRunHeader}
               sessionId={isOwner ? run.sessionId : undefined}
-              actions={live && !canAttach ? <ReadOnlyTerminalBadge /> : null}
+              actions={
+                live && !canAttach && !isOwner ? (
+                  <ReadOnlyTerminalBadge />
+                ) : null
+              }
             />
           ) : null}
+          {canContinue && worksOnComputer && (
+            <AgentRunFollowUp
+              isPending={continuation.isPending}
+              onSend={(message, onSent) =>
+                continuation.mutate(
+                  { taskId: activeTaskId, message },
+                  {
+                    onSuccess: (result) => {
+                      followTurn(result);
+                      onSent();
+                    },
+                  },
+                )
+              }
+            />
+          )}
         </section>
         {showSchedule && scheduleOpen && scheduledRun && (
           <AgentRunSchedulePanel scheduledRun={scheduledRun} />
@@ -915,12 +942,24 @@ export function AgentRunChatSession({
 function workspaceNoticeFor({
   state,
   canReattach,
+  worksOnComputer,
   failed,
 }: {
   state: string;
   canReattach: boolean;
+  worksOnComputer: boolean;
   failed: boolean;
 }): string | null {
+  if (worksOnComputer) {
+    if (state === "deleted") {
+      return "This run can no longer be continued. Its files are still on your computer.";
+    }
+    if (state === "idle" || state === "suspended") {
+      return failed
+        ? "The run failed. Open Failed details for the reason, or send a message to try again."
+        : "The run finished. Its files are on your computer. Send a message to continue it there.";
+    }
+  }
   switch (state) {
     case "suspended":
       return failed

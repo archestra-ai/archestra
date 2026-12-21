@@ -161,6 +161,30 @@ describe("AgentRuntimePicker", () => {
     });
   });
 
+  it("offers only what a person's computer can run, without container settings", async () => {
+    vi.mocked(useFeature).mockImplementation(((flag: string) =>
+      flag === "agentRuntime"
+        ? true
+        : flag === "agentRuntimeCatalogImages"
+          ? catalogImages
+          : flag === "agentRuntimeBackend"
+            ? { name: "computer", available: true }
+            : undefined) as typeof useFeature);
+    const user = userEvent.setup();
+    await renderPicker("claude-code");
+    await screen.findByRole("radio", { name: "Codex" });
+    expect(
+      screen
+        .getAllByRole("radio")
+        .map((radio) => radio.closest("label")?.textContent),
+    ).toEqual(["Test Platform", "Claude Code", "Codex"]);
+    expect(screen.queryByRole("button", { name: /^Image/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Limits/ }));
+    expect(screen.getByLabelText(/Maximum duration/)).toBeVisible();
+    expect(screen.queryByLabelText("Default tier")).toBeNull();
+    expect(screen.queryByLabelText("Ports to forward")).toBeNull();
+  });
+
   it("shows a runtime's limits read-only to someone who can't configure it, and keeps its ports editable", async () => {
     const user = userEvent.setup();
     render(

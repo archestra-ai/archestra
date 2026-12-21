@@ -2,6 +2,7 @@
 
 import {
   type AgentCatalogId,
+  type AgentRuntimeBackend,
   agentCatalogIdForCommand,
   buildCustomAgentRuntime,
   findAgentRuntimeTier,
@@ -42,6 +43,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useCredentialBindings } from "@/components/use-credential-bindings";
 import { useFeature } from "@/lib/config/config.query";
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useAgentRuntimeTiers } from "@/lib/organization.query";
 
@@ -52,7 +54,7 @@ export type AgentRuntimeConfig = {
   image: string;
   command: string[] | null;
   inferenceProtocol: "openai_responses" | "openai_chat" | "anthropic";
-  backend: "kubernetes";
+  backend: AgentRuntimeBackend;
   steerMode: "pipe" | "tmux_keys";
   privileged: boolean;
   /** The default tier of a run's container; absent means the organization's default tier. */
@@ -143,6 +145,7 @@ export function AgentRuntimeFields({
   const enabledId = useId();
   const credentialsHref = useCredentialsPageHref();
   const runtimeEnabled = useFeature("agentRuntime");
+  const onComputers = useAgentsRunOnComputers();
   const config = value ?? defaultAgentRuntime();
 
   return (
@@ -150,7 +153,11 @@ export function AgentRuntimeFields({
       <SettingsSectionGroup>
         <SettingsSection
           title="Dedicated runtime"
-          description="Run this agent in its own container."
+          description={
+            onComputers
+              ? "Run this agent on the computer of the person who starts it."
+              : "Run this agent in its own container."
+          }
         >
           <div className="flex items-start gap-3">
             <Switch
@@ -159,7 +166,7 @@ export function AgentRuntimeFields({
               className="mt-0.5 shrink-0"
               checked={value !== null}
               disabled={
-                (runtimeEnabled !== true && value === null) ||
+                ((runtimeEnabled !== true || onComputers) && value === null) ||
                 (keepsRuntime && value !== null)
               }
               onCheckedChange={(checked) =>
@@ -177,42 +184,48 @@ export function AgentRuntimeFields({
                     : keepsRuntime
                       ? "Agent Runtime is off on this deployment, so runs fail until it is on again."
                       : "Agent Runtime is off on this deployment, so runs fail. Turn this off to answer in regular conversations instead."
-                  : keepsRuntime && value !== null
-                    ? "Selecting this agent in Chat starts a run in its container. It keeps its runtime: to answer in regular conversations, create another agent."
-                    : "Selecting this agent in Chat starts a run in the container instead of a foreground conversation."}
+                  : onComputers
+                    ? value === null
+                      ? "To run an agent on people's computers, create it from Claude Code or Codex."
+                      : "Selecting this agent in Chat starts a run on your computer."
+                    : keepsRuntime && value !== null
+                      ? "Selecting this agent in Chat starts a run in its container. It keeps its runtime: to answer in regular conversations, create another agent."
+                      : "Selecting this agent in Chat starts a run in the container instead of a foreground conversation."}
               </FieldDescription>
             </div>
           </div>
         </SettingsSection>
         {value && (
           <>
-            <SettingsSection
-              title="Container"
-              description="The image and client each run starts. It inherits this agent's network egress policy and image pull settings."
-            >
-              <fieldset disabled={locked} className="space-y-4">
-                <AgentRuntimeImageFields value={config} onChange={onChange} />
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <AgentRuntimeProtocolField
-                    value={config}
-                    onChange={onChange}
-                    constrainToHarness
-                    compact
-                  />
-                  <AgentRuntimeSteeringField
-                    value={config}
-                    onChange={onChange}
-                    compact
-                  />
-                </div>
-              </fieldset>
-            </SettingsSection>
+            {!onComputers && (
+              <SettingsSection
+                title="Container"
+                description="The image and client each run starts. It inherits this agent's network egress policy and image pull settings."
+              >
+                <fieldset disabled={locked} className="space-y-4">
+                  <AgentRuntimeImageFields value={config} onChange={onChange} />
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <AgentRuntimeProtocolField
+                      value={config}
+                      onChange={onChange}
+                      constrainToHarness
+                      compact
+                    />
+                    <AgentRuntimeSteeringField
+                      value={config}
+                      onChange={onChange}
+                      compact
+                    />
+                  </div>
+                </fieldset>
+              </SettingsSection>
+            )}
             <SettingsSection
               title="Environment"
               description={
                 <>
-                  Configuration and secrets passed to the container. Manage
-                  reusable credentials on the{" "}
+                  Configuration and secrets passed to the run. Manage reusable
+                  credentials on the{" "}
                   <Link
                     href={credentialsHref}
                     className="underline underline-offset-4"
@@ -232,18 +245,24 @@ export function AgentRuntimeFields({
             </SettingsSection>
             <SettingsSection
               title="Limits"
-              description="Run lifetime, spend and container size. Blank fields use installation defaults."
+              description={
+                onComputers
+                  ? "Run lifetime and spend. Blank fields use installation defaults."
+                  : "Run lifetime, spend and container size. Blank fields use installation defaults."
+              }
             >
               <fieldset disabled={locked}>
                 <AgentRuntimeLimitFields value={config} onChange={onChange} />
               </fieldset>
             </SettingsSection>
-            <SettingsSection
-              title="Access"
-              description="The ports people can open on a run, and whether its container may reach its host."
-            >
-              <AgentRuntimeAccessFields value={config} onChange={onChange} />
-            </SettingsSection>
+            {!onComputers && (
+              <SettingsSection
+                title="Access"
+                description="The ports people can open on a run, and whether its container may reach its host."
+              >
+                <AgentRuntimeAccessFields value={config} onChange={onChange} />
+              </SettingsSection>
+            )}
           </>
         )}
       </SettingsSectionGroup>
@@ -403,9 +422,9 @@ export function AgentRuntimeEnvironmentFields({
         description={
           hideDescription ? null : (
             <>
-              What the agent logs in with inside its container, and the settings
-              it reads. Without a token it can use your tools through {appName}{" "}
-              but can&apos;t push to a repo. Reusable credentials live on the{" "}
+              What the agent logs in with during a run, and the settings it
+              reads. Without a token it can use your tools through {appName} but
+              can&apos;t push to a repo. Reusable credentials live on the{" "}
               <Link
                 href={credentialsHref}
                 className="font-medium text-foreground underline underline-offset-4"
@@ -599,10 +618,13 @@ export function AgentRuntimeLimitFields({
   value,
   onChange,
 }: RuntimeSectionProps) {
+  const onComputers = useAgentsRunOnComputers();
   return (
     <div className="space-y-5">
       <AgentRuntimeRunLimits value={value} onChange={onChange} />
-      <AgentRuntimeTierFields value={value} onChange={onChange} />
+      {!onComputers && (
+        <AgentRuntimeTierFields value={value} onChange={onChange} />
+      )}
     </div>
   );
 }

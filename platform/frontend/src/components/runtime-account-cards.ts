@@ -26,14 +26,14 @@ type RuntimeShape = Pick<AgentRuntimeConfig, "command" | "inferenceProtocol">;
 export const CLAUDE_SUBSCRIPTION_CARD: CardText = {
   title: "Each person's Claude subscription",
   description:
-    "Everyone connects their own Claude account once. No cost limits. A run's container only gets a short-lived key.",
+    "Everyone connects their own Claude account once. No cost limits. A run only gets a short-lived key.",
 };
 
 /** The company's own connection: every runtime but the Copilot CLI has it. */
 export function companyApiKeyCard(appName: string): CardText {
   return {
     title: "Provider API key",
-    description: `An LLM provider key set up in ${appName}. Cost limits apply. A run's container only gets a short-lived key.`,
+    description: `An LLM provider key set up in ${appName}. Cost limits apply. A run only gets a short-lived key.`,
   };
 }
 
@@ -60,7 +60,7 @@ export function personalSubscriptionCard(
   );
   return {
     title: `Each person's ${name} subscription`,
-    description: `Everyone connects their own ${name} account once. No cost limits. A run's container only gets a short-lived key.`,
+    description: `Everyone connects their own ${name} account once. No cost limits. A run only gets a short-lived key.`,
   };
 }
 
@@ -74,7 +74,7 @@ export function enterprisePlanCard(
 ): CardText {
   return {
     title: `Enterprise plan: ${organizationSubscriptionName(plan)}`,
-    description: `${organizationSubscriptionSubtitle(plan)}. A run's container only gets a short-lived key.`,
+    description: `${organizationSubscriptionSubtitle(plan)}. A run only gets a short-lived key.`,
   };
 }
 
@@ -87,7 +87,7 @@ export function namedEnterprisePlanCard(
 ): CardText {
   return {
     title: name ? `Enterprise plan: ${name}` : "Enterprise plan",
-    description: `${organizationSubscriptionSubtitle({})}. A run's container only gets a short-lived key.`,
+    description: `${organizationSubscriptionSubtitle({})}. A run only gets a short-lived key.`,
   };
 }
 

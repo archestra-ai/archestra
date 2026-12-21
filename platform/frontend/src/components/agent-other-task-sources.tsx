@@ -3,6 +3,7 @@
 import { Mail, Monitor, Share2 } from "lucide-react";
 import type { ReactNode } from "react";
 import Link from "@/components/link";
+import { useAgentsRunOnComputers } from "@/lib/hooks/use-agents-run-on-computers";
 import { useAppName } from "@/lib/hooks/use-app-name";
 
 /**
@@ -16,13 +17,14 @@ export function AgentChannelHowItWorks({
   hasRuntime: boolean;
 }) {
   const appName = useAppName();
+  const onComputers = useAgentsRunOnComputers();
   return (
     <div className="flex flex-wrap gap-4 rounded-xl bg-muted p-4">
       <div className="flex min-w-0 flex-[1_1_260px] flex-col gap-1.5">
         <p className="text-sm font-semibold">How it works in a channel</p>
         <p className="text-[13px] leading-normal text-muted-foreground">
           {hasRuntime
-            ? `Someone mentions @${appName} with a task. The agent starts a run, posts a link to the live terminal, and answers in the thread when done. Replies in that thread go to the same run, with its files still there.`
+            ? `Someone mentions @${appName} with a task. The agent starts a run, posts a link to ${onComputers ? "it" : "the live terminal"}, and answers in the thread when done. Replies in that thread go to the same run, with its files still there.`
             : `Someone mentions @${appName} with a question or a task. The agent answers in the thread, and keeps answering replies there.`}
         </p>
       </div>
@@ -52,9 +54,10 @@ export function AgentChannelHowItWorks({
 /** Ways to give this agent work that need nothing set up on this step. */
 export function AgentOtherTaskSources({ hasRuntime }: { hasRuntime: boolean }) {
   const appName = useAppName();
+  const onComputers = useAgentsRunOnComputers();
   return (
     <div className="flex flex-col gap-3">
-      {hasRuntime && (
+      {hasRuntime && !onComputers && (
         <TaskSource
           icon={<Monitor className="size-[18px]" />}
           title="Hand off from your laptop"

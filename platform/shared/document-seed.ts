@@ -10,6 +10,8 @@
  * browser would make itself, so a read they may not make is simply left out.
  */
 
+import type { ConnectPlatform } from "./connection-setup";
+
 export type DocumentSeedId =
   | "siteNotification"
   | "sidebarConversations"
@@ -23,7 +25,13 @@ export type DocumentSeedId =
   | "agentRun"
   | "mcpRegistryIssueIndex"
   | "newChatComposer"
-  | "conversation";
+  | "conversation"
+  | "connectedClients"
+  | "connectedDevices"
+  | ConnectManifestSeedId;
+
+/** The connect manifest of one system, which its query has in its key. */
+type ConnectManifestSeedId = `connectManifest:${ConnectPlatform}`;
 
 export interface DocumentSeedRead {
   id: DocumentSeedId;
@@ -108,6 +116,8 @@ export function documentSeedReads(page: {
   /** The document's query string, with or without its `?`. */
   search: string | null;
   features: { agentRuntime?: boolean; openappaEnabled?: boolean };
+  /** The system the visitor's browser runs on, as the request says. */
+  platform: ConnectPlatform;
 }): DocumentSeedRead[] {
   const reads: DocumentSeedRead[] = [
     { id: "siteNotification", url: "/api/site-notification" },
@@ -164,6 +174,20 @@ export function documentSeedReads(page: {
       url: "/api/internal_mcp_catalog/registry/issue-index",
     });
   }
+  // What the Connect page waits for. Not when each agent was last active: that
+  // read can take seconds, and the page fills it in later.
+  if (CONNECT_PATHS.has(page.pathname)) {
+    reads.push(
+      { id: "connectedClients", url: "/api/connected-clients?lastSeen=omit" },
+      { id: "connectedDevices", url: "/api/connected-devices" },
+      {
+        id: `connectManifest:${page.platform}`,
+        url: withQuery("/api/archestra-cli/connect-manifest", {
+          platform: page.platform,
+        }),
+      },
+    );
+  }
   const conversationId = conversationIdOfPath(page.pathname);
   if (conversationId) {
     reads.push({
@@ -190,6 +214,10 @@ export function isSeedable(entry: DocumentSeedEntry): boolean {
 
 // === Internal helpers
 
+const CONNECT_PATHS: ReadonlySet<string> = new Set([
+  "/connection",
+  "/next/connection",
+]);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const CONVERSATION_PATH = new RegExp(`^/chat/(${UUID})$`, "i");
 const RUN_PATH = new RegExp(`^/chat/runs/(${UUID})$`, "i");

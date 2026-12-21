@@ -43,19 +43,25 @@ const LAST_SEEN_TOMBSTONE_TTL_MS = 60_000;
  * as the first and the latest as the last. A sign-in counts as a connect
  * once, when it was first consented to: token refreshes happen on every
  * launch and are not connects. Each client carries when its gateway or LLM
- * proxy traffic was last seen.
+ * proxy traffic was last seen, unless `lastSeen` is "omit": that read scans a
+ * month of the user's traffic, and the Connect page shows the agents without
+ * waiting for it.
  */
 export async function listConnectedClients(params: {
   organizationId: string;
   userId: string;
+  lastSeen?: "omit";
 }): Promise<{ appSignedIn: boolean; clients: ConnectedClientRecord[] }> {
+  const withLastSeen = params.lastSeen !== "omit";
   const [redeemed, oauthClients, cached] = await Promise.all([
     ConnectedClientModel.listRedeemedForUser(params),
     OAuthClientModel.listWithUserTokens({
       userId: params.userId,
       activeOnly: true,
     }),
-    cacheManager.get<LastSeenEntry>(lastSeenCacheKey(params)),
+    withLastSeen
+      ? cacheManager.get<LastSeenEntry>(lastSeenCacheKey(params))
+      : undefined,
   ]);
   const byClient = new Map(redeemed.map((c) => [c.clientId, c]));
   // Every agent signed in to the gateway: a listed one under its Connect id,
@@ -102,15 +108,17 @@ export async function listConnectedClients(params: {
       lastSeenAt: null,
     });
   }
-  const lastSeen = await lastSeenOf({
-    ...params,
-    keys: [...byClient.values()].flatMap(lastSeenKeys),
-    cached,
-  });
-  for (const client of byClient.values()) {
-    const [own, byName] = lastSeenKeys(client);
-    client.lastSeenAt =
-      lastSeen.get(own) ?? (byName ? lastSeen.get(byName) : null) ?? null;
+  if (withLastSeen) {
+    const lastSeen = await lastSeenOf({
+      ...params,
+      keys: [...byClient.values()].flatMap(lastSeenKeys),
+      cached,
+    });
+    for (const client of byClient.values()) {
+      const [own, byName] = lastSeenKeys(client);
+      client.lastSeenAt =
+        lastSeen.get(own) ?? (byName ? lastSeen.get(byName) : null) ?? null;
+    }
   }
   return {
     // The app holds a token: signed in here only with a live sign-in that
@@ -179,6 +187,8 @@ async function lastSeenOf(params: {
   cached: LastSeenEntry | undefined;
 }): Promise<Map<string, Date | null>> {
   const { keys, cached } = params;
+  // No agent to look up: the traffic has nothing to say.
+  if (keys.length === 0) return new Map();
   if (cached && keys.every((key) => Object.hasOwn(cached.lastSeen, key))) {
     return toDates(cached.lastSeen);
   }

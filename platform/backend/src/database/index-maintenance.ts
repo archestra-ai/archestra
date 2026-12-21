@@ -141,12 +141,15 @@ export async function createMcpServerIndexes(
  * proxy writes to interactions are never blocked.
  *
  * Also the partial index behind "the LLM calls sent with these passthrough
- * keys": `interactions (passthrough_virtual_key_id) WHERE
- * passthrough_virtual_key_id IS NOT NULL`. The Connect page attributes a call
- * sent with a passthrough key to the key's author, and finds the calls of the
- * keys a user authored through it; without it, every Connect page load scans
- * the window's interactions. It also serves the ON DELETE SET NULL lookup when
- * a virtual key is deleted. Partial, as most calls carry no passthrough key.
+ * keys, in time order": `interactions (passthrough_virtual_key_id,
+ * created_at) INCLUDE (...) WHERE passthrough_virtual_key_id IS NOT NULL`. The
+ * Connect page attributes a call sent with a passthrough key to the key's
+ * author, and reads the last 30 days of the keys a user authored through it,
+ * index-only. It also serves the ON DELETE SET NULL lookup when a virtual key
+ * is deleted, which is why run_id is a carried column and not part of the
+ * predicate: that lookup needs the runs' calls too. Partial, as most calls
+ * carry no passthrough key. It replaces an index on the key alone, which read
+ * every call those keys ever made; that one is dropped once this one is valid.
  *
  * And the partial index of a person's own calls in time order: `interactions
  * (user_id, created_at) INCLUDE (...) WHERE run_id IS NULL`. The Connect
@@ -270,7 +273,9 @@ type MaintainedIndexResult =
   | "already_valid"
   | "unexpected_definition"
   | "locked"
-  | "failed";
+  | "failed"
+  /** An index another one replaced. */
+  | "dropped";
 
 interface IndexMaintenanceClient {
   query(
@@ -304,6 +309,12 @@ interface MaintainedIndex {
    * full (non-partial) index.
    */
   predicate: string | null;
+  /**
+   * The index of an earlier release that this one took over from, on the same
+   * table. It is dropped once this one is valid, never before, so its reads
+   * always have an index.
+   */
+  replaces?: Pick<MaintainedIndex, "name" | "columns" | "predicate">;
 }
 
 /**
@@ -371,9 +382,15 @@ const INTERACTIONS_INDEXES: readonly MaintainedIndex[] = [
   },
   {
     table: "interactions",
-    name: "interactions_passthrough_virtual_key_id_idx",
-    columns: ["passthrough_virtual_key_id"],
+    name: "interactions_passthrough_key_activity_idx",
+    columns: ["passthrough_virtual_key_id", "created_at"],
+    include: ["external_agent_id", "profile_id", "source", "run_id"],
     predicate: "(passthrough_virtual_key_id IS NOT NULL)",
+    replaces: {
+      name: "interactions_passthrough_virtual_key_id_idx",
+      columns: ["passthrough_virtual_key_id"],
+      predicate: "(passthrough_virtual_key_id IS NOT NULL)",
+    },
   },
   {
     table: "interactions",
@@ -452,11 +469,21 @@ async function ensureMaintainedIndexes(params: {
     }
     try {
       for (const index of indexes) {
-        results[index.name] = await ensureMaintainedIndex({
+        const result = await ensureMaintainedIndex({
           client,
           index,
           concurrently,
         });
+        results[index.name] = result;
+        if (index.replaces && VALID_RESULTS.has(result)) {
+          const dropped = await dropReplacedIndex({
+            client,
+            replaced: { ...index.replaces, table: index.table },
+            replacedBy: index.name,
+            concurrently,
+          });
+          if (dropped) results[index.replaces.name] = dropped;
+        }
       }
     } finally {
       await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [
@@ -558,6 +585,58 @@ async function ensureMaintainedIndex(params: {
   }
 }
 
+/**
+ * Drops an index whose replacement is valid. Null when there is none, which is
+ * every boot after the first. A failure is logged and retried on the next boot:
+ * until then the old index is only extra work for writes. Never throws.
+ */
+async function dropReplacedIndex(params: {
+  client: IndexMaintenanceClient;
+  replaced: MaintainedIndex;
+  replacedBy: string;
+  concurrently: boolean;
+}): Promise<MaintainedIndexResult | null> {
+  const { client, replaced, replacedBy, concurrently } = params;
+  const context = {
+    table: replaced.table,
+    indexName: replaced.name,
+    replacedBy,
+  };
+  try {
+    const existing = await inspectIndex({
+      client,
+      name: replaced.name,
+      table: replaced.table,
+    });
+    if (!existing) return null;
+    if (!hasExpectedDefinition({ existing, index: replaced })) {
+      logger.warn(
+        context,
+        "Replaced index has an unexpected definition; leaving it alone",
+      );
+      return "unexpected_definition";
+    }
+    const started = performance.now();
+    await client.query(
+      `DROP INDEX ${concurrently ? "CONCURRENTLY " : ""}IF EXISTS "${replaced.name}"`,
+    );
+    logger.info(
+      { ...context, elapsedMs: Math.round(performance.now() - started) },
+      "Dropped replaced index",
+    );
+    return "dropped";
+  } catch (error) {
+    logger.warn(
+      {
+        ...context,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Failed to drop replaced index; will retry on next boot",
+    );
+    return "failed";
+  }
+}
+
 async function buildMaintainedIndex(params: {
   client: IndexMaintenanceClient;
   index: MaintainedIndex;
@@ -648,6 +727,13 @@ function hasExpectedDefinition(params: {
 function quoteColumns(columns: readonly string[]): string {
   return columns.map((column) => `"${column}"`).join(", ");
 }
+
+/** The outcomes after which an index is there and valid. */
+const VALID_RESULTS: ReadonlySet<MaintainedIndexResult> = new Set([
+  "created",
+  "already_valid",
+  "rebuilt_invalid",
+]);
 
 const LEGACY_PAYLOAD_TRGM_INDEXES = [
   "interactions_request_trgm_idx",

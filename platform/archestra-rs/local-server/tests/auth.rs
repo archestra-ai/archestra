@@ -25,11 +25,11 @@ async fn a_launch_token_signs_in_once_and_api_calls_need_the_session() {
     let local = Local::new(Duration::ZERO);
     let router = local.app.router();
 
-    let (status, _) = send(&router, request("GET", "/api/dreamer/runs", None, None)).await;
+    let (status, _) = send(&router, request("GET", "/api/nocturne/runs", None, None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "no token");
     let (status, _) = send(
         &router,
-        request("GET", "/api/dreamer/runs", Some("guess"), None),
+        request("GET", "/api/nocturne/runs", Some("guess"), None),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "a made-up token");
@@ -37,7 +37,7 @@ async fn a_launch_token_signs_in_once_and_api_calls_need_the_session() {
     let launch = local.app.launch_token().unwrap();
     let (status, _) = send(
         &router,
-        request("GET", "/api/dreamer/runs", Some(&launch), None),
+        request("GET", "/api/nocturne/runs", Some(&launch), None),
     )
     .await;
     assert_eq!(
@@ -57,7 +57,7 @@ async fn a_launch_token_signs_in_once_and_api_calls_need_the_session() {
 
     let (status, runs) = send(
         &router,
-        request("GET", "/api/dreamer/runs", Some(&token), None),
+        request("GET", "/api/nocturne/runs", Some(&token), None),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -66,7 +66,7 @@ async fn a_launch_token_signs_in_once_and_api_calls_need_the_session() {
     let other = local.restart(local_server::ModelAccess::fake(Default::default()));
     let (status, _) = send(
         &other.router(),
-        request("GET", "/api/dreamer/runs", Some(&token), None),
+        request("GET", "/api/nocturne/runs", Some(&token), None),
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -100,7 +100,7 @@ async fn another_host_or_origin_is_refused() {
         Some("127.0.0.1:4001"),
         Some("127.0.0.1"),
     ] {
-        let (status, _) = send(router, with("GET", "/api/dreamer/runs", host, None)).await;
+        let (status, _) = send(router, with("GET", "/api/nocturne/runs", host, None)).await;
         assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "{host:?}");
         let (status, _) = send(router, with("GET", "/", host, None)).await;
         assert_eq!(
@@ -111,7 +111,7 @@ async fn another_host_or_origin_is_refused() {
     }
     let (status, _) = send(
         router,
-        with("GET", "/api/dreamer/runs", Some("localhost:4000"), None),
+        with("GET", "/api/nocturne/runs", Some("localhost:4000"), None),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -125,13 +125,13 @@ async fn another_host_or_origin_is_refused() {
     ] {
         let (status, _) = send(
             router,
-            with("POST", "/api/dreamer/runs", Some(HOST), origin),
+            with("POST", "/api/nocturne/runs", Some(HOST), origin),
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{origin:?}");
         let (status, _) = send(
             router,
-            with("PUT", "/api/dreamer/settings", Some(HOST), origin),
+            with("PUT", "/api/nocturne/settings", Some(HOST), origin),
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{origin:?}");
@@ -152,7 +152,7 @@ async fn another_host_or_origin_is_refused() {
     // A preflight gets no CORS answer (`send` checks every answer for one).
     let preflight = with(
         "OPTIONS",
-        "/api/dreamer/runs",
+        "/api/nocturne/runs",
         Some(HOST),
         Some("http://evil.example"),
     );
@@ -204,7 +204,7 @@ async fn only_the_program_mints_launch_tokens() {
 async fn the_page_loads_without_a_session() {
     let local = Local::new(Duration::ZERO);
     let router = local.app.router();
-    for path in ["/", "/dreamer/proposals", "/?launch=whatever"] {
+    for path in ["/", "/nocturne/proposals", "/?launch=whatever"] {
         let (status, body) = send(&router, request("GET", path, None, None)).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         // Built without ARCHESTRA_LOCAL_UI_DIR, as the tests are: the page says so.
@@ -245,7 +245,7 @@ async fn a_bound_server_answers_on_127_0_0_1_only() {
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let ask = format!(
-        "GET /api/dreamer/runs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        "GET /api/nocturne/runs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
         addr.port()
     );
     stream.write_all(ask.as_bytes()).await.unwrap();

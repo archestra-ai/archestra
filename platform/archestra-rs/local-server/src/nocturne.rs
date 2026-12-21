@@ -1,7 +1,7 @@
-//! Nocturne (the dreamer) on the person's own computer: the `/api/dreamer` routes the pages
+//! Nocturne (the nocturne) on the person's own computer: the `/api/nocturne` routes the pages
 //! call, over the SQLite store, and the runner that owns the one background run.
 //!
-//! The shapes are the zod schemas of `platform/shared/dreamer.ts`, camelCase with ISO dates;
+//! The shapes are the zod schemas of `platform/shared/nocturne.ts`, camelCase with ISO dates;
 //! `tests/fixtures/responses` holds one of each, which a vitest in `platform/shared` parses.
 //! The store's calls are short statements on one local file, so handlers make them in place.
 
@@ -13,12 +13,12 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::routing::{delete, get, post, put};
-use dreamer_local::decision::{DecisionKeyFile, is_http_url};
-use dreamer_local::job::{self, Job, PIPELINE_VERSION, STOPPED};
-use dreamer_local::llm::{ListedModel, ModelAccess};
-use dreamer_local::pipeline::{self, INSTRUCTIONS_MAX, SessionFilter};
-use dreamer_local::store::Store;
-use dreamer_local::store::types::{
+use nocturne_local::decision::{DecisionKeyFile, is_http_url};
+use nocturne_local::job::{self, Job, PIPELINE_VERSION, STOPPED};
+use nocturne_local::llm::{ListedModel, ModelAccess};
+use nocturne_local::pipeline::{self, INSTRUCTIONS_MAX, SessionFilter};
+use nocturne_local::store::Store;
+use nocturne_local::store::types::{
     Apply, ApplyState, DecisionChoice, InsightDetail, InsightSummary, LabelTarget, LabelValue,
     LabelWithTarget, NewRun, OwnerFilter, Page, Paged, People, Proposal, ProposalDetail, Record,
     RecordSummary, Run, RunEnd, RunStatus, Settings, SettingsFields, Thresholds, Trajectory,
@@ -31,7 +31,7 @@ use crate::error::{ApiError, ApiResult};
 
 /// Writes a personal proposal to the person's own files, and takes it back out. The embedding
 /// program implements it: the files and their history are its own (the `archestra` binary
-/// keeps them in `~/.archestra/dreamer/history`). Both are called on a blocking thread, only
+/// keeps them in `~/.archestra/nocturne/history`). Both are called on a blocking thread, only
 /// on the person's click in the page.
 ///
 /// A trait object, not a generic: the program's type cannot be named here, and the router's
@@ -393,7 +393,7 @@ fn view(n: &Nocturne, fields: SettingsFields, updated_at: Option<String>) -> Set
     }
 }
 
-/// `PutDreamerLocalSettingsBodySchema`. `key`, `decisionKey`, `decisions` and
+/// `PutNocturneLocalSettingsBodySchema`. `key`, `decisionKey`, `decisions` and
 /// `personalInstructions`: absent keeps what is saved, a value replaces it, null removes it, so
 /// a page that does not know them keeps them. Thresholds may leave out `teamPeople`: one person
 /// is a team of one.

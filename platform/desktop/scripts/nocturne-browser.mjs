@@ -1,5 +1,5 @@
 // The browser half of verify-nocturne-local.sh: drives the local app that
-// `archestra dreamer serve` serves, with the Chromium that Playwright
+// `archestra nocturne serve` serves, with the Chromium that Playwright
 // installed, or its WebKit with NOCTURNE_BROWSER=webkit (the engine of the
 // app's window on macOS). Not a test of its own; the shell script starts the
 // server and reads the exit code.
@@ -125,15 +125,15 @@ async function runToEnd(page, sessions, { stopPast } = {}) {
   await page.getByRole("button", { name: "Stop" }).waitFor();
   const deadline = Date.now() + (mode === "real" ? 45 : 3) * 60_000;
   for (;;) {
-    const { body: runs } = await api(page, "GET", "/api/dreamer/runs");
+    const { body: runs } = await api(page, "GET", "/api/nocturne/runs");
     const run = runs[0];
     if (run.status !== "running" && run.status !== "queued") return run;
     if (stopPast !== undefined && (run.costUsd ?? 0) > stopPast) {
-      await api(page, "POST", `/api/dreamer/runs/${run.id}/stop`);
+      await api(page, "POST", `/api/nocturne/runs/${run.id}/stop`);
       notes.push(`stopped the run at $${run.costUsd}: past $${stopPast}`);
     }
     if (Date.now() > deadline) {
-      await api(page, "POST", `/api/dreamer/runs/${run.id}/stop`);
+      await api(page, "POST", `/api/nocturne/runs/${run.id}/stop`);
       throw new Error("the run did not end in time; stopped it");
     }
     await page.waitForTimeout(2000);
@@ -165,7 +165,7 @@ async function pickModel(page, label, id) {
 }
 
 async function fillSettings(page, { key, models, repos, sessionsDir }) {
-  await page.goto(`${origin}/dreamer?tab=settings`);
+  await page.goto(`${origin}/nocturne?tab=settings`);
   const replace = page.getByRole("button", { name: "Replace" });
   await page.getByLabel("OpenRouter key").waitFor();
   if ((await replace.count()) > 0) await replace.click();
@@ -212,7 +212,7 @@ async function fake() {
   const repo = path.join(home, "code/nocturne-demo");
   const keyFile = path.join(home, ".archestra/local/nocturne/openrouter.key");
   await check("settings save, survive a reload and never show the key", async () => {
-    const before = await api(main, "GET", "/api/dreamer/settings");
+    const before = await api(main, "GET", "/api/nocturne/settings");
     if (before.body.hasKey !== false) throw new Error("a fresh home says a key is saved");
     if (existsSync(keyFile)) throw new Error("a fresh home has a key file");
     await fillSettings(main, { key: fakeKey, models, repos: [repo] });
@@ -230,66 +230,66 @@ async function fake() {
     if ((await main.getByLabel("OpenRouter key").inputValue()) !== "") throw new Error("the key field is filled");
     await main.getByText("Saved on this computer only.", { exact: true }).waitFor();
     if ((await main.content()).includes(fakeKey)) throw new Error("the page has the key");
-    const { body } = await api(main, "GET", "/api/dreamer/settings");
+    const { body } = await api(main, "GET", "/api/nocturne/settings");
     if (JSON.stringify(body).includes(fakeKey)) throw new Error("the API returns the key");
   });
 
   await check("a run reaches done", async () => {
-    await main.goto(`${origin}/dreamer`);
+    await main.goto(`${origin}/nocturne`);
     const run = await runToEnd(main, 20);
     if (run.status !== "done") throw new Error(`run ended ${run.status}: ${run.error}`);
     await main.getByText(/#1 · Done/).waitFor();
   });
 
   await check("the list says team proposals are view only here", async () => {
-    await main.goto(`${origin}/dreamer`);
+    await main.goto(`${origin}/nocturne`);
     await main.getByText("Team proposals can't be applied from here yet.").waitFor();
     await main.getByText("View only").first().waitFor();
     await main.getByRole("button", { name: "Apply", exact: true }).first().waitFor();
   });
 
-  const { body: proposals } = await api(main, "GET", "/api/dreamer/proposals");
+  const { body: proposals } = await api(main, "GET", "/api/nocturne/proposals");
   const personal = proposals.find((p) => p.scope === "personal");
   const team = proposals.find((p) => p.scope === "team");
 
   await check("runs, insights, records and proposals lists, one of each opened, trajectories", async () => {
-    await main.goto(`${origin}/dreamer`);
+    await main.goto(`${origin}/nocturne`);
     await main.getByRole("link", { name: /CLAUDE\.md|AGENTS\.md/ }).first().waitFor({ timeout: 15000 }).catch(async () => {
       await main.getByRole("row").nth(1).waitFor();
     });
     await main.getByRole("row").nth(1).click();
-    await main.waitForURL(/\/dreamer\/proposals\//);
-    await main.goto(`${origin}/dreamer?tab=insights`);
+    await main.waitForURL(/\/nocturne\/proposals\//);
+    await main.goto(`${origin}/nocturne?tab=insights`);
     await main.getByRole("row").nth(1).click();
-    await main.waitForURL(/\/dreamer\/insights\//);
-    await main.goto(`${origin}/dreamer?tab=records`);
+    await main.waitForURL(/\/nocturne\/insights\//);
+    await main.goto(`${origin}/nocturne?tab=records`);
     await main.getByRole("row").nth(1).click();
-    await main.waitForURL(/\/dreamer\/records\//);
-    await main.goto(`${origin}/dreamer`);
+    await main.waitForURL(/\/nocturne\/records\//);
+    await main.goto(`${origin}/nocturne`);
     await main.getByRole("link", { name: "Trajectories" }).click();
     await main.waitForURL(/\/trajectories/);
     await main.getByText(/submit_proposal|turn/i).first().waitFor();
-    const { body: runs } = await api(main, "GET", "/api/dreamer/runs");
+    const { body: runs } = await api(main, "GET", "/api/nocturne/runs");
     if (runs.length < 1) throw new Error("no runs");
   });
 
   await check("rate a proposal good, then bad with feedback", async () => {
-    await main.goto(`${origin}/dreamer/proposals/${team.id}`);
+    await main.goto(`${origin}/nocturne/proposals/${team.id}`);
     await main.getByRole("button", { name: "Good" }).click();
     await main.getByRole("button", { name: "Save" }).click();
-    await main.waitForResponse((r) => r.url().endsWith("/api/dreamer/labels") && r.status() === 200);
-    let { body } = await api(main, "GET", `/api/dreamer/proposals/${team.id}`);
+    await main.waitForResponse((r) => r.url().endsWith("/api/nocturne/labels") && r.status() === 200);
+    let { body } = await api(main, "GET", `/api/nocturne/proposals/${team.id}`);
     if (body.label?.label !== "good") throw new Error(`label is ${JSON.stringify(body.label)}`);
     await main.getByRole("button", { name: "Bad" }).click();
     await main.getByLabel("Feedback").fill("Too broad for this repository.");
     await main.getByRole("button", { name: "Save" }).click();
-    await main.waitForResponse((r) => r.url().endsWith("/api/dreamer/labels") && r.status() === 200);
-    ({ body } = await api(main, "GET", `/api/dreamer/proposals/${team.id}`));
+    await main.waitForResponse((r) => r.url().endsWith("/api/nocturne/labels") && r.status() === 200);
+    ({ body } = await api(main, "GET", `/api/nocturne/proposals/${team.id}`));
     if (body.label?.label !== "bad") throw new Error(`label is ${JSON.stringify(body.label)}`);
   });
 
   await check("a repository proposal has no Apply", async () => {
-    await main.goto(`${origin}/dreamer/proposals/${team.id}`);
+    await main.goto(`${origin}/nocturne/proposals/${team.id}`);
     await main.getByText(/not applied from here/).waitFor();
     if ((await main.getByRole("button", { name: /Apply|pull request/ }).count()) > 0) {
       throw new Error("an Apply button is there");
@@ -299,11 +299,11 @@ async function fake() {
   const claude = path.join(home, ".claude/CLAUDE.md");
   const before = readFileSync(claude, "utf8");
   const history = () =>
-    execFileSync("git", ["-C", path.join(home, ".archestra/dreamer/history"), "log", "--format=%s"], {
+    execFileSync("git", ["-C", path.join(home, ".archestra/nocturne/history"), "log", "--format=%s"], {
       encoding: "utf8",
     });
   await check("apply a personal proposal: the file and the history commit", async () => {
-    await main.goto(`${origin}/dreamer/proposals/${personal.id}`);
+    await main.goto(`${origin}/nocturne/proposals/${personal.id}`);
     await main.getByRole("button", { name: "Apply on my computer" }).click();
     await main.getByText(/Applied on/).waitFor();
     const after = readFileSync(claude, "utf8");
@@ -318,19 +318,19 @@ async function fake() {
   });
 
   // Screenshots before the record goes, so every page has one.
-  const { body: insights } = await api(main, "GET", "/api/dreamer/insights");
-  const { body: records } = await api(main, "GET", "/api/dreamer/records");
-  const { body: runs } = await api(main, "GET", "/api/dreamer/runs");
+  const { body: insights } = await api(main, "GET", "/api/nocturne/insights");
+  const { body: records } = await api(main, "GET", "/api/nocturne/records");
+  const { body: runs } = await api(main, "GET", "/api/nocturne/runs");
   const pages = {
-    proposals: "/dreamer",
-    insights: "/dreamer?tab=insights",
-    records: "/dreamer?tab=records",
-    settings: "/dreamer?tab=settings",
-    "proposal-personal": `/dreamer/proposals/${personal.id}`,
-    "proposal-team": `/dreamer/proposals/${team.id}`,
-    insight: `/dreamer/insights/${insights[0].id}`,
-    record: `/dreamer/records/${records.data[0].id}`,
-    trajectories: `/dreamer/runs/${runs[0].id}/trajectories`,
+    proposals: "/nocturne",
+    insights: "/nocturne?tab=insights",
+    records: "/nocturne?tab=records",
+    settings: "/nocturne?tab=settings",
+    "proposal-personal": `/nocturne/proposals/${personal.id}`,
+    "proposal-team": `/nocturne/proposals/${team.id}`,
+    insight: `/nocturne/insights/${insights[0].id}`,
+    record: `/nocturne/records/${records.data[0].id}`,
+    trajectories: `/nocturne/runs/${runs[0].id}/trajectories`,
   };
   await check("a screenshot of every page, light and dark, 1440 and 390 wide", async () => {
     for (const colorScheme of ["light", "dark"]) {
@@ -342,7 +342,7 @@ async function fake() {
         const shot = await shotContext.newPage();
         // The session token of the signed-in tab: a new link is not needed.
         const token = await main.evaluate(() => JSON.stringify({ ...sessionStorage }));
-        await shot.goto(`${origin}/dreamer?tab=settings`);
+        await shot.goto(`${origin}/nocturne?tab=settings`);
         await shot.evaluate((saved) => {
           for (const [key, value] of Object.entries(JSON.parse(saved))) sessionStorage.setItem(key, value);
         }, token);
@@ -358,21 +358,21 @@ async function fake() {
 
   await check("delete a record", async () => {
     const id = records.data[0].id;
-    await main.goto(`${origin}/dreamer/records/${id}`);
+    await main.goto(`${origin}/nocturne/records/${id}`);
     await main.getByRole("button", { name: "Delete record" }).click();
     await main.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await main.waitForURL(/tab=records/);
-    const { status } = await api(main, "GET", `/api/dreamer/records/${id}`);
+    const { status } = await api(main, "GET", `/api/nocturne/records/${id}`);
     if (status !== 404) throw new Error(`the record answers ${status}`);
   });
 
   await check("stop a second run midway", async () => {
-    await main.goto(`${origin}/dreamer`);
+    await main.goto(`${origin}/nocturne`);
     await main.getByRole("button", { name: "Run" }).first().click();
     await main.getByRole("menuitem", { name: "Last 20 sessions" }).click();
     await main.getByRole("button", { name: "Stop" }).click();
     await main.getByText(/#2 · Failed: stopped/).waitFor();
-    const { body } = await api(main, "GET", "/api/dreamer/runs");
+    const { body } = await api(main, "GET", "/api/nocturne/runs");
     if (body[0].status !== "failed" || body[0].error !== "stopped") {
       throw new Error(`run 2 is ${body[0].status}: ${body[0].error}`);
     }
@@ -399,12 +399,12 @@ async function real() {
   await shoot(main, "real-settings");
   let run;
   await check("a run over the 5 newest sessions reaches done", async () => {
-    await main.goto(`${origin}/dreamer`);
+    await main.goto(`${origin}/nocturne`);
     run = await runToEnd(main, 5, { stopPast: 2 });
     if (run.status !== "done") throw new Error(`run ended ${run.status}: ${run.error}`);
   });
   if (run) {
-    const { body: records } = await api(main, "GET", "/api/dreamer/records");
+    const { body: records } = await api(main, "GET", "/api/nocturne/records");
     const cost = run.costUsd;
     notes.push(
       `run #${run.seq}: ${run.status}, ${run.sessionsMined} sessions mined, ${run.callsDone} calls, ${records.pagination?.total ?? 0} records, cost ${cost === null ? "unknown" : `$${cost.toFixed(4)}`}`,

@@ -392,7 +392,7 @@ fn show(home: &Path) -> io::Result<()> {
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || proposals.ask_again());
+    super::nocturne_watch::start(home, move || proposals.ask_again());
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
     // SAFETY: as above, with the beat of a pulse.

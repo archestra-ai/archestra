@@ -22,7 +22,7 @@ pub use nocturne::Applier;
 pub use server::{App, Launcher, Options, Server, ServerInfo, StartError};
 
 /// The model access and session filter of a run, as `Options` takes them.
-pub use dreamer_local::llm::ModelAccess;
-pub use dreamer_local::pipeline::SessionFilter;
+pub use nocturne_local::llm::ModelAccess;
+pub use nocturne_local::pipeline::SessionFilter;
 /// What an [`Applier`] gets: a proposal with the insights it cites.
-pub use dreamer_local::store::types::ProposalDetail;
+pub use nocturne_local::store::types::ProposalDetail;

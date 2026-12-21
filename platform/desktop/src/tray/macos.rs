@@ -457,7 +457,7 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || proposals.ask_again());
+    super::nocturne_watch::start(home, move || proposals.ask_again());
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
     // run loop keeps the timer. In the common modes: it fires while the

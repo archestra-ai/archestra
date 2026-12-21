@@ -64,7 +64,7 @@ function bindings(overrides: Partial<PortBindings> = {}): PortBindings {
     selfServiceInclude: unused,
     ownedResourceHandoff: unused,
     chatOpsMessageReplay: unused,
-    dreamerRun: unused,
+    nocturneRun: unused,
     archivedLogContent: unused,
     ...overrides,
   };

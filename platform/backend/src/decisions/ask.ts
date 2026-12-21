@@ -1,6 +1,6 @@
 /**
  * Typed System One questions for callers that own their key outright, such as
- * Dreamer: ask yes/no (`noul`) and graded (`score`) questions about a state
+ * Nocturne: ask yes/no (`noul`) and graded (`score`) questions about a state
  * and get back probabilities, never text. Every call goes through the
  * caller's own circuit breaker.
  */
@@ -22,7 +22,7 @@ export interface DecisionAsk<T> {
   baseUrl: string | null;
   state: DecisionState;
   questions: DecisionQuestions;
-  /** Reads and checks the answers, by question name; Dreamer's are the dreamer core's. */
+  /** Reads and checks the answers, by question name; Nocturne's are the nocturne core's. */
   parseAnswers: (answers: Record<string, unknown>) => AnswersParse<T>;
   timeoutMs: number;
   signal?: AbortSignal;

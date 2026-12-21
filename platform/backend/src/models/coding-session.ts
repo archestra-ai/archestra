@@ -181,7 +181,7 @@ class CodingSessionModel {
   }
 
   /**
-   * The sessions a dreamer run reviews: each person's newest `limit` (all
+   * The sessions a nocturne run reviews: each person's newest `limit` (all
    * when `limit` is null) whose transcript arrived, newest first.
    */
   static async findForRun(
@@ -215,7 +215,7 @@ class CodingSessionModel {
     }));
   }
 
-  /** A session as the dreamer's review reads it, with its transcript's bytes. */
+  /** A session as the nocturne's review reads it, with its transcript's bytes. */
   static async findForMining(id: string) {
     const sessions = schema.codingSessionsTable;
     const files = schema.codingSessionFilesTable;

@@ -21,7 +21,7 @@ import { LOCAL_SESSION_STORAGE_KEY, startLocalSession } from "./local-session";
  * The local app against the local server's own responses
  * (`archestra-rs/local-server/tests/fixtures/responses`, written by its route
  * test from a run of its fake model): every page opens, and it asks for
- * nothing outside `/api/dreamer/`.
+ * nothing outside `/api/nocturne/`.
  */
 const FIXTURES_DIR = path.resolve(
   import.meta.dirname,
@@ -39,19 +39,19 @@ const TRAJECTORY = "00000000-0000-4000-8000-000000000008";
 
 /** The fixture each GET answers with, by path. */
 const GETS: Record<string, string> = {
-  "/api/dreamer/runs": "runs",
-  "/api/dreamer/people": "people",
-  "/api/dreamer/proposals": "proposals",
-  [`/api/dreamer/proposals/${PERSONAL_PROPOSAL}`]: "proposal-personal",
-  [`/api/dreamer/proposals/${TEAM_PROPOSAL}`]: "proposal-team",
-  "/api/dreamer/insights": "insights",
-  [`/api/dreamer/insights/${INSIGHT}`]: "insight",
-  "/api/dreamer/records": "records",
-  [`/api/dreamer/records/${RECORD}`]: "record",
-  [`/api/dreamer/runs/${RUN_ID}/trajectories`]: "run-trajectories",
-  [`/api/dreamer/trajectories/${TRAJECTORY}`]: "trajectory",
-  "/api/dreamer/settings": "settings",
-  "/api/dreamer/models": "models",
+  "/api/nocturne/runs": "runs",
+  "/api/nocturne/people": "people",
+  "/api/nocturne/proposals": "proposals",
+  [`/api/nocturne/proposals/${PERSONAL_PROPOSAL}`]: "proposal-personal",
+  [`/api/nocturne/proposals/${TEAM_PROPOSAL}`]: "proposal-team",
+  "/api/nocturne/insights": "insights",
+  [`/api/nocturne/insights/${INSIGHT}`]: "insight",
+  "/api/nocturne/records": "records",
+  [`/api/nocturne/records/${RECORD}`]: "record",
+  [`/api/nocturne/runs/${RUN_ID}/trajectories`]: "run-trajectories",
+  [`/api/nocturne/trajectories/${TRAJECTORY}`]: "trajectory",
+  "/api/nocturne/settings": "settings",
+  "/api/nocturne/models": "models",
 };
 
 /** Every request the page made, as `METHOD path`. */
@@ -94,45 +94,45 @@ describe("the local app", () => {
       {},
       { timeout: 10_000 },
     );
-    expect(router.state.location.pathname).toBe("/dreamer");
+    expect(router.state.location.pathname).toBe("/nocturne");
     // One person: the filter is personal or team, and no count of people.
     expect(screen.getByRole("combobox", { name: "Whose" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
     screen.getByText("Team proposals can't be applied from here yet.");
 
     // A personal proposal can be applied on this computer.
-    await go(router, `/dreamer/proposals/${PERSONAL_PROPOSAL}`);
+    await go(router, `/nocturne/proposals/${PERSONAL_PROPOSAL}`);
     expect(
       await screen.findByRole("button", { name: "Apply on my computer" }),
     ).toBeEnabled();
 
     // A repository proposal shows its diff and target, and no Apply.
-    await go(router, `/dreamer/proposals/${TEAM_PROPOSAL}`);
+    await go(router, `/nocturne/proposals/${TEAM_PROPOSAL}`);
     await screen.findByText(/not applied from here/);
     expect(screen.getAllByText("AGENTS.md").length).toBeGreaterThan(0);
     expect(
       screen.queryByRole("button", { name: /Apply|pull request/ }),
     ).toBeNull();
 
-    await go(router, "/dreamer?tab=insights");
+    await go(router, "/nocturne?tab=insights");
     await screen.findAllByText("strict mode is set by hand");
     expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
 
-    await go(router, `/dreamer/insights/${INSIGHT}`);
+    await go(router, `/nocturne/insights/${INSIGHT}`);
     await screen.findAllByText("Each rerun sets the strict flag by hand.");
 
-    await go(router, "/dreamer?tab=records");
+    await go(router, "/nocturne?tab=records");
     await screen.findAllByText(/nocturne-demo/);
     // Whose a record is goes without saying.
     expect(screen.queryByRole("columnheader", { name: "Person" })).toBeNull();
 
-    await go(router, `/dreamer/records/${RECORD}`);
+    await go(router, `/nocturne/records/${RECORD}`);
     await screen.findAllByText("ran the suite without strict mode");
 
-    await go(router, `/dreamer/runs/${RUN_ID}/trajectories`);
+    await go(router, `/nocturne/runs/${RUN_ID}/trajectories`);
     await screen.findAllByText(/submit_proposal/);
 
-    await go(router, "/dreamer?tab=settings");
+    await go(router, "/nocturne?tab=settings");
     const key = await screen.findByLabelText("OpenRouter key");
     expect(key).toHaveValue("");
     expect(
@@ -141,14 +141,14 @@ describe("the local app", () => {
     screen.getByText("Saved on this computer only.");
 
     const outside = requests.filter(
-      (request) => !request.split(" ")[1].startsWith("/api/dreamer/"),
+      (request) => !request.split(" ")[1].startsWith("/api/nocturne/"),
     );
     expect(outside).toEqual([]);
-    expect(requests).not.toContain(`GET /api/dreamer/settings/repo-access`);
+    expect(requests).not.toContain(`GET /api/nocturne/settings/repo-access`);
   });
 
   it("has the app's sidebar with its own pages, and says it runs on this computer", async () => {
-    renderAt("/dreamer");
+    renderAt("/nocturne");
     const note = await screen.findByText("Local computer · single-user");
     const sidebar = note.closest("[data-sidebar=sidebar]");
     if (!(sidebar instanceof HTMLElement)) throw new Error("no sidebar");
@@ -225,11 +225,11 @@ describe("the local app", () => {
 
   it("signs out when the server refuses the session", async () => {
     server.use(
-      http.get(`${API_ORIGIN}/api/dreamer/runs`, () =>
+      http.get(`${API_ORIGIN}/api/nocturne/runs`, () =>
         HttpResponse.json({}, { status: 401 }),
       ),
     );
-    renderAt("/dreamer");
+    renderAt("/nocturne");
     await screen.findByText("This page is not signed in.", { exact: false });
   });
 });
@@ -251,7 +251,7 @@ describe("startLocalSession", () => {
           return HttpResponse.json({ token: "session-token" });
         },
       ),
-      http.get(`${API_ORIGIN}/api/dreamer/runs`, ({ request }) =>
+      http.get(`${API_ORIGIN}/api/nocturne/runs`, ({ request }) =>
         HttpResponse.json([], {
           status:
             request.headers.get("authorization") === "Bearer session-token"
@@ -260,7 +260,7 @@ describe("startLocalSession", () => {
         }),
       ),
     );
-    window.history.replaceState(null, "", "/dreamer?tab=insights&launch=once");
+    window.history.replaceState(null, "", "/nocturne?tab=insights&launch=once");
 
     expect(await startLocalSession()).toBe(true);
 
@@ -271,7 +271,7 @@ describe("startLocalSession", () => {
       "session-token",
     );
     const { response } = await archestraApiClient.get({
-      url: "/api/dreamer/runs",
+      url: "/api/nocturne/runs",
     });
     expect(response?.status).toBe(200);
   });

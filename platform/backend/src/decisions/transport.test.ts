@@ -112,7 +112,7 @@ describe("callDecisionModel", () => {
       },
     }));
 
-    const result = await call("dreamer", server.origin);
+    const result = await call("nocturne", server.origin);
 
     expect(result).toMatchObject({
       ok: true,
@@ -135,13 +135,13 @@ describe("callDecisionModel", () => {
     );
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      expect(await call("dreamer", server.origin)).toMatchObject({
+      expect(await call("nocturne", server.origin)).toMatchObject({
         ok: false,
         failure: { reason: "http", status: 503 },
       });
     }
     const asked = server.requests.length;
-    expect(await call("dreamer", server.origin)).toMatchObject({
+    expect(await call("nocturne", server.origin)).toMatchObject({
       ok: false,
       failure: { reason: "circuit_open" },
     });
@@ -151,8 +151,8 @@ describe("callDecisionModel", () => {
     expect(await call("auto-routing", server.origin)).toMatchObject({
       ok: true,
     });
-    // Dreamer's circuit stays open: the other caller's success is not its probe.
-    expect(await call("dreamer", server.origin)).toMatchObject({
+    // Nocturne's circuit stays open: the other caller's success is not its probe.
+    expect(await call("nocturne", server.origin)).toMatchObject({
       ok: false,
       failure: { reason: "circuit_open" },
     });
@@ -176,7 +176,7 @@ describe("callDecisionModel", () => {
         parseAnswers: (answers) => ({ ok: true, value: answers }),
         timeoutMs: 5_000,
         signal,
-        breaker: { caller: "dreamer", scope: "key:cancel" },
+        breaker: { caller: "nocturne", scope: "key:cancel" },
       });
 
     for (let attempt = 0; attempt < 4; attempt++) {

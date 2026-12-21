@@ -19,7 +19,7 @@ use archestra_desktop::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_desktop::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_desktop::windowless::{End, WindowlessTerminal};
 use archestra_desktop::{
-    background, bridge, contexts, dreamer, install, links, rooms, sessions, startup_check, tray,
+    background, bridge, contexts, install, links, nocturne, rooms, sessions, startup_check, tray,
     uninstall, update,
 };
 use cli::{Command, Enabled, Invocation};
@@ -278,8 +278,8 @@ fn main() -> ExitCode {
             result => or_report(result),
         },
         Command::App => or_report(archestra_desktop::local::app()),
-        Command::Dreamer(command) => match dreamer::run(&command) {
-            Err(dreamer::DreamerError::Context(error)) => {
+        Command::Nocturne(command) => match nocturne::run(&command) {
+            Err(nocturne::NocturneError::Context(error)) => {
                 eprintln!("{error}");
                 ExitCode::from(error.exit().code())
             }

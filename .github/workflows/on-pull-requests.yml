@@ -655,13 +655,13 @@ jobs:
           ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm test:model-cleanup:postgres
 
-      - name: Real PostgreSQL dreamer evidence lock-order tests
+      - name: Real PostgreSQL nocturne evidence lock-order tests
         working-directory: ./platform/backend
         env:
           NODE_ENV: test
           ARCHESTRA_DATABASE_POOL_MAX: "16"
           ARCHESTRA_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
-        run: pnpm test:dreamer-locks:postgres
+        run: pnpm test:nocturne-locks:postgres
 
       - name: Real PostgreSQL deadlock retry tests
         working-directory: ./platform/backend
@@ -1169,8 +1169,8 @@ jobs:
             rustup show
             pnpm exec turbo build --filter="@backend^..."
           }
-          # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
-          (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
+          # The Nocturne's curator agent: a plain binary the backend spawns, not a package.
+          (cd archestra-rs && cargo build --release --locked -p nocturne-curator-agent)
 
       - name: Download the nightly backend coverage map
         if: needs.backend-coverage-map.outputs.available == 'true'
@@ -1204,8 +1204,8 @@ jobs:
         run: |
           node ../.github/scripts/verify-backend-napi.cjs
           tar -czf /tmp/backend-test-napi.tar.gz backend-test-files \
-            archestra-rs/{app-runtime-rs,dreamer-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node \
-            archestra-rs/target/release/dreamer-curator-agent
+            archestra-rs/{app-runtime-rs,nocturne-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node \
+            archestra-rs/target/release/nocturne-curator-agent
           echo "artifact-name=backend-test-napi-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       # A same-run artifact works even on a cold cache. Merge-group cache

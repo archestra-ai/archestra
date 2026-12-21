@@ -131,7 +131,7 @@ function guardedPathname(pathname: string) {
  * Redesigned pages outside Settings that open to the same readers as their
  * old page, each with the pages under it.
  */
-const GUARDED_AS_OLD_PAGE = ["/usage", "/openappa", "/dreamer"];
+const GUARDED_AS_OLD_PAGE = ["/usage", "/openappa", "/nocturne"];
 
 /** New chat and a conversation; not the other pages under /chat. */
 function isOptimisticChatPath(pathname: string) {

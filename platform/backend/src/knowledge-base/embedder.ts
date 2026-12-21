@@ -711,7 +711,7 @@ async function embedRaw(
 }
 
 /**
- * One provider call for a batch of Dreamer texts, and its redacted row: the
+ * One provider call for a batch of Nocturne texts, and its redacted row: the
  * vectors that came back by index. A failed call, or a failed part of one,
  * leaves its indexes out.
  */
@@ -764,7 +764,7 @@ async function embedAttempt(
             inputs: inputs.length,
             answered: answered.size,
           },
-          "[Dreamer] An embedding call failed",
+          "[Nocturne] An embedding call failed",
         );
       }
     },
@@ -818,7 +818,7 @@ function isUsableVector(vector: number[]): boolean {
 }
 
 const NOT_STORED =
-  "(The dreamer does not keep the text of its calls: it holds what people did in their sessions.)";
+  "(The nocturne does not keep the text of its calls: it holds what people did in their sessions.)";
 
 function describeZeroChunkDocuments(
   documents: Array<{ documentId: string; title: string }>,

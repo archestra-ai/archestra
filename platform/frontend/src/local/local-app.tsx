@@ -46,12 +46,12 @@ export async function createLocalRouter() {
 }
 
 /**
- * The routes of the local app: `/dreamer` and below, and `/connection`;
+ * The routes of the local app: `/nocturne` and below, and `/connection`;
  * `/` opens Nocturne.
  */
 export function localRoutes(): RouteObject[] {
   const pages = pageRoutes({
-    ...(import.meta.glob("../app/dreamer/**/{page,layout}.tsx") as Record<
+    ...(import.meta.glob("../app/nocturne/**/{page,layout}.tsx") as Record<
       string,
       RouteModule
     >),
@@ -69,7 +69,7 @@ export function localRoutes(): RouteObject[] {
         {
           ErrorBoundary: LocalErrorPage,
           children: [
-            { index: true, element: <Navigate to="/dreamer" replace /> },
+            { index: true, element: <Navigate to="/nocturne" replace /> },
             ...pages,
             { path: "*", Component: LocalNotFound },
           ],
@@ -192,7 +192,7 @@ function LocalNotFound() {
       <div className="flex max-w-md flex-col items-center gap-3 text-center">
         <h1 className="text-xl font-semibold">Page not found</h1>
         <Button asChild variant="outline">
-          <Link href="/dreamer">Go to Nocturne</Link>
+          <Link href="/nocturne">Go to Nocturne</Link>
         </Button>
       </div>
     </div>

@@ -406,15 +406,15 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   { kind: "route", value: "/api/rooms/:roomId/messages" },
   { kind: "route", value: "/api/rooms/:roomId/messages/:seq/close" },
   { kind: "route", value: "/api/rooms/:roomId/files" },
-  // Dreamer is not audited (audited:false in AUDIT_DECISIONS), except the
+  // Nocturne is not audited (audited:false in AUDIT_DECISIONS), except the
   // admin settings: whose repositories the GitHub App reads, the steering
   // every Curator reads and the key every decision spends.
   {
     kind: "prefix",
-    value: "/api/dreamer/",
+    value: "/api/nocturne/",
     exceptRoutes: [
-      "/api/dreamer/settings/repo-access",
-      "/api/dreamer/settings/admin",
+      "/api/nocturne/settings/repo-access",
+      "/api/nocturne/settings/admin",
     ],
   },
   { kind: "route", value: "/api/apps/:appId/diagnostics" },

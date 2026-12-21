@@ -9,7 +9,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use dreamer_core::{Role, Session};
+use nocturne_core::{Role, Session};
 
 use super::store::{Entry, Scanned, SeenFile, Store};
 use crate::agent_files::sessions::{self, SessionFiles};
@@ -147,7 +147,7 @@ fn describe(home: &Path, found: &SessionFiles, folders: &mut Folders) -> Scanned
         cwd: session.cwd,
         title,
         repo: folder.repo.clone(),
-        project: dreamer_core::project(&folder.repo),
+        project: nocturne_core::project(&folder.repo),
         checkout: folder.checkout.clone(),
         started_at: session.start,
         ended_at: session.end,

@@ -368,26 +368,26 @@ impl Api {
         Ok(self.read::<Missing>(&bytes)?.missing)
     }
 
-    /// The person's personal Dreamer proposals that this program applies
+    /// The person's personal Nocturne proposals that this program applies
     /// to their own files and that are not applied yet:
-    /// `GET /api/dreamer-device/proposals`.
-    pub(crate) async fn dreamer_proposals(
+    /// `GET /api/nocturne-device/proposals`.
+    pub(crate) async fn nocturne_proposals(
         &self,
-    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
-        let url = format!("{}/api/dreamer-device/proposals", self.base_url);
+    ) -> Result<Vec<crate::nocturne::change::Proposal>, ApiError> {
+        let url = format!("{}/api/nocturne-device/proposals", self.base_url);
         let bytes = self
             .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
             .await?;
         self.read(&bytes)
     }
 
-    /// The team's Dreamer proposals that are up for review, to show them:
-    /// `GET /api/dreamer-device/proposals/team`. An Archestra older than the
+    /// The team's Nocturne proposals that are up for review, to show them:
+    /// `GET /api/nocturne-device/proposals/team`. An Archestra older than the
     /// route answers 404.
-    pub(crate) async fn dreamer_team_proposals(
+    pub(crate) async fn nocturne_team_proposals(
         &self,
-    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
-        let url = format!("{}/api/dreamer-device/proposals/team", self.base_url);
+    ) -> Result<Vec<crate::nocturne::change::Proposal>, ApiError> {
+        let url = format!("{}/api/nocturne-device/proposals/team", self.base_url);
         let bytes = self
             .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
             .await?;
@@ -395,13 +395,13 @@ impl Api {
     }
 
     /// Has Archestra open the pull request of a team proposal, and returns
-    /// how that went: `PUT /api/dreamer-device/proposals/{id}/pull-request`.
-    pub(crate) async fn put_dreamer_pull_request(
+    /// how that went: `PUT /api/nocturne-device/proposals/{id}/pull-request`.
+    pub(crate) async fn put_nocturne_pull_request(
         &self,
         id: &str,
-    ) -> Result<crate::dreamer::change::Apply, ApiError> {
+    ) -> Result<crate::nocturne::change::Apply, ApiError> {
         let url = format!(
-            "{}/api/dreamer-device/proposals/{id}/pull-request",
+            "{}/api/nocturne-device/proposals/{id}/pull-request",
             self.base_url
         );
         let bytes = self
@@ -413,13 +413,13 @@ impl Api {
     /// The proposals whose Apply button was clicked and that wait for this
     /// computer, as soon as one does: a long poll of at most `wait`, which
     /// Archestra may hold for less. Empty when the wait ended with none:
-    /// `GET /api/dreamer-device/proposals/waiting`.
-    pub(crate) async fn dreamer_waiting(
+    /// `GET /api/nocturne-device/proposals/waiting`.
+    pub(crate) async fn nocturne_waiting(
         &self,
         wait: Duration,
-    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+    ) -> Result<Vec<crate::nocturne::change::Proposal>, ApiError> {
         let url = format!(
-            "{}/api/dreamer-device/proposals/waiting?timeout_ms={}",
+            "{}/api/nocturne-device/proposals/waiting?timeout_ms={}",
             self.base_url,
             wait.as_millis()
         );
@@ -434,30 +434,33 @@ impl Api {
     }
 
     /// Says how the apply of a proposal went: done, or failed with why.
-    pub(crate) async fn put_dreamer_apply(
+    pub(crate) async fn put_nocturne_apply(
         &self,
         id: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        self.put_dreamer_report(id, "apply", error).await
+        self.put_nocturne_report(id, "apply", error).await
     }
 
     /// Says how the undo of a proposal went: done, or failed with why.
-    pub(crate) async fn put_dreamer_undo(
+    pub(crate) async fn put_nocturne_undo(
         &self,
         id: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        self.put_dreamer_report(id, "undo", error).await
+        self.put_nocturne_report(id, "undo", error).await
     }
 
-    async fn put_dreamer_report(
+    async fn put_nocturne_report(
         &self,
         id: &str,
         what: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        let url = format!("{}/api/dreamer-device/proposals/{id}/{what}", self.base_url);
+        let url = format!(
+            "{}/api/nocturne-device/proposals/{id}/{what}",
+            self.base_url
+        );
         let json = serde_json::to_vec(&serde_json::json!({
             "state": if error.is_some() { "failed" } else { "done" },
             "error": error,

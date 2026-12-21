@@ -141,22 +141,22 @@ export { default as costExportsTable } from "./cost-export";
 export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
-export { default as dreamerAppliesTable } from "./dreamer-apply";
+export { default as nocturneAppliesTable } from "./nocturne-apply";
 export {
-  dreamerCuratorTrajectoriesTable,
-  dreamerCuratorTurnsTable,
-} from "./dreamer-curator-trajectory";
-export { default as dreamerInsightsTable } from "./dreamer-insight";
-export { default as dreamerInsightEntriesTable } from "./dreamer-insight-entry";
-export { default as dreamerLabelsTable } from "./dreamer-label";
-export { default as dreamerMinerBatchesTable } from "./dreamer-miner-batch";
-export { default as dreamerProposalsTable } from "./dreamer-proposal";
-export { default as dreamerProposalInsightsTable } from "./dreamer-proposal-insight";
-export { default as dreamerRecordsTable } from "./dreamer-record";
-export { default as dreamerRunsTable } from "./dreamer-run";
-export { default as dreamerSettingsTable } from "./dreamer-settings";
-export { default as dreamerUserSettingsTable } from "./dreamer-user-settings";
-export { default as dreamerTombstonesTable } from "./dreamer-tombstone";
+  nocturneCuratorTrajectoriesTable,
+  nocturneCuratorTurnsTable,
+} from "./nocturne-curator-trajectory";
+export { default as nocturneInsightsTable } from "./nocturne-insight";
+export { default as nocturneInsightEntriesTable } from "./nocturne-insight-entry";
+export { default as nocturneLabelsTable } from "./nocturne-label";
+export { default as nocturneMinerBatchesTable } from "./nocturne-miner-batch";
+export { default as nocturneProposalsTable } from "./nocturne-proposal";
+export { default as nocturneProposalInsightsTable } from "./nocturne-proposal-insight";
+export { default as nocturneRecordsTable } from "./nocturne-record";
+export { default as nocturneRunsTable } from "./nocturne-run";
+export { default as nocturneSettingsTable } from "./nocturne-settings";
+export { default as nocturneUserSettingsTable } from "./nocturne-user-settings";
+export { default as nocturneTombstonesTable } from "./nocturne-tombstone";
 export { default as encryptionKeyCanariesTable } from "./encryption-key-canary";
 export { default as environmentsTable } from "./environment";
 export { default as environmentDefaultUserLimitsTable } from "./environment-default-user-limits";

@@ -75,7 +75,7 @@ pub struct Manifest {
     /// each setup has a token of its own.
     #[serde(default)]
     pub cli_grant: bool,
-    /// The MCP bridge, the session uploads and the Dreamer polls
+    /// The MCP bridge, the session uploads and the Nocturne polls
     /// authenticate with the `connect` tokens of the CLI grant, and the
     /// device has no key of its own: one credential for everything. A
     /// deployment of before has no such field: there the device has a key.

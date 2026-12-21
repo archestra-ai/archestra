@@ -483,7 +483,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || {
+    super::nocturne_watch::start(home, move || {
         let _ = lock(&proposals.wake).send(());
     });
     info!("the tray icon runs");

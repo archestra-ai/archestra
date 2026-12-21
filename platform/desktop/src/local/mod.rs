@@ -3,17 +3,17 @@
 //! is its one area for now: runs over the person's own Claude Code sessions
 //! with their OpenRouter key, and personal proposals applied to their files.
 //!
-//! - `archestra dreamer serve`: the server in this process until Ctrl-C.
+//! - `archestra nocturne serve`: the server in this process until Ctrl-C.
 //! - `archestra app` ([`app`]): the page of the server that runs, in a
 //!   window of its own on macOS ([`window`]), in the browser on Linux.
-//! - `archestra dreamer run --local`: one run from the terminal, into the
+//! - `archestra nocturne run --local`: one run from the terminal, into the
 //!   same database, for scripts.
 //! - [`tray`]: the tray icon starts the server when it starts (macOS and
 //!   Linux) and opens it from its "Archestra" line: in the window on macOS.
 //!
 //! The server itself is `archestra-rs/local-server`; this module supplies
 //! what only this program has: the home folder, the skip list of the
-//! sessions, and the apply and undo of a proposal with the Dreamer history
+//! sessions, and the apply and undo of a proposal with the Nocturne history
 //! ([`applier`]). Unix only: on Windows each command says it is not there.
 
 #[cfg(unix)]
@@ -39,7 +39,7 @@ use std::process::ExitCode;
 pub const NOT_HERE: &str =
     "The local Archestra app is not available on Windows yet. Use Nocturne in your Archestra.";
 
-/// `archestra dreamer serve`.
+/// `archestra nocturne serve`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServeOptions {
     /// The port on 127.0.0.1; one the system picks when none.
@@ -52,7 +52,7 @@ pub struct ServeOptions {
     pub dev: DevOptions,
 }
 
-/// Where `archestra dreamer serve` opens its page.
+/// Where `archestra nocturne serve` opens its page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Open {
     /// In the window of `archestra app` on macOS; in the browser elsewhere.
@@ -64,7 +64,7 @@ pub enum Open {
     Nowhere,
 }
 
-/// `archestra dreamer run --local`.
+/// `archestra nocturne run --local`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunOptions {
     /// Only the newest this many session files.
@@ -78,7 +78,7 @@ pub struct RunOptions {
 /// refuses them in any other build.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DevOptions {
-    /// The scripted model of `dreamer-local`: no network, no spend.
+    /// The scripted model of `nocturne-local`: no network, no spend.
     pub fake_model: bool,
     /// How long each call of the scripted model takes, so that a run can be
     /// stopped midway.
@@ -178,10 +178,10 @@ fn model_access(
         // The key is still saved and read as a real run's is, so that the
         // settings page is tested on the real key file.
         return Ok(local_server::ModelAccess::Fake {
-            options: dreamer_local::fake::FakeOptions {
+            options: nocturne_local::fake::FakeOptions {
                 delay: std::time::Duration::from_millis(dev.fake_delay_ms),
             },
-            key_file: Some(dreamer_local::job::LocalPaths::under(data_dir).key_file),
+            key_file: Some(nocturne_local::job::LocalPaths::under(data_dir).key_file),
         });
     }
     #[cfg(not(feature = "dev-commands"))]
@@ -191,7 +191,7 @@ fn model_access(
         ));
     }
     Ok(local_server::ModelAccess::OpenRouter {
-        key_file: dreamer_local::job::LocalPaths::under(data_dir).key_file,
+        key_file: nocturne_local::job::LocalPaths::under(data_dir).key_file,
     })
 }
 
@@ -200,7 +200,7 @@ fn model_access(
 fn seed(home: &std::path::Path, dev: &DevOptions) -> Result<(), LocalError> {
     #[cfg(feature = "dev-commands")]
     if dev.fake_seed {
-        let seeded = dreamer_local::fake::seed(home)
+        let seeded = nocturne_local::fake::seed(home)
             .map_err(|error| LocalError::Start(format!("the synthetic home: {error}")))?;
         println!("Seeded the synthetic home: {}", seeded.repo.display());
     }

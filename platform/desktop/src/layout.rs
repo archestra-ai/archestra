@@ -30,7 +30,7 @@
 //! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
 //! ~/.archestra/tray/tray.sock              where it takes links (other systems)
 //! ~/.archestra/tray/tray.log               the log file of the tray icon
-//! ~/.archestra/local/archestra.db          the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
+//! ~/.archestra/local/nocturne.db           the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
 //! ~/.archestra/local/nocturne/openrouter.key  its model key; mode 0600, never in the database
 //! ~/.archestra/local/nocturne/runs/run-<UTC>-<id>/  the debug output of one local run
 //! ~/.archestra/local/server.json           the port of the running local server and what makes its launch links; mode 0600, removed when it stops
@@ -161,14 +161,14 @@ pub fn tray_program_path(home: &Path) -> PathBuf {
     tray_dir(home).join("tray.program")
 }
 
-/// The git repository of the files that Dreamer proposals changed here
-/// (`crate::dreamer::history`).
-pub fn dreamer_history_dir(home: &Path) -> PathBuf {
-    archestra_dir(home).join("dreamer").join("history")
+/// The git repository of the files that Nocturne proposals changed here
+/// (`crate::nocturne::history`).
+pub fn nocturne_history_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("nocturne").join("history")
 }
 
 /// The folder of the local app: its database, its model key and the debug
-/// output of its runs (`dreamer_local::job::LocalPaths`).
+/// output of its runs (`nocturne_local::job::LocalPaths`).
 pub fn local_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("local")
 }

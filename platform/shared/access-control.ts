@@ -674,14 +674,14 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
-  // The Dreamer proposals the `archestra` program shows and applies,
+  // The Nocturne proposals the `archestra` program shows and applies,
   // authenticated by its device key in the route.
-  [RouteId.GetDreamerDeviceProposals]: {},
-  [RouteId.GetDreamerDeviceTeamProposals]: {},
-  [RouteId.PutDreamerDevicePullRequest]: {},
-  [RouteId.GetDreamerDeviceWaitingProposals]: {},
-  [RouteId.PutDreamerDeviceApply]: {},
-  [RouteId.PutDreamerDeviceUndo]: {},
+  [RouteId.GetNocturneDeviceProposals]: {},
+  [RouteId.GetNocturneDeviceTeamProposals]: {},
+  [RouteId.PutNocturneDevicePullRequest]: {},
+  [RouteId.GetNocturneDeviceWaitingProposals]: {},
+  [RouteId.PutNocturneDeviceApply]: {},
+  [RouteId.PutNocturneDeviceUndo]: {},
   // Desktop devices. The program's own calls are public: registering the
   // device carries a connect token of its CLI grant, the program download and
   // its install scripts are not secret, and the tunnel endpoints authenticate
@@ -2254,41 +2254,41 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
-  // Dreamer: open to every member, where the deployment turns it on; the
+  // Nocturne: open to every member, where the deployment turns it on; the
   // models decide which items a caller sees.
-  [RouteId.GetDreamerRecords]: {},
-  [RouteId.GetDreamerRecord]: {},
-  [RouteId.StartDreamerRun]: {},
-  [RouteId.StopDreamerRun]: {},
-  [RouteId.GetDreamerRuns]: {},
-  [RouteId.GetDreamerRun]: {},
-  // Dreamer admins only (`DreamerCaller.admin`): trajectories quote sessions.
-  [RouteId.GetDreamerRunTrajectories]: {},
-  [RouteId.GetDreamerTrajectory]: {},
-  [RouteId.GetDreamerInsights]: {},
-  [RouteId.GetDreamerInsight]: {},
-  [RouteId.GetDreamerProposals]: {},
-  [RouteId.GetDreamerProposal]: {},
-  [RouteId.ApplyDreamerProposal]: {},
-  [RouteId.UndoDreamerProposal]: {},
-  [RouteId.PutDreamerLabel]: {},
-  [RouteId.DeleteDreamerLabel]: {},
+  [RouteId.GetNocturneRecords]: {},
+  [RouteId.GetNocturneRecord]: {},
+  [RouteId.StartNocturneRun]: {},
+  [RouteId.StopNocturneRun]: {},
+  [RouteId.GetNocturneRuns]: {},
+  [RouteId.GetNocturneRun]: {},
+  // Nocturne admins only (`NocturneCaller.admin`): trajectories quote sessions.
+  [RouteId.GetNocturneRunTrajectories]: {},
+  [RouteId.GetNocturneTrajectory]: {},
+  [RouteId.GetNocturneInsights]: {},
+  [RouteId.GetNocturneInsight]: {},
+  [RouteId.GetNocturneProposals]: {},
+  [RouteId.GetNocturneProposal]: {},
+  [RouteId.ApplyNocturneProposal]: {},
+  [RouteId.UndoNocturneProposal]: {},
+  [RouteId.PutNocturneLabel]: {},
+  [RouteId.DeleteNocturneLabel]: {},
   // Only the record's person may delete it; the service checks.
-  [RouteId.DeleteDreamerRecord]: {},
+  [RouteId.DeleteNocturneRecord]: {},
   // Deletes everyone's: organization admins only.
-  [RouteId.CleanDreamerData]: { organizationSettings: ["update"] },
-  [RouteId.GetDreamerSettings]: {},
-  [RouteId.GetDreamerPeople]: {},
-  [RouteId.PutDreamerSettings]: {},
+  [RouteId.CleanNocturneData]: { organizationSettings: ["update"] },
+  [RouteId.GetNocturneSettings]: {},
+  [RouteId.GetNocturnePeople]: {},
+  [RouteId.PutNocturneSettings]: {},
   // The Curator reads private repositories with an organization credential:
   // organization admins decide which App and which repositories.
-  [RouteId.GetDreamerRepoAccess]: { organizationSettings: ["read"] },
-  [RouteId.PutDreamerRepoAccess]: { organizationSettings: ["update"] },
+  [RouteId.GetNocturneRepoAccess]: { organizationSettings: ["read"] },
+  [RouteId.PutNocturneRepoAccess]: { organizationSettings: ["update"] },
   // Steering every Curator reads and the key every decision spends.
-  [RouteId.PutDreamerAdminSettings]: { organizationSettings: ["update"] },
+  [RouteId.PutNocturneAdminSettings]: { organizationSettings: ["update"] },
   // The caller's own steering; the route scopes it to the caller.
-  [RouteId.GetDreamerUserSettings]: {},
-  [RouteId.PutDreamerUserSettings]: {},
+  [RouteId.GetNocturneUserSettings]: {},
+  [RouteId.PutNocturneUserSettings]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.
@@ -2461,13 +2461,13 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
 
-  // Dreamer: open to every member, shown only where the deployment turns it
+  // Nocturne: open to every member, shown only where the deployment turns it
   // on.
-  "/dreamer": {},
-  "/dreamer/proposals/[id]": {},
-  "/dreamer/insights/[id]": {},
-  "/dreamer/records/[id]": {},
-  "/dreamer/runs/[id]/trajectories": {},
+  "/nocturne": {},
+  "/nocturne/proposals/[id]": {},
+  "/nocturne/insights/[id]": {},
+  "/nocturne/records/[id]": {},
+  "/nocturne/runs/[id]/trajectories": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

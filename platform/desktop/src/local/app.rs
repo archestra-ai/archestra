@@ -4,7 +4,7 @@
 //! The window is a process of its own: the tray icon's AppKit loop has the
 //! main thread of the tray, and the window's loop needs the main thread
 //! too. It loads the server that runs already, the tray's or `archestra
-//! dreamer serve`'s: it reads `~/.archestra/local/server.json`, asks that
+//! nocturne serve`'s: it reads `~/.archestra/local/server.json`, asks that
 //! server for a new launch token with the mint secret, and opens
 //! `http://127.0.0.1:<port>/?launch=…`. No token is ever on a command line
 //! or in the environment of a process.
@@ -33,17 +33,17 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AppError {
     #[error(
-        "The Archestra app is not running on this computer. Start it from the Archestra tray icon, or with `archestra dreamer serve`."
+        "The Archestra app is not running on this computer. Start it from the Archestra tray icon, or with `archestra nocturne serve`."
     )]
     NotRunning,
     #[error("cannot read {path}: {reason}")]
     Unreadable { path: String, reason: String },
     #[error(
-        "The Archestra app does not answer on port {0}. Start it again from the Archestra tray icon, or with `archestra dreamer serve`."
+        "The Archestra app does not answer on port {0}. Start it again from the Archestra tray icon, or with `archestra nocturne serve`."
     )]
     NotAnswering(u16),
     #[error(
-        "The Archestra app on port {port} did not make a link ({status}). Start it again from the Archestra tray icon, or with `archestra dreamer serve`."
+        "The Archestra app on port {port} did not make a link ({status}). Start it again from the Archestra tray icon, or with `archestra nocturne serve`."
     )]
     Refused { port: u16, status: u16 },
     #[error("Neither the window nor the browser opened. Open this link by hand, once:\n{0}")]
@@ -357,7 +357,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let error = launch_url(home.path()).await.unwrap_err();
         assert_eq!(error, AppError::NotRunning);
-        assert!(error.to_string().contains("archestra dreamer serve"));
+        assert!(error.to_string().contains("archestra nocturne serve"));
     }
 
     #[tokio::test]
@@ -412,7 +412,7 @@ mod tests {
         for url in [
             "http://127.0.0.1:4000",
             "http://127.0.0.1:4000/",
-            "http://127.0.0.1:4000/dreamer?tab=settings",
+            "http://127.0.0.1:4000/nocturne?tab=settings",
             "http://127.0.0.1:4000/?launch=ab",
             "http://127.0.0.1:4000#top",
             "about:blank",

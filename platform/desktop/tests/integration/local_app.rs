@@ -1,8 +1,8 @@
-//! `archestra dreamer serve`: the local app on a temp home, with the
+//! `archestra nocturne serve`: the local app on a temp home, with the
 //! scripted model of a build with `dev-commands` (no network, no spend).
 //! The real program, over HTTP: the launch link signs in once, a run fills
 //! the database, and Apply and Undo change `~/.claude/CLAUDE.md` with a
-//! commit in the Dreamer history.
+//! commit in the Nocturne history.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ impl Served {
     fn start(home: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_archestra"))
             .args([
-                "dreamer",
+                "nocturne",
                 "serve",
                 "--no-open",
                 "--fake-model",
@@ -138,7 +138,7 @@ async fn call(
 fn git_log(home: &Path) -> String {
     let output = Command::new("git")
         .arg("-C")
-        .arg(home.join(".archestra/dreamer/history"))
+        .arg(home.join(".archestra/nocturne/history"))
         .args(["log", "--format=%s"])
         .output()
         .expect("git runs");
@@ -168,7 +168,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     let (status, _) = call(
         &served,
         reqwest::Method::GET,
-        "/api/dreamer/runs",
+        "/api/nocturne/runs",
         None,
         None,
     )
@@ -217,7 +217,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     let (status, saved) = call(
         &served,
         reqwest::Method::PUT,
-        "/api/dreamer/settings",
+        "/api/nocturne/settings",
         token,
         Some(settings),
     )
@@ -237,7 +237,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     let (status, run) = call(
         &served,
         reqwest::Method::POST,
-        "/api/dreamer/runs",
+        "/api/nocturne/runs",
         token,
         Some(json!({ "sessions": 10 })),
     )
@@ -249,7 +249,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
         let (_, run) = call(
             &served,
             reqwest::Method::GET,
-            &format!("/api/dreamer/runs/{id}"),
+            &format!("/api/nocturne/runs/{id}"),
             token,
             None,
         )
@@ -266,7 +266,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     let (status, proposals) = call(
         &served,
         reqwest::Method::GET,
-        "/api/dreamer/proposals",
+        "/api/nocturne/proposals",
         token,
         None,
     )
@@ -288,7 +288,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     let (status, applied) = call(
         &served,
         reqwest::Method::POST,
-        &format!("/api/dreamer/proposals/{personal_id}/apply"),
+        &format!("/api/nocturne/proposals/{personal_id}/apply"),
         token,
         None,
     )
@@ -303,7 +303,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
         &served,
         reqwest::Method::POST,
         &format!(
-            "/api/dreamer/proposals/{}/apply",
+            "/api/nocturne/proposals/{}/apply",
             repository["id"].as_str().unwrap()
         ),
         token,
@@ -318,7 +318,7 @@ async fn serve_signs_in_once_runs_and_applies_and_undoes_a_personal_proposal() {
     let (status, undone) = call(
         &served,
         reqwest::Method::POST,
-        &format!("/api/dreamer/proposals/{personal_id}/undo"),
+        &format!("/api/nocturne/proposals/{personal_id}/undo"),
         token,
         None,
     )

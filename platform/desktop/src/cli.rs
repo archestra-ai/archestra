@@ -24,9 +24,9 @@ use archestra_desktop::connect::commands::{
 };
 use archestra_desktop::connect::plan::Part;
 use archestra_desktop::contexts::commands::ContextCommand;
-use archestra_desktop::dreamer::DreamerCommand;
 use archestra_desktop::install::InstallArgs;
 use archestra_desktop::local::{DevOptions, Open, RunOptions, ServeOptions};
+use archestra_desktop::nocturne::NocturneCommand;
 use archestra_desktop::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_desktop::sessions::SessionsCommand;
 use archestra_desktop::tray::TrayArgs;
@@ -642,7 +642,7 @@ const APP_HELP: &str = "\
 Usage: archestra app
 
 Opens the Archestra app that runs on this computer, the one that the tray
-icon serves or `archestra dreamer serve`: on macOS in a window of its own,
+icon serves or `archestra nocturne serve`: on macOS in a window of its own,
 titled Archestra; on Linux in the browser. With the window open already,
 that window comes to the front. It closes when the app stops.
 
@@ -651,17 +651,17 @@ Links to other sites open in the browser.
 Options:
   -h, --help        Show this text.";
 
-/// The line of the main help for `archestra dreamer`.
-const MAIN_HELP_DREAMER: &str =
-    "  dreamer <action>  Dreamer proposals: list yours or the team's, show one,
+/// The line of the main help for `archestra nocturne`.
+const MAIN_HELP_NOCTURNE: &str =
+    "  nocturne <action>  Nocturne proposals: list yours or the team's, show one,
                     or apply one: yours to your files here, the team's as
                     a pull request. `serve` opens Nocturne on this computer.
-                    Run `archestra dreamer --help`.";
+                    Run `archestra nocturne --help`.";
 
-const DREAMER_HELP: &str = "\
-Usage: archestra dreamer <action>
+const NOCTURNE_HELP: &str = "\
+Usage: archestra nocturne <action>
 
-Dreamer in Archestra reads your Claude Code sessions and proposes changes
+Nocturne in Archestra reads your Claude Code sessions and proposes changes
 to your setup. A personal proposal changes your own files in the home
 folder: ~/.claude/CLAUDE.md, or a skill in ~/.claude/skills. A team
 proposal changes a repo, with a pull request.
@@ -710,9 +710,9 @@ On this computer, with no Archestra (macOS and Linux):
   ~/.archestra/config.yaml leaves out stay out of these runs too.
 
 Each personal proposal you apply is a commit in the git repository
-~/.archestra/dreamer/history, with a copy of the files it changed. Your
+~/.archestra/nocturne/history, with a copy of the files it changed. Your
 own edits to those files are a commit before it. See what each proposal
-changed with `git -C ~/.archestra/dreamer/history log -p`.
+changed with `git -C ~/.archestra/nocturne/history log -p`.
 
 Options:
   -h, --help        Show this text.";
@@ -824,7 +824,7 @@ pub enum Command {
     },
     Rooms(RoomsArgs),
     Sessions(SessionsCommand),
-    Dreamer(DreamerCommand),
+    Nocturne(NocturneCommand),
     /// `archestra app`: the local app in its window.
     App,
     /// `archestra dev apply-plan <plan.json>`.
@@ -863,7 +863,7 @@ pub enum Help {
     Setup,
     Rooms,
     Sessions,
-    Dreamer,
+    Nocturne,
     App,
     #[cfg(feature = "dev-commands")]
     Dev,
@@ -892,7 +892,7 @@ impl Help {
             Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
             Self::Sessions => SESSIONS_HELP,
-            Self::Dreamer => DREAMER_HELP,
+            Self::Nocturne => NOCTURNE_HELP,
             Self::App => APP_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
@@ -918,7 +918,7 @@ impl Help {
             lines += &format!("{MAIN_HELP_ROOMS}\n");
         }
         lines += &format!("{MAIN_HELP_SESSIONS}\n");
-        lines += &format!("{MAIN_HELP_DREAMER}\n");
+        lines += &format!("{MAIN_HELP_NOCTURNE}\n");
         if cfg!(unix) {
             lines += &format!("{MAIN_HELP_APP}\n");
         }
@@ -952,7 +952,7 @@ pub enum CliError {
     #[error("{0}")]
     Sessions(String),
     #[error("{0}")]
-    Dreamer(String),
+    Nocturne(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -968,7 +968,7 @@ impl CliError {
             Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
             Self::Sessions(_) => Help::Sessions,
-            Self::Dreamer(_) => Help::Dreamer,
+            Self::Nocturne(_) => Help::Nocturne,
             Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -998,7 +998,7 @@ impl std::fmt::Display for Help {
             Self::Setup => SETUP,
             Self::Rooms => ROOMS,
             Self::Sessions => SESSIONS,
-            Self::Dreamer => DREAMER,
+            Self::Nocturne => NOCTURNE,
             Self::App => APP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
@@ -1025,7 +1025,7 @@ const SETUP: &str = "setup";
 const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const SESSIONS: &str = "sessions";
-const DREAMER: &str = "dreamer";
+const NOCTURNE: &str = "nocturne";
 const APP: &str = "app";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
@@ -1066,7 +1066,7 @@ pub fn parse(
         LINK => parse_link(arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
         SESSIONS => parse_sessions(arguments),
-        DREAMER => parse_dreamer(arguments),
+        NOCTURNE => parse_nocturne(arguments),
         APP => no_more_arguments(Help::App, Command::App, arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
@@ -1189,12 +1189,13 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     Ok(Invocation::Run(Command::Sessions(command)))
 }
 
-/// `archestra dreamer list [--team]|show <id>|apply <id>`.
-fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
-    let error = |text: String| Err(CliError::Dreamer(text));
+/// `archestra nocturne list [--team]|show <id>|apply <id>`.
+fn parse_nocturne(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Nocturne(text));
     let Some(action) = arguments.next() else {
         return error(
-            "`archestra dreamer` needs an action, for example `archestra dreamer list`".to_owned(),
+            "`archestra nocturne` needs an action, for example `archestra nocturne list`"
+                .to_owned(),
         );
     };
     let rest: Vec<String> = arguments.collect();
@@ -1203,11 +1204,11 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             .iter()
             .any(|argument| argument == "-h" || argument == "--help")
     {
-        return Ok(Invocation::Help(Help::Dreamer));
+        return Ok(Invocation::Help(Help::Nocturne));
     }
     if action == "serve" {
         return parse_local(&rest, true).map(|local| {
-            Invocation::Run(Command::Dreamer(DreamerCommand::Serve(ServeOptions {
+            Invocation::Run(Command::Nocturne(NocturneCommand::Serve(ServeOptions {
                 port: local.port,
                 open: local.open,
                 project: local.project,
@@ -1218,13 +1219,13 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
     if action == "run" {
         if !rest.iter().any(|argument| argument == "--local") {
             return error(
-                "`archestra dreamer run` needs --local: it runs on this computer, into the local app"
+                "`archestra nocturne run` needs --local: it runs on this computer, into the local app"
                     .to_owned(),
             );
         }
         let rest: Vec<String> = rest.into_iter().filter(|a| a != "--local").collect();
         return parse_local(&rest, false).map(|local| {
-            Invocation::Run(Command::Dreamer(DreamerCommand::RunLocal(RunOptions {
+            Invocation::Run(Command::Nocturne(NocturneCommand::RunLocal(RunOptions {
                 sessions: local.sessions,
                 project: local.project,
                 dev: local.dev,
@@ -1232,29 +1233,29 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         });
     }
     let command = match (action.as_str(), rest.as_slice()) {
-        ("list", []) => DreamerCommand::List,
-        ("list", [flag]) if flag == "--team" => DreamerCommand::ListTeam,
-        ("show", [id]) => DreamerCommand::Show { id: id.clone() },
-        ("apply", [id]) => DreamerCommand::Apply { id: id.clone() },
+        ("list", []) => NocturneCommand::List,
+        ("list", [flag]) if flag == "--team" => NocturneCommand::ListTeam,
+        ("show", [id]) => NocturneCommand::Show { id: id.clone() },
+        ("apply", [id]) => NocturneCommand::Apply { id: id.clone() },
         // For the tray icon only: not in the help.
-        ("tray-list", []) => DreamerCommand::TrayList,
-        ("watch", []) => DreamerCommand::Watch,
+        ("tray-list", []) => NocturneCommand::TrayList,
+        ("watch", []) => NocturneCommand::Watch,
         ("show" | "apply", []) => {
             return error(format!(
-                "`archestra dreamer {action}` needs the id of a proposal, as `archestra dreamer list` shows it"
+                "`archestra nocturne {action}` needs the id of a proposal, as `archestra nocturne list` shows it"
             ));
         }
         ("list" | "show" | "apply", [.., argument]) => {
             return error(format!(
-                "`archestra dreamer {action}` does not take {argument}"
+                "`archestra nocturne {action}` does not take {argument}"
             ));
         }
-        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+        _ => return error(format!("unknown action of `archestra nocturne`: {action}")),
     };
-    Ok(Invocation::Run(Command::Dreamer(command)))
+    Ok(Invocation::Run(Command::Nocturne(command)))
 }
 
-/// The flags of `archestra dreamer serve` (`serve`) and `run --local`.
+/// The flags of `archestra nocturne serve` (`serve`) and `run --local`.
 #[derive(Default)]
 struct LocalFlags {
     port: Option<u16>,
@@ -1266,7 +1267,7 @@ struct LocalFlags {
 
 fn parse_local(arguments: &[String], serve: bool) -> Result<LocalFlags, CliError> {
     let action = if serve { "serve" } else { "run --local" };
-    let error = |text: String| Err(CliError::Dreamer(text));
+    let error = |text: String| Err(CliError::Nocturne(text));
     let mut flags = LocalFlags::default();
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
@@ -1279,8 +1280,8 @@ fn parse_local(arguments: &[String], serve: bool) -> Result<LocalFlags, CliError
                 .clone()
                 .or_else(|| arguments.next().cloned())
                 .ok_or_else(|| {
-                    CliError::Dreamer(format!(
-                        "`archestra dreamer {action}` needs {what} after {name}"
+                    CliError::Nocturne(format!(
+                        "`archestra nocturne {action}` needs {what} after {name}"
                     ))
                 })
         };
@@ -1289,8 +1290,8 @@ fn parse_local(arguments: &[String], serve: bool) -> Result<LocalFlags, CliError
                 Ok(())
             } else {
                 let _ = flags;
-                Err(CliError::Dreamer(format!(
-                    "`archestra dreamer {action}` does not take {name}"
+                Err(CliError::Nocturne(format!(
+                    "`archestra nocturne {action}` does not take {name}"
                 )))
             }
         };
@@ -1323,7 +1324,7 @@ fn parse_local(arguments: &[String], serve: bool) -> Result<LocalFlags, CliError
             }
             _ => {
                 return error(format!(
-                    "`archestra dreamer {action}` does not take {argument}"
+                    "`archestra nocturne {action}` does not take {argument}"
                 ));
             }
         }
@@ -4046,53 +4047,53 @@ mod tests {
     }
 
     #[test]
-    fn dreamer_actions_parse_and_take_only_their_own_arguments() {
-        let dreamer = |command| Ok(Invocation::Run(Command::Dreamer(command)));
+    fn nocturne_actions_parse_and_take_only_their_own_arguments() {
+        let nocturne = |command| Ok(Invocation::Run(Command::Nocturne(command)));
         assert_eq!(
-            parse_strs(&["dreamer", "list"]),
-            dreamer(DreamerCommand::List)
+            parse_strs(&["nocturne", "list"]),
+            nocturne(NocturneCommand::List)
         );
         assert_eq!(
-            parse_strs(&["dreamer", "list", "--team"]),
-            dreamer(DreamerCommand::ListTeam)
+            parse_strs(&["nocturne", "list", "--team"]),
+            nocturne(NocturneCommand::ListTeam)
         );
         assert_eq!(
-            parse_strs(&["dreamer", "show", "3f2a9c1e"]),
-            dreamer(DreamerCommand::Show {
+            parse_strs(&["nocturne", "show", "3f2a9c1e"]),
+            nocturne(NocturneCommand::Show {
                 id: "3f2a9c1e".into()
             })
         );
         assert_eq!(
-            parse_strs(&["dreamer", "apply", "3f2a9c1e"]),
-            dreamer(DreamerCommand::Apply {
+            parse_strs(&["nocturne", "apply", "3f2a9c1e"]),
+            nocturne(NocturneCommand::Apply {
                 id: "3f2a9c1e".into()
             })
         );
-        for help in [&["dreamer", "--help"][..], &["dreamer", "apply", "-h"]] {
-            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Dreamer)));
+        for help in [&["nocturne", "--help"][..], &["nocturne", "apply", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Nocturne)));
         }
         assert!(
             Help::Main
                 .shown(Enabled::default())
-                .contains("dreamer <action>")
+                .contains("nocturne <action>")
         );
         for wrong in [
-            &["dreamer"][..],
-            &["dreamer", "run"],
-            &["dreamer", "apply"],
-            &["dreamer", "list", "--all"],
-            &["dreamer", "show", "a", "b"],
+            &["nocturne"][..],
+            &["nocturne", "run"],
+            &["nocturne", "apply"],
+            &["nocturne", "list", "--all"],
+            &["nocturne", "show", "a", "b"],
         ] {
             let error = parse_strs(wrong).expect_err("not a command");
-            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
-            assert_eq!(error.help(), Help::Dreamer);
+            assert!(matches!(error, CliError::Nocturne(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Nocturne);
         }
     }
     #[test]
     fn serve_and_run_local_parse_their_flags() {
         assert_eq!(
-            parse_strs(&["dreamer", "serve"]),
-            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
+            parse_strs(&["nocturne", "serve"]),
+            Ok(Invocation::Run(Command::Nocturne(NocturneCommand::Serve(
                 ServeOptions {
                     open: Open::Window,
                     ..ServeOptions::default()
@@ -4101,14 +4102,14 @@ mod tests {
         );
         assert_eq!(
             parse_strs(&[
-                "dreamer",
+                "nocturne",
                 "serve",
                 "--port",
                 "8123",
                 "--no-open",
                 "--project=archestra"
             ]),
-            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
+            Ok(Invocation::Run(Command::Nocturne(NocturneCommand::Serve(
                 ServeOptions {
                     port: Some(8123),
                     open: Open::Nowhere,
@@ -4118,28 +4119,28 @@ mod tests {
             ))))
         );
         assert_eq!(
-            parse_strs(&["dreamer", "run", "--local", "--sessions", "5"]),
-            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::RunLocal(
-                RunOptions {
+            parse_strs(&["nocturne", "run", "--local", "--sessions", "5"]),
+            Ok(Invocation::Run(Command::Nocturne(
+                NocturneCommand::RunLocal(RunOptions {
                     sessions: Some(5),
                     ..RunOptions::default()
-                }
-            ))))
+                })
+            )))
         );
         for wrong in [
-            &["dreamer", "run", "--sessions", "5"][..],
-            &["dreamer", "serve", "--port", "0"],
-            &["dreamer", "serve", "--port"],
-            &["dreamer", "serve", "--sessions", "5"],
-            &["dreamer", "run", "--local", "--no-open"],
-            &["dreamer", "run", "--local", "--sessions", "0"],
+            &["nocturne", "run", "--sessions", "5"][..],
+            &["nocturne", "serve", "--port", "0"],
+            &["nocturne", "serve", "--port"],
+            &["nocturne", "serve", "--sessions", "5"],
+            &["nocturne", "run", "--local", "--no-open"],
+            &["nocturne", "run", "--local", "--sessions", "0"],
         ] {
             let error = parse_strs(wrong).expect_err("not a command");
-            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+            assert!(matches!(error, CliError::Nocturne(_)), "{wrong:?}");
         }
         assert_eq!(
-            parse_strs(&["dreamer", "serve", "--browser"]),
-            Ok(Invocation::Run(Command::Dreamer(DreamerCommand::Serve(
+            parse_strs(&["nocturne", "serve", "--browser"]),
+            Ok(Invocation::Run(Command::Nocturne(NocturneCommand::Serve(
                 ServeOptions {
                     open: Open::Browser,
                     ..ServeOptions::default()
@@ -4147,8 +4148,8 @@ mod tests {
             ))))
         );
         assert_eq!(
-            parse_strs(&["dreamer", "serve", "--help"]),
-            Ok(Invocation::Help(Help::Dreamer))
+            parse_strs(&["nocturne", "serve", "--help"]),
+            Ok(Invocation::Help(Help::Nocturne))
         );
     }
 
@@ -4170,11 +4171,11 @@ mod tests {
 
     #[test]
     fn the_scripted_model_is_only_in_a_test_build() {
-        let parsed = parse_strs(&["dreamer", "serve", "--fake-model", "--fake-seed"]);
+        let parsed = parse_strs(&["nocturne", "serve", "--fake-model", "--fake-seed"]);
         if cfg!(feature = "dev-commands") {
             assert!(parsed.is_ok(), "{parsed:?}");
         } else {
-            assert!(matches!(parsed, Err(CliError::Dreamer(_))), "{parsed:?}");
+            assert!(matches!(parsed, Err(CliError::Nocturne(_))), "{parsed:?}");
         }
     }
 }

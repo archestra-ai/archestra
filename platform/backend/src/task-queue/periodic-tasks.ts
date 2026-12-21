@@ -72,10 +72,10 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   // read, so this tick is what keeps the catalog current.
   { taskType: "llm_model_sync", intervalSeconds: 60, payload: {} },
   { taskType: "audit_log_cleanup", intervalSeconds: 86400, payload: {} },
-  // Deletes Dreamer curator trajectories past their retention; hourly, so
+  // Deletes Nocturne curator trajectories past their retention; hourly, so
   // none outlives it by more than an hour.
   {
-    taskType: "dreamer_trajectory_cleanup",
+    taskType: "nocturne_trajectory_cleanup",
     intervalSeconds: 3600,
     payload: {},
   },

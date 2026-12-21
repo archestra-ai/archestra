@@ -96,7 +96,7 @@ const STUDIO_PREFIXES = [
   "/audit",
   "/usage",
   "/consults",
-  "/dreamer",
+  "/nocturne",
 ];
 
 function matchesAny(pathname: string, prefixes: string[]) {

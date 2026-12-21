@@ -1,4 +1,4 @@
-//! `archestra dreamer run --local`: one run of the local app from the
+//! `archestra nocturne run --local`: one run of the local app from the
 //! terminal, with the settings saved in its page and into the same
 //! database, so the page shows it as one of its own. For scripts and, later,
 //! a nightly timer. Ctrl-C stops it and keeps what it finished.
@@ -7,9 +7,9 @@ use std::num::NonZeroUsize;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use dreamer_local::job::{self, Job, LocalPaths, PIPELINE_VERSION};
-use dreamer_local::store::types::{NewRun, RunStatus};
-use dreamer_local::store::{SqliteStore, Store};
+use nocturne_local::job::{self, Job, LocalPaths, PIPELINE_VERSION};
+use nocturne_local::store::types::{NewRun, RunStatus};
+use nocturne_local::store::{SqliteStore, Store};
 use tokio_util::sync::CancellationToken;
 
 use super::{LocalError, RunOptions};
@@ -69,7 +69,7 @@ pub(crate) fn run(options: &RunOptions) -> Result<ExitCode, LocalError> {
     match run.status {
         RunStatus::Done => {
             println!(
-                "Run {} is done: {} sessions mined, {} model calls, cost {cost}. See it with `archestra dreamer serve`.",
+                "Run {} is done: {} sessions mined, {} model calls, cost {cost}. See it with `archestra nocturne serve`.",
                 run.seq, run.sessions_mined, run.calls_done
             );
             Ok(ExitCode::SUCCESS)

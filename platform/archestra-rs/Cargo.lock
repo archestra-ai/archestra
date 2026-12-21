@@ -880,72 +880,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dreamer-curator-agent"
-version = "0.1.0"
-dependencies = [
- "eyre",
- "glob",
- "nitpicker-agent",
- "regex",
- "rig-core",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "ts-rs",
- "walkdir",
-]
-
-[[package]]
-name = "dreamer-local"
-version = "0.1.0"
-dependencies = [
- "axum",
- "clap",
- "dreamer-curator-agent",
- "dreamer_core",
- "getrandom 0.3.4",
- "nitpicker-agent",
- "reqwest",
- "rig-core",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "dreamer_core"
-version = "0.1.0"
-dependencies = [
- "clap",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "ts-rs",
-]
-
-[[package]]
-name = "dreamer_rs"
-version = "0.1.0"
-dependencies = [
- "dreamer-curator-agent",
- "dreamer_core",
- "napi",
- "napi-build",
- "napi-derive",
- "serde",
- "serde_json",
- "ts-rs",
-]
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1829,9 +1763,9 @@ name = "local-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "dreamer-local",
  "getrandom 0.3.4",
  "http-body-util",
+ "nocturne-local",
  "serde",
  "serde_json",
  "tempfile",
@@ -2088,6 +2022,72 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "nocturne-curator-agent"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "glob",
+ "nitpicker-agent",
+ "regex",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "ts-rs",
+ "walkdir",
+]
+
+[[package]]
+name = "nocturne-local"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "getrandom 0.3.4",
+ "nitpicker-agent",
+ "nocturne-curator-agent",
+ "nocturne_core",
+ "reqwest",
+ "rig-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "nocturne_core"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "ts-rs",
+]
+
+[[package]]
+name = "nocturne_rs"
+version = "0.1.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "nocturne-curator-agent",
+ "nocturne_core",
+ "serde",
+ "serde_json",
+ "ts-rs",
 ]
 
 [[package]]

@@ -70,9 +70,9 @@ export default defineConfig({
         __dirname,
         "../shared/route-table.ts",
       ),
-      "@archestra/shared/dreamer": path.resolve(
+      "@archestra/shared/nocturne": path.resolve(
         __dirname,
-        "../shared/dreamer.ts",
+        "../shared/nocturne.ts",
       ),
       "@archestra/shared/document-seed": path.resolve(
         __dirname,

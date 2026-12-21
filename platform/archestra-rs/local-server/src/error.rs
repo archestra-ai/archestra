@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use dreamer_local::store::StoreError;
+use nocturne_local::store::StoreError;
 use serde_json::json;
 
 #[derive(Debug)]

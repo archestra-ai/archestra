@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.12](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.11...archestra-desktop-v0.5.12) (2026-12-21)
+
+
+### Features
+
+* **my-ai:** show the MCP servers and skills of local coding agents ([#12778](https://github.com/archestra-ai/archestra/issues/12778)) ([6515318](https://github.com/archestra-ai/archestra/commit/6515318935299d375fa02b4bc19518dbda792e2a))
+* **nocturne:** run the local Curator as Claude Code on a Claude subscription ([#12768](https://github.com/archestra-ai/archestra/issues/12768)) ([3aafb96](https://github.com/archestra-ai/archestra/commit/3aafb968fb26224f4b830d388b820ac2ef208b42))
+
+
+### Bug Fixes
+
+* **desktop:** remove the redundant session upload line from the top of the tray menu ([#12770](https://github.com/archestra-ai/archestra/issues/12770)) ([5330b08](https://github.com/archestra-ai/archestra/commit/5330b0824d164777ef084ee5c28d474bfe85606e))
+
 ## [0.5.11](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.10...archestra-desktop-v0.5.11) (2026-12-21)
 
 

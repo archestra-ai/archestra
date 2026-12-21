@@ -17,6 +17,9 @@ const HostSchema = z.object({
   platform: z.string(),
   harnesses: z.array(z.object({ name: z.string(), available: z.boolean() })),
   workspaces: z.array(z.string()),
+  agentRuns: z
+    .boolean()
+    .describe("Whether the computer's owner lets Agent runs work on it."),
   connectedAt: z.string(),
 });
 
@@ -54,6 +57,7 @@ const RunEventSchema = z.union([
     at: z.string(),
     kind: z.literal("turn"),
     state: z.enum(["working", "idle"]),
+    prompt: z.string().optional(),
     result: z.string().optional(),
     isError: z.boolean().optional(),
   }),

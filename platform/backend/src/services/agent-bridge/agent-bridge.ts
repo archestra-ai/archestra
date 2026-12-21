@@ -1,10 +1,4 @@
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
@@ -14,6 +8,8 @@ import {
   AGENT_BRIDGE_HOST_TOKEN_PREFIX,
   AGENT_BRIDGE_PROTOCOL_VERSION,
   AGENT_BRIDGE_RUN_CHANNEL_PATH,
+  AGENT_BRIDGE_RUN_TOKEN_PREFIX,
+  type AgentBridgeAgentRun,
   type AgentBridgePermissionMode,
   HostFrameSchema,
   HostHelloFrameSchema,
@@ -31,6 +27,12 @@ import {
  * A deployment with several replicas would need the host's replica to be
  * found, which this does not do.
  *
+ * Two kinds of runs share the channels. A person starts one by hand in a
+ * folder they name. An Agent run is a turn of a durable Agent Runtime run
+ * (`services/agent-runtime/backends/computer.ts`): the platform's database
+ * owns it, so after a restart `adoptAgentRun` takes it back and the host
+ * sends its output again.
+ *
  * A host and its runs belong to the person who made the host's token. Nobody
  * else can list them, launch on them, or read their output: a run executes
  * with that person's rights on their computer.
@@ -43,8 +45,8 @@ export class AgentBridge {
   private readonly wss = new WebSocketServer({ noServer: true });
   private readonly hosts = new Map<string, ConnectedHost>();
   private readonly runs = new Map<string, RunState>();
-  /** SHA-256 of a run token to its run. */
-  private readonly runTokens = new Map<string, string>();
+  /** Host id to its Agent runs that were stopped while it was away. */
+  private readonly stopOnReturn = new Map<string, Set<string>>();
   private readonly pending = new Map<string, PendingRequest>();
   private readonly pingTimer: NodeJS.Timeout;
 
@@ -82,27 +84,26 @@ export class AgentBridge {
     const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
     return {
       hostId,
-      token: `${AGENT_BRIDGE_HOST_TOKEN_PREFIX}${body}.${this.sign(body)}`,
+      token: `${AGENT_BRIDGE_HOST_TOKEN_PREFIX}${body}.${this.sign("host", body)}`,
     };
   }
 
   listHosts(userId: string): AgentBridgeHostView[] {
     return [...this.hosts.values()]
       .filter((host) => host.userId === userId)
-      .map((host) => ({
-        id: host.id,
-        name: host.name,
-        version: host.version,
-        platform: host.platform,
-        harnesses: host.harnesses,
-        workspaces: host.workspaces,
-        connectedAt: host.connectedAt.toISOString(),
-      }));
+      .map(toHostView);
   }
 
+  /** A connected computer by its id. It checks no owner: do not show it. */
+  findHost(hostId: string): AgentBridgeHostView | null {
+    const host = this.hosts.get(hostId);
+    return host ? toHostView(host) : null;
+  }
+
+  /** The runs the person started by hand; Agent runs have their own pages. */
   listRuns(userId: string): AgentBridgeRunView[] {
     return [...this.runs.values()]
-      .filter((run) => run.userId === userId)
+      .filter((run) => run.userId === userId && !run.isAgentRun)
       .map(toRunView);
   }
 
@@ -115,66 +116,94 @@ export class AgentBridge {
     permissionMode: AgentBridgePermissionMode;
     model?: string;
   }): Promise<AgentBridgeRunView> {
-    const host = this.requireHost(params.userId, params.hostId);
-    const harness = host.harnesses.find((h) => h.name === params.harness);
-    if (!harness) {
-      throw new AgentBridgeError(
-        400,
-        `This computer has no harness named "${params.harness}"`,
-      );
-    }
-    if (!harness.available) {
-      throw new AgentBridgeError(
-        409,
-        `"${params.harness}" is not installed on this computer`,
-      );
-    }
-
-    const runToken = randomBytes(32).toString("hex");
-    const run: RunState = {
-      id: randomUUID(),
-      userId: params.userId,
-      hostId: host.id,
-      harness: params.harness,
-      workspace: params.workspace,
-      status: "launching",
-      createdAt: new Date(),
-      endedAt: null,
-      exitCode: null,
-      error: null,
-      result: null,
-      sessionId: null,
-      events: [],
-      nextSeq: 1,
-      channel: null,
-      tokenHash: hashToken(runToken),
-    };
-    this.runs.set(run.id, run);
-    this.runTokens.set(run.tokenHash, run.id);
-
-    const result = await this.request(host, (requestId) => ({
-      type: "run.launch",
-      requestId,
-      runId: run.id,
-      runToken,
-      harness: params.harness,
-      workspace: params.workspace,
-      prompt: params.prompt,
-      permissionMode: params.permissionMode,
-      ...(params.model ? { model: params.model } : {}),
-    })).catch((error: unknown) => {
-      this.endRun(run, "failed", { error: errorMessage(error) });
-      throw error;
+    return this.startRun({
+      ...params,
+      runId: randomUUID(),
+      isAgentRun: false,
+      work: {
+        workspace: params.workspace,
+        permissionMode: params.permissionMode,
+      },
     });
-    if (!result.ok) {
-      const message =
-        result.error ?? "The computer could not start the harness";
-      this.endRun(run, "failed", { error: message });
-      throw new AgentBridgeError(409, message);
+  }
+
+  /**
+   * Starts one turn of an Agent run. The caller names the run, so it can ask
+   * for it again after a restart. The run is kept until `forgetRun`.
+   */
+  async launchAgentRun(params: {
+    userId: string;
+    hostId: string;
+    runId: string;
+    harness: string;
+    prompt: string;
+    model?: string;
+    agentRun: AgentBridgeAgentRun;
+  }): Promise<void> {
+    await this.startRun({
+      ...params,
+      workspace: params.agentRun.folder,
+      isAgentRun: true,
+      work: { agentRun: params.agentRun },
+    });
+  }
+
+  /**
+   * Takes back an Agent run that this process does not know, after a restart.
+   * The caller vouches for its owner and computer. The host sends the run's
+   * output again; a run the computer no longer has ends as lost.
+   */
+  adoptAgentRun(params: {
+    userId: string;
+    hostId: string;
+    runId: string;
+  }): void {
+    if (this.runs.has(params.runId)) return;
+    const run = newRun({
+      id: params.runId,
+      userId: params.userId,
+      hostId: params.hostId,
+      // The run's own token names it once the host attaches the run channel.
+      harness: "",
+      workspace: "",
+      isAgentRun: true,
+    });
+    run.status = "working";
+    this.runs.set(run.id, run);
+    const host = this.hosts.get(run.hostId);
+    if (host && !host.runsAtHello.has(run.id)) this.loseRun(run);
+  }
+
+  /**
+   * Drops an Agent run whose outcome is stored. Until then the host keeps its
+   * output, so a restart in between loses nothing.
+   */
+  forgetRun(params: { userId: string; runId: string }): void {
+    const run = this.runs.get(params.runId);
+    if (!run || run.userId !== params.userId) return;
+    this.runs.delete(run.id);
+    clearTimeout(run.exitTimer);
+    const host = this.hosts.get(run.hostId);
+    if (host) {
+      host.runsAtHello.delete(run.id);
+      sendFrame<PlatformHostFrame>(host.ws, {
+        type: "run.exited.ack",
+        runId: run.id,
+      });
     }
-    // The harness can finish before its launch is confirmed.
-    if (run.status === "launching") run.status = "working";
-    return toRunView(run);
+    run.channel?.close(1000, "run ended");
+    notify(run);
+  }
+
+  /** Calls `onChange` after each change of the run, until the returned stop. */
+  watchRun(params: {
+    userId: string;
+    runId: string;
+    onChange: () => void;
+  }): () => void {
+    const run = this.requireRun(params.userId, params.runId);
+    run.listeners.add(params.onChange);
+    return () => run.listeners.delete(params.onChange);
   }
 
   /** The run and its events after `after` (a `seq`), oldest first. */
@@ -197,6 +226,21 @@ export class AgentBridge {
     if (isEnded(run)) {
       throw new AgentBridgeError(409, "This run has ended");
     }
+    const harness = this.hosts
+      .get(run.hostId)
+      ?.harnesses.find((h) => h.name === run.harness);
+    if (harness?.followUps === false) {
+      throw new AgentBridgeError(
+        409,
+        `"${run.harness}" takes no messages while it works. Send the message once this turn ends`,
+      );
+    }
+    if (run.isAgentRun && run.status === "idle") {
+      throw new AgentBridgeError(
+        409,
+        "This turn just ended. Send the message again to start the next one",
+      );
+    }
     if (!run.channel) {
       throw new AgentBridgeError(
         409,
@@ -210,18 +254,33 @@ export class AgentBridge {
     run.status = "working";
   }
 
+  /**
+   * Stops a run's harness. With `evenIfAway`, a run on a computer that is not
+   * connected ends here at once, and on the computer when it returns.
+   */
   async stopRun(params: {
     userId: string;
     runId: string;
+    evenIfAway?: boolean;
   }): Promise<AgentBridgeRunView> {
     const run = this.requireRun(params.userId, params.runId);
     if (isEnded(run)) return toRunView(run);
+    if (params.evenIfAway && !this.hosts.has(run.hostId)) {
+      this.stopUnseen(run);
+      this.endRun(run, "stopped", {});
+      return toRunView(run);
+    }
     const host = this.requireHost(params.userId, run.hostId);
+    // The exit can arrive before the answer; it is then no failure.
+    run.stopping = true;
     const result = await this.request(host, (requestId) => ({
       type: "run.stop",
       requestId,
       runId: run.id,
-    }));
+    })).catch((error: unknown) => {
+      run.stopping = false;
+      throw error;
+    });
     if (!result.ok) {
       throw new AgentBridgeError(
         409,
@@ -253,9 +312,13 @@ export class AgentBridge {
       return;
     }
     if (pathname === AGENT_BRIDGE_RUN_CHANNEL_PATH) {
-      const runId = token ? this.runTokens.get(hashToken(token)) : undefined;
-      const run = runId ? this.runs.get(runId) : undefined;
-      if (!run) return refuseUpgrade(socket);
+      const claims = token ? this.verifyRunToken(token) : null;
+      const run = claims ? this.runs.get(claims.r) : undefined;
+      // A run unknown here may be adopted later: the host tries again.
+      if (!run || run.hostId !== claims?.h || run.channelRetired) {
+        return refuseUpgrade(socket);
+      }
+      run.harness ||= claims.x;
       this.wss.handleUpgrade(request, socket, head, (ws) =>
         this.acceptRunChannel(ws, run),
       );
@@ -330,6 +393,9 @@ export class AgentBridge {
       platform: hello.platform,
       harnesses: hello.harnesses,
       workspaces: hello.workspaces,
+      agentRuns: hello.agentRuns,
+      url: hello.url ?? null,
+      runsAtHello: new Set(hello.runs),
       connectedAt: new Date(),
       ws,
       alive: true,
@@ -341,15 +407,23 @@ export class AgentBridge {
 
     // The host owns whether a harness process is alive. A run it no longer
     // lists ended while the host was away.
-    const live = new Set(hello.runs);
     for (const run of this.runs.values()) {
-      if (run.hostId === host.id && !isEnded(run) && !live.has(run.id)) {
-        this.endRun(run, "failed", {
-          error: "The harness is no longer running on the computer",
-        });
+      if (
+        run.hostId === host.id &&
+        !isEnded(run) &&
+        !host.runsAtHello.has(run.id)
+      ) {
+        this.loseRun(run);
       }
     }
     sendFrame<PlatformHostFrame>(ws, { type: "host.welcome", hostId: host.id });
+    const waiting = this.stopOnReturn.get(host.id) ?? [];
+    this.stopOnReturn.delete(host.id);
+    for (const runId of waiting) {
+      if (host.runsAtHello.has(runId)) {
+        this.stopUnseen({ id: runId, hostId: host.id });
+      }
+    }
     this.log("info", "Agent bridge host connected", {
       hostId: host.id,
       name: host.name,
@@ -363,17 +437,16 @@ export class AgentBridge {
   ): void {
     if (frame.type === "run.exited") {
       const run = this.runs.get(frame.runId);
-      if (!run || run.hostId !== host.id || isEnded(run)) return;
-      const failed = frame.exitCode !== 0 || Boolean(frame.error);
-      this.endRun(run, failed ? "failed" : "exited", {
-        exitCode: frame.exitCode,
-        error: failed
-          ? (frame.error ??
-            (frame.signal
-              ? `The harness was stopped by ${frame.signal}`
-              : `The harness exited with code ${frame.exitCode}`))
-          : null,
-      });
+      if (!run || run.hostId !== host.id) return;
+      if (!run.isAgentRun) {
+        sendFrame<PlatformHostFrame>(host.ws, {
+          type: "run.exited.ack",
+          runId: run.id,
+        });
+      }
+      if (isEnded(run) || run.exit) return;
+      run.exit = frame;
+      this.settleExit(run);
       return;
     }
     const pending = this.pending.get(frame.requestId);
@@ -405,6 +478,7 @@ export class AgentBridge {
           kind: frame.stream,
           data: frame.data,
         });
+        this.settleExit(run);
         return;
       }
       if (frame.sessionId) run.sessionId = frame.sessionId;
@@ -415,14 +489,102 @@ export class AgentBridge {
         at,
         kind: "turn",
         state: frame.state,
+        ...(frame.prompt !== undefined ? { prompt: frame.prompt } : {}),
         ...(frame.result !== undefined ? { result: frame.result } : {}),
         ...(frame.isError !== undefined ? { isError: frame.isError } : {}),
       });
+      this.settleExit(run);
     });
     ws.on("close", () => {
       if (run.channel === ws) run.channel = null;
     });
     ws.on("error", () => ws.terminate());
+  }
+
+  private async startRun(params: {
+    userId: string;
+    hostId: string;
+    runId: string;
+    harness: string;
+    workspace: string;
+    prompt: string;
+    model?: string;
+    isAgentRun: boolean;
+    work:
+      | { workspace: string; permissionMode: AgentBridgePermissionMode }
+      | { agentRun: AgentBridgeAgentRun };
+  }): Promise<AgentBridgeRunView> {
+    const host = this.requireHost(params.userId, params.hostId);
+    const harness = host.harnesses.find((h) => h.name === params.harness);
+    if (!harness) {
+      throw new AgentBridgeError(
+        400,
+        `This computer has no harness named "${params.harness}"`,
+      );
+    }
+    if (!harness.available) {
+      throw new AgentBridgeError(
+        409,
+        `"${params.harness}" is not installed on this computer`,
+      );
+    }
+
+    const run = newRun({
+      id: params.runId,
+      userId: params.userId,
+      hostId: host.id,
+      harness: params.harness,
+      workspace: params.workspace,
+      isAgentRun: params.isAgentRun,
+    });
+    this.runs.set(run.id, run);
+
+    const result = await this.request(host, (requestId) => ({
+      type: "run.launch",
+      requestId,
+      runId: run.id,
+      runToken: this.mintRunToken(run),
+      harness: params.harness,
+      prompt: params.prompt,
+      ...(params.model ? { model: params.model } : {}),
+      ...params.work,
+    })).catch((error: unknown) => {
+      // No answer is not a no: the harness may have started.
+      this.stopUnseen(run);
+      this.endRun(run, "failed", { error: errorMessage(error) });
+      throw error;
+    });
+    if (!result.ok) {
+      const message =
+        result.error ?? "The computer could not start the harness";
+      this.endRun(run, "failed", { error: message });
+      throw new AgentBridgeError(409, message);
+    }
+    // The harness can finish before its launch is confirmed.
+    if (run.status === "launching") run.status = "working";
+    notify(run);
+    return toRunView(run);
+  }
+
+  /** Stops what a run may still do on its computer, now or on its return. */
+  private stopUnseen(run: Pick<RunState, "id" | "hostId">): void {
+    const host = this.hosts.get(run.hostId);
+    if (!host) {
+      const waiting = this.stopOnReturn.get(run.hostId) ?? new Set();
+      this.stopOnReturn.set(run.hostId, waiting.add(run.id));
+      return;
+    }
+    this.request(host, (requestId) => ({
+      type: "run.stop",
+      requestId,
+      runId: run.id,
+    })).catch((error: unknown) =>
+      this.log("warn", "Could not stop a run on the computer", {
+        hostId: host.id,
+        runId: run.id,
+        error: errorMessage(error),
+      }),
+    );
   }
 
   private request(
@@ -447,6 +609,41 @@ export class AgentBridge {
     });
   }
 
+  /**
+   * Ends a run whose harness exited. The exit and the last output come on
+   * different channels, so it waits a while for output that is still missing.
+   */
+  private settleExit(run: RunState, options?: { overdue: boolean }): void {
+    const { exit } = run;
+    if (!exit || isEnded(run)) return;
+    if (run.nextSeq <= (exit.lastSeq ?? 0) && !options?.overdue) {
+      run.exitTimer ??= setTimeout(
+        () => this.settleExit(run, { overdue: true }),
+        MISSING_OUTPUT_GRACE_MS,
+      ).unref();
+      return;
+    }
+    if (run.stopping) return this.endRun(run, "stopped", {});
+    const failed = exit.exitCode !== 0 || Boolean(exit.error);
+    this.endRun(run, failed ? "failed" : "exited", {
+      exitCode: exit.exitCode,
+      error: failed
+        ? (exit.error ??
+          (exit.signal
+            ? `The harness was stopped by ${exit.signal}`
+            : `The harness exited with code ${exit.exitCode}`))
+        : null,
+    });
+  }
+
+  /** The computer is back without the run: its harness ended unseen. */
+  private loseRun(run: RunState): void {
+    run.lost = true;
+    this.endRun(run, "failed", {
+      error: "The harness is no longer running on the computer",
+    });
+  }
+
   private endRun(
     run: RunState,
     status: "exited" | "failed" | "stopped",
@@ -456,12 +653,13 @@ export class AgentBridge {
     run.endedAt = new Date();
     run.exitCode = outcome.exitCode ?? null;
     run.error = outcome.error ?? null;
-    // The exit comes on the host channel and the last output on the run
-    // channel, in no fixed order: keep the run channel usable for a while.
+    clearTimeout(run.exitTimer);
+    // Output can still be on its way: keep the run channel usable for a while.
     setTimeout(() => {
-      this.runTokens.delete(run.tokenHash);
+      run.channelRetired = true;
       run.channel?.close(1000, "run ended");
     }, RUN_CHANNEL_LINGER_MS).unref();
+    notify(run);
   }
 
   private requireHost(userId: string, hostId: string): ConnectedHost {
@@ -485,33 +683,53 @@ export class AgentBridge {
   }
 
   private verifyHostToken(token: string): HostTokenClaims | null {
+    const claims = this.readToken("host", token);
+    return typeof claims?.h === "string" &&
+      typeof claims.u === "string" &&
+      typeof claims.o === "string"
+      ? (claims as unknown as HostTokenClaims)
+      : null;
+  }
+
+  /** Signed, not stored: after a restart the host can still attach the run. */
+  private mintRunToken(run: RunState): string {
+    const claims: RunTokenClaims = { r: run.id, h: run.hostId, x: run.harness };
+    const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+    return `${AGENT_BRIDGE_RUN_TOKEN_PREFIX}${body}.${this.sign("run", body)}`;
+  }
+
+  private verifyRunToken(token: string): RunTokenClaims | null {
+    const claims = this.readToken("run", token);
+    return typeof claims?.r === "string" &&
+      typeof claims.h === "string" &&
+      typeof claims.x === "string"
+      ? (claims as unknown as RunTokenClaims)
+      : null;
+  }
+
+  private readToken(
+    kind: TokenKind,
+    token: string,
+  ): Record<string, unknown> | null {
     if (!this.secret) return null;
-    if (!token.startsWith(AGENT_BRIDGE_HOST_TOKEN_PREFIX)) return null;
-    const [body, signature, ...rest] = token
-      .slice(AGENT_BRIDGE_HOST_TOKEN_PREFIX.length)
-      .split(".");
+    const prefix = TOKEN_PREFIXES[kind];
+    if (!token.startsWith(prefix)) return null;
+    const [body, signature, ...rest] = token.slice(prefix.length).split(".");
     if (!body || !signature || rest.length > 0) return null;
-    const expected = Buffer.from(this.sign(body));
+    const expected = Buffer.from(this.sign(kind, body));
     const given = Buffer.from(signature);
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) {
       return null;
     }
     try {
       const claims = JSON.parse(Buffer.from(body, "base64url").toString());
-      if (
-        typeof claims?.h !== "string" ||
-        typeof claims.u !== "string" ||
-        typeof claims.o !== "string"
-      ) {
-        return null;
-      }
-      return claims as HostTokenClaims;
+      return claims && typeof claims === "object" ? claims : null;
     } catch {
       return null;
     }
   }
 
-  private sign(body: string): string {
+  private sign(kind: TokenKind, body: string): string {
     if (!this.secret) {
       throw new AgentBridgeError(
         503,
@@ -519,7 +737,7 @@ export class AgentBridge {
       );
     }
     return createHmac("sha256", this.secret)
-      .update(`agent-bridge-host-token:${body}`)
+      .update(`agent-bridge-${kind}-token:${body}`)
       .digest("base64url");
   }
 
@@ -567,18 +785,31 @@ export type AgentBridgeRunEvent =
       at: string;
       kind: "turn";
       state: "working" | "idle";
+      prompt?: string;
       result?: string;
       isError?: boolean;
     };
 
 export interface AgentBridgeHostView {
   id: string;
+  organizationId: string;
   name: string;
   version: string;
   platform: string;
-  harnesses: Array<{ name: string; available: boolean }>;
+  harnesses: AgentBridgeHarness[];
   workspaces: string[];
+  /** Whether its owner lets Agent runs work on it. */
+  agentRuns: boolean;
+  /** Archestra's address as this computer reaches it. */
+  url: string | null;
   connectedAt: string;
+}
+
+export interface AgentBridgeHarness {
+  name: string;
+  available: boolean;
+  followUps: boolean;
+  agentRuns: boolean;
 }
 
 export interface AgentBridgeRunView {
@@ -591,6 +822,8 @@ export interface AgentBridgeRunView {
   endedAt: string | null;
   exitCode: number | null;
   error: string | null;
+  /** The computer came back without this run, so its end was not seen. */
+  lost: boolean;
   /** Final text of the latest finished turn. */
   result: string | null;
   /** The harness's own session id, to resume it by hand on the computer. */
@@ -601,9 +834,20 @@ export interface AgentBridgeRunView {
 
 /** Events kept per run. Older ones are dropped; `seq` still tells the gap. */
 const MAX_EVENTS_PER_RUN = 5000;
+/** An Agent run's events become its stored transcript, so more are kept. */
+const MAX_EVENTS_PER_AGENT_RUN = 50_000;
 
 /** How long an ended run still takes its last output. */
 const RUN_CHANNEL_LINGER_MS = 60_000;
+
+/** Longer than a host waits between two tries to attach a run channel. */
+const MISSING_OUTPUT_GRACE_MS = 15_000;
+
+const TOKEN_PREFIXES = {
+  host: AGENT_BRIDGE_HOST_TOKEN_PREFIX,
+  run: AGENT_BRIDGE_RUN_TOKEN_PREFIX,
+};
+type TokenKind = keyof typeof TOKEN_PREFIXES;
 
 interface HostTokenClaims {
   /** Host id. */
@@ -616,6 +860,15 @@ interface HostTokenClaims {
   n?: string;
 }
 
+interface RunTokenClaims {
+  /** Run id. */
+  r: string;
+  /** Host id. */
+  h: string;
+  /** Harness name. */
+  x: string;
+}
+
 interface ConnectedHost {
   id: string;
   userId: string;
@@ -623,8 +876,12 @@ interface ConnectedHost {
   name: string;
   version: string;
   platform: string;
-  harnesses: Array<{ name: string; available: boolean }>;
+  harnesses: AgentBridgeHarness[];
   workspaces: string[];
+  agentRuns: boolean;
+  url: string | null;
+  /** Runs the host still had when it connected. */
+  runsAtHello: Set<string>;
   connectedAt: Date;
   ws: WebSocket;
   alive: boolean;
@@ -646,7 +903,15 @@ interface RunState {
   events: AgentBridgeRunEvent[];
   nextSeq: number;
   channel: WebSocket | null;
-  tokenHash: string;
+  /** Set a while after the end: the run takes no more output. */
+  channelRetired: boolean;
+  isAgentRun: boolean;
+  lost: boolean;
+  stopping: boolean;
+  /** The harness's exit, until its last output arrived. */
+  exit: Extract<z.infer<typeof HostFrameSchema>, { type: "run.exited" }> | null;
+  exitTimer?: NodeJS.Timeout;
+  listeners: Set<() => void>;
 }
 
 interface PendingRequest {
@@ -654,6 +919,47 @@ interface PendingRequest {
   resolve: (result: { ok: boolean; error?: string }) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
+}
+
+function toHostView(host: ConnectedHost): AgentBridgeHostView {
+  return {
+    id: host.id,
+    organizationId: host.organizationId,
+    name: host.name,
+    version: host.version,
+    platform: host.platform,
+    harnesses: host.harnesses,
+    workspaces: host.workspaces,
+    agentRuns: host.agentRuns,
+    url: host.url,
+    connectedAt: host.connectedAt.toISOString(),
+  };
+}
+
+function newRun(
+  params: Pick<
+    RunState,
+    "id" | "userId" | "hostId" | "harness" | "workspace" | "isAgentRun"
+  >,
+): RunState {
+  return {
+    ...params,
+    status: "launching",
+    createdAt: new Date(),
+    endedAt: null,
+    exitCode: null,
+    error: null,
+    result: null,
+    sessionId: null,
+    events: [],
+    nextSeq: 1,
+    channel: null,
+    channelRetired: false,
+    lost: false,
+    stopping: false,
+    exit: null,
+    listeners: new Set(),
+  };
 }
 
 function toRunView(run: RunState): AgentBridgeRunView {
@@ -667,6 +973,7 @@ function toRunView(run: RunState): AgentBridgeRunView {
     endedAt: run.endedAt?.toISOString() ?? null,
     exitCode: run.exitCode,
     error: run.error,
+    lost: run.lost,
     result: run.result,
     sessionId: run.sessionId,
     lastSeq: run.nextSeq - 1,
@@ -683,9 +990,15 @@ function isEnded(run: RunState): boolean {
 
 function pushEvent(run: RunState, event: AgentBridgeRunEvent): void {
   run.events.push(event);
-  if (run.events.length > MAX_EVENTS_PER_RUN) {
-    run.events.splice(0, run.events.length - MAX_EVENTS_PER_RUN);
+  const kept = run.isAgentRun ? MAX_EVENTS_PER_AGENT_RUN : MAX_EVENTS_PER_RUN;
+  if (run.events.length > kept) {
+    run.events.splice(0, run.events.length - kept);
   }
+  notify(run);
+}
+
+function notify(run: RunState): void {
+  for (const listener of [...run.listeners]) listener();
 }
 
 function sendFrame<T>(ws: WebSocket, frame: T): void {
@@ -704,10 +1017,6 @@ function bearerToken(request: IncomingMessage): string | null {
   const header = request.headers.authorization;
   if (!header?.startsWith("Bearer ")) return null;
   return header.slice("Bearer ".length).trim() || null;
-}
-
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
 }
 
 function refuseUpgrade(socket: Duplex): void {

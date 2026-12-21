@@ -16,6 +16,7 @@ import {
   type SubscriptionOffer,
 } from "@/app/llm/model-providers/_parts/subscription-offers";
 import { CreateLlmProviderApiKeyDialog } from "@/components/create-llm-provider-api-key-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -43,7 +44,6 @@ import type {
 import { PROVIDER_KEY_CONFIRM_DELAY_MS } from "@/components/llm-provider-key-delete";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
 import { serializeAccess } from "@/components/resource-access-params";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import {
   useHasPermissions,

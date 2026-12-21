@@ -35,6 +35,8 @@ const SETTINGS: DreamerSettings = {
   grouperLlmApiKeyId: null,
   grouperModelId: null,
   minerBatch: false,
+  instructions: null,
+  decision: null,
   thresholds: THRESHOLDS,
   defaultThresholds: THRESHOLDS,
   updatedAt: null,

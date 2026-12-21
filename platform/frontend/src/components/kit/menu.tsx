@@ -15,13 +15,13 @@ import { cn } from "@/lib/utils/tailwind";
  * motion) changes here and nowhere else.
  */
 function Menu(props: React.ComponentProps<typeof MenuPrimitive.Root>) {
-  return <MenuPrimitive.Root data-slot="menu" {...props} />;
+  return <MenuPrimitive.Root data-kit data-slot="menu" {...props} />;
 }
 
 function MenuTrigger(
   props: React.ComponentProps<typeof MenuPrimitive.Trigger>,
 ) {
-  return <MenuPrimitive.Trigger data-slot="menu-trigger" {...props} />;
+  return <MenuPrimitive.Trigger data-kit data-slot="menu-trigger" {...props} />;
 }
 
 function MenuContent({
@@ -32,6 +32,7 @@ function MenuContent({
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Content
+        data-kit
         data-slot="menu-content"
         sideOffset={sideOffset}
         className={cn(
@@ -106,6 +107,7 @@ function MenuItem({
     );
   return (
     <MenuPrimitive.Item
+      data-kit
       data-slot="menu-item"
       data-variant={destructive ? "destructive" : "default"}
       data-refused={refused || undefined}
@@ -153,6 +155,7 @@ function MenuItem({
 function Shortcut({ children }: { children: string }) {
   return (
     <span
+      data-kit
       data-slot="menu-shortcut"
       className="ml-auto text-xs tracking-widest text-muted-foreground"
     >
@@ -172,6 +175,7 @@ function MenuCheckboxItem({
 }: React.ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
   return (
     <MenuPrimitive.CheckboxItem
+      data-kit
       data-slot="menu-checkbox-item"
       className={cn(itemClass, "pl-8", className)}
       {...props}
@@ -193,6 +197,7 @@ function MenuLabel({
 }: React.ComponentProps<typeof MenuPrimitive.Label>) {
   return (
     <MenuPrimitive.Label
+      data-kit
       data-slot="menu-label"
       className={cn(
         "flex h-8 items-center px-2 text-sm font-medium",
@@ -209,6 +214,7 @@ function MenuSeparator({
 }: React.ComponentProps<typeof MenuPrimitive.Separator>) {
   return (
     <MenuPrimitive.Separator
+      data-kit
       data-slot="menu-separator"
       className={cn("-mx-1 my-1 h-px bg-border", className)}
       {...props}

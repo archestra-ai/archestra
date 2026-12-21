@@ -1292,6 +1292,7 @@ describe("the Miner in batches", () => {
       organizationId: world.organization.id,
       sessions: sessions.map(({ id }) => id),
       lease: { id: runId, claim },
+      signal: new AbortController().signal,
     });
     if (!state) throw new Error("no batch stage");
     await DreamerRunModel.saveState({ id: runId, claim, state, records: [] });

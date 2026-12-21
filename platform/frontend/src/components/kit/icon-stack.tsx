@@ -44,6 +44,7 @@ function IconStack({
   );
   return (
     <span
+      data-kit
       data-slot="icon-stack"
       className={cn("inline-flex min-w-0 items-center", className)}
     >

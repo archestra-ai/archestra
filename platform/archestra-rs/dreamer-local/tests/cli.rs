@@ -18,3 +18,25 @@ fn every_missing_model_flag_is_named_in_one_usage_error() {
     assert!(named("--curator-model"));
     assert!(!named("--grouper-model"));
 }
+
+#[test]
+fn a_decision_provider_with_no_default_model_needs_one_named() {
+    let out = Command::new(env!("CARGO_BIN_EXE_dreamer-local"))
+        .args([
+            "--miner-model",
+            "m",
+            "--grouper-model",
+            "g",
+            "--curator-model",
+            "c",
+        ])
+        .args(["--decision-provider", "openai"])
+        .env("OPENROUTER_API_KEY", "k")
+        .env("OPENAI_API_KEY", "k")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--decision-model"));
+}

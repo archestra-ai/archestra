@@ -13,14 +13,16 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::routing::{delete, get, post, put};
+use dreamer_local::decision::{DecisionKeyFile, is_http_url};
 use dreamer_local::job::{self, Job, PIPELINE_VERSION, STOPPED};
 use dreamer_local::llm::{ListedModel, ModelAccess};
-use dreamer_local::pipeline::SessionFilter;
+use dreamer_local::pipeline::{self, INSTRUCTIONS_MAX, SessionFilter};
 use dreamer_local::store::Store;
 use dreamer_local::store::types::{
-    Apply, ApplyState, InsightDetail, InsightSummary, LabelTarget, LabelValue, LabelWithTarget,
-    NewRun, OwnerFilter, Page, Paged, People, Proposal, ProposalDetail, Record, RecordSummary, Run,
-    RunEnd, RunStatus, Settings, SettingsFields, Thresholds, Trajectory, TrajectorySummary,
+    Apply, ApplyState, DecisionChoice, InsightDetail, InsightSummary, LabelTarget, LabelValue,
+    LabelWithTarget, NewRun, OwnerFilter, Page, Paged, People, Proposal, ProposalDetail, Record,
+    RecordSummary, Run, RunEnd, RunStatus, Settings, SettingsFields, Thresholds, Trajectory,
+    TrajectorySummary,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -47,6 +49,7 @@ pub(crate) struct Nocturne {
     pub runner: Runner,
     pub applier: Arc<dyn Applier>,
     pub model: ModelAccess,
+    pub decision_key: DecisionKeyFile,
 }
 
 pub(crate) fn routes(nocturne: Arc<Nocturne>) -> Router {
@@ -106,9 +109,15 @@ impl Runner {
 
     /// Starts a run over the newest `sessions` session files (all when none) in a background
     /// task, and returns its row.
-    fn start(&self, model: &ModelAccess, sessions: Option<NonZeroUsize>) -> Result<Run, ApiError> {
+    fn start(
+        &self,
+        model: &ModelAccess,
+        decision_key: &DecisionKeyFile,
+        sessions: Option<NonZeroUsize>,
+    ) -> Result<Run, ApiError> {
         let settings = self.store.settings()?.fields;
-        job::ready(&settings, model).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        job::ready(&settings, model, decision_key)
+            .map_err(|e| ApiError::bad_request(e.to_string()))?;
         let mut current = lock(&self.current);
         let run = self.store.start_run(NewRun {
             pipeline_version: PIPELINE_VERSION.to_owned(),
@@ -122,6 +131,7 @@ impl Runner {
             home: self.home.clone(),
             runs_dir: self.runs_dir.clone(),
             sessions: self.sessions.clone(),
+            decision_key: decision_key.clone(),
         };
         let (store, slot, id) = (
             Arc::clone(&self.store),
@@ -186,7 +196,7 @@ async fn start_run(State(n): Shared, body: Option<Json<Option<StartBody>>>) -> A
         Some(n @ 1..=100_000) => NonZeroUsize::new(n as usize),
         Some(_) => return Err(ApiError::bad_request("sessions: 1 to 100000")),
     };
-    Ok(Json(n.runner.start(&n.model, sessions)?))
+    Ok(Json(n.runner.start(&n.model, &n.decision_key, sessions)?))
 }
 
 async fn stop_run(State(n): Shared, Path(id): Path<String>) -> ApiResult<Run> {
@@ -378,12 +388,15 @@ fn view(n: &Nocturne, fields: SettingsFields, updated_at: Option<String>) -> Set
         default_thresholds: SettingsFields::default().thresholds,
         default_window_days: SettingsFields::default().window_days,
         has_key: n.model.has_key(),
+        has_decision_key: n.decision_key.read().is_some(),
         updated_at,
     }
 }
 
-/// `PutDreamerLocalSettingsBodySchema`. `key`: absent keeps the saved key, a string replaces
-/// it, null removes it. Thresholds may leave out `teamPeople`: one person is a team of one.
+/// `PutDreamerLocalSettingsBodySchema`. `key`, `decisionKey`, `decisions` and
+/// `personalInstructions`: absent keeps what is saved, a value replaces it, null removes it, so
+/// a page that does not know them keeps them. Thresholds may leave out `teamPeople`: one person
+/// is a team of one.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PutSettings {
@@ -396,6 +409,12 @@ struct PutSettings {
     thresholds: LocalThresholds,
     #[serde(default, deserialize_with = "present")]
     key: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    decision_key: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    decisions: Option<Option<DecisionChoice>>,
+    #[serde(default, deserialize_with = "present")]
+    personal_instructions: Option<Option<String>>,
 }
 
 #[derive(Deserialize)]
@@ -408,8 +427,32 @@ struct LocalThresholds {
 }
 
 /// A field that is there, null or not: `Some(None)` for null.
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(d).map(Some)
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+/// A decision choice as saved: trimmed, with a model when its provider has no default, and an
+/// endpoint that is an http(s) URL without credentials.
+fn decision_choice(choice: DecisionChoice) -> Result<DecisionChoice, ApiError> {
+    let text = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    let choice = DecisionChoice {
+        provider: choice.provider,
+        model: text(choice.model),
+        base_url: text(choice.base_url),
+    };
+    if choice.model().is_none() {
+        return Err(ApiError::bad_request(
+            "decisions.model: required for this provider",
+        ));
+    }
+    if choice.base_url.as_deref().is_some_and(|u| !is_http_url(u)) {
+        return Err(ApiError::bad_request(
+            "decisions.baseUrl: an http(s) URL without credentials",
+        ));
+    }
+    Ok(choice)
 }
 
 async fn put_settings(State(n): Shared, Json(body): Json<PutSettings>) -> ApiResult<Settings> {
@@ -434,6 +477,19 @@ async fn put_settings(State(n): Shared, Json(body): Json<PutSettings>) -> ApiRes
         .into_iter()
         .filter_map(|r| text(Some(r)))
         .collect();
+    let saved = n.store.settings()?.fields;
+    let decisions = match body.decisions {
+        None => saved.decisions,
+        Some(choice) => choice.map(decision_choice).transpose()?,
+    };
+    let personal_instructions = match body.personal_instructions {
+        None => saved.personal_instructions,
+        Some(text) => pipeline::instructions(text.as_deref().unwrap_or("")).map_err(|n| {
+            ApiError::bad_request(format!(
+                "personalInstructions: {n} characters; at most {INSTRUCTIONS_MAX}"
+            ))
+        })?,
+    };
     let fields = SettingsFields {
         miner_model: text(body.miner_model),
         grouper_model: text(body.grouper_model),
@@ -442,12 +498,19 @@ async fn put_settings(State(n): Shared, Json(body): Json<PutSettings>) -> ApiRes
         window_days: body.window_days,
         sessions_dir: text(body.sessions_dir),
         thresholds,
+        decisions,
+        personal_instructions,
     };
-    // The key before the row: a refused key leaves both as they were.
+    // The keys before the row: a refused key leaves the row as it was.
     match body.key {
         None => {}
         Some(Some(key)) => n.model.save_key(&key).map_err(ApiError::bad_request)?,
         Some(None) => n.model.forget_key().map_err(ApiError::bad_request)?,
+    }
+    match body.decision_key {
+        None => {}
+        Some(Some(key)) => n.decision_key.save(&key).map_err(ApiError::bad_request)?,
+        Some(None) => n.decision_key.forget().map_err(ApiError::bad_request)?,
     }
     let stored = n.store.put_settings(&fields)?;
     Ok(Json(view(&n, stored.fields, stored.updated_at)))

@@ -21,6 +21,7 @@ import {
   filterSearchClass,
 } from "@/components/filter-bar";
 import Image from "@/components/image";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
 import {
   type LlmProviderApiKeyFormValues,
@@ -38,7 +39,6 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { SearchInput } from "@/components/search-input";
 import { TableRowActions } from "@/components/table-row-actions";

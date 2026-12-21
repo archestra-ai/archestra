@@ -53,6 +53,7 @@ function NavProvider({
 function NavList({ className, ...props }: React.ComponentProps<"ul">) {
   return (
     <ul
+      data-kit
       data-slot="nav-list"
       className={cn("flex w-full min-w-0 flex-col gap-1", className)}
       {...props}
@@ -203,6 +204,7 @@ function NavRow({
   );
   return (
     <li
+      data-kit
       data-slot="nav-row"
       className={cn(
         "group/menu-item relative",

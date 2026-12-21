@@ -45,10 +45,11 @@ function Tooltip({
   }
   return (
     <TooltipPrimitive.Provider delayDuration={0}>
-      <TooltipPrimitive.Root data-slot="tooltip">
+      <TooltipPrimitive.Root data-kit data-slot="tooltip">
         <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content
+            data-kit
             data-slot="tooltip-content"
             side={side}
             align={align}

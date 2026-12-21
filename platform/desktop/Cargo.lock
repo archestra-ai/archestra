@@ -871,6 +871,7 @@ dependencies = [
 name = "dreamer_core"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "serde",
  "serde_json",
  "sha2",

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -54,7 +55,6 @@ import { useAccessFilterCategories } from "@/components/list-filters/access-filt
 import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { oauthCapabilities } from "@/components/oauth-client/configuration-fields";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import {
   useHasPermissions,

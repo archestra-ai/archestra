@@ -27,6 +27,15 @@ type SelectOption = {
   disabled?: boolean;
 };
 
+/** A command listed under a `Select`'s options. */
+type SelectAction = {
+  label: string;
+  description?: string;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+  onSelect: () => void;
+};
+
 type SelectBaseProps = {
   options: SelectOption[];
   placeholder?: string;
@@ -53,6 +62,17 @@ type SelectBaseProps = {
    * A value outside the options then shows as typed in the trigger.
    */
   allowCustom?: boolean;
+  /**
+   * One command under the options, behind a rule ("Make owner"). Picking it
+   * runs `onSelect`, closes the list and leaves the value as it is.
+   */
+  action?: SelectAction;
+  /**
+   * For a narrow trigger whose options need room (a level in a list row):
+   * the list is 352px wide, lines up with the trigger's right edge, and
+   * option descriptions wrap instead of being cut off.
+   */
+  wide?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   id?: string;
@@ -84,6 +104,9 @@ const SEARCH_THRESHOLD = 7;
 /** Keeps the custom row's cmdk value apart from any option's value. */
 const CUSTOM_PREFIX = "\u0000custom:";
 
+/** The action row's cmdk value, apart from any option's value. */
+const ACTION_VALUE = "\u0000action";
+
 /**
  * The kit's one select: a 32px field that opens a list of options, with an
  * optional search field, group headings, descriptions and icons, and an
@@ -113,6 +136,8 @@ function Select(props: SelectProps) {
     loading = false,
     valueLabel,
     allowCustom = false,
+    action,
+    wide = false,
     onOpenChange,
     disabled,
     id,
@@ -204,6 +229,7 @@ function Select(props: SelectProps) {
   return (
     <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
       <PopoverPrimitive.Trigger
+        data-kit
         data-slot="select-trigger"
         id={id}
         type="button"
@@ -230,6 +256,7 @@ function Select(props: SelectProps) {
             (facebook/react#11538). */}
         <span
           key={selected.join("\u0000")}
+          data-kit
           data-slot="select-value"
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
@@ -252,16 +279,24 @@ function Select(props: SelectProps) {
       </PopoverPrimitive.Trigger>
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
+          data-kit
           data-slot="select-content"
-          align="start"
+          align={wide ? "end" : "start"}
           sideOffset={4}
-          className="z-50 max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) min-w-48 origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+          className={cn(
+            "z-50 max-h-(--radix-popover-content-available-height) min-w-48",
+            wide
+              ? "w-[min(22rem,calc(100vw-2rem))]"
+              : "w-(--radix-popover-trigger-width)",
+            " origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          )}
           // A modal dialog blocks wheel and touch scrolling that starts
           // outside it; this list portals out of the dialog, so keep its own.
           onWheel={(event) => event.stopPropagation()}
           onTouchMove={(event) => event.stopPropagation()}
         >
           <CommandPrimitive
+            data-kit
             data-slot="select-command"
             shouldFilter={false}
             loop
@@ -271,6 +306,7 @@ function Select(props: SelectProps) {
             className="flex flex-col"
           >
             <div
+              data-kit
               data-slot="select-search"
               className={cn(
                 "flex h-9 items-center gap-2 border-b px-3",
@@ -316,6 +352,7 @@ function Select(props: SelectProps) {
               )}
               {offerCustom && (
                 <CommandPrimitive.Item
+                  data-kit
                   data-slot="select-custom"
                   value={`${CUSTOM_PREFIX}${typed}`}
                   onSelect={() => pick(typed)}
@@ -336,6 +373,7 @@ function Select(props: SelectProps) {
                       return (
                         <CommandPrimitive.Item
                           key={option.value}
+                          data-kit
                           data-slot="select-option"
                           value={option.value}
                           disabled={option.disabled}
@@ -351,7 +389,12 @@ function Select(props: SelectProps) {
                           <span className="flex min-w-0 flex-1 flex-col">
                             <span className="truncate">{option.label}</span>
                             {option.description && (
-                              <span className="truncate text-xs text-muted-foreground">
+                              <span
+                                className={cn(
+                                  "text-xs text-muted-foreground",
+                                  wide ? "text-pretty" : "truncate",
+                                )}
+                              >
                                 {option.description}
                               </span>
                             )}
@@ -373,6 +416,41 @@ function Select(props: SelectProps) {
                     })}
                   </CommandPrimitive.Group>
                 ))}
+              {action && !loading && (
+                <>
+                  <CommandPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />
+                  <CommandPrimitive.Item
+                    data-kit
+                    data-slot="select-action"
+                    value={ACTION_VALUE}
+                    disabled={action.disabled}
+                    onSelect={() => {
+                      setOpen(false);
+                      action.onSelect();
+                    }}
+                    className={selectOptionVariants()}
+                  >
+                    {action.icon && (
+                      <span className="flex shrink-0" aria-hidden>
+                        {action.icon}
+                      </span>
+                    )}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{action.label}</span>
+                      {action.description && (
+                        <span
+                          className={cn(
+                            "text-xs text-muted-foreground",
+                            wide ? "text-pretty" : "truncate",
+                          )}
+                        >
+                          {action.description}
+                        </span>
+                      )}
+                    </span>
+                  </CommandPrimitive.Item>
+                </>
+              )}
             </CommandPrimitive.List>
           </CommandPrimitive>
         </PopoverPrimitive.Content>
@@ -423,4 +501,4 @@ function groupOptions(options: SelectOption[]) {
   return groups;
 }
 
-export { Select, type SelectOption, type SelectProps };
+export { Select, type SelectAction, type SelectOption, type SelectProps };

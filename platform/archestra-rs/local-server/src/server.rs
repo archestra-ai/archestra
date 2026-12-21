@@ -79,6 +79,7 @@ impl App {
             store,
             applier: options.applier,
             model: options.model,
+            decision_key: paths.decision_key,
         });
         let local = Router::new()
             .route(SESSION_PATH, post(auth::start_session))

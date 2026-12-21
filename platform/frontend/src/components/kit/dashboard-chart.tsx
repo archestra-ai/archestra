@@ -80,6 +80,7 @@ function DashboardChartCard({ chart }: { chart: DashboardChart }) {
   return (
     <section
       aria-label={title}
+      data-kit
       data-slot="dashboard-chart"
       className={cn(
         "flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-4",

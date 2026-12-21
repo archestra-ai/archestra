@@ -1197,6 +1197,15 @@ export const PROVIDER_FAST_MODEL_PATTERNS: Partial<
 };
 
 /**
+ * Jev's versioned decision models. Jev publishes no model-listing endpoint, so
+ * this static list is its catalog. Pinned versions, not the moving
+ * `jev-latest` / `jev-preview` aliases: a stored scorer spec must keep meaning
+ * the same model.
+ */
+export const JEV_MODEL_IDS = ["jev-1.13.0", "jev-1.16.0"] as const;
+export type JevModelId = (typeof JEV_MODEL_IDS)[number];
+
+/**
  * The default trio per provider: what runs when no agent, organization or
  * conversation picked a model. Matched as a substring of a key's model ids
  * (see findTierDefault); a key that serves none of them falls back to its first

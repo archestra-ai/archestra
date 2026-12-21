@@ -901,6 +901,7 @@ dependencies = [
 name = "dreamer-local"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "clap",
  "dreamer-curator-agent",
  "dreamer_core",
@@ -922,6 +923,7 @@ dependencies = [
 name = "dreamer_core"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "serde",
  "serde_json",
  "sha2",

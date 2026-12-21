@@ -177,6 +177,15 @@ describe("AppSidebar areas", () => {
     expect(areaRow("Settings")).toHaveAttribute("data-variant", "area");
   });
 
+  it("fills the Studio row on the Studio Overview and leads back to it from inside Studio", () => {
+    const view = renderAt("/studio");
+    expect(areaRow("Studio")).toHaveAttribute("data-variant", "page");
+    expect(areaRow("Studio")).toHaveAttribute("aria-current", "page");
+    view.navigate("/agents/123");
+    expect(areaRow("Studio")).toHaveAttribute("data-variant", "area");
+    expect(areaRow("Studio")).toHaveAttribute("href", "/studio");
+  });
+
   it("leads back to the Overview from inside Settings", () => {
     renderAt("/settings/roles");
     expect(areaRow("Settings")).toHaveAttribute("href", "/settings");

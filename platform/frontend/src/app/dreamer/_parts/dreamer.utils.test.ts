@@ -165,23 +165,46 @@ describe("proposalStatusLabel", () => {
 
 describe("listProposals", () => {
   const bad = { label: "bad" } as DreamerProposal["label"];
-  const proposals = (
-    [
-      ["dismissed", "rule", bad],
-      ["heavy", "setup", null],
-      ["mid", "rule", null],
-      ["light", "handoff", null],
-    ] as const
-  ).map(([id, changeKind, label]) => ({ id, changeKind, label, apply: null }));
-  const listed = (kind?: DreamerProposal["changeKind"]) =>
-    listProposals(proposals, kind).map((item) => item.id);
+  const listed = (
+    items: Array<{
+      id: string;
+      changeKind?: DreamerProposal["changeKind"];
+      label?: DreamerProposal["label"];
+    }>,
+    kind?: DreamerProposal["changeKind"],
+  ) =>
+    listProposals(
+      items.map((item) => ({
+        id: item.id,
+        changeKind: item.changeKind ?? "rule",
+        label: item.label ?? null,
+        apply: null,
+      })),
+      kind,
+    ).map((item) => item.id);
 
-  it("puts the decided ones last, and keeps the server's order otherwise", () => {
-    expect(listed()).toEqual(["heavy", "mid", "light", "dismissed"]);
+  it("keeps the server's order, the decided ones last", () => {
+    expect(
+      listed([
+        { id: "first" },
+        { id: "dismissed", label: bad },
+        { id: "second", changeKind: "setup" },
+        { id: "third" },
+      ]),
+    ).toEqual(["first", "second", "third", "dismissed"]);
   });
 
   it("keeps only the proposals of the kind picked", () => {
-    expect(listed("rule")).toEqual(["mid", "dismissed"]);
+    expect(
+      listed(
+        [
+          { id: "dismissed", label: bad },
+          { id: "setup", changeKind: "setup" },
+          { id: "rule" },
+        ],
+        "rule",
+      ),
+    ).toEqual(["rule", "dismissed"]);
   });
 });
 

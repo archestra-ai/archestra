@@ -92,7 +92,12 @@ pub fn seed(home: &Path) -> std::io::Result<Seed> {
     }
     let claude = home.join(".claude/CLAUDE.md");
     if !claude.exists() {
-        std::fs::write(claude, "# Notes\n")?;
+        std::fs::write(&claude, "# Notes\n")?;
+        // A fixed time, so what a resolve of it shows is the same on every run.
+        std::fs::File::options()
+            .write(true)
+            .open(&claude)?
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_765_000_000))?;
     }
     Ok(Seed { repo, sessions_dir })
 }

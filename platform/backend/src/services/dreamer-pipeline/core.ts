@@ -1,5 +1,6 @@
 import * as napi from "@archestra/dreamer-rs";
 import type * as Wire from "@archestra/dreamer-rs/wire";
+import type { AnswersParse } from "@/decisions/transport";
 
 /**
  * A session piece as the core reads it, encoded once for every call about
@@ -30,12 +31,14 @@ export const dreamerCore = {
     piece: EncodedPiece,
     thresholds: Wire.Thresholds,
     checkpoint: Wire.MinerCheckpoint | null,
+    triage: Wire.TriagePolicy,
   ) =>
     parsed<Wire.MinerPlan>(
       napi.minerPlan(
         piece,
         JSON.stringify(thresholds),
         checkpoint ? JSON.stringify(checkpoint) : undefined,
+        triage,
       ),
     ),
   minerPrompt: (
@@ -137,6 +140,8 @@ export const dreamerCore = {
     parsed<Wire.SinkResolveOutcome>(napi.sinkResolve(JSON.stringify(input))),
   sinkSubmit: (input: Wire.SinkSubmitRequest) =>
     parsed<Wire.SinkSubmitAnswer>(napi.sinkSubmit(JSON.stringify(input))),
+  laterEditCheck: (input: Wire.BlameCheck) =>
+    parsed<Wire.Rejected | null>(napi.laterEditCheck(JSON.stringify(input))),
   canonicalRepo: (input: Wire.CanonicalRepoRequest) =>
     parsed<Wire.CanonicalRepo | null>(
       napi.canonicalRepo(JSON.stringify(input)),
@@ -147,7 +152,42 @@ export const dreamerCore = {
     parsed<Wire.ApplyEditsOutcome>(napi.applyEdits(JSON.stringify(input))),
   personAlias: (userId: string) =>
     parsed<Wire.PersonAlias>(napi.personAlias(userId)),
+  decisionSpec: () => parsed<Wire.DecisionSpec>(napi.decisionSpec()),
+  parseDecisionAnswers: (input: Wire.AnswersRequest) =>
+    parsed<Wire.AnswersOutcome>(
+      napi.parseDecisionAnswers(JSON.stringify(input)),
+    ),
+  triagePlan: (input: Wire.TriageRequest) =>
+    parsed<Wire.TriagePlan>(napi.triagePlan(JSON.stringify(input))),
+  triageSettle: (input: Wire.TriageSettle) =>
+    parsed<Wire.PieceTriage>(napi.triageSettle(JSON.stringify(input))),
+  scoreAsk: (input: Wire.ScoreAskRequest) =>
+    parsed<Wire.ScoreAsk>(napi.scoreAsk(JSON.stringify(input))),
+  scoreSettle: (input: Wire.ScoreSettle) =>
+    parsed<Wire.DecisionScore>(napi.scoreSettle(JSON.stringify(input))),
+  /** The positions of `keys` in the review order. */
+  reviewOrder: (keys: Wire.ReviewKey<string>[]) =>
+    napi.reviewOrder(JSON.stringify(keys)),
 };
+
+/** The numbers of the Dreamer's decisions a host reads, asked of the core once. */
+export function dreamerDecisionSpec(): Wire.DecisionSpec {
+  spec ??= dreamerCore.decisionSpec();
+  return spec;
+}
+let spec: Wire.DecisionSpec | undefined;
+
+/** A decision call's answers to `questions`, read and checked by the core. */
+export function dreamerDecisionAnswers(
+  questions: Wire.Questions,
+): (answers: Record<string, unknown>) => AnswersParse<Wire.Answers> {
+  return (answers) => {
+    const outcome = dreamerCore.parseDecisionAnswers({ questions, answers });
+    return "answers" in outcome
+      ? { ok: true, value: outcome.answers }
+      : { ok: false, message: outcome.malformed };
+  };
+}
 
 /** A proposal's edit as the core reads it: an empty `old` adds `new` at the end. */
 export function wireEdit(edit: Wire.EditPart): Wire.Edit {

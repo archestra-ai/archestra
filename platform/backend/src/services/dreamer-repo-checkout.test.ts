@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import {
   access,
   chmod,
@@ -23,6 +23,8 @@ import { secretManager } from "@/secrets-manager";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import { dreamerCore } from "./dreamer-pipeline/core";
+import { CheckoutBlame } from "./dreamer-pipeline/stages/curate/checkout";
 import {
   BlobBytesTally,
   gitRunner,
@@ -94,6 +96,67 @@ describe("materializeRepoCheckout", () => {
 
     if (result.kind !== "checkout") throw new Error(result.reason);
     expect(gitOut(result.repoRoot, "rev-list", "--count", "HEAD")).toBe("3");
+  });
+
+  test("reaches back to the history's start: a line edited after the evidence, older than the depth, is known to blame", async ({
+    makeOrganization,
+  }) => {
+    const { source, edited } = await busyRepo({ bigBlobBytes: 0 });
+    const organizationId = (await makeOrganization()).id;
+
+    const shallow = await materializeRepoCheckout(
+      { organizationId, repo: WIDGETS, settings: NO_ACCESS },
+      { cacheDir: join(scratch, "shallow"), remoteUrlOf: localRemote(source) },
+    );
+    const deep = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+        historySince: HISTORY_SINCE,
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    if (shallow.kind !== "checkout") throw new Error(shallow.reason);
+    if (deep.kind !== "checkout") throw new Error(deep.reason);
+    // The depth alone ends after the edit: its line blames to the boundary.
+    expect(await blameOf(shallow).check(EDITED_LINE)).toBeNull();
+    expect(await blameOf(deep).check(EDITED_LINE)).toMatchObject({
+      code: "touched_lines_edited_after_evidence",
+      commit: edited,
+      committed: "2026-01-10",
+    });
+    // Within the depth's commits too, and the depth is still all there.
+    expect(
+      Number(gitOut(deep.repoRoot, "rev-list", "--count", "HEAD")),
+    ).toBeGreaterThan(BUSY_COMMITS);
+  });
+
+  test("history past its share of the clone's room stays at the depth, and its lines unknown", async ({
+    makeOrganization,
+  }) => {
+    // Added and removed before the edit: only the deeper history holds it.
+    const { source } = await busyRepo({ bigBlobBytes: 512 * 1024 });
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+        historySince: HISTORY_SINCE,
+      },
+      {
+        cacheDir,
+        cacheMaxBytes: 1024 ** 3,
+        stagingMaxBytes: 800 * 1024,
+        remoteUrlOf: localRemote(source),
+      },
+    );
+
+    if (result.kind !== "checkout") throw new Error(result.reason);
+    expect(gitOut(result.repoRoot, "rev-list", "--count", "HEAD")).toBe("50");
+    expect(await blameOf(result).check(EDITED_LINE)).toBeNull();
   });
 
   test("serves a pinned commit without a token only while the remote answers anonymously", async ({
@@ -914,6 +977,80 @@ async function sourceRepo(commits: number): Promise<string> {
   });
   for (let i = 1; i <= commits; i++) commit(source, String(i));
   return source;
+}
+
+/** Commits after the edit, more than the depth keeps. */
+const BUSY_COMMITS = 60;
+const HISTORY_SINCE = new Date("2026-01-01T00:00:00Z");
+/** The evidence is from before the edit of `AGENTS.md`'s second line. */
+const EDITED_LINE = {
+  evidence_day: "2026-01-08",
+  files: [{ path: "AGENTS.md", ranges: [{ start: 2, end: 2 }] }],
+};
+
+/**
+ * A repository whose `AGENTS.md` had its second line edited on 2026-01-10,
+ * then `BUSY_COMMITS` commits to another file; with `bigBlobBytes`, a file
+ * of that many random bytes added and removed before the edit.
+ */
+async function busyRepo(params: {
+  bigBlobBytes: number;
+}): Promise<{ source: string; edited: string }> {
+  const source = join(scratch, `source-${randomUUID()}`);
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", source], {
+    env: gitFreeEnv(),
+  });
+  const commitAt = (date: string, message: string) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "--quiet",
+        "-m",
+        message,
+      ],
+      {
+        cwd: source,
+        env: {
+          ...gitFreeEnv(),
+          GIT_AUTHOR_DATE: date,
+          GIT_COMMITTER_DATE: date,
+        },
+      },
+    );
+  await writeFile(join(source, "AGENTS.md"), "# Agents\nold rule\nkeep\n");
+  git(source, "add", "AGENTS.md");
+  commitAt("2026-01-02T12:00:00Z", "agents");
+  if (params.bigBlobBytes > 0) {
+    await writeFile(join(source, "big.bin"), randomBytes(params.bigBlobBytes));
+    git(source, "add", "big.bin");
+    commitAt("2026-01-03T12:00:00Z", "big");
+    git(source, "rm", "--quiet", "big.bin");
+    commitAt("2026-01-04T12:00:00Z", "no big");
+  }
+  await writeFile(join(source, "AGENTS.md"), "# Agents\nnew rule\nkeep\n");
+  git(source, "add", "AGENTS.md");
+  commitAt("2026-01-10T12:00:00Z", "edit");
+  const edited = gitOut(source, "rev-parse", "HEAD");
+  for (let i = 1; i <= BUSY_COMMITS; i++) {
+    await writeFile(join(source, "counter"), String(i));
+    git(source, "add", "counter");
+    commitAt(`2026-01-11T12:${String(i).padStart(2, "0")}:00Z`, `c${i}`);
+  }
+  return { source, edited };
+}
+
+function blameOf(checkout: { repoRoot: string; commitSha: string }) {
+  return new CheckoutBlame({
+    root: checkout.repoRoot,
+    commitSha: checkout.commitSha,
+    // Blame reads the checkout alone.
+    index: dreamerCore.checkoutIndex({ repo: WIDGETS, files: [] }),
+  });
 }
 
 async function makeGithubApp(

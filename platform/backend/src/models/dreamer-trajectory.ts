@@ -1,6 +1,5 @@
 import type {
   DreamerCuratorHostResult,
-  DreamerCuratorScopeOutcome,
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
@@ -10,6 +9,7 @@ import type {
 } from "@archestra/shared/dreamer";
 import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
+import type { DreamerCuratorKeptOutcome } from "@/types/dreamer";
 import { uuidv7 } from "@/utils/uuid";
 import {
   pieceRefsOf,
@@ -143,7 +143,7 @@ const DreamerTrajectoryModel = {
   /** Record how the scope's agent ended. */
   async setOutcome(params: {
     trajectoryId: string;
-    outcome: DreamerCuratorScopeOutcome;
+    outcome: DreamerCuratorKeptOutcome;
   }): Promise<void> {
     await db
       .update(schema.dreamerCuratorTrajectoriesTable)

@@ -1,5 +1,5 @@
 //! The run's outputs: `report.json` (numbers and every sink outcome), `report.html` (the same,
-//! to read) and `proposals.md` (the routed proposals with the highest weight, as diffs to
+//! to read) and `proposals.md` (the routed proposals first in the review order, as diffs to
 //! eyeball).
 
 use std::collections::BTreeMap;
@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 
 use dreamer_core::InsightKind;
 use dreamer_core::fit::Edit;
-use dreamer_core::sink::Routed;
 use serde::Serialize;
 
 use crate::artifacts::write_atomic;
-use crate::llm::{Stage, StageStats};
+use crate::host::Proposal;
+use crate::llm::{Stage, StageStats, run_cost};
 use crate::pipeline::{InsightSummary, Models, RunResult};
+use dreamer_core::decisions::{ReviewKey, review_order};
 
 pub const REPORT_JSON: &str = "report.json";
 pub const REPORT_HTML: &str = "report.html";
@@ -31,7 +32,7 @@ struct Report<'a> {
     run_folder: &'a str,
     models: &'a Models,
     stages: &'a BTreeMap<Stage, StageStats>,
-    /// The calls' cost at the models' list prices.
+    /// The calls' cost at the models' list prices, the decision calls' known cost included.
     total_cost_usd: f64,
     #[serde(flatten)]
     run: &'a RunResult,
@@ -48,7 +49,7 @@ pub fn write(
         run_folder: out.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
         models,
         stages,
-        total_cost_usd: crate::llm::total_cost(stages),
+        total_cost_usd: run_cost(stages, run.decisions.as_ref().map(|d| &d.spend)).unwrap_or(0.0),
         run,
     };
     let value = serde_json::to_value(&report).map_err(std::io::Error::other)?;
@@ -80,18 +81,36 @@ pub fn render(json: &Path, html: &Path) -> std::io::Result<()> {
 }
 
 fn markdown(run: &RunResult, top: usize) -> String {
-    let mut routed: Vec<&Routed> = run.scopes.iter().flat_map(|s| &s.log.routed).collect();
-    routed.sort_by(|a, b| b.weight.value().total_cmp(&a.weight.value()));
+    let mut listed: Vec<(ReviewKey<usize>, &Proposal)> = run
+        .scopes
+        .iter()
+        .flat_map(|s| &s.log.routed)
+        .enumerate()
+        .map(|(id, p)| {
+            let key = ReviewKey {
+                review_score: p.decision_score.as_ref().map(|s| s.review_score),
+                weight: Some(p.routed.weight.value()),
+                support_pieces: p.routed.support.supporting,
+                id,
+            };
+            (key, p)
+        })
+        .collect();
+    listed.sort_by(|a, b| review_order(&a.0, &b.0));
     let insights: BTreeMap<&str, &InsightSummary> =
         run.insights.iter().map(|i| (i.id.as_str(), i)).collect();
     let mut md = String::from("# Dreamer proposals\n\n");
-    if routed.is_empty() {
+    if listed.is_empty() {
         md.push_str("No proposal was routed.\n");
     }
-    for (n, r) in routed.iter().take(top).enumerate() {
+    for (n, (_, p)) in listed.iter().take(top).enumerate() {
+        let r = &p.routed;
+        let score = p.decision_score.as_ref().map_or_else(String::new, |s| {
+            format!(", review score {:.3}", s.review_score)
+        });
         let _ = writeln!(
             md,
-            "## {}. {:?} -> `{}`\n\nw = {:.3}, B = {} tokens, audience {:?}, support {}/{}, insights {}\n",
+            "## {}. {:?} -> `{}`\n\nw = {:.3}{score}, B = {} tokens, audience {:?}, support {}/{}, insights {}\n",
             n + 1,
             r.change,
             r.destination,

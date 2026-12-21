@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { RuntimeTierDialog } from "@/app/settings/agents/_parts/runtime-tier-dialog";
 import { AgentIcon } from "@/components/agent-icon";
 import { CatalogAgentIcon } from "@/components/agent-pages/agent-catalog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -61,7 +62,6 @@ import {
   Tr,
 } from "@/components/kit/table";
 import { Truncate } from "@/components/kit/truncate";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   type RuntimeTierSize,
   runtimeTierSettingsAfter,

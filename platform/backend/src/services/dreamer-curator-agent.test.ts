@@ -190,7 +190,12 @@ describe("runCuratorAgent", () => {
       abortSignal: controller.signal,
     });
 
-    expect(result).toEqual({ ok: false, failure: { kind: "aborted" } });
+    // Its one turn was answered: the next one, asked or not, is where it stopped.
+    expect(result).toEqual({
+      ok: false,
+      failure: { kind: "aborted" },
+      at: expect.objectContaining({ ordinal: 1, beforeAnsweredTurn: false }),
+    });
     expect(hostTools.resolveCalls).toHaveLength(1);
     expect(provider.bodies).toHaveLength(1);
     expect(await curatorRows()).toHaveLength(1);
@@ -210,7 +215,11 @@ describe("runCuratorAgent", () => {
       abortSignal: controller.signal,
     });
 
-    expect(result).toEqual({ ok: false, failure: { kind: "aborted" } });
+    expect(result).toEqual({
+      ok: false,
+      failure: { kind: "aborted" },
+      at: { ordinal: 0, purpose: "agent", beforeAnsweredTurn: true },
+    });
     expect(provider.bodies).toHaveLength(1);
     expect((await curatorRows()).map(({ failed }) => failed)).toEqual([true]);
   });
@@ -266,7 +275,12 @@ describe("runCuratorAgent", () => {
       binaryPath: script,
     });
 
-    expect(result).toEqual({ ok: false, failure: { kind: "invalid_output" } });
+    // It asked no turn: no call was in flight.
+    expect(result).toEqual({
+      ok: false,
+      failure: { kind: "invalid_output" },
+      at: { ordinal: 0, purpose: null, beforeAnsweredTurn: true },
+    });
   });
 });
 
@@ -887,6 +901,169 @@ describe("startCuratorRelay, turn by turn", () => {
   });
 });
 
+describe("startCuratorRelay, where a failure happened", () => {
+  const agentFrame = (token: string, messages: unknown[]) => ({
+    token,
+    purpose: "agent",
+    cache: "system_and_last",
+    messages,
+    tools: [],
+  });
+  const brief = [{ role: "user", content: "the brief" }];
+  const afterRead = [
+    ...brief,
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        { id: "call-1", name: "read_file", arguments: { path: "README.md" } },
+      ],
+    },
+    {
+      role: "tool",
+      toolCallId: "call-1",
+      name: "read_file",
+      content: "# app",
+      isError: false,
+    },
+  ];
+
+  test("a model call that fails is of its own turn; a turn replayed after a restart counts as answered", async () => {
+    const provider = serveAnswers(
+      () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
+      () => HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
+    );
+    const stored = new Map<number, { hash: string; turn: StoredTurn }>();
+    const turns: CuratorTurnStore = {
+      replay: (ordinal, hash) => {
+        const kept = stored.get(ordinal);
+        return kept?.hash === hash ? kept.turn : undefined;
+      },
+      admit: async () => true,
+      record: async (ordinal, hash, turn) => {
+        stored.set(ordinal, { hash, turn });
+      },
+      logFailed: async () => {},
+    };
+    const first = await startRelay({ turns });
+    try {
+      await sendFrame(first.socketPath, agentFrame(first.token, brief));
+    } finally {
+      await first.close();
+    }
+
+    // Started again: the first turn comes from the store, the second fails.
+    const relay = await startRelay({ turns });
+    try {
+      await sendFrame(relay.socketPath, agentFrame(relay.token, brief));
+      const reply = await sendFrame(
+        relay.socketPath,
+        agentFrame(relay.token, afterRead),
+      );
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toMatchObject({ kind: "model_failed" });
+      expect(relay.failedAt()).toEqual({
+        ordinal: 1,
+        purpose: "agent",
+        beforeAnsweredTurn: false,
+      });
+      expect(provider.bodies).toHaveLength(2);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("a first turn that fails failed before any answered turn", async () => {
+    serveAnswers(() =>
+      HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
+    );
+    const relay = await startRelay();
+    try {
+      await sendFrame(relay.socketPath, agentFrame(relay.token, brief));
+
+      expect(relay.failure()).toMatchObject({ kind: "model_failed" });
+      expect(relay.failedAt()).toEqual({
+        ordinal: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+      });
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("a summary request that fails the scope is of a compaction turn", async () => {
+    const provider = serveAnswers();
+    const relay = await startRelay();
+    try {
+      await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "compaction",
+        cache: "none",
+        messages: [...afterRead, { role: "user", content: "summarize" }],
+        tools: [],
+      });
+
+      // The relay never gave the answer it quotes.
+      expect(relay.failure()).toMatchObject({ kind: "protocol" });
+      expect(relay.failedAt()).toEqual({
+        ordinal: 0,
+        purpose: "compaction",
+        beforeAnsweredTurn: true,
+      });
+      expect(provider.bodies).toEqual([]);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("a host tool that fails is of the answered agent turn it acts on", async () => {
+    serveAnswers(() =>
+      toolCalls([
+        call("call-1", "resolve_target", {
+          target: { kind: "repo_file", rel_path: "AGENTS.md" },
+          citations: [],
+        }),
+      ]),
+    );
+    const relay = await startRelay({
+      hostTools: {
+        resolveTarget: async () => {
+          throw new TypeError("the sink broke");
+        },
+        submitProposal: async () => {
+          throw new TypeError("not in this test");
+        },
+      },
+    });
+    try {
+      await sendFrame(relay.socketPath, agentFrame(relay.token, brief));
+      await sendFrame(relay.socketPath, {
+        token: relay.token,
+        hostTool: "resolve_target",
+        toolCallId: "call-1",
+        args: {
+          target: { kind: "repo_file", rel_path: "AGENTS.md" },
+          citations: [],
+        },
+      });
+
+      expect(relay.failure()).toMatchObject({
+        kind: "host_tool_failed",
+        tool: "resolve_target",
+      });
+      expect(relay.failedAt()).toEqual({
+        ordinal: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: false,
+      });
+    } finally {
+      await relay.close();
+    }
+  });
+});
+
 // === helpers ===
 
 const FIXTURE_SECRET = "run the integration tests with make test-db";
@@ -933,6 +1110,8 @@ function scopeInput(): CuratorScopeInput {
     dismissed_insight_keys: [],
     merged_proposals: [],
     repo_skill_names: [],
+    org_instructions: null,
+    personal_instructions: null,
     system_prompt: "You curate.",
     model: MODEL,
     max_turns: 6,

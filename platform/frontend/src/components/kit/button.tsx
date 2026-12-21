@@ -66,6 +66,7 @@ function Button({
   const Comp = asChild ? Slot : "button";
   return (
     <Comp
+      data-kit
       data-slot="button"
       data-variant={variant}
       data-size={size}

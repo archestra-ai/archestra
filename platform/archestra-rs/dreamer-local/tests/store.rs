@@ -5,8 +5,8 @@ use std::path::Path;
 
 use dreamer_local::local::OWNER;
 use dreamer_local::store::types::{
-    Citation, EntryRef, LabelTarget, LabelValue, NewInsight, NewProposal, NewRecord, NewRun,
-    OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
+    Citation, EntryRef, InsightQuote, LabelTarget, LabelValue, NewInsight, NewProposal, NewRecord,
+    NewRun, OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
 };
 use dreamer_local::store::{SqliteStore, Store, StoreError};
 use serde_json::json;
@@ -52,6 +52,7 @@ fn record(session: &str, day: &str) -> NewRecord {
             needed: None,
         }],
         friction: 0,
+        triage: None,
     }
 }
 
@@ -99,6 +100,14 @@ fn proposal(scope: &str, intent: &str, insight: &str) -> NewProposal {
 fn weighted(proposal: NewProposal, weight: f64) -> NewProposal {
     NewProposal {
         body: json!({ "weight": weight }),
+        ..proposal
+    }
+}
+
+/// Weighted, with a review score its decision call gave.
+fn scored(proposal: NewProposal, weight: f64, review_score: f64) -> NewProposal {
+    NewProposal {
+        body: json!({ "weight": weight, "decision_score": { "review_score": review_score } }),
         ..proposal
     }
 }
@@ -323,4 +332,107 @@ fn proposals_are_listed_heaviest_first_then_by_support_then_by_id() {
         .filter(|id| [&light, &zero_b].contains(&id))
         .collect();
     assert_eq!(listed(None, OwnerFilter::Shared), team);
+}
+
+#[test]
+fn a_review_score_ranks_a_proposal_in_place_of_its_weight() {
+    let store = SqliteStore::in_memory().unwrap();
+    let records = store
+        .put_records(&[record("sess-a", "2026-12-01")])
+        .unwrap();
+    let run_id = run(&store);
+    let i = insight(&store, &run_id, &records);
+    let ids = store
+        .put_proposals(
+            &run_id,
+            &[
+                scored(proposal("personal", "heavy-scored-zero", &i), 5.0, 0.0),
+                weighted(proposal("personal", "light-unscored", &i), 1.0),
+                scored(proposal("personal", "light-scored-high", &i), 0.5, 2.0),
+            ],
+        )
+        .unwrap();
+    done(&store, &run_id);
+    let [zero, unscored, high] = [0, 1, 2].map(|n| ids[n].clone());
+    for run in [None, Some(run_id.as_str())] {
+        let listed: Vec<String> = store
+            .proposals(run, OwnerFilter::All)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(listed, [high.clone(), unscored.clone(), zero.clone()]);
+    }
+}
+
+#[test]
+fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
+    let store = SqliteStore::in_memory().unwrap();
+    let run_id = run(&store);
+    let ids = store
+        .put_records(&[
+            record("sess-a", "2026-12-01"),
+            record("sess-b", "2026-12-02"),
+        ])
+        .unwrap();
+    let quote = |record: &str| InsightQuote {
+        record_id: record.to_owned(),
+        entry_id: "p0".into(),
+        text: "use strict mode".into(),
+    };
+    let both = store
+        .put_insights(
+            &run_id,
+            &[NewInsight {
+                what: "tests need strict mode".into(),
+                kind: "problem".into(),
+                description: String::new(),
+                quotes: ids.iter().map(|r| quote(r)).collect(),
+                entries: ids
+                    .iter()
+                    .map(|r| EntryRef {
+                        record_id: r.clone(),
+                        entry_id: "p0".into(),
+                    })
+                    .collect(),
+            }],
+        )
+        .unwrap()
+        .remove(0);
+    let only_a = insight(&store, &run_id, &ids[..1]);
+
+    store.withdraw_piece("sess-a", "skipped").unwrap();
+    store.withdraw_piece("sess-never-mined", "skipped").unwrap();
+
+    assert!(store.record(&ids[0]).unwrap().is_none());
+    assert!(store.insight(&only_a).unwrap().is_none());
+    let kept = store.insight(&both).unwrap().unwrap();
+    let records = |quotes: &[InsightQuote]| -> Vec<String> {
+        quotes.iter().map(|q| q.record_id.clone()).collect()
+    };
+    assert_eq!(records(&kept.quotes), [ids[1].clone()]);
+    assert_eq!(kept.entries.len(), 1);
+    let withdrawn = store.withdrawn_pieces().unwrap();
+    assert!(withdrawn.contains("sess-a") && withdrawn.contains("sess-never-mined"));
+    assert!(store.record(&ids[1]).unwrap().is_some());
+}
+
+#[test]
+fn only_a_record_with_a_task_or_a_problem_is_populated() {
+    let store = SqliteStore::in_memory().unwrap();
+    let empty = NewRecord {
+        problems: Vec::new(),
+        ..record("sess-empty", "2026-12-01")
+    };
+    store
+        .put_records(&[record("sess-found", "2026-12-01"), empty])
+        .unwrap();
+    assert_eq!(
+        store
+            .populated_pieces()
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        ["sess-found"]
+    );
 }

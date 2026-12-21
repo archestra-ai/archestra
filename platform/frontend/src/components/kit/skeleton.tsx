@@ -13,6 +13,7 @@ function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       aria-hidden
+      data-kit
       data-slot="skeleton"
       className={cn(
         "animate-pulse rounded-md bg-muted motion-reduce:animate-none",
@@ -31,6 +32,7 @@ function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
 function Spinner({ className, label }: { className?: string; label?: string }) {
   return (
     <span
+      data-kit
       data-slot="spinner"
       role={label ? "status" : undefined}
       className="inline-flex shrink-0"

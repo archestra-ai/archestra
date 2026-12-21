@@ -5,6 +5,7 @@ import { useState } from "react";
 import { AppCreateDialog } from "@/app/apps/_parts/app-create-dialog";
 import { pinTarget } from "@/app/apps/_parts/apps-table";
 import { useRowSelection } from "@/app/next/knowledge/_parts/use-row-selection";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -33,7 +34,6 @@ import { Tooltip } from "@/components/kit/tooltip";
 import { useAccessFilterCategories } from "@/components/list-filters/access-filter";
 import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import {
   useAllApps,

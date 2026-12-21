@@ -35,6 +35,7 @@ function HelpTip({
         <TooltipPrimitive.Trigger asChild>
           <PlainButton
             aria-label={`About ${topic}`}
+            data-kit
             data-slot="help-tip"
             className={cn(
               "inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50",

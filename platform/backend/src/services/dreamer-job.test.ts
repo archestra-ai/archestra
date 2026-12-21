@@ -6,9 +6,9 @@ import { basename, dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { EMBEDDING_BATCH_SIZE } from "@archestra/shared";
 import { DreamerProposalBodySchema } from "@archestra/shared/dreamer";
-import { eq, sql } from "drizzle-orm";
-import { HttpResponse, http } from "msw";
-import { vi } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import { HttpResponse, http, passthrough } from "msw";
+import { onTestFinished, vi } from "vitest";
 import config from "@/config";
 import db, { schema } from "@/database";
 import {
@@ -24,6 +24,7 @@ import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
+import DreamerUserSettingsModel from "@/models/dreamer-user-settings";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import TaskModel from "@/models/task";
 import {
@@ -34,10 +35,15 @@ import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-er
 import { afterAll, test as base, beforeAll, describe, expect } from "@/test";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
+import {
+  type FakeDecisionReply,
+  startFakeDecisionServer,
+} from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import type { DreamerPromptHash } from "@/types/dreamer";
 import { dreamerService, enqueueDreamerRun } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
+import { MINER_CONCURRENCY } from "./dreamer-pipeline/stages/mine";
 import { LANE_TOO_LARGE_MESSAGE } from "./dreamer-pipeline/stages/prepare";
 import { getDreamerSettings } from "./dreamer-settings";
 
@@ -51,6 +57,8 @@ const REPO = "https://github.com/acme/app.git";
 const CANONICAL = "github.com/acme/app";
 /** A repository with no fixture: its clone fails. */
 const OTHER_REPO = "https://github.com/acme/other.git";
+/** A repository whose deploy skill changed the day before the run. */
+const LATER_REPO = "https://github.com/acme/later.git";
 
 const server = useMswServer();
 
@@ -104,6 +112,23 @@ beforeAll(async () => {
     "assets/blob.txt": "text\u0000then bytes\n",
     "docs/huge.txt": "a line of the long file\n".repeat(12_000),
   });
+  // Its deploy skill changed the day before the run, after every session.
+  await fixtureRepo(
+    join(remotes, "acme", "later.git"),
+    {
+      "AGENTS.md": "# Agents\n\nRun the tests with `make test`.\n",
+      ".agents/skills/deploy/SKILL.md":
+        "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy`.\n",
+      "scripts/release.sh": "#!/bin/sh\nmake deploy-login\nmake deploy\n",
+    },
+    {
+      date: `${daysAgo(1)}T12:00:00Z`,
+      files: {
+        ".agents/skills/deploy/SKILL.md":
+          "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy-login` first.\n",
+      },
+    },
+  );
   gitRemotes.dir = remotes;
   gitWorld = { dir, cache: config.dreamer.repoCacheDir };
   config.dreamer.repoCacheDir = join(dir, "cache");
@@ -116,10 +141,14 @@ afterAll(async () => {
   await rm(gitWorld.dir, { recursive: true, force: true });
 });
 
-/** A bare repository at `bare` of one commit with `files` (a link by its target). */
+/**
+ * A bare repository at `bare` of one commit with `files` (a link by its
+ * target), made long before any session, and a `later` commit if given.
+ */
 async function fixtureRepo(
   bare: string,
   files: Record<string, string | { link: string }>,
+  later?: { date: string; files: Record<string, string> },
 ) {
   const work = `${bare}.work`;
   const git = (cwd: string, ...args: string[]) =>
@@ -128,18 +157,37 @@ async function fixtureRepo(
       ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
       { cwd, env: gitFreeEnv(), encoding: "utf8" },
     );
+  // Blame dates a line by its commit: the setup stood before the sessions.
+  const commitAt = (date: string) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com"].concat([
+        "commit",
+        "--quiet",
+        "-m",
+        "fixture",
+      ]),
+      { cwd: work, env: { ...gitFreeEnv(), GIT_COMMITTER_DATE: date } },
+    );
+  const write = async (all: typeof files) => {
+    for (const [file, content] of Object.entries(all)) {
+      await mkdir(dirname(join(work, file)), { recursive: true });
+      if (typeof content === "string") {
+        await writeFile(join(work, file), content);
+      } else {
+        await symlink(content.link, join(work, file));
+      }
+    }
+    git(work, "add", "-A");
+  };
   await mkdir(work, { recursive: true });
   git(work, "init", "--quiet", "--initial-branch=main");
-  for (const [file, content] of Object.entries(files)) {
-    await mkdir(dirname(join(work, file)), { recursive: true });
-    if (typeof content === "string") {
-      await writeFile(join(work, file), content);
-    } else {
-      await symlink(content.link, join(work, file));
-    }
+  await write(files);
+  commitAt("2020-01-01T00:00:00Z");
+  if (later) {
+    await write(later.files);
+    commitAt(later.date);
   }
-  git(work, "add", "-A");
-  git(work, "commit", "--quiet", "-m", "fixture");
   git(dirname(bare), "clone", "--quiet", "--bare", work, bare);
 }
 
@@ -223,6 +271,7 @@ type ProviderRequest = {
 type AgentBrief = {
   canonical_repo: string | null;
   evidence_root?: string;
+  steering?: { organization?: string; personal?: string };
   rejected_feedback: Array<{ feedback: string | null }>;
   merged_proposals: Array<{ change: string; path: string | null }>;
   insights: Array<{
@@ -510,7 +559,7 @@ type Fixtures = {
   makeLlmProviderApiKey: (
     organizationId: string,
     secretId: string | null,
-    overrides: { provider: "openai" | "openrouter"; baseUrl: string },
+    overrides: { provider: "openai" | "openrouter" | "jev"; baseUrl: string },
   ) => Promise<{ id: string }>;
 };
 
@@ -733,7 +782,7 @@ async function runRow(id: string) {
 }
 
 /** Alice's own deploy skill, of `text`. */
-async function ownDeploySkill(world: World, text: string) {
+async function ownDeploySkill(world: World, text: string, mtime?: Date) {
   await AgentSetupItemModel.replace({
     owner: { organizationId: world.organization.id, userId: world.alice.id },
     items: [
@@ -746,6 +795,7 @@ async function ownDeploySkill(world: World, text: string) {
         description: "",
         sha256: sha256(text),
         text,
+        mtime,
       },
     ],
   });
@@ -844,13 +894,13 @@ async function runUntilShutdown(id: string, shutdown: AbortController) {
   ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
 }
 
-/** Five of Alice's sessions, each long enough for the Miner to review. */
-async function fiveLongSessions(world: World) {
-  for (const [k, session] of ENTRIES.slice(0, 5).entries()) {
+/** Alice's sessions, each long enough for the Miner to review. */
+async function longSessions(world: World, count: number) {
+  for (let k = 0; k < count; k++) {
     await world.upload({
       user: world.alice,
-      sessionId: `${session.split(":")[0]}-000${k + 1}`,
-      day: daysAgo(10 + k),
+      sessionId: `long-session-${String(k + 1).padStart(4, "0")}`,
+      day: daysAgo(10 + (k % 30)),
       prompts: 3,
     });
   }
@@ -871,6 +921,25 @@ function settle(): Promise<void> {
 }
 
 const BOBS_PROBLEM = "The deploy login expired in the release";
+
+/** The run's failed curator scopes, as their trajectories keep them. */
+async function scopeFailures(world: World, runId: string) {
+  const trajectories = await db
+    .select({ outcome: schema.dreamerCuratorTrajectoriesTable.outcome })
+    .from(schema.dreamerCuratorTrajectoriesTable)
+    .where(
+      and(
+        eq(
+          schema.dreamerCuratorTrajectoriesTable.organizationId,
+          world.organization.id,
+        ),
+        eq(schema.dreamerCuratorTrajectoriesTable.runId, runId),
+      ),
+    );
+  return trajectories.flatMap(({ outcome }) =>
+    outcome?.kind === "failed" && outcome.failure ? [outcome.failure] : [],
+  );
+}
 
 async function threeSessions(world: World) {
   await world.record({
@@ -1248,12 +1317,12 @@ describe("handleDreamerRun", () => {
   test("a Miner write that fails stops the Miner: no session starts after it, and the reviews out are stopped and write nothing", async ({
     world,
   }) => {
-    await fiveLongSessions(world);
+    await longSessions(world, MINER_CONCURRENCY + 1);
     serveModel();
     let asked = 0;
     let out = 0;
     let stopped = 0;
-    // Once four reviews are out, the first answer comes back to a run whose
+    // Once every slot is out, the first answer comes back to a run whose
     // count can take no more, so the write after its review fails; the
     // others wait for their stop.
     server.use(
@@ -1261,7 +1330,7 @@ describe("handleDreamerRun", () => {
         if ((await modelOf(request)) !== MINER_MODEL) return undefined;
         asked += 1;
         if (asked === 1) {
-          await waitFor(() => asked === 4);
+          await waitFor(() => asked === MINER_CONCURRENCY);
           await db.execute(sql`
             update dreamer_runs set sessions_mined = 2147483647
             where organization_id = ${world.organization.id}`);
@@ -1284,17 +1353,17 @@ describe("handleDreamerRun", () => {
     // Whatever the answers still out say, nothing takes them any more.
     await waitFor(() => out === 0);
     await settle();
-    // Every review out was stopped, the fifth session was never sent, and
+    // Every review out was stopped, the queued session was never sent, and
     // no stopped review wrote a record.
-    expect(stopped).toBe(3);
-    expect(asked).toBe(4);
+    expect(stopped).toBe(MINER_CONCURRENCY - 1);
+    expect(asked).toBe(MINER_CONCURRENCY);
     expect(await db.select().from(schema.dreamerRecordsTable)).toHaveLength(1);
   });
 
   test("a worker that loses the run while the Miner's calls are out makes no further call and leaves the run to the worker that took it", async ({
     world,
   }) => {
-    await fiveLongSessions(world);
+    await longSessions(world, MINER_CONCURRENCY + 1);
     serveModel();
     let asked = 0;
     let out = 0;
@@ -1322,7 +1391,7 @@ describe("handleDreamerRun", () => {
     await waitFor(() => out === 0);
     await settle();
 
-    expect(asked).toBeLessThan(5);
+    expect(asked).toBeLessThan(MINER_CONCURRENCY + 1);
     expect(await runRow(id)).toMatchObject({
       status: "running",
       claimToken: taker,
@@ -3275,6 +3344,169 @@ describe("the Curator stage", () => {
     ]);
   });
 
+  test("a person's own handoff is published to their own scope, and once dismissed, a later run is told so and refuses it again", async ({
+    world,
+  }) => {
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    const target = { kind: "personal_handoff" };
+    const handOff = (brief: AgentBrief) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        // No repository to ground a command in: the sessions' evidence alone.
+        grounding: [{ kind: "evidence", value: "login" }],
+        handoff: {
+          title: "Deploy login expires mid-release",
+          owner: "human",
+          problem: "The deploy login expires during releases.",
+          recommended_action: "Renew the login before every release.",
+          done_condition: "A release finishes without a login prompt.",
+        },
+      });
+    const script: AgentScript = ({ n, brief }) =>
+      [[resolve(brief, target)], [handOff(brief)]][n] ?? [FINISH];
+    serveModel(undefined, script);
+
+    const first = await world.run();
+
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(
+      await db
+        .select({
+          scope: schema.dreamerProposalsTable.scope,
+          changeKind: schema.dreamerProposalsTable.changeKind,
+          target: schema.dreamerProposalsTable.target,
+        })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, first)),
+    ).toEqual([
+      { scope: "personal", changeKind: "handoff", target: "personal" },
+    ]);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: proposal.id,
+      label: "bad",
+      feedback: "Not this",
+      userId: world.alice.id,
+    });
+    await world.record({
+      user: world.alice,
+      sessionId: "dddd4444-0004",
+      day: daysAgo(13),
+      what: "The deploy login expired on Friday",
+      repo: "",
+    });
+    const model = serveModel(undefined, script);
+
+    const second = await world.run();
+
+    const [, resubmitted] = model.turns.at(-1)?.results ?? [];
+    expect(resubmitted).toMatchObject({ status: "rejected" });
+    expect(String(resubmitted.reason)).toMatch(/^handoff_dismissed\b/);
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([]);
+  });
+
+  test("a person's handoff still pending from one repository is not handed off again from another; another problem is", async ({
+    world,
+  }) => {
+    const LATER = "github.com/acme/later";
+    const record = async (repo: string, sessions: Array<[string, number]>) => {
+      for (const [sessionId, days] of sessions)
+        await world.record({
+          user: world.alice,
+          sessionId,
+          day: daysAgo(days),
+          what: "The deploy login expired",
+          repo,
+        });
+    };
+    const target = { kind: "personal_handoff" };
+    const handOff = (brief: AgentBrief, problem: string) =>
+      submit(brief, {
+        change: "handoff",
+        target,
+        edits: [],
+        grounding: [{ kind: "evidence", value: "login" }],
+        handoff: {
+          title: problem,
+          owner: "human",
+          problem,
+          recommended_action: "Renew the login before every release.",
+          done_condition: "A release finishes without a login prompt.",
+        },
+      });
+    const LOGIN = "The deploy login expires during releases.";
+    await record(REPO, [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ]);
+    serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [[resolve(brief, target)], [handOff(brief, LOGIN)]][n] ?? [FINISH],
+    );
+    await world.run();
+    expect(
+      await db
+        .select({ scope: schema.dreamerProposalsTable.scope })
+        .from(schema.dreamerProposalsTable),
+    ).toEqual([{ scope: "personal" }]);
+    await record(LATER_REPO, [
+      ["gggg8888-0008", 14],
+      ["hhhh9999-0009", 13],
+    ]);
+    const OTHER = "The release script leaves the old build running.";
+    // Only the other repository's agent hands anything off.
+    const model = serveModel(undefined, ({ n, brief }) =>
+      brief.canonical_repo === LATER
+        ? ([
+            [resolve(brief, target)],
+            [handOff(brief, LOGIN)],
+            [handOff(brief, OTHER)],
+          ][n] ?? [FINISH])
+        : [FINISH],
+    );
+
+    const second = await world.run();
+
+    const later = model.turns.findLast(
+      ({ brief }) => brief.canonical_repo === LATER,
+    );
+    const [, same, other] = later?.results ?? [];
+    expect(same).toMatchObject({ status: "rejected" });
+    expect(other).toMatchObject({ status: "accepted" });
+    expect(
+      await db
+        .select({ body: schema.dreamerProposalsTable.body })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([
+      {
+        body: expect.objectContaining({
+          handoff: expect.objectContaining({ problem: OTHER }),
+        }),
+      },
+    ]);
+  });
+
   test("a new skill's reference files keep to the budget", async ({
     world,
   }) => {
@@ -3536,6 +3768,232 @@ function submit(
   };
 }
 
+describe("the Curator stage, steering", () => {
+  const steer = async (
+    world: World,
+    steering: { organization: string; alice: string; bob: string },
+  ) => {
+    const organizationId = world.organization.id;
+    await DreamerSettingsModel.putAdminSettings({
+      organizationId,
+      instructions: steering.organization,
+      decisionLlmApiKeyId: null,
+      decisionModelId: null,
+    });
+    for (const [user, instructions] of [
+      [world.alice, steering.alice],
+      [world.bob, steering.bob],
+    ] as const) {
+      await DreamerUserSettingsModel.put({
+        organizationId,
+        userId: user.id,
+        instructions,
+      });
+    }
+  };
+
+  test("a repository's brief gets the organization's steering only, even when it may edit a person's setup; what the run froze holds when it resumes", async ({
+    world,
+  }) => {
+    await steer(world, {
+      organization: "Keep CI fast",
+      alice: "Alice keeps her skills short",
+      bob: "Bob likes long rules",
+    });
+    // Alice alone works in the repository: its agent may edit her setup.
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+      });
+    }
+    const id = await world.create();
+    // The worker stops at the agent's first call, the plan saved.
+    const shutdown = new AbortController();
+    serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await runUntilShutdown(id, shutdown);
+    const { curator } = (await runRow(id)).state as {
+      curator: {
+        scopes: Array<{ key: string; owners: string[]; input: object }>;
+      };
+    };
+    expect(curator.scopes).toEqual([
+      expect.objectContaining({
+        key: `repo:${CANONICAL}`,
+        owners: [world.alice.id],
+        input: expect.objectContaining({
+          org_instructions: "Keep CI fast",
+          personal_instructions: null,
+        }),
+      }),
+    ]);
+    // Changed while the run is paused: the next run reads it, not this one.
+    await steer(world, {
+      organization: "Changed mid-run",
+      alice: "Changed mid-run",
+      bob: "Changed mid-run",
+    });
+    const model = serveModel(undefined, () => [FINISH]);
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns[0]?.brief.canonical_repo).toBe(CANONICAL);
+    expect(model.turns[0]?.brief.steering).toEqual({
+      organization: "Keep CI fast",
+    });
+  });
+
+  test("a person's own brief gets the organization's steering and theirs, never another person's", async ({
+    world,
+  }) => {
+    await steer(world, {
+      organization: "Keep CI fast",
+      alice: "Alice keeps her skills short",
+      bob: "Bob likes long rules",
+    });
+    // Her finding spans the repository and work outside any: her own scope.
+    for (const [sessionId, days, repo] of [
+      ["aaaa1111-0001", 16, REPO],
+      ["bbbb2222-0002", 15, ""],
+      ["cccc3333-0003", 14, ""],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo,
+      });
+    }
+    const model = serveModel(undefined, () => [FINISH]);
+
+    await world.run();
+
+    expect(model.turns[0]?.brief.canonical_repo).toBeNull();
+    expect(model.turns[0]?.brief.steering).toEqual({
+      organization: "Keep CI fast",
+      personal: "Alice keeps her skills short",
+    });
+  });
+});
+
+describe("the Curator stage, later edits", () => {
+  test("a person's own file resolves with when it last changed on their computer, as their program read it with its text", async ({
+    world,
+  }) => {
+    const changed = new Date(`${daysAgo(2)}T08:00:00Z`);
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n", changed);
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    const ownSkill = { kind: "personal_skill", name: "deploy" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0 ? [resolve(brief, ownSkill)] : [FINISH],
+    );
+
+    await world.run();
+
+    expect(model.turns[1]?.results).toEqual([
+      expect.objectContaining({
+        status: "resolved",
+        base_mtime: changed.toISOString(),
+      }),
+    ]);
+  });
+
+  test("a replacement of lines a commit changed after the cited failures is turned away and leaves nothing; an append to the file still goes", async ({
+    world,
+  }) => {
+    for (const [user, sessionId, days] of [
+      [world.alice, "aaaa1111-0001", 16],
+      [world.alice, "bbbb2222-0002", 15],
+      [world.bob, "cccc3333-0003", 14],
+    ] as const) {
+      await world.record({
+        user,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: LATER_REPO,
+      });
+    }
+    const replace = (brief: AgentBrief) =>
+      submit(brief, {
+        change: "skill_edit",
+        target: DEPLOY_SKILL,
+        edits: [
+          {
+            old: "Run `make deploy-login` first.",
+            new: "Run `make deploy-login`, then `make deploy`.",
+          },
+        ],
+      });
+    const append = (brief: AgentBrief) =>
+      submit(brief, {
+        change: "skill_edit",
+        target: DEPLOY_SKILL,
+        edits: [
+          { old: "", new: "\nA login expires after a day: renew it first.\n" },
+        ],
+      });
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief, DEPLOY_SKILL)],
+          [replace(brief)],
+          [resolve(brief, DEPLOY_SKILL)],
+          [append(brief)],
+        ][n] ?? [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [before, rejected, after, accepted] =
+      model.turns.at(-1)?.results ?? [];
+    expect(rejected).toMatchObject({ status: "rejected" });
+    expect(String(rejected?.reason)).toMatch(
+      /^touched_lines_edited_after_evidence\b/,
+    );
+    // The rejected draft spent nothing of the file's room.
+    const room = (result: typeof before) => ({
+      budget: result?.remaining_budget_tokens,
+      growth: result?.remaining_growth_tokens,
+    });
+    expect(room(before).budget).toBeGreaterThan(0);
+    expect(room(after)).toEqual(room(before));
+    expect(accepted).toMatchObject({ status: "accepted" });
+    // The rejected draft's edit is no proposal; the append is.
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toEqual([
+      expect.objectContaining({
+        changeKind: "skill_edit",
+        repo: "github.com/acme/later",
+        target: ".agents/skills/deploy/SKILL.md",
+      }),
+    ]);
+  });
+});
+
 describe("the Curator stage, failing", () => {
   test("a file too large or not text is no base: its target abstains", async ({
     world,
@@ -3604,8 +4062,100 @@ describe("the Curator stage, failing", () => {
 
     const row = await runRow(id);
     expect(row).toMatchObject({ status: "failed" });
-    expect(row.error).toBe("The curator could not finish: a model call failed");
+    // A repository scope is named: everyone may read which one failed.
+    expect(row.error).toContain(`repo:${CANONICAL}`);
+    expect(await scopeFailures(world, id)).toEqual([
+      {
+        scope: { kind: "repo", scopeKey: `repo:${CANONICAL}` },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "model_failed",
+        detail: expect.any(String),
+      },
+    ]);
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+  });
+
+  test("a person's own scope that fails is counted in the run's error, never named; its failure says whose it is", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    serveModel((_, model) => {
+      if (model === MODEL) throw new Error("the provider is down");
+      return undefined;
+    });
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "failed" });
+    expect(row.error).not.toContain(world.alice.id);
+    expect(await scopeFailures(world, id)).toEqual([
+      expect.objectContaining({
+        scope: { kind: "personal", userId: world.alice.id },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "model_failed",
+      }),
+    ]);
+  });
+
+  test("a person's own scope that fails while a repository's finishes: the run is done, its error counts the person's scope and never names them", async ({
+    world,
+  }) => {
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    await threeSessions(world);
+    for (const [sessionId, days] of [
+      ["gggg8888-0008", 16],
+      ["hhhh9999-0009", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    serveModel(undefined, () => [FINISH]);
+    // The person's own scope, briefed with no repository, is refused.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.clone().json()) as ProviderRequest;
+        if (body.model !== MODEL) return;
+        if (agentTurn(body).brief.canonical_repo !== null) return;
+        return HttpResponse.json({ error: { message: "no" } }, { status: 400 });
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done" });
+    expect(row.error).not.toContain(world.alice.id);
+    expect(await scopeFailures(world, id)).toEqual([
+      expect.objectContaining({
+        scope: { kind: "personal", userId: world.alice.id },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "model_failed",
+      }),
+    ]);
   });
 
   test("a model answer cut at its output limit runs none of its calls", async ({
@@ -3630,9 +4180,17 @@ describe("the Curator stage, failing", () => {
 
     const row = await runRow(id);
     expect(row).toMatchObject({ status: "failed" });
-    expect(row.error).toBe(
-      "The curator could not finish: a model answer was cut short",
-    );
+    expect(row.error).toContain(`repo:${CANONICAL}`);
+    expect(await scopeFailures(world, id)).toEqual([
+      {
+        scope: { kind: "repo", scopeKey: `repo:${CANONICAL}` },
+        turn: 0,
+        purpose: "agent",
+        beforeAnsweredTurn: true,
+        reason: "truncated",
+        detail: null,
+      },
+    ]);
     expect(model.turns).toHaveLength(1);
     // The cut answer was paid for, and the scope's trajectory says so.
     expect(row.stageTokens?.curator).toEqual({ input: 10, output: 5 });
@@ -4129,3 +4687,166 @@ describe("the Curator stage, resumed", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
   });
 });
+
+describe("the review scores", () => {
+  test("each routed proposal is scored before it is published, by the organization's decision model", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await threeSessions(world);
+    const decisions = await serveDecisions(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      "answer",
+    );
+    serveModel(minedAgain);
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    const { weight, decision_score: score } = DreamerProposalBodySchema.parse(
+      proposal.body,
+    );
+    // Expected level 3 of 4, and its worst flag 0.2.
+    expect(score).toMatchObject({
+      provider: "jev",
+      model: "jev-1.16.0",
+      actionable_quality: 0.75,
+      distribution: [0, 0, 0.25, 0.5, 0.25],
+      flags: {
+        generic_platitude: 0.2,
+        umbrella_or_bundled: 0.1,
+        short_lived_or_trivial: 0,
+        rewrites_unrelated_user_text: 0.05,
+      },
+      cost: { inputTokens: 100, outputTokens: 0 },
+    });
+    expect(score?.review_score).toBeCloseTo(weight * 0.75 * 0.8, 10);
+    const scored = decisions.requests.filter(({ body }) =>
+      questionsOf(body).includes("actionable_quality"),
+    );
+    expect(scored).toHaveLength(1);
+    // The decision calls are counted apart from the stages' calls.
+    const [run] = await db
+      .select({ stageTokens: schema.dreamerRunsTable.stageTokens })
+      .from(schema.dreamerRunsTable)
+      .where(eq(schema.dreamerRunsTable.id, id));
+    expect(run.stageTokens?.decision?.input).toBe(
+      100 * decisions.requests.length,
+    );
+  });
+
+  test("a proposal whose score call fails is published unscored", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await threeSessions(world);
+    await serveDecisions(
+      world,
+      { makeSecret, makeLlmProviderApiKey },
+      "fail_scores",
+    );
+    serveModel(minedAgain);
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toHaveLength(1);
+    expect(
+      DreamerProposalBodySchema.parse(proposals[0].body).decision_score,
+    ).toBeUndefined();
+  });
+});
+
+/**
+ * The Miner's record of each triaged piece, and the Grouper's grouping of
+ * them: a piece mined again gives its problem the next id.
+ */
+function minedAgain(_prompt: string, model: string): string | undefined {
+  if (model === MINER_MODEL) return MINED;
+  if (model === GROUPER_MODEL) return GROUPED.replaceAll(":p0", ":p1");
+  return undefined;
+}
+
+/** The question names a decision request asked. */
+function questionsOf(body: unknown): string[] {
+  return Object.keys(
+    (body as { questions: Record<string, unknown> }).questions,
+  );
+}
+
+/**
+ * The organization's decision key on a fake Jev endpoint: a triage mines
+ * every piece, and a proposal scores level 3 of 4 with a worst flag of 0.2,
+ * unless `fail_scores`, when scoring answers an error.
+ */
+async function serveDecisions(
+  world: World,
+  fixtures: Pick<Fixtures, "makeSecret" | "makeLlmProviderApiKey">,
+  mode: "answer" | "fail_scores",
+) {
+  const decisions = await startFakeDecisionServer(({ body }) => {
+    const names = questionsOf(body);
+    if (!names.includes("actionable_quality")) {
+      return decisionReply({
+        friction: { type: "noul", noul: 0.9 },
+        chore: { type: "noul", noul: 0.1 },
+        sensitive: { type: "noul", noul: 0.01 },
+      });
+    }
+    if (mode === "fail_scores") {
+      return { kind: "json", status: 500, body: { error: "down" } };
+    }
+    return decisionReply({
+      actionable_quality: {
+        type: "score",
+        score: 3,
+        probabilities: { "0": 0, "1": 0, "2": 0.25, "3": 0.5, "4": 0.25 },
+      },
+      generic_platitude: { type: "noul", noul: 0.2 },
+      umbrella_or_bundled: { type: "noul", noul: 0.1 },
+      short_lived_or_trivial: { type: "noul", noul: 0 },
+      rewrites_unrelated_user_text: { type: "noul", noul: 0.05 },
+    });
+  });
+  onTestFinished(decisions.close);
+  // The fake is a real server: let MSW pass its requests through.
+  server.use(
+    http.all(
+      ({ request }) => request.url.startsWith(decisions.origin),
+      () => passthrough(),
+    ),
+  );
+  // Each test its own secret: the decision breaker keys on it.
+  const secret = await fixtures.makeSecret({
+    secret: { apiKey: `jev-${crypto.randomUUID()}` },
+  });
+  const key = await fixtures.makeLlmProviderApiKey(
+    world.organization.id,
+    secret.id,
+    { provider: "jev", baseUrl: `${decisions.origin}/v1/systemone` },
+  );
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId: world.organization.id,
+    instructions: null,
+    decisionLlmApiKeyId: key.id,
+    decisionModelId: null,
+  });
+  return decisions;
+}
+
+function decisionReply(answers: Record<string, unknown>): FakeDecisionReply {
+  return {
+    kind: "json",
+    status: 200,
+    body: {
+      model: "jev-1.16.0",
+      answers,
+      usage: { input_tokens: 100, output_tokens: 0, cost: 0.000004 },
+    },
+  };
+}

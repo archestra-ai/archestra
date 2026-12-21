@@ -361,9 +361,6 @@ fn checked(home: &Path, store: &Store, ids: &[String]) -> Result<ExitCode, Sessi
 pub struct TrayLine {
     /// The sessions the next upload sends.
     pub waiting: usize,
-    /// No session went yet and the periodic upload is off: the menu asks
-    /// for the first upload at its top.
-    pub first: bool,
     /// The periodic upload: `Some(ask)` when it is on.
     pub periodic: Option<bool>,
     /// Of the waiting sessions, the ones Claude checked.
@@ -378,10 +375,8 @@ pub struct TrayLine {
 pub fn tray_line(home: &Path) -> Option<TrayLine> {
     let context = current_context(home).ok()?;
     let state = Store::of(home, &context).state();
-    let waiting = state.waiting.unwrap_or_default();
     Some(TrayLine {
-        waiting,
-        first: waiting > 0 && !state.uploaded_any && state.periodic.is_none(),
+        waiting: state.waiting.unwrap_or_default(),
         periodic: state.periodic.as_ref().map(|periodic| periodic.ask),
         checked: state.checked,
         uploaded: state.uploaded,

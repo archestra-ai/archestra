@@ -854,7 +854,8 @@ jobs:
       - name: Decide whether the tests run
         id: tests
         env:
-          FULL: ${{ github.event_name == 'schedule' || needs.changed-inputs.outputs.desktop == 'true' }}
+          # This branch only: the tests of the three systems, as nightly.
+          FULL: "true"
           STATIC: ${{ needs.changed-inputs.outputs.desktop_static == 'true' }}
         run: |
           if [[ "$FULL" == true || ( "$STATIC" == true && "$RUNNER_OS" == Linux ) ]]; then

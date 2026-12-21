@@ -31,11 +31,14 @@ use crate::eligibility::{
     eligibility,
 };
 use crate::fit::{
-    ContextCap, Edit, FitOutcome, FitRejection, Spent, TargetLedger, estimate_tokens, remaining,
-    saturate,
+    ContextCap, Edit, FitOutcome, FitRejection, LineRange, Spent, TargetLedger, estimate_tokens,
+    remaining, saturate,
 };
-use crate::hash::sha256_hex;
+use crate::hash::{fields_hash, sha256_hex};
 pub use crate::partition::InsightId;
+use crate::protect::{
+    Admission, AdmittedBase, MarkerError, PROTECTION_POLICY, ProtectedBlocks, ProtectionPolicy,
+};
 use crate::repo::{CanonicalRepo, canonical_repo};
 use crate::text::variant_name;
 use crate::weight::{PieceFriction, Support, TokenBudget, Weight, WeightConfig, weight};
@@ -632,11 +635,18 @@ impl TargetRole {
     /// Files an agent loads into its context answer to `E`; the rest (scripts, CI, settings)
     /// to the budget alone. Taxed by what the file is, never by the change's label.
     pub fn context_cap(self, config: &WeightConfig) -> ContextCap {
+        match self.capped() {
+            true => ContextCap(Some(config.context_cap_tokens)),
+            false => ContextCap(None),
+        }
+    }
+
+    /// Whether the file is loaded into an agent's context: the files that answer to `E`, and
+    /// the only ones whose protected blocks are enforced.
+    pub fn capped(self) -> bool {
         match self {
-            Self::RepoRuleFile | Self::PersonalRule | Self::ExistingSkill | Self::NewSkill => {
-                ContextCap(Some(config.context_cap_tokens))
-            }
-            Self::RepoFile | Self::PersonalSettings | Self::SkillReference => ContextCap(None),
+            Self::RepoRuleFile | Self::PersonalRule | Self::ExistingSkill | Self::NewSkill => true,
+            Self::RepoFile | Self::PersonalSettings | Self::SkillReference => false,
         }
     }
 }
@@ -668,6 +678,55 @@ impl Base {
         match self {
             Self::Existing { hash, .. } => Some(hash),
             Self::New | Self::Unread => None,
+        }
+    }
+
+    pub fn state(&self) -> BaseState {
+        match self {
+            Self::New => BaseState::New,
+            Self::Existing { .. } => BaseState::Existing,
+            Self::Unread => BaseState::Unread,
+        }
+    }
+}
+
+/// Which of the [`Base`] states a base is, without its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum BaseState {
+    New,
+    Existing,
+    Unread,
+}
+
+/// What a resolved file protects, under the policy that read it: every stateful step after
+/// `resolve` (submit, the ledger, the kept admission) holds it equal or starts again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Protection {
+    Known {
+        policy: ProtectionPolicy,
+        /// The protected lines, counted from 1 as `read_file` shows them, merged and in order.
+        ranges: Vec<LineRange>,
+        /// How many lines they are.
+        lines: u32,
+        /// The digest of the marked blocks, for a capped file; `None` where markers are not
+        /// enforced.
+        blocks: Option<ContentHash>,
+        /// The digest of the host's protected passages.
+        passages: ContentHash,
+    },
+    /// A capped file the host has no text of: what it protects is not known until it is read.
+    Unknown { policy: ProtectionPolicy },
+}
+
+impl Protection {
+    fn blocks(&self) -> Option<&ContentHash> {
+        match self {
+            Self::Known { blocks, .. } => blocks.as_ref(),
+            Self::Unknown { .. } => None,
         }
     }
 }
@@ -726,13 +785,19 @@ pub struct Resolved {
     pub budget_tokens: TokenBudget,
     /// `min(B, batch cap - tokens this batch already changed here)`.
     pub remaining_budget_tokens: u32,
-    /// `T`: estimated tokens of the frozen base.
-    pub base_tokens: u32,
+    /// `T`: estimated tokens of the frozen base; `None` for an unread base, whose size is not
+    /// known.
+    pub base_tokens: Option<u32>,
     /// `E`, or `None` for a file no agent loads.
     pub context_cap_tokens: Option<u32>,
     /// How many tokens the file may still grow by: the proposal's own allowance, or what the
-    /// batch's allowance has left, whichever is less.
-    pub remaining_growth_tokens: u32,
+    /// batch's allowance has left, whichever is less. `None` where it rests on an unknown `T`:
+    /// a capped, unread base, whose growth is checked on the file when applied.
+    pub remaining_growth_tokens: Option<u32>,
+    /// `None` only in a receipt older than protection, which `submit` sends back to resolve.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub protection: Option<Protection>,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
     /// The skill a skill destination belongs to: its folder's name.
@@ -755,6 +820,11 @@ pub struct Routed {
     pub support: Support,
     /// Of the primary file; `None` for a handoff, which edits nothing.
     pub fit: Option<FitOutcome>,
+    /// What applying the edits checks the file against; `None` for a handoff, and in a
+    /// proposal routed before admissions were kept.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub admission: Option<Admission>,
     pub edits: Vec<Edit>,
     pub references: Vec<SkillReference>,
     /// The other files of a multi-file setup.
@@ -776,6 +846,9 @@ pub struct RoutedFile {
     pub destination: Destination,
     pub edits: Vec<Edit>,
     pub fit: FitOutcome,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub admission: Option<Admission>,
 }
 
 /// A handoff's validated scope: who it is for and what it rests on, with no file.
@@ -827,6 +900,12 @@ pub enum Abstain {
     SkillNameTaken { name: String },
     #[error("the host gave no text for the existing file")]
     BaseNotFrozen,
+    #[error(
+        "the file's protected markers are malformed, so nothing may change it until a person fixes them: {error}"
+    )]
+    MalformedProtection { error: MarkerError },
+    #[error("{path:?} is frozen under several names with different text")]
+    ConflictingAliasBases { path: String },
     #[error("not eligible: {reason:?}")]
     Ineligible { reason: IneligibleReason },
     #[error(
@@ -976,6 +1055,35 @@ pub struct LedgerTarget {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub skill_repo: Option<CanonicalRepo>,
+    /// What the accepted edits were fit under; a ledger an older version wrote has none, and
+    /// takes no more edits.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub binding: Option<LedgerBinding>,
+}
+
+/// The state a target's accepted edits hold only under: the same role, base and protection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LedgerBinding {
+    pub role: TargetRole,
+    pub base: BaseState,
+    pub protection: Protection,
+}
+
+impl LedgerTarget {
+    /// Whether its accepted edits were fit on this resolve's file: what they spent counts here.
+    fn binds(&self, fresh: &Resolved) -> bool {
+        self.base_hash.as_ref() == fresh.base.hash()
+            && fresh.protection.as_ref().is_some_and(|protection| {
+                self.binding.as_ref()
+                    == Some(&LedgerBinding {
+                        role: fresh.role,
+                        base: fresh.base.state(),
+                        protection: protection.clone(),
+                    })
+            })
+    }
 }
 
 /// What a batch accepted per physical destination. Serializable, so it can live in the run's
@@ -1076,23 +1184,19 @@ fn resolve_for(
             return Err(Abstain::ScopeTarget);
         }
     };
-    let base = frozen_base(&place, ctx)?;
+    let frozen = frozen_of(&place.destination, ctx)?;
+    let base = frozen_base(&place, frozen.as_ref())?;
+    let protection = protection_of(
+        place.role,
+        &base,
+        frozen.as_ref().map_or(&[], |f| f.protected.as_slice()),
+        ctx,
+    )?;
     let admits = |kind| place.role.admits(kind);
     let weighed = weigh(&place.destination, &admits, &pieces, insights, ctx, floor)?;
     let cap = place.role.context_cap(&ctx.weight);
     let budget = weighed.budget;
-    let spent = ledger
-        .get(&place.destination)
-        .map_or_else(Spent::default, |t| t.spent);
-    let base_tokens = estimate_tokens(base.text());
-    let left = remaining(
-        budget,
-        ctx.batch_budget_tokens,
-        base.text().chars().count(),
-        cap,
-        spent,
-    );
-    Ok(Resolved {
+    let mut resolved = Resolved {
         target: target.clone(),
         destination: place.destination,
         role: place.role,
@@ -1102,13 +1206,80 @@ fn resolve_for(
         canonical_repo: weighed.canonical_repo,
         weight: weighed.weight,
         budget_tokens: budget,
-        remaining_budget_tokens: left.budget_tokens,
-        base_tokens,
+        remaining_budget_tokens: 0,
+        base_tokens: None,
         context_cap_tokens: cap.0,
-        remaining_growth_tokens: left.growth_tokens,
+        remaining_growth_tokens: None,
+        protection: Some(protection),
         support: weighed.support,
         citations: weighed.citations,
         skill: place.skill,
+    };
+    // Spend of a ledger entry fit on another base or protection is no spend of this file.
+    let spent = ledger
+        .get(&resolved.destination)
+        .filter(|t| t.binds(&resolved))
+        .map_or_else(Spent::default, |t| t.spent);
+    let left = remaining(
+        budget,
+        ctx.batch_budget_tokens,
+        resolved.base.text().chars().count(),
+        cap,
+        spent,
+    );
+    resolved.remaining_budget_tokens = left.budget_tokens;
+    (resolved.base_tokens, resolved.remaining_growth_tokens) = match (&resolved.base, cap.0) {
+        (Base::Unread, Some(_)) => (None, None),
+        (Base::Unread, None) => (None, Some(left.growth_tokens)),
+        (Base::New | Base::Existing { .. }, _) => (
+            Some(estimate_tokens(resolved.base.text())),
+            Some(left.growth_tokens),
+        ),
+    };
+    Ok(resolved)
+}
+
+/// What a resolved file protects: a capped file's marked blocks, parsed once here from the
+/// frozen base and failing closed when malformed, and the host's protected passages of any file.
+fn protection_of(
+    role: TargetRole,
+    base: &Base,
+    passages: &[String],
+    ctx: &BatchContext,
+) -> Result<Protection, Abstain> {
+    let policy = PROTECTION_POLICY;
+    let text = match (role.capped(), base) {
+        (true, Base::Unread) => return Ok(Protection::Unknown { policy }),
+        (_, base) => base.text(),
+    };
+    let ledger = TargetLedger::new(
+        text.to_owned(),
+        passages,
+        role.context_cap(&ctx.weight),
+        ctx.batch_budget_tokens,
+    );
+    let (ledger, blocks) = match role.capped() {
+        false => (ledger, None),
+        true => {
+            let blocks = ProtectedBlocks::parse(text)
+                .map_err(|error| Abstain::MalformedProtection { error })?;
+            let digest = blocks.digest(text);
+            let ledger = ledger
+                .with_blocks(blocks)
+                .map_err(|e| Abstain::InvalidContext {
+                    message: e.to_string(),
+                })?;
+            (ledger, Some(digest))
+        }
+    };
+    let (ranges, lines) = ledger.protected_ranges();
+    let passages: Vec<&str> = passages.iter().map(String::as_str).collect();
+    Ok(Protection::Known {
+        policy,
+        ranges,
+        lines,
+        blocks,
+        passages: ContentHash(fields_hash(&passages)),
     })
 }
 
@@ -1437,11 +1608,63 @@ fn personal_inventory<'a>(
     ctx.personal.get(owner).ok_or(Abstain::NoPersonalInventory)
 }
 
-fn frozen_base(place: &Place, ctx: &BatchContext) -> Result<Base, Abstain> {
-    let frozen = ctx
+/// A destination's frozen base, gathered from every name the host froze it under.
+pub(crate) struct Frozen {
+    pub(crate) text: String,
+    pub(crate) hash: ContentHash,
+    /// The protected passages of every name, each once.
+    pub(crate) protected: Vec<String>,
+}
+
+/// The frozen base of the physical `destination`: a frozen target names it directly or by a
+/// symlinked alias (`CLAUDE.md -> AGENTS.md`), so an alias never hides a base or the passages
+/// it protects. Names that disagree on the text fail closed.
+pub(crate) fn frozen_of(
+    destination: &Destination,
+    ctx: &BatchContext,
+) -> Result<Option<Frozen>, Abstain> {
+    let physical_of = |d: &Destination| match (d, &ctx.checkout) {
+        (Destination::Repo { repo, path }, Some(checkout)) if &checkout.repo == repo => {
+            Destination::Repo {
+                repo: repo.clone(),
+                path: physical(checkout, path.clone()),
+            }
+        }
+        (d, _) => d.clone(),
+    };
+    let mut found: Option<Frozen> = None;
+    for f in ctx
         .frozen
         .iter()
-        .find(|f| f.destination == place.destination);
+        .filter(|f| &physical_of(&f.destination) == destination)
+    {
+        match &mut found {
+            None => {
+                found = Some(Frozen {
+                    text: f.text.clone(),
+                    hash: f.hash.clone(),
+                    protected: Vec::new(),
+                });
+            }
+            Some(seen) if seen.hash == f.hash && seen.text == f.text => {}
+            Some(_) => {
+                return Err(Abstain::ConflictingAliasBases {
+                    path: destination.target(),
+                });
+            }
+        }
+        if let Some(seen) = &mut found {
+            for p in &f.protected {
+                if !seen.protected.contains(p) {
+                    seen.protected.push(p.clone());
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn frozen_base(place: &Place, frozen: Option<&Frozen>) -> Result<Base, Abstain> {
     match (place.role, &place.destination, frozen) {
         (TargetRole::NewSkill, _, _) => Ok(Base::New),
         (_, _, Some(f)) => Ok(Base::Existing {
@@ -1556,7 +1779,7 @@ pub fn submit(
         Abstain::ScopeTarget => Rejected::ScopeTargetMismatch,
         abstain => Rejected::Abstained { abstain },
     })?;
-    if fresh.destination != resolved.destination || fresh.base != resolved.base {
+    if !same_resolution(&fresh, resolved) {
         return Err(Rejected::ResolutionMismatch);
     }
     let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
@@ -1601,6 +1824,7 @@ pub fn submit(
         files.push(RoutedFile {
             destination: other.destination.clone(),
             edits: edits.to_vec(),
+            admission: Some(admission(other, &fit)),
             fit,
         });
     }
@@ -1668,6 +1892,7 @@ pub fn submit(
             )
         }
     };
+    let admitted = admission(&fresh, &outcome);
     let fingerprint = Fingerprint(sha256_hex(&preimage(&[
         &ctx.org.0,
         &fresh.scope.to_string(),
@@ -1692,6 +1917,7 @@ pub fn submit(
         weight: fresh.weight,
         budget_tokens: fresh.budget_tokens,
         support: fresh.support,
+        admission: Some(admitted),
         fit: Some(outcome),
         edits: draft.edits.clone(),
         references: draft.references.clone(),
@@ -1704,6 +1930,41 @@ pub fn submit(
         normalized_delta,
         fingerprint,
     })
+}
+
+/// Whether a receipt still holds: the target resolves to the same file, role, base and
+/// protection, under this policy. A receipt older than protection never does.
+fn same_resolution(fresh: &Resolved, receipt: &Resolved) -> bool {
+    fresh.destination == receipt.destination
+        && fresh.role == receipt.role
+        && fresh.base == receipt.base
+        && receipt.protection.is_some()
+        && fresh.protection == receipt.protection
+}
+
+/// What applying a routed file's edits checks the file against later: the base it was fit on,
+/// and the room the fit allowed, which an unread base does not have.
+fn admission(fresh: &Resolved, fit: &FitOutcome) -> Admission {
+    let allowed_growth_tokens = fit.allowed_growth_tokens;
+    Admission {
+        policy: PROTECTION_POLICY,
+        budget_tokens: fresh.budget_tokens.0,
+        context_cap_tokens: fresh.context_cap_tokens,
+        base: match &fresh.base {
+            Base::New => AdmittedBase::New {
+                allowed_growth_tokens,
+            },
+            Base::Existing { .. } => AdmittedBase::Existing {
+                blocks: fresh
+                    .protection
+                    .as_ref()
+                    .and_then(Protection::blocks)
+                    .cloned(),
+                allowed_growth_tokens,
+            },
+            Base::Unread => AdmittedBase::Unread,
+        },
+    }
 }
 
 /// Whether one named insight's own cited pieces span `NEW_SKILL_DAYS` days.
@@ -1736,25 +1997,27 @@ fn skill_proposed(fresh: &Resolved, ledger: &SinkLedger) -> bool {
             .is_some_and(|folder| folder.eq_ignore_ascii_case(&name.0))
     };
     ledger.targets.iter().any(|t| {
+        // An unread personal SKILL.md has no base hash either, but is no new skill.
+        let new = t
+            .binding
+            .as_ref()
+            .map_or(t.base_hash.is_none(), |b| b.base == BaseState::New);
         let same_name = || {
-            t.base_hash.is_none()
-                && match (&t.destination, &fresh.destination) {
-                    (Destination::Repo { repo, path }, _) => {
-                        fresh.canonical_repo.as_ref() == Some(repo) && named(path.as_str())
-                    }
-                    (Destination::Personal { path, .. }, Destination::Repo { repo, .. }) => {
-                        t.skill_repo.as_ref() == Some(repo) && named(path.as_str())
-                    }
-                    (
-                        Destination::Personal { .. },
-                        Destination::Personal { .. }
-                        | Destination::RepoScope { .. }
-                        | Destination::PersonalScope { .. },
-                    )
-                    | (Destination::RepoScope { .. } | Destination::PersonalScope { .. }, _) => {
-                        false
-                    }
+            new && match (&t.destination, &fresh.destination) {
+                (Destination::Repo { repo, path }, _) => {
+                    fresh.canonical_repo.as_ref() == Some(repo) && named(path.as_str())
                 }
+                (Destination::Personal { path, .. }, Destination::Repo { repo, .. }) => {
+                    t.skill_repo.as_ref() == Some(repo) && named(path.as_str())
+                }
+                (
+                    Destination::Personal { .. },
+                    Destination::Personal { .. }
+                    | Destination::RepoScope { .. }
+                    | Destination::PersonalScope { .. },
+                )
+                | (Destination::RepoScope { .. } | Destination::PersonalScope { .. }, _) => false,
+            }
         };
         !t.accepted.is_empty() && (t.destination == fresh.destination || same_name())
     })
@@ -1813,10 +2076,7 @@ fn additional_files<'a>(
                     });
                 }
             }
-            if !receipts
-                .iter()
-                .any(|r| r.destination == other.destination && r.base == other.base)
-            {
+            if !receipts.iter().any(|r| same_resolution(&other, r)) {
                 return Err(Rejected::AdditionalFileNotResolved);
             }
             if !seen.insert(other.destination.clone()) {
@@ -1838,12 +2098,9 @@ fn fit_file(
     ctx: &BatchContext,
     rejected: impl Fn(FitRejection) -> Rejected,
 ) -> Result<(FitOutcome, u32), Rejected> {
-    let protected = ctx
-        .frozen
-        .iter()
-        .find(|f| f.destination == fresh.destination)
-        .map(|f| f.protected.as_slice())
-        .unwrap_or_default();
+    let frozen =
+        frozen_of(&fresh.destination, ctx).map_err(|abstain| Rejected::Abstained { abstain })?;
+    let protected = frozen.as_ref().map_or(&[][..], |f| f.protected.as_slice());
     let cap = fresh.role.context_cap(&ctx.weight);
     let mut target = TargetLedger::new(
         fresh.base.text().to_owned(),
@@ -1851,12 +2108,35 @@ fn fit_file(
         cap,
         ctx.batch_budget_tokens,
     );
+    if let (true, Some(blocks)) = (
+        fresh.role.capped(),
+        fresh.protection.as_ref().and_then(Protection::blocks),
+    ) {
+        let parsed =
+            ProtectedBlocks::parse(fresh.base.text()).map_err(|error| Rejected::Abstained {
+                abstain: Abstain::MalformedProtection { error },
+            })?;
+        if &parsed.digest(fresh.base.text()) != blocks {
+            return Err(Rejected::ResolutionMismatch);
+        }
+        target = target
+            .with_blocks(parsed)
+            .map_err(|_| Rejected::ResolutionMismatch)?;
+    }
+    let binding = LedgerBinding {
+        role: fresh.role,
+        base: fresh.base.state(),
+        protection: fresh
+            .protection
+            .clone()
+            .ok_or(Rejected::ResolutionMismatch)?,
+    };
     let entry = ledger
         .targets
         .iter_mut()
         .find(|t| t.destination == fresh.destination);
     if let Some(e) = &entry {
-        if e.base_hash.as_ref() != fresh.base.hash() {
+        if !e.binds(fresh) {
             return Err(Rejected::StaleBase);
         }
         for a in &e.accepted {
@@ -1888,6 +2168,7 @@ fn fit_file(
                 }
                 _ => None,
             },
+            binding: Some(binding),
         }),
     }
     Ok((outcome, changed_chars))
@@ -2575,6 +2856,7 @@ fn preimage(fields: &[&str]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protect::AdmittedBase;
 
     const REPO_REMOTE: &str = "git@github.com:archestra-ai/archestra.git";
     const SKILL: &str = ".agents/skills/archestra-merge-queue/SKILL.md";
@@ -3056,6 +3338,317 @@ mod tests {
         changed.frozen[0].hash = ContentHash("other".into());
         assert_eq!(
             route(&rule("AGENTS.md", "pnpm enqueue\n"), &mut back, &changed),
+            Err(Rejected::StaleBase)
+        );
+    }
+
+    fn guarded_agents() -> String {
+        format!(
+            "# Agents\n\n{}\nNever push to main.\n{}\nRun `pnpm install` first.\n",
+            crate::protect::START_MARKER,
+            crate::protect::END_MARKER
+        )
+    }
+
+    fn rule(target: &str, edits: Vec<Edit>) -> ProposalDraft {
+        draft(ChangeKind::Rule, repo_file(target), edits)
+    }
+
+    fn replace(anchor: &str, with: &str) -> Vec<Edit> {
+        vec![Edit::Replace {
+            anchor: anchor.into(),
+            with: with.into(),
+        }]
+    }
+
+    #[test]
+    fn a_capped_files_blocks_are_shown_and_kept() {
+        let mut ctx = ctx();
+        ctx.frozen[0] = frozen("AGENTS.md", &guarded_agents());
+        let r = resolve(
+            &repo_file("AGENTS.md"),
+            &keys(&["a1", "a2", "b1"]),
+            &SinkLedger::default(),
+            &ctx,
+            hosted(),
+        )
+        .unwrap();
+        let at = |n| std::num::NonZeroU32::new(n).unwrap();
+        match r.protection {
+            Some(Protection::Known {
+                ranges,
+                lines,
+                blocks,
+                ..
+            }) => {
+                assert_eq!(
+                    ranges,
+                    [LineRange {
+                        start: at(3),
+                        end: at(5)
+                    }]
+                );
+                assert_eq!(lines, 3);
+                assert!(blocks.is_some());
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut ledger = SinkLedger::default();
+        assert_eq!(
+            route(
+                &rule(
+                    "AGENTS.md",
+                    replace("Never push to main.", "Never push to main or pnpm enqueue.")
+                ),
+                &mut ledger,
+                &ctx
+            ),
+            Err(Rejected::Fit {
+                rejection: FitRejection::TouchesProtectedBlock { edit: 0 }
+            })
+        );
+        let mint = format!(
+            "{}\nRun `pnpm enqueue` to merge.\n{}\n",
+            crate::protect::START_MARKER,
+            crate::protect::END_MARKER
+        );
+        // Minting needs no blocks already there: the default AGENTS.md has none.
+        assert_eq!(
+            route(
+                &rule("AGENTS.md", append(&mint)),
+                &mut SinkLedger::default(),
+                &super::tests::ctx()
+            ),
+            Err(Rejected::Fit {
+                rejection: FitRejection::ProtectedBlocksChanged
+            })
+        );
+        // Through the alias too, in either order: one file, one set of blocks, one ledger.
+        assert_eq!(
+            route(
+                &rule("CLAUDE.md", replace("Never push", "Always push")),
+                &mut ledger,
+                &ctx
+            ),
+            Err(Rejected::Fit {
+                rejection: FitRejection::TouchesProtectedBlock { edit: 0 }
+            })
+        );
+        let routed = route(
+            &rule("CLAUDE.md", append("Run `pnpm enqueue` to merge.\n")),
+            &mut ledger,
+            &ctx,
+        )
+        .unwrap();
+        let admission = routed.admission.unwrap();
+        assert_eq!(
+            admission.context_cap_tokens,
+            Some(ctx.weight.context_cap_tokens)
+        );
+        match admission.base {
+            AdmittedBase::Existing {
+                blocks: Some(_), ..
+            } => {}
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            route(
+                &rule(
+                    "AGENTS.md",
+                    replace(
+                        "Run `pnpm install` first.",
+                        "Run `pnpm install` first, then `pnpm enqueue`."
+                    )
+                ),
+                &mut ledger,
+                &ctx
+            )
+            .map(|r| r.destination),
+            Ok(Destination::Repo {
+                repo: repo(),
+                path: rp("AGENTS.md")
+            })
+        );
+    }
+
+    #[test]
+    fn malformed_markers_fail_closed_on_capped_files_only() {
+        let mut ctx = ctx();
+        let broken = format!(
+            "# Agents\n\n{}\nNever push to main.\n",
+            crate::protect::START_MARKER
+        );
+        ctx.frozen[0] = frozen("AGENTS.md", &broken);
+        ctx.frozen[1] = frozen(".gitignore", &format!("{broken}node_modules/\n"));
+        ctx.frozen[3] = frozen(REFERENCE, &broken);
+        let cited = keys(&["a1", "a2", "b1"]);
+        let malformed = Abstain::MalformedProtection {
+            error: crate::protect::MarkerError::UnclosedStart { line: 3 },
+        };
+        assert_eq!(
+            resolve(
+                &repo_file("AGENTS.md"),
+                &cited,
+                &SinkLedger::default(),
+                &ctx,
+                hosted()
+            ),
+            Err(malformed.clone())
+        );
+        assert_eq!(
+            route(
+                &rule("AGENTS.md", append("Run `pnpm enqueue`.\n")),
+                &mut SinkLedger::default(),
+                &ctx
+            ),
+            Err(Rejected::Abstained { abstain: malformed })
+        );
+        // A plain file and a skill's reference file are not loaded into context: no markers.
+        for path in [".gitignore", REFERENCE] {
+            let r = resolve(
+                &repo_file(path),
+                &cited,
+                &SinkLedger::default(),
+                &ctx,
+                hosted(),
+            )
+            .unwrap();
+            assert!(
+                matches!(
+                    r.protection,
+                    Some(Protection::Known {
+                        blocks: None,
+                        lines: 0,
+                        ..
+                    })
+                ),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_alias_names_the_same_base_or_fails_closed() {
+        let cited = keys(&["a1", "a2", "b1"]);
+        // A base frozen only under the alias is the physical file's, with its passages.
+        let mut ctx = ctx();
+        ctx.frozen[0] = FrozenTarget {
+            protected: vec!["Run `pnpm install` first.\n".into()],
+            ..frozen("CLAUDE.md", "# Agents\n\nRun `pnpm install` first.\n")
+        };
+        let r = resolve(
+            &repo_file("AGENTS.md"),
+            &cited,
+            &SinkLedger::default(),
+            &ctx,
+            hosted(),
+        )
+        .unwrap();
+        assert!(matches!(r.base, Base::Existing { .. }));
+        assert!(matches!(
+            r.protection,
+            Some(Protection::Known { lines: 1, .. })
+        ));
+        // The same text under both names is one base; another text is a conflict.
+        ctx.frozen.push(frozen(
+            "AGENTS.md",
+            "# Agents\n\nRun `pnpm install` first.\n",
+        ));
+        assert!(
+            resolve(
+                &repo_file("AGENTS.md"),
+                &cited,
+                &SinkLedger::default(),
+                &ctx,
+                hosted()
+            )
+            .is_ok()
+        );
+        ctx.frozen.push(frozen("AGENTS.md", "# Agents\n"));
+        assert_eq!(
+            resolve(
+                &repo_file("CLAUDE.md"),
+                &cited,
+                &SinkLedger::default(),
+                &ctx,
+                hosted()
+            ),
+            Err(Abstain::ConflictingAliasBases {
+                path: "AGENTS.md".into()
+            })
+        );
+    }
+
+    #[test]
+    fn an_unread_base_reports_nothing_that_rests_on_its_text() {
+        let mut ctx = ctx();
+        if let Some(p) = ctx.citations.get_mut(&key("a1")) {
+            p.evidence = "ran make deploy-login again".into();
+        }
+        let cited = keys(&["a1", "a2"]);
+        let rule = TargetRef::PersonalRule {
+            owner: owner("alice"),
+        };
+        let r = resolve(&rule, &cited, &SinkLedger::default(), &ctx, hosted()).unwrap();
+        assert_eq!((r.base_tokens, r.remaining_growth_tokens), (None, None));
+        assert!(matches!(r.protection, Some(Protection::Unknown { .. })));
+        // A settings file has no ceiling: its growth does not rest on its size.
+        let settings = TargetRef::PersonalSettings {
+            owner: owner("alice"),
+            path: "~/.claude/settings.json".into(),
+        };
+        let s = resolve(&settings, &cited, &SinkLedger::default(), &ctx, hosted()).unwrap();
+        assert_eq!(s.base_tokens, None);
+        assert_eq!(s.remaining_growth_tokens, Some(s.remaining_budget_tokens));
+        // The routed rule leaves its growth to the file as it is when applied.
+        let d = ProposalDraft {
+            citations: cited.clone(),
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..draft(
+                ChangeKind::Rule,
+                rule,
+                append("Run `make deploy-login` before a release.\n"),
+            )
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(routed.admission.map(|a| a.base), Some(AdmittedBase::Unread));
+    }
+
+    #[test]
+    fn a_receipt_holds_only_for_the_same_protection() {
+        let mut ctx = ctx();
+        ctx.frozen[0] = frozen("AGENTS.md", &guarded_agents());
+        let d = rule("AGENTS.md", append("Run `pnpm enqueue` to merge.\n"));
+        let cited = keys(&["a1", "a2", "b1"]);
+        let receipt = resolve(&d.target, &cited, &SinkLedger::default(), &ctx, hosted()).unwrap();
+        let submit_with = |receipt: &Resolved, ctx: &BatchContext| {
+            submit(&d, receipt, &[], &mut SinkLedger::default(), ctx, hosted())
+        };
+        assert!(submit_with(&receipt, &ctx).is_ok());
+        // A receipt from before protection, read back from JSON, is resolved again.
+        let mut old = serde_json::to_value(&receipt).unwrap();
+        old.as_object_mut().unwrap().remove("protection");
+        let old: Resolved = serde_json::from_value(old).unwrap();
+        assert_eq!(submit_with(&old, &ctx), Err(Rejected::ResolutionMismatch));
+        // So is one whose file's protection changed since: the host now protects a passage.
+        let mut passages = ctx.clone();
+        passages.frozen[0].protected = vec!["Run `pnpm install` first.\n".into()];
+        assert_eq!(
+            submit_with(&receipt, &passages),
+            Err(Rejected::ResolutionMismatch)
+        );
+        // A ledger an older version wrote takes no more edits on its targets.
+        let mut ledger = SinkLedger::default();
+        route(&d, &mut ledger, &ctx).unwrap();
+        let mut old = serde_json::to_value(&ledger).unwrap();
+        old["targets"][0].as_object_mut().unwrap().remove("binding");
+        let mut old: SinkLedger = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            route(
+                &rule("AGENTS.md", append("Then `pnpm enqueue` again.\n")),
+                &mut old,
+                &ctx
+            ),
             Err(Rejected::StaleBase)
         );
     }
@@ -4079,7 +4672,7 @@ mod tests {
         let whole = r.budget_tokens.0.min(ctx.batch_budget_tokens.0);
         assert_eq!(r.context_cap_tokens, None);
         assert_eq!(r.remaining_budget_tokens, whole);
-        assert_eq!(r.remaining_growth_tokens, whole);
+        assert_eq!(r.remaining_growth_tokens, Some(whole));
         // A rule file answers to `E`.
         let r = resolve(
             &repo_file("AGENTS.md"),
@@ -4115,14 +4708,13 @@ mod tests {
         assert_eq!(reference.role, TargetRole::SkillReference);
         assert_eq!(reference.context_cap_tokens, None);
         let e = ContextCap(Some(ctx.weight.context_cap_tokens));
-        assert_eq!(r.base_tokens, 9);
+        assert_eq!(r.base_tokens, Some(9));
         assert_eq!(
             r.remaining_growth_tokens,
-            crate::fit::allowed_growth(r.budget_tokens.0, 9, e).min(crate::fit::allowed_growth(
-                ctx.batch_budget_tokens.0,
-                9,
-                e
-            ))
+            Some(
+                crate::fit::allowed_growth(r.budget_tokens.0, 9, e)
+                    .min(crate::fit::allowed_growth(ctx.batch_budget_tokens.0, 9, e))
+            )
         );
     }
 
@@ -4142,18 +4734,37 @@ mod tests {
         let ledger = SinkLedger {
             targets: vec![LedgerTarget {
                 destination: fresh.destination.clone(),
-                base_hash: None,
+                base_hash: fresh.base.hash().cloned(),
                 accepted: vec![],
                 spent: Spent {
                     changed_chars: (ctx.batch_budget_tokens.0 - 1) * 4,
                     grown_chars: 0,
                 },
                 skill_repo: None,
+                binding: Some(LedgerBinding {
+                    role: fresh.role,
+                    base: fresh.base.state(),
+                    protection: fresh.protection.clone().unwrap(),
+                }),
             }],
         };
         let after = resolve(&repo_file(".gitignore"), &keys, &ledger, &ctx, hosted()).unwrap();
         assert_eq!(after.remaining_budget_tokens, 1);
         assert_eq!(after.remaining_growth_tokens, fresh.remaining_growth_tokens);
+        // Spend fit under another binding, or by a version that kept none, is not this file's.
+        for binding in [
+            None,
+            Some(LedgerBinding {
+                role: TargetRole::RepoRuleFile,
+                base: fresh.base.state(),
+                protection: fresh.protection.clone().unwrap(),
+            }),
+        ] {
+            let mut other = ledger.clone();
+            other.targets[0].binding = binding;
+            let after = resolve(&repo_file(".gitignore"), &keys, &other, &ctx, hosted()).unwrap();
+            assert_eq!(after.remaining_budget_tokens, fresh.remaining_budget_tokens);
+        }
     }
 
     #[test]

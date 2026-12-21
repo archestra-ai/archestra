@@ -209,7 +209,10 @@ export async function nocturneChatTurn(
     // An answer the provider ended with an error is a failed attempt, never a
     // normal stop: its text and calls may be cut anywhere.
     const error = outcome.ok
-      ? new NocturneModelStopped(outcome.result.finishReason)
+      ? new NocturneModelStopped(
+          outcome.result.finishReason,
+          outcome.result.rawFinishReason,
+        )
       : outcome.error;
     if (
       attempt >= MAX_PROVIDER_ATTEMPTS ||
@@ -217,7 +220,7 @@ export async function nocturneChatTurn(
     ) {
       throw new NocturneModelFailed(error);
     }
-    await sleep(RETRY_BASE_MS * 2 ** (attempt - 1), undefined, {
+    await sleep(retryDelayMs(attempt), undefined, {
       signal: params.abortSignal,
     });
   }
@@ -248,9 +251,14 @@ export class NocturneModelFailed extends Error {
 
 /** The provider ended an answer with an error, or for a reason it did not say. */
 class NocturneModelStopped extends Error {
-  constructor(readonly finishReason: string) {
+  constructor(
+    readonly finishReason: string,
+    readonly rawFinishReason?: string,
+  ) {
+    const raw = safeRawFinishReason(rawFinishReason);
+    const suffix = raw && raw !== finishReason ? ` (raw: "${raw}")` : "";
     super(
-      `The model provider ended the answer with finish reason "${finishReason}".`,
+      `The model provider ended the answer with finish reason "${finishReason}"${suffix}.`,
     );
     this.name = "NocturneModelStopped";
   }
@@ -336,7 +344,12 @@ type GenerateResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
 /** What a turn reads of the provider's answer, streamed or not. */
 type ProviderResult = Pick<
   GenerateResult,
-  "text" | "toolCalls" | "finishReason" | "usage" | "providerMetadata"
+  | "text"
+  | "toolCalls"
+  | "finishReason"
+  | "rawFinishReason"
+  | "usage"
+  | "providerMetadata"
 > & { response: Pick<GenerateResult["response"], "messages"> };
 
 type NocturneFinishReason = "stop" | "tool_calls" | "length" | "content_filter";
@@ -647,7 +660,12 @@ function attemptOf(outcome: AttemptOutcome): NocturneAttempt {
   if (finishReason === null) {
     return {
       ok: false,
-      failure: failureOf(new NocturneModelStopped(outcome.result.finishReason)),
+      failure: failureOf(
+        new NocturneModelStopped(
+          outcome.result.finishReason,
+          outcome.result.rawFinishReason,
+        ),
+      ),
       billed,
     };
   }
@@ -720,9 +738,26 @@ function failureOf(error: unknown): string {
   return error instanceof Error ? error.name : "UnknownError";
 }
 
-const MAX_PROVIDER_ATTEMPTS = 3;
+/** Keep raw finish reasons safe for error messages (short identifier only, never prompt text). */
+function safeRawFinishReason(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64 || !/^[A-Za-z0-9_.:/-]+$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+/** Exponential backoff with ±25% jitter (~30s total window across 4 retries in prod). */
+function retryDelayMs(attempt: number): number {
+  const base = RETRY_BASE_MS * 2 ** (attempt - 1);
+  const jitter = 0.75 + Math.random() * 0.5;
+  return Math.round(base * jitter);
+}
+
+const MAX_PROVIDER_ATTEMPTS = 5;
 const MAX_STORE_WRITES = 3;
-const RETRY_BASE_MS = 500;
+const RETRY_BASE_MS = process.env.VITEST ? 10 : 2_000;
 
 const NOT_STORED =
   "(The nocturne does not keep the text of its calls: it holds what people did in their sessions.)";

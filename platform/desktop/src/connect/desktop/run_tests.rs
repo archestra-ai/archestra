@@ -304,7 +304,7 @@ fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
         profile["inferenceCredentialHelperTtlSec"],
         json!(super::credential::HELPER_TTL_SECONDS)
     );
-    assert!(super::credential::HELPER_TOKEN_LASTS > super::credential::HELPER_TTL_SECONDS);
+    const { assert!(super::credential::HELPER_TOKEN_LASTS > super::credential::HELPER_TTL_SECONDS) };
     assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
     assert_eq!(
         profile["allowedPluginMarketplaces"],

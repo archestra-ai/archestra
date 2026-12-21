@@ -437,7 +437,7 @@ fn install_downloaded(
         if target.is_file() && install::keeps_installed(install::probe_version(&target), version) {
             return Ok(());
         }
-        return install::replace_program(downloaded, &target);
+        return install::replace_installed(home, downloaded);
     }
     let mut command = Command::new(downloaded);
     command

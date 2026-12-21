@@ -674,6 +674,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
+  // My AI: the `archestra` program reports with its device key, checked in
+  // the route; the page reads the caller's own report.
+  [RouteId.PutMyAiInventory]: {},
+  [RouteId.GetMyAi]: {},
   // The Nocturne proposals the `archestra` program shows and applies,
   // authenticated by its device key in the route.
   [RouteId.GetNocturneDeviceProposals]: {},
@@ -2432,6 +2436,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/llm/model-pools": { llmModel: ["read"] },
   // Intentionally ungated: this page is fixed to the caller's own usage.
   "/llm/usage": {},
+  // Intentionally ungated: the page shows only the caller's own computer.
+  "/my-ai": {},
   "/usage": { usage: ["read"] },
   "/llm/limits": { llmLimit: ["read"] },
   "/llm/cost-exports": { costExport: ["read"] },

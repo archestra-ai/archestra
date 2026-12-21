@@ -1,6 +1,7 @@
 //! One upload: the sessions Archestra does not have as they are here, but
 //! those of the skip list ([`super::skip`]), then the rule files and
-//! skills of the folders of the sessions on Archestra. A session is sent
+//! skills of the folders of the sessions on Archestra, then the MCP servers
+//! and skills of this computer for "My AI" ([`inventory`]). A session is sent
 //! whole, each file once: it counts as uploaded only when Archestra has
 //! all its files. An upload that stops, with no network, sends the rest the
 //! next time. A computer that is not signed in to Archestra, or whose key
@@ -20,8 +21,9 @@ use super::progress::{self, Outcome, Progress};
 use super::scan::{Found, scan};
 use super::skip::{SkipList, Subject};
 use super::store::{FileHash, SessionState, Store};
-use crate::agent_files::claude_dir;
+use crate::agent_files::inventory;
 use crate::agent_files::setup::{self, SetupItem};
+use crate::agent_files::{claude_dir, tilde};
 use crate::bridge::backoff::Backoff;
 use crate::bridge::timestamp;
 use crate::contexts::Context;
@@ -230,9 +232,24 @@ pub(crate) async fn run(
         }
     }
 
+    let mut inventory_failed = false;
+    if !stopped {
+        match send_inventory(home, &store, api, retry, &skip).await {
+            Ok(()) => {}
+            Err(Failure::Session(reason)) => {
+                inventory_failed = true;
+                progress.last_error = Some(format!("The MCP servers and skills: {reason}"));
+            }
+            Err(Failure::Upload(reason)) => {
+                stopped = true;
+                progress.last_error = Some(reason);
+            }
+        }
+    }
+
     let outcome = if stopped {
         Outcome::Stopped
-    } else if progress.sessions_failed > 0 || setup_failed {
+    } else if progress.sessions_failed > 0 || setup_failed || inventory_failed {
         Outcome::SomeFailed
     } else {
         Outcome::Done
@@ -379,6 +396,48 @@ async fn send_setup(
     retried(retry, move || api.put_setup(items, known))
         .await
         .map_err(Failure::of)
+}
+
+/// Sends the MCP servers and skills of this computer, whole: Archestra
+/// replaces what it had of the device. A skill the person left out of the
+/// rule files and skills, or that the skip list names, goes without its
+/// text and files. An Archestra older than "My AI" does not take them, and
+/// that is no error.
+async fn send_inventory(
+    home: &Path,
+    store: &Store,
+    api: &Api,
+    retry: &Retry,
+    skip: &SkipList,
+) -> Result<(), Failure> {
+    let places = inventory::Places::of(home);
+    let mut found = tokio::task::spawn_blocking(move || inventory::collect(&places))
+        .await
+        .map_err(|error| Failure::Session(error.to_string()))?;
+    let excluded = store.state().excluded_items;
+    for skill in &mut found.skills {
+        let path = tilde(home, &skill.file);
+        if excluded.contains(&path) || skip.skips_file(home, &path) {
+            skill.content = None;
+            skill.files.clear();
+        }
+    }
+    tracing::debug!(
+        mcp_servers = found.mcp_servers.len(),
+        skills = found.skills.len(),
+        "sending the inventory of MCP servers and skills"
+    );
+    let found = &found;
+    match retried(retry, move || api.put_inventory(found)).await {
+        Err(error) if error.is_missing_route() => {
+            tracing::debug!(
+                "{} does not take the inventory of MCP servers and skills",
+                api.base_url()
+            );
+            Ok(())
+        }
+        result => result.map_err(Failure::of),
+    }
 }
 
 /// Archestra has these items, each at its hash, and no other.

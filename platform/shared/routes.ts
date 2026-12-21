@@ -1298,6 +1298,9 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
+  // My AI: the MCP servers and skills the `archestra` program finds
+  PutMyAiInventory: "putMyAiInventory",
+  GetMyAi: "getMyAi",
   // Nocturne proposals the `archestra` program shows and applies
   GetNocturneDeviceProposals: "getNocturneDeviceProposals",
   GetNocturneDeviceTeamProposals: "getNocturneDeviceTeamProposals",

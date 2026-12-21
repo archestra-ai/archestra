@@ -49,6 +49,7 @@
     "src/routes/cost-export/cost-export.routes.ts",
     "src/routes/nocturne/nocturne.routes.ts",
     "src/routes/nocturne-device/nocturne-device.routes.ts",
+    "src/routes/my-ai/my-ai.routes.ts",
     "src/routes/log-archive/log-archive.routes.ee.ts",
     "src/routes/guardrails-policy/guardrails-deployment.routes.ts",
     "src/routes/guardrails-policy/guardrails-noop-annotator.routes.ts",

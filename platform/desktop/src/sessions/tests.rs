@@ -54,6 +54,10 @@ struct Mock {
     setup_calls: usize,
     /// Each call: the method, the path and the key.
     calls: Vec<(String, String, String)>,
+    /// The inventories of "My AI" it got, the last one last.
+    inventories: Vec<Value>,
+    /// It is older than "My AI": the inventory's route answers 404.
+    no_inventory: bool,
     /// The next calls of a file fail with 503.
     failing_files: usize,
     /// At the first refused key: the bridge's config file written again
@@ -244,6 +248,21 @@ async fn put_setup(
     axum::Json(json!({ "missing": missing })).into_response()
 }
 
+async fn put_inventory(
+    State(mock): State<Shared>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    if lock(&mock).no_inventory {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !admitted(&mock, &headers, "PUT", "inventory") {
+        return refused();
+    }
+    lock(&mock).inventories.push(body);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// A refresh of the grant of this computer: a `connect` token.
 async fn grant_token() -> Response {
     axum::Json(json!({
@@ -273,6 +292,7 @@ async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
         .route("/api/desktop-devices/grant", post(link_device))
         .route("/api/session-uploads/state", get(state))
         .route("/api/session-uploads/setup", put(put_setup))
+        .route("/api/my-ai/inventory", put(put_inventory))
         .route(
             "/api/session-uploads/sessions/{client}/{id}",
             put(put_session),
@@ -467,6 +487,50 @@ async fn every_new_session_goes_and_a_second_upload_sends_nothing() {
     let progress = current_progress(home.path()).unwrap();
     assert!(!progress.is_running());
     assert_eq!(progress, again);
+}
+
+#[tokio::test]
+async fn the_inventory_goes_with_each_upload_and_an_older_archestra_is_no_error() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    let skill = home.path().join(".claude/skills/notes");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: notes\n---\nWrite it down.",
+    )
+    .unwrap();
+    let private = home.path().join(".claude/skills/private");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("SKILL.md"), "---\nname: private\n---\nSteps.").unwrap();
+    home.skip_list("skip:\n  - skill: ~/.claude/skills/private/SKILL.md\n");
+
+    // Also with no session to send.
+    let progress = home.upload().await;
+    assert_eq!(progress.outcome, Some(Outcome::Done), "{progress:?}");
+    {
+        let mock = lock(&mock);
+        assert!(
+            mock.calls
+                .contains(&("PUT".into(), "inventory".into(), "tok".into()))
+        );
+        let sent = &mock.inventories[0];
+        assert_eq!(sent["harnesses"][0]["id"], "claude_code", "{sent}");
+        assert_eq!(sent["skills"][0]["name"], "notes", "{sent}");
+        assert_eq!(
+            sent["skills"][0]["content"],
+            "---\nname: notes\n---\nWrite it down."
+        );
+        // The skip list keeps a skill's text home; its name still goes.
+        assert_eq!(sent["skills"][1]["name"], "private", "{sent}");
+        assert_eq!(sent["skills"][1].get("content"), None, "{sent}");
+    }
+
+    lock(&mock).no_inventory = true;
+    let older = home.upload().await;
+    assert_eq!(older.outcome, Some(Outcome::Done), "{older:?}");
+    assert_eq!(older.last_error, None);
+    assert_eq!(lock(&mock).inventories.len(), 1);
 }
 
 #[tokio::test]

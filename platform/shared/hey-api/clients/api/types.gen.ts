@@ -125767,6 +125767,140 @@ export type ModelRouterChatCompletionsWithAgentResponses = {
 
 export type ModelRouterChatCompletionsWithAgentResponse = ModelRouterChatCompletionsWithAgentResponses[keyof ModelRouterChatCompletionsWithAgentResponses];
 
+export type GetMyAiData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/my-ai';
+};
+
+export type GetMyAiErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetMyAiError = GetMyAiErrors[keyof GetMyAiErrors];
+
+export type GetMyAiResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        device: {
+            hostname: string;
+            platform: 'macos' | 'linux' | 'windows';
+        } | null;
+        harnesses: Array<{
+            id: 'claude_code' | 'codex';
+            version: string | null;
+        }>;
+        reportedAt: string | null;
+        servers: Array<{
+            id: string;
+            name: string;
+            transport: 'stdio' | 'http' | 'sse';
+            sources: Array<{
+                harness: 'claude_code' | 'codex';
+                scope: 'user' | 'project' | 'local' | 'plugin';
+                scopeRef: string | null;
+                name: string;
+                enabled: boolean;
+            }>;
+            notes: Array<{
+                kind: 'inline_secrets' | 'depends_on_computer' | 'already_archestra' | 'disabled';
+                count: number | null;
+            }>;
+            outcome: 'moves' | 'stays_on_computer' | 'already_archestra' | 'disabled';
+            config: {
+                [key: string]: unknown;
+            };
+        }>;
+        skills: Array<{
+            id: string;
+            name: string;
+            description: string;
+            sources: Array<{
+                harness: 'claude_code' | 'codex';
+                source: 'user' | 'project' | 'plugin' | 'system' | 'synced';
+                sourceRef: string | null;
+            }>;
+            marketplace: {
+                status: 'uploaded';
+                skillId: string;
+            } | {
+                status: 'not_uploaded';
+                reason: string;
+            } | {
+                status: 'failed';
+                reason: string;
+            };
+        }>;
+    };
+};
+
+export type GetMyAiResponse = GetMyAiResponses[keyof GetMyAiResponses];
+
 export type OauthClientLabelKeysData = {
     body?: never;
     path?: never;

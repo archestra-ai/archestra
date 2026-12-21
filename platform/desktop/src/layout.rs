@@ -78,14 +78,6 @@ pub fn bridge_config_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("config.yaml")
 }
 
-/// The config file that the last `archestra bridge start` named, when it
-/// was another than [`bridge_config_path`]: a start again by the tray icon
-/// runs the MCP bridge of that file too, until an install, a connect or a
-/// switch of the context.
-pub fn bridge_started_config_path(home: &Path) -> PathBuf {
-    bridge_dir(home).join("started-config")
-}
-
 /// The log file of the MCP bridge that runs in the background.
 pub fn bridge_log_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("mcp-bridge.log")

@@ -134,163 +134,12 @@ pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
     let current_program = crate::connect::install::program_to_install(
         std::env::current_exe().map_err(AutostartError::NoProgram)?,
     );
-    let _start = STARTING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // The lock of the update for the whole start, the copy and the start
-    // in the background: a tray icon that looks in between
-    // ([`ensure_running`]) does not start it a second time.
+    // in the background: an update does not replace the program between
+    // the two.
     let _update = lock_for_copy(home)?;
-    os::start(&options(home, &current_program, config_path))?;
-    remember_config(home, config_path);
-    Ok(())
+    os::start(&options(home, &current_program, config_path))
 }
-
-/// A connect or a switch of the context: the MCP bridge follows the
-/// contexts again, so the config file that an earlier start named is
-/// forgotten.
-pub fn forget_config(home: &Path) {
-    remember_config(home, &crate::layout::bridge_config_path(home));
-}
-
-/// The config file that the last start named
-/// ([`crate::layout::bridge_started_config_path`]), else the one of before
-/// contexts.
-fn started_config(home: &Path) -> PathBuf {
-    std::fs::read_to_string(crate::layout::bridge_started_config_path(home))
-        .ok()
-        .map(|text| PathBuf::from(text.trim_end_matches(['\r', '\n'])))
-        // A file that is gone pins nothing: the MCP bridge follows the
-        // contexts again.
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| crate::layout::bridge_config_path(home))
-}
-
-/// Keeps the config file of a start for the starts after it: another than
-/// the one of before contexts is written down, that one clears the record.
-/// A failure is only a line in the log.
-fn remember_config(home: &Path, config_path: &Path) {
-    let record = crate::layout::bridge_started_config_path(home);
-    let result = if config_path == crate::layout::bridge_config_path(home) {
-        match std::fs::remove_file(&record) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-    } else if let Some(text) = config_path.to_str() {
-        let folder = record.parent().map(std::fs::create_dir_all).transpose();
-        folder.and_then(|_| {
-            crate::bridge::files::replace_file(&record, |temporary| {
-                std::fs::write(temporary, format!("{text}\n"))
-            })
-        })
-    } else {
-        Ok(())
-    };
-    if let Err(error) = result {
-        tracing::warn!(%error, "the config file of this start is not kept for the next");
-    }
-}
-
-/// One start of `archestra` in the background at a time in this process:
-/// the tray icon starts it from two threads (its start of the MCP bridge,
-/// and [`ensure_running`]), and two starts at once would stop each other's.
-static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// The tray icon: `archestra` in the background, which updates the program,
-/// runs while the tray icon does. It starts from the installed program when
-/// it does not run; one that runs stays as it is, as a start again could
-/// stop it in the middle of a tool call. `true`: it was started.
-pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
-    let program = crate::layout::program_path(home);
-    // A start in work in this process: it is the one.
-    let _start = match STARTING.try_lock() {
-        Ok(start) => start,
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
-    };
-    if !program.is_file() {
-        return Ok(false);
-    }
-    if os::status(home)?.running {
-        *DOWN_SINCE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        *FAILED_STARTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = (0, None);
-        return Ok(false);
-    }
-    // An install that replaces it leaves it stopped for a moment, and may
-    // not hold the lock of the update in that moment (on Windows it follows
-    // the process that started it): only one that stays stopped is started.
-    {
-        let mut down_since = DOWN_SINCE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let since = *down_since.get_or_insert_with(std::time::Instant::now);
-        if since.elapsed() < STAYS_DOWN {
-            return Ok(false);
-        }
-    }
-    // A start counts as tried until a look finds it running: one that
-    // failed, or that ended at once, is tried again on the schedule of the
-    // updates, not at each look.
-    {
-        let failed = FAILED_STARTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (tries, last) = *failed;
-        if !crate::update::retry_due(
-            tries,
-            last.map(|at| at.elapsed()),
-            &crate::update::RETRY_WAITS,
-        ) {
-            return Ok(false);
-        }
-    }
-    // An update in work stops `archestra` in the background and starts the
-    // new program itself: a start in between would stop the one that the
-    // update just started. The lock of the update is kept for the start (its
-    // copy then takes no other), and with it the status is read again, as
-    // an update may have ended meanwhile. Other starts of this process wait
-    // for [`STARTING`], not for this lock.
-    let _update = match crate::update::UpdateLock::try_acquire(home) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return Ok(false),
-        Err(error) => {
-            tracing::info!(%error, "the lock of the update");
-            return Ok(false);
-        }
-    };
-    if os::status(home)?.running {
-        return Ok(false);
-    }
-    let started = os::start(&options(home, &program, &started_config(home)));
-    {
-        let mut tried = FAILED_STARTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *tried = (tried.0.saturating_add(1), Some(std::time::Instant::now()));
-    }
-    started?;
-    *DOWN_SINCE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    Ok(true)
-}
-
-/// The starts by [`ensure_running`] since a look last found `archestra` in
-/// the background running, and the time of the last.
-static FAILED_STARTS: std::sync::Mutex<(u32, Option<std::time::Instant>)> =
-    std::sync::Mutex::new((0, None));
-
-/// Since when [`ensure_running`] has seen `archestra` in the background
-/// stopped, look after look.
-static DOWN_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-
-/// How long `archestra` in the background stays stopped before the tray
-/// icon starts it: longer than an install that replaces it.
-const STAYS_DOWN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Stops `archestra` in the background, with the MCP bridge. The config file
 /// and the device key stay. `false`: none ran.
@@ -764,24 +613,6 @@ pub(crate) fn started_message() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A start with another config file than the one of before contexts is
-    /// kept for the starts after it; a start with that one forgets it.
-    #[test]
-    fn the_config_of_a_start_is_kept_for_the_next() {
-        let home = tempfile::tempdir().expect("home");
-        let default = crate::layout::bridge_config_path(home.path());
-        assert_eq!(started_config(home.path()), default);
-        let custom = home.path().join("custom.yaml");
-        remember_config(home.path(), &custom);
-        // Not there: no pin.
-        assert_eq!(started_config(home.path()), default);
-        std::fs::write(&custom, "").expect("config");
-        assert_eq!(started_config(home.path()), custom);
-        remember_config(home.path(), &default);
-        assert_eq!(started_config(home.path()), default);
-        assert!(!crate::layout::bridge_started_config_path(home.path()).exists());
-    }
 
     /// A system tool that ends while a process it started keeps its output
     /// open holds nothing past the time of a tool.

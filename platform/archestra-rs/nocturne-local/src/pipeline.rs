@@ -23,13 +23,13 @@ use nocturne_core::sink::{
 };
 use nocturne_core::weight::{PieceFriction, TokenBudget, WeightConfig, WeightInputs, weight};
 use nocturne_core::{
-    AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
-    InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Session,
-    Thresholds, TriagePolicy, curator_agent_system_prompt, miner_prompt, parse_miner_answer,
-    plan_review, sha256_hex,
+    AgentScope, Audience, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput,
+    GrouperState, InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record,
+    Role, Session, Thresholds, TriagePolicy, curator_agent_system_prompt, miner_prompt,
+    parse_miner_answer, plan_review, sha256_hex,
 };
 use nocturne_curator_agent::ipc::{
-    BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason,
+    BearerToken, Change, CuratorInput, InsightBrief, JsonObject, RunProposal, SkipReason,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::{Artifacts, slug, write_atomic};
 use crate::decision::{DecisionClient, DecisionProvider, DecisionSpend};
-use crate::feedback::{Feedback, Intent, merged_proposals, same_intent, scope_feedback};
+use crate::feedback::{Feedback, Intent, excerpt, merged_proposals, same_intent, scope_feedback};
 use crate::host::{Relay, ScopeHost, ScopeLog};
 use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::{
@@ -219,7 +219,6 @@ pub struct InsightSummary {
     pub what: String,
     pub description: String,
     pub weight: f64,
-    pub budget_tokens: u32,
     /// Distinct sessions: the continuations of one session after a compaction are one.
     pub sessions: usize,
     /// Distinct pieces (a session's parts between compactions): what the weight counts.
@@ -514,6 +513,16 @@ async fn run_stages<L: Llm>(
                 friction: m.friction,
                 failures: Vec::new(),
                 recovered: m.recovered,
+                skills: match &m.outcome {
+                    PieceOutcome::Record(r) => {
+                        let tasks = r.tasks.iter().map(|t| &t.skill);
+                        tasks
+                            .chain(r.problems.iter().map(|p| &p.skill))
+                            .cloned()
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                },
             })
             .collect(),
         now,
@@ -615,14 +624,13 @@ async fn run_stages<L: Llm>(
             .clone()
             .filter(|r| snapshots.contains_key(r))
             .map_or_else(|| Scope::Personal(owner.clone()), Scope::Repo);
-        let (w, budget) = weigher.weigh(&scope, p);
+        let (w, _) = weigher.weigh(&scope, p);
         insights.push(InsightSummary {
             id: facts.insight_id.0,
             kind: facts.kind,
             what: facts.what,
             description: facts.description,
             weight: w,
-            budget_tokens: budget.0,
             sessions: facts.sessions,
             pieces: facts.pieces,
             days: facts.days,
@@ -714,8 +722,8 @@ async fn run_stages<L: Llm>(
         by_repo.entry(repo).or_default().push(p);
     }
     let personal = by_repo.remove(&None).unwrap_or_default();
-    // With a floor of one the person alone is a team: repository scopes come first, and the
-    // person's own setup then gets what they could not place.
+    // With a floor of one the person alone is a team: their own setup then gets what the
+    // repository scopes could not place.
     let leftovers_go_personal = config.min_people.is_some_and(|n| n.get() == 1);
     let personal_runs = leftovers_go_personal || !personal.is_empty();
     llm.begin(
@@ -724,23 +732,18 @@ async fn run_stages<L: Llm>(
         by_repo.len() + usize::from(personal_runs),
     );
     let mut outcomes = Vec::new();
-    if !leftovers_go_personal && !personal.is_empty() {
-        outcomes.push(
-            curation
-                .scope(None, &personal, Vec::new(), BTreeSet::new())
-                .await?,
-        );
-    }
     for (repo, members) in &by_repo {
-        let handed_off = handed_off(&outcomes);
-        outcomes.push(
-            curation
-                .scope(repo.as_ref(), members, Vec::new(), handed_off)
-                .await?,
-        );
+        let outcome = curation
+            .scope(repo.as_ref(), members, Vec::new(), &outcomes)
+            .await?;
+        outcomes.push(outcome);
     }
-    if leftovers_go_personal {
-        let carried: BTreeSet<String> = outcomes.iter().flat_map(leftovers).collect();
+    // The person's own scope comes last, so it does not propose again what a repository's did.
+    if personal_runs {
+        let carried: BTreeSet<String> = match leftovers_go_personal {
+            true => outcomes.iter().flat_map(leftovers).collect(),
+            false => BTreeSet::new(),
+        };
         let mut members = personal;
         members.extend(
             prepared
@@ -755,8 +758,8 @@ async fn run_stages<L: Llm>(
             }
             false => {
                 let carried = carried.into_iter().collect();
-                let handed_off = handed_off(&outcomes);
-                outcomes.push(curation.scope(None, &members, carried, handed_off).await?);
+                let outcome = curation.scope(None, &members, carried, &outcomes).await?;
+                outcomes.push(outcome);
             }
         }
     }
@@ -816,6 +819,31 @@ fn handed_off(outcomes: &[ScopeOutcome]) -> BTreeSet<IntentKey> {
         .flat_map(|o| &o.log.routed)
         .filter(|p| p.routed.change == ChangeKind::Handoff)
         .map(|p| p.routed.intent_key.clone())
+        .collect()
+}
+
+/// What the repository scopes so far proposed, as the person's own scope reads it.
+fn run_proposals(outcomes: &[ScopeOutcome]) -> Vec<RunProposal> {
+    outcomes
+        .iter()
+        .filter_map(|o| Some((o.scope.strip_prefix("repo:")?, o)))
+        .flat_map(|(repo, o)| {
+            o.log.routed.iter().map(|p| RunProposal {
+                repo: repo.to_owned(),
+                change: match p.routed.change {
+                    ChangeKind::Rule => Change::Rule,
+                    ChangeKind::SkillEdit => Change::SkillEdit,
+                    ChangeKind::NewSkill => Change::NewSkill,
+                    ChangeKind::Setup => Change::Setup,
+                    ChangeKind::Handoff => Change::Handoff,
+                },
+                target: match &p.routed.handoff {
+                    Some(brief) => brief.title.clone(),
+                    None => p.routed.destination.target(),
+                },
+                rationale_excerpt: excerpt(&p.routed.rationale),
+            })
+        })
         .collect()
 }
 
@@ -1000,14 +1028,13 @@ struct Curation<'a, L> {
 
 impl<L: Llm> Curation<'_, L> {
     /// Curates `members` in a repository's scope, or the person's own (`None`). `carried` names
-    /// the members a repository scope left over; `handed_off`, the issues earlier scopes handed
-    /// off.
+    /// the members a repository scope left over; `earlier`, the run's scopes so far.
     async fn scope(
         &self,
         repo: Option<&CanonicalRepo>,
         members: &[&Prepared],
         carried: Vec<String>,
-        handed_off: BTreeSet<IntentKey>,
+        earlier: &[ScopeOutcome],
     ) -> Result<ScopeOutcome, StoreError> {
         let scope = repo
             .cloned()
@@ -1028,10 +1055,7 @@ impl<L: Llm> Curation<'_, L> {
             .index
             .iter()
             .map(|facts| {
-                let (w, budget) = budgets
-                    .get(&facts.insight_id)
-                    .copied()
-                    .unwrap_or((0.0, TokenBudget(0)));
+                let w = budgets.get(&facts.insight_id).map_or(0.0, |(w, _)| *w);
                 let mut detail = match serde_json::to_value(facts) {
                     Ok(serde_json::Value::Object(detail)) => detail,
                     _ => JsonObject::new(),
@@ -1039,7 +1063,14 @@ impl<L: Llm> Curation<'_, L> {
                 // The brief carries the id itself.
                 detail.remove("insight_id");
                 detail.insert("weight".into(), json!(w));
-                detail.insert("budget_tokens".into(), json!(budget.0));
+                // Every piece here is the one person's.
+                detail.insert("people".into(), json!(1));
+                // The person's own scope changes only their setup.
+                let audience = match (repo, self.floor.people()) {
+                    (Some(_), 1) => Audience::Team,
+                    _ => Audience::Personal,
+                };
+                detail.insert("audience".into(), json!(audience));
                 InsightBrief {
                     insight_id: nocturne_curator_agent::ipc::InsightId(facts.insight_id.0.clone()),
                     detail,
@@ -1114,6 +1145,7 @@ impl<L: Llm> Curation<'_, L> {
                 eligible_pieces: stats.eligible_pieces,
                 uploaders: stats.users,
             },
+            skill_pieces: stats.skill_pieces,
             weight: self.weigher.config,
             batch_budget_tokens: budgets
                 .values()
@@ -1156,7 +1188,11 @@ impl<L: Llm> Curation<'_, L> {
                 carried,
                 floor: self.floor,
                 modified: self.personal.modified.clone(),
-                handed_off,
+                handed_off: handed_off(earlier),
+                run_proposals: match repo {
+                    Some(_) => Vec::new(),
+                    None => run_proposals(earlier),
+                },
                 rejected: fed.rejected,
                 dismissed,
                 merged: merged_proposals(self.feedback, repo),
@@ -1647,6 +1683,8 @@ struct ScopeWork {
     /// When each of the person's own files last changed.
     modified: BTreeMap<PersonalPath, String>,
     handed_off: BTreeSet<IntentKey>,
+    /// What the run's repository scopes proposed already; the person's own scope only.
+    run_proposals: Vec<RunProposal>,
     /// The person's rejected items of the scope's sources, `{change, target, feedback}`.
     rejected: Vec<serde_json::Value>,
     /// The insights of this run that mean the same as one the person dismissed.
@@ -1672,6 +1710,7 @@ async fn curate<L: Llm>(
         floor,
         modified,
         handed_off,
+        run_proposals,
         rejected,
         dismissed,
         merged,
@@ -1685,7 +1724,7 @@ async fn curate<L: Llm>(
     let budgets = json!({
         "batch_budget_tokens": ctx.batch_budget_tokens.0,
         "max_tokens": ctx.weight.max_tokens,
-        "context_cap_tokens": ctx.weight.context_cap_tokens,
+        "team_people": floor.people(),
     });
     let host = Arc::new(Mutex::new(ScopeHost::new(
         ctx,
@@ -1706,6 +1745,7 @@ async fn curate<L: Llm>(
             "rejected_feedback": rejected,
             "dismissed_insight_keys": dismissed,
             "merged_proposals": merged,
+            "run_proposals": run_proposals,
             "repo_skill_names": repo_skill_names,
             "context_window_tokens": config.curator_context_window,
         }),
@@ -1784,6 +1824,7 @@ async fn curate<L: Llm>(
         rejected_feedback: rejected,
         dismissed_insight_keys: dismissed,
         merged_proposals: merged,
+        run_proposals,
         repo_skill_names,
         org_instructions,
         personal_instructions,

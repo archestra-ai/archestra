@@ -219,7 +219,7 @@ pub fn submit_handoff(
         canonical_repo: fresh.canonical_repo,
         skill: None,
         weight: fresh.weight,
-        budget_tokens: fresh.budget_tokens,
+        budget_tokens: Some(fresh.budget_tokens),
         support: fresh.support,
         fit: None,
         edits: Vec::new(),

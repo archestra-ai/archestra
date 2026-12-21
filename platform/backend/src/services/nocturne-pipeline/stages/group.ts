@@ -2,13 +2,18 @@ import { randomUUID } from "node:crypto";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import { serialized } from "../../nocturne-run-support";
 import { nocturneCore } from "../core";
-import { answer, askOf, resolveModel } from "../run/calls";
+import {
+  answer,
+  askOf,
+  resolveModel,
+  STAGE_CALL_CONCURRENCY,
+} from "../run/calls";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
 import type { CuratorStage, GrouperStage, RunInsight } from "../run/state";
 
 /**
- * The Grouper's lanes, up to GROUPER_CONCURRENCY at a time, each one call;
+ * The Grouper's lanes, up to STAGE_CALL_CONCURRENCY at a time, each one call;
  * then their reconciliation and (when multiple lanes ran) post-lane
  * consolidation, which the Curator starts from.
  */
@@ -26,7 +31,7 @@ export async function group(params: {
   const save = serialized(() => run.checkpoint(state));
   await pool({
     items: Object.keys(state.lanes).sort(),
-    limit: GROUPER_CONCURRENCY,
+    limit: STAGE_CALL_CONCURRENCY,
     signal: params.signal,
     fn: async (laneId, signal) => {
       for (;;) {
@@ -100,7 +105,6 @@ export async function group(params: {
 
 // === internal ===
 
-const GROUPER_CONCURRENCY = 12;
 const QUOTES_MAX = 3;
 
 async function consolidateInsights(params: {
@@ -163,7 +167,7 @@ async function consolidateInsights(params: {
   const results = new Map<string, Wire.ConsolidateMerge[]>();
   await pool({
     items: tasks,
-    limit: GROUPER_CONCURRENCY,
+    limit: STAGE_CALL_CONCURRENCY,
     signal,
     fn: async (task, taskSignal) => {
       const merges = await answer({

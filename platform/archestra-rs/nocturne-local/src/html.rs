@@ -215,14 +215,15 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 /// A proposal's token budget, and what its edits changed and grew by against it.
 #[derive(Debug, PartialEq)]
 struct TokenBudget {
-    budget: f64,
+    /// `None`: files no agent loads have no budget.
+    budget: Option<f64>,
     fit: Option<(f64, f64)>,
 }
 
 /// `None` for a proposal of a report written before budgets were in tokens, which has none to
 /// show: not a budget of zero.
 fn token_budget(p: &Value) -> Option<TokenBudget> {
-    let budget = p.get("budget_tokens")?.as_f64()?;
+    let budget = p.get("budget_tokens")?.as_f64();
     let fit = p.get("fit").and_then(|f| {
         Some((
             f.get("changed_tokens")?.as_f64()?,
@@ -602,7 +603,10 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
                     fmt_int(net)
                 )
             });
-            format!(" · budget {} tokens{changed}", fmt_int(b.budget))
+            match b.budget {
+                Some(budget) => format!(" · budget {} tokens{changed}", fmt_int(budget)),
+                None => format!(" · no token budget{changed}"),
+            }
         });
         write!(
             out,
@@ -971,7 +975,7 @@ mod tests {
         assert_eq!(
             token_budget(&unfit),
             Some(TokenBudget {
-                budget: 120.0,
+                budget: Some(120.0),
                 fit: None
             })
         );
@@ -979,8 +983,16 @@ mod tests {
         assert_eq!(
             token_budget(&current),
             Some(TokenBudget {
-                budget: 120.0,
+                budget: Some(120.0),
                 fit: Some((9.0, -2.0))
+            })
+        );
+        let free = json!({"budget_tokens": null, "fit": {"changed_tokens": 9, "net_tokens": 9}});
+        assert_eq!(
+            token_budget(&free),
+            Some(TokenBudget {
+                budget: None,
+                fit: Some((9.0, 9.0))
             })
         );
     }

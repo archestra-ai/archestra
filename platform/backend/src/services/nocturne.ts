@@ -360,8 +360,9 @@ class NocturneService {
   }
 
   /**
-   * With a run, its proposals. Without, what is up for review: the last
-   * finished run's proposals, and the proposals of earlier runs nobody has
+   * With a run, its proposals. Without, what is up for review: those of the
+   * last run that finished or has published any (one still going publishes
+   * as it goes), and the proposals of earlier runs nobody has
    * labeled yet that no newer proposal supersedes. Either way in review
    * order (see `inReviewOrder`).
    */
@@ -379,19 +380,29 @@ class NocturneService {
       });
       return inReviewOrder(await presentProposals(viewer, rows));
     }
-    const lastRun = await NocturneRunModel.findLastDone(viewer.organizationId);
-    if (!lastRun) return [];
-    const review = await ProposalReview.load(viewer, params.owner);
+    const [lastDone, review] = await Promise.all([
+      NocturneRunModel.findLastDone(viewer.organizationId),
+      ProposalReview.load(viewer, params.owner),
+    ]);
+    const lastSeq = review.candidates.reduce(
+      (last, { runSeq }) => Math.max(last, runSeq),
+      lastDone?.seq ?? 0,
+    );
+    const ofLastRun = new Set(
+      review.candidates.flatMap(({ id, runSeq }) =>
+        runSeq === lastSeq ? [id] : [],
+      ),
+    );
     const proposals = await review.present(
-      review.candidates.flatMap(({ id, runId, ownerKept }) =>
-        ownerKept && (runId === lastRun.id || !review.isSuperseded(id))
+      review.candidates.flatMap(({ id, ownerKept }) =>
+        ownerKept && (ofLastRun.has(id) || !review.isSuperseded(id))
           ? [id]
           : [],
       ),
     );
     return inReviewOrder(
       proposals.filter(
-        (proposal) => proposal.runId === lastRun.id || proposal.label === null,
+        (proposal) => ofLastRun.has(proposal.id) || proposal.label === null,
       ),
     );
   }
@@ -894,13 +905,13 @@ function sinkFor(proposal: NocturneSinkProposal): NocturneSink | null {
 
 type ProposalCandidate = {
   id: string;
-  runId: string;
+  runSeq: number;
   ownerKept: boolean;
   fromViewer: boolean;
 };
 
 /**
- * The proposals of the organization's finished runs as one request reads
+ * The proposals the organization's runs published as one request reads
  * them, loaded once as what tells which a newer one supersedes, decided over
  * all of them before the owner filter leaves any out. A proposal's row is
  * read only for those a caller presents. Applies are read as they are now,
@@ -917,16 +928,16 @@ class ProposalReview {
     viewer: NocturneViewer,
     owner?: NocturneOwnerFilter,
   ): Promise<ProposalReview> {
-    const rows = await NocturneProposalModel.findOfFinishedRuns({
+    const rows = await NocturneProposalModel.findPublished({
       viewer,
       owner,
     });
     const superseded = supersededAmong(rows.map((row) => row.identity));
     return new ProposalReview(
       viewer,
-      rows.map(({ id, runId, ownerKept, identity }) => ({
+      rows.map(({ id, ownerKept, identity }) => ({
         id,
-        runId,
+        runSeq: identity.runSeq,
         ownerKept,
         fromViewer: identity.citedPeople.includes(viewer.userId),
       })),

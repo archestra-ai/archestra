@@ -8,7 +8,7 @@ import type { NocturnePieceId } from "@/models/nocturne-evidence";
 import NocturneRunModel, {
   type NocturneRunDecision,
 } from "@/models/nocturne-run";
-import type { RunContext } from "../run/context";
+import { type RunContext, recordsOf } from "../run/context";
 import {
   type CuratorStage,
   type DoneState,
@@ -22,40 +22,63 @@ import {
   type ScopeProgress,
 } from "./curate/progress";
 
-/** Store the output and mark the run done. */
+/**
+ * Store what the Grouper made of the run's evidence, before the Curator
+ * reads it: people see the insights while it works. Storing them again, as a
+ * resumed run does, changes nothing.
+ */
+export async function publishInsights(params: {
+  run: RunContext;
+  state: CuratorStage;
+}): Promise<void> {
+  const { run, state } = params;
+  await NocturneRunModel.saveInsights({
+    lease: run.lease,
+    evidence: state.evidence,
+    insights: outputInsights(state),
+  });
+}
+
+/**
+ * Store what an ended scope decided, and the state that says so, in one
+ * transaction: a resumed run neither loses the scope's proposals nor stores
+ * them twice. One write of the state at a time: the caller queues it.
+ */
+export async function publishScope(params: {
+  run: RunContext;
+  state: CuratorStage;
+  scope: ScopeProgress;
+}): Promise<void> {
+  const { run, state, scope } = params;
+  scope.published = true;
+  try {
+    await NocturneRunModel.saveScopeOutput({
+      ...run.lease,
+      state,
+      records: recordsOf(state),
+      evidence: state.evidence,
+      decisions: scopeDecisions(state, scope),
+    });
+  } catch (error) {
+    scope.published = false;
+    throw error;
+  }
+}
+
+/** Mark the run done: its scopes, if it had any, are all published. */
 export async function publish(params: {
   run: RunContext;
   state: CuratorStage;
   notice: string | null;
 }): Promise<void> {
   const { run, state, notice } = params;
-  const refsOf = (ids: string[]) =>
-    [...new Set(ids)].flatMap((id) => {
-      const ref = state.refs[id];
-      return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
-    });
   const seen = (await run.lastDone())?.seen ?? [];
   await NocturneRunModel.saveOutput({
     lease: run.lease,
     organizationId: run.organizationId,
     evidence: state.evidence,
-    // An earlier insight gets only the entries this run added to it.
-    insights: state.insights.map((insight) => ({
-      id: insight.id,
-      existing: insight.existing,
-      what: insight.what,
-      kind: insight.kind,
-      description: insight.description,
-      quotes: insight.quotes.flatMap((quote) => {
-        const ref = state.refs[quote.entry];
-        return ref
-          ? [{ recordId: ref.recordId, entryId: ref.entryId, text: quote.text }]
-          : [];
-      }),
-      revised: insight.revised,
-      entries: refsOf(insight.existing ? insight.added : insight.entries),
-    })),
-    decisions: curatorDecisions(state),
+    insights: outputInsights(state),
+    decisions: [],
     notice,
     // An entry whose record changed or went before it was published was
     // not gone through: a later run reads it again.
@@ -76,16 +99,73 @@ export async function publish(params: {
   });
 }
 
-// === internal ===
+/** A proposal a scope routed, by the key its review score is kept under. */
+export type RoutedProposal = { key: string; routed: Wire.Routed };
 
 /**
- * What the run decided from the curator's state: a change for each routed
- * proposal, with its citations and its insights, then why each insight a
- * scope curated got no change.
+ * The proposals the scopes routed, each published as one change, keyed by
+ * its scope and the call that submitted it.
  */
-function curatorDecisions(state: CuratorStage): NocturneRunDecision[] {
-  const progress = state.curator;
-  if (!progress) return [];
+export function routedProposals(
+  scopes: Pick<ScopeProgress, "key" | "receipts">[],
+): RoutedProposal[] {
+  return scopes.flatMap((scope) =>
+    scope.receipts.flatMap((receipt) =>
+      receipt.tool === "submit_proposal" && receipt.routed
+        ? [{ key: `${scope.key}:${receipt.callId}`, routed: receipt.routed }]
+        : [],
+    ),
+  );
+}
+
+/** What a proposal names as its target: its file, or a handoff's repo or `personal`. */
+function targetOf(destination: Wire.Destination): string {
+  switch (destination.kind) {
+    case "repo":
+    case "personal":
+      return destination.path;
+    case "repo_scope":
+      return destination.repo;
+    case "personal_scope":
+      return "personal";
+  }
+}
+
+// === internal ===
+
+/** The run's insights as they are stored; an earlier one gets only the entries this run added to it. */
+function outputInsights(state: CuratorStage) {
+  const refsOf = (ids: string[]) =>
+    [...new Set(ids)].flatMap((id) => {
+      const ref = state.refs[id];
+      return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
+    });
+  return state.insights.map((insight) => ({
+    id: insight.id,
+    existing: insight.existing,
+    what: insight.what,
+    kind: insight.kind,
+    description: insight.description,
+    quotes: insight.quotes.flatMap((quote) => {
+      const ref = state.refs[quote.entry];
+      return ref
+        ? [{ recordId: ref.recordId, entryId: ref.entryId, text: quote.text }]
+        : [];
+    }),
+    revised: insight.revised,
+    entries: refsOf(insight.existing ? insight.added : insight.entries),
+  }));
+}
+
+/**
+ * What the scope decided: a change for each routed proposal, with its
+ * citations and its insights, then why each insight it curated got no
+ * change.
+ */
+function scopeDecisions(
+  state: CuratorStage,
+  scope: ScopeProgress,
+): NocturneRunDecision[] {
   const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
   const insightEntries = new Map(
     state.insights.map((insight) => [insight.id, insight.entries]),
@@ -94,7 +174,7 @@ function curatorDecisions(state: CuratorStage): NocturneRunDecision[] {
   const decisions: NocturneRunDecision[] = [];
   const proposed = new Set<string>();
 
-  for (const { key, routed } of routedProposals(state)) {
+  for (const { key, routed } of routedProposals([scope])) {
     // The sink accepted only insights of the scope, each with its own cited pieces.
     const insights = routed.insight_ids.filter((id) => insightEntries.has(id));
     const cited = new Set(routed.citations.map((c) => c.piece_key));
@@ -139,20 +219,14 @@ function curatorDecisions(state: CuratorStage): NocturneRunDecision[] {
     });
   }
 
-  // Every insight a scope curated without an accepted proposal says why.
-  const scopeOf = new Map(
-    progress.scopes.flatMap((scope) =>
-      scope.insights.map((id): [string, ScopeProgress] => [id, scope]),
-    ),
-  );
-  for (const insight of state.insights) {
-    const scope = scopeOf.get(insight.id);
-    if (!scope || proposed.has(insight.id)) continue;
-    const why = whyNoChange(scope, insight.id);
+  // Every insight it curated without an accepted proposal says why.
+  for (const insightId of scope.insights) {
+    if (proposed.has(insightId)) continue;
+    const why = whyNoChange(scope, insightId);
     if (!why) continue;
     decisions.push({
       kind: "no_change",
-      insightId: insight.id,
+      insightId,
       reason: why.detail,
       category: why.category,
     });
@@ -187,23 +261,6 @@ function whyNoChange(
         : { category: null, detail: "The curator proposed no change for it" };
     }
   }
-}
-
-/**
- * The proposals the Curator's scopes routed, each published as one change,
- * keyed by its scope and the call that submitted it: the key its review
- * score is kept under.
- */
-export function routedProposals(
-  state: CuratorStage,
-): Array<{ key: string; routed: Wire.Routed }> {
-  return (state.curator?.scopes ?? []).flatMap((scope) =>
-    scope.receipts.flatMap((receipt) =>
-      receipt.tool === "submit_proposal" && receipt.routed
-        ? [{ key: `${scope.key}:${receipt.callId}`, routed: receipt.routed }]
-        : [],
-    ),
-  );
 }
 
 function bodyOf(
@@ -252,19 +309,6 @@ function pathOf(destination: Wire.Destination): string | null {
     case "repo_scope":
     case "personal_scope":
       return null;
-  }
-}
-
-/** What a proposal names as its target: its file, or a handoff's repo or `personal`. */
-function targetOf(destination: Wire.Destination): string {
-  switch (destination.kind) {
-    case "repo":
-    case "personal":
-      return destination.path;
-    case "repo_scope":
-      return destination.repo;
-    case "personal_scope":
-      return "personal";
   }
 }
 

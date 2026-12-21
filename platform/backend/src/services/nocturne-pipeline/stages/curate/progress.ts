@@ -32,16 +32,22 @@ export type ScopeProgress = {
   checkout: { commitSha: string } | null;
   /** The sink's `BatchContext` without the checkout and the setups, pinned at planning. */
   context: PinnedContext;
-  /** The team floor the sink checks, pinned with the context. */
-  teamPeople: number;
   /** Whose own setups (in `CuratorProgress.setups`) the sink sees. */
   owners: string[];
+  /** A person's own scope only: the canonical repos they worked in during the window. */
+  repos: string[];
   /** What the agent is told, pinned at planning, but its rejected feedback and landed proposals. */
   input: PinnedInput;
   /** The rejected feedback the agent is told, each with what it rests on. */
   rejected: RejectedFeedback[];
   /** The landed proposals the agent is told, each with what it rests on. */
   landed: LandedProposal[];
+  /**
+   * A person's own scope only: what the run's repository scopes proposed
+   * that reaches them, pinned once those have ended, so a resumed agent is
+   * told the same.
+   */
+  runProposals?: Wire.CuratorRunProposal[];
   /** By ordinal: the model turns the agent asked for, in order. */
   turns: Array<
     | { hash: string; turn: CuratorTurnRecord }
@@ -55,6 +61,8 @@ export type ScopeProgress = {
   contextWindow?: number | null;
   receipts: Receipt[];
   outcome: ScopeOutcome | null;
+  /** Its decisions are stored, in the transaction that saved this. */
+  published?: boolean;
 };
 
 type ScopeOutcome =
@@ -93,7 +101,8 @@ type PinnedInput = Pick<
 > & {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
-  budgets: { batch_budget_tokens: number };
+  /** `team_people`: the distinct people a repository change needs, which the sink checks. */
+  budgets: { batch_budget_tokens: number; team_people: number };
   dismissed_insight_keys: string[];
 };
 
@@ -127,11 +136,14 @@ export type LandedProposal = {
 
 /**
  * An insight as the agent's first message lists it: the core's index item,
- * with its weight and budget. Its entries are only in its evidence file.
+ * with its weight, and how many people it comes from and so whom a change
+ * for it may reach. Its entries are only in its evidence file. What it may
+ * change depends on the target too: only `resolve_target` says.
  */
 export type InsightBrief = Wire.InsightIndexFacts & {
   weight: number;
-  budget_tokens: number;
+  people: number;
+  audience: Wire.Audience;
 };
 
 /** A scope's pinned sink context: the owners' setups come from the progress. */

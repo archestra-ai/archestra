@@ -256,6 +256,7 @@ const facts = (key, owner, day) => ({
   friction,
   failures: [],
   recovered: 0,
+  skills: [],
 });
 const [answer] = JSON.parse(
   nocturne.corpusEvaluate(
@@ -321,6 +322,7 @@ const context = {
   insight_problems: { "i-1": ["b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
+  skill_pieces: { "archestra-merge-queue": 3 },
   batch_budget_tokens: 600,
   checkout: {
     repo: REPO,

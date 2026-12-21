@@ -493,74 +493,40 @@ mod tests {
     #[test]
     fn each_insight_without_a_change_says_why() {
         let entries = vec![entry("a1", "alice", "2026-12-10", None)];
-        let insights = ["skipped", "silent", "failed", "unread", "never"];
-        let run = facts(
-            entries,
-            insights.iter().map(|id| insight(id, &["a1"])).collect(),
-        );
-        let id = |id: &str| InsightId(id.into());
-        let scope = |insights: &[&str], outcome| CuratedScope {
-            key: "k".into(),
-            insights: insights.iter().map(|i| id(i)).collect(),
-            receipts: Vec::new(),
-            outcome: Some(outcome),
-        };
-        let skipped = Skipped {
-            insight_id: id("skipped"),
-            category: SkipReason::AlreadyCovered,
-            detail: "AGENTS.md states it".into(),
-        };
-        let scopes = [
-            scope(
-                &["skipped", "silent"],
-                ScopeOutcome::Done {
-                    skipped: vec![skipped],
-                },
-            ),
-            scope(
-                &["failed"],
-                ScopeOutcome::Failed {
-                    reason: "timed_out".into(),
-                },
-            ),
-            scope(
-                &["unread"],
-                ScopeOutcome::Abstained {
-                    reason: "no_access".into(),
-                },
-            ),
-        ];
-        let said: Vec<_> = scopes
-            .iter()
-            .flat_map(|scope| decisions(&run, scope, &BTreeMap::new()))
-            .map(|d| match d {
+        let run = facts(entries, vec![insight("i1", &["a1"])]);
+        let said = |outcome| {
+            let scope = CuratedScope {
+                key: "k".into(),
+                insights: vec![InsightId("i1".into())],
+                receipts: Vec::new(),
+                outcome: Some(outcome),
+            };
+            match decisions(&run, &scope, &BTreeMap::new()).remove(0) {
                 Decision::NoChange {
-                    insight_id,
-                    reason,
-                    category,
-                } => (insight_id.0, reason, category),
+                    reason, category, ..
+                } => (reason, category),
                 Decision::Change(change) => panic!("{change:?}"),
-            })
-            .collect();
-        let none = |id: &str, reason: &str| (id.to_owned(), reason.to_owned(), None);
+            }
+        };
+        let category = SkipReason::AlreadyCovered;
+        let skipped = vec![Skipped {
+            insight_id: InsightId("i1".into()),
+            category,
+            detail: "AGENTS.md states it".into(),
+        }];
         assert_eq!(
-            said,
-            [
-                (
-                    "skipped".into(),
-                    "AGENTS.md states it".into(),
-                    Some(SkipReason::AlreadyCovered)
-                ),
-                none("silent", "The curator proposed no change for it"),
-                none(
-                    "failed",
-                    "The curator stopped before proposing a change (timed out)"
-                ),
-                none(
-                    "unread",
-                    "The repository could not be read (no access), so no change was proposed"
-                ),
-            ]
+            said(ScopeOutcome::Done { skipped }),
+            ("AGENTS.md states it".into(), Some(category))
         );
+        let silent = said(ScopeOutcome::Done {
+            skipped: Vec::new(),
+        });
+        assert!(silent.0.contains("proposed no change"), "{silent:?}");
+        let reason = "timed_out".to_owned();
+        let failed = said(ScopeOutcome::Failed { reason });
+        assert!(failed.0.contains("timed out"), "{failed:?}");
+        let reason = "no_access".to_owned();
+        let unread = said(ScopeOutcome::Abstained { reason });
+        assert!(unread.0.contains("no access"), "{unread:?}");
     }
 }

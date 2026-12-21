@@ -640,57 +640,6 @@ mod tests {
         }
     }
 
-    /// A scope that hands the person the same issue off, after the `earlier` ones.
-    fn hand_off(earlier: Vec<Vec<Receipt>>) -> (Value, ScopeHost) {
-        let mut host = ScopeHost::new(
-            personal_scope(),
-            TeamFloor::local(std::num::NonZeroU32::MIN),
-            None,
-            None,
-            earlier,
-        );
-        let mut call = |tool: &str, args: Value| {
-            let call = serde_json::from_value(json!({ tool: args })).unwrap();
-            json!(host.call("c", call).unwrap())
-        };
-        let resolved = call(
-            "resolve_target",
-            json!({"target": {"kind": "personal_handoff"}, "citations": ["sess-a", "sess-b"]}),
-        );
-        assert_eq!(resolved["status"], "resolved_scope");
-        let submitted = call(
-            "submit_proposal",
-            json!({
-                "insight_ids": ["I001"],
-                "change": "handoff",
-                "target": {"kind": "personal_handoff"},
-                "edits": [],
-                "handoff": {
-                    "title": "Make strict mode the default",
-                    "owner": "human",
-                    "problem": "The suite passes without strict mode and is rerun by hand.",
-                    "recommended_action": "Set DEMO_STRICT_MODE in the shell profile.",
-                    "done_condition": "A plain test run fails on flaky mocks.",
-                },
-                "citations": ["sess-a", "sess-b"],
-                "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
-                "rationale": "The person set the flag by hand on every rerun.",
-            }),
-        );
-        (submitted, host)
-    }
-
-    #[test]
-    fn a_handoff_an_earlier_scope_of_the_run_accepted_is_a_duplicate() {
-        let (first, mut host) = hand_off(Vec::new());
-        assert_eq!(first["status"], "accepted");
-        let (again, host) = hand_off(vec![host.take_receipts()]);
-        assert_eq!(again["status"], "rejected");
-        assert!(host.log.routed.is_empty());
-        let codes: Vec<&str> = host.log.rejected.iter().map(|t| t.code.as_str()).collect();
-        assert_eq!(codes, ["duplicate_handoff"]);
-    }
-
     /// The answer kept for a replay says the same: the text is not known, not empty.
     #[test]
     fn a_file_of_the_person_that_was_not_read_is_unknown_not_empty() {

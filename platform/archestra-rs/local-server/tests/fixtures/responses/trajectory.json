@@ -18,7 +18,7 @@
       "input": [
         {
           "role": "user",
-          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"76e0e17a173ba390b24a311df9f870be95dbbd78\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"3a77215c-4cfa-4d5d-8008-f47a29520403\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/3a77215c-4cfa-4d5d-8008-f47a29520403.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"3ca54839-d972-457f-884e-71858da0c4e5\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/3ca54839-d972-457f-884e-71858da0c4e5.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"batch_budget_tokens\": 645,\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"427e3f0e8ef6b478038f8d57bbb6086f95798cd1\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"0cfa65df-0f7b-466f-8ae0-0171c6f5d6ef\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/0cfa65df-0f7b-466f-8ae0-0171c6f5d6ef.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"b3416f13-73bf-46bd-83eb-c8342e317b28\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/b3416f13-73bf-46bd-83eb-c8342e317b28.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"batch_budget_tokens\": 645,\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
         }
       ],
       "output": {
@@ -130,125 +130,6 @@
     },
     {
       "id": "00000000-0000-4000-8000-000000000011",
-      "ordinal": 3,
-      "purpose": "agent",
-      "input": [
-        {
-          "role": "tool",
-          "toolCallId": "r2",
-          "name": "submit_proposal",
-          "content": "{\n  \"status\": \"accepted\",\n  \"proposal_ref\": \"4c18d4d6ad95\"\n}",
-          "isError": false
-        }
-      ],
-      "output": {
-        "kind": "answered",
-        "content": "",
-        "toolCalls": [
-          {
-            "id": "p1",
-            "name": "resolve_target",
-            "arguments": {
-              "target": {
-                "kind": "personal_rule"
-              },
-              "citations": [
-                "f90a4f8af6e81d7e",
-                "9d3875a61ead2bcb"
-              ]
-            }
-          }
-        ],
-        "usage": {
-          "inputTokens": 100,
-          "outputTokens": 10
-        }
-      },
-      "hostResults": [
-        {
-          "callId": "p1",
-          "tool": "resolve_target",
-          "result": {
-            "status": "resolved",
-            "destination": "personal:me:~/.claude/CLAUDE.md",
-            "base_text": "# Notes\n",
-            "base_hash": "365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee",
-            "base_tokens": 2,
-            "remaining_budget_tokens": 645,
-            "remaining_growth_tokens": 161,
-            "base_mtime": "2026-12-18T09:00:00.000Z"
-          }
-        }
-      ],
-      "createdAt": "2026-12-18T09:00:00.000Z"
-    },
-    {
-      "id": "00000000-0000-4000-8000-000000000012",
-      "ordinal": 4,
-      "purpose": "agent",
-      "input": [
-        {
-          "role": "tool",
-          "toolCallId": "p1",
-          "name": "resolve_target",
-          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"personal:me:~/.claude/CLAUDE.md\",\n  \"base_text\": \"# Notes\\n\",\n  \"base_hash\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n  \"base_tokens\": 2,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 161,\n  \"base_mtime\": \"2025-12-06T05:46:40.000Z\"\n}",
-          "isError": false
-        }
-      ],
-      "output": {
-        "kind": "answered",
-        "content": "",
-        "toolCalls": [
-          {
-            "id": "p2",
-            "name": "submit_proposal",
-            "arguments": {
-              "insight_ids": [
-                "00000000-0000-4000-8000-000000000005"
-              ],
-              "change": "rule",
-              "target": {
-                "kind": "personal_rule"
-              },
-              "edits": [
-                {
-                  "old": "",
-                  "new": "- Before a rerun, set `DEMO_STRICT_MODE=1` in your shell.\n"
-                }
-              ],
-              "citations": [
-                "f90a4f8af6e81d7e",
-                "9d3875a61ead2bcb"
-              ],
-              "grounding": [
-                {
-                  "kind": "env",
-                  "value": "DEMO_STRICT_MODE"
-                }
-              ],
-              "rationale": "Both sessions reran the suite in strict mode by hand."
-            }
-          }
-        ],
-        "usage": {
-          "inputTokens": 100,
-          "outputTokens": 10
-        }
-      },
-      "hostResults": [
-        {
-          "callId": "p2",
-          "tool": "submit_proposal",
-          "result": {
-            "status": "accepted",
-            "proposal_ref": "a41b22ed8805"
-          }
-        }
-      ],
-      "createdAt": "2026-12-18T09:00:00.000Z"
-    },
-    {
-      "id": "00000000-0000-4000-8000-000000000013",
       "ordinal": 5,
       "purpose": "agent",
       "input": [

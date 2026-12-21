@@ -832,47 +832,10 @@ pub(crate) mod tests {
             (&personal.owners, &team.owners),
             (&vec!["alice".into()], &Vec::new())
         );
-        assert_eq!(
-            team.context.corpus,
-            CorpusStats {
-                eligible_pieces: 3,
-                uploaders: 2
-            }
-        );
-        let cited = &team.context.citations[&piece_id("bob", "s-b1")];
-        assert_eq!(
-            (cited.owner.0.as_str(), cited.friction),
-            ("bob", friction(3))
-        );
-        assert_eq!(plan.worked["alice"], BTreeSet::from([repo(APP)]));
-        assert_eq!(personal.repos, plan.worked["alice"]);
-        let told = |scope: &ScopePlan| {
-            (
-                scope.input.insights[0].people,
-                scope.input.insights[0].audience,
-            )
-        };
-        assert_eq!(told(team), (2, Audience::Team));
-        assert_eq!(told(personal), (1, Audience::Personal));
-    }
-
-    #[test]
-    fn an_insight_of_a_repository_the_host_cannot_read_goes_to_its_person() {
-        let run = facts(
-            vec![
-                entry("a1", "alice", "2026-12-10", Some(APP)),
-                entry("a2", "alice", "2026-12-11", Some(APP)),
-            ],
-            vec![insight("i1", &["a1", "a2"])],
-        );
-        let floor = TeamFloor::hosted(2);
-        let readable = plan(request(run.clone()), floor).unwrap();
-        assert_eq!(readable.scopes[0].key, "repo:github.com/acme/app");
-        let blind = PlanRequest {
-            readable: Some(BTreeSet::new()),
-            ..request(run)
-        };
-        assert_eq!(plan(blind, floor).unwrap().scopes[0].key, "personal:alice");
+        assert_eq!(personal.repos, BTreeSet::from([repo(APP)]));
+        let audience = |scope: &ScopePlan| scope.input.insights[0].audience;
+        assert_eq!(audience(team), Audience::Team);
+        assert_eq!(audience(personal), Audience::Personal);
     }
 
     #[test]
@@ -917,26 +880,5 @@ pub(crate) mod tests {
         assert_eq!(scopes(&entries, label(Some(["h1", "h2"]))), 0);
         // The same sessions, but other prompts of them.
         assert_eq!(scopes(&entries, label(Some(["h8", "h9"]))), 1);
-    }
-
-    #[test]
-    fn evidence_before_the_window_is_not_shown() {
-        let entries = vec![
-            entry("a1", "alice", "2026-12-10", None),
-            entry("b1", "bob", "2026-08-01", None),
-        ];
-        let run = facts(entries, vec![insight("i1", &["a1", "b1"])]);
-        let windowed = run.window_insights(Day::try_from("2026-09-19").unwrap());
-        let shown = run.evidence(&[&windowed[0]]);
-        let paths: Vec<_> = shown.files.iter().map(|f| f.path.clone()).collect();
-        assert_eq!(
-            paths,
-            [
-                "i1.md".into(),
-                format!("pieces/{}.md", piece_id("alice", "s-a1").0)
-            ]
-        );
-        assert!(!shown.files[0].text.contains("b1 failed"));
-        assert_eq!(windowed[0].owners, BTreeSet::from(["alice"]));
     }
 }

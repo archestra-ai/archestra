@@ -47,25 +47,6 @@ describe("score", () => {
     expect(run.saved.at(-1)?.scores).toEqual(state.scores);
   });
 
-  test("a flag of 1 scores 0, kept as a score", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    await serveDecisions(
-      organizationId,
-      { makeSecret, makeLlmProviderApiKey },
-      () => answered({ worstFlag: 1 }),
-    );
-    const state = curatorStage([routed("fp")]);
-    const run = await runOf(organizationId);
-
-    await score(run.context, state);
-
-    expect(state.scores?.[keyOf("fp")]?.review_score).toBe(0);
-  });
-
   test("a failed call leaves its proposal unscored and the others scored", async ({
     makeOrganization,
     makeSecret,

@@ -285,7 +285,7 @@ async fn every_route_answers_from_a_fake_run() {
         .get("/api/nocturne/runs/00000000-0000-0000-0000-000000000000/discoveries")
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let trajectory = client
+    let mut trajectory = client
         .ok(&format!("/api/nocturne/trajectories/{trajectory_id}"))
         .await;
     let turns = trajectory["turns"].as_array().unwrap();
@@ -296,6 +296,8 @@ async fn every_route_answers_from_a_fake_run() {
             .iter()
             .any(|t| !t["hostResults"].as_array().unwrap().is_empty())
     );
+    // The turns for the second change are like those for the first.
+    trajectory["turns"].as_array_mut().unwrap().drain(2..4);
     kept.add("trajectory", trajectory);
 
     // Deleting a record withdraws its session from later runs.

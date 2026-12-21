@@ -75,6 +75,29 @@ describe("POST /api/nocturne/clean", () => {
     expect(await db.$count(schema.nocturneRecordsTable)).toBe(1);
   });
 
+  test("cancels delayed onboarding only in the cleaned organization", async ({
+    makeOrganization,
+  }) => {
+    const other = await makeOrganization();
+    const tasks = schema.tasksTable;
+    const [, kept] = await db
+      .insert(tasks)
+      .values(
+        [ctx.organizationId, other.id].map((organizationId) => ({
+          taskType: "nocturne_onboarding" as const,
+          payload: { organizationId, userId: ctx.alice.id },
+        })),
+      )
+      .returning();
+    expect((await clean(ctx.admin, { records: true })).statusCode).toBe(200);
+    expect(
+      await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.taskType, "nocturne_onboarding")),
+    ).toEqual([kept]);
+  });
+
   test("another organization's runs and records stay", async ({
     makeOrganization,
   }) => {

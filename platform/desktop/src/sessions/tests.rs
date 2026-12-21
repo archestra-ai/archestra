@@ -52,6 +52,7 @@ struct Mock {
     /// The rule files and skills it has: path to (sha256, the item).
     setup: BTreeMap<String, (String, Value)>,
     setup_calls: usize,
+    needs_setup: bool,
     /// Each call: the method, the path and the key.
     calls: Vec<(String, String, String)>,
     /// The next calls of a file fail with 503.
@@ -121,7 +122,11 @@ async fn state(State(mock): State<Shared>, headers: HeaderMap) -> Response {
         .iter()
         .map(|(path, (sha256, _))| json!({"path": path, "sha256": sha256}))
         .collect();
-    axum::Json(json!({"sessions": sessions, "setup": setup})).into_response()
+    let mut response = json!({"sessions": sessions, "setup": setup});
+    if mock.needs_setup && mock.setup_calls == 0 {
+        response["needsSetup"] = json!(true);
+    }
+    axum::Json(response).into_response()
 }
 
 async fn put_session(
@@ -406,6 +411,24 @@ fn file_calls(mock: &Shared) -> usize {
         .iter()
         .filter(|(_, path, _)| path.starts_with("files/"))
         .count()
+}
+
+#[tokio::test]
+async fn onboarding_sends_even_an_empty_setup_after_the_last_session() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    lock(&mock).needs_setup = true;
+    let home = Home::new(&url, Some("tok"));
+    fs::remove_file(home.path().join(".claude/CLAUDE.md")).unwrap();
+    home.session("s1", "Fix the build");
+    home.session("s2", "Run the tests");
+    assert_eq!(home.upload().await.sessions_done, 2);
+    {
+        let received = lock(&mock);
+        assert_eq!(received.calls.last().unwrap().1, "setup");
+        assert!(received.setup.is_empty());
+    }
+    home.upload().await;
+    assert_eq!(lock(&mock).setup_calls, 1);
 }
 
 #[tokio::test]

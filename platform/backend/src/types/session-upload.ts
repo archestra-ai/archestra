@@ -130,6 +130,8 @@ export const PutAgentSetupBodySchema = z.object({
 // === Responses ===
 
 export const SessionUploadStateSchema = z.object({
+  /** Send the final setup PUT even when no file changed. */
+  needsSetup: z.boolean(),
   sessions: z.array(
     z.object({
       clientId: CodingSessionClientIdSchema,

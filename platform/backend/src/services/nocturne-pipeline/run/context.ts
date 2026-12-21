@@ -17,6 +17,7 @@ import {
  */
 export type RunContext = {
   runId: string;
+  onboardingUserId?: string;
   organizationId: string;
   /** The UTC day the run started, `YYYY-MM-DD`: windows end on it. */
   now: string;
@@ -46,12 +47,14 @@ export function runContext(params: {
   claim: string;
   task?: TaskClaim;
   startedAt: Date;
+  onboardingUserId?: string;
 }): RunContext {
   const { runId, organizationId } = params;
   const lease = { id: runId, claim: params.claim, task: params.task };
   return {
     runId,
     organizationId,
+    onboardingUserId: params.onboardingUserId,
     // The run's day, the same on every attempt.
     now: params.startedAt.toISOString().slice(0, 10),
     lease,

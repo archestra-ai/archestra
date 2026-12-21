@@ -63,12 +63,31 @@ class NocturneRunModel {
    * count.
    */
   static async createIfIdle(
-    params: NewRun & { staleAfterMs: number },
+    params: NewRun & {
+      staleAfterMs: number;
+      onboardingTaskId?: string;
+      task?: TaskClaim;
+    },
   ): Promise<{ id: string; seq: number } | null> {
-    const { staleAfterMs, ...run } = params;
+    const { staleAfterMs, onboardingTaskId, task, ...run } = params;
     return withDbTransaction(async (tx) => {
+      await holdRunTask(tx, task);
       await lockNocturneOrganization(tx, run.organizationId);
       const table = schema.nocturneRunsTable;
+      // A resumed onboarding task owns the same run, even after a crash
+      // between creating it and claiming it, or after publication.
+      if (onboardingTaskId) {
+        const [existing] = await tx
+          .select({ id: table.id, seq: table.seq })
+          .from(table)
+          .where(
+            and(
+              eq(table.id, onboardingTaskId),
+              eq(table.organizationId, run.organizationId),
+            ),
+          );
+        if (existing) return existing;
+      }
       const active = and(
         eq(table.organizationId, run.organizationId),
         inArray(table.status, ["queued", "running"]),
@@ -85,7 +104,7 @@ class NocturneRunModel {
         .where(active)
         .limit(1);
       if (busy) return null;
-      return insertRun(tx, run);
+      return insertRun(tx, { ...run, id: onboardingTaskId });
     });
   }
 
@@ -934,7 +953,7 @@ function summarizeRunProgress(
   }
 }
 
-async function insertRun(tx: Transaction, params: NewRun) {
+async function insertRun(tx: Transaction, params: NewRun & { id?: string }) {
   const table = schema.nocturneRunsTable;
   const [last] = await tx
     .select({

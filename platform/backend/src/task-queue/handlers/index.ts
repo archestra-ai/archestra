@@ -177,6 +177,11 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   );
   taskQueueService.registerHandler("llm_model_sync", handleLlmModelSync);
   taskQueueService.registerHandler(
+    "nocturne_onboarding",
+    async (payload, context) =>
+      (await port("nocturneRun")).handleNocturneOnboarding(payload, context),
+  );
+  taskQueueService.registerHandler(
     "nocturne_run_v2",
     async (payload, context) =>
       (await port("nocturneRun")).handleNocturneRun(payload, context),

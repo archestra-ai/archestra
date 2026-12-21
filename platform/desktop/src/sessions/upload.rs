@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
-use super::api::{Api, ApiError, SESSIONS_CLIENT, ServerSetupItem, SessionBody};
+use super::api::{Api, ApiError, SESSIONS_CLIENT, ServerSetupItem, ServerState, SessionBody};
 use super::device::{self, DeviceError};
 use super::progress::{self, Outcome, Progress};
 use super::scan::{Found, scan};
@@ -217,7 +217,7 @@ pub(crate) async fn run(
 
     let mut setup_failed = false;
     if !stopped {
-        match send_setup(home, &store, api, retry, &found, &server.setup, &skip).await {
+        match send_setup(home, &store, api, retry, &found, &server, &skip).await {
             Ok(()) => {}
             Err(Failure::Session(reason)) => {
                 setup_failed = true;
@@ -354,7 +354,7 @@ async fn send_setup(
     api: &Api,
     retry: &Retry,
     found: &[Found],
-    known: &[ServerSetupItem],
+    server: &ServerState,
     skip: &SkipList,
 ) -> Result<(), Failure> {
     let folders: Vec<(&str, &str)> = found
@@ -372,7 +372,10 @@ async fn send_setup(
     let mut items = setup::collect(home, &claude_dir(home), &folders);
     items.retain(|item| !excluded.contains(&item.path) && !skip.skips_file(home, &item.path));
     items.truncate(SETUP_MAX);
-    if same_setup(&items, known) {
+    // The first successful setup PUT closes the upload for Nocturne, even
+    // when there are no rules or skills to send.
+    let known = &server.setup;
+    if !server.needs_setup && same_setup(&items, known) {
         return Ok(());
     }
     let items = &items;

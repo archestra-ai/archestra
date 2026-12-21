@@ -64,6 +64,7 @@ import {
 } from "@/services/nocturne-sink";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
+import { RUN_STALE_AFTER_MS } from "./nocturne-run-support";
 
 type RecordRow = Awaited<
   ReturnType<typeof NocturneRecordModel.findEntrySources>
@@ -1084,12 +1085,6 @@ function toNocturneApply(row: NocturneApplyRow): NocturneApply {
         : null,
   });
 }
-
-/**
- * A queued or running run that has not moved for this long stopped without
- * finishing: a running one saves its state after every model call.
- */
-const RUN_STALE_AFTER_MS = 60 * 60_000;
 
 /**
  * Whether the proposal at an index is superseded by one of a later run that

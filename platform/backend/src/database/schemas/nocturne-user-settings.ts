@@ -16,6 +16,8 @@ const nocturneUserSettingsTable = pgTable(
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
     instructions: text("instructions"),
+    /** First upload in this organization, even after file replacement or run cleanup. */
+    firstTranscriptAt: timestamp("first_transcript_at", { mode: "date" }),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()
       .defaultNow()

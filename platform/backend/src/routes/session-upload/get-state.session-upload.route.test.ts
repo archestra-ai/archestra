@@ -66,6 +66,7 @@ describe("GET /api/session-uploads/state", () => {
         { clientId: "claude-code", sessionId: "s1", files: [transcript.entry] },
       ],
       setup: [],
+      needsSetup: true,
     });
   });
 

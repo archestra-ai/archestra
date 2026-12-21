@@ -35,6 +35,7 @@ import {
   signedInDevice,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
+import { TaskReschedule } from "@/task-queue/task-reschedule";
 import { afterAll, test as base, beforeAll, describe, expect } from "@/test";
 import {
   type FakeDecisionReply,
@@ -45,7 +46,7 @@ import { publishOver } from "@/test/nocturne-evidence";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
-import { handleNocturneRun } from "./nocturne-job";
+import { handleNocturneOnboarding, handleNocturneRun } from "./nocturne-job";
 import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
 import { LANE_TOO_LARGE_MESSAGE } from "./nocturne-pipeline/stages/prepare";
 import { getNocturneSettings } from "./nocturne-settings";
@@ -1032,6 +1033,129 @@ async function manySessions(world: World, n: number) {
     });
   }
 }
+
+describe("handleNocturneOnboarding", () => {
+  test("waits for the active run, curates only the uploader, and leaves a reusable insight for a regular run", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    const owner = {
+      organizationId: world.organization.id,
+      userId: world.alice.id,
+    };
+    await TaskModel.create({
+      taskType: "nocturne_onboarding",
+      payload: owner,
+    });
+    const task = await TaskModel.dequeue(["nocturne_onboarding"]);
+    if (!task) throw new Error("The onboarding task was not queued");
+    const onboard = () =>
+      handleNocturneOnboarding(task.payload, {
+        taskId: task.id,
+        claim: task.claim,
+      });
+    const busy = await world.create();
+    await expect(onboard()).rejects.toBeInstanceOf(TaskReschedule);
+    await NocturneRunModel.stop(busy);
+
+    await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+    const target = { kind: "personal_skill", name: "deploy" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0
+        ? [resolve(brief, target)]
+        : n === 1
+          ? [
+              submit(brief, {
+                change: "skill_edit",
+                target,
+                edits: [
+                  {
+                    old: "Run deploy.sh.",
+                    new: "Run login.sh, then deploy.sh.",
+                  },
+                ],
+                grounding: [{ kind: "script", value: "deploy.sh" }],
+              }),
+            ]
+          : [FINISH],
+    );
+    await onboard();
+    await onboard();
+    expect(await runRow(task.id)).toMatchObject({
+      status: "done",
+      sessions: 2,
+      sessionsLimit: 100,
+      startedByUserId: world.alice.id,
+    });
+    expect(model.grouper()).toHaveLength(1);
+    expect(model.grouper()[0]).not.toContain(BOBS_PROBLEM);
+    expect(model.turns[0]?.brief.canonical_repo).toBeNull();
+    expect(await db.select().from(schema.nocturneProposalsTable)).toMatchObject(
+      [
+        {
+          scope: "personal",
+          runId: task.id,
+          citations: [{ userId: world.alice.id }, { userId: world.alice.id }],
+        },
+      ],
+    );
+
+    const regular = serveModel((_, model) =>
+      model === GROUPER_MODEL
+        ? JSON.stringify({ into: [{ id: "cccc3333:p0", insight: "G1" }] })
+        : undefined,
+    );
+    const id = await world.run();
+    expect(await runRow(id)).toMatchObject({ status: "done", sessions: 3 });
+    expect(regular.grouper()[0]).toContain(BOBS_PROBLEM);
+    expect(await db.select().from(schema.nocturneInsightsTable)).toHaveLength(
+      1,
+    );
+    expect(
+      await db
+        .select()
+        .from(schema.nocturneProposalsTable)
+        .where(eq(schema.nocturneProposalsTable.runId, id)),
+    ).toMatchObject([{ scope: "team", sessionsN: 3 }]);
+    expect(
+      await nocturneService.listProposals({ caller: owner, owner: "mine" }),
+    ).toMatchObject([{ scope: "personal", runId: task.id }]);
+  });
+
+  test("adds evidence to a shared insight without running a team curator", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    serveModel();
+    await world.run();
+    await fourthSession(world);
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL
+        ? JSON.stringify({ into: [{ id: "dddd4444:p0", insight: "G1" }] })
+        : undefined,
+    );
+    const owner = {
+      organizationId: world.organization.id,
+      userId: world.bob.id,
+    };
+    const task = await TaskModel.create({
+      taskType: "nocturne_onboarding",
+      payload: owner,
+    });
+    await handleNocturneOnboarding(owner, { taskId: task.id });
+    expect(await runRow(task.id)).toMatchObject({
+      status: "done",
+      sessions: 2,
+    });
+    expect(model.turns).toHaveLength(0);
+    expect(
+      await db.select().from(schema.nocturneInsightEntriesTable),
+    ).toHaveLength(4);
+    expect(await db.select().from(schema.nocturneProposalsTable)).toHaveLength(
+      1,
+    );
+  });
+});
 
 describe("handleNocturneRun", () => {
   test("stores insights and proposals, and a second run adds to the same insight", async ({

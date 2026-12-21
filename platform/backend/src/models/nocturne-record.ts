@@ -193,6 +193,7 @@ class NocturneRecordModel {
    * these.
    */
   static async findCorpusWindow(params: {
+    userId?: string;
     organizationId: string;
     since: string;
   }): Promise<NocturneCorpusPiece[]> {
@@ -205,6 +206,7 @@ class NocturneRecordModel {
         r.friction
       from dreamer_records r
       where r.organization_id = ${organizationId}
+        ${params.userId === undefined ? sql`` : sql`and r.user_id = ${params.userId}`}
         and r.day >= ${since}::date
         and not ${nocturneWithdrawnSql({
           organizationId: sql`r.organization_id`,
@@ -221,6 +223,7 @@ class NocturneRecordModel {
           then cs.miner_state -> 'pieces' else '{}'::jsonb end
       ) p
       where cs.organization_id = ${organizationId}
+        ${params.userId === undefined ? sql`` : sql`and cs.user_id = ${params.userId}`}
         and cs.ended_at is not null
         and (cs.ended_at at time zone 'UTC')::date >= ${since}::date
         and coalesce(p.value ->> 'skipped', '') <> ''

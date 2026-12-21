@@ -1,4 +1,10 @@
 /**
+ * A queued or running run that has not moved for this long stopped without
+ * finishing: a running one saves its state after every model call.
+ */
+export const RUN_STALE_AFTER_MS = 60 * 60_000;
+
+/**
  * A run failure whose message people read: plain, and free of session text
  * and secrets. Any other error fails the run with only its name and code.
  */

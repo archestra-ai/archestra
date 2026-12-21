@@ -43,7 +43,14 @@ export async function planScopes(params: {
   state: CuratorStage;
 }): Promise<CuratorProgress> {
   const { run, state } = params;
-  const evidence = windowInsights(run, state);
+  // Group against the normal organization history, but only curate
+  // insights supported exclusively by this uploader in the active window.
+  const evidence = windowInsights(run, state).filter(
+    (insight) =>
+      run.onboardingUserId === undefined ||
+      (insight.owners.length === 1 &&
+        insight.owners[0] === run.onboardingUserId),
+  );
   const corpus = await corpusOf(run, evidence);
   const teamPeople = (await run.thresholds()).team_people;
   const feedback = new FeedbackCache(run.organizationId);
@@ -118,6 +125,7 @@ async function corpusOf(
   const window = await NocturneRecordModel.findCorpusWindow({
     organizationId: run.organizationId,
     since: windowStart(run),
+    userId: run.onboardingUserId,
   });
   // A piece the window lists twice (a skipped piece two uploads share) is
   // one piece.
@@ -128,7 +136,7 @@ async function corpusOf(
   });
 
   const queries = evidence.flatMap((insight) =>
-    candidatesOf(insight).map(({ scope }) => ({
+    candidatesOf(insight, run.onboardingUserId).map(({ scope }) => ({
       insight: insight.id,
       scope,
       citations: insight.pieces,
@@ -176,10 +184,11 @@ async function corpusOf(
 }
 
 /** Where an insight may go, in order: its repository, then its one person's setup. */
-function candidatesOf(insight: InsightEvidence) {
+function candidatesOf(insight: InsightEvidence, onboardingUserId?: string) {
   const [owner] = insight.owners;
   return [
-    ...(insight.repo
+    // Onboarding always uses the personal agent, even in a single-user repo.
+    ...(insight.repo && onboardingUserId === undefined
       ? [
           {
             key: `repo:${insight.repo}`,
@@ -217,7 +226,7 @@ async function route(params: {
   teamPeople: number;
 }) {
   const { run, insight, corpus, feedback, teamPeople } = params;
-  for (const candidate of candidatesOf(insight)) {
+  for (const candidate of candidatesOf(insight, run.onboardingUserId)) {
     const answer = corpus.ask(insight, candidate.scope);
     const newest = insight.days.at(-1) ?? run.now;
     const weighed = nocturneCore.weigh({

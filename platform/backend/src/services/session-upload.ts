@@ -4,6 +4,7 @@ import { gunzip } from "node:zlib";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import DesktopDeviceModel from "@/models/desktop-device";
+import NocturneUserSettingsModel from "@/models/nocturne-user-settings";
 import { deviceOfCliGrantToken } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import {
   DESKTOP_DEVICE_KEY_PREFIX,
@@ -52,11 +53,12 @@ class SessionUploadService {
 
   /** What the deployment has of the person: the files of each session and of the setup. */
   async state(caller: Caller): Promise<SessionUploadState> {
-    const [sessions, setup] = await Promise.all([
+    const [sessions, setup, settings] = await Promise.all([
       CodingSessionModel.findState(caller.owner),
       AgentSetupItemModel.findHashes(caller.owner),
+      NocturneUserSettingsModel.find(caller.owner),
     ]);
-    return { sessions, setup };
+    return { sessions, setup, needsSetup: !settings?.firstTranscriptAt };
   }
 
   /** Stores a session's metadata; returns the files to send. */
@@ -148,6 +150,7 @@ class SessionUploadService {
       owner: params.caller.owner,
       items: params.items,
     });
+    await CodingSessionModel.finishUpload(params.caller.owner);
     return [];
   }
 }

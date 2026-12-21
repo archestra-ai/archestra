@@ -88,6 +88,9 @@ pub(crate) struct ServerState {
     pub sessions: Vec<ServerSession>,
     #[serde(default)]
     pub setup: Vec<ServerSetupItem>,
+    /// The server needs the end of the first upload even with no setup changes.
+    #[serde(default, rename = "needsSetup")]
+    pub needs_setup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

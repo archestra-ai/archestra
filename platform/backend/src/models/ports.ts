@@ -165,6 +165,10 @@ export interface ChatOpsMessageReplayPort {
  * task-queue handler.
  */
 export interface NocturneRunPort {
+  handleNocturneOnboarding: (
+    payload: Record<string, unknown>,
+    context: TaskHandlerContext,
+  ) => Promise<void>;
   handleNocturneRun: (
     payload: Record<string, unknown>,
     context: TaskHandlerContext,

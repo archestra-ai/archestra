@@ -353,6 +353,21 @@ export const nocturneEvidence = {
     const batches = schema.nocturneMinerBatchesTable;
     const records = schema.nocturneRecordsTable;
     return nocturneTransaction(async (tx) => {
+      // Lock tasks before the organization, as a worker starting a run
+      // does. A delayed first upload must not repopulate a cleaned org.
+      const tasks = schema.tasksTable;
+      const onboarding = await tx
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(
+          and(
+            eq(tasks.taskType, "nocturne_onboarding"),
+            inArray(tasks.status, ["pending", "processing"]),
+            sql`${tasks.payload}->>'organizationId' = ${organizationId}`,
+          ),
+        )
+        .orderBy(tasks.id)
+        .for("update");
       await lockNocturneOrganization(tx, organizationId);
       const active = await tx.$count(
         runs,
@@ -362,6 +377,14 @@ export const nocturneEvidence = {
         ),
       );
       if (active > 0) return "run_in_progress";
+      if (onboarding.length > 0) {
+        await tx.delete(tasks).where(
+          idArrayCondition(
+            tasks.id,
+            onboarding.map(({ id }) => id),
+          ),
+        );
+      }
       // Proposals, with their applies, and trajectories cascade.
       await tx.delete(runs).where(eq(runs.organizationId, organizationId));
       await tx

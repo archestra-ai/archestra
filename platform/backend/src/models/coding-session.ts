@@ -1,4 +1,4 @@
-import { and, asc, eq, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, notInArray, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import type {
   CodingSessionClientId,
@@ -6,6 +6,7 @@ import type {
   CodingSessionMinerState,
   PutCodingSessionBody,
 } from "@/types/session-upload";
+import TaskModel from "./task";
 
 /**
  * The coding sessions that people's `archestra` programs uploaded, and their
@@ -180,6 +181,44 @@ class CodingSessionModel {
       });
   }
 
+  /** A successful setup PUT closes the upload. Only an owner with a
+   * transcript can start onboarding, once across all their devices. */
+  static async finishUpload(owner: Owner): Promise<void> {
+    const sessions = schema.codingSessionsTable;
+    const files = schema.codingSessionFilesTable;
+    const settings = schema.nocturneUserSettingsTable;
+    await db.transaction(async (tx) => {
+      const [transcript] = await tx
+        .select({ firstTranscriptAt: files.createdAt })
+        .from(sessions)
+        .innerJoin(files, eq(files.codingSessionId, sessions.id))
+        .where(
+          and(
+            ownedBy(owner),
+            eq(files.path, sql`${sessions.sessionId} || '.jsonl'`),
+          ),
+        )
+        .orderBy(asc(files.createdAt))
+        .limit(1);
+      if (!transcript) return;
+      const [first] = await tx
+        .insert(settings)
+        .values({ ...owner, ...transcript })
+        .onConflictDoUpdate({
+          target: [settings.organizationId, settings.userId],
+          set: { ...transcript, updatedAt: settings.updatedAt },
+          setWhere: isNull(settings.firstTranscriptAt),
+        })
+        .returning({ userId: settings.userId });
+      if (first) {
+        await TaskModel.create(
+          { taskType: "nocturne_onboarding", payload: owner },
+          tx,
+        );
+      }
+    });
+  }
+
   /**
    * The sessions a nocturne run reviews: each person's newest `limit` (all
    * when `limit` is null) whose transcript arrived, newest first.
@@ -187,6 +226,7 @@ class CodingSessionModel {
   static async findForRun(
     organizationId: string,
     limit: number | null,
+    userId?: string,
   ): Promise<Array<{ id: string; userId: string; sessionId: string }>> {
     const result = await db.execute<{
       id: string;
@@ -200,6 +240,7 @@ class CodingSessionModel {
         ) as n
         from ${schema.codingSessionsTable} cs
         where cs.organization_id = ${organizationId}
+          ${userId === undefined ? sql`` : sql`and cs.user_id = ${userId}`}
           and exists (
             select 1 from ${schema.codingSessionFilesTable} f
             where f.coding_session_id = cs.id

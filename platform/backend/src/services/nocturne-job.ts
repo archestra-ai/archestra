@@ -1,3 +1,4 @@
+import { pipelineVersion } from "@archestra/nocturne-rs";
 import logger from "@/logging";
 import CodingSessionModel from "@/models/coding-session";
 import { nocturneEvidence } from "@/models/nocturne-evidence";
@@ -25,6 +26,7 @@ import { publish } from "./nocturne-pipeline/stages/publish";
 import { score } from "./nocturne-pipeline/stages/score";
 import {
   NocturneRunError,
+  RUN_STALE_AFTER_MS,
   errorName,
   unexpectedFailure,
 } from "./nocturne-run-support";
@@ -40,6 +42,7 @@ import {
  */
 async function runJob(params: {
   runId: string;
+  onboardingUserId?: string;
   signal?: AbortSignal;
   /** The claim of the run's task: a worker that lost it takes no run. */
   task?: TaskClaim;
@@ -75,6 +78,7 @@ async function runJob(params: {
           claim,
           task: params.task,
           startedAt: run.startedAt,
+          onboardingUserId: params.onboardingUserId,
         }),
         saved: claimed.state,
         sessionsLimit: run.sessionsLimit,
@@ -182,14 +186,20 @@ async function attempt(params: {
     const sessions = await CodingSessionModel.findForRun(
       run.organizationId,
       params.sessionsLimit,
+      run.onboardingUserId,
     );
     const codingSessionIds = sessions.map(({ id }) => id);
-    const batch = await startMinerBatch({
-      organizationId: run.organizationId,
-      sessions: codingSessionIds,
-      lease,
-      signal,
-    });
+    // Onboarding should finish during the first visit, without waiting
+    // for the provider's asynchronous batch window.
+    const batch =
+      run.onboardingUserId !== undefined
+        ? null
+        : await startMinerBatch({
+            organizationId: run.organizationId,
+            sessions: codingSessionIds,
+            lease,
+            signal,
+          });
     if (batch) {
       await NocturneRunModel.startMining({
         ...lease,
@@ -253,6 +263,28 @@ async function attempt(params: {
   });
 }
 
+/** After the first upload, wait for the organization's current run to finish. */
+export async function handleNocturneOnboarding(
+  payload: Record<string, unknown>,
+  context: TaskHandlerContext,
+): Promise<void> {
+  const { organizationId, userId } = payload;
+  if (typeof organizationId !== "string" || typeof userId !== "string") {
+    throw new Error("Missing onboarding owner");
+  }
+  const run = await NocturneRunModel.createIfIdle({
+    organizationId,
+    startedByUserId: userId,
+    pipelineVersion: pipelineVersion(),
+    sessionsLimit: 100,
+    staleAfterMs: RUN_STALE_AFTER_MS,
+    onboardingTaskId: context.taskId,
+    task: context.claim,
+  });
+  if (!run) throw new TaskReschedule(new Date(Date.now() + 30_000));
+  await executeRun(run.id, context, userId);
+}
+
 /**
  * The `nocturne_run_v2` task: run, or resume, one run. The run reports its
  * own failure; a shutdown hands the task back, and the next attempt resumes
@@ -270,9 +302,18 @@ export async function handleNocturneRun(
     });
   }
   if (typeof payload.runId !== "string") throw new Error("Missing runId");
+  await executeRun(payload.runId, context);
+}
+
+async function executeRun(
+  runId: string,
+  context: TaskHandlerContext,
+  onboardingUserId?: string,
+) {
   try {
     await runJob({
-      runId: payload.runId,
+      runId,
+      onboardingUserId,
       signal: context.shutdownSignal,
       task: context.claim,
     });

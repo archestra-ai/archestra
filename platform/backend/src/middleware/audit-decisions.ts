@@ -188,6 +188,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
   },
+  myAiInventoriesTable: {
+    audited: false,
+    reason:
+      "the MCP servers and skills each person's archestra program finds on their computer; a report of their computer, not configuration",
+  },
   nocturneRecordsTable: {
     audited: false,
     reason:

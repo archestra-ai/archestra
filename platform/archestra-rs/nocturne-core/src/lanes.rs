@@ -584,9 +584,10 @@ mod tests {
 
     #[test]
     fn a_pool_over_one_call_asks_for_compact_texts_of_its_items_only() {
-        let mut unseen: Vec<Entry> = (0..61).map(|i| entry(i, NOW, Some("api"))).collect();
-        unseen.push(entry(100, NOW, Some("web")));
-        let earlier = vec![entry(200, "2026-12-01", Some("api"))];
+        let over = PER_CALL + 1;
+        let mut unseen: Vec<Entry> = (0..over).map(|i| entry(i, NOW, Some("api"))).collect();
+        unseen.push(entry(over + 100, NOW, Some("web")));
+        let earlier = vec![entry(over + 200, "2026-12-01", Some("api"))];
         let insights = vec![
             insight("i-api", Some("api"), NOW, 10),
             insight("i-web", Some("web"), NOW, 10),
@@ -594,10 +595,10 @@ mod tests {
         let LanesOutcome::EmbeddingsRequired(requests) =
             plan_lanes(input(unseen, earlier, insights)).unwrap()
         else {
-            panic!("61 unseen entries need two calls");
+            panic!("{over} unseen entries need two calls");
         };
         // Every item of the api pool; nothing of web, which fits.
-        assert_eq!(requests.len(), 61 + 1 + 1);
+        assert_eq!(requests.len(), over + 1 + 1);
         assert!(requests.contains(&EmbeddingRequest {
             id: PoolId::Insight(InsightId("i-api".into())),
             text: format!("insight i-api: {}", "d".repeat(10)),
@@ -605,7 +606,7 @@ mod tests {
         assert!(
             requests
                 .iter()
-                .any(|r| r.id == PoolId::Earlier(EntryKey("e200".into())))
+                .any(|r| r.id == PoolId::Earlier(EntryKey(format!("e{}", over + 200))))
         );
         // The person's own words stay out of what is sent to embed.
         assert!(
@@ -617,8 +618,9 @@ mod tests {
 
     #[test]
     fn the_final_pass_without_any_vector_halves_by_id_and_never_asks_again() {
-        let unseen: Vec<Entry> = (0..130).map(|i| entry(i, NOW, Some("api"))).collect();
-        let earlier: Vec<Entry> = (200..240)
+        let count = PER_CALL * 2 + 10;
+        let unseen: Vec<Entry> = (0..count).map(|i| entry(i, NOW, Some("api"))).collect();
+        let earlier: Vec<Entry> = (count + 100..count + 140)
             .map(|i| entry(i, "2026-12-01", Some("api")))
             .collect();
         let insights = vec![insight("i-api", Some("api"), NOW, 10)];
@@ -633,11 +635,11 @@ mod tests {
                 .iter()
                 .all(|l| matches!(l.leaf, LeafId::Unembedded(_)) && l.id.0.contains("#u"))
         );
-        assert_planned_once(&plan, 130);
+        assert_planned_once(&plan, count);
 
         // The model answered, but with no usable vector for any item: the same plan.
-        let unseen: Vec<Entry> = (0..130).map(|i| entry(i, NOW, Some("api"))).collect();
-        let earlier: Vec<Entry> = (200..240)
+        let unseen: Vec<Entry> = (0..count).map(|i| entry(i, NOW, Some("api"))).collect();
+        let earlier: Vec<Entry> = (count + 100..count + 140)
             .map(|i| entry(i, "2026-12-01", Some("api")))
             .collect();
         let nulls = unseen

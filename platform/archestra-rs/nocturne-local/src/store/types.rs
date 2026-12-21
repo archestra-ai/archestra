@@ -63,6 +63,46 @@ pub struct Run {
     pub cost_usd: Option<f64>,
 }
 
+/// What a run has found so far, oldest first (`NocturneLocalDiscoveriesSchema`): for the page
+/// that shows a run as it goes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Discoveries {
+    pub problems: Vec<FoundProblem>,
+    pub insights: Vec<FoundInsight>,
+    pub proposals: Vec<FoundProposal>,
+}
+
+/// A problem of a session the run mined.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundProblem {
+    pub record_id: String,
+    pub entry_id: String,
+    pub what: String,
+    pub project: String,
+    pub day: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundInsight {
+    pub id: String,
+    pub what: String,
+    pub kind: String,
+    pub entries: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundProposal {
+    pub id: String,
+    pub change_kind: String,
+    pub scope: String,
+    pub target: String,
+    pub rationale: String,
+}
+
 /// A run to start.
 #[derive(Clone, Debug)]
 pub struct NewRun {
@@ -116,6 +156,14 @@ pub struct StoredTask {
     pub did: String,
     pub skill: Option<String>,
     pub steps: String,
+    /// The hashes of the prompts it comes from (`prompt_hash`): what a label compares intents
+    /// by. Empty when they are not known, as for a record mined before they were kept.
+    #[serde(
+        default,
+        rename = "promptHashes",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub prompt_hashes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,6 +173,13 @@ pub struct StoredProblem {
     pub quote: Option<String>,
     pub skill: Option<String>,
     pub needed: Option<String>,
+    /// As [`StoredTask::prompt_hashes`].
+    #[serde(
+        default,
+        rename = "promptHashes",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub prompt_hashes: Vec<String>,
 }
 
 /// What a run writes for one mined piece.
@@ -363,6 +418,57 @@ pub struct LabelWithTarget {
     pub target_id: String,
 }
 
+/// A piece an item cited when it was labeled, as the label keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabeledPiece {
+    pub user_id: String,
+    pub piece_key: String,
+    /// The prompts behind the item's entries of the piece, each `<user>:<prompt hash>`; none
+    /// when an entry of it names no prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_prompts: Option<Vec<String>>,
+}
+
+/// What the person said `bad` to, for the Curator: the cloud's `forCuratorScope` row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BadLabel {
+    pub target_type: LabelTarget,
+    pub target_id: String,
+    pub feedback: String,
+    /// The repository the item was of when labeled; none for none or several.
+    pub canonical_repo: Option<String>,
+    /// The pieces it cited when labeled.
+    pub pieces: Vec<LabeledPiece>,
+    pub labeled_at: String,
+    /// The proposal's kind, path or handoff target, scope, intent key and fingerprint; none for
+    /// an insight or a proposal since gone.
+    pub change_kind: Option<String>,
+    pub target: Option<String>,
+    pub scope: Option<String>,
+    pub intent_key: Option<String>,
+    pub fingerprint: Option<String>,
+    /// The other files of a multi-file setup.
+    pub additional_targets: Vec<String>,
+    /// The insight's text; none for a proposal or an insight since gone.
+    pub insight_what: Option<String>,
+}
+
+/// A proposal the person applied and has not undone: the local `merged_proposals`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LandedApply {
+    pub proposal_id: String,
+    pub change_kind: String,
+    /// `personal` or `team`.
+    pub scope: String,
+    pub repo: Option<String>,
+    /// The file it changed; none for a handoff.
+    pub path: Option<String>,
+    pub rationale: String,
+    /// When it was applied, ISO 8601.
+    pub applied_at: String,
+}
+
 /// `NocturneInsightSchema` with the counts of `NocturneInsightSummarySchema`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -490,7 +596,7 @@ impl ApplyState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Apply {
-    /// Always `archestra_cli`: the local app applies personal changes only.
+    /// Always `archestra_cli`: the local app writes every change on this computer.
     pub sink: String,
     pub state: ApplyState,
     pub url: Option<String>,
@@ -500,7 +606,8 @@ pub struct Apply {
     pub updated_at: String,
 }
 
-/// The Sink of a change written to the person's own files.
+/// The Sink of a change written on this computer: to the person's own files, or a
+/// repository's to their checkout of it.
 pub const PERSONAL_SINK: &str = "archestra_cli";
 
 /// `NocturneProposalSchema`.
@@ -519,8 +626,8 @@ pub struct Proposal {
     pub people_count: i64,
     pub from_viewer: bool,
     pub label: Option<Label>,
-    /// `archestra_cli` for a personal proposal that may be applied; null for a repository one
-    /// (not applied here), one labeled bad, or one a newer proposal supersedes.
+    /// `archestra_cli` for a proposal that may be applied; null for a repository's handoff
+    /// (no file to write), one labeled bad, or one a newer proposal supersedes.
     pub sink: Option<String>,
     pub apply: Option<Apply>,
 }
@@ -734,6 +841,9 @@ pub struct Settings {
     pub default_thresholds: Thresholds,
     /// What `window_days` is when nothing is saved.
     pub default_window_days: u32,
+    /// Where the calls go; an older program sends none, which reads as OpenRouter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_source: Option<crate::llm::ModelSource>,
     pub has_key: bool,
     pub has_decision_key: bool,
     pub updated_at: Option<String>,

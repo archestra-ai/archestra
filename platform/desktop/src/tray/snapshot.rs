@@ -354,7 +354,6 @@ fn sessions(home: &Path, runs: &Runs) -> Option<SessionsLine> {
     });
     Some(SessionsLine {
         waiting: line.waiting,
-        first: line.first,
         periodic: line.periodic,
         uploading,
         checked: line.checked,

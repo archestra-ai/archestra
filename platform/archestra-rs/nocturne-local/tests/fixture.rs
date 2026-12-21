@@ -17,7 +17,9 @@ use nocturne_local::llm::{
 use nocturne_local::local::{RepoRef, SessionQuery, today};
 use nocturne_local::pipeline::{self, Config, Hooks, Models, Steering};
 use nocturne_local::report;
-use nocturne_local::store::types::{NewRun, OwnerFilter, Page, RunEnd, RunStatus};
+use nocturne_local::store::types::{
+    ApplyState, LabelTarget, LabelValue, NewRun, OwnerFilter, Page, RunEnd, RunStatus,
+};
 use nocturne_local::store::{SqliteStore, Store};
 use nocturne_local::writer::RunStore;
 use serde_json::{Value, json};
@@ -360,6 +362,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
             window_days: 90,
         },
         repos: vec![repo.clone()],
+        detect_repos: None,
         repo_ref: RepoRef::OriginDefault,
         home,
         models: Models {
@@ -371,6 +374,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
         curator_max_turns: NonZeroUsize::new(10).unwrap(),
         curator_timeout_secs: NonZeroU64::new(60).unwrap(),
         curator_context_window: None,
+        curator_agent: None,
         min_people,
         artifacts: Artifacts::create(&tmp.path().join("out")).unwrap(),
         decisions: None,
@@ -1009,4 +1013,60 @@ async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
         CITES.iter().all(|s| withdrawn.contains(*s)),
         "{withdrawn:?}"
     );
+}
+
+/// The person's feedback reaches the next run's Curator: a proposal they said `bad` to comes
+/// back with its reason and holds the same change on the same evidence back, its insight is
+/// named dismissed, and a change they applied is one that landed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run() {
+    let fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
+    assert_eq!(first.unwrap().counts.proposals_routed, 1);
+    let [proposal] = store
+        .proposals(None, OwnerFilter::All)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let [insight] = store
+        .insights(None, OwnerFilter::All)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    store
+        .set_label(
+            LabelTarget::Proposal,
+            &proposal.id,
+            LabelValue::Bad,
+            "already in my notes",
+        )
+        .unwrap();
+    store
+        .set_label(LabelTarget::Insight, &insight.id, LabelValue::Bad, "")
+        .unwrap();
+    store
+        .set_apply(&proposal.id, ApplyState::Done, None)
+        .unwrap();
+
+    let out = fixture.tmp.path().join("out-2");
+    let (_, second) = stored_run(&fixture.config, &store, &out).await;
+    let second = second.unwrap();
+    let input: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join(format!("{}/input.json", Curating::Repo.dir()))).unwrap(),
+    )
+    .unwrap();
+    // Both labels, with the reason; within one millisecond their order is the label ids'.
+    let rejected = input["rejected_feedback"].as_array().unwrap();
+    assert_eq!(rejected.len(), 2, "{input}");
+    for item in [
+        json!({"change": null, "target": INSIGHT, "feedback": ""}),
+        json!({"change": "rule", "target": "~/.claude/CLAUDE.md", "feedback": "already in my notes"}),
+    ] {
+        assert!(rejected.contains(&item), "{input}");
+    }
+    assert_eq!(input["dismissed_insight_keys"], json!(["I001"]), "{input}");
+    // The repository scope's own proposals landed none: the applied one is the person's.
+    assert_eq!(input["merged_proposals"], json!([]), "{input}");
+    assert_eq!(second.counts.proposals_routed, 0, "{:?}", second.scopes);
 }

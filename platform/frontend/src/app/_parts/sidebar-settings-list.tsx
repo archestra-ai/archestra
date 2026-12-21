@@ -36,7 +36,7 @@ export function SidebarSettingsList({ pathname }: { pathname: string }) {
     groups.flatMap((group) => group.rows),
   );
   return (
-    <SidebarGroup className="pt-0">
+    <SidebarGroup className="p-0">
       {groups.map((group, index) => (
         <React.Fragment key={group.label}>
           <NavLabel first={index === 0}>{group.label}</NavLabel>

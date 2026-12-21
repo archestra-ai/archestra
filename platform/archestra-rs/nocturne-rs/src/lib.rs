@@ -11,7 +11,7 @@ use nocturne_core::corpus::{Corpus, CorpusError};
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::EvidenceInput;
-use nocturne_core::grouper::GrouperLaneOutput;
+use nocturne_core::grouper::{ConsolidateInsight, GrouperLaneOutput};
 use nocturne_core::lanes::{LaneError, LanePlan};
 use nocturne_core::later_edit::{self, BlameCheck};
 use nocturne_core::partition::PartitionError;
@@ -335,6 +335,28 @@ pub fn grouper_finish(state_json: String) -> napi::Result<String> {
     guarded(|| {
         let state: GrouperState = parse(&state_json, "grouper state")?;
         to_json(&state.finish()?)
+    })
+}
+
+/// The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
+/// nothing can be consolidated.
+#[napi]
+pub fn grouper_consolidate_call(insights_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let insights: Vec<ConsolidateInsight> = parse(&insights_json, "consolidate insights")?;
+        to_json(&nocturne_core::grouper::consolidate_call(&insights))
+    })
+}
+
+/// The validated `ConsolidateMerge[]` JSON parsed from the model's answer to
+/// `grouper_consolidate_call`.
+#[napi]
+pub fn grouper_consolidate_apply(insights_json: String, answer: String) -> napi::Result<String> {
+    guarded(|| {
+        let insights: Vec<ConsolidateInsight> = parse(&insights_json, "consolidate insights")?;
+        to_json(&nocturne_core::grouper::parse_consolidate_answer(
+            &insights, &answer,
+        )?)
     })
 }
 

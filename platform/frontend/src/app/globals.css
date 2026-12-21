@@ -21,6 +21,12 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Motion: things that enter or switch in place share one curve. */
+  --ease-enter: cubic-bezier(0.32, 0.72, 0, 1);
+  /* The sidebar panel's list, on an area switch: it fades in, moving 8px
+     the way the selection moved. */
+  --animate-nav-panel-down: nav-panel-down 150ms var(--ease-enter);
+  --animate-nav-panel-up: nav-panel-up 150ms var(--ease-enter);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
@@ -600,6 +606,19 @@ div:has(> [data-testid="emoji-picker-list-header"]) {
   animation:
     300ms var(--chat-transition-glide) 90ms both chat-transition-fade,
     460ms var(--chat-transition-spring) both chat-transition-rise;
+}
+
+@keyframes nav-panel-down {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes nav-panel-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 @keyframes chat-transition-fade {

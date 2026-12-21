@@ -327,6 +327,7 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> 
             window_days: cli.days,
         },
         repos: cli.repos,
+        detect_repos: None,
         repo_ref: cli.repo_ref.map_or(RepoRef::OriginDefault, RepoRef::Local),
         home,
         models: Models {
@@ -338,6 +339,7 @@ async fn run(cli: RunArgs, home: PathBuf, llm: OpenRouter, decided: Decided) -> 
         curator_max_turns: cli.curator_max_turns,
         curator_timeout_secs: cli.curator_timeout,
         curator_context_window,
+        curator_agent: None,
         min_people: cli.min_people,
         artifacts,
         decisions: decided.decisions,

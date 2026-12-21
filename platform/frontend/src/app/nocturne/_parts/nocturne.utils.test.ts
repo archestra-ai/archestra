@@ -17,9 +17,11 @@ import {
   pullRequestLabel,
   runQuery,
   runStatusLabel,
+  scopeLabel,
   serializeOwnerFilter,
   budgetLabel,
   changeLabel,
+  discoveryProgress,
   serializeRunFilter,
   sizeLabel,
   withTokenBudget,
@@ -341,6 +343,31 @@ describe("runStatusLabel", () => {
   });
 });
 
+describe("discoveryProgress", () => {
+  it("fills by sessions read, then only moves forward through the later steps", () => {
+    const mined = (sessionsMined: number) =>
+      discoveryProgress(
+        run({ status: "running", stage: "miner", sessions: 4, sessionsMined }),
+        0,
+      );
+    expect(mined(2)).toBe(35);
+    const steps = [
+      mined(4),
+      discoveryProgress(run({ status: "running", stage: "grouper" }), 0),
+      discoveryProgress(run({ status: "running", stage: "grouper" }), 3_600),
+      discoveryProgress(run({ status: "running", stage: "curator" }), 0),
+      discoveryProgress(run({ status: "running", stage: "curator" }), 36_000),
+      discoveryProgress(run({ status: "done", stage: "curator" }), 0),
+    ];
+    for (let i = 1; i < steps.length; i++) {
+      expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1]);
+    }
+    // A step that does not say how far it is never fills before it ends.
+    expect(steps[4]).toBeLessThan(100);
+    expect(steps[5]).toBe(100);
+  });
+});
+
 describe("pullRequestLabel", () => {
   it.each([
     [
@@ -528,5 +555,22 @@ describe("the insight outcome filter", () => {
   it("keeps them all for no outcome or one it does not know", () => {
     expect(ids(null)).toEqual(["a", "b", "c", "d"]);
     expect(ids("bogus")).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("scopeLabel", () => {
+  const team = {
+    scope: "team" as const,
+    repo: "github.com/archestra-ai/archestra",
+  };
+  it("names a team item by its repository in the local app", () => {
+    expect(scopeLabel(team, true)).toBe("archestra");
+    expect(scopeLabel({ scope: "team", repo: null }, true)).toBe("Repository");
+    expect(scopeLabel({ scope: "personal", repo: null }, true)).toBe(
+      "Personal",
+    );
+  });
+  it("keeps Team on the team server", () => {
+    expect(scopeLabel(team, false)).toBe("Team");
   });
 });

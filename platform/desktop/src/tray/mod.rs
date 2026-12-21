@@ -245,7 +245,9 @@ fn spawn_tray(
     {
         launcher::ensure(home);
         let app = launcher::app_path(home);
-        if launcher::app_program(&app).is_file() {
+        // Only an app that runs the installed program: one that an older
+        // program left with another stays closed.
+        if launcher::app_runs_the_installed(home) {
             // A new instance (`-n`) in the background (`-g`): the app that
             // asks is the downloaded one, which has the same identifier.
             let child = std::process::Command::new("/usr/bin/open")

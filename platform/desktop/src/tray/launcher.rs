@@ -40,9 +40,13 @@ pub fn ensure(home: &Path) {
     #[cfg(target_os = "linux")]
     let written = DesktopEntry::of_this_user(home, super::program_to_start(home)).ensure();
     // The app follows the installed program only: none is written before
-    // an install.
+    // an install. A release's app that the person dragged over it is
+    // installed first, when it is newer.
     #[cfg(target_os = "macos")]
-    let written = app_of_this_user(home).map_or(Ok(false), |app| app.ensure());
+    let written = {
+        install_the_served_copy(home);
+        app_of_this_user(home).map_or(Ok(false), |app| app.ensure())
+    };
     match written {
         Ok(true) => tracing::info!("the entry among the apps of this user is written"),
         Ok(false) => {}
@@ -551,6 +555,39 @@ pub(crate) fn app_of_this_user(home: &Path) -> Option<AppBundle<SystemLaunchServ
     installed
         .is_file()
         .then(|| AppBundle::new(app_path(home), installed, SystemLaunchServices))
+}
+
+/// The served copy that a release's app carries, when the person dragged
+/// one to the place of the app of this user: installed, as opening that
+/// app from a download installs it, unless the installed program is newer.
+/// Then the app follows the installed program again.
+#[cfg(target_os = "macos")]
+fn install_the_served_copy(home: &Path) {
+    use crate::connect::install;
+    let served = app_served_program(&app_path(home));
+    let installed = crate::layout::program_path(home);
+    if !served.is_file() || (installed.is_file() && install::same_bytes(&served, &installed)) {
+        return;
+    }
+    let install::Probe::Named((major, minor, patch)) = install::probe_version(&served) else {
+        return;
+    };
+    let version = format!("{major}.{minor}.{patch}");
+    match install::install_from(home, &served, &version, install::Replaces::Older) {
+        Ok(installed) => tracing::info!(?installed, "the served copy of the app"),
+        Err(error) => tracing::warn!(%error, "the served copy of the app is not installed"),
+    }
+}
+
+/// The app of this user runs the installed program: its program is that
+/// file, or a copy of its bytes.
+#[cfg(target_os = "macos")]
+pub(crate) fn app_runs_the_installed(home: &Path) -> bool {
+    let installed = crate::layout::program_path(home);
+    let inside = app_program(&app_path(home));
+    installed.is_file()
+        && (crate::connect::install::same_file(&inside, &installed)
+            || crate::connect::install::same_bytes(&inside, &installed))
 }
 
 /// Takes the app of this user out of the register of the apps.

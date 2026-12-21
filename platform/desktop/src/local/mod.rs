@@ -166,10 +166,13 @@ pub fn run(options: &RunOptions) -> Result<ExitCode, LocalError> {
     }
 }
 
-/// The model access of a run: the key file under the local app's folder, or
-/// the scripted model in a test build that asks for it.
+/// The model access of a run: OpenRouter when a key is saved under the local
+/// app's folder, else the person's own subscription when `claude` or `codex`
+/// is on this computer, else OpenRouter (Settings then asks for a key); or the
+/// scripted model in a test build that asks for it.
 #[cfg(unix)]
 fn model_access(
+    home: &std::path::Path,
     data_dir: &std::path::Path,
     dev: &DevOptions,
 ) -> Result<local_server::ModelAccess, LocalError> {
@@ -190,8 +193,20 @@ fn model_access(
             "the scripted model is only in a test build".to_owned(),
         ));
     }
-    Ok(local_server::ModelAccess::OpenRouter {
-        key_file: nocturne_local::job::LocalPaths::under(data_dir).key_file,
+    let paths = nocturne_local::job::LocalPaths::under(data_dir);
+    let openrouter = local_server::ModelAccess::OpenRouter {
+        key_file: paths.key_file,
+    };
+    if openrouter.has_key() {
+        return Ok(openrouter);
+    }
+    Ok(match nocturne_local::subscription::Program::find(home) {
+        Some(program) => local_server::ModelAccess::Subscription {
+            program,
+            // Next to the runs: an empty folder, so no project's rules reach a call.
+            workdir: data_dir.join("nocturne").join("model-program"),
+        },
+        None => openrouter,
     })
 }
 

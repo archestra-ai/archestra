@@ -98,7 +98,6 @@ describe("the local app", () => {
     // One person: the filter is personal or team, and no count of people.
     expect(screen.getByRole("combobox", { name: "Whose" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "People" })).toBeNull();
-    screen.getByText("Team proposals can't be applied from here yet.");
 
     // A personal proposal can be applied on this computer.
     await go(router, `/nocturne/proposals/${PERSONAL_PROPOSAL}`);
@@ -106,13 +105,15 @@ describe("the local app", () => {
       await screen.findByRole("button", { name: "Apply on my computer" }),
     ).toBeEnabled();
 
-    // A repository proposal shows its diff and target, and no Apply.
+    // A repository proposal shows its diff and target, and is applied to the
+    // person's checkout of it; no pull request.
     await go(router, `/nocturne/proposals/${TEAM_PROPOSAL}`);
-    await screen.findByText(/not applied from here/);
+    await screen.findByText(/Apply writes it to your checkout/);
     expect(screen.getAllByText("AGENTS.md").length).toBeGreaterThan(0);
     expect(
-      screen.queryByRole("button", { name: /Apply|pull request/ }),
-    ).toBeNull();
+      screen.getByRole("button", { name: "Apply on my computer" }),
+    ).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /pull request/ })).toBeNull();
 
     await go(router, "/nocturne?tab=insights");
     await screen.findAllByText("strict mode is set by hand");

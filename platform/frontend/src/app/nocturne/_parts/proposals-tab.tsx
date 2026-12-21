@@ -18,7 +18,7 @@ import {
   listQuery,
   proposalStatusLabel,
   proposalTitle,
-  SCOPE_LABELS,
+  scopeLabel,
 } from "./nocturne.utils";
 
 /** A run's list of items: proposals or insights. */
@@ -136,7 +136,7 @@ const columnsFor = (query: string): ColumnDef<NocturneProposal>[] => [
     id: "for",
     header: "For",
     size: 120,
-    cell: ({ row }) => <span>{SCOPE_LABELS[row.original.scope]}</span>,
+    cell: ({ row }) => <ScopeCell item={row.original} />,
   },
   {
     id: "people",
@@ -153,3 +153,8 @@ const columnsFor = (query: string): ColumnDef<NocturneProposal>[] => [
     cell: ({ row }) => <span>{proposalStatusLabel(row.original)}</span>,
   },
 ];
+
+/** Whom a proposal is for: in the local app, its repository by name. */
+function ScopeCell({ item }: { item: NocturneProposal }) {
+  return <span>{scopeLabel(item, useLocalMode())}</span>;
+}

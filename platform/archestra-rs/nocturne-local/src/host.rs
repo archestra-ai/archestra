@@ -16,6 +16,7 @@ use nocturne_core::sink::{
     IntentKey, OwnerId, PersonalPath, PieceKey, ProposalDraft, RepoPath, Resolved, Routed,
     SinkLedger, TargetRef,
 };
+use nocturne_curator_agent::claude::{AgentReport, CallObserver};
 use nocturne_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
     ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, TurnPurpose,
@@ -27,7 +28,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage};
+use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
 use crate::local::Snapshot;
 use crate::store::Store;
 use crate::store::types::NewTurn;
@@ -532,9 +533,9 @@ impl TurnLog {
         messages: &[WireMessage],
         result: &Result<ChatReply, LlmError>,
     ) {
-        let Some((store, id)) = &self.trajectory else {
+        if self.trajectory.is_none() {
             return;
-        };
+        }
         let since = messages
             .iter()
             .rposition(|m| matches!(m, WireMessage::Assistant { .. }))
@@ -574,6 +575,15 @@ impl TurnLog {
             }),
             Err(_) => json!({"kind": "failed", "reason": "model_failed"}),
         };
+        self.store_raw(purpose, input, output);
+    }
+
+    /// A turn in the trajectory's shape: what came in since the agent's last answer, and that
+    /// answer.
+    fn store_raw(&self, purpose: TurnPurpose, input: Vec<Value>, output: Value) {
+        let Some((store, id)) = &self.trajectory else {
+            return;
+        };
         let turn = NewTurn {
             purpose: match purpose {
                 TurnPurpose::Agent => "agent",
@@ -606,6 +616,91 @@ impl TurnLog {
     fn sink(&self, log: &ScopeLog) {
         self.artifacts
             .write(&format!("{}/sink.json", self.dir), log);
+    }
+}
+
+/// Claude Code's calls of the Curator's tools, kept as relayed turns are: each call a turn of
+/// the trajectory, the results since the last call its input, and Claude Code's last word the
+/// final turn. Its usage is known only at its end, and metered then.
+pub struct AgentCalls<L> {
+    relay: Arc<Relay<L>>,
+    /// Results the next turn brings in.
+    results: Mutex<Vec<Value>>,
+}
+
+impl<L> AgentCalls<L> {
+    pub fn new(relay: Arc<Relay<L>>) -> Self {
+        Self {
+            relay,
+            results: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn take_results(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.results.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+}
+
+impl<L: Llm> CallObserver for AgentCalls<L> {
+    fn call(&self, id: &str, name: &str, arguments: &Value) {
+        let output = json!({
+            "kind": "answered",
+            "content": "",
+            "toolCalls": [{"id": id, "name": name, "arguments": arguments}],
+            "usage": {"inputTokens": 0, "outputTokens": 0},
+        });
+        self.relay
+            .log
+            .store_raw(TurnPurpose::Agent, self.take_results(), output);
+        self.relay.llm.tick(Stage::Curator);
+    }
+
+    fn result(&self, id: &str, name: &str, content: &str, is_error: bool) {
+        self.relay.log.turn(&json!({
+            "tool_call": {"id": id, "name": name},
+            "result": content,
+            "is_error": is_error,
+        }));
+        self.results
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(json!({
+                "role": "tool",
+                "toolCallId": id,
+                "name": name,
+                "content": content,
+                "isError": is_error,
+            }));
+    }
+
+    fn finished(&self, report: Option<&AgentReport>) {
+        let output = match report {
+            Some(report) => json!({
+                "kind": "answered",
+                "content": report.last_word,
+                "toolCalls": [],
+                "usage": {
+                    "inputTokens": report.input_tokens,
+                    "outputTokens": report.output_tokens,
+                },
+            }),
+            None => json!({"kind": "failed", "reason": "model_failed"}),
+        };
+        self.relay
+            .log
+            .store_raw(TurnPurpose::Agent, self.take_results(), output);
+        let usage = report.map(|r| Usage {
+            input_tokens: r.input_tokens,
+            output_tokens: r.output_tokens,
+            cached_input_tokens: r.cached_input_tokens,
+            cache_write_tokens: r.cache_write_tokens,
+            // A subscription bills no call.
+            cost_usd: None,
+        });
+        let (turns, ms) = report.map_or((1, 0), |r| (r.turns.max(1), r.duration_ms));
+        self.relay
+            .llm
+            .record(Stage::Curator, turns, ms, usage.as_ref());
     }
 }
 

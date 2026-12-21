@@ -21,8 +21,8 @@ import {
 } from "./nocturne.query";
 
 /**
- * The local app's settings: the OpenRouter key (sent, never shown) and the
- * model of each step; the repository folders the Curator reads, how many
+ * The local app's settings: the OpenRouter key (sent, never shown), or a
+ * note that the person's subscription needs none, and the model of each step; the repository folders the Curator reads, how many
  * days of sessions a run reads, and the thresholds.
  */
 export function LocalSettingsTab() {
@@ -80,12 +80,29 @@ const THRESHOLDS: { key: keyof NocturneLocalThresholds; label: string }[] = [
   { key: "insightSessions", label: "Sessions a new insight needs" },
 ];
 
+/**
+ * The subscriptions a run can use through a program on this computer, which
+ * need no key; OpenRouter has none.
+ */
+const SUBSCRIPTIONS: Record<
+  NonNullable<NocturneLocalSettings["modelSource"]>,
+  { note: string } | null
+> = {
+  openrouter: null,
+  claude_subscription: {
+    note: "Runs use your Claude subscription through Claude Code on this computer. No key is needed.",
+  },
+  codex_subscription: {
+    note: "Runs use your ChatGPT subscription through Codex on this computer. No key is needed.",
+  },
+};
+
 /** What a saved key shows: never the key. */
 const SAVED_KEY = "••••••••••••••••••••";
 
 function LocalSettingsForm({ settings }: { settings: NocturneLocalSettings }) {
   const save = useSaveNocturneLocalSettings();
-  // OpenRouter's list is read once a model select opens.
+  // The model list is read once a model select opens.
   const [modelsWanted, setModelsWanted] = useState(false);
   const models = useNocturneLocalModels({ enabled: modelsWanted });
   const form = useForm<FormValues>({ defaultValues: valuesOf(settings) });
@@ -100,6 +117,7 @@ function LocalSettingsForm({ settings }: { settings: NocturneLocalSettings }) {
   const body = bodyOf(form.watch());
   const valid = PutNocturneLocalSettingsBodySchema.safeParse(body).success;
   const keyEditable = !settings.hasKey || replacingKey;
+  const subscription = SUBSCRIPTIONS[settings.modelSource ?? "openrouter"];
 
   return (
     <form
@@ -109,45 +127,51 @@ function LocalSettingsForm({ settings }: { settings: NocturneLocalSettings }) {
       <section className="flex flex-col gap-4">
         <SectionHeading
           title="Models"
-          description="Calls go from this computer straight to OpenRouter."
+          description={
+            subscription
+              ? subscription.note
+              : "Calls go from this computer straight to OpenRouter."
+          }
         />
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="nocturne-local-key">OpenRouter key</Label>
-          <div className="flex gap-2">
-            <Input
-              id="nocturne-local-key"
-              type="password"
-              autoComplete="off"
-              readOnly={!keyEditable}
-              placeholder={
-                keyEditable
-                  ? settings.hasKey
-                    ? "Paste a new key"
-                    : "Paste your key"
-                  : SAVED_KEY
-              }
-              className={keyEditable ? undefined : "bg-muted/40"}
-              {...form.register("key")}
-            />
-            {settings.hasKey ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  if (replacingKey) form.setValue("key", "");
-                  setReplacingKey(!replacingKey);
-                }}
-              >
-                {replacingKey ? "Keep" : "Replace"}
-              </Button>
-            ) : null}
+        {subscription ? null : (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="nocturne-local-key">OpenRouter key</Label>
+            <div className="flex gap-2">
+              <Input
+                id="nocturne-local-key"
+                type="password"
+                autoComplete="off"
+                readOnly={!keyEditable}
+                placeholder={
+                  keyEditable
+                    ? settings.hasKey
+                      ? "Paste a new key"
+                      : "Paste your key"
+                    : SAVED_KEY
+                }
+                className={keyEditable ? undefined : "bg-muted/40"}
+                {...form.register("key")}
+              />
+              {settings.hasKey ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    if (replacingKey) form.setValue("key", "");
+                    setReplacingKey(!replacingKey);
+                  }}
+                >
+                  {replacingKey ? "Keep" : "Replace"}
+                </Button>
+              ) : null}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {settings.hasKey
+                ? "Saved on this computer only."
+                : "No key yet. It is saved on this computer only."}
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {settings.hasKey
-              ? "Saved on this computer only."
-              : "No key yet. It is saved on this computer only."}
-          </p>
-        </div>
+        )}
         {MODELS.map(({ field, label, description }) => (
           <div key={field} className="flex flex-col gap-1.5">
             <Label htmlFor={`nocturne-local-${field}`}>{label}</Label>
@@ -161,16 +185,24 @@ function LocalSettingsForm({ settings }: { settings: NocturneLocalSettings }) {
                   value={value}
                   onValueChange={onChange}
                   onOpenChange={(open) => open && setModelsWanted(true)}
-                  placeholder="Select a model"
-                  searchPlaceholder="Search OpenRouter's models…"
+                  placeholder={subscription ? "Default" : "Select a model"}
+                  searchPlaceholder={
+                    subscription
+                      ? "Search models…"
+                      : "Search OpenRouter's models…"
+                  }
                   allowCustom
                   className="w-full font-mono text-xs"
                   items={modelItems(models.data, value)}
                   emptyMessage={
                     models.isError
-                      ? "OpenRouter's list did not load. Type a model id."
+                      ? subscription
+                        ? "The model list did not load. Type a model name."
+                        : "OpenRouter's list did not load. Type a model id."
                       : models.isPending
-                        ? "Loading OpenRouter's models…"
+                        ? subscription
+                          ? "Loading models…"
+                          : "Loading OpenRouter's models…"
                         : "No model found."
                   }
                 />

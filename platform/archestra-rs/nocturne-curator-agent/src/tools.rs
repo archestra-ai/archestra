@@ -1,7 +1,7 @@
 //! The agent's tools: nitpicker's read_file/grep/glob, read-only git over a fixed argv, the two
 //! host tools relayed over the socket, and the terminal `finish_curation`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
@@ -20,12 +20,22 @@ use tokio::process::Command;
 
 use crate::ipc::{
     CuratorOutput, EVIDENCE_ROOT, HostToolName, InsightId, JsonObject, ResolveTargetArgs,
-    ResolveTargetResult, SkipReason, SubmitProposalArgs, SubmitProposalResult,
+    ResolveTargetResult, SkipReason, Skipped, SubmitProposalArgs, SubmitProposalResult,
 };
 use crate::model_args::{ModelResolveTargetArgs, ModelSubmitProposalArgs};
 use crate::relay::{HostLink, lock};
 
 pub const FINISH_TOOL: &str = "finish_curation";
+/// The tools the host answers over the socket, keyed by the id of the model's call.
+#[cfg_attr(not(feature = "claude"), allow(dead_code))]
+pub(crate) const HOST_TOOLS: [&str; 2] = ["resolve_target", "submit_proposal"];
+pub const SKIP_TOOL: &str = "skip_insights";
+pub const STATUS_TOOL: &str = "curation_status";
+const STATUS_DEFAULT_LIMIT: usize = 50;
+const STATUS_MAX_LIMIT: usize = 100;
+const STATUS_WHAT_MAX_CHARS: usize = 140;
+/// Cap `curation_status` output well below the agent's 50 kB tool-result limit.
+const STATUS_MAX_BYTES: usize = 40 * 1024;
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_LOG_DEFAULT_COUNT: u64 = 20;
 const GIT_LOG_MAX_COUNT: u64 = 50;
@@ -224,28 +234,123 @@ impl FileRoots {
     }
 }
 
+/// Compact summary of one insight in the scope's brief order, for `curation_status`.
+#[derive(Clone, Debug)]
+pub struct InsightSummary {
+    pub insight_id: InsightId,
+    pub weight: Option<f64>,
+    pub what: String,
+    pub evidence_file: Option<String>,
+}
+
+/// Deterministic progress ledger reconstructed from replayed tool calls.
+#[derive(Default)]
+struct CuratorLedger {
+    /// Insights covered by an accepted proposal.
+    covered: BTreeSet<InsightId>,
+    /// Insights skipped via `skip_insights` or partial `finish_curation`.
+    skipped: BTreeMap<InsightId, Skipped>,
+}
+
+impl CuratorLedger {
+    fn record_accepted(&mut self, ids: impl IntoIterator<Item = InsightId>) -> usize {
+        let mut newly_covered = 0usize;
+        for id in ids {
+            let was_accounted = self.is_accounted(&id);
+            self.skipped.remove(&id);
+            self.covered.insert(id);
+            if !was_accounted {
+                newly_covered += 1;
+            }
+        }
+        newly_covered
+    }
+
+    fn is_accounted(&self, id: &InsightId) -> bool {
+        self.covered.contains(id) || self.skipped.contains_key(id)
+    }
+
+    /// Atomically validates `entries` against `known_insights` and `self.covered`, then commits
+    /// them into `self.skipped`. Returns `(accepted_count, newly_added_count)`.
+    /// When `drop_invalid` is true (last-turn salvage), invalid entries are dropped instead of
+    /// failing the batch.
+    fn record_skips(
+        &mut self,
+        entries: Vec<Skipped>,
+        known_insights: &BTreeSet<InsightId>,
+        drop_invalid: bool,
+    ) -> Result<(usize, usize), FinishRefusal> {
+        let mut staged: BTreeMap<InsightId, Skipped> = BTreeMap::new();
+        for skipped in entries {
+            let id = &skipped.insight_id;
+            if !known_insights.contains(id) {
+                if drop_invalid {
+                    continue;
+                }
+                return Err(FinishRefusal::Unknown(id.clone()));
+            }
+            if self.covered.contains(id) {
+                if drop_invalid {
+                    continue;
+                }
+                return Err(FinishRefusal::Covered(id.clone()));
+            }
+            if let Some(prev) = staged.get(id) {
+                if prev == &skipped {
+                    continue;
+                }
+                if drop_invalid {
+                    continue;
+                }
+                return Err(FinishRefusal::Twice(id.clone()));
+            }
+            staged.insert(id.clone(), skipped);
+        }
+        let accepted = staged.len();
+        let before = self.skipped.len();
+        self.skipped.extend(staged);
+        let newly_added = self.skipped.len().saturating_sub(before);
+        Ok((accepted, newly_added))
+    }
+}
+
 pub fn build_tools(
     checkout: Option<&Checkout>,
     evidence_dir: Option<&Path>,
     link: &Arc<HostLink>,
-    known_insights: BTreeSet<InsightId>,
+    insights: Vec<InsightSummary>,
     max_turns: usize,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 ) -> ToolMap {
-    let covered = Arc::new(Mutex::new(BTreeSet::new()));
+    let known_insights: Arc<BTreeSet<InsightId>> =
+        Arc::new(insights.iter().map(|i| i.insight_id.clone()).collect());
+    let insights = Arc::new(insights);
+    let ledger = Arc::new(Mutex::new(CuratorLedger::default()));
+    let has_evidence = evidence_dir.is_some();
     let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(ResolveTargetTool {
             link: Arc::clone(link),
         }),
         Arc::new(SubmitProposalTool {
             link: Arc::clone(link),
-            covered: Arc::clone(&covered),
+            ledger: Arc::clone(&ledger),
+        }),
+        Arc::new(SkipInsightsTool {
+            link: Arc::clone(link),
+            known_insights: Arc::clone(&known_insights),
+            ledger: Arc::clone(&ledger),
+        }),
+        Arc::new(CurationStatusTool {
+            insights,
+            ledger: Arc::clone(&ledger),
+            has_evidence,
         }),
         Arc::new(FinishTool {
             link: Arc::clone(link),
             max_turns,
             known_insights,
-            covered,
+            ledger,
+            has_evidence,
             result,
         }),
     ];
@@ -274,7 +379,7 @@ pub fn build_tools(
     tools.into_iter().map(|tool| (tool.name(), tool)).collect()
 }
 
-fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
+pub(crate) fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
     ToolDefinition {
         name: ToolName::new(name).expect("tool names are non-empty literals"),
         annotations: Default::default(),
@@ -715,14 +820,32 @@ fn glob_in(root: &Root, pattern: &glob::Pattern, raw: &str) -> eyre::Result<Stri
             .is_ok_and(|real| real.starts_with(&root.path));
         if inside {
             found.push(root.show(entry.path()));
-            if found.len() >= GLOB_MAX_RESULTS {
+            if found.len() > GLOB_MAX_RESULTS {
                 break;
             }
         }
     }
+    let truncated = found.len() > GLOB_MAX_RESULTS;
+    if truncated {
+        found.truncate(GLOB_MAX_RESULTS);
+    }
     Ok(match found.is_empty() {
         true => format!("No files matched pattern: {raw}"),
-        false => found.join("\n"),
+        false => {
+            let mut out = found.join("\n");
+            if truncated {
+                let hint = match root.area {
+                    Area::Evidence => format!(
+                        "\n[Output truncated at {GLOB_MAX_RESULTS} matches; narrow the pattern or read {EVIDENCE_ROOT}/INDEX.md for the full insight list.]"
+                    ),
+                    Area::Repo => format!(
+                        "\n[Output truncated at {GLOB_MAX_RESULTS} matches; narrow the pattern to see more files.]"
+                    ),
+                };
+                out.push_str(&hint);
+            }
+            out
+        }
     })
 }
 
@@ -924,8 +1047,9 @@ impl Tool for ResolveTargetTool {
 
 struct SubmitProposalTool {
     link: Arc<HostLink>,
-    /// The insights of accepted submissions: each has its outcome, so finish must not skip it.
-    covered: Arc<Mutex<BTreeSet<InsightId>>>,
+    /// Shared progress ledger: an accepted submission marks its insights covered and clears any
+    /// earlier skip for them.
+    ledger: Arc<Mutex<CuratorLedger>>,
 }
 
 impl Tool for SubmitProposalTool {
@@ -1007,7 +1131,7 @@ impl Tool for SubmitProposalTool {
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
-        let covered = Arc::clone(&self.covered);
+        let ledger = Arc::clone(&self.ledger);
         Box::pin(async move {
             let (submitted, result) = relay_host_call::<
                 ModelSubmitProposalArgs,
@@ -1020,8 +1144,10 @@ impl Tool for SubmitProposalTool {
                 args,
             )
             .await?;
-            if let SubmitProposalResult::Accepted { .. } = result {
-                lock(&covered).extend(submitted.insight_ids);
+            if let SubmitProposalResult::Accepted { .. } = result
+                && lock(&ledger).record_accepted(submitted.insight_ids) > 0
+            {
+                link.record_progress();
             }
             Ok(serde_json::to_string_pretty(&result)?)
         })
@@ -1064,77 +1190,272 @@ fn target_schema() -> Value {
     })
 }
 
+fn skipped_items_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "insight_id": {"type": "string"},
+                "category": {
+                    "type": "string",
+                    "enum": SkipReason::ALL,
+                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
+                },
+                "detail": {"type": "string"}
+            },
+            "required": ["insight_id", "category", "detail"],
+            "additionalProperties": false
+        }
+    })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkipInsightsArgs {
+    skipped: Vec<Skipped>,
+}
+
+struct SkipInsightsTool {
+    link: Arc<HostLink>,
+    known_insights: Arc<BTreeSet<InsightId>>,
+    ledger: Arc<Mutex<CuratorLedger>>,
+}
+
+impl SkipInsightsTool {
+    fn record(&self, args: SkipInsightsArgs) -> Result<String, FinishRefusal> {
+        let mut ledger = lock(&self.ledger);
+        let (accepted, newly_added) =
+            ledger.record_skips(args.skipped, &self.known_insights, false)?;
+        if newly_added > 0 {
+            self.link.record_progress();
+        }
+        let total = self.known_insights.len();
+        let covered = ledger.covered.len();
+        let skipped = ledger.skipped.len();
+        let accounted = covered + skipped;
+        let remaining = total.saturating_sub(accounted);
+        Ok(format!(
+            "Recorded {accepted} skipped ({newly_added} new). Progress: {accounted}/{total} accounted ({covered} accepted, {skipped} skipped), {remaining} remaining.",
+        ))
+    }
+}
+
+impl Tool for SkipInsightsTool {
+    fn name(&self) -> String {
+        SKIP_TOOL.to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            SKIP_TOOL,
+            "Record skipped insights incrementally as you evaluate them. Validated atomically; safe to call in batches across turns. An accepted submit_proposal later supersedes a prior skip for that insight.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "skipped": skipped_items_schema()
+                },
+                "required": ["skipped"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let outcome = parse_args::<SkipInsightsArgs>(args)
+            .and_then(|parsed| self.record(parsed).map_err(eyre::Report::new));
+        Box::pin(async move { outcome })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CurationStatusArgs {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+struct CurationStatusTool {
+    insights: Arc<Vec<InsightSummary>>,
+    ledger: Arc<Mutex<CuratorLedger>>,
+    has_evidence: bool,
+}
+
+impl CurationStatusTool {
+    fn render(&self, args: CurationStatusArgs) -> String {
+        let ledger = lock(&self.ledger);
+        let total = self.insights.len();
+        let covered = ledger.covered.len();
+        let skipped = ledger.skipped.len();
+        let accounted = covered + skipped;
+        let remaining = self
+            .insights
+            .iter()
+            .filter(|item| !ledger.is_accounted(&item.insight_id))
+            .count();
+        if remaining == 0 {
+            return format!(
+                "Progress: {accounted}/{total} accounted ({covered} accepted, {skipped} skipped), 0 remaining. Call {FINISH_TOOL} now."
+            );
+        }
+        let limit = args
+            .limit
+            .unwrap_or(STATUS_DEFAULT_LIMIT)
+            .clamp(1, STATUS_MAX_LIMIT);
+        // Treat `offset` as a stable cursor into the immutable brief order so skipping a page
+        // and advancing to the returned `next_offset` never skips over or strands past entries.
+        let cursor = args.offset.min(total);
+        let mut out = String::new();
+        let mut shown = 0usize;
+        let mut next_cursor = cursor;
+        for (idx, item) in self.insights.iter().enumerate().skip(cursor) {
+            if ledger.is_accounted(&item.insight_id) {
+                next_cursor = idx + 1;
+                continue;
+            }
+            if shown >= limit {
+                break;
+            }
+            let weight = item
+                .weight
+                .map(|w| format!("weight={w:.2}"))
+                .unwrap_or_else(|| "weight=?".to_owned());
+            let file = item
+                .evidence_file
+                .as_deref()
+                .unwrap_or("(no evidence file)");
+            let what: String = item
+                .what
+                .replace(['\n', '\r'], " ")
+                .chars()
+                .take(STATUS_WHAT_MAX_CHARS)
+                .collect();
+            let line = format!("- {} | {weight} | {file} | {what}\n", item.insight_id.0);
+            if out.len() + line.len() > STATUS_MAX_BYTES && shown > 0 {
+                break;
+            }
+            out.push_str(&line);
+            shown += 1;
+            next_cursor = idx + 1;
+        }
+        let has_more_after = self
+            .insights
+            .iter()
+            .skip(next_cursor)
+            .any(|item| !ledger.is_accounted(&item.insight_id));
+        let index_hint = match self.has_evidence {
+            true => format!(" Full descriptions: {EVIDENCE_ROOT}/INDEX.md."),
+            false => String::new(),
+        };
+        let next_hint = if has_more_after {
+            format!(" Call {STATUS_TOOL} with offset={next_cursor} for the next page.")
+        } else if shown < remaining {
+            format!(" Call {STATUS_TOOL} with offset=0 to see earlier remaining insights.")
+        } else {
+            String::new()
+        };
+        format!(
+            "Progress: {accounted}/{total} accounted ({covered} accepted, {skipped} skipped), {remaining} remaining. Showing {shown} remaining from brief index {cursor}.{index_hint}{next_hint}\n{out}"
+        )
+    }
+}
+
+impl Tool for CurationStatusTool {
+    fn name(&self) -> String {
+        STATUS_TOOL.to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            STATUS_TOOL,
+            "Show curation progress (accepted, skipped, remaining counts) and a page of remaining unaccounted insights in priority order.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "offset": {"type": "integer", "minimum": 0, "description": "Zero-based offset into the remaining insights list (default 0)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": STATUS_MAX_LIMIT, "description": "Maximum remaining insights to list per page (default 50, max 100)."}
+                },
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let outcome = parse_args::<CurationStatusArgs>(args).map(|parsed| self.render(parsed));
+        Box::pin(async move { outcome })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FinishArgs {
+    #[serde(default)]
+    skipped: Vec<Skipped>,
+}
+
 struct FinishTool {
     link: Arc<HostLink>,
     /// The agent's last turn: a list it gives then has no turn left to be completed in.
     max_turns: usize,
-    known_insights: BTreeSet<InsightId>,
-    covered: Arc<Mutex<BTreeSet<InsightId>>>,
+    known_insights: Arc<BTreeSet<InsightId>>,
+    ledger: Arc<Mutex<CuratorLedger>>,
+    has_evidence: bool,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 }
 
-/// Why a finish list cannot stand; the model gets it back as the tool's error and fixes the list.
+/// Why a finish call cannot stand; the model gets it back as the tool's error and fixes it.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum FinishRefusal {
     #[error("unknown insight id {:?}", .0.0)]
     Unknown(InsightId),
     #[error("insight {:?} has an accepted proposal; do not list it", .0.0)]
     Covered(InsightId),
-    #[error("insight id {:?} is listed twice", .0.0)]
+    #[error("insight id {:?} is listed twice with conflicting values", .0.0)]
     Twice(InsightId),
-    /// In id order, so a model that lost track after a compaction gets a stable list to finish.
-    #[error(
-        "these insights have no accepted proposal and are not listed in skipped: {}",
-        ids(.0)
-    )]
-    Missing(Vec<InsightId>),
-}
-
-fn ids(ids: &[InsightId]) -> String {
-    ids.iter()
-        .map(|id| id.0.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
+    #[error("{0}")]
+    Incomplete(String),
 }
 
 impl FinishTool {
     /// Every insight ends with exactly one outcome: an accepted proposal, or one skip entry. The
     /// last turn has no turn left to fix the list in, so it is taken as it can stand: entries that
     /// cannot are dropped, and the host records an insight left without an outcome with no category.
-    fn settle(&self, output: CuratorOutput) -> Result<CuratorOutput, FinishRefusal> {
+    fn settle(&self, args: FinishArgs) -> Result<CuratorOutput, FinishRefusal> {
         let last_turn = self.link.agent_turns() >= self.max_turns;
-        let covered = lock(&self.covered);
-        let mut seen = BTreeSet::new();
-        let mut kept = Vec::with_capacity(output.skipped.len());
-        for skipped in output.skipped {
-            let id = &skipped.insight_id;
-            let refusal = match (
-                self.known_insights.contains(id),
-                covered.contains(id),
-                seen.contains(id),
-            ) {
-                (false, _, _) => FinishRefusal::Unknown(id.clone()),
-                (true, true, _) => FinishRefusal::Covered(id.clone()),
-                (true, false, true) => FinishRefusal::Twice(id.clone()),
-                (true, false, false) => {
-                    seen.insert(id.clone());
-                    kept.push(skipped);
-                    continue;
-                }
-            };
-            if !last_turn {
-                return Err(refusal);
-            }
+        let mut ledger = lock(&self.ledger);
+        let (_, newly_added) =
+            ledger.record_skips(args.skipped, &self.known_insights, last_turn)?;
+        if newly_added > 0 {
+            self.link.record_progress();
         }
-        let missing: Vec<InsightId> = self
+        let total = self.known_insights.len();
+        let covered = ledger.covered.len();
+        let skipped = ledger.skipped.len();
+        let accounted = covered + skipped;
+        let remaining = self
             .known_insights
             .iter()
-            .filter(|id| !covered.contains(*id) && !seen.contains(*id))
-            .cloned()
-            .collect();
-        match (missing.is_empty(), last_turn) {
-            (false, false) => Err(FinishRefusal::Missing(missing)),
-            (true, _) | (false, true) => Ok(CuratorOutput { skipped: kept }),
+            .filter(|id| !ledger.is_accounted(id))
+            .count();
+        match (remaining == 0, last_turn) {
+            (true, _) | (false, true) => Ok(CuratorOutput {
+                skipped: ledger.skipped.values().cloned().collect(),
+            }),
+            (false, false) => {
+                let saved_note = match newly_added {
+                    0 => String::new(),
+                    n => format!("Recorded {n} newly skipped insights from this call. "),
+                };
+                let evidence_hint = match self.has_evidence {
+                    true => format!("{EVIDENCE_ROOT}/INDEX.md and /evidence/<id>.md"),
+                    false => "each insight's evidence".to_owned(),
+                };
+                Err(FinishRefusal::Incomplete(format!(
+                    "Cannot finish yet: {accounted}/{total} insights accounted for ({covered} accepted, {skipped} skipped), {remaining} remaining. {saved_note}Call {STATUS_TOOL} to list remaining insights, read {evidence_hint} for details, record skips with {SKIP_TOOL} or propose fixes with submit_proposal, then call {FINISH_TOOL}."
+                )))
+            }
         }
     }
 }
@@ -1147,36 +1468,19 @@ impl Tool for FinishTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             FINISH_TOOL,
-            "End the curation. List every insight you made no accepted proposal for, with why: a category and a short detail.",
+            "End the curation once every insight has an accepted proposal or has been skipped (via skip_insights or in this call's optional skipped list).",
             json!({
                 "type": "object",
                 "properties": {
-                    "skipped": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "insight_id": {"type": "string"},
-                                "category": {
-                                    "type": "string",
-                                    "enum": SkipReason::ALL,
-                                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
-                                },
-                                "detail": {"type": "string"}
-                            },
-                            "required": ["insight_id", "category", "detail"],
-                            "additionalProperties": false
-                        }
-                    }
+                    "skipped": skipped_items_schema()
                 },
-                "required": ["skipped"],
                 "additionalProperties": false
             }),
         )
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let parsed = parse_args::<CuratorOutput>(args)
+        let parsed = parse_args::<FinishArgs>(args)
             .and_then(|output| self.settle(output).map_err(eyre::Report::new));
         let result = Arc::clone(&self.result);
         Box::pin(async move {
@@ -1237,7 +1541,7 @@ mod tests {
             Some(&checkout),
             None,
             &link,
-            BTreeSet::new(),
+            Vec::new(),
             5,
             Arc::new(Mutex::new(None)),
         );
@@ -1466,17 +1770,29 @@ mod tests {
         InsightId(id.into())
     }
 
+    fn summary(id: &str, weight: f64, what: &str) -> InsightSummary {
+        InsightSummary {
+            insight_id: insight(id),
+            weight: Some(weight),
+            what: what.to_owned(),
+            evidence_file: Some(format!("/evidence/{id}.md")),
+        }
+    }
+
     /// A finish tool for `known` insights, `covered` of them with an accepted proposal, on the
     /// last turn or not. Settling reads only the turn count, never the socket.
     fn finish(known: &[&str], covered: &[&str], last_turn: bool) -> FinishTool {
+        let mut ledger = CuratorLedger::default();
+        ledger.record_accepted(covered.iter().map(|id| insight(id)));
         FinishTool {
             link: Arc::new(HostLink::new(
                 PathBuf::from("/nonexistent/relay.sock"),
                 BearerToken::new("t".into()),
             )),
             max_turns: if last_turn { 0 } else { 10 },
-            known_insights: known.iter().map(|id| insight(id)).collect(),
-            covered: Arc::new(Mutex::new(covered.iter().map(|id| insight(id)).collect())),
+            known_insights: Arc::new(known.iter().map(|id| insight(id)).collect()),
+            ledger: Arc::new(Mutex::new(ledger)),
+            has_evidence: true,
             result: Arc::new(Mutex::new(None)),
         }
     }
@@ -1489,47 +1805,70 @@ mod tests {
         }
     }
 
-    fn output(ids: &[&str]) -> CuratorOutput {
-        CuratorOutput {
+    fn finish_args(ids: &[&str]) -> FinishArgs {
+        FinishArgs {
             skipped: ids.iter().map(|id| skip(id)).collect(),
         }
     }
 
+    fn output(ids: &[&str]) -> CuratorOutput {
+        let mut skipped: Vec<Skipped> = ids.iter().map(|id| skip(id)).collect();
+        skipped.sort_by(|a, b| a.insight_id.cmp(&b.insight_id));
+        CuratorOutput { skipped }
+    }
+
     #[test]
-    fn a_finish_after_a_compaction_lost_track_gets_the_missing_ids_in_order() {
-        // Accepted before the history was summarized: I-7 and I-2. The model lists only I-4.
+    fn finish_refusal_saves_valid_partial_skips_and_points_to_status_and_index() {
         let tool = finish(
             &["I-9", "I-2", "I-4", "I-10", "I-7"],
             &["I-7", "I-2"],
             false,
         );
+        // Partial finish with I-4: records I-4 in the ledger and returns compact status pointing
+        // to curation_status and /evidence/INDEX.md rather than dumping missing UUIDs.
+        let Err(FinishRefusal::Incomplete(msg)) = tool.settle(finish_args(&["I-4"])) else {
+            panic!("expected Incomplete refusal");
+        };
+        assert!(msg.contains("3/5 insights accounted for"), "{msg}");
+        assert!(msg.contains("2 remaining"), "{msg}");
+        assert!(msg.contains("curation_status"), "{msg}");
+        assert!(msg.contains("/evidence/INDEX.md"), "{msg}");
+        // Because I-4 was already saved, finishing with just the remaining two succeeds.
         assert_eq!(
-            tool.settle(output(&["I-4"])),
-            Err(FinishRefusal::Missing(vec![
-                insight("I-10"),
-                insight("I-9")
-            ]))
-        );
-        assert_eq!(
-            tool.settle(output(&["I-10", "I-4", "I-9"])),
+            tool.settle(finish_args(&["I-10", "I-9"])),
             Ok(output(&["I-10", "I-4", "I-9"]))
         );
     }
 
     #[test]
-    fn a_finish_list_names_each_open_insight_once() {
+    fn a_finish_list_validates_unknown_covered_and_conflicting_duplicates() {
         let tool = finish(&["I-1", "I-2"], &["I-2"], false);
+        let conflict = FinishArgs {
+            skipped: vec![
+                skip("I-1"),
+                Skipped {
+                    insight_id: insight("I-1"),
+                    category: SkipReason::Dismissed,
+                    detail: "other".into(),
+                },
+            ],
+        };
         assert_eq!(
-            tool.settle(output(&["I-1", "I-1"])),
+            tool.settle(conflict),
             Err(FinishRefusal::Twice(insight("I-1")))
         );
         assert_eq!(
-            tool.settle(output(&["I-1", "I-3"])),
+            tool.settle(finish_args(&["I-1", "I-3"])),
             Err(FinishRefusal::Unknown(insight("I-3")))
         );
         assert_eq!(
-            tool.settle(output(&["I-2", "I-1"])),
+            tool.settle(finish_args(&["I-2", "I-1"])),
             Err(FinishRefusal::Covered(insight("I-2")))
+        );
+        // Exact duplicate within a batch is idempotent.
+        assert_eq!(
+            tool.settle(finish_args(&["I-1", "I-1"])),
+            Ok(output(&["I-1"]))
         );
     }
 
@@ -1538,9 +1877,139 @@ mod tests {
         let tool = finish(&["I-1", "I-2", "I-3"], &["I-2"], true);
         // Unknown, covered and repeated entries drop out; I-3, left out, stays without one.
         assert_eq!(
-            tool.settle(output(&["I-9", "I-1", "I-2", "I-1"])),
+            tool.settle(finish_args(&["I-9", "I-1", "I-2", "I-1"])),
             Ok(output(&["I-1"]))
         );
+    }
+
+    #[tokio::test]
+    async fn skip_insights_and_curation_status_work_incrementally_with_paging() {
+        let link = Arc::new(HostLink::new(
+            PathBuf::from("/nonexistent.sock"),
+            BearerToken::new("t".into()),
+        ));
+        let result = Arc::new(Mutex::new(None));
+        let tools = build_tools(
+            None,
+            None,
+            &link,
+            vec![
+                summary("I-high", 10.0, "high priority"),
+                summary("I-mid", 5.0, "mid priority"),
+                summary("I-low", 1.0, "low priority"),
+            ],
+            10,
+            Arc::clone(&result),
+        );
+        // Page 1 (limit 2) preserves brief order.
+        let page1 = call_in(&tools, STATUS_TOOL, json!({"offset": 0, "limit": 2}))
+            .await
+            .unwrap();
+        assert!(page1.contains("0/3 accounted"), "{page1}");
+        assert!(
+            page1.contains("I-high") && page1.contains("I-mid"),
+            "{page1}"
+        );
+        assert!(!page1.contains("I-low"), "{page1}");
+        assert!(page1.contains("offset=2"), "{page1}");
+        // Page 2 shows the remaining item.
+        let page2 = call_in(&tools, STATUS_TOOL, json!({"offset": 2, "limit": 2}))
+            .await
+            .unwrap();
+        assert!(page2.contains("I-low"), "{page2}");
+
+        // Atomic validation rejects batch with an unknown id without recording valid ones.
+        let err = call_in(
+            &tools,
+            SKIP_TOOL,
+            json!({"skipped": [
+                {"insight_id": "I-high", "category": "not_actionable", "detail": "d"},
+                {"insight_id": "I-unknown", "category": "not_actionable", "detail": "d"}
+            ]}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("unknown insight id"), "{err}");
+
+        // Record I-high and verify `(1 new)` proves the earlier rejected batch did not partially commit.
+        let r1 = call_in(
+            &tools,
+            SKIP_TOOL,
+            json!({"skipped": [
+                {"insight_id": "I-high", "category": "not_actionable", "detail": "d1"}
+            ]}),
+        )
+        .await
+        .unwrap();
+        assert!(r1.contains("1 new"), "{r1}");
+        assert!(r1.contains("1/3 accounted"), "{r1}");
+        assert!(r1.contains("2 remaining"), "{r1}");
+
+        // Cursor pagination stays valid even after skipping earlier entries: offset=2 still shows I-low.
+        let page2_after_skip = call_in(&tools, STATUS_TOOL, json!({"offset": 2, "limit": 2}))
+            .await
+            .unwrap();
+        assert!(page2_after_skip.contains("I-low"), "{page2_after_skip}");
+        assert!(
+            page2_after_skip.contains("offset=0"),
+            "should hint wrapping to earlier remaining item I-mid: {page2_after_skip}"
+        );
+
+        let r2 = call_in(
+            &tools,
+            SKIP_TOOL,
+            json!({"skipped": [
+                {"insight_id": "I-mid", "category": "already_covered", "detail": "d2"},
+                {"insight_id": "I-low", "category": "dismissed", "detail": "d3"}
+            ]}),
+        )
+        .await
+        .unwrap();
+        assert!(r2.contains("3/3 accounted"), "{r2}");
+        assert!(r2.contains("0 remaining"), "{r2}");
+
+        let done_status = call_in(&tools, STATUS_TOOL, json!({})).await.unwrap();
+        assert!(done_status.contains("0 remaining"), "{done_status}");
+
+        let ok = call_in(&tools, FINISH_TOOL, json!({})).await.unwrap();
+        assert_eq!(ok, "ok");
+        let final_out = lock(&result).clone().unwrap();
+        assert_eq!(final_out.skipped.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn glob_warns_only_when_results_exceed_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let evidence = dir.path().canonicalize().unwrap();
+        for i in 0..GLOB_MAX_RESULTS {
+            std::fs::write(evidence.join(format!("f{i:03}.md")), "x").unwrap();
+        }
+        let link = Arc::new(HostLink::new(
+            evidence.join("none.sock"),
+            BearerToken::new("t".into()),
+        ));
+        let tools = build_tools(
+            None,
+            Some(&evidence),
+            &link,
+            Vec::new(),
+            5,
+            Arc::new(Mutex::new(None)),
+        );
+        // Exactly 200 matches: no truncation warning.
+        let exact = call_in(&tools, "glob", json!({"pattern": "/evidence/*.md"}))
+            .await
+            .unwrap();
+        assert_eq!(exact.lines().count(), GLOB_MAX_RESULTS);
+        assert!(!exact.contains("truncated"), "{exact}");
+
+        // 201st match triggers truncation warning pointing to /evidence/INDEX.md.
+        std::fs::write(evidence.join("z_extra.md"), "x").unwrap();
+        let over = call_in(&tools, "glob", json!({"pattern": "/evidence/*.md"}))
+            .await
+            .unwrap();
+        assert!(over.contains("Output truncated at 200 matches"), "{over}");
+        assert!(over.contains("/evidence/INDEX.md"), "{over}");
     }
 
     #[test]
@@ -1549,18 +2018,17 @@ mod tests {
             PathBuf::from("/nonexistent.sock"),
             serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
         ));
-        let tools = build_tools(
-            None,
-            None,
-            &link,
-            BTreeSet::new(),
-            5,
-            Arc::new(Mutex::new(None)),
-        );
+        let tools = build_tools(None, None, &link, Vec::new(), 5, Arc::new(Mutex::new(None)));
         let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
         assert_eq!(
             names,
-            BTreeSet::from([FINISH_TOOL, "resolve_target", "submit_proposal"])
+            BTreeSet::from([
+                FINISH_TOOL,
+                SKIP_TOOL,
+                STATUS_TOOL,
+                "resolve_target",
+                "submit_proposal",
+            ])
         );
         assert!(tools["submit_proposal"].exclusive());
     }
@@ -1599,7 +2067,7 @@ mod tests {
             with_repo.then_some(&checkout),
             Some(&evidence),
             &link,
-            BTreeSet::new(),
+            Vec::new(),
             5,
             Arc::new(Mutex::new(None)),
         );
@@ -1717,6 +2185,8 @@ mod tests {
             names,
             BTreeSet::from([
                 FINISH_TOOL,
+                SKIP_TOOL,
+                STATUS_TOOL,
                 "glob",
                 "grep",
                 "read_file",

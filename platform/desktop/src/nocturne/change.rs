@@ -1,6 +1,7 @@
-//! A personal proposal written to the person's own files, worked out from
-//! the proposal and the files as they are: which files get which text. No
-//! network here, and nothing is written until every file is known.
+//! A personal proposal written to the person's own files, or a repository's
+//! to their checkout of it, worked out from the proposal and the files as
+//! they are: which files get which text. No network here, and nothing is
+//! written until every file is known.
 
 use std::fs;
 use std::io;
@@ -113,21 +114,77 @@ pub(crate) enum ChangeError {
     },
     #[error("archestra could not read {path}: {reason}")]
     Read { path: String, reason: String },
+    #[error("{0} is not a path in the repository.")]
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
+    NotInRepo(String),
+    #[error(
+        "{target} in your checkout is not as the run read it: the text edit {edit} replaces is there {count} times, not once. Make the change by hand, or update the checkout and run again."
+    )]
+    Anchor {
+        target: String,
+        edit: usize,
+        count: usize,
+    },
+}
+
+/// Another file of the same repository a setup change edits at once.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct OtherFile {
+    pub path: String,
+    pub edits: Vec<Edit>,
 }
 
 /// The files the proposal writes in `home`, with their new text.
 pub(crate) fn plan(home: &Path, proposal: &Proposal) -> Result<Vec<Write>, ChangeError> {
     let path = home_path(home, &proposal.target)?;
-    let current = match fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(ChangeError::Read {
-                path: proposal.target.clone(),
-                reason: error.to_string(),
-            });
-        }
-    };
+    plan_at(&path, proposal, false)
+}
+
+/// The files a repository's proposal writes in `checkout`, the person's working copy of it,
+/// with their new text: its target, then `others`. Unlike a personal change, an edit
+/// whose text is not exactly once in the file stops it, as the checkout may differ from what
+/// the run read: added at the end of a script or a doc, it would not be what was meant.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
+pub(crate) fn plan_repo(
+    checkout: &Path,
+    proposal: &Proposal,
+    others: &[OtherFile],
+) -> Result<Vec<Write>, ChangeError> {
+    let path = repo_path(checkout, &proposal.target)?;
+    let mut writes = plan_at(&path, proposal, true)?;
+    for other in others {
+        let path = repo_path(checkout, &other.path)?;
+        let base = match read(&path, &other.path)? {
+            Some(text) => text,
+            None if other.edits.iter().all(|edit| edit.old.is_empty()) => String::new(),
+            None => return Err(ChangeError::Missing(other.path.clone())),
+        };
+        anchors_once(&other.path, &base, &other.edits)?;
+        writes.push(Write {
+            text: apply_edits(&other.path, &base, &other.edits)?,
+            path,
+        });
+    }
+    Ok(writes)
+}
+
+/// The file's text; none when it is not there.
+fn read(path: &Path, shown: &str) -> Result<Option<String>, ChangeError> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ChangeError::Read {
+            path: shown.to_owned(),
+            reason: error.to_string(),
+        }),
+    }
+}
+
+/// The proposal's writes with its target at `path`; `strict` stops on an edit whose text is
+/// not exactly once in the file.
+fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>, ChangeError> {
+    let current = read(path, &proposal.target)?;
     let new_skill = proposal.change_kind == "new_skill";
     let base = match current {
         Some(_) if new_skill => return Err(ChangeError::Exists(proposal.target.clone())),
@@ -142,13 +199,16 @@ pub(crate) fn plan(home: &Path, proposal: &Proposal) -> Result<Vec<Write>, Chang
         }
         None => return Err(ChangeError::Missing(proposal.target.clone())),
     };
+    if strict {
+        anchors_once(&proposal.target, &base, &proposal.edits)?;
+    }
     let text = apply_edits(&proposal.target, &base, &proposal.edits)?;
     let mut writes = vec![Write {
-        path: path.clone(),
+        path: path.to_path_buf(),
         text,
     }];
     if new_skill {
-        let folder = path.parent().unwrap_or(home).join("references");
+        let folder = path.parent().unwrap_or(path).join("references");
         for reference in &proposal.references {
             let name = reference.file.trim();
             if name.is_empty() || name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
@@ -172,6 +232,43 @@ pub(crate) fn write(writes: &[Write]) -> io::Result<()> {
         fs::write(&write.path, &write.text)?;
     }
     Ok(())
+}
+
+/// Each edit's text, when it has one, is in `text` exactly once.
+fn anchors_once(target: &str, text: &str, edits: &[Edit]) -> Result<(), ChangeError> {
+    for (index, edit) in edits.iter().enumerate() {
+        if edit.old.is_empty() {
+            continue;
+        }
+        let count = text.matches(edit.old.as_str()).count();
+        if count != 1 {
+            return Err(ChangeError::Anchor {
+                target: target.to_owned(),
+                edit: index + 1,
+                count,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `a/b` as a path in `checkout`: parts with no `.`, `..`, `.git` or empty one.
+#[cfg_attr(not(unix), allow(dead_code))] // used by the local app's applier, unix only
+pub(crate) fn repo_path(checkout: &Path, target: &str) -> Result<PathBuf, ChangeError> {
+    let not_in_repo = || ChangeError::NotInRepo(target.to_owned());
+    let mut path = checkout.to_path_buf();
+    for part in target.trim().split('/') {
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part == ".git"
+            || part.contains(['\\', '\0'])
+        {
+            return Err(not_in_repo());
+        }
+        path.push(part);
+    }
+    Ok(path)
 }
 
 /// `~/a/b` as a path in `home`: parts with no `.`, `..` or empty one.

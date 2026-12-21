@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import { serialized } from "../../nocturne-run-support";
 import { nocturneCore } from "../core";
 import { answer, askOf, resolveModel } from "../run/calls";
@@ -8,7 +9,8 @@ import type { CuratorStage, GrouperStage, RunInsight } from "../run/state";
 
 /**
  * The Grouper's lanes, up to GROUPER_CONCURRENCY at a time, each one call;
- * then their reconciliation, which the Curator starts from.
+ * then their reconciliation and (when multiple lanes ran) post-lane
+ * consolidation, which the Curator starts from.
  */
 export async function group(params: {
   run: RunContext;
@@ -73,6 +75,19 @@ export async function group(params: {
     const id = existing ? key.id : randomUUID();
     insights.set(id, { ...insight, id, existing });
   }
+
+  // Independent lanes cannot see each other's new insights; consolidate
+  // duplicates within each canonical_repo bucket before handing off to Curator.
+  if (Object.keys(state.lanes).length > 1) {
+    await consolidateInsights({
+      run,
+      state,
+      insights,
+      ask,
+      signal: params.signal,
+    });
+  }
+
   const { stage, insights: _stored, plan, lanes, ...base } = state;
   const next: CuratorStage = {
     ...base,
@@ -86,3 +101,110 @@ export async function group(params: {
 // === internal ===
 
 const GROUPER_CONCURRENCY = 12;
+const QUOTES_MAX = 3;
+
+async function consolidateInsights(params: {
+  run: RunContext;
+  state: GrouperStage;
+  insights: Map<string, RunInsight>;
+  ask: ReturnType<typeof askOf>;
+  signal: AbortSignal;
+}): Promise<void> {
+  const { run, state, insights, ask, signal } = params;
+  const lanesPerRepo = new Map<string, number>();
+  for (const lane of state.plan.lanes) {
+    const key = lane.repo === "cross_repo" ? "" : lane.repo.repo;
+    lanesPerRepo.set(key, (lanesPerRepo.get(key) ?? 0) + 1);
+  }
+  const entryRepo = new Map(
+    state.entries.map((entry) => [entry.id, entry.canonical_repo ?? null]),
+  );
+  const buckets = new Map<string, Wire.ConsolidateInsight[]>();
+  for (const insight of insights.values()) {
+    const repos = new Set(
+      insight.entries.map((id) => entryRepo.get(id) ?? null),
+    );
+    const repo = repos.size === 1 ? [...repos][0] : null;
+    const key = repo ?? "";
+    // Only consolidate repositories (or cross-repo pool) that actually split across >1 lane.
+    if ((lanesPerRepo.get(key) ?? 0) <= 1) continue;
+    const list = buckets.get(key) ?? [];
+    list.push({
+      id: insight.id,
+      existing: insight.existing,
+      kind: insight.kind,
+      ...(repo !== null ? { canonical_repo: repo } : {}),
+      what: insight.what,
+      description: insight.description,
+      entries_count: insight.entries.length,
+    });
+    buckets.set(key, list);
+  }
+
+  const tasks: {
+    key: string;
+    items: Wire.ConsolidateInsight[];
+    call: Wire.Call;
+  }[] = [];
+  for (const key of [...buckets.keys()].sort()) {
+    const items = (buckets.get(key) ?? []).sort((a, b) =>
+      a.id.localeCompare(b.id),
+    );
+    const call = nocturneCore.grouperConsolidateCall(items);
+    if (call) {
+      tasks.push({
+        key,
+        items,
+        call: { ...call, id: `grouper:consolidate:${key || "none"}` },
+      });
+    }
+  }
+
+  const results = new Map<string, Wire.ConsolidateMerge[]>();
+  await pool({
+    items: tasks,
+    limit: GROUPER_CONCURRENCY,
+    signal,
+    fn: async (task, taskSignal) => {
+      const merges = await answer({
+        run,
+        ask,
+        call: task.call,
+        signal: taskSignal,
+        apply: (text) => nocturneCore.grouperConsolidateApply(task.items, text),
+      });
+      results.set(task.key, merges);
+    },
+  });
+
+  for (const task of tasks) {
+    for (const merge of results.get(task.key) ?? []) {
+      const keep = insights.get(merge.keep);
+      const drop = insights.get(merge.drop);
+      if (!keep || !drop || drop.existing) continue;
+      for (const id of drop.entries) {
+        if (!keep.entries.includes(id)) keep.entries.push(id);
+      }
+      for (const id of drop.added) {
+        if (!keep.added.includes(id)) keep.added.push(id);
+      }
+      const seenQuotes = new Set(keep.quotes.map((q) => q.entry));
+      let quotesChanged = false;
+      for (const quote of drop.quotes) {
+        if (keep.quotes.length >= QUOTES_MAX) break;
+        if (!seenQuotes.has(quote.entry)) {
+          keep.quotes.push(quote);
+          seenQuotes.add(quote.entry);
+          quotesChanged = true;
+        }
+      }
+      if (merge.description && merge.description !== keep.description) {
+        keep.description = merge.description;
+        keep.revised = true;
+      } else if (quotesChanged) {
+        keep.revised = true;
+      }
+      insights.delete(merge.drop);
+    }
+  }
+}

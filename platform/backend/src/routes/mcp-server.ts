@@ -69,6 +69,7 @@ import {
   findExternalIdentityProviderById,
   findExternalIdentityProviderByProviderId,
 } from "@/services/identity-providers/oidc";
+import { resolveSessionExternalIdpToken } from "@/services/identity-providers/session-token";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
 import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
 import {
@@ -3591,6 +3592,16 @@ async function getInstallDiscoveryAccessToken(params: {
     }
 
     return undefined;
+  }
+
+  // Passthrough forwards the user's session token as is, the same token tool
+  // calls send, so there is no exchange to run.
+  if (enterpriseManagedConfig.assertionMode === "passthrough") {
+    const sessionToken = await resolveSessionExternalIdpToken({
+      identityProviderId: identityProvider.id,
+      userId: params.userId,
+    });
+    return sessionToken?.rawToken;
   }
 
   const account =

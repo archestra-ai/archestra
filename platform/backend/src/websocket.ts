@@ -79,6 +79,8 @@ import type { AgentRunRecord } from "@/types";
 /** `/v1/unified-model/realtime`, the legacy `/v1/model-router/realtime`, and `/v1/openai/realtime`, with or without an agent id. */
 const REALTIME_UPGRADE_PATH =
   /^\/v1\/(?:unified-model|model-router|openai)(?:\/[0-9a-f-]{36})?\/realtime$/i;
+/** The agent bridge's host and run channels (`services/agent-bridge`). */
+const AGENT_BRIDGE_UPGRADE_PREFIX = "/api/agent-bridge/";
 /** Gemini Live API sessions, at the path the Gemini SDKs open. */
 const GEMINI_LIVE_UPGRADE_PATH =
   /^\/v1\/gemini(?:\/[0-9a-f-]{36})?\/ws\/google\.ai\.generativelanguage\.v1(?:alpha|beta)\.GenerativeService\.BidiGenerateContent$/i;
@@ -410,6 +412,17 @@ export class WebSocketService {
             handleGeminiLiveUpgrade(request, socket, head),
           (error) => {
             logger.error({ error }, "Gemini Live proxy failed to load");
+            socket.destroy();
+          },
+        );
+        return;
+      }
+      if (pathname.startsWith(AGENT_BRIDGE_UPGRADE_PREFIX)) {
+        // Channels a person's computer opens to run coding harnesses for them.
+        import("@/services/agent-bridge").then(
+          ({ agentBridge }) => agentBridge.handleUpgrade(request, socket, head),
+          (error) => {
+            logger.error({ error }, "Agent bridge failed to load");
             socket.destroy();
           },
         );

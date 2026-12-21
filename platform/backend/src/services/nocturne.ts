@@ -24,6 +24,7 @@ import {
 import config from "@/config";
 import { GitHostError } from "@/git-hosts/git-host-client";
 import logger from "@/logging";
+import CodingSessionModel from "@/models/coding-session";
 import NocturneApplyModel, {
   type NocturneApplyRow,
 } from "@/models/nocturne-apply";
@@ -143,12 +144,10 @@ class NocturneService {
     sessions?: number;
   }): Promise<NocturneRun> {
     const { caller } = params;
-    const run = await NocturneRunModel.createIfIdle({
+    const run = await queueRunIfIdle({
       organizationId: caller.organizationId,
-      startedByUserId: caller.userId,
-      pipelineVersion: pipelineVersion(),
-      sessionsLimit: params.sessions ?? null,
-      staleAfterMs: RUN_STALE_AFTER_MS,
+      userId: caller.userId,
+      sessions: params.sessions ?? null,
     });
     if (!run) {
       throw new ApiError(
@@ -156,18 +155,34 @@ class NocturneService {
         "A run is already in progress. Start another when it ends.",
       );
     }
-    try {
-      await enqueueNocturneRun(run.id);
-    } catch (error) {
-      // Only while no worker took it.
-      await NocturneRunModel.markFailed({
-        id: run.id,
-        error: "The run could not be queued",
-        claim: null,
-      });
-      throw error;
-    }
     return this.getRun({ caller, id: run.id });
+  }
+
+  /**
+   * Called when a person's transcript arrives: once `AUTO_RUN_SESSIONS` of
+   * their sessions arrived since the organization's last run was started, a
+   * run over all sessions is queued, in the person's name. Throttled: the
+   * run waits `AUTO_RUN_DELAY_MS` for the rest of the upload, so a person's
+   * first upload of hundreds of sessions does not start a run per 50.
+   * Nothing while another run is queued or running: the next transcript
+   * after it asks again.
+   */
+  async startRunAfterUploads(owner: {
+    organizationId: string;
+    userId: string;
+  }): Promise<void> {
+    const arrived = await CodingSessionModel.countNewSinceLastRun(owner);
+    if (arrived < AUTO_RUN_SESSIONS) return;
+    const run = await queueRunIfIdle({
+      ...owner,
+      sessions: null,
+      scheduledFor: new Date(Date.now() + AUTO_RUN_DELAY_MS),
+    });
+    if (!run) return;
+    logger.info(
+      { organizationId: owner.organizationId, runId: run.id, arrived },
+      "Nocturne run started after session uploads",
+    );
   }
 
   /**
@@ -816,15 +831,52 @@ export const nocturneService = new NocturneService();
  *
  * @public — tests queue the runs they set up.
  */
-export async function enqueueNocturneRun(runId: string): Promise<void> {
+export async function enqueueNocturneRun(
+  runId: string,
+  scheduledFor?: Date,
+): Promise<void> {
   await taskQueueService.enqueue({
     taskType: "nocturne_run_v2",
     payload: { runId },
     maxAttempts: 3,
+    scheduledFor,
   });
 }
 
 // === internal ===
+
+/**
+ * A new run with its task queued, or null while another run of the
+ * organization is queued or running.
+ */
+async function queueRunIfIdle(params: {
+  organizationId: string;
+  userId: string;
+  sessions: number | null;
+  /** When the run may start; at once when left out. */
+  scheduledFor?: Date;
+}): Promise<{ id: string } | null> {
+  const run = await NocturneRunModel.createIfIdle({
+    organizationId: params.organizationId,
+    startedByUserId: params.userId,
+    pipelineVersion: pipelineVersion(),
+    sessionsLimit: params.sessions,
+    staleAfterMs: RUN_STALE_AFTER_MS,
+  });
+  if (!run) return null;
+  try {
+    await enqueueNocturneRun(run.id, params.scheduledFor);
+  } catch (error) {
+    // Only while no worker took it.
+    await NocturneRunModel.markFailed({
+      id: run.id,
+      error: "The run could not be queued",
+      claim: null,
+    });
+    throw error;
+  }
+  return run;
+}
 
 /**
  * The Sinks, in the order an apply asks them: the first that accepts a
@@ -1102,6 +1154,18 @@ function toNocturneApply(row: NocturneApplyRow): NocturneApply {
  * finishing: a running one saves its state after every model call.
  */
 const RUN_STALE_AFTER_MS = 60 * 60_000;
+/**
+ * A person's sessions that arrive since the organization's last run before
+ * a run starts by itself.
+ *
+ * @public — tests upload this many.
+ */
+export const AUTO_RUN_SESSIONS = 50;
+/**
+ * How long an automatic run waits before it starts, for the rest of the
+ * upload that started it. Well under `RUN_STALE_AFTER_MS`.
+ */
+const AUTO_RUN_DELAY_MS = 10 * 60_000;
 
 /**
  * Whether the proposal at an index is superseded by one of a later run that

@@ -7,11 +7,11 @@ run-name: ${{ inputs.request_id && format('Finalize release request {0}', inputs
 # of a job's 360 minutes. This workflow publishes the GitHub release once the
 # publisher run has succeeded:
 #
-# - Release Gate (infra gcp/cloud-run/release-gate) dispatches it on the
+# - Archestra Release Gate (infra gcp/cloud-run/release-gate) dispatches it on the
 #   release branch with `request_id` when that request's publisher run
 #   succeeds.
 # - The schedule sweeps draft releases and dispatches it for each one whose
-#   newest publisher run succeeded, in case Release Gate missed it.
+#   newest publisher run succeeded, in case Archestra Release Gate missed it.
 #
 # Neither is trusted. The shared workflow (archestra-ai/.github
 # release-finalize.yml) reads the request from this repository's own release

@@ -364,8 +364,10 @@ fn exec_command<'a>(
     })
 }
 
-/// The systemd user unit. No `Restart=`, as with launchd. `[Install]`: the
-/// enabled unit starts at each login, with the session of the user.
+/// The systemd user unit. `Restart=on-failure`, as `KeepAlive` with launchd:
+/// an agent that ends with a failure starts again; one that `systemctl`
+/// stops does not. `[Install]`: the enabled unit starts at each login, with
+/// the session of the user.
 fn unit_file(command: &ExecCommand<'_>) -> String {
     let exec_start: Vec<String> = command.argv.iter().copied().map(systemd_quote).collect();
     let environment = match command.search_path {
@@ -381,6 +383,8 @@ fn unit_file(command: &ExecCommand<'_>) -> String {
          \n\
          [Service]\n\
          ExecStart={}\n\
+         Restart=on-failure\n\
+         RestartSec=10\n\
          {environment}\
          \n\
          [Install]\n\
@@ -578,7 +582,7 @@ mod tests {
         assert_eq!(
             unit,
             format!(
-                "[Unit]\nDescription=Archestra agent\n\n[Service]\nExecStart=\"{}\" \"background\"\nEnvironment=\"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\"\n\n[Install]\nWantedBy=default.target\n",
+                "[Unit]\nDescription=Archestra agent\n\n[Service]\nExecStart=\"{}\" \"background\"\nRestart=on-failure\nRestartSec=10\nEnvironment=\"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\"\n\n[Install]\nWantedBy=default.target\n",
                 program.display(),
             )
         );

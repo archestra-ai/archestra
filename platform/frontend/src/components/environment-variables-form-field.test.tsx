@@ -24,7 +24,7 @@ const bindings = vi.hoisted(() => ({
 vi.mock("@/components/use-credential-bindings", () => ({
   useCredentialBindings: () => bindings,
 }));
-vi.mock("@/components/settings-link", () => ({
+vi.mock("@/components/kit/settings-link", () => ({
   useCredentialsPageHref: () => "/settings/credentials",
 }));
 

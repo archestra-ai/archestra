@@ -11,15 +11,16 @@ import { type KeyboardEvent, useId, useRef, useState } from "react";
 import {
   type PermissionLevelOption,
   permissionLevelIcon,
-} from "@/components/permission-level-select";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+} from "@/components/kit/access/permission-levels";
+import { Button, PlainButton } from "@/components/kit/button";
+import { Checkbox } from "@/components/kit/checkbox";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "@/components/ui/popover";
-import { UnstyledButton } from "@/components/ui/unstyled-button";
+} from "@/components/kit/popover";
+import { ROW_SELECT_CLASS } from "@/components/kit/row-list";
+import { Tooltip } from "@/components/kit/tooltip";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
@@ -126,33 +127,33 @@ export function EnvironmentAccessSelect({
         <Button
           type="button"
           variant="ghost"
-          size="xs"
           disabled={disabled}
           aria-label={`Permission for ${name}`}
-          title={narrowed ? `${label}: ${kindsSummary}` : selected?.description}
-          className="h-11 min-h-11 max-w-44 gap-1 px-2 text-[13px] font-normal sm:h-7 sm:min-h-7 sm:max-w-64"
+          className={cn(
+            "max-w-44 min-w-32 justify-between gap-2 px-2 font-normal sm:max-w-64",
+            ROW_SELECT_CLASS,
+          )}
         >
           <span className="truncate">
             {label}
             {narrowed && (
               <span className="text-muted-foreground">
-                {" · "}
+                {" "}
                 {/* A narrow row has room for the count, not the names. */}
                 <span className="hidden sm:inline">
+                  (
                   {kinds.length <= 2
                     ? kindsSummary
                     : `${kinds.length} of ${total} kinds`}
+                  )
                 </span>
                 <span className="sm:hidden">
-                  {kinds.length} of {total}
+                  ({kinds.length} of {total})
                 </span>
               </span>
             )}
           </span>
-          <ChevronDown
-            className="size-3.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <ChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -181,7 +182,7 @@ export function EnvironmentAccessSelect({
             const isSelected = option.value === level;
             return (
               <div key={option.value}>
-                <UnstyledButton
+                <PlainButton
                   role="radio"
                   aria-checked={isSelected}
                   aria-label={option.label}
@@ -190,7 +191,7 @@ export function EnvironmentAccessSelect({
                   disabled={option.disabled}
                   onClick={() => chooseLevel(option)}
                   className={cn(
-                    "flex w-full items-start gap-2.5 rounded-sm px-2 py-1.5 text-left outline-none",
+                    "flex w-full items-start gap-2 rounded-sm px-2 py-1 text-left text-sm outline-none",
                     "hover:bg-accent focus-visible:bg-accent",
                     "disabled:pointer-events-none disabled:opacity-50",
                   )}
@@ -203,9 +204,7 @@ export function EnvironmentAccessSelect({
                     aria-hidden="true"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] leading-5 font-medium">
-                      {option.label}
-                    </span>
+                    <span className="block leading-5">{option.label}</span>
                     <span className="block text-xs leading-4 text-pretty text-muted-foreground">
                       {option.description}
                     </span>
@@ -217,52 +216,54 @@ export function EnvironmentAccessSelect({
                     )}
                     aria-hidden="true"
                   />
-                </UnstyledButton>
+                </PlainButton>
                 {isSelected && option.value === ENVIRONMENT_USE_LEVEL && (
                   // The rule drops from the centre of the row's icon, and the
                   // caption and checkboxes line up under its label.
                   <fieldset
                     aria-label={`Kinds ${name} can deploy`}
-                    className="mt-0.5 mb-1.5 ml-4 min-w-0 border-l py-1 pr-2 pl-[17px]"
+                    className="mt-1 mb-2 ml-4 min-w-0 border-l py-1 pr-2 pl-4"
                   >
-                    <div className="flex h-5 items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <div className="flex h-5 items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span>Can deploy</span>
                       <span className="tabular-nums">
                         {narrowed ? `${kinds.length} of ${total}` : "All"}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
                       {ENVIRONMENT_DEPLOY_KINDS.map((kind) => {
                         const checked = kinds.includes(kind);
                         const last = checked && kinds.length === 1;
                         const ungrantable = !grantableKinds.includes(kind);
                         const off = disabled || (checked ? last : ungrantable);
                         return (
-                          <label
+                          <Tooltip
                             key={kind}
-                            htmlFor={`${kindIdPrefix}-${kind}`}
-                            title={kindHint({ checked, last, ungrantable })}
-                            className={cn(
-                              "flex min-h-6 min-w-0 items-center gap-2 text-xs",
-                              off
-                                ? "cursor-not-allowed text-muted-foreground"
-                                : "cursor-pointer",
-                            )}
+                            content={kindHint({ checked, last, ungrantable })}
                           >
-                            <Checkbox
-                              id={`${kindIdPrefix}-${kind}`}
-                              checked={checked}
-                              disabled={off}
-                              data-focus-key={focusKey.kind(kind)}
-                              onCheckedChange={(next) =>
-                                toggleKind(kind, next === true)
-                              }
-                              className="size-3.5 shrink-0 [&_svg]:size-3"
-                            />
-                            <span className="min-w-0 leading-4">
-                              {ENVIRONMENT_DEPLOY_KIND_LABELS[kind]}
-                            </span>
-                          </label>
+                            <label
+                              htmlFor={`${kindIdPrefix}-${kind}`}
+                              className={cn(
+                                "flex min-h-6 min-w-0 items-center gap-2 text-xs",
+                                off
+                                  ? "cursor-not-allowed text-muted-foreground"
+                                  : "cursor-pointer",
+                              )}
+                            >
+                              <Checkbox
+                                id={`${kindIdPrefix}-${kind}`}
+                                checked={checked}
+                                disabled={off}
+                                data-focus-key={focusKey.kind(kind)}
+                                onCheckedChange={(next) =>
+                                  toggleKind(kind, next === true)
+                                }
+                              />
+                              <span className="min-w-0 leading-4">
+                                {ENVIRONMENT_DEPLOY_KIND_LABELS[kind]}
+                              </span>
+                            </label>
+                          </Tooltip>
                         );
                       })}
                     </div>

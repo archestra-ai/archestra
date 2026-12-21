@@ -4,13 +4,9 @@
 import type { ScopedResource } from "@archestra/shared";
 import { MoreHorizontal, Shield } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { ResourcePermissionsDialog } from "@/components/resource-permissions";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { ResourcePermissionsDialog } from "@/components/kit/access/resource-permissions";
+import { Button } from "@/components/kit/button";
+import { Menu, MenuContent, MenuTrigger } from "@/components/kit/menu";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 
@@ -18,7 +14,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
  * Secondary list actions, with the same permission editor for every resource.
  * A page that lists more than one kind of resource names each one with a
  * label, and gets one Permissions button per kind. Other actions passed as
- * children go in a "More actions" menu.
+ * children (kit `MenuItem`s) go in a "More actions" menu.
  */
 export function ResourceListActions({
   resource,
@@ -68,30 +64,23 @@ export function ResourceListActions({
         <Button
           key={kind.resource}
           type="button"
-          variant="outline"
-          size="sm"
           onClick={() => setOpened(kind.resource)}
         >
-          <Shield className="size-4" />
+          <Shield aria-hidden />
           {/* On a phone only the shield shows, so the header's actions still
               fit beside its title; the name stays for screen readers. */}
           <span className="max-sm:sr-only">{kind.label}</span>
         </Button>
       ))}
       {children && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              aria-label="More actions"
-            >
-              <MoreHorizontal className="size-4" />
+        <Menu>
+          <MenuTrigger asChild>
+            <Button type="button" icon aria-label="More actions">
+              <MoreHorizontal aria-hidden />
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">{children}</DropdownMenuContent>
-        </DropdownMenu>
+          </MenuTrigger>
+          <MenuContent align="end">{children}</MenuContent>
+        </Menu>
       )}
       {kinds.map((kind) => (
         <ResourcePermissionsDialog

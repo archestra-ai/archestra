@@ -178,10 +178,13 @@ vi.mock("@/lib/resource-permissions.query", () => ({
   useResourcePermissions: () => ({ data: { grants: savedGrants } }),
 }));
 // The editor has its own tests; here it only needs to be on the right tab.
-vi.mock("@/components/resource-permissions", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  ResourcePermissions: () => <div data-testid="resource-permissions" />,
-}));
+vi.mock(
+  "@/components/kit/access/resource-permissions",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    ResourcePermissions: () => <div data-testid="resource-permissions" />,
+  }),
+);
 
 const baseAgent = {
   id: "a1",

@@ -80,11 +80,7 @@ function renderEditor(onParentSubmit?: () => void, canManageGlobal = false) {
     canManageGlobal ? { accessPolicies: ["read", "update"] } : {},
   );
   const editor = (
-    <ResourcePermissions
-      resource={policy.resource}
-      scope={policy.scope}
-      embedded={!!onParentSubmit}
-    />
+    <ResourcePermissions resource={policy.resource} scope={policy.scope} />
   );
   const view = render(
     <QueryClientProvider client={client}>
@@ -129,32 +125,18 @@ it.each(["llmProviderApiKey", "llmVirtualKey", "serviceAccount"] as const)(
         name: "Permission for Build automation",
       }),
     );
-    const use = await screen.findByRole("option", { name: "Can use" });
-    expect(use).toHaveAccessibleDescription(
+    // Every level says what it allows, in this resource's own words.
+    const use = await screen.findByRole("option", { name: /^Can use/ });
+    expect(use).toHaveTextContent(
       resource === "llmProviderApiKey"
-        ? expect.stringMatching(/model requests.*secret is not revealed/i)
+        ? /model requests.*secret is not revealed/i
         : resource === "llmVirtualKey"
-          ? expect.stringMatching(
-              /requests authenticate with the token.*does not reveal/i,
-            )
-          : expect.stringMatching(/integration identity.*fallback actor/i),
-    );
-    // Keyboard navigation must explain the highlighted level, not keep the
-    // selected level's text or the description for another resource.
-    await user.keyboard("{Home}");
-    const detail = screen.getByTestId("permission-level-detail");
-    expect(detail).toHaveTextContent("Can read");
-    expect(detail).toHaveTextContent(/not revealed/i);
-    expect(detail).not.toHaveTextContent(/Read without making changes/);
-    await user.keyboard("{ArrowDown}");
-    expect(detail).toHaveTextContent("Can use");
-    expect(detail).toHaveTextContent(
-      resource === "llmProviderApiKey"
-        ? /send model requests/i
-        : resource === "llmVirtualKey"
-          ? /does not reveal it or identify who holds a copy/i
+          ? /requests authenticate with the token.*does not reveal/i
           : /integration identity.*fallback actor/i,
     );
+    const read = screen.getByRole("option", { name: /^Can read/ });
+    expect(read).toHaveTextContent(/not revealed/i);
+    expect(read).not.toHaveTextContent(/Read without making changes/);
   },
 );
 
@@ -180,7 +162,6 @@ it("gives a member who owns the object the list without what they cannot act on"
     return render(
       <QueryClientProvider client={client}>
         <ResourcePermissions
-          layout="settings"
           resource="mcpRegistry"
           scope={policy.scope}
           memberView={memberView}
@@ -200,7 +181,8 @@ it("gives a member who owns the object the list without what they cannot act on"
       .getByTestId("inherited-access-note")
       .compareDocumentPosition(fullOwnerRow) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  // Nothing to save yet, so no save bar.
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   unmount();
 
   renderAs(true);
@@ -212,13 +194,13 @@ it("gives a member who owns the object the list without what they cannot act on"
   // Every admin's access is not theirs to change.
   expect(screen.queryByTestId("inherited-access-note")).toBeNull();
   // Nothing to save yet, so no Save button.
-  expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   await user.click(
     screen.getByRole("button", {
       name: "Remove direct access for Build automation",
     }),
   );
-  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
 it("leaves out the who-can-use-it line where the surface asks", async () => {
@@ -231,7 +213,6 @@ it("leaves out the who-can-use-it line where the surface asks", async () => {
     return render(
       <QueryClientProvider client={client}>
         <ResourcePermissions
-          layout="settings"
           resource="mcpRegistry"
           scope={policy.scope}
           hideAudience={hideAudience}
@@ -268,13 +249,13 @@ it("preserves an unsaved draft when a background refresh fails", async () => {
   server.use(http.get(endpoint, () => new HttpResponse(null, { status: 503 })));
   await client.invalidateQueries({ queryKey: ["resource-permissions"] });
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled(),
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(),
   );
   expect(screen.queryByText("Build automation")).not.toBeInTheDocument();
   server.use(http.get(endpoint, () => HttpResponse.json(policy)));
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled(),
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
   );
   expect(screen.queryByText("Build automation")).not.toBeInTheDocument();
 });
@@ -308,11 +289,11 @@ it("revokes a service account's direct grant", async () => {
       name: "Remove direct access for Build automation",
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(submitted).toEqual({ revision: 1, grants: [] }));
-  // Saving clears the draft, and with nothing left to save the control rests.
+  // Saving clears the draft, and with nothing left to save the bar goes.
   await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled(),
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull(),
   );
 });
 
@@ -391,9 +372,9 @@ it("narrows an environment's Can use to the kinds of object chosen, and stores e
   ).toBeDisabled();
   await user.click(await screen.findByRole("checkbox", { name: "Agents" }));
   await user.keyboard("{Escape}");
-  expect(await access()).toHaveTextContent("Can use · Agents, MCP Apps");
+  expect(await access()).toHaveTextContent("Can use (Agents, MCP Apps)");
 
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(submitted?.grants[0].actions).toEqual([
       "read",
@@ -405,7 +386,7 @@ it("narrows an environment's Can use to the kinds of object chosen, and stores e
   // Choosing "Can use" again keeps the kinds it is narrowed to.
   await user.click(await access());
   await user.click(await screen.findByRole("radio", { name: "Can use" }));
-  expect(await access()).toHaveTextContent("Can use · Agents, MCP Apps");
+  expect(await access()).toHaveTextContent("Can use (Agents, MCP Apps)");
 
   // Checking every kind is plain "Can use", stored as the level.
   await user.click(await access());
@@ -420,7 +401,7 @@ it("narrows an environment's Can use to the kinds of object chosen, and stores e
   await waitFor(async () =>
     expect((await access()).textContent).toBe("Can use"),
   );
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(submitted?.grants[0].actions).toEqual(["read", "use"]),
   );
@@ -445,7 +426,7 @@ it("saves embedded permissions without submitting the surrounding settings form"
       name: "Remove direct access for Build automation",
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Save permissions" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(saved).toBe(true));
   expect(parentSubmissions).toBe(0);
 });
@@ -482,10 +463,10 @@ it("retains a stale draft and requires an explicit reload after a concurrent edi
       name: "Remove direct access for Build automation",
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByRole("alert");
   expect(screen.queryByText("Updated automation")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await user.click(
     screen.getByRole("button", { name: "Discard draft and reload" }),
   );
@@ -522,14 +503,14 @@ it("requires confirmation before saving a mock permission handoff", async () => 
     }),
   );
   expect(screen.getByText("You’ll lose access.")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   expect(
     await screen.findByRole("dialog", { name: "Give up your access?" }),
   ).toBeInTheDocument();
   expect(saves).toBe(0);
   await user.click(screen.getByRole("button", { name: "Keep editing" }));
   expect(saves).toBe(0);
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await user.click(
     await screen.findByRole("button", { name: "Save and give up access" }),
   );
@@ -556,10 +537,8 @@ it("blocks a mock policy edit that would remove its last manager", async () => {
   expect(
     screen.getByText("Someone must be able to change permissions."),
   ).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Save permissions" }),
-  ).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Discard changes" }));
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Discard" }));
   expect(
     await screen.findByRole("button", {
       name: "Remove direct access for Admin",
@@ -584,7 +563,7 @@ it("lets readers inspect grants without offering mutations", async () => {
     screen.getByRole("combobox", { name: "Permission for Build automation" }),
   ).toBeDisabled();
   expect(
-    screen.queryByRole("button", { name: "Save changes" }),
+    screen.queryByRole("button", { name: "Save" }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("combobox", { name: "Add access" }),
@@ -686,7 +665,9 @@ it("shows the owner row and makes another person the owner", async () => {
   renderEditor();
   const owner = await screen.findByTestId("owner-grant");
   // Pinned first; the kind and "Owner" are the icon's label, not row text.
-  expect(owner).toHaveTextContent("UserOwnerSam OwnerFull access");
+  expect(owner).toHaveTextContent(
+    "UserOwnerSam OwnerOwner, can't be removedFull access",
+  );
   expect(owner.parentElement?.firstElementChild).toBe(owner);
   // The owner keeps their grant: no level menu and no remove button.
   expect(
@@ -762,7 +743,7 @@ it("lets someone who cannot make an entry org-wide lower an everyone grant, but 
     expect.stringMatching(/^Can use/),
   ]);
   await user.click(screen.getByRole("option", { name: /^Can read/ }));
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(saved).toEqual({
       revision: 1,
@@ -823,7 +804,7 @@ it("saves cross-team picker results without org-wide authority and preserves exi
   ).not.toBeInTheDocument();
   expect(saved).toBeUndefined();
   await pick(user, "Collaboration team");
-  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(saved).toEqual([...existing, { subject, actions: ["read", "use"] }]),
   );

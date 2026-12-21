@@ -12,6 +12,7 @@ import {
   routeFilesOfPage,
   routePattern,
 } from "../shared/route-table";
+import { notKitTags } from "./not-kit-plugin";
 import { serviceIcons } from "./service-icons-plugin";
 import { mockBackend } from "./tests-integration/mock-backend-plugin";
 
@@ -28,6 +29,7 @@ const apiMocking = process.env.VITE_API_MOCKING === "enabled";
 export default defineConfig({
   plugins: [
     react(),
+    ...(apiMocking ? [] : [notKitTags()]),
     routeManifest(),
     serviceIcons(),
     ...(apiMocking ? [mockBackend()] : []),

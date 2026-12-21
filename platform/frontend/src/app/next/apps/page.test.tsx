@@ -70,7 +70,7 @@ vi.mock("@/components/list-filters/labels-filter", () => ({
 vi.mock("@/components/resource-scope-filter", () => ({
   useScopeFilterParams: () => ({ hasActiveScopeFilters: false }),
 }));
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 vi.mock("@/app/apps/_parts/app-create-dialog", () => ({

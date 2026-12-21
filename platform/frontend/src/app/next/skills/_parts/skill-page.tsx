@@ -49,7 +49,6 @@ import {
   ProfileLabels,
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
-import { creatorLabel } from "@/components/created-by-cell";
 import { useDownloadFiles } from "@/components/file-workspace/download-files-button";
 import { Button } from "@/components/kit/button";
 import { Card, EditCard } from "@/components/kit/card";
@@ -79,6 +78,7 @@ import Link from "@/components/link";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { formatPermissionConstraint } from "@/lib/auth/auth.utils";
+import { creatorLabel } from "@/lib/creator-label";
 import { notYoursToChange } from "@/lib/design/resource-lexicon";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";

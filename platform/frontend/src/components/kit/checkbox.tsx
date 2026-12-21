@@ -25,6 +25,7 @@ function Checkbox({ className, label, id: idProp, ...props }: CheckboxProps) {
   const id = idProp ?? generatedId;
   const box = (
     <CheckboxPrimitive.Root
+      data-kit
       data-slot="checkbox"
       id={id}
       className={cn(
@@ -34,6 +35,7 @@ function Checkbox({ className, label, id: idProp, ...props }: CheckboxProps) {
       {...props}
     >
       <CheckboxPrimitive.Indicator
+        data-kit
         data-slot="checkbox-indicator"
         className="grid place-content-center text-current transition-none"
       >
@@ -45,7 +47,7 @@ function Checkbox({ className, label, id: idProp, ...props }: CheckboxProps) {
 
   if (label == null) return box;
   return (
-    <div data-slot="checkbox-row" className="flex items-center gap-2">
+    <div data-kit data-slot="checkbox-row" className="flex items-center gap-2">
       {box}
       <Label htmlFor={id}>{label}</Label>
     </div>

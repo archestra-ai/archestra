@@ -15,6 +15,7 @@ function StatGrid({
 }: React.ComponentProps<"div">) {
   return (
     <div
+      data-kit
       data-slot="stat-grid"
       className={cn(
         "@container overflow-hidden rounded-lg border bg-card",
@@ -47,6 +48,7 @@ function Stat({
 }) {
   return (
     <div
+      data-kit
       data-slot="stat"
       className={cn(
         "flex min-w-0 flex-col gap-1 border-divider p-4",

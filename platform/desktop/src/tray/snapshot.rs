@@ -439,6 +439,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 account: Account::NotOffered,
                 knows_offer: false,
                 can_sign_in: false,
+                offers_now: false,
                 has_credential: false,
                 chosen_off: Vec::new(),
                 proposals: Vec::new(),
@@ -491,6 +492,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         sessions: sessions(home, runs),
         account,
         knows_offer: offer.is_some(),
+        offers_now: check.is_some_and(|check| check.offer().is_some()),
         can_sign_in: can_sign_in(check),
         has_credential: current.is_some_and(|current| has_credential(home, &current.base_url)),
         chosen_off: crate::connect::choice::off(home),
@@ -759,6 +761,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         account: Account::NotOffered,
         knows_offer: false,
         can_sign_in: false,
+        offers_now: false,
         has_credential: false,
         chosen_off: Vec::new(),
         proposals: Vec::new(),
@@ -1991,11 +1994,10 @@ mod tests {
     fn a_deployment_that_never_answered_lists_only_its_connected_apps() {
         let home = home();
         let stopped = Status { running: false };
-        let mut store = contexts::load(home.path()).ready().expect("contexts");
-        for context in &mut store.contexts {
-            context.offer = None;
+        let store = contexts::load(home.path()).ready().expect("contexts");
+        for context in store.contexts.iter().filter(|c| c.offer.is_some()) {
+            std::fs::remove_file(context.offer_path(home.path())).expect("the offer");
         }
-        contexts::save(home.path(), &store).expect("contexts");
         let lines = |state: &State| {
             super::super::model::menu(state)
                 .into_iter()

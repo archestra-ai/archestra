@@ -1,0 +1,6 @@
+{
+  "format": 1,
+  "apps": ["claude-code", "codex"],
+  "pageOnly": ["cursor"],
+  "signIn": true
+}

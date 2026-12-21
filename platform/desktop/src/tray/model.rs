@@ -78,6 +78,9 @@ pub struct State {
     /// last check, or in a manifest of before, kept in its context. Not
     /// so: the menu shows no line that depends on it.
     pub knows_offer: bool,
+    /// The last check of the current deployment got an answer that says
+    /// what it offers, so "Connect all" can connect it now.
+    pub offers_now: bool,
     /// The last check of the current deployment got an answer that offers
     /// the sign-in, so a click on a host with no credential can sign in
     /// now. `account` goes by what the deployment said before as well.
@@ -1471,6 +1474,7 @@ fn connect_all(state: &State) -> Entry {
 /// its Connect page only, and "Connect all" would find nothing to do.
 fn connects(state: &State) -> bool {
     state.reach == Reach::Reachable
+        && state.offers_now
         && state.apps.iter().any(|app| {
             matches!(
                 app.status,
@@ -2212,6 +2216,7 @@ mod tests {
             sessions: None,
             account: Account::NotOffered,
             knows_offer: true,
+            offers_now: true,
             can_sign_in: true,
             has_credential: false,
             chosen_off: Vec::new(),
@@ -2848,6 +2853,13 @@ mod tests {
                 "{reach:?}"
             );
         }
+        // An answer that says nothing of the clients (a proxy in its
+        // place) connects none either.
+        let stray = State {
+            offers_now: false,
+            ..with(Account::NotOffered)
+        };
+        assert!(top(&stray).iter().any(|line| line == "Connect all"));
         assert!(
             top(&with(Account::NotOffered))
                 .iter()

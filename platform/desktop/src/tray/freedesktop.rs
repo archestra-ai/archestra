@@ -905,6 +905,7 @@ mod tests {
             sessions: None,
             account: Account::NotOffered,
             knows_offer: true,
+            offers_now: true,
             can_sign_in: true,
             has_credential: false,
             chosen_off: Vec::new(),

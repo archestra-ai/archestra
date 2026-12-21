@@ -789,26 +789,25 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
 }
 
 /// Records what the deployment at `base_url` says now, for the menu of the
-/// tray icon: its product name, and what it offers this computer. `true`: one of them was another, and the contexts were
-/// written. An address that is no context records nothing.
+/// tray icon: its product name, and what it offers this computer. `true`:
+/// one of them was another, and was written. The contexts are written for
+/// another name only: what it offers has a file of its own. An address that
+/// is no context records nothing.
 pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -> io::Result<bool> {
     let Ok(mut contexts) = load(home).ready() else {
         return Ok(false);
     };
-    let Some(id) = contexts
-        .by_address(base_url)
-        .map(|context| context.id.clone())
-    else {
+    let Some(context) = contexts.by_address(base_url).cloned() else {
         return Ok(false);
     };
-    let Some(context) = contexts.by_id_mut(&id) else {
-        return Ok(false);
-    };
-    if context.app_name.as_deref() == Some(app_name) && context.offer.as_ref() == Some(offer) {
-        return Ok(false);
+    let kept = context.keep_offer(home, offer)?;
+    if context.app_name.as_deref() == Some(app_name) {
+        return Ok(kept);
     }
-    context.app_name = Some(app_name.to_owned());
-    context.offer = Some(offer.clone());
+    if let Some(context) = contexts.by_id_mut(&context.id) {
+        context.app_name = Some(app_name.to_owned());
+        context.offer = Some(offer.clone());
+    }
     save(home, &contexts)?;
     Ok(true)
 }
@@ -1176,7 +1175,12 @@ mod tests {
         let url = "https://acme.example.com";
         assert!(!note_answer(home.path(), url, "Acme AI", &filled).expect("noted"));
         let now = Offer::of(&manifest(true));
+        // The contexts are not written for it: a switch that another
+        // process makes meanwhile stays.
+        let path = layout::contexts_path(home.path());
+        let before = fs::read(&path).expect("contexts");
         assert!(note_answer(home.path(), url, "Acme AI", &now).expect("noted"));
+        assert_eq!(fs::read(&path).expect("contexts"), before);
         assert_eq!(offer_of("acme"), Some(now.clone()));
         assert!(note_answer(home.path(), url, "Acme", &now).expect("noted"));
         let stored = load(home.path()).ready().expect("contexts");

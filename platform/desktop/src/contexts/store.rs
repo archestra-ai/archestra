@@ -70,8 +70,11 @@ pub struct Context {
     /// What the manifest of the deployment last said of the apps and of
     /// its sign-in: the menu of the tray icon goes by it while the
     /// deployment has not answered yet, and while it does not answer.
-    /// `None`: no program that keeps it has read a manifest of it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `None`: no program that keeps it has read a manifest of it. It is in
+    /// a file of its own ([`Context::offer_path`]): each check of the tray
+    /// icon may write it, and never writes the contexts for it, which a
+    /// switch in another process may be changing.
+    #[serde(skip)]
     pub offer: Option<Offer>,
     /// The fields of a newer program, kept as they are.
     #[serde(flatten)]
@@ -93,7 +96,21 @@ pub struct Offer {
     pub sign_in: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+struct OfferFile {
+    format: u64,
+    #[serde(flatten)]
+    offer: Offer,
+}
+
 impl Offer {
+    /// The offer in the file at `path`. `None`: there is none, or it cannot
+    /// be read: the next answer of the deployment writes it again.
+    fn read(path: &Path) -> Option<Self> {
+        let file: OfferFile = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        (file.format == FORMAT).then_some(file.offer)
+    }
+
     /// What `manifest` offers.
     pub fn of(manifest: &Manifest) -> Self {
         let apps = |has_plan: bool| {
@@ -137,6 +154,28 @@ impl Context {
     /// relative to `~/.archestra`.
     pub fn new_bridge_config(&self) -> String {
         format!("contexts/{}/mcp-bridge.yaml", self.id)
+    }
+
+    /// The file of [`Context::offer`].
+    pub fn offer_path(&self, home: &Path) -> PathBuf {
+        self.folder(home).join("offer.json")
+    }
+
+    /// Writes what the deployment offers, when it is not in the file yet.
+    /// `true`: it was written.
+    pub(super) fn keep_offer(&self, home: &Path, offer: &Offer) -> io::Result<bool> {
+        let path = self.offer_path(home);
+        if Offer::read(&path).as_ref() == Some(offer) {
+            return Ok(false);
+        }
+        let file = OfferFile {
+            format: FORMAT,
+            offer: offer.clone(),
+        };
+        let mut text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
+        text.push('\n');
+        files::write_private(&path, text.as_bytes())?;
+        Ok(true)
     }
 
     /// The folder of this context, for its files.
@@ -229,14 +268,18 @@ pub fn load(home: &Path) -> Loaded {
     if let Err(reason) = check(&file.contexts) {
         return Loaded::Broken(reason);
     }
+    let mut kept = file.contexts;
+    for context in &mut kept {
+        context.offer = Offer::read(&context.offer_path(home));
+    }
     let current = file
         .current
-        .filter(|id| file.contexts.iter().any(|context| context.id == *id));
+        .filter(|id| kept.iter().any(|context| context.id == *id));
     Loaded::Ready(Contexts {
         // No current context is not a disconnected one.
         disconnected: file.disconnected && current.is_some(),
         current,
-        contexts: file.contexts,
+        contexts: kept,
         served_by: file.served_by,
         other: file.other,
         stored: true,
@@ -264,7 +307,16 @@ pub fn save(home: &Path, contexts: &Contexts) -> io::Result<()> {
     };
     let mut text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
     text.push('\n');
-    files::write_private(&path, text.as_bytes())
+    files::write_private(&path, text.as_bytes())?;
+    for context in &contexts.contexts {
+        if let Some(offer) = &context.offer
+            && let Err(error) = context.keep_offer(home, offer)
+        {
+            // The menu then waits for the next answer of the deployment.
+            tracing::warn!(%error, "what a deployment offers was not kept");
+        }
+    }
+    Ok(())
 }
 
 /// The two addresses are one Archestra: the same origin.

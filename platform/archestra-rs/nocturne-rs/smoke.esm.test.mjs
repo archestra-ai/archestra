@@ -24,7 +24,8 @@ const infallible = {
   sinkPath: ["a", false],
   personAlias: ["user"],
   excerpt: ["text"],
-  parseMinerAnswer: [
+  minerAnswer: [
+    1,
     '{"tasks": []}',
     JSON.stringify({ id: "s1", cwd: "", title: "", start: null, end: null, prompts: 0, events: [] }),
     JSON.stringify({ from: 0, to: 0 }),

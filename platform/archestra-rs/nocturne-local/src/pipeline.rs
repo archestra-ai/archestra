@@ -21,9 +21,9 @@ use nocturne_core::run::{
 use nocturne_core::sink::{OrgId, OwnerId};
 use nocturne_core::weight::{TokenBudget, Weight};
 use nocturne_core::{
-    AgentScope, CanonicalRepo, InsightKind, MinerCheckpoint, MinerOutcome, MinerPlan, NextIds,
-    PieceMeta, Prompt, PromptLabels, Record, Thresholds, TriagePolicy, curator_agent_system_prompt,
-    miner_prompt, parse_miner_answer, plan_review,
+    AgentScope, CanonicalRepo, InsightKind, MinerAnswer, MinerCheckpoint, MinerOutcome, MinerPlan,
+    NextIds, PieceMeta, Prompt, PromptLabels, Record, Thresholds, TriagePolicy,
+    curator_agent_system_prompt, miner_answer, miner_prompt, plan_review,
 };
 use nocturne_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject};
 use serde::Serialize;
@@ -237,6 +237,19 @@ pub struct ScopeOutcome {
 }
 
 impl ScopeOutcome {
+    /// The scope as the core decides how the run ends.
+    pub fn end(&self) -> outcome::ScopeEnd {
+        match &self.failure {
+            None => outcome::ScopeEnd::Done,
+            Some(why) if self.scope == scope_name(None) => {
+                outcome::ScopeEnd::PersonalFailed { why: why.clone() }
+            }
+            Some(why) => outcome::ScopeEnd::RepoFailed {
+                why: format!("{}: {why}", self.scope),
+            },
+        }
+    }
+
     /// The scope as the core decides what is published of it.
     fn curated(&self) -> CuratedScope {
         CuratedScope {
@@ -315,6 +328,15 @@ enum PieceOutcome {
     Private,
     Failed,
     Record(Record),
+}
+
+impl From<MinerOutcome> for PieceOutcome {
+    fn from(outcome: MinerOutcome) -> Self {
+        match outcome {
+            MinerOutcome::Record(record) => Self::Record(record),
+            MinerOutcome::Skip(_) => Self::Private,
+        }
+    }
 }
 
 pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunResult, RunError> {
@@ -432,9 +454,10 @@ async fn run_stages<L: Llm>(
                 rendered: (prev.as_ref().filter(|_| config.decisions.is_some()))
                     .map(|_| miner_prompt(&piece.session, part, None).user),
                 labels: PromptLabels::of(&piece.session, part),
+                empty: (!before.is_some_and(|b| b.has_findings))
+                    .then(|| prev.as_ref().map_or(floor, |prev| prev.next_ids)),
                 prev,
                 floor,
-                may_leave_empty: !before.is_some_and(|b| b.has_findings),
             });
             checkpoint
         });
@@ -836,10 +859,8 @@ fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
 }
 
-/// Triages each piece the Miner would review, `config.jobs` at a time: a private piece is
-/// skipped as the Miner skips one, a low-signal one gets an empty record with no Miner call
-/// unless its stored record has findings, which the Miner then reviews again.
-/// The jobs left for the Miner.
+/// Triages each piece the Miner would review, `config.jobs` at a time. The jobs left for the
+/// Miner.
 async fn triage_all<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
@@ -858,7 +879,7 @@ async fn triage_all<L: Llm>(
                 .await
                 .expect("the gate is never closed");
             let rendered = job.rendered.as_ref().unwrap_or(&job.prompt.user);
-            let triage = triage_piece(&client, rendered, job.may_leave_empty).await;
+            let triage = triage_piece(&client, rendered, job.empty).await;
             (job, triage)
         });
     }
@@ -869,18 +890,13 @@ async fn triage_all<L: Llm>(
     for (job, triage) in triaged {
         let m = &mut mined[job.index];
         match triage {
-            PieceTriage::Private => {
-                m.outcome = PieceOutcome::Private;
-                private += 1;
-            }
-            PieceTriage::LowSignal { triage, .. } => {
-                m.outcome = PieceOutcome::Record(Record {
-                    tasks: Vec::new(),
-                    problems: Vec::new(),
-                    next_ids: job.prev.map_or(job.floor, |prev| prev.next_ids),
-                });
-                m.triage = Some(triage);
-                low_signal += 1;
+            PieceTriage::Settled { outcome, triage } => {
+                match outcome {
+                    MinerOutcome::Skip(_) => private += 1,
+                    MinerOutcome::Record(_) => low_signal += 1,
+                }
+                m.outcome = outcome.into();
+                m.triage = triage;
             }
             PieceTriage::Mine { triage, .. } => {
                 m.triage = Some(triage);
@@ -965,7 +981,8 @@ struct MinerJob {
     prev: Option<Record>,
     /// Below which a fresh review gives no entry id.
     floor: NextIds,
-    may_leave_empty: bool,
+    /// Where an empty record goes on numbering; none when it would erase findings.
+    empty: Option<NextIds>,
 }
 
 /// One piece's Miner answers as `miner/<index>.json` keeps them.
@@ -999,31 +1016,28 @@ fn mine<L: Llm>(
                 .await
                 .expect("the gate is never closed");
             let (mut answers, mut errors) = (Vec::new(), Vec::new());
-            let mut outcome = PieceOutcome::Failed;
-            // One retry for an answer without JSON; a transport failure was retried below.
-            for _ in 0..2 {
+            // A transport failure was retried below.
+            let outcome = loop {
                 let request = ChatRequest::prompt(&model, job.prompt.clone());
                 let reply = match llm.chat(Stage::Miner, request).await {
                     Ok(reply) => reply,
                     Err(e) => {
                         errors.push(e.to_string());
-                        break;
+                        break PieceOutcome::Failed;
                     }
                 };
+                let (prev, asked) = (job.prev.as_ref(), answers.len() as u32 + 1);
+                let answer = miner_answer(asked, &reply.content, prev, job.floor, job.labels);
                 answers.push(reply.content);
-                let answer = answers.last().map_or("", String::as_str);
-                match parse_miner_answer(answer, job.prev.as_ref(), job.floor, job.labels) {
-                    Ok(MinerOutcome::Record(record)) => {
-                        outcome = PieceOutcome::Record(record);
-                        break;
+                match answer {
+                    Ok(MinerAnswer::Settled(outcome)) => break outcome.into(),
+                    Ok(MinerAnswer::AskAgain) => {}
+                    Err(e) => {
+                        errors.push(e.to_string());
+                        break PieceOutcome::Failed;
                     }
-                    Ok(MinerOutcome::Skip(_)) => {
-                        outcome = PieceOutcome::Private;
-                        break;
-                    }
-                    Err(e) => errors.push(e.to_string()),
                 }
-            }
+            };
             let (name, record) = match &outcome {
                 PieceOutcome::Record(record) => ("record", Some(record)),
                 PieceOutcome::Private => ("private", None),

@@ -411,11 +411,39 @@ pub fn name_entries(naming: &EntryNaming) -> EntryNames {
     EntryNames { ids, next }
 }
 
+/// How often the Miner is asked about one part: once more after an answer with no JSON.
+const MINER_ASKS: u32 = 2;
+
+/// What the host does with an answer of the Miner.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MinerAnswer {
+    Settled(MinerOutcome),
+    /// It held no JSON: the same prompt is sent once more.
+    AskAgain,
+}
+
+/// Reads the `asked`th answer for one part (`parse_miner_answer`); the last one with no JSON
+/// fails the piece.
+pub fn miner_answer(
+    asked: u32,
+    answer: &str,
+    prev: Option<&Record>,
+    floor: NextIds,
+    labels: PromptLabels,
+) -> Result<MinerAnswer, NocturneError> {
+    match parse_miner_answer(answer, prev, floor, labels) {
+        Err(NocturneError::NoJson(_)) if asked < MINER_ASKS => Ok(MinerAnswer::AskAgain),
+        read => read.map(MinerAnswer::Settled),
+    }
+}
+
 /// Reads the Miner's answer for one part. An entry that keeps an id of `prev` keeps it; an entry
 /// with an id that `prev` does not have, or with an id used twice, is a new entry and gets the
 /// next free id, never below `floor`: a fresh review of a piece passes the `next_ids` of the
 /// record it replaces. An entry's `"from"` keeps the labels of `labels` only.
-pub fn parse_miner_answer(
+fn parse_miner_answer(
     answer: &str,
     prev: Option<&Record>,
     floor: NextIds,
@@ -1182,10 +1210,22 @@ mod tests {
             parse(r#"{"skip": "a secret", "tasks": []}"#),
             Ok(MinerOutcome::Skip(SkipReason::Private))
         );
+    }
+
+    #[test]
+    fn an_answer_with_no_json_is_asked_once_more_and_a_second_fails_the_piece() {
+        let answer = |asked, a: &str| miner_answer(asked, a, None, NextIds::default(), ANY);
+        assert_eq!(answer(1, "I cannot tell."), Ok(MinerAnswer::AskAgain));
         assert!(matches!(
-            parse("I cannot tell."),
+            answer(2, "I cannot tell."),
             Err(NocturneError::NoJson(_))
         ));
+        assert_eq!(
+            answer(2, r#"{"skip": "medical"}"#),
+            Ok(MinerAnswer::Settled(MinerOutcome::Skip(
+                SkipReason::Medical
+            )))
+        );
     }
 
     #[test]

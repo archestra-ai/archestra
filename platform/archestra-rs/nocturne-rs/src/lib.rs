@@ -209,11 +209,12 @@ pub fn miner_prompt(
     })
 }
 
-/// The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
-/// or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
+/// The Miner's `asked`th answer to the prompt of `part_json` of `session_json` as `MinerAnswer`
+/// JSON: `"ask_again"`, or settled as `{ "record": Record }` or `{ "skip": reason }`. A fresh review of a piece that had a record passes that
 /// record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
 #[napi]
-pub fn parse_miner_answer(
+pub fn miner_answer(
+    asked: u32,
     answer: String,
     session_json: String,
     part_json: String,
@@ -225,7 +226,8 @@ pub fn parse_miner_answer(
         let part: Part = parse(&part_json, "part")?;
         let prev: Option<Record> = parse_optional(prev_record_json.as_deref(), "record")?;
         let floor: Option<NextIds> = parse_optional(id_floor_json.as_deref(), "id floor")?;
-        to_json(&nocturne_core::parse_miner_answer(
+        to_json(&nocturne_core::miner_answer(
+            asked,
             &answer,
             prev.as_ref(),
             floor.unwrap_or_default(),
@@ -383,6 +385,15 @@ pub fn triage_settle(settle_json: String) -> napi::Result<String> {
     guarded(|| {
         let settle: TriageSettle = parse(&settle_json, "triage settle")?;
         to_json(&decisions::settle_triage(settle))
+    })
+}
+
+/// `ScopeEnd[]` JSON to `CuratorEnd` JSON: how a run ends once its Curator's scopes have.
+#[napi]
+pub fn curator_end(scopes_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let scopes: Vec<outcome::ScopeEnd> = parse(&scopes_json, "scopes")?;
+        to_json(&outcome::curator_end(&scopes))
     })
 }
 

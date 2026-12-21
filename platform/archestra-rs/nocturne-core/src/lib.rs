@@ -3,7 +3,7 @@
 //! this crate builds the prompts and applies the answers.
 //!
 //! 1. Miner: `plan_review` of a `Session` from its last `MinerCheckpoint`, a `miner_prompt` for
-//!    the part, `parse_miner_answer` into the session's `Record`.
+//!    the part, `miner_answer` into the session's `Record`.
 //! 2. Grouper: `lanes::plan_lanes` splits the run into lanes that each fit one call; a
 //!    `GrouperState` per lane puts its unseen `Entry`s into insights; `grouper::merge`
 //!    reconciles the lanes.
@@ -47,9 +47,9 @@ pub use evidence::{InsightKind, InsightQuote};
 pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
-    EntryNames, EntryNaming, HashedEntry, MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part,
-    Problem, PromptLabels, Record, SkipReason, Task, TriagePolicy, miner_prompt, name_entries,
-    parse_miner_answer, plan_review,
+    EntryNames, EntryNaming, HashedEntry, MinerAnswer, MinerCheckpoint, MinerOutcome, MinerPlan,
+    NextIds, Part, Problem, PromptLabels, Record, SkipReason, Task, TriagePolicy, miner_answer,
+    miner_prompt, name_entries, plan_review,
 };
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;

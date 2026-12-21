@@ -12,13 +12,13 @@ use nocturne_core::decisions::{
 use nocturne_core::feedback::Feedback;
 use nocturne_core::host_tools::{ToolRequest, ToolStep};
 use nocturne_core::lanes::LanePlan;
-use nocturne_core::outcome::Decision;
+use nocturne_core::outcome::{CuratorEnd, Decision, ScopeEnd};
 use nocturne_core::person::PersonAlias;
 use nocturne_core::plan::{Plan, PlanRequest, ScopeEvidence};
 use nocturne_core::run::{Command, Event, LaneProgress, RunInsight, StoredInsight};
 use nocturne_core::{
-    Entry, EntryNames, EntryNaming, HashedEntry, MinerOutcome, MinerPlan, PieceMeta, Session,
-    TriagePolicy,
+    Entry, EntryNames, EntryNaming, HashedEntry, MinerAnswer, MinerOutcome, MinerPlan, PieceMeta,
+    Session, TriagePolicy,
 };
 use nocturne_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
@@ -96,6 +96,7 @@ fn generate() -> String {
     d.visit::<MinerPlan>();
     d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();
+    d.visit::<MinerAnswer>();
     d.visit::<Event>();
     d.visit::<Command>();
     d.visit::<Entry>();
@@ -122,6 +123,8 @@ fn generate() -> String {
     d.visit::<DecisionSpec>();
     d.visit::<AnswersRequest>();
     d.visit::<AnswersOutcome>();
+    d.visit::<ScopeEnd>();
+    d.visit::<CuratorEnd>();
     d.visit::<TriageRequest>();
     d.visit::<TriagePlan>();
     d.visit::<TriageSettle>();

@@ -85,8 +85,9 @@ const minedPiece = JSON.stringify({
   first_prompt: 2,
 });
 const minedPart = JSON.stringify({ from: 0, to: 1 });
-const outcome = JSON.parse(
-  nocturne.parseMinerAnswer(
+const { settled: outcome } = JSON.parse(
+  nocturne.minerAnswer(
+    1,
     '{"tasks": [{"id": "", "did": "fixed the build", "from": ["U2", "U0"]}], "problems": []}',
     minedPiece,
     minedPart,
@@ -98,9 +99,14 @@ assert.equal(outcome.record.tasks[0].id, "t3");
 assert.deepEqual(outcome.record.tasks[0].prompts, [2]);
 assert.match(outcome.record.tasks[0].content_hash, /^[0-9a-f]{64}$/);
 assert.deepEqual(outcome.record.next_ids, { task: 4, problem: 0 });
-assert.deepEqual(JSON.parse(nocturne.parseMinerAnswer('{"skip": "finances"}', minedPiece, minedPart)), {
-  skip: "finances",
-});
+assert.deepEqual(
+  JSON.parse(nocturne.minerAnswer(1, '{"skip": "finances"}', minedPiece, minedPart)),
+  { settled: { skip: "finances" } },
+);
+assert.equal(
+  JSON.parse(nocturne.minerAnswer(1, "I cannot tell.", minedPiece, minedPart)),
+  "ask_again",
+);
 
 // --- A run: its lanes planned and asked, the one lane answered, the insights handed on
 const session = { run_id: "run-1", now: "2026-01-03", thresholds: JSON.parse(thresholds) };
@@ -508,7 +514,7 @@ assert.notEqual(nocturne.minerVersion(), nocturne.pipelineVersion());
 assert.throws(() => nocturne.minerPlan("not json"), {
   code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
 });
-assert.throws(() => nocturne.parseMinerAnswer("I cannot tell.", minedPiece, minedPart), {
+assert.throws(() => nocturne.minerAnswer(2, "I cannot tell.", minedPiece, minedPart), {
   code: "ARCHESTRA_NOCTURNE_NO_JSON",
 });
 // --- Decisions
@@ -522,7 +528,7 @@ const triage = JSON.parse(
       render_version: "r",
       rendered: "user: hi",
       kept: null,
-      may_leave_empty: true,
+      empty: { task: 3, problem: 0 },
     }),
   ),
 );
@@ -542,12 +548,22 @@ const settled = JSON.parse(
   nocturne.triageSettle(
     JSON.stringify({
       identity: triage.identity,
-      may_leave_empty: true,
+      empty: { task: 3, problem: 0 },
       answer: { answered: { answers, cost } },
     }),
   ),
 );
-assert.equal(settled.verdict, "low_signal");
+assert.equal(settled.verdict, "settled");
+assert.deepEqual(settled.outcome.record.next_ids, { task: 3, problem: 0 });
+assert.deepEqual(
+  JSON.parse(
+    nocturne.curatorEnd(JSON.stringify([{ kind: "personal_failed", why: "it ran out of time" }])),
+  ),
+  {
+    kind: "failed",
+    error: "The curator could not finish: 1 personal part: it ran out of time",
+  },
+);
 assert.throws(() => nocturne.scoreAsk("{}"), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 assert.throws(
   () =>

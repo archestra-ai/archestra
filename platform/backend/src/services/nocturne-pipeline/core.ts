@@ -56,16 +56,18 @@ export const nocturneCore = {
         prev ? JSON.stringify(prev) : undefined,
       ),
     ),
-  /** Throws when the answer holds no JSON object. */
-  parseMinerAnswer: (
+  /** The Miner's `asked`th answer to a part; throws when the last one holds no JSON object. */
+  minerAnswer: (
+    asked: number,
     answer: string,
     piece: EncodedPiece,
     part: Wire.Part,
     prev: Wire.Record | null,
     idFloor: Wire.NextIds | null,
   ) =>
-    parsed<Wire.MinerOutcome>(
-      napi.parseMinerAnswer(
+    parsed<Wire.MinerAnswer>(
+      napi.minerAnswer(
+        asked,
         answer,
         piece,
         JSON.stringify(part),
@@ -138,6 +140,9 @@ export const nocturneCore = {
     parsed<Wire.AnswersOutcome>(
       napi.parseDecisionAnswers(JSON.stringify(input)),
     ),
+  /** How a run ends once its Curator's scopes have. */
+  curatorEnd: (scopes: Wire.ScopeEnd[]) =>
+    parsed<Wire.CuratorEnd>(napi.curatorEnd(JSON.stringify(scopes))),
   triagePlan: (input: Wire.TriageRequest) =>
     parsed<Wire.TriagePlan>(napi.triagePlan(JSON.stringify(input))),
   triageSettle: (input: Wire.TriageSettle) =>

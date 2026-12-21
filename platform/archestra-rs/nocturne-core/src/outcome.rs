@@ -82,6 +82,67 @@ pub enum ScopeOutcome {
     },
 }
 
+/// How a scope of the Curator ended. `why` is in the host's own words; everyone in the
+/// organization reads it, so a person's own scope is only counted, never named.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScopeEnd {
+    Done,
+    Abstained,
+    RepoFailed { why: String },
+    PersonalFailed { why: String },
+}
+
+/// How a run ends once its Curator has.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CuratorEnd {
+    /// The run goes on; the notice says which scopes could not finish.
+    Done { notice: Option<String> },
+    /// No scope finished and one failed: the run fails.
+    Failed { error: String },
+}
+
+pub fn curator_end(scopes: &[ScopeEnd]) -> CuratorEnd {
+    let mut why: Vec<&str> = Vec::new();
+    let mut personal: Vec<&str> = Vec::new();
+    for scope in scopes {
+        match scope {
+            ScopeEnd::RepoFailed { why: words } => why.push(words),
+            ScopeEnd::PersonalFailed { why: words } => personal.push(words),
+            ScopeEnd::Done | ScopeEnd::Abstained => {}
+        }
+    }
+    let failed = why.len() + personal.len();
+    if failed == 0 {
+        return CuratorEnd::Done { notice: None };
+    }
+    let parts = match personal.len() {
+        0 => None,
+        1 => Some("1 personal part".to_owned()),
+        n => Some(format!("{n} personal parts")),
+    };
+    let mut told = BTreeSet::new();
+    personal.retain(|words| told.insert(*words));
+    let personal = parts.map(|parts| format!("{parts}: {}", personal.join(", ")));
+    why.extend(personal.as_deref());
+    let why = why.join("; ");
+    if scopes.contains(&ScopeEnd::Done) {
+        CuratorEnd::Done {
+            notice: Some(format!(
+                "The curator could not finish {failed} of {} parts: {why}",
+                scopes.len()
+            )),
+        }
+    } else {
+        CuratorEnd::Failed {
+            error: format!("The curator could not finish: {why}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -397,6 +458,36 @@ fn body(r: &Routed, score: Option<&DecisionScore>) -> Value {
 mod tests {
     use super::*;
     use crate::plan::tests::{entry, facts, insight};
+
+    #[test]
+    fn a_run_fails_when_no_scope_finished_and_else_says_which_did_not() {
+        let repo = |why: &str| ScopeEnd::RepoFailed { why: why.into() };
+        let personal = |why: &str| ScopeEnd::PersonalFailed { why: why.into() };
+        let done = |notice: Option<&str>| CuratorEnd::Done {
+            notice: notice.map(str::to_owned),
+        };
+        let failed = |error: &str| CuratorEnd::Failed {
+            error: error.into(),
+        };
+        assert_eq!(curator_end(&[]), done(None));
+        // A repository that could not be read is no failure.
+        assert_eq!(curator_end(&[ScopeEnd::Abstained]), done(None));
+        assert_eq!(
+            curator_end(&[
+                repo("repo:a at turn 2: a model call failed"),
+                ScopeEnd::Done,
+                personal("it ran out of time"),
+                personal("it ran out of time"),
+            ]),
+            done(Some(
+                "The curator could not finish 3 of 4 parts: repo:a at turn 2: a model call failed; 2 personal parts: it ran out of time"
+            ))
+        );
+        assert_eq!(
+            curator_end(&[personal("the agent stopped"), ScopeEnd::Abstained]),
+            failed("The curator could not finish: 1 personal part: the agent stopped")
+        );
+    }
 
     #[test]
     fn each_insight_without_a_change_says_why() {

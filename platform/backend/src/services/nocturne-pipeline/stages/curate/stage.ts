@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { curatorAgentSystemPrompt } from "@archestra/nocturne-rs";
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import config from "@/config";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
@@ -100,42 +101,27 @@ export async function curate(params: {
   await phase(progress.scopes.filter((scope) => scope.repo !== null));
   if (await pinRunProposals(run, progress)) await save();
   await phase(progress.scopes.filter((scope) => scope.repo === null));
-  return { notice: failureNotice(progress.scopes) };
+  const end = nocturneCore.curatorEnd(progress.scopes.map(scopeEnd));
+  if (end.kind === "failed") throw new NocturneRunError(end.error);
+  return { notice: end.notice };
 }
 
 // === internal ===
 
 const SCOPE_CONCURRENCY = 6;
 
-/**
- * What the run says of scopes the curator could not finish, or null. When
- * no scope finished and one failed, the run fails instead. Everyone in the
- * organization reads it: a repository scope is named with where and why it
- * failed, a person's own scope only counted.
- */
-function failureNotice(scopes: ScopeProgress[]): string | null {
-  const failed = scopes.flatMap((scope) =>
-    scope.outcome?.kind === "failed" ? [{ scope, outcome: scope.outcome }] : [],
-  );
-  if (failed.length === 0) return null;
-  const repo = failed.flatMap(({ scope, outcome }) =>
-    scope.repo !== null ? [repoFailureWords(scope.key, outcome)] : [],
-  );
-  const personal = failed.flatMap(({ scope, outcome }) =>
-    scope.repo === null ? [failureWords(outcome.reason)] : [],
-  );
-  const why = [
-    ...repo,
-    ...(personal.length > 0
-      ? [
-          `${personal.length} personal ${personal.length === 1 ? "part" : "parts"}: ${unique(personal).join(", ")}`,
-        ]
-      : []),
-  ].join("; ");
-  if (!scopes.some((scope) => scope.outcome?.kind === "done")) {
-    throw new NocturneRunError(`The curator could not finish: ${why}`);
+/** How the scope ended, a failure in the run's own words. */
+function scopeEnd({ key, repo, outcome }: ScopeProgress): Wire.ScopeEnd {
+  switch (outcome?.kind) {
+    case "done":
+      return { kind: "done" };
+    case "failed":
+      return repo === null
+        ? { kind: "personal_failed", why: failureWords(outcome.reason) }
+        : { kind: "repo_failed", why: repoFailureWords(key, outcome) };
+    default:
+      return { kind: "abstained" };
   }
-  return `The curator could not finish ${failed.length} of ${scopes.length} parts: ${why}`;
 }
 
 function repoFailureWords(

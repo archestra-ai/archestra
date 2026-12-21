@@ -94,8 +94,6 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 
 // === internal ===
 
-/** Calls for one part: an answer with no JSON is asked once more. */
-const ATTEMPTS = 2;
 /**
  * Transcripts streamed and parsed at once. Keeping this small bounds transient
  * RSS while 20 Miner workers await LLM calls concurrently.
@@ -200,16 +198,14 @@ export async function applyMinerAnswers(params: {
           outcomes.set(given.pieceKey, "dropped");
           continue;
         }
-        let outcome: Wire.MinerOutcome;
-        try {
-          outcome = parseAnswer(pending, given.text);
-        } catch {
+        const read = readAnswer(pending, given.text, 1);
+        if (read === "ask_again") {
           outcomes.set(given.pieceKey, "no_json");
           continue;
         }
         outcomes.set(
           given.pieceKey,
-          (await applyOutcome(session, pending, outcome))
+          (await applyOutcome(session, pending, read.settled))
             ? "applied"
             : "dropped",
         );
@@ -425,47 +421,33 @@ async function triaged(
     kept: before?.triage,
     // An empty record would erase what the stored record holds, whatever
     // the checkpoint says (a new Miner version forgets it).
-    mayLeaveEmpty: !pending.read.hasFindings,
+    empty: pending.read.hasFindings
+      ? null
+      : (pending.floor ?? prev?.next_ids ?? { task: 0, problem: 0 }),
     lease: session.lease,
     signal,
   });
   // A stopping worker applies no verdict.
   signal.throwIfAborted();
-  switch (result.verdict) {
-    case "private":
-      await applyOutcome(session, pending, { skip: "private" });
-      return null;
-    case "low_signal":
-      await applyOutcome(
-        session,
-        { ...pending, triage: result.triage },
-        {
-          record: {
-            tasks: [],
-            problems: [],
-            next_ids: pending.floor ??
-              prev?.next_ids ?? { task: 0, problem: 0 },
-          },
-        },
-      );
-      return null;
-    case "mine": {
-      if (result.asked) {
-        session.state.pieces[piece.id] = {
-          checkpoint: before?.checkpoint ?? null,
-          record: before?.record ?? null,
-          skipped: null,
-          triage: result.triage,
-        };
-        await nocturneEvidence.saveMinerState({
-          piece: pending.ref,
-          minerState: { codingSessionId: session.row.id, state: session.state },
-          lease: session.lease,
-        });
-      }
-      return { ...pending, triage: result.triage };
-    }
+  const after = { ...pending, triage: result.triage };
+  if (result.verdict === "settled") {
+    await applyOutcome(session, after, result.outcome);
+    return null;
   }
+  if (result.asked) {
+    session.state.pieces[piece.id] = {
+      checkpoint: before?.checkpoint ?? null,
+      record: before?.record ?? null,
+      skipped: null,
+      triage: result.triage,
+    };
+    await nocturneEvidence.saveMinerState({
+      piece: pending.ref,
+      minerState: { codingSessionId: session.row.id, state: session.state },
+      lease: session.lease,
+    });
+  }
+  return after;
 }
 
 function requestOf(pending: PendingReview): MinerRequest {
@@ -489,9 +471,14 @@ function hashOf(fields: string[]): string {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-/** The answer read by the core; throws when it holds no JSON object. */
-function parseAnswer(pending: PendingReview, text: string): Wire.MinerOutcome {
-  return nocturneCore.parseMinerAnswer(
+/** The `asked`th answer as the core reads it; throws when it was the last and holds no JSON. */
+function readAnswer(
+  pending: PendingReview,
+  text: string,
+  asked: number,
+): Wire.MinerAnswer {
+  return nocturneCore.minerAnswer(
+    asked,
     text,
     pending.encoded,
     pending.plan.part,
@@ -604,27 +591,20 @@ async function finishSession(
   return mined ? "succeeded" : "skipped";
 }
 
-/** The Miner's answer to one part; an answer with no JSON is asked once more. */
+/** The Miner's answer to one part, asked for as often as the core says. */
 async function answer(params: {
   ask: Ask;
   pending: PendingReview;
   signal: AbortSignal;
 }): Promise<Wire.MinerOutcome> {
-  let failure: unknown;
-  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+  for (let asked = 1; ; asked++) {
     const { text } = await params.ask({
       prompt: params.pending.prompt,
       signal: params.signal,
     });
-    try {
-      return parseAnswer(params.pending, text);
-    } catch (error) {
-      failure = error;
-    }
+    const read = readAnswer(params.pending, text, asked);
+    if (read !== "ask_again") return read.settled;
   }
-  throw new Error("The model's answer held no JSON object", {
-    cause: failure,
-  });
 }
 
 /**

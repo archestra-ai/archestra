@@ -24,6 +24,9 @@ export declare function curatorAgentSystemPrompt(scope: string): string
 /** The `Decision[]` JSON of a `DecisionsRequest` JSON: what an ended scope publishes. */
 export declare function curatorDecisions(requestJson: string): string
 
+/** `ScopeEnd[]` JSON to `CuratorEnd` JSON: how a run ends once its Curator's scopes have. */
+export declare function curatorEnd(scopesJson: string): string
+
 /**
  * The `Plan` JSON of a `PlanRequest` JSON: the scopes the Curator goes through, pinned.
  * `team_people` is `Thresholds::team_people`: the hosted team floor.
@@ -48,6 +51,13 @@ export declare function excerpt(text: string): string
 
 /** A frozen target's hash: the SHA-256 of `text`, lowercase hex (not JSON). */
 export declare function frozenTargetHash(text: string): string
+
+/**
+ * The Miner's `asked`th answer to the prompt of `part_json` of `session_json` as `MinerAnswer`
+ * JSON: `"ask_again"`, or settled as `{ "record": Record }` or `{ "skip": reason }`. A fresh review of a piece that had a record passes that
+ * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
+ */
+export declare function minerAnswer(asked: number, answer: string, sessionJson: string, partJson: string, prevRecordJson?: string | undefined | null, idFloorJson?: string | undefined | null): string
 
 /**
  * The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
@@ -77,13 +87,6 @@ export declare function nameEntries(namingJson: string): string
  * the questions asked into typed answers, or why they are malformed.
  */
 export declare function parseDecisionAnswers(requestJson: string): string
-
-/**
- * The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
- * or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
- * record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
- */
-export declare function parseMinerAnswer(answer: string, sessionJson: string, partJson: string, prevRecordJson?: string | undefined | null, idFloorJson?: string | undefined | null): string
 
 /** The `PersonAlias` JSON of a user id: how others read the person. */
 export declare function personAlias(userId: string): string

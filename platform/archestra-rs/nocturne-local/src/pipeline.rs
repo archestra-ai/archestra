@@ -43,7 +43,7 @@ use crate::local::{
 };
 use crate::score::score_proposals;
 use crate::store::types::{LandedApply, NoChange};
-use crate::store::{Store, StoreError};
+use crate::store::{Store, StoreError, new_id};
 use crate::triage::triage_piece;
 use crate::writer::{MinedRecord, RunStore, Writer, hashes_of, name_of};
 use nocturne_core::decisions::{CitedInsight, DecisionScore, PieceTriage, Triage, UnansweredCall};
@@ -571,7 +571,7 @@ async fn run_stages<L: Llm>(
         });
     }
     let session = run::Session {
-        run_id: writer.as_ref().map_or("local", |w| w.run_id()).to_owned(),
+        id_seed: new_id(),
         now: now.to_string(),
         thresholds,
     };
@@ -1268,7 +1268,7 @@ impl<L: Llm> Curation<'_, L> {
             let changes = earlier
                 .iter()
                 .flat_map(|o| o.curated().changes(self.facts, &BTreeMap::new()));
-            run_proposals(changes.map(Into::into).collect(), owner, &repos)
+            run_proposals(&changes.map(Into::into).collect::<Vec<_>>(), owner, &repos)
         });
         let snapshot = repo.and_then(|r| self.snapshots.get(r)).cloned();
         let host = Arc::new(Mutex::new(ScopeHost::new(

@@ -729,10 +729,6 @@ fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn ids(n: usize) -> Vec<String> {
-    (0..n).map(|_| new_id()).collect()
-}
-
 // ---------------------------------------------------------------------------------------------
 
 impl Store for SqliteStore {
@@ -774,10 +770,11 @@ impl Store for SqliteStore {
     }
 
     fn end_run(&self, id: &str, end: &RunEnd) -> Result<Option<Run>, StoreError> {
-        let conn = self.conn();
+        let mut conn = self.conn();
+        let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
         let tokens = end.stage_tokens.as_ref().map(to_json).transpose()?;
-        conn.execute(
+        let ended = tx.execute(
             "UPDATE nocturne_runs SET status = ?2, error = ?3, sessions_succeeded = ?4, sessions_skipped = ?5, sessions_failed = ?6,
                stage_tokens = COALESCE(?7, stage_tokens), cost_usd = COALESCE(?8, cost_usd), finished_at = ?9, updated_at = ?9,
                state = COALESCE(?10, state)
@@ -799,14 +796,15 @@ impl Store for SqliteStore {
             ],
         )
         .map_err(db)?;
-        if end.seen.is_some() {
+        if ended > 0 && end.seen.is_some() {
             // The next run reads only the last one's.
-            conn.execute(
+            tx.execute(
                 "UPDATE nocturne_runs SET state = NULL WHERE id <> ?1 AND state IS NOT NULL",
                 [id],
             )
             .map_err(db)?;
         }
+        tx.commit().map_err(db)?;
         get_run(&conn, id)
     }
 
@@ -1132,7 +1130,8 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        for i in insights {
+        let untouched = |i: &&NewInsight| i.existing && !i.revised && i.entries.is_empty();
+        for i in insights.iter().filter(|i| !untouched(i)) {
             let kept = i.existing
                 && tx
                     .query_row(
@@ -1256,8 +1255,20 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        let out = ids(proposals.len());
-        for (id, p) in out.iter().zip(proposals) {
+        let mut out = Vec::new();
+        for p in proposals {
+            let mut insights = Vec::new();
+            for InsightId(insight) in &p.insight_ids {
+                // It has a change now. One whose evidence was withdrawn meanwhile is gone.
+                let sql = "UPDATE nocturne_insights SET no_change = NULL WHERE id = ?1";
+                if tx.execute(sql, [insight]).map_err(db)? > 0 {
+                    insights.push(insight);
+                }
+            }
+            if insights.is_empty() {
+                continue;
+            }
+            let id = new_id();
             tx.execute(
                 "INSERT INTO nocturne_proposals (id, run_id, change_kind, scope, repo, target, body, sessions_n, sessions_m, citations, fingerprint, intent_key, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
@@ -1278,13 +1289,14 @@ impl Store for SqliteStore {
                 ],
             )
             .map_err(db)?;
-            for insight in &p.insight_ids {
+            for insight in insights {
                 tx.execute(
                     "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
-                    params![id, insight.0, now],
+                    params![id, insight, now],
                 )
                 .map_err(db)?;
             }
+            out.push(id);
         }
         tx.commit().map_err(db)?;
         Ok(out)

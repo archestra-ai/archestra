@@ -12,7 +12,7 @@ use nocturne_core::{MinerCheckpoint, Problem, Record};
 use nocturne_local::local::OWNER;
 use nocturne_local::store::types::{
     ApplyState, EntryRef, InsightQuote, LabelTarget, LabelValue, MinerState, NewInsight, NewRecord,
-    NewRun, OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
+    NewRun, NoChange, OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
 };
 use nocturne_local::store::{SqliteStore, Store, StoreError};
 use serde_json::json;
@@ -168,14 +168,20 @@ fn one_run_at_a_time_and_a_cut_short_run_is_failed_on_the_next_start() {
     assert_eq!(failed.status, RunStatus::Failed);
     assert_eq!(failed.error.as_deref(), Some("cut short"));
     assert!(failed.finished_at.is_some());
-    // An ended run stays ended.
-    done(&store, &first);
-    assert_eq!(
-        store.run(&first).unwrap().unwrap().status,
-        RunStatus::Failed
-    );
-    assert_eq!(run(&store).len(), 36);
-    assert_eq!(store.runs().unwrap()[0].seq, 2);
+    // An ended run stays ended, and what the last finished one saw stays with it.
+    let end = |run: &str, seen: &str| {
+        let end = RunEnd {
+            status: RunStatus::Done,
+            error: None,
+            seen: Some(vec![seen.into()]),
+            ..RunEnd::failed("")
+        };
+        store.end_run(run, &end).unwrap().unwrap()
+    };
+    let second = run(&store);
+    assert_eq!(end(&second, "second").seq, 2);
+    assert_eq!(end(&first, "first").status, RunStatus::Failed);
+    assert_eq!(store.grouper_history().unwrap().seen, ["second"]);
 }
 
 #[test]
@@ -225,6 +231,17 @@ fn a_deleted_record_is_withdrawn_and_takes_its_emptied_insight_along() {
     let kept = store.insight(&both).unwrap().unwrap();
     assert_eq!(kept.summary.description, "revised");
     assert_eq!(kept.quotes, [quote(&ids[1])]);
+    // Nor does a change for it, which keeps none of the others back.
+    let no_change = NoChange {
+        reason: "none".into(),
+        category: None,
+    };
+    store.set_no_change(&both, &no_change).unwrap();
+    let changes = [&only_a, &both].map(|id| proposal("personal", id, id));
+    let stored = store.put_proposals(&run_id, &changes).unwrap();
+    assert_eq!(stored.len(), 1);
+    let kept = store.insight(&both).unwrap().unwrap();
+    assert_eq!(kept.no_change, None);
     assert!(store.withdrawn_pieces().unwrap().contains("sess-a"));
     // Mining the same session again replaces its record, keeping its id.
     let again = store

@@ -82,14 +82,13 @@ pub struct ScopeEvidenceRequest {
     pub insights: Vec<BriefInsight>,
 }
 
-/// `runProposals`' input: what the run published so far, and the person to tell of it.
+/// `runProposals`' input: what the run published so far, and the people to tell of it, each with
+/// the repositories they worked in during the window.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RunProposalsRequest {
     pub stored: Vec<StoredChange>,
-    pub owner: String,
-    /// The repositories they worked in during the window.
-    pub repos: BTreeSet<CanonicalRepo>,
+    pub people: BTreeMap<String, BTreeSet<CanonicalRepo>>,
 }
 
 /// `curatorDecisions`' input: an ended scope and the review scores of its proposals, by

@@ -109,9 +109,9 @@ export const nocturneCore = {
     parsed<Wire.ScopeEvidence>(napi.scopeEvidence(JSON.stringify(request))),
   runSeen: (request: Wire.SeenRequest) =>
     parsed<string[]>(napi.runSeen(JSON.stringify(request))),
-  /** What a person's own scope is told the run already proposed. */
+  /** What each person's own scope is told the run already proposed. */
   runProposals: (request: Wire.RunProposalsRequest) =>
-    parsed<Wire.CuratorRunProposal[]>(
+    parsed<Record<string, Wire.CuratorRunProposal[]>>(
       napi.runProposals(JSON.stringify(request)),
     ),
   /** A rationale as a brief quotes it: one line, cut short. */

@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 
 use crate::corpus::{Day, PieceKey};
 use crate::decisions::DecisionScore;
+use crate::evidence::one_line;
 use crate::fit::Edit;
 use crate::host_tools::Receipt;
 use crate::partition::InsightId;
 use crate::plan::{RunFacts, prompts_by_piece};
-use crate::run::RunEntry;
+use crate::run::{EntryRef, RunEntry};
 use crate::sink::{ChangeKind, Destination, Fingerprint, IntentKey, Routed};
 use crate::{Audience, CanonicalRepo};
 
@@ -231,12 +232,12 @@ pub struct RunProposal {
 /// worked in its repository (`repos`); a personal one only the one person it comes from, as
 /// nobody else may read it.
 pub fn run_proposals(
-    stored: Vec<StoredChange>,
+    stored: &[StoredChange],
     owner: &str,
     repos: &BTreeSet<CanonicalRepo>,
 ) -> Vec<RunProposal> {
-    let told = stored.into_iter().filter_map(|p| {
-        let citations = p.citations.unwrap_or_default();
+    let told = stored.iter().filter_map(|p| {
+        let citations = p.citations.as_deref().unwrap_or_default();
         let reaches = match p.scope {
             Audience::Team => p.repo.as_ref().is_some_and(|r| repos.contains(r)),
             Audience::Personal => {
@@ -244,13 +245,13 @@ pub fn run_proposals(
             }
         };
         // A personal one names its repository only in its citations.
-        let cited = citations.into_iter().find_map(|c| c.canonical_repo);
+        let cited = citations.iter().find_map(|c| c.canonical_repo.as_ref());
         Some(RunProposal {
-            repo: p.repo.or(cited).filter(|_| reaches)?,
+            repo: p.repo.as_ref().or(cited).filter(|_| reaches)?.clone(),
             change: p.change_kind,
             target: match &p.body["handoff"]["title"] {
                 Value::String(title) => title.clone(),
-                _ => p.target,
+                _ => p.target.clone(),
             },
             rationale_excerpt: excerpt(p.body["rationale"].as_str().unwrap_or_default()),
         })
@@ -261,7 +262,7 @@ pub fn run_proposals(
 /// A rationale as a brief quotes it: one line, cut short.
 pub fn excerpt(text: &str) -> String {
     const CHARS: usize = 300;
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = one_line(text);
     match line.char_indices().nth(CHARS) {
         None => line,
         Some(_) => line.chars().take(CHARS - 1).chain(['…']).collect(),
@@ -310,8 +311,14 @@ impl CuratedScope {
     }
 
     pub fn changes(&self, run: &RunFacts, scores: &BTreeMap<String, DecisionScore>) -> Vec<Change> {
+        let mut pieces: BTreeMap<PieceKey, Vec<(&EntryRef, &RunEntry)>> = BTreeMap::new();
+        for e in &run.entries {
+            if let Some(at) = run.refs.get(&e.entry.id) {
+                pieces.entry(e.piece()).or_default().push((at, e));
+            }
+        }
         self.routed()
-            .map(|(key, routed)| change(run, routed, scores.get(&key)))
+            .map(|(key, routed)| change(run, &pieces, routed, scores.get(&key)))
             .collect()
     }
 }
@@ -358,28 +365,23 @@ impl ScopeOutcome {
     }
 }
 
-fn change(run: &RunFacts, r: &Routed, score: Option<&DecisionScore>) -> Change {
+/// `pieces` are the run's entries with a record, by piece.
+fn change(
+    run: &RunFacts,
+    pieces: &BTreeMap<PieceKey, Vec<(&EntryRef, &RunEntry)>>,
+    r: &Routed,
+    score: Option<&DecisionScore>,
+) -> Change {
     // The sink accepted only insights of the scope, each with its own cited pieces.
     let insights: Vec<_> = run
         .insights
         .iter()
         .filter(|i| r.insight_ids.contains(&i.id))
         .collect();
-    let cited: BTreeSet<&PieceKey> = r.citations.iter().map(|c| &c.piece_key).collect();
     let evidence: BTreeSet<&String> = insights.iter().flat_map(|i| &i.entries).collect();
-    let mut records: BTreeMap<PieceKey, (&str, &RunEntry)> = BTreeMap::new();
-    let mut behind = Vec::new();
-    for e in &run.entries {
-        let piece = e.piece();
-        let Some(at) = run.refs.get(&e.entry.id).filter(|_| cited.contains(&piece)) else {
-            continue;
-        };
-        if evidence.contains(&e.entry.id) {
-            behind.push(e);
-        }
-        records.entry(piece).or_insert((&at.record_id, e));
-    }
-    let prompts = prompts_by_piece(behind);
+    let cited = r.citations.iter().filter_map(|c| pieces.get(&c.piece_key));
+    let behind = cited.flatten().map(|(_, e)| *e);
+    let prompts = prompts_by_piece(behind.filter(|e| evidence.contains(&e.entry.id)));
     Change {
         change_kind: r.change,
         scope: r.audience,
@@ -392,7 +394,7 @@ fn change(run: &RunFacts, r: &Routed, score: Option<&DecisionScore>) -> Change {
         intent_key: r.intent_key.clone(),
         citations: (r.citations.iter())
             .filter_map(|c| {
-                let (record_id, e) = records.get(&c.piece_key)?;
+                let (at, e) = pieces.get(&c.piece_key)?.first()?;
                 let known = prompts.get(&c.piece_key).and_then(Option::as_ref);
                 Some(Citation {
                     piece_key: e.entry.session.clone(),
@@ -400,7 +402,7 @@ fn change(run: &RunFacts, r: &Routed, score: Option<&DecisionScore>) -> Change {
                     canonical_repo: c.canonical_repo.clone(),
                     day: c.day,
                     intent_prompts: known.map(|p| p.iter().map(|h| (*h).to_owned()).collect()),
-                    record_id: (*record_id).to_owned(),
+                    record_id: at.record_id.clone(),
                 })
             })
             .collect(),

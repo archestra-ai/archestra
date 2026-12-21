@@ -153,12 +153,14 @@ pub enum Run {
     },
 }
 
-/// What a run reads once: the same on every attempt.
+/// What a run reads once per attempt.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(rename = "RunSession"))]
 pub struct Session {
-    pub run_id: String,
+    /// What the ids of new insights are made from: another on every attempt, as a run that starts
+    /// over finds the insights it stored before.
+    pub id_seed: String,
     /// The UTC day the run started: windows end on it.
     pub now: String,
     pub thresholds: Thresholds,
@@ -593,9 +595,8 @@ fn one_repo<'a>(
     repos.all(|repo| repo == Some(first)).then_some(first)
 }
 
-/// The id a new insight gets: the same on every attempt of the run.
-fn new_insight_id(run_id: &str, lane: &LaneId, n: u32) -> InsightId {
-    let hex = sha256_hex(format!("{run_id}:{}:{n}", lane.0).as_bytes());
+fn new_insight_id(seed: &str, lane: &LaneId, n: u32) -> InsightId {
+    let hex = sha256_hex(format!("{seed}:{}:{n}", lane.0).as_bytes());
     InsightId(format!(
         "{}-{}-4{}-8{}-{}",
         &hex[..8],
@@ -1004,7 +1005,7 @@ impl Machine {
             let (id, existing) = match grouped.key {
                 InsightKey::Existing { id } => (id, true),
                 InsightKey::New { lane, n } => {
-                    (new_insight_id(&self.memo.session.run_id, &lane, n), false)
+                    (new_insight_id(&self.memo.session.id_seed, &lane, n), false)
                 }
             };
             insights.insert(
@@ -1163,12 +1164,9 @@ fn consolidate_task(key: &str, items: &[ConsolidateInsight]) -> Option<Call> {
 impl Prep {
     /// The records of the active insights' entries that the run has not read yet.
     fn members(&self, plan: &LanePlan) -> Vec<String> {
-        let active: BTreeSet<&InsightId> = self
-            .located
-            .iter()
-            .map(|facts| &facts.id)
-            .filter(|id| !plan.archived.contains(id))
-            .collect();
+        let archived: BTreeSet<&InsightId> = plan.archived.iter().collect();
+        let located = self.located.iter().map(|facts| &facts.id);
+        let active: BTreeSet<&InsightId> = located.filter(|id| !archived.contains(id)).collect();
         let mut read: BTreeSet<&String> = self.sampled_records.iter().collect();
         self.stored
             .iter()

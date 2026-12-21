@@ -198,7 +198,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const asked = { submit_proposal: args };
     // Files and git are read before its turn: a slow search holds up no scope.
     this.forgetFailedFacts();
-    await this.decide(asked, call);
+    await this.readAhead(asked, call);
     // Other scopes may edit the same files: their accepted edits count
     // against this one until its receipt is kept, so one submits at a time.
     const { ledgerWrites } = this.params;
@@ -211,32 +211,61 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 
   // === private ===
 
-  /** What could not be searched or read is tried again by the next call. */
+  /**
+   * What could not be searched or read is tried again by the next call; a
+   * blame is not, as it may take its whole time again.
+   */
   private forgetFailedFacts(): void {
     const { bases, git } = this.facts;
-    this.facts.git = git.filter(({ code }) => code === 0 || code === 1);
+    this.facts.git = git.filter(
+      ({ args, code }) => code === 0 || code === 1 || args[0] === "blame",
+    );
     this.facts.bases = bases.filter(
       ({ text, unfit }) => text !== null || unfit !== null,
     );
   }
 
+  /** The core's answer to a tool call, or the fact it lacks. */
+  private step(
+    asked: Wire.ToolCall,
+    call: HostToolCall,
+    found?: Partial<Wire.Facts>,
+  ): Wire.ToolStep {
+    const { scope, progress } = this.params;
+    return nocturneCore.curatorTool(
+      {
+        scope: this.tools,
+        run: progress.scopes.map((each) => each.receipts),
+        at: progress.scopes.indexOf(scope),
+        facts: {
+          ...this.facts,
+          pending_handoff: null,
+          proposed_before: null,
+          ...found,
+        },
+        turn: call.turn,
+        call_id: call.toolCallId,
+        call: asked,
+      },
+      scope.input.budgets.team_people,
+    );
+  }
+
+  /** The files and git output a call needs; what is stored is asked in its turn. */
+  private async readAhead(asked: Wire.ToolCall, call: HostToolCall) {
+    for (;;) {
+      const step = this.step(asked, call);
+      if ("done" in step || !("bases" in step.need || "git" in step.need))
+        return;
+      await this.find(step.need);
+    }
+  }
+
   /** The core's answer to a tool call, given each fact it asks for. */
   private async decide(asked: Wire.ToolCall, call: HostToolCall) {
-    const { scope, progress } = this.params;
-    const found = { pending_handoff: null, proposed_before: null };
+    const found: Partial<Wire.Facts> = {};
     for (;;) {
-      const step = nocturneCore.curatorTool(
-        {
-          scope: this.tools,
-          run: progress.scopes.map((each) => each.receipts),
-          at: progress.scopes.indexOf(scope),
-          facts: { ...this.facts, ...found },
-          turn: call.turn,
-          call_id: call.toolCallId,
-          call: asked,
-        },
-        scope.input.budgets.team_people,
-      );
+      const step = this.step(asked, call, found);
       if ("done" in step) return step.done;
       Object.assign(found, await this.find(step.need));
     }

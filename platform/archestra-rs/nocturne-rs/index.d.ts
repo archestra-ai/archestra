@@ -113,8 +113,8 @@ export declare function reviewOrder(keysJson: string): Array<number>
 export declare function runAdvance(eventJson: string, runJson?: string | undefined | null, memoJson?: string | undefined | null, vectors?: Float32Array | undefined | null): RunStep
 
 /**
- * The `CuratorRunProposal[]` JSON of a `RunProposalsRequest` JSON: what a person's own scope is
- * told the run already proposed.
+ * The `CuratorRunProposal[]` JSON by person of a `RunProposalsRequest` JSON: what each person's
+ * own scope is told the run already proposed.
  */
 export declare function runProposals(requestJson: string): string
 

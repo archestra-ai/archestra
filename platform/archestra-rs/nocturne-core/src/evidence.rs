@@ -150,6 +150,13 @@ pub struct BriefInsight {
     pub audience: Audience,
 }
 
+/// Its words a space apart. Whitespace is JavaScript's `\s`: these texts were first written there.
+pub(crate) fn one_line(text: &str) -> String {
+    let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+    let words: Vec<&str> = text.split(space).filter(|w| !w.is_empty()).collect();
+    words.join(" ")
+}
+
 /// The insights in the one order the agent meets them in, heaviest first and by id among
 /// equals, and the text of `INDEX.md` that lists them so. Deterministic, as the files are.
 pub fn brief(mut insights: Vec<BriefInsight>) -> (Vec<BriefInsight>, String) {
@@ -157,12 +164,6 @@ pub fn brief(mut insights: Vec<BriefInsight>) -> (Vec<BriefInsight>, String) {
         let heavier = b.weight.partial_cmp(&a.weight).unwrap_or(Ordering::Equal);
         heavier.then_with(|| a.facts.insight_id.cmp(&b.facts.insight_id))
     });
-    // Whitespace as JavaScript's `\s` has it: the index was first written there.
-    let one_line = |text: &str| {
-        let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
-        let words: Vec<&str> = text.split(space).filter(|w| !w.is_empty()).collect();
-        words.join(" ")
-    };
     let count = insights.len();
     let mut index = format!("# Evidence Index ({count} insights, sorted by weight desc)\n");
     for insight in &insights {

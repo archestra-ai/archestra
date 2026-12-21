@@ -109,7 +109,7 @@ assert.equal(
 );
 
 // --- A run: its lanes planned and asked, the one lane answered, the insights handed on
-const session = { run_id: "run-1", now: "2026-01-03", thresholds: JSON.parse(thresholds) };
+const session = { id_seed: "run-1", now: "2026-01-03", thresholds: JSON.parse(thresholds) };
 const task = (k) => ({ id: `t${k}`, did: "fixed the build", steps: "", contentHash: `h${k}` });
 const record = (tasks) => ({
   id: "r1",
@@ -298,12 +298,13 @@ const stored = {
   body: { rationale: "two  lines\nhere", handoff: null },
   citations: null,
 };
-const told = (repos) =>
-  JSON.parse(nocturne.runProposals(JSON.stringify({ stored: [stored], owner: "alice", repos })));
-assert.deepEqual(told([REPO]), [
-  { repo: REPO, change: "rule", target: "AGENTS.md", rationale_excerpt: "two lines here" },
-]);
-assert.deepEqual(told([]), []);
+const toTell = { stored: [stored], people: { alice: [REPO], bob: [] } };
+assert.deepEqual(JSON.parse(nocturne.runProposals(JSON.stringify(toTell))), {
+  alice: [
+    { repo: REPO, change: "rule", target: "AGENTS.md", rationale_excerpt: "two lines here" },
+  ],
+  bob: [],
+});
 assert.equal(nocturne.excerpt("two  lines\nhere"), "two lines here");
 assert.deepEqual(
   JSON.parse(

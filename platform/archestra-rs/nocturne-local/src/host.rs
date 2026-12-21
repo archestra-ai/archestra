@@ -119,8 +119,11 @@ impl ScopeHost {
         call_id.clone_into(&mut self.request.call_id);
         self.request.call = call;
         let facts = &mut self.request.facts;
-        // What could not be searched or read is tried again by the next call.
-        facts.git.retain(|run| matches!(run.code, Some(0 | 1)));
+        // What could not be searched or read is tried again by the next call; a blame is not, as
+        // it may take its whole time again.
+        facts
+            .git
+            .retain(|run| matches!(run.code, Some(0 | 1)) || run.args[0] == "blame");
         facts
             .bases
             .retain(|b| b.text.is_some() || b.unfit.is_some());

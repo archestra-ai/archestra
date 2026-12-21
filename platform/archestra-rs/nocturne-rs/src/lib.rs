@@ -3,6 +3,7 @@
 //! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use napi::bindgen_prelude::{Buffer, Float32Array};
@@ -315,17 +316,17 @@ pub fn run_seen(request_json: String) -> napi::Result<String> {
     })
 }
 
-/// The `CuratorRunProposal[]` JSON of a `RunProposalsRequest` JSON: what a person's own scope is
-/// told the run already proposed.
+/// The `CuratorRunProposal[]` JSON by person of a `RunProposalsRequest` JSON: what each person's
+/// own scope is told the run already proposed.
 #[napi]
 pub fn run_proposals(request_json: String) -> napi::Result<String> {
     guarded(|| {
         let request: RunProposalsRequest = parse(&request_json, "run proposals request")?;
-        to_json(&outcome::run_proposals(
-            request.stored,
-            &request.owner,
-            &request.repos,
-        ))
+        let told = request.people.iter().map(|(owner, repos)| {
+            let told = outcome::run_proposals(&request.stored, owner, repos);
+            (owner, told)
+        });
+        to_json(&told.collect::<BTreeMap<_, _>>())
     })
 }
 

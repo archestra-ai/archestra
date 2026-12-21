@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import { rawEmbedder } from "@/knowledge-base/embedder";
 import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
@@ -36,7 +37,7 @@ export async function group(params: {
     { ...run.lease, stage: "grouper" },
   );
   const session = {
-    run_id: run.runId,
+    id_seed: randomUUID(),
     now: run.now,
     thresholds: await run.thresholds(),
   };

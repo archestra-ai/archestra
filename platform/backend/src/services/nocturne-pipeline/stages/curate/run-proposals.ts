@@ -19,12 +19,12 @@ export async function pinRunProposals(
   );
   if (unpinned.length === 0) return false;
   const stored = await NocturneProposalModel.findStoredByRun(run.runId);
-  for (const { scope, owner } of unpinned) {
-    scope.runProposals = nocturneCore.runProposals({
-      stored,
-      owner,
-      repos: scope.repos,
-    });
-  }
+  const told = nocturneCore.runProposals({
+    stored,
+    people: Object.fromEntries(
+      unpinned.map(({ scope, owner }) => [owner, scope.repos]),
+    ),
+  });
+  for (const { scope, owner } of unpinned) scope.runProposals = told[owner];
   return true;
 }

@@ -1801,6 +1801,48 @@ describe("handleNocturneRun", () => {
     ).toEqual([]);
   });
 
+  test("a run that starts over stores its new insight beside the one it stored before, not in its place", async ({
+    world,
+    makeUser,
+  }) => {
+    await threeSessions(world);
+    await fourthSession(world, await makeUser({ name: "Carol" }));
+    const retract = await retractor(world);
+    const [alices, alicesNext, bobs, carols] = ENTRIES;
+    const group = (what: string, ids: string[]) =>
+      JSON.stringify({ new: [{ kind: "problem", what, ids }] });
+    const answers = [
+      group("First", [alices, bobs]),
+      group("Second", [alicesNext, carols]),
+    ];
+    serveModel(
+      (_, model) => (model === GROUPER_MODEL ? answers.shift() : undefined),
+      () => [FINISH],
+    );
+    let curating = false;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if (!curating && (await modelOf(request)) === MODEL) {
+          curating = true;
+          await retract();
+        }
+        return undefined;
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const insights = await db.select().from(schema.nocturneInsightsTable);
+    const links = await db.select().from(schema.nocturneInsightEntriesTable);
+    const sizes = insights.map(({ id, what }) => [
+      what,
+      links.filter(({ insightId }) => insightId === id).length,
+    ]);
+    // Bob's entry left the first one.
+    expect(Object.fromEntries(sizes)).toEqual({ First: 1, Second: 2 });
+  });
+
   // A 400 fails the call; a 429 is retried. Either way the worker no longer
   // holds the run it would mark failed, and sends nothing of Bob's again.
   test.for([

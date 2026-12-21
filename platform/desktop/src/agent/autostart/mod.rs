@@ -221,6 +221,21 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
             return Ok(false);
         }
     }
+    // A start that failed is tried again on the schedule of the updates,
+    // not at each look.
+    {
+        let failed = FAILED_STARTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (tries, last) = *failed;
+        if !crate::update::retry_due(
+            tries,
+            last.map(|at| at.elapsed()),
+            &crate::update::RETRY_WAITS,
+        ) {
+            return Ok(false);
+        }
+    }
     // An update in work stops the agent and starts the new program itself:
     // a start in between would stop the agent that the update just started.
     // The lock of the update is kept for the start (its copy then takes no
@@ -239,12 +254,25 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
         return Ok(false);
     }
     let pinned = started_pinned(home);
-    os::start(&options(home, &program, pinned.as_deref()))?;
+    let started = os::start(&options(home, &program, pinned.as_deref()));
+    let mut failed = FAILED_STARTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Err(error) = started {
+        *failed = (failed.0.saturating_add(1), Some(std::time::Instant::now()));
+        return Err(error);
+    }
+    *failed = (0, None);
     *DOWN_SINCE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     Ok(true)
 }
+
+/// The starts by [`ensure_running`] that failed one after another, and the
+/// time of the last.
+static FAILED_STARTS: std::sync::Mutex<(u32, Option<std::time::Instant>)> =
+    std::sync::Mutex::new((0, None));
 
 /// Since when [`ensure_running`] has seen the agent stopped, look after
 /// look.

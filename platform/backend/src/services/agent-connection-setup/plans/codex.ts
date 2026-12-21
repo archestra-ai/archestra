@@ -153,7 +153,7 @@ const CODEX_HEADERS_HELPER_MIN_VERSION = "0.152.0";
  * could not read is taken as new enough: Codex releases often, and leaving
  * its tools out on a guess would drop tools that work.
  */
-function hasHeadersHelper(appVersion: string | null): boolean {
+export function hasHeadersHelper(appVersion: string | null): boolean {
   return (
     appVersion === null ||
     programVersionAtLeast(appVersion, CODEX_HEADERS_HELPER_MIN_VERSION)
@@ -189,7 +189,7 @@ function addressNote(): ConnectStep {
  * refuses the same in the helper of another app). Codex then gets no
  * tools.
  */
-function gatewayHelper(params: {
+export function gatewayHelper(params: {
   platform: SetupScriptContext["platform"];
   baseUrl: string;
   mcpUrl: string;
@@ -387,7 +387,7 @@ function toolsSteps(
     },
     // A sign-in that Codex keeps for the gateway goes before the helper's
     // token, and Codex stops when it runs out: the helper is the only one.
-    ...(helper ? ownSignInSteps(mcp) : []),
+    ...(helper ? ownSignInSteps(mcp, "codex") : []),
     {
       id: "codex.mcp.notice",
       part: "tools",
@@ -409,11 +409,14 @@ function toolsSteps(
  * whether a keyring sign-in is there (`codex mcp list` reports "unknown"
  * for a gateway of the helper), so that line also says what to run.
  */
-function ownSignInSteps(mcp: SetupScriptMcpSection): ConnectStep[] {
+export function ownSignInSteps(
+  mcp: SetupScriptMcpSection,
+  appId: "codex" | "chatgpt" = "codex",
+): ConnectStep[] {
   const name = mcp.serverName;
   return [
     {
-      id: "codex.mcp.own-sign-in.file",
+      id: `${appId}.mcp.own-sign-in.file`,
       part: "tools",
       type: "command",
       argv: [
@@ -430,7 +433,7 @@ function ownSignInSteps(mcp: SetupScriptMcpSection): ConnectStep[] {
       undo: {},
     },
     {
-      id: "codex.mcp.own-sign-in",
+      id: `${appId}.mcp.own-sign-in`,
       type: "command",
       argv: ["codex", "mcp", "logout", name],
       onFailure: {

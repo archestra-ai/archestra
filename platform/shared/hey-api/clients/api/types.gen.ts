@@ -35706,7 +35706,7 @@ export type GetArchestraCliConnectManifestResponses = {
             } | {
                 kind: 'path';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'applications';
                     rel: string;
                 };
                 os?: Array<'macos' | 'linux' | 'windows'>;
@@ -59249,6 +59249,15 @@ export type GetClientConnectionPlanResponses = {
                 id: string;
                 say?: string;
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'codexModelCatalog';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    rel: string;
+                };
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
                 type: 'note';
                 level: 'ok' | 'warn' | 'info';
                 text: string;
@@ -59540,6 +59549,15 @@ export type RefreshClientConnectionPlanResponses = {
                 type: 'codexMarketplace';
                 name: string;
                 cloneUrl: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'codexModelCatalog';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
+                    rel: string;
+                };
             } | {
                 id: string;
                 say?: string;

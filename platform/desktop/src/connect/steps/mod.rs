@@ -10,6 +10,7 @@
 mod command;
 mod file_write;
 mod json;
+pub(crate) mod model_catalog;
 mod profile_block;
 pub(crate) mod toml;
 
@@ -145,6 +146,7 @@ pub(crate) fn apply(
         Action::CodexMarketplace(marketplace) => {
             super::codex_marketplace::apply(step, marketplace, cx, record)
         }
+        Action::CodexModelCatalog(catalog) => model_catalog::apply(step, catalog, cx, record),
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -245,6 +247,9 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         Action::TomlSet(set) => toml::holds(set, cx),
         Action::TomlRemove(remove) => toml::removal_holds(remove, cx),
         Action::CodexMarketplace(marketplace) => super::codex_marketplace::holds(marketplace, cx),
+        Action::CodexModelCatalog(catalog) => cx
+            .path(&catalog.path)
+            .is_ok_and(|path| model_catalog::is_direct_catalog_file(&path)),
         Action::Note(_) => true,
     }
 }

@@ -552,6 +552,66 @@ pub(super) fn auto_connect_due(
     (!waiting.is_empty()).then(|| check.clone())
 }
 
+/// How often the tray icon looks for an app that came or went while it
+/// waits for its next check: a few file checks each time.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const APPS_WATCH: Duration = Duration::from_secs(3);
+
+/// How the wait for the next check ended.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Waited {
+    /// The wait is over.
+    Due,
+    /// Something asked for a check now (a switch, a run that ended).
+    Woken,
+    /// An app was installed or removed: the check comes now, so that a new
+    /// app connects in seconds rather than at the next check.
+    AppsChanged,
+    /// The tray icon ends.
+    Ended,
+}
+
+/// Waits `wait` for the next check, or less: a wake, or an app that came
+/// or went on this computer ([`found_apps`]).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn wait_for_check(
+    woken: &std::sync::mpsc::Receiver<()>,
+    wait: Duration,
+    found: &dyn Fn() -> Vec<&'static str>,
+) -> Waited {
+    use std::sync::mpsc::RecvTimeoutError;
+    let deadline = std::time::Instant::now() + wait;
+    let before = found();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Waited::Due;
+        }
+        match woken.recv_timeout(left.min(APPS_WATCH)) {
+            Ok(()) => {
+                while woken.try_recv().is_ok() {}
+                return Waited::Woken;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Waited::Ended,
+            Err(RecvTimeoutError::Timeout) if found() != before => return Waited::AppsChanged,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// The apps of the built-in list that are on this computer, by their
+/// probes.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn found_apps(home: &Path) -> Vec<&'static str> {
+    let env = crate::connect::paths::Environment::of_this_process(home);
+    crate::connect::apps::APPS
+        .iter()
+        .filter(|app| app.is_found(&env, &crate::connect::SystemRunner))
+        .map(|app| app.id)
+        .collect()
+}
+
 /// After a check of the current deployment: the check, when the MCP bridge
 /// of the connected deployment links itself with the sign-in and the tray
 /// icon is quiet, and no try of it was made lately
@@ -743,6 +803,47 @@ impl io::Write for LazyLog {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_check_comes_at_once_when_an_app_is_installed() {
+        let (send, woken) = std::sync::mpsc::channel::<()>();
+        // Nothing changes: the wait is the whole wait.
+        let started = std::time::Instant::now();
+        let none = || Vec::new();
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_millis(200), &none),
+            Waited::Due
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        // A wake ends it at once.
+        send.send(()).expect("wake");
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &none),
+            Waited::Woken
+        );
+        // An app that comes during a long wait ends it at its next look.
+        let looks = Cell::new(0);
+        let found = || {
+            looks.set(looks.get() + 1);
+            if looks.get() > 1 {
+                vec!["chatgpt"]
+            } else {
+                Vec::new()
+            }
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &found),
+            Waited::AppsChanged
+        );
+        assert!(started.elapsed() < APPS_WATCH * 2);
+        drop(send);
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &none),
+            Waited::Ended
+        );
+    }
 
     #[test]
     fn a_start_takes_the_lock_and_leaves_the_start_at_login_of_before() {

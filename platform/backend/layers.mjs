@@ -731,6 +731,7 @@ const layerTable = [
       "src/services/active-chat-run.ts",
       "src/services/agent-connection-setup/plans/index.ts",
       "src/services/agent-connection-setup/plans/claude-code.ts",
+      "src/services/agent-connection-setup/plans/chatgpt.ts",
       "src/services/agent-connection-setup/plans/codex.ts",
       "src/services/agent-connection-setup/plans/startup-descriptor.ts",
       "src/services/agent-credential-readiness.ts",

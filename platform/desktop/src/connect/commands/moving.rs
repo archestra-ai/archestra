@@ -264,7 +264,8 @@ pub(super) fn reconnect(
             // No sign-in runs: the app says whether it holds one.
             if let Some(sign_in) = outcome.receipt.sign_in.clone() {
                 let holds = sign_in.check.as_ref().is_some_and(|check| {
-                    ask_app(engine.env, engine.runner, &outcome.receipt.paths, check) == Some(true)
+                    ask_app(engine.env, engine.runner, id, &outcome.receipt.paths, check)
+                        == Some(true)
                 });
                 let (signed_in, state, detail) = if holds {
                     (SignedIn::Done, SignInState::Done, None)

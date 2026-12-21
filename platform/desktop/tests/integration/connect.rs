@@ -468,7 +468,8 @@ pub(crate) fn app() -> AppSpec {
 pub(crate) fn app_for(client_id: &str) -> AppSpec {
     let command = match client_id {
         "claude-code" => "claude",
-        "codex" => "codex",
+        // The ChatGPT desktop app's setup runs Codex's command.
+        "codex" | "chatgpt" => "codex",
         other => panic!("no stand-in for {other}"),
     };
     AppSpec {
@@ -665,6 +666,9 @@ fn plugin_calls(plan: &Plan) -> (Vec<String>, Vec<String>) {
                 ));
                 undo.push(format!("plugin marketplace remove {name}"));
             }
+            // The stand-in has no download of its own: the catalog is the
+            // one it came with. A disconnect only removes the file.
+            Some("codexModelCatalog") => connect.push("debug models --bundled".to_owned()),
             Some("command") => {
                 let words = |argv: &Value| {
                     argv.as_array().expect("argv")[1..]
@@ -751,12 +755,12 @@ fn connect_and_disconnect(with_config_dir: bool) {
             );
         }
         let config_base = match plan.client_id.as_str() {
-            "codex" => archestra_desktop::connect::Base::CodexHome,
+            "codex" | "chatgpt" => archestra_desktop::connect::Base::CodexHome,
             _ => archestra_desktop::connect::Base::ClaudeConfigDir,
         };
         let config_home = match (plan.client_id.as_str(), &computer.config_dir) {
-            ("codex", Some(dir)) => dir.clone(),
-            ("codex", None) => computer.home().join(".codex"),
+            ("codex" | "chatgpt", Some(dir)) => dir.clone(),
+            ("codex" | "chatgpt", None) => computer.home().join(".codex"),
             _ => computer.claude_dir(),
         };
         assert_eq!(

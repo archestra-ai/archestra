@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -604,13 +604,11 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
-                    asked_apps = None;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+            let home = shared.home.clone();
+            match super::wait_for_check(&woken, wait, &|| super::found_apps(&home)) {
+                super::Waited::Woken => asked_apps = None,
+                super::Waited::Due | super::Waited::AppsChanged => {}
+                super::Waited::Ended => return,
             }
         }
     });

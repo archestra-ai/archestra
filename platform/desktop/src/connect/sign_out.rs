@@ -62,7 +62,7 @@ impl SignOut<'_> {
         let argv = sign_in.sign_out_argv()?;
         self.progress
             .event(&Event::sign_in(app, SignInState::SigningOut, None));
-        let signed_out = self.command(argv, paths, sign_in);
+        let signed_out = self.command(app, argv, paths, sign_in);
         let (state, detail) = match &signed_out {
             SignedOut::Done => (SignInState::SignedOut, None),
             SignedOut::Failed(reason) => (SignInState::SignOutFailed, Some(reason.clone())),
@@ -71,8 +71,14 @@ impl SignOut<'_> {
         Some(signed_out)
     }
 
-    fn command(&self, argv: &[String], paths: &Paths, sign_in: &SignInStatus) -> SignedOut {
-        let command_env = command_env(self.env, paths);
+    fn command(
+        &self,
+        app: &str,
+        argv: &[String],
+        paths: &Paths,
+        sign_in: &SignInStatus,
+    ) -> SignedOut {
+        let command_env = command_env(self.env, paths, app);
         let Some(program) = self.runner.find(&argv[0], &command_env) else {
             return SignedOut::Failed(format!("archestra did not find {}.", argv[0]));
         };
@@ -94,7 +100,9 @@ impl SignOut<'_> {
         }
         // The app knows better than the end of its command.
         let check = sign_in.check.as_ref();
-        if check.is_some_and(|check| ask_app(self.env, self.runner, paths, check) == Some(false)) {
+        if check
+            .is_some_and(|check| ask_app(self.env, self.runner, app, paths, check) == Some(false))
+        {
             return SignedOut::Done;
         }
         let last = lines

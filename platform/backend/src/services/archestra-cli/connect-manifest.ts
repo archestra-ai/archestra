@@ -12,6 +12,7 @@ import {
   type ConnectManifest,
   connectCommandReady,
   programAcceptsDeploymentUrl,
+  programVersionAtLeast,
 } from "@archestra/shared/connect";
 import {
   INSTALLER_CLIENT_IDS,
@@ -36,6 +37,11 @@ export async function buildConnectManifest(params: {
   platform: ConnectionSetupPlatform;
   /** The program's `<system>-<cpu>`, for the hash of its file. */
   target: string | null;
+  /**
+   * The version of the program that asks, from its `User-Agent`. Null: a
+   * browser, or a client that does not say.
+   */
+  callerVersion?: string | null;
 }): Promise<ConnectManifest> {
   const [organization, programVersion, served, appTargets] = await Promise.all([
     OrganizationModel.getFirst(),
@@ -44,6 +50,20 @@ export async function buildConnectManifest(params: {
     servedProgramService.getAppTargets(),
   ]);
   const shown = organization?.connectionShownClientIds ?? null;
+  // A plan counts only for a program that can run it: the one that asks,
+  // or else the one this deployment serves. A tray icon connects every app
+  // with a plan on its own, and one too old for an app's plan would fail
+  // at each try; for it the app is one of the Connect page, as before the
+  // plan.
+  const version = params.callerVersion ?? programVersion;
+  const runsPlan = (id: InstallerClientId) => {
+    const minimum = CONNECT_APP_MIN_PROGRAM_VERSION[id];
+    return (
+      minimum === undefined ||
+      version === null ||
+      programVersionAtLeast(version, minimum)
+    );
+  };
   return {
     format: CONNECT_FORMAT,
     ...deploymentNames(organization),
@@ -63,7 +83,7 @@ export async function buildConnectManifest(params: {
       id,
       label: INSTALLER_CLIENT_LABELS[id],
       enabled: shown === null || shown.includes(id),
-      hasPlan: Boolean(CONNECT_PLAN_BUILDERS[id]),
+      hasPlan: Boolean(CONNECT_PLAN_BUILDERS[id]) && runsPlan(id),
       revision: CONNECTION_SETUP_REVISION[id],
       minProgramVersion: CONNECT_APP_MIN_PROGRAM_VERSION[id] ?? null,
       command: CONNECT_APP_COMMAND[id],
@@ -77,6 +97,16 @@ export async function buildConnectManifest(params: {
       quitsApp: CONNECT_APP_QUITS[id] ?? false,
     })),
   };
+}
+
+/**
+ * The version in the `User-Agent` of the `archestra` program
+ * (`archestra/<version>`). Null for every other client.
+ */
+export function programVersionOfUserAgent(
+  userAgent: string | undefined,
+): string | null {
+  return /^archestra\/(\d+\.\d+\.\d+[^\s]*)/.exec(userAgent ?? "")?.[1] ?? null;
 }
 
 /**

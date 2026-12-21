@@ -25,7 +25,8 @@ A failed check stops setup with repair instructions. On Ubuntu or Debian, run `s
 3. The installer configures model routing, connects the gateway, and installs the Archestra plugin with its gateway, onboarding workflow, and selected shared skills through the native marketplace. Sign in to the gateway when asked; a separate plugin ZIP upload is unnecessary for local desktop conversations.
 4. Restart ChatGPT and start a Work task. In the [logs](/docs/insights/logs), its requests show the ChatGPT client.
 
-- The setup needs the `codex` CLI on your `PATH`. It changes `~/.codex/config.toml`, so Codex CLI on the same computer uses the same settings. Setup also needs Node.js 18 or newer, and an Archestra URL on HTTPS; plain HTTP works only on `localhost`.
+- The setup changes `~/.codex/config.toml`, so Codex CLI on the same computer uses the same settings. It needs an Archestra URL on HTTPS; plain HTTP works only on `localhost`.
+- On macOS, the [Archestra CLI](/docs/reference/archestra-cli) sets ChatGPT up with the Codex inside the ChatGPT app, so you install nothing else. On Windows, and with an Archestra version that still gives you the earlier installer, the setup needs the `codex` CLI on your `PATH`. The earlier installer also needs Node.js 18 or newer.
 - On Windows, use the Windows command also when ChatGPT runs Codex in WSL. Codex in WSL cannot read Windows Credential Manager. So while ChatGPT runs Codex in WSL, the setup signs in to the gateway with Codex's `mcp_oauth_credentials_store=file` setting. Codex then saves the sign-in in `.credentials.json` in your Codex folder, where both Codex for Windows and Codex in WSL read it.
 - Chats and dots run on OpenAI's servers and do not read these settings. Guardrails do not check them. The plugin brings your tools and skills there.
 

@@ -385,12 +385,23 @@ impl<L: LaunchServices> AppBundle<L> {
             std::fs::create_dir_all(folder)?;
         }
         if !quarantined(&self.program) {
-            // The link goes in place in one rename, as a copy would.
-            let temporary = inside.with_file_name(".archestra.link");
+            // The link goes in place in one rename, as a copy would. Its
+            // name is of this process and this call: an install and a tray
+            // icon may write the app at the same time.
+            static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let temporary = inside.with_file_name(format!(
+                ".archestra.{}.{}.link",
+                std::process::id(),
+                LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
             let _ = std::fs::remove_file(&temporary);
             match std::fs::hard_link(&self.program, &temporary) {
                 Ok(()) => {
-                    std::fs::rename(&temporary, &inside)?;
+                    let renamed = std::fs::rename(&temporary, &inside);
+                    if renamed.is_err() {
+                        let _ = std::fs::remove_file(&temporary);
+                    }
+                    renamed?;
                     return Ok(true);
                 }
                 Err(error) => tracing::info!(%error, "the app gets a copy of the program"),

@@ -129,8 +129,16 @@ pub fn start(config_path: &Path) -> Result<(), AutostartError> {
 /// [`start`] for the home folder `home`.
 pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
     let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
+    let _start = STARTING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     os::start(&options(home, &current_program, config_path))
 }
+
+/// One start of `archestra` in the background at a time in this process:
+/// the tray icon starts it from two threads (its start of the MCP bridge,
+/// and [`ensure_running`]), and two starts at once would stop each other's.
+static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The tray icon: `archestra` in the background, which updates the program,
 /// runs while the tray icon does. It starts from the installed program when
@@ -138,25 +146,27 @@ pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
 /// stop it in the middle of a tool call. `true`: it was started.
 pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
     let program = crate::layout::program_path(home);
+    // A start in work in this process: it is the one.
+    let _start = match STARTING.try_lock() {
+        Ok(start) => start,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+    };
     if !program.is_file() || os::status(home)?.running {
         return Ok(false);
     }
     // An update in work stops `archestra` in the background and starts the
-    // new program itself: this waits for none, and a start in between
-    // would stop the one the update just started. With the lock, it looks
-    // again, as the update may have ended meanwhile.
-    let lock = match crate::update::UpdateLock::try_acquire(home) {
-        Ok(Some(lock)) => lock,
+    // new program itself: a start in between would stop the one that the
+    // update just started. The lock of the update only tells whether one
+    // is in work; it is not kept, as the start takes it for its copy.
+    match crate::update::UpdateLock::try_acquire(home) {
+        Ok(Some(_free)) => {}
         Ok(None) => return Ok(false),
         Err(error) => {
             tracing::info!(%error, "the lock of the update");
             return Ok(false);
         }
-    };
-    if os::status(home)?.running {
-        return Ok(false);
     }
-    let _lock = lock;
     os::start(&options(
         home,
         &program,
@@ -211,8 +221,11 @@ fn options<'a>(home: &'a Path, current_program: &'a Path, config_path: &'a Path)
         home,
         current_program,
         config_path,
+        // The `PATH` of the user's shell where this process asked for it
+        // (the tray icon, which the OS started with a short one), else its
+        // own.
         #[cfg(unix)]
-        search_path: std::env::var_os("PATH"),
+        search_path: crate::user_path::path().or_else(|| std::env::var_os("PATH")),
     }
 }
 
@@ -556,7 +569,7 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
         tracing::info!("a newer archestra is installed: it stays");
         return Ok(program);
     }
-    match crate::connect::install::replace_program(current_program, &program) {
+    match crate::connect::install::replace_installed(home, current_program) {
         Ok(()) => Ok(program),
         Err(source) => Err(AutostartError::CopyProgram {
             path: program,

@@ -167,7 +167,7 @@ pub fn install_from(
             on_path_now: false,
         });
     }
-    replace_program(current, &target)?;
+    replace_installed(home, current)?;
     // The program works without it: the shell functions use its full path.
     let on_path_now = shell_path::add(home)
         .inspect_err(|error| tracing::warn!(%error, "archestra is not on the PATH"))
@@ -238,6 +238,17 @@ fn newly_on_path(added: &shell_path::Added) -> bool {
 pub(crate) fn runs_in_the_background(home: &Path) -> bool {
     autostart::status_at(home).is_ok_and(|status| status.running)
         && update::archestra_url(home).is_some()
+}
+
+/// Puts `from` in place of the installed program of `home`
+/// ([`replace_program`]). On macOS the app of this user, where there is
+/// one, runs the new program from then on: its program is a hard link to
+/// the file that this replaces.
+pub(crate) fn replace_installed(home: &Path, from: &Path) -> io::Result<()> {
+    replace_program(from, &layout::program_path(home))?;
+    #[cfg(target_os = "macos")]
+    crate::tray::launcher::refresh_app(home);
+    Ok(())
 }
 
 /// Puts the program file `from` in the place of the installed program.

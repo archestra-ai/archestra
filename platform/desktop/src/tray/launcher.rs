@@ -401,7 +401,10 @@ impl<L: LaunchServices> AppBundle<L> {
         if let Some(folder) = inside.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        if !quarantined(&self.program) {
+        // The file itself: a link at the installed path (a developer's
+        // build) would point nowhere from inside the app.
+        let program = std::fs::canonicalize(&self.program).unwrap_or_else(|_| self.program.clone());
+        if !quarantined(&program) {
             // The link goes in place in one rename, as a copy would. Its
             // name is of this process and this call: an install and a tray
             // icon may write the app at the same time.
@@ -412,7 +415,7 @@ impl<L: LaunchServices> AppBundle<L> {
                 LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             let _ = std::fs::remove_file(&temporary);
-            match std::fs::hard_link(&self.program, &temporary) {
+            match std::fs::hard_link(&program, &temporary) {
                 Ok(()) => {
                     // A rename onto the same file (another process linked
                     // it first) does nothing: the temporary name goes too.

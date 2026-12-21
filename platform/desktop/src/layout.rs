@@ -101,8 +101,8 @@ pub fn bridge_config_path(home: &Path) -> PathBuf {
 }
 
 /// The config file that the last `archestra bridge start` pinned the
-/// MCP bridge to: a start again by an install or the tray icon runs the
-/// MCP bridge of that file too.
+/// MCP bridge to: a start again by the tray icon runs the MCP bridge of
+/// that file too, until an install, a connect or a switch of the context.
 pub fn bridge_started_config_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("started-config")
 }

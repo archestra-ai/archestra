@@ -150,6 +150,7 @@ fn session_text(cwd: &Path, day: &str) -> String {
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
     ChatReply {
         content: content.to_owned(),
+        finish_reason: None,
         tool_calls,
         usage: Usage {
             input_tokens: 100,
@@ -196,43 +197,37 @@ fn submit(id: &str, insight: &str, target: Value, line: &str) -> WireToolCall {
     )
 }
 
-/// Every `s<n>:<t|p><n>` entry id the text names, in order, each once.
+/// Every `<session>:<t|p><n>` entry id the text names, in order, each once.
 fn entry_ids(text: &str) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    let bytes = text.as_bytes();
-    let digits = |from: usize| {
-        bytes[from..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count()
-    };
-    let mut i = 0;
-    while i < bytes.len() {
-        let piece = match bytes[i] == b's' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            true => digits(i + 1),
-            false => 0,
-        };
-        let colon = i + 1 + piece;
-        let kind = colon + 1;
-        let fits = piece > 0
-            && bytes.get(colon) == Some(&b':')
-            && matches!(bytes.get(kind), Some(b't' | b'p'));
-        let n = match fits {
-            true => digits(kind + 1),
-            false => 0,
-        };
-        if n == 0 {
-            i += 1;
-            continue;
+    for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_~:-".contains(c))) {
+        let numbered = token.rsplit_once(':').is_some_and(|(session, entry)| {
+            let n = entry.strip_prefix(['t', 'p']).unwrap_or_default();
+            !session.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+        });
+        if numbered && !ids.iter().any(|known| known == token) {
+            ids.push(token.to_owned());
         }
-        let end = kind + 1 + n;
-        let id = &text[i..end];
-        if !ids.iter().any(|known| known == id) {
-            ids.push(id.to_owned());
-        }
-        i = end;
     }
     ids
+}
+
+/// The id of the insight the Curator's messages list as `what`.
+fn insight_id(request: &ChatRequest, what: &str) -> String {
+    let text: String = request
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            WireMessage::User { content } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    let before = &text[..text.find(what).unwrap_or(0)];
+    let id = before
+        .rsplit("insight_id")
+        .next()
+        .and_then(|rest| rest.split('"').nth(2));
+    id.unwrap_or_default().replace('\\', "")
 }
 
 impl FakeModel {
@@ -296,22 +291,26 @@ impl FakeModel {
                     .iter()
                     .filter(|m| matches!(m, WireMessage::Assistant { .. }))
                     .count();
+                let (first, second) = (
+                    insight_id(&request, "tests need strict mode"),
+                    insight_id(&request, "strict mode is set by hand"),
+                );
                 let repo_file = json!({"kind": "repo_file", "rel_path": "AGENTS.md"});
                 let rule = json!({"kind": "personal_rule"});
                 let next = match (personal, turn) {
                     (false, 0) => resolve("r1", repo_file),
-                    (false, 1) => submit("r2", "I001", repo_file, REPO_LINE),
+                    (false, 1) => submit("r2", &first, repo_file, REPO_LINE),
                     (false, _) => call(
                         "r3",
                         "finish_curation",
                         json!({"skipped": [{
-                            "insight_id": "I002",
+                            "insight_id": second,
                             "category": "no_matching_sink",
                             "detail": "no repository file carries a habit of one shell",
                         }]}),
                     ),
                     (true, 0) => resolve("p1", rule),
-                    (true, 1) => submit("p2", "I002", rule, PERSONAL_LINE),
+                    (true, 1) => submit("p2", &second, rule, PERSONAL_LINE),
                     (true, _) => call("p3", "finish_curation", json!({"skipped": []})),
                 };
                 reply("", vec![next])
@@ -326,8 +325,7 @@ mod tests {
 
     #[test]
     fn the_grouper_prompt_s_entry_ids_are_found_once_each() {
-        let prompt =
-            r#"[{"id":"s0:p0"},{"id":"s12:t3"}] s0:p0 again; s1:x0 is none, ss1:p0 neither"#;
-        assert_eq!(entry_ids(prompt), ["s0:p0", "s12:t3"]);
+        let prompt = r#"[{"id":"sess-a:p0"},{"id":"0a1b2c3d~2:t3"}] sess-a:p0 again; s1:x0 and :p0 are none"#;
+        assert_eq!(entry_ids(prompt), ["sess-a:p0", "0a1b2c3d~2:t3"]);
     }
 }

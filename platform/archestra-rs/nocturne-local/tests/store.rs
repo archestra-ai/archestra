@@ -115,10 +115,14 @@ fn scored(proposal: NewProposal, weight: f64, review_score: f64) -> NewProposal 
 }
 
 fn insight(store: &SqliteStore, run: &str, records: &[String]) -> String {
+    let id = nocturne_local::store::new_id();
     store
         .put_insights(
             run,
             &[NewInsight {
+                id: id.clone(),
+                existing: false,
+                revised: false,
                 what: "tests need strict mode".into(),
                 kind: "problem".into(),
                 description: String::new(),
@@ -132,8 +136,8 @@ fn insight(store: &SqliteStore, run: &str, records: &[String]) -> String {
                     .collect(),
             }],
         )
-        .unwrap()
-        .remove(0)
+        .unwrap();
+    id
 }
 
 #[test]
@@ -388,10 +392,14 @@ fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
         entry_id: "p0".into(),
         text: "use strict mode".into(),
     };
-    let both = store
+    let both = "insight-both".to_owned();
+    store
         .put_insights(
             &run_id,
             &[NewInsight {
+                id: both.clone(),
+                existing: false,
+                revised: false,
                 what: "tests need strict mode".into(),
                 kind: "problem".into(),
                 description: String::new(),
@@ -405,8 +413,7 @@ fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
                     .collect(),
             }],
         )
-        .unwrap()
-        .remove(0);
+        .unwrap();
     let only_a = insight(&store, &run_id, &ids[..1]);
 
     store.withdraw_piece("sess-a", "skipped").unwrap();

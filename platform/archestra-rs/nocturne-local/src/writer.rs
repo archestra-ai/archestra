@@ -1,6 +1,6 @@
 //! What a run writes to its store as each stage ends: the records after mining, the insights
 //! after grouping, each scope's proposals and trajectory as the scope ends. A run cut short keeps
-//! what it finished. The run's own ids (`s0:p0`, `I001`) become the stored rows' ids here.
+//! what it finished.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,12 +12,14 @@ use serde_json::{Value, json};
 
 use crate::host::Proposal;
 use crate::local::OWNER;
+use crate::pipeline::kind_name;
 use crate::store::types::{
     Citation, EntryRef, InsightQuote, NewInsight, NewProposal, NewRecord, NoChange, StoredProblem,
     StoredTask,
 };
 use crate::store::{Store, StoreError};
 use nocturne_core::decisions::Triage;
+use nocturne_core::run::{Base, RunInsight};
 
 /// The store a run writes to, and the run's row in it.
 #[derive(Clone)]
@@ -33,8 +35,6 @@ pub(crate) struct Writer {
     records: BTreeMap<usize, String>,
     /// A cited piece's record, by its key (the session id).
     pieces: BTreeMap<String, String>,
-    /// A stored insight's id, by the run's id (`I001`).
-    insights: BTreeMap<String, String>,
 }
 
 /// One mined piece as the writer stores it.
@@ -53,25 +53,8 @@ pub(crate) struct MinedRecord<'a> {
     pub prompt_hashes: &'a BTreeMap<u32, String>,
 }
 
-/// One insight of the run as the writer stores it: its entries by the run's entry ids.
-pub(crate) struct RunInsight<'a> {
-    pub id: &'a str,
-    pub kind: &'a str,
-    pub what: &'a str,
-    pub description: &'a str,
-    pub quotes: &'a [nocturne_core::InsightQuote],
-    /// `s<piece index>:<entry id>`.
-    pub entries: &'a [String],
-}
-
 fn optional(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_owned())
-}
-
-/// `s3:p0` as the piece index and the entry's id in its record.
-fn split_entry(id: &str) -> Option<(usize, &str)> {
-    let (piece, entry) = id.split_once(':')?;
-    Some((piece.strip_prefix('s')?.parse().ok()?, entry))
 }
 
 impl Writer {
@@ -80,7 +63,6 @@ impl Writer {
             target,
             records: BTreeMap::new(),
             pieces: BTreeMap::new(),
-            insights: BTreeMap::new(),
         }
     }
 
@@ -144,49 +126,52 @@ impl Writer {
         self.target.store.withdraw_piece(piece_key, "skipped")
     }
 
-    fn entry_ref(&self, id: &str) -> Option<EntryRef> {
-        let (piece, entry) = split_entry(id)?;
-        Some(EntryRef {
-            record_id: self.records.get(&piece)?.clone(),
-            entry_id: entry.to_owned(),
-        })
+    /// The stored id of the record of the piece at `index` in the run.
+    pub fn record_id(&self, index: usize) -> Option<&str> {
+        self.records.get(&index).map(String::as_str)
     }
 
-    pub fn insights(&mut self, insights: &[RunInsight<'_>]) -> Result<(), StoreError> {
+    /// Stores the insights the Grouper left, by the record entries `base` names: an earlier
+    /// insight gets only the entries this run added to it.
+    pub fn insights(&mut self, base: &Base, insights: &[RunInsight]) -> Result<(), StoreError> {
+        for entry in &base.entries {
+            if let Some(at) = base.refs.get(&entry.entry.id) {
+                self.pieces
+                    .insert(entry.entry.session.clone(), at.record_id.clone());
+            }
+        }
         let rows: Vec<NewInsight> = insights
             .iter()
             .map(|i| NewInsight {
-                what: i.what.to_owned(),
-                kind: i.kind.to_owned(),
-                description: i.description.to_owned(),
+                id: i.id.0.clone(),
+                existing: i.existing,
+                revised: i.revised,
+                what: i.what.clone(),
+                kind: kind_name(i.kind).to_owned(),
+                description: i.description.clone(),
                 quotes: i
                     .quotes
                     .iter()
                     .filter_map(|q| {
-                        let at = self.entry_ref(&q.entry)?;
+                        let at = base.refs.get(&q.entry)?;
                         Some(InsightQuote {
-                            record_id: at.record_id,
-                            entry_id: at.entry_id,
+                            record_id: at.record_id.clone(),
+                            entry_id: at.entry_id.clone(),
                             text: q.text.clone(),
                         })
                     })
                     .collect(),
-                entries: i.entries.iter().filter_map(|e| self.entry_ref(e)).collect(),
+                entries: if i.existing { &i.added } else { &i.entries }
+                    .iter()
+                    .filter_map(|e| base.refs.get(e))
+                    .map(|at| EntryRef {
+                        record_id: at.record_id.clone(),
+                        entry_id: at.entry_id.clone(),
+                    })
+                    .collect(),
             })
             .collect();
-        let ids = self.target.store.put_insights(&self.target.run_id, &rows)?;
-        for (i, id) in insights.iter().zip(ids) {
-            self.insights.insert(i.id.to_owned(), id);
-        }
-        Ok(())
-    }
-
-    /// The stored id of a run's insight, or the run's id when it was not stored.
-    pub fn insight_id(&self, run_id: &str) -> String {
-        self.insights
-            .get(run_id)
-            .cloned()
-            .unwrap_or_else(|| run_id.to_owned())
+        self.target.store.put_insights(&self.target.run_id, &rows)
     }
 
     pub fn proposals(&self, proposals: &[Proposal]) -> Result<(), StoreError> {
@@ -220,19 +205,12 @@ impl Writer {
                 .collect(),
             fingerprint: r.fingerprint.0.clone(),
             intent_key: r.intent_key.0.clone(),
-            insight_ids: r
-                .insight_ids
-                .iter()
-                .filter_map(|i| self.insights.get(&i.0).cloned())
-                .collect(),
+            insight_ids: r.insight_ids.iter().map(|i| i.0.clone()).collect(),
         }
     }
 
     pub fn no_change(&self, run_insight: &str, why: &NoChange) -> Result<(), StoreError> {
-        match self.insights.get(run_insight) {
-            Some(id) => self.target.store.set_no_change(id, why),
-            None => Ok(()),
-        }
+        self.target.store.set_no_change(run_insight, why)
     }
 }
 
@@ -318,17 +296,4 @@ pub(crate) fn hashes_of(hashes: &BTreeMap<u32, String>, positions: &[u32]) -> Ve
     found
         .map(|f| f.into_iter().cloned().collect())
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_entry_id_names_its_piece_and_its_id_in_the_record() {
-        assert_eq!(split_entry("s12:p3"), Some((12, "p3")));
-        for bad in ["12:p3", "s:p3", "sx:p3", "p3"] {
-            assert_eq!(split_entry(bad), None, "{bad}");
-        }
-    }
 }

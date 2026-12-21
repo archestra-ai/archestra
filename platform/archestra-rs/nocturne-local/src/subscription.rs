@@ -493,6 +493,7 @@ fn claude_reply(output: &Output, turn: bool) -> Result<ChatReply, LlmError> {
     };
     Ok(ChatReply {
         content,
+        finish_reason: None,
         tool_calls,
         usage,
     })
@@ -543,6 +544,7 @@ fn codex_reply(output: &Output, answer: String, turn: bool) -> Result<ChatReply,
     };
     Ok(ChatReply {
         content,
+        finish_reason: None,
         tool_calls,
         usage,
     })

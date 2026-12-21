@@ -264,13 +264,14 @@ pub fn run_end(
                 CuratorNotice::Failed(why) => (RunStatus::Failed, Some(why)),
             };
             RunEnd {
-                status,
                 error,
                 sessions_succeeded: n(c.records),
                 sessions_skipped: n(c.skipped_private + c.pieces_too_short),
                 sessions_failed: n(c.miner_failures),
                 stage_tokens: None,
                 cost_usd: None,
+                seen: (status == RunStatus::Done).then(|| run.seen.clone()),
+                status,
             }
         }
         Err(RunError::Stopped) => RunEnd::failed(STOPPED),

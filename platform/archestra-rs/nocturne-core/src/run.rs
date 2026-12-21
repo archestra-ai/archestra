@@ -508,7 +508,11 @@ impl Base {
                     EntryRef {
                         record_id: record.id.clone(),
                         entry_id: row.id.clone(),
-                        content_hash: row.content_hash.clone(),
+                        // A host that keeps no hash of its own gets the entry's.
+                        content_hash: match row.content_hash.as_str() {
+                            "" => entry.content_hash.0.clone(),
+                            kept => kept.to_owned(),
+                        },
                     },
                 );
                 if sampled.contains(&record.id) {
@@ -520,6 +524,19 @@ impl Base {
                 });
             }
         }
+    }
+
+    /// What a finished run keeps of the entries runs went through so far: `prior`, and the
+    /// run's own whose record still `stands`.
+    pub fn seen(&self, prior: Vec<String>, stands: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut seen = prior;
+        let mut known: BTreeSet<String> = seen.iter().cloned().collect();
+        for entry in self.sampled.iter().filter_map(|id| self.refs.get(id)) {
+            if stands(&entry.record_id) && known.insert(entry.seen_key()) {
+                seen.push(entry.seen_key());
+            }
+        }
+        seen
     }
 
     fn by_id(&self) -> HashMap<&str, &Entry> {

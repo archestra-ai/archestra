@@ -131,6 +131,18 @@ pub struct RunEnd {
     /// `{"miner": {"input": n, "output": n}, ...}`.
     pub stage_tokens: Option<Value>,
     pub cost_usd: Option<f64>,
+    /// The record entries runs went through so far (`recordId:entryId:contentHash`), which
+    /// the next run's Grouper shows as earlier ones; none for a run that did not finish.
+    pub seen: Option<Vec<String>>,
+}
+
+/// What a run's Grouper starts from besides the run's own records: every insight, the oldest
+/// first, where and when their records are, and what the last finished run kept as seen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GrouperHistory {
+    pub stored: Vec<nocturne_core::run::InsightRow>,
+    pub places: Vec<nocturne_core::run::Place>,
+    pub seen: Vec<String>,
 }
 
 impl RunEnd {
@@ -143,6 +155,7 @@ impl RunEnd {
             sessions_failed: None,
             stage_tokens: None,
             cost_usd: None,
+            seen: None,
         }
     }
 }
@@ -358,6 +371,11 @@ pub struct InsightQuote {
 /// What a run writes for one insight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewInsight {
+    pub id: String,
+    /// An insight of an earlier run: it gets `entries` added, and its `description` and
+    /// `quotes` when `revised`.
+    pub existing: bool,
+    pub revised: bool,
     pub what: String,
     /// `problem` or `chore`.
     pub kind: String,

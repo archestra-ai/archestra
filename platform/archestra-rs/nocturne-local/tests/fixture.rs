@@ -124,6 +124,7 @@ fn session_saying(path: &Path, cwd: &Path, day: &str, prompts: [&str; 2]) {
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
     ChatReply {
         content: content.to_owned(),
+        finish_reason: None,
         tool_calls,
         usage: Usage {
             input_tokens: 100,
@@ -215,8 +216,8 @@ impl Llm for Scripted {
                         "kind": "problem",
                         "what": INSIGHT,
                         "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
-                        "quotes": ["s0:p0"],
-                        "ids": ["s0:p0", "s1:p0"],
+                        "quotes": ["sess-a:p0"],
+                        "ids": ["sess-a:p0", "sess-b:p0"],
                     }]})
                     .to_string(),
                     vec![],
@@ -240,13 +241,14 @@ impl Llm for Scripted {
                 assert_eq!(self.written("insights.json")[0]["what"], json!(INSIGHT));
                 let brief = &self.written(&format!("{scope}/input.json"))["insights"][0];
                 // The brief indexes the insight; its entries are only in the evidence file.
+                let id = insight_of(&self.written("insights.json"));
                 assert_eq!(
                     brief["evidence_file"],
-                    json!("/evidence/I001.md"),
+                    json!(format!("/evidence/{id}.md")),
                     "{brief}"
                 );
                 assert!(brief.get("evidence").is_none(), "{brief}");
-                assert!(self.out.join(format!("{scope}/evidence/I001.md")).is_file());
+                assert!(self.out.join(format!("{scope}/evidence/{id}.md")).is_file());
                 if *turn > 1 {
                     let earlier = self.written(&format!("{scope}/turn-{:03}.json", *turn - 1));
                     assert!(earlier["reply"]["tool_calls"].is_array());
@@ -280,7 +282,10 @@ impl Llm for Scripted {
                     .get(*turn - 1)
                     .cloned()
                     .unwrap_or_else(|| call("done", "finish_curation", json!({"skipped": []})));
-                reply("", vec![next])
+                // A script names the run's one insight `I001`: its id is the run's to give.
+                let arguments = serde_json::to_string(&next.arguments).unwrap();
+                let arguments = serde_json::from_str(&arguments.replace("I001", &id)).unwrap();
+                reply("", vec![WireToolCall { arguments, ..next }])
             }
         };
         Ok(answer)
@@ -288,6 +293,11 @@ impl Llm for Scripted {
 }
 
 const CITES: [&str; 2] = ["sess-a", "sess-b"];
+
+/// The id the run gave its one insight, from its `insights.json` or its report.
+fn insight_of(insights: &Value) -> String {
+    insights[0]["id"].as_str().unwrap().to_owned()
+}
 
 fn resolve(id: &str, target: Value) -> WireToolCall {
     call(
@@ -558,8 +568,9 @@ async fn min_people_one_sends_what_the_repository_could_not_place_to_the_persona
         json!("no_matching_sink")
     );
     let personal = &scopes[1];
-    assert_eq!(personal["carried"], json!(["I001"]));
-    assert_eq!(personal["insights"], json!(["I001"]));
+    let id = insight_of(&report["insights"]);
+    assert_eq!(personal["carried"], json!([id]));
+    assert_eq!(personal["insights"], json!([id]));
     assert_eq!(personal["failure"], Value::Null, "{personal}");
     assert_eq!(
         personal["routed"][0]["audience"],
@@ -570,7 +581,7 @@ async fn min_people_one_sends_what_the_repository_could_not_place_to_the_persona
     // Skipped by the repository and routed by the person's own setup: not a skip.
     assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(0));
     let evidence = out.join(format!("curator/{}/evidence", slug("personal")));
-    assert!(evidence.join("I001.md").is_file());
+    assert!(evidence.join(format!("{id}.md")).is_file());
     for piece in ["sess-a", "sess-b"] {
         assert!(
             evidence.join(format!("pieces/{piece}.md")).is_file(),
@@ -1065,7 +1076,11 @@ async fn a_bad_label_is_fed_back_and_holds_the_same_change_back_on_the_next_run(
     ] {
         assert!(rejected.contains(&item), "{input}");
     }
-    assert_eq!(input["dismissed_insight_keys"], json!(["I001"]), "{input}");
+    assert_eq!(
+        input["dismissed_insight_keys"],
+        json!([insight.id]),
+        "{input}"
+    );
     // The repository scope's own proposals landed none: the applied one is the person's.
     assert_eq!(input["merged_proposals"], json!([]), "{input}");
     assert_eq!(second.counts.proposals_routed, 0, "{:?}", second.scopes);

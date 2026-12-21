@@ -517,6 +517,11 @@
       "name": "updated_at",
       "type": "text",
       "notNull": true
+    },
+    {
+      "name": "state",
+      "type": "text",
+      "notNull": false
     }
   ],
   "nocturne_settings": [

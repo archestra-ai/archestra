@@ -13,10 +13,11 @@ use std::collections::BTreeSet;
 
 pub use sqlite::SqliteStore;
 use types::{
-    Apply, ApplyState, BadLabel, Discoveries, InsightDetail, InsightSummary, LabelTarget,
-    LabelValue, LabelWithTarget, LandedApply, NewInsight, NewProposal, NewRecord, NewRun, NewTurn,
-    NoChange, OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record, RecordSummary, Run,
-    RunEnd, RunProgress, SettingsFields, StoredSettings, Trajectory, TrajectorySummary,
+    Apply, ApplyState, BadLabel, Discoveries, GrouperHistory, InsightDetail, InsightSummary,
+    LabelTarget, LabelValue, LabelWithTarget, LandedApply, NewInsight, NewProposal, NewRecord,
+    NewRun, NewTurn, NoChange, OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record,
+    RecordSummary, Run, RunEnd, RunProgress, SettingsFields, StoredSettings, Trajectory,
+    TrajectorySummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -61,11 +62,13 @@ pub trait Store: Send + Sync {
     /// Writes the records, replacing those of the same sessions; returns their ids in order.
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError>;
     /// Writes the run's insights with their entries; returns their ids in order.
-    fn put_insights(
-        &self,
-        run_id: &str,
-        insights: &[NewInsight],
-    ) -> Result<Vec<String>, StoreError>;
+    fn grouper_history(&self) -> Result<GrouperHistory, StoreError>;
+    /// The records with these ids, as a run's Grouper reads them.
+    fn run_records(&self, ids: &[String])
+    -> Result<Vec<nocturne_core::run::RecordRow>, StoreError>;
+    /// Stores the run's insights under their ids: a new one whole, an earlier one's added
+    /// entries and what the run revised of it.
+    fn put_insights(&self, run_id: &str, insights: &[NewInsight]) -> Result<(), StoreError>;
     /// Opens a curator scope's trajectory; returns its id.
     fn open_trajectory(&self, run_id: &str, scope_key: &str) -> Result<String, StoreError>;
     fn add_turn(&self, trajectory_id: &str, turn: &NewTurn) -> Result<(), StoreError>;

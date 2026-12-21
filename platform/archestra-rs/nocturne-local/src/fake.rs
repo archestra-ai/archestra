@@ -3,20 +3,22 @@
 //! `tests/fixture.rs`, made to stand on its own: it reads the entry ids from the Grouper's prompt
 //! and the turn from the conversation, so it keeps no state between calls.
 //!
-//! Over `seed`'s home it gives two insights from two sessions in one repository: the repository
-//! scope routes the first to the repository's AGENTS.md and leaves the second to the person's own
-//! setup, which routes it to `~/.claude/CLAUDE.md`.
+//! Over `seed`'s home it gives two insights from two sessions in one repository: its scope routes
+//! the first to the repository's AGENTS.md and the second to the person's own
+//! `~/.claude/CLAUDE.md`. In the person's scope, where they go when the repository has no
+//! checkout, it routes the second the same way and skips the first.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use nocturne_core::plan::piece_id;
 use nocturne_core::{AgentScope, curator_agent_system_prompt};
 use nocturne_curator_agent::ipc::{WireMessage, WireToolCall};
 use serde_json::{Value, json};
 
 use crate::llm::{ChatReply, ChatRequest, LlmError, Stage, Usage};
-use crate::local::today;
+use crate::local::{OWNER, today};
 
 /// The sessions `seed` writes, which the script cites.
 pub const SESSIONS: [&str; 2] = ["nocturne-demo-a", "nocturne-demo-b"];
@@ -173,11 +175,16 @@ fn call(id: &str, name: &str, arguments: Value) -> WireToolCall {
     }
 }
 
+/// The seeded sessions as the Curator's evidence names them.
+fn citations() -> [String; 2] {
+    SESSIONS.map(|session| piece_id(OWNER, session).0)
+}
+
 fn resolve(id: &str, target: Value) -> WireToolCall {
     call(
         id,
         "resolve_target",
-        json!({"target": target, "citations": SESSIONS}),
+        json!({"target": target, "citations": citations()}),
     )
 }
 
@@ -190,7 +197,7 @@ fn submit(id: &str, insight: &str, target: Value, line: &str) -> WireToolCall {
             "change": "rule",
             "target": target,
             "edits": [{"old": "", "new": format!("{line}\n")}],
-            "citations": SESSIONS,
+            "citations": citations(),
             "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
             "rationale": "Both sessions reran the suite in strict mode by hand.",
         }),
@@ -297,21 +304,31 @@ impl FakeModel {
                 );
                 let repo_file = json!({"kind": "repo_file", "rel_path": "AGENTS.md"});
                 let rule = json!({"kind": "personal_rule"});
+                let accepted = |submit: &str| {
+                    request.messages.iter().any(|m| {
+                        matches!(m, WireMessage::Tool { tool_call_id, content, .. }
+                            if tool_call_id == submit && content.contains("\"accepted\""))
+                    })
+                };
                 let next = match (personal, turn) {
                     (false, 0) => resolve("r1", repo_file),
                     (false, 1) => submit("r2", &first, repo_file, REPO_LINE),
-                    (false, _) => call(
-                        "r3",
-                        "finish_curation",
-                        json!({"skipped": [{
-                            "insight_id": second,
-                            "category": "no_matching_sink",
-                            "detail": "no repository file carries a habit of one shell",
-                        }]}),
-                    ),
-                    (true, 0) => resolve("p1", rule),
-                    (true, 1) => submit("p2", &second, rule, PERSONAL_LINE),
-                    (true, _) => call("p3", "finish_curation", json!({"skipped": []})),
+                    (false, 2) | (true, 0) => resolve("p1", rule),
+                    (false, 3) | (true, 1) => submit("p2", &second, rule, PERSONAL_LINE),
+                    _ => {
+                        let skipped: Vec<Value> = [("r2", first), ("p2", second)]
+                            .into_iter()
+                            .filter(|(submit, _)| !accepted(submit))
+                            .map(|(_, insight)| {
+                                json!({
+                                    "insight_id": insight,
+                                    "category": "no_matching_sink",
+                                    "detail": "nothing this scope may change, or changed already",
+                                })
+                            })
+                            .collect();
+                        call("done", "finish_curation", json!({"skipped": skipped}))
+                    }
                 };
                 reply("", vec![next])
             }

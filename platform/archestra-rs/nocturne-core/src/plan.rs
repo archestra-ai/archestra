@@ -583,11 +583,11 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
         });
     }
     // A repository scope's insights of too few people for the team can still go to their person's
-    // own setup.
+    // own setup; where one person is a team (a local replay), any of them can.
     let owners: BTreeSet<&str> = match &p.owner {
         Some(owner) => BTreeSet::from([owner.as_str()]),
         None => (p.routed.iter())
-            .filter(|r| r.audience == Audience::Personal)
+            .filter(|r| r.audience == Audience::Personal || p.floor.people() == 1)
             .flat_map(|r| r.insight.owners.iter().copied())
             .collect(),
     };
@@ -767,6 +767,16 @@ pub(crate) mod tests {
             .iter()
             .map(|s| (s.key.as_str(), s.insights.as_slice()))
             .collect()
+    }
+
+    #[test]
+    fn where_one_person_is_a_team_their_own_setup_stays_open_to_the_repository_scope() {
+        let entries = ["a1", "a2"].map(|id| entry(id, "alice", "2026-12-10", Some(APP)));
+        let run = facts(entries.into(), vec![insight("solo", &["a1", "a2"])]);
+        let floor = TeamFloor::local(std::num::NonZeroU32::MIN);
+        let plan = plan(request(run), floor).unwrap();
+        assert_eq!(plan.scopes[0].key, format!("repo:{APP}"));
+        assert_eq!(plan.scopes[0].owners, ["alice"]);
     }
 
     #[test]

@@ -113,9 +113,6 @@ pub enum HostRun {
 pub struct SessionsLine {
     /// The sessions the next upload sends.
     pub waiting: usize,
-    /// No session went yet and the periodic upload is off: the first line
-    /// of the menu asks for the first upload.
-    pub first: bool,
     /// The periodic upload: `Some(ask)` when it is on.
     pub periodic: Option<bool>,
     /// An upload runs: how far it is, "Uploading 2 of 5".
@@ -707,15 +704,15 @@ fn lines(state: &State) -> Vec<Entry> {
         }
     };
     let current = contexts.iter().find(|context| context.current);
-    // The line that opens the local app, then the first upload of the
-    // sessions, over everything else. Then the hosts, each with its state:
+    // The line that opens the local app, then the sessions Claude checked,
+    // over everything else. Then the hosts, each with its state:
     // a click connects or disconnects it, and the line of the window that
     // manages them.
     let mut entries = local_app_entries(&state.local);
     entries.extend(
-        first_upload(state)
+        checked_upload(state)
             .into_iter()
-            .chain(first_upload(state).map(|_| Entry::Separator)),
+            .flat_map(|line| [line, Entry::Separator]),
     );
     let hosts_from = entries.len();
     entries.extend(contexts.iter().map(|context| host_entry(context, state)));
@@ -2054,38 +2051,21 @@ fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
     entries
 }
 
-/// The first line of the menu: before the first upload, a click uploads
-/// every session; after a periodic check that asks first, it sends the
-/// sessions Claude checked.
-fn first_upload(state: &State) -> Option<Entry> {
+/// The first line of the menu after a periodic check that asks first: a
+/// click sends the sessions Claude checked.
+fn checked_upload(state: &State) -> Option<Entry> {
     let sessions = state.sessions.as_ref()?;
-    if sessions.uploading.is_some() {
+    if sessions.uploading.is_some() || sessions.periodic != Some(true) || sessions.checked == 0 {
         return None;
     }
     current(state).filter(|current| current.connected)?;
-    let (label, action) = if sessions.first {
-        (
-            format!(
-                "Upload your Claude Code sessions ({} new)",
-                sessions.waiting
-            ),
-            Action::UploadSessions,
-        )
-    } else if sessions.periodic == Some(true) && sessions.checked > 0 {
-        (
-            match sessions.checked {
-                1 => "Upload 1 checked session".to_owned(),
-                n => format!("Upload {n} checked sessions"),
-            },
-            Action::UploadChecked,
-        )
-    } else {
-        return None;
-    };
     Some(Entry::Item {
         subtitle: None,
-        label,
-        action: Some(action),
+        label: match sessions.checked {
+            1 => "Upload 1 checked session".to_owned(),
+            n => format!("Upload {n} checked sessions"),
+        },
+        action: Some(Action::UploadChecked),
         mark: Mark::None,
         icon: state.signs.then_some(Icon::sign(Sign::Needs)),
         help: None,
@@ -2477,23 +2457,17 @@ mod tests {
     }
 
     #[test]
-    fn before_the_first_upload_the_menu_asks_for_it_at_its_top() {
+    fn before_the_first_upload_only_upload_sessions_shows_what_is_new() {
         let mut state = state();
         state.sessions = Some(SessionsLine {
             waiting: 12,
-            first: true,
             ..SessionsLine::default()
         });
-        let lines = top(&state);
-        assert_eq!(
-            lines[..2],
-            [
-                "Upload your Claude Code sessions (12 new) -> UploadSessions".to_owned(),
-                "---".to_owned()
-            ]
-        );
-        state.sessions.as_mut().unwrap().first = false;
-        assert!(!top(&state)[0].starts_with("Upload your"));
+        let lines: Vec<_> = top(&state)
+            .into_iter()
+            .filter(|line| line.contains("Upload"))
+            .collect();
+        assert_eq!(lines, ["Upload sessions | 12 new >"]);
     }
 
     #[test]
@@ -2529,7 +2503,8 @@ mod tests {
         let mut state = state();
         state.sessions = Some(SessionsLine {
             waiting: 2,
-            first: true,
+            checked: 2,
+            periodic: Some(true),
             ..SessionsLine::default()
         });
         state.contexts = Contexts::Ready(vec![ContextLine {
@@ -2539,7 +2514,7 @@ mod tests {
         assert!(
             !drawn(&menu(&state))
                 .iter()
-                .any(|line| line.contains("UploadSessions"))
+                .any(|line| line.contains("Upload"))
         );
     }
 

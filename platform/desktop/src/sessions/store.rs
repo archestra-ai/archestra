@@ -196,7 +196,8 @@ pub(crate) struct StoreState {
     pub uploaded: usize,
     #[serde(default)]
     pub left_out: usize,
-    /// A session of this context went to Archestra once.
+    /// A session of this context went to Archestra once. This program only
+    /// writes it: the menu of an older one asks for the first upload by it.
     #[serde(default)]
     pub uploaded_any: bool,
     /// The upload every 12 hours, when it is on.

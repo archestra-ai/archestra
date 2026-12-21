@@ -3,7 +3,7 @@
  * arguments a user adds to the command of a desktop MCP server. A program
  * from before it does not know the `arguments` key of its config: it starts
  * the command with no arguments of the user. Keep it equal to the `version`
- * of `platform/archestra-cli/Cargo.toml` that first has the arguments.
+ * of `platform/desktop/Cargo.toml` that first has the arguments.
  */
 export const DESKTOP_MCP_ARGUMENTS_MIN_PROGRAM_VERSION = "0.1.2";
 
@@ -21,7 +21,7 @@ export function programAppliesDesktopMcpArguments(
 /**
  * The first version of the `archestra` program whose MCP bridge updates by
  * itself on macOS and Linux. On Windows each version does. Keep it equal to
- * the `version` of `platform/archestra-cli/Cargo.toml` that first has it.
+ * the `version` of `platform/desktop/Cargo.toml` that first has it.
  */
 export const MCP_BRIDGE_AUTO_UPDATE_MIN_PROGRAM_VERSION = "0.1.9";
 
@@ -39,6 +39,28 @@ export function programUpdatesByItself(device: {
     device.platform === "windows" ||
     isAtLeast(device.version, MCP_BRIDGE_AUTO_UPDATE_MIN_PROGRAM_VERSION)
   );
+}
+
+/**
+ * Whether the program Archestra serves is an update of the one a device
+ * runs, by the rule of the program itself (`update::update_of` in
+ * `platform/desktop`): another file, of the same version or a newer one.
+ * Never an older one, and never one whose version is unknown: the device
+ * would not install it, so a page must not offer it. A device that reported
+ * no version (or one that is not a version) runs a program from before the
+ * versions were reported, and any version is newer.
+ */
+export function isProgramUpdate(params: {
+  served: { version: string | null; sha256: string };
+  device: { version: string | null | undefined; sha256: string };
+}): boolean {
+  const { served, device } = params;
+  if (served.sha256.toLowerCase() === device.sha256.toLowerCase()) {
+    return false;
+  }
+  if (!parseProgramVersion(served.version)) return false;
+  if (!parseProgramVersion(device.version)) return true;
+  return isAtLeast(served.version, device.version as string);
 }
 
 // === Internal helpers

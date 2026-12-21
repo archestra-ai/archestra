@@ -74,12 +74,14 @@ async function dismissOnboarding(page: Page): Promise<void> {
  * opens in its table view by default; the registry helpers and specs drive
  * the cards (their test ids, the per-card tools count and error banners, the
  * Connect and credentials controls), so every context starts with that view
- * remembered, exactly as a user who picked it would.
+ * remembered, exactly as a user who picked it would. The specs drive the old
+ * pages too, so the redesigned ones under /next don't replace them.
  */
 async function applyPreferences(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
     try {
       window.localStorage.setItem("archestra-mcp-registry-view", "cards");
+      window.localStorage.setItem("archestra-old-pages", "1");
     } catch {
       // Storage can be unavailable (opaque origins); the page then shows the
       // default view and the spec fails loudly where it looks for a card.

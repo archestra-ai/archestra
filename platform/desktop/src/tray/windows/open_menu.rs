@@ -1,0 +1,554 @@
+//! The menu while it is open: it follows the state.
+//!
+//! `TrackPopupMenu` keeps the menu open in a loop of its own, which still
+//! hands the messages of the window to it: the timer, and the message of a
+//! worker whose run changed. Each one reads the state again. A menu of the
+//! same lines in the same places is changed where it is, and drawn again: a
+//! submenu that is open stays open, and the line under the pointer stays
+//! selected. An open menu cannot change its size: a menu of other lines (a
+//! line more, a line less), or with a text wider than the menu has room for,
+//! closes and opens again at the same point.
+//!
+//! A click on a switch ([`Action::keeps_menu_open`]) leaves the menu open. A
+//! menu of Windows ends at a click on any line, so while it is open a filter
+//! of the thread's messages (`WH_MSGFILTER`, which the loop of a menu calls
+//! with `MSGF_MENU`) takes the press and the release of the button on a
+//! switch before the menu sees them, and the press of Enter while a switch
+//! is selected. The switch then turns where it is, and its run starts.
+
+use std::cell::RefCell;
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, TRUE, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DeleteObject, GetDC, GetTextExtentPoint32W, HDC, HFONT, InvalidateRect,
+    ReleaseDC, SelectObject,
+};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, CheckMenuItem, DestroyMenu, EndMenu, EnumThreadWindows, GetClassNameW,
+    GetMenuItemCount, GetMenuItemID, GetMenuItemInfoW, GetMenuState, HHOOK, HMENU, MENUITEMINFOW,
+    MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_UNCHECKED, MFS_HILITE,
+    MFT_SEPARATOR, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MSG,
+    MSGF_MENU, MenuItemFromPoint, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SetMenuItemInfoW,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_MSGFILTER, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_RBUTTONDOWN, WM_RBUTTONUP,
+};
+
+use super::menu_icons::MenuIcons;
+use crate::tray::model::{Action, Entry};
+
+/// The class of the windows of a popup menu.
+const MENU_CLASS: &str = "#32768";
+
+/// The menu that is open.
+struct Open {
+    menu: HMENU,
+    /// The window that owns it.
+    owner: HWND,
+    point: POINT,
+    /// The lines that it shows.
+    entries: Vec<Entry>,
+    /// What its ids do: the id of a line is its place here, plus 1.
+    actions: Vec<Action>,
+    /// The bitmaps of its lines. A change puts new ones on the lines; the
+    /// ones before stay until the menu is gone, as `DestroyMenu` leaves
+    /// them.
+    icons: Vec<MenuIcons>,
+    /// The lines changed in a way that the open menu cannot show: it opens
+    /// again at the same point.
+    reopen: bool,
+    /// The menu, or the submenu, where the selection is, and the line that
+    /// is selected in it (`WM_MENUSELECT`): an id, or a place for a line
+    /// that opens a submenu.
+    selected: Option<(HMENU, u32, bool)>,
+    /// The switch that the button was pressed on: its menu and its place.
+    pressed: Option<(HMENU, i32)>,
+    /// The filter of the messages of the menu, until it closes.
+    hook: HHOOK,
+}
+
+thread_local! {
+    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+}
+
+/// How an open menu ended.
+pub(super) enum Closed {
+    /// The person picked the line of this action, in the menu that opened
+    /// at this point.
+    Picked(Action, POINT),
+    /// Its lines changed: it opens again at this point.
+    Reopen(POINT),
+    /// The person closed it.
+    Nothing,
+}
+
+/// The menu `menu` of `entries`, which `owner` owns, opens at `point`.
+pub(super) fn opened(
+    menu: HMENU,
+    owner: HWND,
+    point: POINT,
+    entries: Vec<Entry>,
+    actions: Vec<Action>,
+    icons: MenuIcons,
+) {
+    // SAFETY: a filter of this thread's messages, with no module: the
+    // procedure is in this program. `closed` removes it.
+    let hook = unsafe {
+        SetWindowsHookExW(
+            WH_MSGFILTER,
+            Some(filter),
+            std::ptr::null_mut(),
+            GetCurrentThreadId(),
+        )
+    };
+    OPEN.set(Some(Open {
+        menu,
+        owner,
+        point,
+        entries,
+        actions,
+        icons: vec![icons],
+        reopen: false,
+        selected: None,
+        pressed: None,
+        hook,
+    }));
+}
+
+/// The menu closed: `picked` is what `TrackPopupMenu` gave, 0 for no line.
+/// It destroys the menu, and then the bitmaps of its lines.
+pub(super) fn closed(picked: i32) -> Closed {
+    let Some(open) = OPEN.take() else {
+        return Closed::Nothing;
+    };
+    if !open.hook.is_null() {
+        // SAFETY: the filter that `opened` set.
+        unsafe { UnhookWindowsHookEx(open.hook) };
+    }
+    // SAFETY: the menu is ours, and closed. It destroys its submenus.
+    unsafe { DestroyMenu(open.menu) };
+    let action = usize::try_from(picked)
+        .ok()
+        .and_then(|id| id.checked_sub(1))
+        .and_then(|index| open.actions.get(index).cloned());
+    match action {
+        Some(action) => Closed::Picked(action, open.point),
+        None if open.reopen => Closed::Reopen(open.point),
+        None => Closed::Nothing,
+    }
+}
+
+/// `WM_MENUSELECT`: the selection of the open menu moved.
+pub(super) fn selected(wparam: WPARAM, lparam: LPARAM) {
+    let item = (wparam & 0xffff) as u32;
+    let flags = ((wparam >> 16) & 0xffff) as u32;
+    let menu = lparam as HMENU;
+    OPEN.with_borrow_mut(|open| {
+        if let Some(open) = open {
+            // All the flags and no menu: the menu closed.
+            open.selected =
+                (!menu.is_null() && flags != 0xffff).then_some((menu, item, flags & MF_POPUP != 0));
+        }
+    });
+}
+
+/// The point where the open menu opened. `None`: no menu is open.
+pub(super) fn point() -> Option<POINT> {
+    OPEN.with_borrow(|open| open.as_ref().map(|open| open.point))
+}
+
+/// The state gives the open menu these `entries`, with the menu `fresh`
+/// built from them, its `actions` and its `icons`, at the scale `dpi`.
+/// `Some`: the lines changed in place, with the help texts of the ids.
+/// `None`: no change, or the menu closes to open again.
+pub(super) fn change(
+    entries: Vec<Entry>,
+    dpi: u32,
+    build: impl FnOnce(&[Entry]) -> Option<(HMENU, Vec<Action>, MenuIcons)>,
+) -> Option<Vec<Action>> {
+    let menu = OPEN.with_borrow(|open| {
+        open.as_ref()
+            .filter(|open| open.entries != entries && !open.reopen)
+            .map(|open| open.menu)
+    })?;
+    let (fresh, actions, icons) = build(&entries)?;
+    let kept = Measure::at(dpi).is_some_and(|measure| fits(menu, fresh, &measure));
+    // Every line took its new bitmap: the bitmaps of before are no longer
+    // on any line.
+    let replaced = kept && copy_lines(fresh, menu);
+    // SAFETY: a menu of ours that is not shown. The open menu does not use
+    // its submenus: only their texts, states and bitmaps were copied.
+    unsafe { DestroyMenu(fresh) };
+    OPEN.with_borrow_mut(|open| {
+        let open = open.as_mut()?;
+        if kept {
+            open.entries = entries;
+            open.actions = actions.clone();
+            if replaced {
+                // Drops the bitmaps of before, which no line shows.
+                open.icons = vec![icons];
+            } else {
+                // A line that did not change may still show one of them.
+                open.icons.push(icons);
+            }
+        } else {
+            open.reopen = true;
+        }
+        Some(())
+    })?;
+    if kept {
+        redraw();
+        Some(actions)
+    } else {
+        // SAFETY: plain call: the menu of this thread closes, and
+        // `TrackPopupMenu` gives 0.
+        unsafe { EndMenu() };
+        None
+    }
+}
+
+/// The filter of the messages of the thread: the loop of the open menu
+/// calls it with `MSGF_MENU` before it handles a message. Not 0: the menu
+/// does not see the message.
+unsafe extern "system" fn filter(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == MSGF_MENU as i32 && lparam != 0 {
+        // SAFETY: with `MSGF_MENU`, `lparam` is the message, valid for the
+        // call.
+        let message = unsafe { &*(lparam as *const MSG) };
+        if take(message) {
+            return 1;
+        }
+    }
+    // SAFETY: the next filter, with what this one got.
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
+/// The message turns a switch of the open menu: the press of the button on
+/// it, its release there, or Enter while it is selected. `true`: the menu
+/// does not see it.
+fn take(message: &MSG) -> bool {
+    match message.message {
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let at = switch_at(message.pt);
+            OPEN.with_borrow_mut(|open| {
+                if let Some(open) = open {
+                    open.pressed = at;
+                }
+            });
+            at.is_some()
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let pressed = OPEN.with_borrow_mut(|open| open.as_mut()?.pressed.take());
+            // A press that ends on another line is the menu's, and so is a
+            // release with no press on a switch.
+            match pressed {
+                Some(pressed) if switch_at(message.pt) == Some(pressed) => {
+                    turn(pressed);
+                    true
+                }
+                _ => false,
+            }
+        }
+        WM_KEYDOWN if message.wParam == usize::from(VK_RETURN) => match selected_switch() {
+            Some(at) => {
+                turn(at);
+                true
+            }
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The switch under `point`, in the menu where the selection is: its menu
+/// and its place.
+fn switch_at(point: POINT) -> Option<(HMENU, i32)> {
+    let (menu, _, _) = OPEN.with_borrow(|open| open.as_ref()?.selected)?;
+    // SAFETY: a null window: the menu is a popup menu, open now, and the
+    // point is in the coordinates of the screen.
+    let place = unsafe { MenuItemFromPoint(std::ptr::null_mut(), menu, point) };
+    (place >= 0 && switch(menu, place).is_some()).then_some((menu, place))
+}
+
+/// The switch that the selection rests on.
+fn selected_switch() -> Option<(HMENU, i32)> {
+    let (menu, id, submenu) = OPEN.with_borrow(|open| open.as_ref()?.selected)?;
+    if submenu {
+        return None;
+    }
+    // SAFETY: plain calls on the menu that Windows named, open now.
+    let place = (0..unsafe { GetMenuItemCount(menu) })
+        .find(|place| unsafe { GetMenuItemID(menu, *place) } == id)?;
+    switch(menu, place).map(|_| (menu, place))
+}
+
+/// The action of the line at `place` of `menu`, when it is a switch that a
+/// click turns now: not greyed.
+fn switch(menu: HMENU, place: i32) -> Option<Action> {
+    // SAFETY: plain calls on a menu that is open now.
+    let (id, state) = unsafe {
+        (
+            GetMenuItemID(menu, place),
+            GetMenuState(menu, place as u32, MF_BYPOSITION),
+        )
+    };
+    if state == u32::MAX || state & (MF_GRAYED | MF_DISABLED) != 0 {
+        return None;
+    }
+    let index = (id as usize).checked_sub(1)?;
+    OPEN.with_borrow(|open| open.as_ref()?.actions.get(index).cloned())
+        .filter(Action::keeps_menu_open)
+}
+
+/// Turns the switch at `place` of `menu`: the lines first follow the state
+/// as it is now (a run that ended a moment ago changed the action of this
+/// one), then its check mark turns at once and its run starts.
+fn turn((menu, place): (HMENU, i32)) {
+    let Some(owner) = OPEN.with_borrow(|open| open.as_ref().map(|open| open.owner)) else {
+        return;
+    };
+    super::menu_changed(owner);
+    let Some(action) = switch(menu, place) else {
+        return;
+    };
+    // SAFETY: plain calls on a menu that is open now.
+    unsafe {
+        let on = GetMenuState(menu, place as u32, MF_BYPOSITION) & MF_CHECKED != 0;
+        let mark = if on { MF_UNCHECKED } else { MF_CHECKED };
+        CheckMenuItem(menu, place as u32, MF_BYPOSITION | mark);
+    }
+    redraw();
+    super::turned(action);
+}
+
+/// The kind of each line of a menu: a separator, a submenu, another line.
+fn shape_of(menu: HMENU, index: i32) -> Option<(bool, HMENU)> {
+    let mut item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE | MIIM_SUBMENU,
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is valid; the structure is valid for the call, with
+    // its size set, and has no text buffer.
+    let found = unsafe { GetMenuItemInfoW(menu, index as u32, TRUE, &mut item) };
+    (found != 0).then_some((item.fType & MFT_SEPARATOR != 0, item.hSubMenu))
+}
+
+/// The open menu `open` can show the lines of `fresh` where it is: the
+/// same lines in the same places, their submenus included, and no text
+/// wider than its column of the open menu has room for. It then takes the
+/// texts, states and bitmaps of `fresh`.
+fn fits(open: HMENU, fresh: HMENU, measure: &Measure) -> bool {
+    // SAFETY: plain calls on valid menus.
+    let count = unsafe { GetMenuItemCount(open) };
+    if count < 0 || count != unsafe { GetMenuItemCount(fresh) } {
+        return false;
+    }
+    let same = (0..count).all(
+        |index| match (shape_of(open, index), shape_of(fresh, index)) {
+            (Some((separator, submenu)), Some((fresh_separator, fresh_submenu))) => {
+                separator == fresh_separator
+                    && submenu.is_null() == fresh_submenu.is_null()
+                    && (submenu.is_null() || fits(submenu, fresh_submenu, measure))
+            }
+            _ => false,
+        },
+    );
+    if !same {
+        return false;
+    }
+    // The menu is as wide as its widest label plus its widest text after a
+    // tab: each new text must fit in those two columns.
+    let (label, after) = measure.columns(open, count);
+    let (fresh_label, fresh_after) = measure.columns(fresh, count);
+    fresh_label <= label && fresh_after <= after
+}
+
+/// The text of a line. `None`: a line with no text, or no line.
+fn text_of(menu: HMENU, index: i32) -> Option<Vec<u16>> {
+    let mut item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_STRING,
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is valid; the structure is valid for the call, with
+    // its size set and no text buffer: it gets the length of the text.
+    if unsafe { GetMenuItemInfoW(menu, index as u32, TRUE, &mut item) } == 0 || item.cch == 0 {
+        return None;
+    }
+    let mut text = vec![0u16; item.cch as usize + 1];
+    item.dwTypeData = text.as_mut_ptr();
+    item.cch = text.len() as u32;
+    // SAFETY: as above, with a buffer of `cch` characters.
+    if unsafe { GetMenuItemInfoW(menu, index as u32, TRUE, &mut item) } == 0 {
+        return None;
+    }
+    text.truncate(item.cch as usize);
+    Some(text)
+}
+
+/// Measures the texts of lines in the font of menus, at a scale.
+struct Measure {
+    context: HDC,
+    font: HFONT,
+    before: *mut core::ffi::c_void,
+}
+
+impl Measure {
+    /// The font of menus at the scale `dpi`. `None`: it cannot be read.
+    fn at(dpi: u32) -> Option<Self> {
+        let mut metrics = NONCLIENTMETRICSW {
+            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+            ..NONCLIENTMETRICSW::default()
+        };
+        // SAFETY: `metrics` is a valid NONCLIENTMETRICSW of the size given.
+        let read = unsafe {
+            SystemParametersInfoForDpi(
+                SPI_GETNONCLIENTMETRICS,
+                metrics.cbSize,
+                (&raw mut metrics).cast(),
+                0,
+                dpi,
+            )
+        };
+        if read == 0 {
+            return None;
+        }
+        // SAFETY: a font of the metrics, deleted in `drop`; the screen's
+        // device context, given back in `drop`.
+        unsafe {
+            let font = CreateFontIndirectW(&metrics.lfMenuFont);
+            if font.is_null() {
+                return None;
+            }
+            let context = GetDC(std::ptr::null_mut());
+            let before = SelectObject(context, font);
+            Some(Self {
+                context,
+                font,
+                before,
+            })
+        }
+    }
+
+    fn width(&self, text: &[u16]) -> i32 {
+        let mut size = SIZE::default();
+        // SAFETY: the context holds the font; the text is valid for its
+        // length.
+        unsafe { GetTextExtentPoint32W(self.context, text.as_ptr(), text.len() as i32, &mut size) };
+        size.cx
+    }
+
+    /// The widest label of the `count` lines of `menu`, and the widest text
+    /// after a tab.
+    fn columns(&self, menu: HMENU, count: i32) -> (i32, i32) {
+        let tab = u16::from(b'\t');
+        (0..count)
+            .filter_map(|index| text_of(menu, index))
+            .fold((0, 0), |(label, after), text| {
+                let (left, right) = match text.iter().position(|&c| c == tab) {
+                    Some(at) => (&text[..at], &text[at + 1..]),
+                    None => (&text[..], &text[..0]),
+                };
+                (label.max(self.width(left)), after.max(self.width(right)))
+            })
+    }
+}
+
+impl Drop for Measure {
+    fn drop(&mut self) {
+        // SAFETY: the objects that `at` made, on this thread.
+        unsafe {
+            SelectObject(self.context, self.before);
+            ReleaseDC(std::ptr::null_mut(), self.context);
+            DeleteObject(self.font);
+        }
+    }
+}
+
+/// Gives each line of `to` the text, the state, the id and the bitmap of
+/// the line of `from` in its place, in the submenus too. A menu that fits
+/// ([`fits`]). The line that the open menu selects stays
+/// selected. `true`: every line changed.
+fn copy_lines(from: HMENU, to: HMENU) -> bool {
+    // SAFETY: plain call on a valid menu.
+    let count = unsafe { GetMenuItemCount(from) };
+    let mut all = true;
+    for index in 0..count.max(0) {
+        let Some((separator, submenu)) = shape_of(from, index) else {
+            all = false;
+            continue;
+        };
+        if separator {
+            continue;
+        }
+        if !submenu.is_null() {
+            all &= match shape_of(to, index) {
+                Some((_, to_submenu)) => copy_lines(submenu, to_submenu),
+                None => false,
+            };
+        }
+        all &= copy_line(from, to, index, submenu.is_null());
+    }
+    all
+}
+
+/// `true`: the line changed.
+fn copy_line(from: HMENU, to: HMENU, index: i32, with_id: bool) -> bool {
+    let position = index as u32;
+    // The length of the text first, then the text.
+    let mut item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_STRING | MIIM_STATE | MIIM_ID | MIIM_BITMAP,
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is valid; the structure is valid for the call, with
+    // its size set and no text buffer: it gets the length of the text.
+    if unsafe { GetMenuItemInfoW(from, position, TRUE, &mut item) } == 0 {
+        return false;
+    }
+    let mut text = vec![0u16; item.cch as usize + 1];
+    item.dwTypeData = text.as_mut_ptr();
+    item.cch = text.len() as u32;
+    // SAFETY: as above, with a buffer of `cch` characters.
+    if unsafe { GetMenuItemInfoW(from, position, TRUE, &mut item) } == 0 {
+        return false;
+    }
+    let mut now = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_STATE,
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: as above, with no text buffer.
+    unsafe { GetMenuItemInfoW(to, position, TRUE, &mut now) };
+    item.fState = (item.fState & !MFS_HILITE) | (now.fState & MFS_HILITE);
+    if !with_id {
+        // The id of a line that opens a submenu is not changed.
+        item.fMask &= !MIIM_ID;
+    }
+    // SAFETY: the menu is valid; the structure holds the text, which lives
+    // for the call (the menu copies it), and a bitmap that lives until the
+    // menu is gone.
+    unsafe { SetMenuItemInfoW(to, position, TRUE, &item) != 0 }
+}
+
+/// Draws the windows of the open menu again, the ones of its open submenus
+/// too: they show the lines as they are now.
+fn redraw() {
+    unsafe extern "system" fn each(window: HWND, _: LPARAM) -> i32 {
+        let mut class = [0u16; 16];
+        // SAFETY: the buffer is valid for its length.
+        let length = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+        let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+        if class == MENU_CLASS {
+            // SAFETY: a window of this thread.
+            unsafe { InvalidateRect(window, std::ptr::null(), TRUE) };
+        }
+        TRUE
+    }
+    // SAFETY: the callback has the signature of `WNDENUMPROC` and keeps
+    // nothing.
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), 0) };
+}

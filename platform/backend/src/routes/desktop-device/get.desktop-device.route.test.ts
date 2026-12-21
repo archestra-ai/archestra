@@ -188,7 +188,28 @@ describe("GET /api/desktop-devices", () => {
       programUpdate: { version: "0.2.0" },
       programAutoUpdate: true,
     });
-    expect(withoutVersion.programUpdate).toEqual({ version: null });
+    // A served program whose version is unknown: the device would not
+    // install it, so the page offers no update.
+    expect(withoutVersion.programUpdate).toBeNull();
+  });
+
+  test("shows no update for a device that runs a newer program than the one Archestra serves", async () => {
+    await served.writeProgram({
+      file: "archestra-darwin-arm64",
+      content: "the served program",
+    });
+    await served.writeManifest(JSON.stringify({ version: "0.5.4" }));
+
+    const listed = await listedAfterPoll({
+      "x-tunnel-client-version": "0.5.5",
+      "x-tunnel-client-target": "darwin-arm64",
+      "x-tunnel-client-sha256": sha256Of("a newer program"),
+    });
+
+    expect(listed).toMatchObject({
+      programVersion: "0.5.5",
+      programUpdate: null,
+    });
   });
 
   test("a macOS device with a program from before the auto-update does not update by itself", async () => {

@@ -89,16 +89,12 @@ class PreflightTests(unittest.TestCase):
             [
                 ["all-commit"],
                 ["check:white-label"],
-                [
-                    "--filter", "@frontend", "--filter", "@archestra/shared",
-                    "--workspace-concurrency=1", "test", "run",
-                ],
             ],
         )
         self.assertTrue(all(c["cwd"] == str(self.platform.resolve()) for c in self.calls()))
 
     def test_failure_stops_later_checks_and_cannot_report_success(self):
-        for stage in (1, 2, 3):
+        for stage in (1, 2):
             with self.subTest(stage=stage):
                 self.marker.unlink(missing_ok=True)
                 result = self.run_preflight(ARCHESTRA_TEST_PREFLIGHT_FAIL_CALL=str(stage))

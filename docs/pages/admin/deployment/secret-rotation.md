@@ -128,7 +128,7 @@ People create these in Archestra, and replace them there. None needs a restart.
 
 Your identity provider issues these, so a change starts there. Update Archestra before the old value expires, or sign-in fails.
 
-- **OIDC client secret:** create a new secret at the identity provider. In **Settings → Identity Providers**, edit the provider and enter it. A blank field keeps the stored value.
+- **OIDC client secret:** create a new secret at the identity provider. In **Settings → Identity Providers → Single Sign-On**, edit the provider and enter it. A blank field keeps the stored value.
 - **SAML certificate:** download the identity provider's new metadata and update the certificate on the same page. An old certificate fails sign-in with `signature_validation_failed`, as [SSO troubleshooting](/docs/admin/identity/sso#troubleshooting) shows.
 - **Entra On-Behalf-Of:** the OBO exchange uses the same provider's client secret. Rotate it the same way. See [Microsoft Entra ID](/docs/admin/identity/entra-obo).
 

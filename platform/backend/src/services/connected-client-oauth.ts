@@ -4,6 +4,7 @@ import {
   OAUTH_RECOGNISED_CLIENT_IDS,
   type OAuthAgentId,
   type OAuthAgentIdentity,
+  oauthAgentIdOf,
 } from "@archestra/shared/connection-setup";
 
 interface OAuthClientIdentity {
@@ -15,12 +16,13 @@ interface OAuthClientIdentity {
 /**
  * Whether an OAuth client (the gateway's `oauth_client` row) belongs to a
  * Connect client listed in {@link OAUTH_AGENTS}; any other id returns false.
+ * @public — exported for testability
  */
 export function isOAuthClientForConnectClient(
   clientId: string,
   oauthClient: OAuthClientIdentity,
 ): boolean {
-  if (clientId === "chatgpt") clientId = "codex";
+  clientId = oauthAgentIdOf(clientId);
   return (
     isOAuthRecognisedClient(clientId) &&
     OAUTH_AGENTS[clientId].identities.some((identity) =>
@@ -37,6 +39,19 @@ export function connectClientForOAuthClient(
     OAUTH_RECOGNISED_CLIENT_IDS.find((id) =>
       isOAuthClientForConnectClient(id, oauthClient),
     ) ?? null
+  );
+}
+
+/**
+ * Whether an OAuth client is a hosted connector of an agent (claude.ai's,
+ * from the web, mobile or Desktop alike): a sign-in on no one computer.
+ */
+export function isHostedOAuthClient(oauthClient: OAuthClientIdentity): boolean {
+  return OAUTH_RECOGNISED_CLIENT_IDS.some((id) =>
+    OAUTH_AGENTS[id].identities.some(
+      (identity: OAuthAgentIdentity) =>
+        identity.hosted === true && matchesIdentity(identity, oauthClient),
+    ),
   );
 }
 

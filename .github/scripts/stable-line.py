@@ -26,6 +26,7 @@ requests. Rulesets belong to Terraform in the infra repository; `plan` and
 Release Finalize runs two more commands after a release publishes:
 
   stable-line.py stable-notes    --tag platform-vX.Y.0   # before publishing X.Y.0
+  stable-line.py rc-notes        --tag platform-vX.Y.0-rc.N  # before publishing an RC
   stable-line.py clear-release-as --branch B --version V  # after publishing V
 
 The repository comes from GH_REPO (default archestra-ai/archestra).
@@ -49,6 +50,7 @@ TARGETS_PATH = ".github/backport-targets.json"
 RELEASE_LINE_PATH = "platform/release-line.json"
 INFRA_LINES = "archestra-ai/infra github/org/archestra-release-lines.json"
 NOTES_MARKER = "<!-- stable-line-notes -->"
+RC_NOTES_MARKER = "<!-- rc-notes -->"
 # GitHub refuses a longer release body.
 RELEASE_BODY_LIMIT = 125_000
 RC_TAG = re.compile(r"platform-v(\d+)\.(\d+)\.0-rc\.(\d+)")
@@ -506,9 +508,35 @@ def check_upgrade_guide(gh, plan):
         plan.notes.append(f"finish {guide} on {plan.branch} and remove draft: true before merging the {plan.version} PR")
 
 
+# Release-line workflows that mint a GitHub App token through workload
+# federation. A policy trusts one workflow file on one branch, and there is no
+# API for policies: a person adds them to the App in its settings (Credentials
+# → Workload federation) once the branch exists, and deletes them when the
+# line is retired.
+FEDERATED_WORKFLOWS = (
+    ("archestra-platform-releaser", "release-please", ("push", "workflow_dispatch")),
+    ("archestra-platform-releaser", "release-finalize", ("workflow_dispatch",)),
+    ("archestra-automation-bot", "docs-refresh", ("workflow_dispatch",)),
+)
+
+
+def federation_policies(branch):
+    return [
+        f"{app}: archestra-{workflow}-{branch.replace('/', '-')} trusts .github/workflows/{workflow}.yml "
+        f"on {branch} ({', '.join(events)})"
+        for app, workflow, events in FEDERATED_WORKFLOWS
+    ]
+
+
 def cut(gh, plan):
     if not plan.branch_sha:
         create_branch(gh, plan)
+    print(
+        f"Before approving the pull requests below, add these workload federation policies; without them "
+        f"{plan.branch}'s release runs cannot sign in:"
+    )
+    for policy in federation_policies(plan.branch):
+        print(f"  {policy}")
     if not plan.label_done:
         previous = gh.get(f"labels/{quote(f'backport release/{line_name(plan.previous)}', safe='')}")
         gh.api("labels", {
@@ -657,7 +685,9 @@ def handoff(gh, line):
         )
         gh.api(f"pulls/{pull['number']}", {"state": "closed"}, method="PATCH")
         print(f"Closed #{pull['number']} {pull['title']}")
-    print(f"{previous} is read-only and has no open pull requests")
+    print(f"{previous} is read-only and has no open pull requests. Delete its workload federation policies:")
+    for policy in federation_policies(previous):
+        print(f"  {policy}")
 
 
 def unported_backports(gh, previous, branch, cut_from):
@@ -753,6 +783,34 @@ def stable_notes(gh, tag):
     print(f"Added upgrade notes to {tag}")
 
 
+def rc_notes(gh, tag):
+    """Put an unstable warning on top of a release candidate's draft release."""
+    if not RC_TAG.fullmatch(tag):
+        raise CutError(f"{tag} is not a release candidate tag")
+    draft = next((r for r in gh.pages("releases") if r["tag_name"] == tag), None)
+    if not draft:
+        raise CutError(f"no release for {tag}")
+    if RC_NOTES_MARKER in (draft["body"] or ""):
+        print(f"{tag} already has its release candidate warning")
+        return
+    header = "\n".join([
+        RC_NOTES_MARKER,
+        "> [!WARNING]",
+        "> **This is a release candidate. It's unstable.** Features may change or break between "
+        "release candidates, without upgrade paths. Run a stable release in production: "
+        f"https://github.com/{gh.repo}/releases",
+        "",
+        "",
+    ])
+    body = header + (draft["body"] or "")
+    if len(body) > RELEASE_BODY_LIMIT:
+        print(f"::warning::{tag}'s changelog leaves no room for its release candidate warning; publishing it without one")
+        return
+    # Keep tag_name: an edit without it detaches the draft from its tag.
+    gh.api(f"releases/{draft['id']}", {"body": body, "tag_name": tag}, method="PATCH")
+    print(f"Added the release candidate warning to {tag}")
+
+
 def clear_release_as(gh, branch, version):
     """Once `version` publishes, drop the release-as that forced it, so Release Please continues."""
     config = gh.file(CONFIG_PATH, branch)
@@ -777,6 +835,7 @@ def main(argv=None):
         commands.add_parser(name).add_argument("--rc-tag", required=True)
     commands.add_parser("handoff").add_argument("--line", required=True, help="the new line, such as 1.5")
     commands.add_parser("stable-notes").add_argument("--tag", required=True)
+    commands.add_parser("rc-notes").add_argument("--tag", required=True)
     clear = commands.add_parser("clear-release-as")
     clear.add_argument("--branch", required=True)
     clear.add_argument("--version", required=True)
@@ -794,6 +853,8 @@ def main(argv=None):
             handoff(gh, parse_line(args.line))
         elif args.command == "stable-notes":
             stable_notes(gh, args.tag)
+        elif args.command == "rc-notes":
+            rc_notes(gh, args.tag)
         else:
             clear_release_as(gh, args.branch, args.version)
     except (CutError, GitHubError, KeyError, ValueError) as error:

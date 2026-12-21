@@ -11,7 +11,7 @@ import {
  * download of the program brings with it.
  *
  * The `archestra` program mirrors these shapes as serde types in
- * `archestra-cli/src/connect/`. Every stored or sent shape carries
+ * `desktop/src/connect/`. Every stored or sent shape carries
  * `format: CONNECT_FORMAT`; a program that meets a higher format changes
  * nothing and asks for an update.
  */
@@ -419,6 +419,12 @@ export const ConnectManifestSchema = z.object({
    */
   startFields: z.array(z.enum(["exclude"])),
   /**
+   * The optional fields that `POST /api/client-connections/grant` takes. A
+   * program sends `lifetimeSeconds` only when it is listed: a deployment of
+   * before has no such field and gives every grant the same lifetime.
+   */
+  grantFields: z.array(z.enum(["lifetimeSeconds"])).optional(),
+  /**
    * This deployment gives a redeemed setup's fresh plan for the setup's
    * token (`POST /api/client-connections/refresh`) and takes the outcome
    * `disconnected` in a result. A deployment of before has no such field:
@@ -432,6 +438,14 @@ export const ConnectManifestSchema = z.object({
    * a program of before ignores it.
    */
   cliGrant: z.boolean().optional(),
+  /**
+   * The MCP bridge, the session uploads and the Nocturne polls of the program
+   * authenticate with the `connect` tokens of its CLI grant, and its device
+   * has no key of its own (`POST /api/desktop-devices/grant` with
+   * `withoutKey`): one credential for everything. Optional: a deployment of
+   * before has no such field, and its program keeps a device key.
+   */
+  grantDevice: z.boolean().optional(),
   /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that
@@ -580,7 +594,7 @@ export function connectContextFileName(origin: string): string {
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   "claude-code": 2,
   cursor: 0,
-  codex: 2,
+  codex: 3,
   chatgpt: 0,
   "claude-desktop": 0,
   "copilot-cli": 0,
@@ -593,20 +607,6 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
 
 /** The first program version with `connect`; the Connect page shows its commands from it on. */
 export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
-
-/**
- * The first program version that opens `archestra://` links, which it
- * registers on its first run. The Connect page and the Disconnect dialog offer
- * the links from it on.
- */
-export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
-
-/**
- * The first program version whose `archestra install --url` adds that
- * deployment as a context. The Connect page's CLI install command is one
- * line from it on; before it, the command also runs `archestra context add`.
- */
-export const INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION = "0.2.5";
 
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
@@ -657,7 +657,7 @@ export function connectCommandReady(params: {
  * Whether the `archestra` program accepts `url` as the address of a
  * deployment: an `https://` URL, or an `http://` URL on the same computer
  * (`localhost`, `127.0.0.0/8`, `[::1]`). The program refuses every other
- * address (`is_secure_base_url` in `archestra-cli/src/bridge/config.rs`):
+ * address (`is_secure_base_url` in `desktop/src/bridge/config.rs`):
  * over `http://` to another computer, anyone on the network could change the
  * setups it receives. The Connect page offers `archestra connect` only for an
  * address the program accepts, and today's command otherwise.

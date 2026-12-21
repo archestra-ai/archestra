@@ -1,0 +1,184 @@
+name: Model Catalog Check
+
+# Google, Microsoft and Amazon add models to their catalogs without notice,
+# and some need a rule before Archestra can offer or route them:
+#
+# - Gemini on Vertex AI (platform/shared/gemini-models.ts): a named release
+#   with no numeric generation is dropped from the catalog, a model only
+#   `locations/global` serves 404s when routed to the configured region, and
+#   an image model with no media price bills its output at zero.
+# - Azure AI Foundry (platform/shared/azure-models.ts): a deployment is typed
+#   from its backing model's name alone, so a name the rules type differently
+#   from its catalog flags is sent to the wrong route or refused.
+# - Amazon Bedrock (the model fetcher's non-chat patterns and the embedding
+#   table): a model Converse rejects is offered as chat, and an embedding
+#   model with no entry is never offered.
+#
+# Once a day each job lists its provider's live catalog (read-only and free)
+# and compares it with the rules (backend check:<provider>-catalog). On drift
+# it alerts in #alerts and hands the run to the CI Fixer agent, which adds the
+# rules and opens a pull request on automation/ci-fixer/model-catalog-drift.
+# A person reviews and merges it.
+#
+# Each job signs in keylessly (archestra-ai/infra) and skips until its
+# repository variable is set:
+# - Gemini: ci-archestra-gemini-catalog (gcp/workload_identity), which holds
+#   roles/aiplatform.user only; CI_GEMINI_CATALOG_SERVICE_ACCOUNT.
+# - Azure: the Entra app archestra-ci-model-catalog (azure/model-catalog-ci.tf),
+#   Reader on the subscription; CI_AZURE_MODEL_CATALOG_CLIENT_ID.
+# - Bedrock: the role ci-archestra-model-catalog (aws/model-catalog-ci.tf),
+#   which may only list models; CI_AWS_MODEL_CATALOG_ROLE_ARN.
+# Azure and AWS trust only jobs in the model-catalog-check environment, which
+# only main may use.
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+    inputs:
+      test-alert:
+        description: "Skip the checks and post a test message to the alerts channel"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: model-catalog-check
+  cancel-in-progress: false
+
+jobs:
+  gemini:
+    name: Compare the Vertex AI catalog with the Gemini rules
+    if: ${{ github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && vars.CI_GEMINI_CATALOG_SERVICE_ACCOUNT != '' && !inputs.test-alert }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # Check out the rules and the check.
+      id-token: write # Workload Identity Federation for Vertex AI.
+    defaults:
+      run:
+        working-directory: ./platform
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js and pnpm
+        uses: $/.github/actions/setup-env
+
+      - name: Authenticate to Vertex AI
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
+        with:
+          service_account: ${{ vars.CI_GEMINI_CATALOG_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+
+      # Exits 1 on drift, 2 when the catalogs could not be read; the report is
+      # in the log and the job summary either way.
+      - name: Check the Gemini catalog
+        env:
+          GOOGLE_CLOUD_PROJECT: friendly-path-465518-r6
+          GEMINI_CATALOG_REGION: us-central1
+        run: pnpm --filter @backend check:gemini-catalog
+
+  azure:
+    name: Compare the Azure AI Foundry catalog with the Azure rules
+    if: ${{ github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && vars.CI_AZURE_MODEL_CATALOG_CLIENT_ID != '' && !inputs.test-alert }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: model-catalog-check
+    permissions:
+      contents: read # Check out the rules and the check.
+      id-token: write # The GitHub OIDC token the Entra app trusts.
+    defaults:
+      run:
+        working-directory: ./platform
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js and pnpm
+        uses: $/.github/actions/setup-env
+
+      # The check exchanges the job's OIDC token for an Entra token itself.
+      - name: Check the Azure AI Foundry catalog
+        env:
+          AZURE_TENANT_ID: e6ec2dea-2205-4e2f-afb6-f83e5f588f40
+          AZURE_SUBSCRIPTION_ID: d16eefad-f617-43cd-80c5-f1e495a426cb
+          AZURE_CLIENT_ID: ${{ vars.CI_AZURE_MODEL_CATALOG_CLIENT_ID }}
+          AZURE_CATALOG_REGIONS: eastus2,swedencentral
+        run: pnpm --filter @backend check:azure-catalog
+
+  bedrock:
+    name: Compare the Amazon Bedrock catalog with the Bedrock rules
+    if: ${{ github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && vars.CI_AWS_MODEL_CATALOG_ROLE_ARN != '' && !inputs.test-alert }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: model-catalog-check
+    permissions:
+      contents: read # Check out the rules and the check.
+      id-token: write # The GitHub OIDC token the AWS role trusts.
+    defaults:
+      run:
+        working-directory: ./platform
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js and pnpm
+        uses: $/.github/actions/setup-env
+
+      # The check exchanges the job's OIDC token for AWS credentials itself.
+      - name: Check the Amazon Bedrock catalog
+        env:
+          AWS_ROLE_ARN: ${{ vars.CI_AWS_MODEL_CATALOG_ROLE_ARN }}
+          BEDROCK_CATALOG_REGIONS: us-east-1,us-west-2
+        run: pnpm --filter @backend check:bedrock-catalog
+
+  notify:
+    name: Report catalog drift
+    needs: [gemini, azure, bedrock]
+    if: ${{ always() && github.repository == 'archestra-ai/archestra' && (contains(needs.*.result, 'failure') || inputs.test-alert) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read # List the failed jobs of this run.
+      id-token: write # Workload Identity Federation to read the webhook or bot token from Secret Manager.
+    outputs:
+      channel: ${{ steps.alert.outputs.channel }}
+      ts: ${{ steps.alert.outputs.ts }}
+    steps:
+      - name: Post drift to #alerts
+        id: alert
+        uses: $/.github/actions/post-failure-alert
+        with:
+          summary: "Model catalog check: Vertex AI, Azure AI Foundry or Amazon Bedrock lists models the platform's rules do not handle (or a catalog could not be read). Customers cannot use them, or they misroute, until a rule is added; the failed job's summary lists them."
+          test: ${{ inputs.test-alert || 'false' }}
+          slack-channel: ${{ vars.CI_ALERTS_SLACK_CHANNEL_ID }}
+          service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          github-token: ${{ github.token }}
+
+  # Hands the report to the CI Fixer agent, which adds the rules from the
+  # providers' model pages and replies in the alert's thread with its pull
+  # request. Not for a test alert, and not for a webhook post, which has no
+  # thread.
+  fix:
+    name: Start the CI Fixer agent
+    needs: notify
+    if: ${{ always() && needs.notify.result == 'success' && needs.notify.outputs.ts != '' && !inputs.test-alert }}
+    permissions:
+      contents: read # Check out the scripts.
+      actions: read # List the failed jobs of this run.
+      id-token: write # Sign in to Google Cloud (staging tunnel), Archestra and Secret Manager.
+    uses: $/.github/workflows/start-alert-fix-agent.yml
+    with:
+      kind: model-catalog-drift
+      source_run_id: ${{ github.run_id }}
+      slack_channel: ${{ needs.notify.outputs.channel }}
+      slack_thread_ts: ${{ needs.notify.outputs.ts }}

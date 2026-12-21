@@ -33,6 +33,7 @@ import {
   OrganizationRoleModel,
   SessionModel,
 } from "@/models";
+import BlobProviderModel from "@/models/blob-provider";
 import { reconcileCatalogDeployments } from "@/services/environments/deployment-reconciliation";
 import { knowledgeSettingsService } from "@/services/knowledge-settings";
 import { assertEligibleNewOwner } from "@/services/owned-resource-handoff";
@@ -623,6 +624,13 @@ export async function updateSecuritySettings(params: {
       403,
       "Only administrators can change the built-in browser setting",
     );
+  }
+  if (body.fileStorageBlobProviderId) {
+    const provider = await BlobProviderModel.findById({
+      id: body.fileStorageBlobProviderId,
+      organizationId,
+    });
+    if (!provider) throw new ApiError(404, "Blob provider not found");
   }
   const organization =
     body.playwrightMcpEnabled !== undefined

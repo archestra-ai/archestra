@@ -39,6 +39,9 @@ export function makeConfig(
         jwksUri: "http://localhost:3000/api/agent-identity/spiffe/keys",
         bundleUri: "http://localhost:3000/api/agent-identity/spiffe/bundle",
       },
+      agentIdentityWorkloadGrant: {
+        issuerBase: "http://localhost:3000/api/agent-identity/wag",
+      },
       sandbox: false,
       agentRuntime: false,
       agentRuntimeCatalogImages: getAgentCatalogImages({
@@ -89,7 +92,6 @@ export function makeConfig(
           "http://localhost:3000/api/connectors/gdrive/oauth/callback",
       },
       devFeedbackEnabled: false,
-      connectAppEnabled: true,
       ...overrides.features,
       maintenanceMode: overrides.features?.maintenanceMode ?? null,
     },

@@ -13,6 +13,15 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { validateServiceAccountTeamLink } from "@/services/role-assignment";
 // SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import {
+  describeOnBehalfOf,
+  setOnBehalfOf,
+  validateOnBehalfOf,
+} from "@/services/service-account-delegation";
+// SPDX-SnippetEnd
 import { canManageTeam } from "@/services/team-authorization";
 import {
   ApiError,
@@ -63,7 +72,7 @@ export async function getServiceAccount(params: {
   if (!serviceAccount) {
     throw new ApiError(404, "Service account not found");
   }
-  return serviceAccount;
+  return withOnBehalfOf(serviceAccount, organizationId);
 }
 
 export async function createServiceAccount(params: {
@@ -99,7 +108,14 @@ export async function createServiceAccount(params: {
     });
     // SPDX-SnippetEnd
   }
-  return ServiceAccountModel.create({
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (input.onBehalfOf) {
+    await validateOnBehalfOf({ organizationId, input: input.onBehalfOf });
+  }
+  // SPDX-SnippetEnd
+  const created = await ServiceAccountModel.create({
     organizationId,
     name: input.name,
     description: input.description,
@@ -114,6 +130,18 @@ export async function createServiceAccount(params: {
     initialPermissionGrants: input.initialGrants,
     // SPDX-SnippetEnd
   });
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (input.onBehalfOf) {
+    await setOnBehalfOf({
+      caller: params.caller,
+      serviceAccountId: created.id,
+      input: input.onBehalfOf,
+    });
+  }
+  // SPDX-SnippetEnd
+  return withOnBehalfOf(created, organizationId);
 }
 
 export async function updateServiceAccount(params: {
@@ -150,15 +178,34 @@ export async function updateServiceAccount(params: {
     userId,
   });
 
+  const { onBehalfOf, ...accountInput } = input;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (onBehalfOf) {
+    await validateOnBehalfOf({ organizationId, input: onBehalfOf });
+  }
+  // SPDX-SnippetEnd
   const serviceAccount = await ServiceAccountModel.update(
     id,
     organizationId,
-    input,
+    accountInput,
   );
   if (!serviceAccount) {
     throw new ApiError(404, "Service account not found");
   }
-  return serviceAccount;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (onBehalfOf !== undefined) {
+    await setOnBehalfOf({
+      caller: params.caller,
+      serviceAccountId: id,
+      input: onBehalfOf,
+    });
+  }
+  // SPDX-SnippetEnd
+  return withOnBehalfOf(serviceAccount, organizationId);
 }
 
 /**
@@ -194,6 +241,26 @@ export async function deleteServiceAccount(params: {
 }
 
 // === Internal helpers
+
+/** The account as the detail routes return it, with its delegation. */
+async function withOnBehalfOf<T extends { id: string }>(
+  serviceAccount: T,
+  organizationId: string,
+): Promise<
+  T & { onBehalfOf?: Awaited<ReturnType<typeof describeOnBehalfOf>> }
+> {
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  return {
+    ...serviceAccount,
+    onBehalfOf: await describeOnBehalfOf({
+      serviceAccountId: serviceAccount.id,
+      organizationId,
+    }),
+  };
+  // SPDX-SnippetEnd
+}
 
 /**
  * An account acts with its role, the grants made to it, and the grants of its

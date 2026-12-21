@@ -38,6 +38,7 @@ export * from "./generated-image";
 // chatops-channel-binding uses @/database/schema (drizzle-zod) — import directly to avoid circular deps
 export * from "./common-llm-format";
 export * from "./connected-client";
+export * from "./connected-device";
 export * from "./connection-setup";
 export * from "./conversation";
 export * from "./conversation-chat-error";
@@ -124,3 +125,4 @@ export * from "./user-limit-usage";
 export * from "./user-token";
 export * from "./virtual-api-key";
 export * from "./visibility";
+export * from "./workload-grant-mcp-auth";

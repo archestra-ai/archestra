@@ -11,7 +11,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import Link from "@/components/link";
 import { ProgressRow } from "@/components/progress-row";
@@ -81,11 +81,21 @@ type Destination = {
 export function DeleteEnvironmentDialog({
   target,
   onClose,
+  onDeleted,
 }: {
   target: EnvironmentWithAssignedCount;
   onClose: () => void;
+  /** After the environment is gone, before `onClose` (its page leaves). */
+  onDeleted?: () => void;
 }) {
   const deleteMutation = useDeleteEnvironment();
+  // Set once the environment is deleted: the dialog then shows what follows,
+  // and closing it tells the page, which leaves (`onDeleted`).
+  const deleted = useRef(false);
+  const close = () => {
+    if (deleted.current) onDeleted?.();
+    onClose();
+  };
   const updateCatalog = useUpdateInternalMcpCatalogItem();
   const guardrails = useFeature("openappaEnabled") === true;
   const [destinationId, setDestinationId] = useState("");
@@ -267,6 +277,7 @@ export function DeleteEnvironmentDialog({
       removal({ state: "failed", reason: reasonOf(error) });
       return;
     }
+    deleted.current = true;
     // The folders are looked at a moment after the delete: what the status
     // says now is from before it.
     const known = viaPull ? await sync.refetch() : null;
@@ -391,6 +402,7 @@ export function DeleteEnvironmentDialog({
             { id: target.id, quiet: true },
             {
               onSuccess: async () => {
+                deleted.current = true;
                 // The folders are looked at a moment after the delete: what
                 // the status says now is from before it.
                 const known = await sync.refetch();
@@ -404,7 +416,7 @@ export function DeleteEnvironmentDialog({
             },
           );
         }}
-        onDone={onClose}
+        onDone={close}
       />
     );
   }
@@ -432,7 +444,12 @@ export function DeleteEnvironmentDialog({
         onConfirm={() =>
           deleteMutation.mutate(
             { id: target.id },
-            { onSuccess: () => onClose() },
+            {
+              onSuccess: () => {
+                onDeleted?.();
+                onClose();
+              },
+            },
           )
         }
       />
@@ -442,7 +459,7 @@ export function DeleteEnvironmentDialog({
   return (
     <ReassignDialog
       // A run under way is not interrupted.
-      onOpenChange={(open) => !open && !busy && onClose()}
+      onOpenChange={(open) => !open && !busy && close()}
       progress={
         run
           ? {
@@ -458,7 +475,7 @@ export function DeleteEnvironmentDialog({
                 />
               ),
               footer: (
-                <Button type="button" onClick={onClose} disabled={busy}>
+                <Button type="button" onClick={close} disabled={busy}>
                   <span>{removed ? "Done" : "Close"}</span>
                 </Button>
               ),

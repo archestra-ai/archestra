@@ -100,6 +100,7 @@ export { default as appRenderDiagnosticsTable } from "./app-render-diagnostics";
 export { default as appRenderScreenshotTable } from "./app-render-screenshot";
 export { default as appToolsTable } from "./app-tool";
 export { default as appVersionsTable } from "./app-version";
+export { default as archestraCliGrantsTable } from "./archestra-cli-grant";
 export { default as auditLogsTable } from "./audit-log";
 export { default as autoRoutersTable } from "./auto-router";
 export { default as autoRouterVirtualApiKeysTable } from "./auto-router-virtual-api-key";
@@ -140,18 +141,22 @@ export { default as costExportsTable } from "./cost-export";
 export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
-export { default as dreamerInsightsTable } from "./dreamer-insight";
-export { default as dreamerInsightEntriesTable } from "./dreamer-insight-entry";
-export { default as dreamerLabelsTable } from "./dreamer-label";
-export { default as dreamerLessonsTable } from "./dreamer-lesson";
-export { default as dreamerLessonEntriesTable } from "./dreamer-lesson-entry";
-export { default as dreamerLessonInsightsTable } from "./dreamer-lesson-insight";
-export { default as dreamerProposalsTable } from "./dreamer-proposal";
-export { default as dreamerProposalLessonsTable } from "./dreamer-proposal-lesson";
-export { default as dreamerRecordsTable } from "./dreamer-record";
-export { default as dreamerRunsTable } from "./dreamer-run";
-export { default as dreamerSettingsTable } from "./dreamer-settings";
-export { default as dreamerSetupsTable } from "./dreamer-setup";
+export { default as nocturneAppliesTable } from "./nocturne-apply";
+export {
+  nocturneCuratorTrajectoriesTable,
+  nocturneCuratorTurnsTable,
+} from "./nocturne-curator-trajectory";
+export { default as nocturneInsightsTable } from "./nocturne-insight";
+export { default as nocturneInsightEntriesTable } from "./nocturne-insight-entry";
+export { default as nocturneLabelsTable } from "./nocturne-label";
+export { default as nocturneMinerBatchesTable } from "./nocturne-miner-batch";
+export { default as nocturneProposalsTable } from "./nocturne-proposal";
+export { default as nocturneProposalInsightsTable } from "./nocturne-proposal-insight";
+export { default as nocturneRecordsTable } from "./nocturne-record";
+export { default as nocturneRunsTable } from "./nocturne-run";
+export { default as nocturneSettingsTable } from "./nocturne-settings";
+export { default as nocturneUserSettingsTable } from "./nocturne-user-settings";
+export { default as nocturneTombstonesTable } from "./nocturne-tombstone";
 export { default as encryptionKeyCanariesTable } from "./encryption-key-canary";
 export { default as environmentsTable } from "./environment";
 export { default as environmentDefaultUserLimitsTable } from "./environment-default-user-limits";
@@ -182,6 +187,7 @@ export {
   interactionUserActivityUsersTable,
 } from "./interaction-user-activity";
 export { default as internalMcpCatalogTable } from "./internal-mcp-catalog";
+export { default as internalMcpCatalogSharedEnvironmentsTable } from "./internal-mcp-catalog-shared-environment";
 export { default as invitationsTable } from "./invitation";
 export {
   jiraChatOpsDeliveriesTable,
@@ -263,6 +269,7 @@ export { default as oauthClientFederatedCredentialsTable } from "./oauth-client-
 export { default as oauthClientLabelsTable } from "./oauth-client-label";
 export { default as oauthClientResourcesTable } from "./oauth-client-resource";
 export { default as oauthClientTeamsTable } from "./oauth-client-team";
+export { default as oauthClientWorkloadAgentsTable } from "./oauth-client-workload-agent";
 export { default as oauthConsentsTable } from "./oauth-consent";
 export { default as oauthRefreshTokensTable } from "./oauth-refresh-token";
 export { default as oauthResourcesTable } from "./oauth-resource";
@@ -315,6 +322,7 @@ export { default as scheduleTriggersTable } from "./schedule-trigger";
 export { default as scheduleTriggerRunsTable } from "./schedule-trigger-run";
 export { default as secretsTable } from "./secret";
 export { default as serviceAccountsTable } from "./service-account";
+export { default as serviceAccountDelegationsTable } from "./service-account-delegation";
 export { default as serviceAccountFederatedCredentialsTable } from "./service-account-federated-credential";
 export { default as serviceAccountLabelsTable } from "./service-account-label";
 export { default as serviceAccountTokensTable } from "./service-account-token";
@@ -364,3 +372,4 @@ export { default as virtualApiKeyLabelsTable } from "./virtual-api-key-label";
 export { default as virtualApiKeyLlmProxiesTable } from "./virtual-api-key-llm-proxy";
 export { default as virtualApiKeyProviderApiKeysTable } from "./virtual-api-key-provider-api-key";
 export { default as virtualApiKeyTeamsTable } from "./virtual-api-key-team";
+export { default as workloadIdentityProvidersTable } from "./workload-identity-provider";

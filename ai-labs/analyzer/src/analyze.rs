@@ -273,6 +273,7 @@ async fn triage_completion(
         max_tokens: Some(MAP_MAX_TOKENS),
         additional_params: None,
         reasoning: None,
+        cache_breakpoints: Default::default(),
     };
     client.completion(completion).await
 }

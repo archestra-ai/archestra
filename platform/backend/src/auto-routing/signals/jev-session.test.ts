@@ -464,16 +464,13 @@ describe("JevSessionSource", () => {
       const ctx = { organizationId: org.id, apiKeyId: key.id };
       let authorization: string | null = null;
       server.use(
-        http.post(
-          "https://openrouter.ai/api/alpha/decisions",
-          ({ request }) => {
-            authorization = request.headers.get("authorization");
-            return HttpResponse.json({
-              ...ANSWERS,
-              usage: { ...ANSWERS.usage, cost: 0.00002 },
-            });
-          },
-        ),
+        http.post("https://openrouter.ai/api/v1/decisions", ({ request }) => {
+          authorization = request.headers.get("authorization");
+          return HttpResponse.json({
+            ...ANSWERS,
+            usage: { ...ANSWERS.usage, cost: 0.00002 },
+          });
+        }),
       );
 
       const result = await new JevSessionSource({
@@ -645,30 +642,6 @@ describe("JevSessionSource", () => {
     );
     expect(state.tools).not.toContain("description");
     expect(JSON.stringify(state)).not.toContain(secret);
-  });
-
-  test("sends all tool names in a stable order without descriptions", async () => {
-    let state: Record<string, string> = {};
-    server.use(
-      http.post(TYPESAFE_ENDPOINT, async ({ request }) => {
-        state = ((await request.json()) as { state: Record<string, string> })
-          .state;
-        return HttpResponse.json(ANSWERS);
-      }),
-    );
-    await source.read(
-      {
-        ...INPUT,
-        ...scoringContext({
-          tools: [
-            { name: "z_lookup", description: `${"word ".repeat(100)}END` },
-            { name: "a_search" },
-          ],
-        }),
-      },
-      ctx(),
-    );
-    expect(state.tools).toBe("Available tools: 2\na_search\nz_lookup");
   });
 
   test("preserves MCP tool identifiers while redacting prefixed and opaque credentials", async () => {

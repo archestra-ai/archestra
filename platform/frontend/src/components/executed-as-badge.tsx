@@ -3,11 +3,11 @@
 import type { McpExecutedAs, McpExecutedAsKind } from "@archestra/shared";
 import type { LucideIcon } from "lucide-react";
 import { Globe, User, Users } from "lucide-react";
+import { McpCredentialTooltipContent } from "@/components/mcp-credential-tooltip";
 import { scopeStyles } from "@/components/scope-vocabulary";
 import { Badge } from "@/components/ui/badge";
 import {
   Tooltip,
-  TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
@@ -62,6 +62,7 @@ export function ExecutedAsBadge({
     style,
     label,
     tooltip,
+    facts,
   } = describeExecutedAs(executedAs, { meUserId, caller, appName });
 
   return (
@@ -79,7 +80,10 @@ export function ExecutedAsBadge({
             <span className="min-w-0 flex-1 truncate">{label}</span>
           </Badge>
         </TooltipTrigger>
-        <TooltipContent>{tooltip}</TooltipContent>
+        <McpCredentialTooltipContent
+          facts={facts ?? [["MCP server credential", label]]}
+          explanation={tooltip}
+        />
       </Tooltip>
     </TooltipProvider>
   );
@@ -90,6 +94,8 @@ type ExecutedAsDisplay = {
   style: string;
   label: string;
   tooltip: string;
+  /** The tooltip's facts; by default, the credential the label names. */
+  facts?: ReadonlyArray<readonly [string, string]>;
 };
 
 type ExecutedAsContext = {
@@ -140,6 +146,28 @@ const executedAsDescriptors: {
 } = {
   personal: (executedAs, { meUserId }) => {
     const isMe = !!meUserId && executedAs.ownerUserId === meUserId;
+    const ownerName = executedAs.ownerName;
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    const via = executedAs.viaServiceAccount;
+    if (via) {
+      const viaName = via.name ?? "a service account";
+      const owner = isMe ? SELF_LABEL : (ownerName ?? "Unknown");
+      const person = isMe ? "your" : `${ownerName ?? "a removed user"}'s`;
+      return {
+        ...scopePeels.personal,
+        label: `${owner} via ${viaName}`,
+        facts: [
+          ["MCP server credential", `On ${person} behalf`],
+          ["Sent by", viaName],
+        ],
+        tooltip: isMe
+          ? `Sent on your behalf by ${viaName}, with your connection to the MCP server.`
+          : `Sent on ${ownerName ?? "a removed user"}'s behalf by ${viaName}, with their connection to the MCP server.`,
+      };
+    }
+    // SPDX-SnippetEnd
     if (isMe) {
       return {
         ...scopePeels.personal,
@@ -147,7 +175,6 @@ const executedAsDescriptors: {
         tooltip: "This call used your own connection to the MCP server.",
       };
     }
-    const ownerName = executedAs.ownerName;
     return {
       ...scopePeels.personal,
       label: ownerName ?? scopePeels.personal.label,

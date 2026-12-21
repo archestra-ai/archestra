@@ -715,7 +715,29 @@ export class ResourcePermissions {
       return { target, grants: [] as ScopedPermission[] };
     // Stored grants are authoritative. `resolve` answers nothing for a
     // disabled service account or a user whose membership has been removed.
-    return { target, grants: await ResourcePermissions.resolve(params) };
+    const grants = await ResourcePermissions.resolve(params);
+    if (
+      params.resource !== "project" ||
+      !target ||
+      target.authorId !== params.userId ||
+      (await ResourcePermissions.getSubjects(params)).length === 0
+    )
+      return { target, grants };
+    // A project is its owner's whatever its policy lists. A service account
+    // that made one through Terraform holds no grant once the declared sharing
+    // replaces the creator's, and must still reach the sharing it manages.
+    return {
+      target,
+      grants: [
+        ...grants,
+        ...PROJECT_OWNER_ACTIONS.map((action): ScopedPermission => ({
+          organizationId: params.organizationId,
+          resource: "project",
+          scope: target.id,
+          action,
+        })),
+      ],
+    };
   }
 
   static async getPolicy(params: PermissionContext) {
@@ -847,6 +869,7 @@ export class ResourcePermissions {
             name: catalog.name,
             organizationId: params.organizationId,
             environmentId: catalog.environmentId,
+            sharedEnvironmentIds: catalog.sharedEnvironmentIds,
             audience: nextAudience,
             excludeId: catalog.id,
             toolPrefix: catalog.toolPrefix,
@@ -1615,6 +1638,15 @@ function effectiveActionsForPolicy(
     }),
   );
 }
+
+/** What a project's owner may do with it, granted or not. */
+const PROJECT_OWNER_ACTIONS = [
+  "read",
+  "use",
+  "update",
+  "delete",
+  "manage-permissions",
+] as const satisfies readonly ResourcePermissionAction[];
 
 /** The author as a person, or null when nobody or a service account is. */
 function ownerUserId(authorId: string | null | undefined): string | null {

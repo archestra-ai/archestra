@@ -104,6 +104,7 @@ import {
   connectionSetupReference,
   readVerifiedConnectionProxySetup,
 } from "@/services/connection-proxy-setup-context";
+import { loopbackProgram } from "@/test/loopback-program";
 
 const mockUserHasPermission = vi.mocked(userHasPermission);
 
@@ -1649,10 +1650,13 @@ describe("GET /api/connection-setups/script/:token", () => {
       expect(direct.statusCode, direct.body).toBe(200);
       expect(direct.body).toContain(prompt);
 
+      const program = loopbackProgram();
       const pending = await clientConnectionService.start({
         clientId: "claude-code",
         platform: "linux",
+        ...program.startFields,
       });
+      if (!("exchangeKey" in pending)) throw new Error("not a request");
       const { rawToken } = await createSetup({
         clientId: "claude-code",
         platform: "linux",
@@ -1661,21 +1665,22 @@ describe("GET /api/connection-setups/script/:token", () => {
       });
       const setup = await ConnectionSetupModel.findByToken(rawToken);
       if (!setup) throw new Error("setup ticket missing");
-      const installerToken = `archestra_con_${pending.deviceCode}`;
-
-      const beforeApproval = await fetchScript(installerToken);
-      expect(beforeApproval.statusCode).toBe(404);
-
+      const decision = await clientConnectionService.decide({
+        id: pending.id,
+        setupId: setup.id,
+        userId: user.id,
+        organizationId,
+      });
+      expect(decision.status).toBe("approved");
+      // The start's exchange key opens nothing: the secret comes with the
+      // exchange of the code the browser brought.
       expect(
-        (
-          await clientConnectionService.decide({
-            id: pending.id,
-            setupId: setup.id,
-            userId: user.id,
-            organizationId,
-          })
-        ).status,
-      ).toBe("approved");
+        (await fetchScript(`archestra_con_${pending.exchangeKey}`)).statusCode,
+      ).toBe(404);
+      const { deviceCode } = await clientConnectionService.exchange(
+        program.tokenBody(decision.redirectTo, pending.exchangeKey),
+      );
+      const installerToken = `archestra_con_${deviceCode}`;
       const approved = await fetchScript(installerToken);
       expect(approved.statusCode, approved.body).toBe(200);
       // Each installation has its own instruction-refresh credential.

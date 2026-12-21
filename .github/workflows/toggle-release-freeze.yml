@@ -22,10 +22,14 @@ jobs:
   toggle-release-freeze:
     name: Toggle Release Freeze
     runs-on: ubuntu-latest
-    # The release-freeze app key lives only in this environment (main).
+    # The App mints its token through workload federation: its policy trusts
+    # only this workflow file on main, for workflow_dispatch. The App's client
+    # ID is a variable of this environment, which only main can use.
     environment:
       name: release-freeze
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
+    permissions:
+      id-token: write # Mints the mr-release-freeze App token through workload federation.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -35,10 +39,9 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@a91c5000fe788baa09b4f7761d275f21841e5faf # v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_CLIENT_ID }}
 
       - name: Set RELEASE_FREEZE variable
         env:
@@ -65,13 +68,11 @@ jobs:
         uses: $/.github/actions/release-freeze-review
         with:
           action: freeze
-          app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_CLIENT_ID }}
 
       - name: Unblock open release-please PRs
         if: inputs.release_freeze == 'false'
         uses: $/.github/actions/release-freeze-review
         with:
           action: unfreeze
-          app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_CLIENT_ID }}

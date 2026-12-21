@@ -1,0 +1,42 @@
+{
+  "id": "00000000-0000-4000-8000-000000000002",
+  "sessionId": "nocturne-demo-a",
+  "repo": "github.com/acme/nocturne-demo",
+  "project": "nocturne-demo",
+  "day": "2026-12-17",
+  "title": "",
+  "promptsReviewed": 2,
+  "minerVersion": "37fc67bc2337",
+  "userId": "me",
+  "userName": "You",
+  "createdAt": "2026-12-18T09:00:00.000Z",
+  "updatedAt": "2026-12-18T09:00:00.000Z",
+  "taskCount": 0,
+  "problemCount": 2,
+  "tasks": [],
+  "problems": [
+    {
+      "id": "p0",
+      "what": "ran the suite without strict mode",
+      "quote": "use strict mode",
+      "skill": null,
+      "needed": "set DEMO_STRICT_MODE=1",
+      "insight": {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "what": "tests need strict mode"
+      }
+    },
+    {
+      "id": "p1",
+      "what": "reran by hand after flaky mocks",
+      "quote": "the mocks are flaky",
+      "skill": null,
+      "needed": "DEMO_STRICT_MODE in the shell",
+      "insight": {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "what": "strict mode is set by hand"
+      }
+    }
+  ],
+  "triage": null
+}

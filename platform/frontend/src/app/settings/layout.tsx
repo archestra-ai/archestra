@@ -6,7 +6,6 @@ import { createContext, useContext, useMemo, useState } from "react";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
-import { SectionNav } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
 import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -16,9 +15,6 @@ import {
   SettingsBreadcrumb,
   type SettingsBreadcrumbItem,
 } from "./_parts/settings-breadcrumb";
-import { AgentsSubnav } from "./agents/_parts/agents-navigation";
-import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
-import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
 import { useCanManageInvitations } from "./users/use-can-manage-invitations";
 
@@ -39,7 +35,7 @@ const PAGE_CONFIG: Record<
   "/settings/agents": {
     title: "General",
     description:
-      "The default model and agent, file uploads, browser access, and the channels agents answer on.",
+      "The default model and agent, browser access, and the channels agents answer on.",
   },
   "/settings/agents/runtimes": {
     title: "Runtimes",
@@ -50,6 +46,11 @@ const PAGE_CONFIG: Record<
   "/settings/messaging-channels": {
     title: "Messaging Channels",
     description: "Connect chat apps and choose where each agent answers.",
+  },
+  "/settings/files": {
+    title: "Files",
+    description:
+      "Whether people can upload files in chat, and where uploaded, knowledge base, and room files are stored.",
   },
   "/settings/apps": {
     title: "Apps",
@@ -73,9 +74,14 @@ const PAGE_CONFIG: Record<
       "Manage deployment environments — namespaces, network egress, and access. Environments also isolate which tools and knowledge agents and gateways can use, and scope cost limits.",
   },
   "/settings/identity-providers": {
-    title: "Identity Providers",
+    title: "Single Sign-On",
     description:
       "Configure SSO, linked downstream IdPs, and identity provider integrations.",
+  },
+  "/settings/identity-providers/workload-identity": {
+    title: "Workload Identity",
+    description:
+      "The token issuers whose CI jobs, clusters, and agents may sign in as a service account or OAuth client without a secret.",
   },
   "/settings/knowledge": {
     title: "Knowledge",
@@ -180,7 +186,7 @@ export type SettingsPageHeader = {
    * server detail pages use, reached from here because a settings page does
    * not render its own {@link PageLayout} - this layout does.
    *
-   * Only a record page has any use for it. The section list on the left is
+   * Only a record page has any use for it. The sidebar's Settings list is
    * how you move between settings pages; these move within one.
    */
   tabs?: React.ComponentProps<typeof PageLayout>["tabs"];
@@ -282,7 +288,10 @@ export default function SettingsLayout({
 
   return (
     <SettingsLayoutContext.Provider value={contextValue}>
+      {/* The settings pages are listed in the app sidebar, so the page is
+          one centred column, like a record page. */}
       <PageLayout
+        maxWidth="wizard"
         title={pageHeader?.title ?? config.title}
         documentTitle={pageHeader?.documentTitle}
         description={pageHeader ? pageHeader.description : config.description}
@@ -291,42 +300,11 @@ export default function SettingsLayout({
         status={pageHeader?.status ?? config.status}
         tabs={pageHeader?.tabs}
         // Every tab stays on the row rather than collapsing into an overflow
-        // popover: a record page here carries a handful of facets, not the
-        // sixteen the section list holds.
+        // popover: a record page here carries only a handful of facets.
         mobileVisibleCount={pageHeader?.tabs?.length}
         actionButton={actionButton}
       >
-        {/* The section list sits beside the content rather than as a tab row
-            above it: at sixteen entries the row scrolled sideways, so the
-            settings you were not already looking at were off-screen. Below
-            `lg` it is one button, 8px under the header: PageLayout pads the
-            content 16px on phones and 24px from `sm`, so the pull-up follows
-            suit.
-
-            From `lg` the list sticks where it starts, 24px under the page
-            header, and fits between the header and the version line under
-            the page (6rem: the 24px above and below the list, and the 48px
-            version line). Taller, it would make even a short page scroll, and
-            scrolling over it would carry on into the page once the list hit
-            its end, sliding it under the header and moving the footer. */}
-        <div className="-mt-2 grid items-start gap-2 sm:-mt-4 lg:mt-0 lg:gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <div className="min-w-0 lg:sticky lg:top-[calc(var(--page-header-height)_+_1.5rem)] lg:max-h-[calc(var(--page-scroll-height,100dvh)_-_var(--page-header-height)_-_6rem)] lg:overflow-y-auto lg:overscroll-contain lg:rounded-lg scrollbar-sidebar">
-            <SectionNav
-              label="Settings sections"
-              items={tabs.map((tab) =>
-                tab.href === "/settings/messaging-channels"
-                  ? { ...tab, subnav: <MessagingProvidersSubnav /> }
-                  : tab.href === "/settings/appearance"
-                    ? { ...tab, subnav: <AppearanceSubnav /> }
-                    : tab.href === "/settings/agents"
-                      ? { ...tab, subnav: <AgentsSubnav /> }
-                      : tab,
-              )}
-              activeHref={sectionHref}
-            />
-          </div>
-          <div className="min-w-0">{children}</div>
-        </div>
+        {children}
       </PageLayout>
     </SettingsLayoutContext.Provider>
   );

@@ -1,0 +1,14 @@
+{
+  "files": {
+    "Archestra-darwin-arm64.dmg": "647ca4e042f26d9957b76e08345665b3c1233d1856f2a305d88bfe83e610740b",
+    "Archestra-darwin-x86_64.dmg": "d55d49b389c6aceceba3ba4983d91c1eaab1ac9f606fee392d5b8942a6bb1103",
+    "archestra-darwin-arm64": "c194db17e5795aa07667bb55577298da957cd9a35f0902887c5b2dfc5f498363",
+    "archestra-darwin-x86_64": "8da8dc90d4dbce271acd73054d507f1d800b009b59b78998f3e7ea49a8457b03",
+    "archestra-linux-arm64": "43561edbad94d2646e5fb522233151e05b2b55e5b8968c356031420e06783b8d",
+    "archestra-linux-x86_64": "244a4a1e95dae7b00ced1b5c8a37f0ae021a00517f4380de584254ad29a6b916",
+    "archestra-windows-arm64.exe": "4d7197cf77fd61f3669793eb4217508c5d4f17bf41434706ad4f77cdb29f6856",
+    "archestra-windows-x86_64.exe": "6644897b028f09545cb3f91e5a515a38dd01bf66b8d381058778022420d8fac2"
+  },
+  "url": "https://github.com/archestra-ai/archestra/releases/download/archestra-desktop-v0.5.11",
+  "version": "0.5.11"
+}

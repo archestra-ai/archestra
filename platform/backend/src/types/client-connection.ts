@@ -4,7 +4,6 @@ import {
   INSTALLER_CLIENT_IDS,
 } from "@archestra/shared/connection-setup";
 import { z } from "zod";
-import { ConnectRunIdSchema } from "./client-connection-run";
 import {
   ConnectionSetupClientIdSchema,
   ConnectionSetupPlatformSchema,
@@ -49,7 +48,8 @@ export const BatchClientConnectionStartSchema = z.strictObject({
           .optional(),
       }),
     )
-    .min(1)
+    // None only for a sign-in: a computer with no app to connect still
+    // signs in, for the MCP bridge and the uploads.
     .max(INSTALLER_CLIENT_IDS.length)
     .refine(
       (clients) =>
@@ -66,18 +66,21 @@ export const BatchClientConnectionStartSchema = z.strictObject({
     .regex(/^\d+\.\d+\.\d+$/)
     .optional(),
   /**
-   * The connect run the program took from the Connect page's link or
-   * download: the page then follows this approval and its result. Sent only
-   * after the take succeeded, so a deployment of before never sees it.
-   */
-  run: ConnectRunIdSchema.optional(),
-  /**
    * The approval signs the program in (`archestra login`): the page approves
    * the sign-in alone, and the server builds each app's setup from its
    * earlier one or the Connect page's defaults. A program of before never
    * sends it.
    */
   signIn: z.boolean().optional(),
+  /**
+   * From a login command copied from Archestra: the person's approval of a
+   * sign-in. The start answers approved, with no browser approval. 16
+   * random bytes, base64url.
+   */
+  setupCode: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{22}$/)
+    .optional(),
 });
 
 export type BatchClientConnectionStart = z.infer<
@@ -105,34 +108,14 @@ export type PreviousConnectionSetup = z.infer<
   typeof PreviousConnectionSetupSchema
 >;
 
-/**
- * What the Connect page's "Choose what to include" asked for, from the
- * connect run that started the request. The approval row starts from it.
- */
-export const ConnectPageChoicesSchema = z.object({
-  /** Parts the page left out. */
-  exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
-  /** Gateway slug or id picked on the page; null: the default gateway. */
-  gateway: z.string().nullable(),
-  /** Plugin slugs kept on the page; null: every plugin on offer. */
-  plugins: z.array(z.string()).nullable(),
-});
-
-export type ConnectPageChoices = z.infer<typeof ConnectPageChoicesSchema>;
-
 export const ConnectionRequestClientSchema = z.object({
   clientId: ConnectionSetupClientIdSchema,
   mode: ConnectClientModeSchema,
   previous: PreviousConnectionSetupSchema.nullable(),
   /**
-   * The Connect page's choices, when its click started the request for this
-   * app. They win over `previous`: the person just made them.
-   */
-  fromPage: ConnectPageChoicesSchema.nullable(),
-  /**
    * The parts the program asked for, when the person turned a part on in
    * the terminal or the tray icon: the row starts from `previous` with
-   * these parts left out. `fromPage` wins over it.
+   * these parts left out.
    */
   fromProgram: z
     .object({ exclude: z.array(z.enum(CONNECT_SETUP_PARTS)) })
@@ -151,19 +134,23 @@ export type ConnectionRequestClient = z.infer<
 /** What the approval page shows about a pending request. */
 export const ClientConnectionReviewSchema = z.object({
   id: z.string(),
-  /** The first app of a batch request. */
-  clientId: ConnectionSetupClientIdSchema,
+  /** The first app of a batch request; null for a sign-in that names none. */
+  clientId: ConnectionSetupClientIdSchema.nullable(),
   platform: ConnectionSetupPlatformSchema,
   exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
   gateway: z.string().nullable(),
   plugins: z.array(z.string()).nullable(),
   deviceName: z.string().nullable(),
-  userCode: z.string(),
   expiresAt: z.string(),
   kind: z.enum(["single", "batch"]),
   clients: z.array(ConnectionRequestClientSchema),
   /** The approval signs the program in, and shows no app. */
   signIn: z.boolean(),
+  /**
+   * The program started the request from another address than the one the
+   * reviewing browser comes from: a hint that someone else started it.
+   */
+  startedElsewhere: z.boolean(),
 });
 
 export type ClientConnectionReview = z.infer<

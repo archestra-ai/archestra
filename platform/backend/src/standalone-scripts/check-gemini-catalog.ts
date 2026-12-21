@@ -12,7 +12,7 @@
  *
  * Read-only and free: it lists the global and one regional catalog and probes
  * models with `countTokens`, which bills nothing. The scheduled
- * gemini-catalog-check.yml workflow runs it and hands any drift to the CI Fixer
+ * model-catalog-check.yml workflow runs it and hands any drift to the CI Fixer
  * agent.
  *
  * Usage (Application Default Credentials with `aiplatform.user`):

@@ -124,7 +124,7 @@ async function ensureAdminAuthenticated(page: Page): Promise<void> {
     timeout: 30000,
   });
   await expect(
-    page.getByRole("heading", { name: "Identity Providers" }),
+    page.getByRole("heading", { name: "Single Sign-On" }),
   ).toBeVisible({ timeout: 10000 });
 }
 
@@ -541,9 +541,9 @@ async function deleteExistingProviderIfExists(
     timeout: 10000,
   });
 
-  // Wait for the Identity Providers heading to be visible (page content loaded)
+  // Wait for the Single Sign-On heading to be visible (page content loaded)
   await expect(
-    page.getByRole("heading", { name: "Identity Providers" }),
+    page.getByRole("heading", { name: "Single Sign-On" }),
   ).toBeVisible({ timeout: 15000 });
 
   const createButton = page.getByTestId(E2eTestId.IdentityProviderCreateButton);
@@ -555,7 +555,7 @@ async function deleteExistingProviderIfExists(
     await page.goto(`${UI_BASE_URL}/settings/identity-providers`);
     await page.waitForLoadState("domcontentloaded");
     await expect(
-      page.getByRole("heading", { name: "Identity Providers" }),
+      page.getByRole("heading", { name: "Single Sign-On" }),
     ).toBeVisible({ timeout: 10000 });
 
     await openIdentityProviderDialog(page, providerType);

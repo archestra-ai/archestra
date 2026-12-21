@@ -48,6 +48,7 @@ describe("isUsableGeminiCatalogModel", () => {
     ["gemini-2.0-flash-exp-image-generation", false],
     // Named text releases on GenerateContent are kept.
     ["gemini-robotics-er-2-preview", true],
+    ["gemini-helium", true],
     // Named releases the chat cannot serve are dropped.
     ["gemini-omni-1.2-flash", false],
     ["gemini-transcribe-1", false],
@@ -77,6 +78,10 @@ describe("classifyGeminiCatalogModel", () => {
     ["gemini-nano-banana-2.1", "usable"],
     ["gemini-nano-banana-3", "usable"],
     ["gemini-robotics-er-2-preview", "usable"],
+    // Helium: a GA text release whose id carries no generation.
+    ["gemini-helium", "usable"],
+    ["gemini-helium-preview", "usable"],
+    ["gemini-helium-preview-12-18", "usable"],
     ["gemma-3-27b-it", "usable"],
     // Deliberately left out.
     ["gemini-1.5-pro-002", "excluded"],
@@ -99,6 +104,7 @@ describe("classifyGeminiCatalogModel", () => {
     // Gemini ids no rule places: dropped, and reported by the catalog check.
     ["gemini-pro", "unrecognized"],
     ["gemini-nano-banana-unknown", "unrecognized"],
+    ["gemini-helium-unknown", "unrecognized"],
   ])("%s -> %s", (modelId, expected) => {
     expect(classifyGeminiCatalogModel(modelId)).toBe(expected);
   });
@@ -128,6 +134,8 @@ describe("supportsGeminiThoughtSummaries", () => {
     ["gemini-3-flash-preview", true],
     ["gemini-3.5-flash", true],
     ["gemini-4-argon", true],
+    // Helium thinks at HIGH by default and documents thought summaries.
+    ["gemini-helium", true],
     // flash-lite has thinking off by default; bare includeThoughts is a 400.
     ["gemini-2.5-flash-lite", false],
     ["gemini-3.5-flash-lite", false],
@@ -165,6 +173,8 @@ describe("supportsGeminiThinkingEffort", () => {
     ["gemini-3-flash-preview", true],
     ["gemini-3.1-pro-preview", true],
     ["gemini-3-pro-preview", true],
+    // Named release that takes a thinkingLevel.
+    ["gemini-helium", true],
     // 2.5 takes a numeric budget, which cannot be paired with a level.
     ["gemini-2.5-flash", false],
     ["gemini-2.5-flash-lite", false],
@@ -205,6 +215,7 @@ describe("geminiAcceptedReasoningEfforts", () => {
     ["gemini-3.6-flash", ["minimal", "low", "medium", "high"]],
     ["gemini-3-pro-preview", ["minimal", "low", "high"]],
     ["gemini-3.8-flash", ["low", "medium", "high"]],
+    ["gemini-helium", ["minimal", "low", "medium", "high"]],
     // Models that take no thinking setting at all.
     ["gemini-2.5-flash-image", []],
     ["gemini-2.0-flash", []],
@@ -226,6 +237,9 @@ describe("geminiThinkingConfigForEffort", () => {
     ["gemini-3.1-pro-preview", "low", "low"],
     ["gemini-3.1-pro-preview", "medium", "medium"],
     ["gemini-3.1-pro-preview", "high", "high"],
+    // Helium documents MINIMAL on the API.
+    ["gemini-helium", "low", "minimal"],
+    ["gemini-helium", "high", "high"],
   ] as const)("%s at %s asks for %s", (modelId, effort, level) => {
     expect(geminiThinkingConfigForEffort(modelId, effort)).toEqual({
       thinkingLevel: level,
@@ -270,6 +284,7 @@ describe("isLegacyGeminiModel", () => {
     ["gemini-embedding-2-preview", false],
     // Unparsable / unbranded ids are not badged.
     ["gemini-nano-banana-2.1", false],
+    ["gemini-helium", false],
     ["gemini-pro", false],
     ["aqa", false],
   ])("%s -> legacy=%s", (modelId, expected) => {
@@ -293,6 +308,9 @@ describe("requiresGlobalVertexEndpoint", () => {
     ["gemini-nano-banana-unknown", false],
     // Robotics ER is served only from global, like the 3.5 Flash it builds on.
     ["gemini-robotics-er-2-preview", true],
+    // Helium is served from global and the `us` multi-region, not from
+    // ordinary regions.
+    ["gemini-helium", true],
     // Anything above the threshold is covered without touching the constant.
     ["gemini-4-pro", true],
     // The 2.5 family answers regionally as well, so it keeps the configured
@@ -328,6 +346,7 @@ describe("isGeminiImageGenerationModel", () => {
     ["Gemini-Nano-Banana-2.1", true],
     ["gemini-nano-banana-3", true],
     ["gemini-robotics-er-2-preview", false],
+    ["gemini-helium", false],
     ["gemini-2.5-flash-image", true],
     ["gemini-3.1-flash-image-preview", true],
     ["gemini-3.5-flash", false],

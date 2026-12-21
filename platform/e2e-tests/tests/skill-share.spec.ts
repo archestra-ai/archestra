@@ -13,76 +13,9 @@ const SKILL_MANIFEST = (name: string) =>
     "Walk through the share flow without invoking the CLI binaries.",
   ].join("\n");
 
-const PUBLIC_CLONE_URL_REGEX =
-  /^https?:\/\/[^/]+\/skills\/m\/[A-Za-z0-9_-]+\/repo\.git$/;
-
 const STATIC_MARKETPLACE_PATH = "/skills/marketplace.git";
 
-test.describe("Skills marketplace step on /connection", () => {
-  test.setTimeout(90_000);
-
-  test("admin creates a marketplace link covering all org skills", async ({
-    page,
-    makeRandomString,
-    goToPage,
-  }) => {
-    const skillName = makeRandomString(8, "share-skill").toLowerCase();
-    const skillId = await createSkillViaApi(page, skillName);
-    let createdLinkId: string | null = null;
-
-    try {
-      await goToPage(page, "/connection?clientId=generic&mode=manual");
-      await page.waitForLoadState("domcontentloaded");
-
-      // "Any Client" in Manual mode renders the generic (client-agnostic)
-      // snippets in its "Install shared skills" step.
-      const shareLinkToggle = page.getByTestId(
-        "skills-marketplace-share-link-toggle",
-      );
-      await expect(shareLinkToggle).toBeVisible({ timeout: 20_000 });
-
-      // The static marketplace is the primary path and needs no minting: its
-      // URL is on the page as soon as the step opens.
-      await expect(page.getByTestId("skills-marketplace-static")).toContainText(
-        STATIC_MARKETPLACE_PATH,
-      );
-
-      // Share links are the admin-only snapshot alternative, folded away.
-      await shareLinkToggle.click();
-      const createButton = page.getByTestId("skills-marketplace-create");
-      await expect(createButton).toBeVisible();
-
-      const createResponsePromise = page.waitForResponse(
-        (response) =>
-          response.url().includes("/api/skill-share-links") &&
-          response.request().method() === "POST",
-        { timeout: 20_000 },
-      );
-      await createButton.click();
-      const createResponse = await createResponsePromise;
-      expect(createResponse.ok()).toBeTruthy();
-      const createBody = (await createResponse.json()) as {
-        link: { id: string };
-        cloneUrl: string;
-        marketplaceName: string;
-      };
-      createdLinkId = createBody.link.id;
-      expect(createBody.cloneUrl).toMatch(PUBLIC_CLONE_URL_REGEX);
-
-      // "Any Client" renders the generic snippets, which reference the
-      // freshly-issued clone URL.
-      const generic = page.getByTestId("skills-marketplace-snippets-generic");
-      await expect(generic).toBeVisible();
-      await expect(generic).toContainText(createBody.cloneUrl);
-    } finally {
-      if (createdLinkId) {
-        await page.request
-          .delete(`${UI_BASE_URL}/api/skill-share-links/${createdLinkId}`)
-          .catch(() => undefined);
-      }
-      await deleteSkillViaApi(page, skillId);
-    }
-  });
+test.describe("Skills marketplace", () => {
   test("the static marketplace serves the caller's own token, and challenges without one", async ({
     page,
     makeRandomString,

@@ -452,8 +452,10 @@ export const permissionDescriptions: Record<string, string> = {
   "team:create": "Create new teams",
   "team:update": "Modify team settings",
   "team:delete": "Delete teams",
-  "identityProvider:read": "View identity provider configurations (SSO)",
-  "identityProvider:create": "Set up new identity providers",
+  "identityProvider:read":
+    "View identity provider configurations (single sign-on and workload identity)",
+  "identityProvider:create":
+    "Set up new single sign-on and workload identity providers",
   "identityProvider:update": "Modify identity provider settings",
   "identityProvider:delete": "Remove identity providers",
   "apiKey:read": "View API keys",
@@ -664,16 +666,16 @@ export const requiredEndpointPermissionsMap: Partial<
 
   // Connection setup: resource-level checks (mcpGateway/llmProxy read access,
   // skill admin) are conditional on what the setup includes and enforced in
-  // the route handler. The script GET is public (token-authenticated).
-  [RouteId.GetClientConnectionInstaller]: {},
+  // the route handler.
   [RouteId.StartClientConnection]: {},
-  [RouteId.PollClientConnection]: {},
+  [RouteId.ExchangeClientConnectionCode]: {},
+  [RouteId.RetiredClientConnectionPoll]: {},
   // Any signed-in user may review a request and approve their own setup.
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
-  // Public calls of the `archestra` program, authenticated by a ticket, the
-  // device code, a setup's legacy token or the CLI grant's connect token.
+  // Public calls of the `archestra` program, authenticated by an authorization
+  // code with its PKCE verifier, a ticket, the device code, a setup's legacy token or the CLI grant's connect token.
   [RouteId.RedeemClientConnectionGrant]: {},
   [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
@@ -688,18 +690,19 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
-  // Connect runs: any signed-in user makes and reads their own (the service
-  // answers another user's as unknown); the program's take is public, as a
-  // run id lets it name the page's click and nothing more.
-  [RouteId.StartClientConnectionRun]: {},
-  [RouteId.GetClientConnectionRun]: {},
-  [RouteId.TakeClientConnectionRun]: {},
-  // Desktop devices. The tunnel client's own calls are public: sign-in start and
-  // poll carry a polling proof, the program download and its install scripts
-  // are not secret, and the tunnel endpoints authenticate with the device key.
-  [RouteId.StartDesktopDeviceSignIn]: {},
+  // The Nocturne proposals the `archestra` program shows and applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetNocturneDeviceProposals]: {},
+  [RouteId.GetNocturneDeviceTeamProposals]: {},
+  [RouteId.PutNocturneDevicePullRequest]: {},
+  [RouteId.GetNocturneDeviceWaitingProposals]: {},
+  [RouteId.PutNocturneDeviceApply]: {},
+  [RouteId.PutNocturneDeviceUndo]: {},
+  // Desktop devices. The program's own calls are public: registering the
+  // device carries a connect token of its CLI grant, the program download and
+  // its install scripts are not secret, and the tunnel endpoints authenticate
+  // with the device key or a connect token of the grant.
   [RouteId.RegisterDesktopDeviceWithGrant]: {},
-  [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},
   [RouteId.GetArchestraCliInfo]: {},
@@ -715,17 +718,24 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},
   [RouteId.DeleteDesktopTunnel]: {},
-  // Any signed-in user may approve a sign-in for, see, and remove their own device.
-  [RouteId.GetDesktopDeviceSignIn]: {},
-  [RouteId.DecideDesktopDeviceSignIn]: {},
+  // Any signed-in user may get a setup code for, see, and remove their own device.
   [RouteId.CreateDesktopDeviceSetupCode]: {},
-  [RouteId.GetDesktopDeviceSetupSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignInPoll]: {},
   [RouteId.GetDesktopDevices]: {},
-  [RouteId.DeleteDesktopDevice]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},
   [RouteId.TestDesktopDeviceServer]: {},
   [RouteId.GetDesktopDeviceServerLog]: {},
+  // Any signed-in user may connect their own computer and run harnesses on
+  // it. The service limits each host and run to the person who owns it.
+  [RouteId.CreateAgentBridgeHostToken]: {},
+  [RouteId.GetAgentBridgeHosts]: {},
+  [RouteId.GetAgentBridgeRuns]: {},
+  [RouteId.CreateAgentBridgeRun]: {},
+  [RouteId.GetAgentBridgeRun]: {},
+  [RouteId.SendAgentBridgeRunInput]: {},
+  [RouteId.StopAgentBridgeRun]: {},
   [RouteId.CreateConnectionSetup]: {},
   // A signed-in member may start a short connection window for their own user.
   // Reports whether a pre-built VAF Add On package exists for this
@@ -733,20 +743,10 @@ export const requiredEndpointPermissionsMap: Partial<
   // never a known 404. Reads nothing protected — the answer is the same for
   // every caller — so any authenticated member may ask.
   [RouteId.GetMfilesVafAddOnDistribution]: {},
-  // Provisions a personal virtual key for the manual /connection flow. The
-  // llmVirtualKey:create check is enforced in the handler (mirrors the
-  // virtual-key branch of CreateConnectionSetup).
-  [RouteId.CreateConnectionVirtualKey]: {},
-  // Provisions a personal passthrough key for the manual /connection flow
-  // (X-Archestra-Virtual-Key attribution). llmVirtualKey:create + llmProxy read
-  // access are enforced in the handler.
-  [RouteId.CreateConnectionPassthroughKey]: {},
-  // A signed-in member lists and disconnects only their own connected clients.
+  // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
-  [RouteId.DisconnectConnectedClient]: {},
-  // A reference for the member's own cleanup prompt; the handler takes a
-  // browser session only.
-  [RouteId.GetDisconnectReference]: {},
+  [RouteId.GetConnectedDevices]: {},
+  [RouteId.RevokeConnectedDevice]: {},
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.
@@ -1055,6 +1055,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.HandleOAuthCallback]: {
     mcpServerInstallation: ["create"],
   },
+  // Public: remote MCP servers' authorization servers fetch this instance's
+  // Client ID Metadata Document to identify it as an OAuth client.
+  [RouteId.GetMcpOAuthClientMetadataDocument]: {},
   [RouteId.GetTeams]: {
     team: ["read"],
   },
@@ -1319,6 +1322,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateServiceAccountFederatedCredential]: {},
   [RouteId.UpdateServiceAccountFederatedCredential]: {},
   [RouteId.DeleteServiceAccountFederatedCredential]: {},
+  // Any member: each acts only on delegations that name the caller.
+  [RouteId.GetMyServiceAccountDelegations]: {},
+  [RouteId.ApproveServiceAccountDelegation]: {},
+  [RouteId.RevokeServiceAccountDelegation]: {},
   // Public: the OIDC token in the body is the proof, checked in the handler
   // against the account's federated credentials. The authnz layer exempts it.
   [RouteId.ExchangeWorkloadIdentityToken]: {},
@@ -1326,6 +1333,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetSpiffeDiscoveryDocument]: {},
   [RouteId.GetSpiffeJwks]: {},
   [RouteId.GetSpiffeTrustBundle]: {},
+  [RouteId.GetWorkloadGrantIssuerDiscoveryDocument]: {},
+  [RouteId.GetWorkloadGrantIssuerMetadata]: {},
+  [RouteId.GetWorkloadGrantIssuerJwks]: {},
   // SPDX-SnippetEnd
   [RouteId.GetAllVirtualApiKeys]: {},
   [RouteId.GetVirtualApiKeyLabelKeys]: { llmVirtualKey: ["read"] },
@@ -1349,6 +1359,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateOauthClientFederatedCredential]: {},
   [RouteId.UpdateOauthClientFederatedCredential]: {},
   [RouteId.DeleteOauthClientFederatedCredential]: {},
+  [RouteId.GetOauthClientWorkloadAgents]: {},
+  [RouteId.DeleteOauthClientWorkloadAgent]: {},
   [RouteId.GetOauthClientLabelKeys]: { oauthClient: ["read"] },
   [RouteId.GetOauthClientLabelValues]: { oauthClient: ["read"] },
   [RouteId.CreateOauthClient]: { oauthClient: ["create"] },
@@ -1597,6 +1609,23 @@ export const requiredEndpointPermissionsMap: Partial<
     identityProvider: ["update"],
   },
   [RouteId.DeleteIdentityProvider]: {
+    identityProvider: ["delete"],
+  },
+  // Workload identity providers sit beside single sign-on on the Identity
+  // Providers page, under the same permissions.
+  [RouteId.GetWorkloadIdentityProviders]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.GetWorkloadIdentityProvider]: {
+    identityProvider: ["read"],
+  },
+  [RouteId.CreateWorkloadIdentityProvider]: {
+    identityProvider: ["create"],
+  },
+  [RouteId.UpdateWorkloadIdentityProvider]: {
+    identityProvider: ["update"],
+  },
+  [RouteId.DeleteWorkloadIdentityProvider]: {
     identityProvider: ["delete"],
   },
   [RouteId.GetIdentityProviderIdpLogoutUrl]: {},
@@ -2255,26 +2284,41 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
-  // Dreamer: open to every member, where the deployment turns it on; the
+  // Nocturne: open to every member, where the deployment turns it on; the
   // models decide which items a caller sees.
-  [RouteId.PostDreamerRecords]: {},
-  [RouteId.GetDreamerRecords]: {},
-  [RouteId.GetDreamerRecord]: {},
-  [RouteId.PutDreamerSetup]: {},
-  [RouteId.StartDreamerRun]: {},
-  [RouteId.GetDreamerRuns]: {},
-  [RouteId.GetDreamerRun]: {},
-  [RouteId.GetDreamerInsights]: {},
-  [RouteId.GetDreamerInsight]: {},
-  [RouteId.GetDreamerProposals]: {},
-  [RouteId.GetDreamerProposal]: {},
-  [RouteId.PutDreamerLabel]: {},
-  [RouteId.DeleteDreamerLabel]: {},
+  [RouteId.GetNocturneRecords]: {},
+  [RouteId.GetNocturneRecord]: {},
+  [RouteId.StartNocturneRun]: {},
+  [RouteId.StopNocturneRun]: {},
+  [RouteId.GetNocturneRuns]: {},
+  [RouteId.GetNocturneRun]: {},
+  // Nocturne admins only (`NocturneCaller.admin`): trajectories quote sessions.
+  [RouteId.GetNocturneRunTrajectories]: {},
+  [RouteId.GetNocturneTrajectory]: {},
+  [RouteId.GetNocturneInsights]: {},
+  [RouteId.GetNocturneInsight]: {},
+  [RouteId.GetNocturneProposals]: {},
+  [RouteId.GetNocturneProposal]: {},
+  [RouteId.ApplyNocturneProposal]: {},
+  [RouteId.UndoNocturneProposal]: {},
+  [RouteId.PutNocturneLabel]: {},
+  [RouteId.DeleteNocturneLabel]: {},
   // Only the record's person may delete it; the service checks.
-  [RouteId.DeleteDreamerRecord]: {},
-  [RouteId.GetDreamerSettings]: {},
-  [RouteId.GetDreamerPeople]: {},
-  [RouteId.PutDreamerSettings]: {},
+  [RouteId.DeleteNocturneRecord]: {},
+  // Deletes everyone's: organization admins only.
+  [RouteId.CleanNocturneData]: { organizationSettings: ["update"] },
+  [RouteId.GetNocturneSettings]: {},
+  [RouteId.GetNocturnePeople]: {},
+  [RouteId.PutNocturneSettings]: {},
+  // The Curator reads private repositories with an organization credential:
+  // organization admins decide which App and which repositories.
+  [RouteId.GetNocturneRepoAccess]: { organizationSettings: ["read"] },
+  [RouteId.PutNocturneRepoAccess]: { organizationSettings: ["update"] },
+  // Steering every Curator reads and the key every decision spends.
+  [RouteId.PutNocturneAdminSettings]: { organizationSettings: ["update"] },
+  // The caller's own steering; the route scopes it to the caller.
+  [RouteId.GetNocturneUserSettings]: {},
+  [RouteId.PutNocturneUserSettings]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.
@@ -2429,6 +2473,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // The file workspace over the same policy; not linked from the navigation.
   "/openappa/policy/workspace": { guardrailsPolicy: ["read"] },
   "/openappa/batteries": { guardrailsPolicy: ["read"] },
+  // One MCP server's tools and the rules that judge them (`/next` only).
+  "/openappa/servers/[id]": { guardrailsPolicy: ["read"] },
 
   // Logs
   // One timeline for every log type: each type's own `read` opens it
@@ -2445,12 +2491,13 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
 
-  // Dreamer: open to every member, shown only where the deployment turns it
+  // Nocturne: open to every member, shown only where the deployment turns it
   // on.
-  "/dreamer": {},
-  "/dreamer/proposals/[id]": {},
-  "/dreamer/insights/[id]": {},
-  "/dreamer/records/[id]": {},
+  "/nocturne": {},
+  "/nocturne/proposals/[id]": {},
+  "/nocturne/insights/[id]": {},
+  "/nocturne/records/[id]": {},
+  "/nocturne/runs/[id]/trajectories": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },
@@ -2476,7 +2523,10 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/messaging-channels/email": { organizationSettings: ["read"] },
   "/settings/apps": { organizationSettings: ["read"] },
   "/settings/environments": { environment: ["update"] },
+  // An environment's page and the New page (`/next` only).
+  "/settings/environments/[id]": { environment: ["update"] },
   "/settings/knowledge": { organizationSettings: ["read"] },
+  "/settings/files": { organizationSettings: ["read"] },
   "/settings/users": { member: ["read"] },
   "/settings/teams": { team: ["read"] },
   "/settings/roles": { ac: ["read"] },
@@ -2486,9 +2536,24 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // Type-wide grants are an access decision, not a role definition, so the
   // page answers to the same permission that opens the roles screen.
   "/settings/identity-providers": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity": {
+    identityProvider: ["read"],
+  },
+  // A provider's own page (`/next` only): a sign-in provider by its slot
+  // ("okta"), a workload identity provider by id or `new`.
+  "/settings/identity-providers/[provider]": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity/new": {
+    identityProvider: ["create"],
+  },
+  "/settings/identity-providers/workload-identity/[id]": {
+    identityProvider: ["read"],
+  },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
   "/settings/blob-providers": { organizationSettings: ["read"] },
+  // A blob provider's own page (`/next` only).
+  "/settings/blob-providers/new": { organizationSettings: ["update"] },
+  "/settings/blob-providers/[id]": { organizationSettings: ["read"] },
   "/settings/guardrails": { organizationSettings: ["read"] },
   "/settings/appearance": { organizationSettings: ["read"] },
   "/settings/appearance/[section]": { organizationSettings: ["read"] },

@@ -38,6 +38,7 @@ import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
 import ModelCostBackfillModel from "@/models/model-cost-backfill";
 import ModelPoolModel from "@/models/model-pool";
+import NocturneSettingsModel from "@/models/nocturne-settings";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
@@ -60,7 +61,8 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
-import { findConnectedClientForAudit } from "@/services/connected-client";
+import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
+import { findConnectedDeviceForAudit } from "@/services/connected-device";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
 import type { AuditableRouteConfig } from "@/types/audit-route-config";
 
@@ -122,6 +124,20 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "openappaYell.updated",
     fetchById: (id, organizationId) =>
       OpenAppaYellModel.findByIdForAudit(id, organizationId),
+  },
+  // Who the Nocturne's GitHub App may read for: audited like an org setting.
+  "/api/nocturne/settings/repo-access": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => NocturneSettingsModel.findRepoAccessForAudit(id),
+  },
+  // The steering and decision key of every run: audited like an org setting.
+  "/api/nocturne/settings/admin": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => NocturneSettingsModel.findAdminSettingsForAudit(id),
   },
   "/api/guardrails-policy": {
     resourceType: "guardrailsPolicy",
@@ -215,15 +231,12 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "clientPrivacy.updated",
     onlyWhenChanged: true,
   },
-  // A user approving or denying the sign-in of a tunnel client (the handler
-  // sets the snapshots), and removing their device.
-  "/api/desktop-devices/sign-in/:id/decision": {
-    resourceType: "desktopDeviceSignIn",
-    action: "desktopDeviceSignIn.updated",
-  },
-  "/api/desktop-devices/:id": {
+  // A user revoking one of their computers: the app's sign-in on it and its
+  // device.
+  "/api/connected-devices/:id": {
     resourceType: "desktopDevice",
-    fetchById: (id, orgId) => DesktopDeviceModel.findByIdForAudit(id, orgId),
+    action: "desktopDevice.deleted",
+    fetchById: (id, orgId) => findConnectedDeviceForAudit(id, orgId),
   },
   // Start and Stop of one MCP server on the device. The snapshot of the
   // device holds which of its MCP servers are stopped.
@@ -231,19 +244,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "desktopDevice",
     action: "desktopDevice.updated",
     fetchById: (id, orgId) => DesktopDeviceModel.findByIdForAudit(id, orgId),
-  },
-  // Disconnecting a client: the resource is the user whose client it was;
-  // the snapshot names the client.
-  "/api/connected-clients/:clientId": {
-    resourceType: "connectedClient",
-    action: "connectedClient.disconnected",
-    resourceIdSource: "currentUser",
-    fetchById: (userId, organizationId, routeParams) =>
-      findConnectedClientForAudit({
-        organizationId,
-        userId,
-        clientId: String(routeParams?.clientId),
-      }),
   },
   "/api/hooks": {
     resourceType: "hook",
@@ -617,6 +617,20 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "credentialId",
     fetchById: (id, orgId) =>
       ServiceAccountFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  // A person allowing (or no longer allowing) the account to act on their
+  // behalf. `:id` is the account.
+  "/api/service-accounts/:id/on-behalf-of/approve": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_approved",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  "/api/service-accounts/:id/on-behalf-of/revoke": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_revoked",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
   },
   // SPDX-SnippetEnd
 
@@ -1280,6 +1294,25 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "credentialId",
     fetchById: (id, orgId) =>
       OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  // The credential is the audited resource; the agent is in the path.
+  "/api/oauth-clients/:id/federated-credentials/:credentialId/agents/:agentId":
+    {
+      resourceType: "oauthClientFederatedCredential",
+      resourceIdParam: "credentialId",
+      action: "oauthClientFederatedCredential.agent_removed",
+      fetchById: (id, orgId) =>
+        OauthClientFederatedCredentialModel.findByIdForAudit(id, orgId),
+    },
+  "/api/workload-identity-providers": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
+  },
+  "/api/workload-identity-providers/:id": {
+    resourceType: "workloadIdentityProvider",
+    fetchById: (id, orgId) =>
+      WorkloadIdentityProviderModel.findByIdForAudit(id, orgId),
   },
   // SPDX-SnippetEnd
   "/api/oauth-clients/:id/rotate-secret": {

@@ -1,5 +1,5 @@
 {
-  "id": "0c8328ed-83f1-421e-888b-ecf42bf46a85",
+  "id": "bd845940-b4fe-420d-be91-2ce5b3006d2a",
   "prevId": "4b9b440e-e9ac-4acf-b0e9-6f9c8c4db5d8",
   "version": "7",
   "dialect": "postgresql",
@@ -12046,6 +12046,26 @@
           "primaryKey": false,
           "notNull": true
         },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "quotes": {
+          "name": "quotes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "created_run_id": {
           "name": "created_run_id",
           "type": "uuid",
@@ -12134,7 +12154,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "dreamer_insights_kind_check": {
+          "name": "dreamer_insights_kind_check",
+          "value": "\"dreamer_insights\".\"kind\" in ('problem', 'chore')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.dreamer_labels": {
@@ -12182,6 +12207,24 @@
         "user_id": {
           "name": "user_id",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "canonical_repo": {
+          "name": "canonical_repo",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pieces": {
+          "name": "pieces",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -12489,6 +12532,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "why_none_category": {
+          "name": "why_none_category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -12572,6 +12621,144 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dreamer_miner_batches": {
+      "name": "dreamer_miner_batches",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "batch_id": {
+          "name": "batch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "llm_api_key_id": {
+          "name": "llm_api_key_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "models": {
+          "name": "models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "custom_ids": {
+          "name": "custom_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dreamer_miner_batches_org_idx": {
+          "name": "dreamer_miner_batches_org_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dreamer_miner_batches_organization_id_organization_id_fk": {
+          "name": "dreamer_miner_batches_organization_id_organization_id_fk",
+          "tableFrom": "dreamer_miner_batches",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dreamer_miner_batches_run_id_dreamer_runs_id_fk": {
+          "name": "dreamer_miner_batches_run_id_dreamer_runs_id_fk",
+          "tableFrom": "dreamer_miner_batches",
+          "tableTo": "dreamer_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "dreamer_miner_batches_llm_api_key_id_chat_api_keys_id_fk": {
+          "name": "dreamer_miner_batches_llm_api_key_id_chat_api_keys_id_fk",
+          "tableFrom": "dreamer_miner_batches",
+          "tableTo": "chat_api_keys",
+          "columnsFrom": [
+            "llm_api_key_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dreamer_miner_batches_batch_id_unique": {
+          "name": "dreamer_miner_batches_batch_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "batch_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -12723,6 +12910,24 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "citations": {
+          "name": "citations",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "intent_key": {
+          "name": "intent_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -12890,6 +13095,24 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "friction": {
+          "name": "friction",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entry_id_floor": {
+          "name": "entry_id_floor",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prompt_hashes": {
+          "name": "prompt_hashes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -12929,6 +13152,33 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "dreamer_records_session_class_idx": {
+          "name": "dreamer_records_session_class_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "regexp_replace(\"session_id\", '(-c[0-9]+)+$', '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -13050,6 +13300,36 @@
         },
         "state": {
           "name": "state",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claim_token": {
+          "name": "claim_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sessions_succeeded": {
+          "name": "sessions_succeeded",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sessions_skipped": {
+          "name": "sessions_skipped",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sessions_failed": {
+          "name": "sessions_failed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "stage_tokens": {
+          "name": "stage_tokens",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -13194,6 +13474,31 @@
           "primaryKey": false,
           "notNull": false
         },
+        "grouper_model_id": {
+          "name": "grouper_model_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "github_app_config_id": {
+          "name": "github_app_config_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repo_allowlist": {
+          "name": "repo_allowlist",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "miner_batch": {
+          "name": "miner_batch",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "thresholds": {
           "name": "thresholds",
           "type": "jsonb",
@@ -13269,6 +13574,32 @@
           "tableTo": "models",
           "columnsFrom": [
             "run_model_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "dreamer_settings_grouper_model_id_models_id_fk": {
+          "name": "dreamer_settings_grouper_model_id_models_id_fk",
+          "tableFrom": "dreamer_settings",
+          "tableTo": "models",
+          "columnsFrom": [
+            "grouper_model_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "dreamer_settings_github_app_config_id_credential_definitions_id_fk": {
+          "name": "dreamer_settings_github_app_config_id_credential_definitions_id_fk",
+          "tableFrom": "dreamer_settings",
+          "tableTo": "credential_definitions",
+          "columnsFrom": [
+            "github_app_config_id"
           ],
           "columnsTo": [
             "id"
@@ -13379,6 +13710,127 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dreamer_tombstones": {
+      "name": "dreamer_tombstones",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "piece_key": {
+          "name": "piece_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prompt_hashes": {
+          "name": "prompt_hashes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "direct": {
+          "name": "direct",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "dreamer_tombstones_session_class_idx": {
+          "name": "dreamer_tombstones_session_class_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "regexp_replace(\"piece_key\", '(-c[0-9]+)+$', '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "dreamer_tombstones_organization_id_organization_id_fk": {
+          "name": "dreamer_tombstones_organization_id_organization_id_fk",
+          "tableFrom": "dreamer_tombstones",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "dreamer_tombstones_user_id_user_id_fk": {
+          "name": "dreamer_tombstones_user_id_user_id_fk",
+          "tableFrom": "dreamer_tombstones",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "dreamer_tombstones_organization_id_user_id_piece_key_pk": {
+          "name": "dreamer_tombstones_organization_id_user_id_piece_key_pk",
+          "columns": [
+            "organization_id",
+            "user_id",
+            "piece_key"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -14694,98 +15146,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.guardrails_environment_policy_revisions": {
-      "name": "guardrails_environment_policy_revisions",
-      "schema": "",
-      "columns": {
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "environment_ref": {
-          "name": "environment_ref",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content_hash": {
-          "name": "content_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "guardrails_environment_policy_revisions_organization_fk": {
-          "name": "guardrails_environment_policy_revisions_organization_fk",
-          "tableFrom": "guardrails_environment_policy_revisions",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "guardrails_environment_policy_revisions_updated_by_fk": {
-          "name": "guardrails_environment_policy_revisions_updated_by_fk",
-          "tableFrom": "guardrails_environment_policy_revisions",
-          "tableTo": "user",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "guardrails_environment_policy_revisions_pk": {
-          "name": "guardrails_environment_policy_revisions_pk",
-          "columns": [
-            "organization_id",
-            "environment_ref",
-            "revision"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

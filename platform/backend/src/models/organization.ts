@@ -111,6 +111,22 @@ class OrganizationModel {
   }
 
   /**
+   * The blob provider an organization's new uploaded files are written to;
+   * null when they go into the database.
+   */
+  static async getFileStorageBlobProviderId(
+    organizationId: string,
+  ): Promise<string | null> {
+    const [row] = await db
+      .select({
+        blobProviderId: schema.organizationsTable.fileStorageBlobProviderId,
+      })
+      .from(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, organizationId));
+    return row?.blobProviderId ?? null;
+  }
+
+  /**
    * Get the first organization in the database (fallback for various operations)
    */
   static async getFirst(): Promise<Organization | null> {
@@ -1010,6 +1026,7 @@ class OrganizationModel {
       onlineSkillCatalogEnabled: org.onlineSkillCatalogEnabled,
       playwrightMcpEnabled: org.playwrightMcpEnabled,
       allowChatFileUploads: org.allowChatFileUploads,
+      fileStorageBlobProviderId: org.fileStorageBlobProviderId,
       allowUnauthenticatedLlmProxyRequests:
         org.allowUnauthenticatedLlmProxyRequests,
       keepMediaInLogs: org.keepMediaInLogs,
@@ -1046,7 +1063,6 @@ class OrganizationModel {
       connectionLlmProxyEnabled: org.connectionLlmProxyEnabled,
       connectionPluginsEnabled: org.connectionPluginsEnabled,
       connectionRuntimeHandoffEnabled: org.connectionRuntimeHandoffEnabled,
-      connectionAppEnabled: org.connectionAppEnabled,
       connectionRuntimeHandoffInstructions:
         org.connectionRuntimeHandoffInstructions ?? null,
       popularAgentOverrides: org.popularAgentOverrides ?? null,

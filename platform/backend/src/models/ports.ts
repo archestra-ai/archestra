@@ -234,16 +234,16 @@ export interface ChatOpsMessageReplayPort {
 }
 
 /**
- * The dreamer's review of one uploaded coding session
- * (services/session-upload-dreamer), for its task-queue handler.
+ * The nocturne's review of one uploaded coding session
+ * (services/session-upload-nocturne), for its task-queue handler.
  */
 
 /**
- * Runs, or resumes, one dreamer run (services/dreamer-job), for its
+ * Runs, or resumes, one nocturne run (services/nocturne-job), for its
  * task-queue handler.
  */
-export interface DreamerRunPort {
-  handleDreamerRun: (
+export interface NocturneRunPort {
+  handleNocturneRun: (
     payload: Record<string, unknown>,
     context: TaskHandlerContext,
   ) => Promise<void>;
@@ -296,7 +296,7 @@ export interface Ports {
   environmentsMove: EnvironmentsMovePort;
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
-  dreamerRun: DreamerRunPort;
+  nocturneRun: NocturneRunPort;
   archivedLogContent: ArchivedLogContentPort;
 }
 
@@ -361,7 +361,7 @@ const PORT_NAMES = [
   "environmentsMove",
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
-  "dreamerRun",
+  "nocturneRun",
   "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 

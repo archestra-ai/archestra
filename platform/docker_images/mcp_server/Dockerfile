@@ -9,12 +9,12 @@ FROM dhi.io/golang:1.27.5-alpine3.23@sha256:463bf70c684e049303816eff854e743af30b
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 
 # The hardened Node runtime bundles its own Brotli.
-FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb4c1b88473096ec9c3660345cb54 AS node-runtime
+FROM dhi.io/node:24.24.0-alpine3.23@sha256:bf95aad83c6e0a405fb18c2fd523f7d3e5f81e18b0a5341753d64ea2bc8b0bae AS node-runtime
 
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
 # are reported vulnerable until 3.24 publishes the fixes 3.23 already has.
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:347f5b1e1b1aab0ac984a0a84e2e367aece694ed2e0d0d6eec29eeed9df77b6a AS python-builder
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:f793c0ab5bd573e0640a0b58bf928eac1b66d590f34f899a5bd7468c0634765c AS python-builder
 
 # Install Python build dependencies
 RUN apk add --no-cache \
@@ -120,11 +120,11 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # Final stage - minimal runtime image with Python 3.12
-FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:347f5b1e1b1aab0ac984a0a84e2e367aece694ed2e0d0d6eec29eeed9df77b6a
+FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:f793c0ab5bd573e0640a0b58bf928eac1b66d590f34f899a5bd7468c0634765c
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-17
+ARG OS_PACKAGES_REFRESHED=2026-12-21
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \

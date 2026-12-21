@@ -338,6 +338,14 @@ class CutTest(unittest.TestCase):
         result = fake.run("cut", "--rc-tag", "platform-v1.5.0-rc.44")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         writes = fake.writes()
+        # The new line's release runs sign in only once its policies exist.
+        for policy in ("archestra-platform-releaser: archestra-release-please-release-1.5 trusts .github/workflows/release-please.yml "
+                       "on release/1.5 (push, workflow_dispatch)",
+                       "archestra-platform-releaser: archestra-release-finalize-release-1.5 trusts .github/workflows/release-finalize.yml "
+                       "on release/1.5 (workflow_dispatch)",
+                       "archestra-automation-bot: archestra-docs-refresh-release-1.5 trusts .github/workflows/docs-refresh.yml "
+                       "on release/1.5 (workflow_dispatch)"):
+            self.assertIn(policy, result.stdout)
         flags = [
             next(r for r in body["rules"] if r["type"] == "required_status_checks")["parameters"]["do_not_enforce_on_create"]
             for method, path, body in writes if method == "PUT" and path == api("rulesets/10")
@@ -550,6 +558,28 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a stable X.Y.0 tag", result.stderr)
 
+    def test_rc_notes_prepend_the_unstable_warning_once(self):
+        tag = "platform-v1.6.0-rc.3"
+        world = lambda body: {pages("releases"): [[{"id": 9, "tag_name": tag, "draft": True, "body": body}]]}
+        fake = FakeGitHub(self, world("### Features\n\n* new"))
+        result = fake.run("rc-notes", "--tag", tag)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        [(method, path, body)] = fake.writes()
+        self.assertEqual((method, path, body["tag_name"]), ("PATCH", api("releases/9"), tag))
+        self.assertTrue(body["body"].startswith(stable_line.RC_NOTES_MARKER))
+        self.assertIn("This is a release candidate. It's unstable.", body["body"])
+        self.assertIn(f"https://github.com/{REPO}/releases", body["body"])
+        self.assertTrue(body["body"].endswith("### Features\n\n* new"))
+
+        again = FakeGitHub(self, world(body["body"]))
+        self.assertEqual(again.run("rc-notes", "--tag", tag).returncode, 0)
+        self.assertEqual(again.writes(), [])
+
+    def test_rc_notes_only_for_release_candidates(self):
+        result = FakeGitHub(self, {}).run("rc-notes", "--tag", "platform-v1.5.1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a release candidate tag", result.stderr)
+
     def test_clear_release_as_only_when_it_forced_the_published_version(self):
         config = contents(stable_line.CONFIG_PATH, "release/1.5")
         pinned = stable_line.stable_config(CONFIG.read_text(), "1.5.0")
@@ -615,6 +645,8 @@ class HandoffTest(unittest.TestCase):
                 result = fake.run("handoff", "--line", "1.5")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("release/1.4 is read-only", result.stdout)
+                self.assertIn("archestra-platform-releaser: archestra-release-please-release-1.4 trusts "
+                              ".github/workflows/release-please.yml on release/1.4", result.stdout)
                 self.assertEqual([(m, p) for m, p, _ in fake.writes()], [
                     ("POST", api("issues/3/comments")), ("PATCH", api("pulls/3")),
                 ])

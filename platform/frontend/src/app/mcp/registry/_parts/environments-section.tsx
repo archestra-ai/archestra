@@ -106,6 +106,7 @@ import {
   resolveEditorDraftPolicy,
   resolveNetworkPolicyUpdate,
 } from "./environment-policy-draft";
+import { formatPolicySummary } from "./environment-policy-summary";
 import { EnvironmentResourceDefaultsDialog } from "./environment-resource-defaults-dialog";
 import { compileValidationRegex } from "./environment-validation-helpers";
 
@@ -1358,30 +1359,6 @@ type SaveFollowUp = {
 
 function formatEgressMode(mode: EgressMode) {
   return EGRESS_MODE_LABELS[mode];
-}
-
-function formatPolicySummary(policy: NetworkPolicy) {
-  if (policy.egressMode === "off") return "No outbound egress";
-  if (policy.egressMode === "unrestricted")
-    return policy.allowedCidrs.length > 0
-      ? `${policy.allowedCidrs.length} CIDR exception${policy.allowedCidrs.length === 1 ? "" : "s"}`
-      : "Private ranges blocked in-cluster";
-
-  const parts: string[] = [];
-  if (policy.domainPreset !== "none") {
-    parts.push(
-      policy.domainPreset === "common_dependencies"
-        ? "Common dependencies"
-        : "Package managers",
-    );
-  }
-  if (policy.allowedDomains.length > 0) {
-    parts.push(`${policy.allowedDomains.length} domain rules`);
-  }
-  if (policy.allowedCidrs.length > 0) {
-    parts.push(`${policy.allowedCidrs.length} CIDR rules`);
-  }
-  return parts.length > 0 ? parts.join(", ") : "No egress rules";
 }
 
 // The sidebar warning links here. The probe that runs after each Helm install

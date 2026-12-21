@@ -44,6 +44,7 @@ export const InteractionSourceSchema = z.enum([
   "tool_search_text:generation",
   "dreamer:miner",
   "dreamer:run",
+  "dreamer:embed",
 ]);
 
 export type InteractionSource = z.infer<typeof InteractionSourceSchema>;
@@ -113,8 +114,9 @@ export const INTERACTION_SOURCE_DISPLAY: Record<
   "app:llm_complete": { label: "App LLM Completion" },
   "app:recording_enhancement": { label: "App Recording Enhancement" },
   "tool_search_text:generation": { label: "Tool Search Text Generation" },
-  "dreamer:miner": { label: "Dreamer Miner" },
-  "dreamer:run": { label: "Dreamer Run" },
+  "dreamer:miner": { label: "Nocturne Miner" },
+  "dreamer:run": { label: "Nocturne Run" },
+  "dreamer:embed": { label: "Nocturne Embeddings" },
 };
 
 /**

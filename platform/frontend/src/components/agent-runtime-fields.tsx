@@ -1,10 +1,12 @@
 "use client";
 
 import {
+  type AgentCatalogId,
   agentCatalogIdForCommand,
   buildCustomAgentRuntime,
   findAgentRuntimeTier,
   getAgentRuntimeAllowedProtocols,
+  maintainedImageTagConflict,
   runtimeSupportsClaudeSubscription,
   summarizeAgentRuntimeTier,
   TOOL_TRANSFER_CREDENTIAL_SHORT_NAME,
@@ -13,17 +15,13 @@ import { LockKeyhole } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
-import type {
-  CredentialBindingOption,
-  EnvVarDraft,
-} from "@/components/environment-variable-dialog";
+import type { EnvVarDraft } from "@/components/environment-variable-dialog";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
 import Link from "@/components/link";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import {
   SettingsSection,
   SettingsSectionGroup,
 } from "@/components/settings-section";
-import { RuntimeCredentialDefinitionDialog } from "@/components/settings/runtime-credential-definition-dialog";
 import { FieldDescription } from "@/components/ui/field-description";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
@@ -42,15 +40,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useCredentialBindings } from "@/components/use-credential-bindings";
 import { useFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useAgentRuntimeTiers } from "@/lib/organization.query";
-import {
-  type RuntimeCredentialDefinition,
-  useCanAttachCredential,
-  useRuntimeCredentials,
-} from "@/lib/runtime-credentials.query";
 
 /** A tier name, as the organization's administrators chose it. */
 export type AgentRuntimeTier = string;
@@ -337,6 +330,19 @@ export function AgentRuntimeImageFields({
     onChange({ ...config, ...patch });
   const command = config.command?.[0] ?? "";
   const argumentsValue = (config.command ?? []).slice(1).join("\n");
+  const catalogImages = useFeature("agentRuntimeCatalogImages") as
+    | Record<AgentCatalogId, string>
+    | undefined;
+  // Another tag of a maintained image runs as this deployment's release.
+  // Say which image runs; saving a newly typed tag is refused with the same
+  // words, while an agent saved on an older release keeps saving.
+  const imageConflict =
+    catalogImages && config.image.trim()
+      ? maintainedImageTagConflict({
+          image: config.image.trim(),
+          catalogImages,
+        })
+      : null;
   return (
     <ContainerDeploymentFields
       ids={{
@@ -355,7 +361,10 @@ export function AgentRuntimeImageFields({
           command: toCommand(next.command, next.arguments),
         })
       }
-      image={{ placeholder: "registry.example.com/my-agent:latest" }}
+      image={{
+        placeholder: "registry.example.com/my-agent:latest",
+        description: imageConflict ?? undefined,
+      }}
       command={{
         placeholder: "my-agent",
         description: "The executable that starts your Agent client.",
@@ -379,51 +388,15 @@ export function AgentRuntimeEnvironmentFields({
   const update = (patch: Partial<AgentRuntimeConfig>) =>
     onChange({ ...config, ...patch });
   const runtimeEnabled = useFeature("agentRuntime");
-  const runtimeCredentials = useRuntimeCredentials(runtimeEnabled === true);
-  const canAttach = useCanAttachCredential();
-  const { data: canCreateCredential } = useHasPermissions({
-    credential: ["create"],
+  const credentials = useCredentialBindings({
+    enabled: runtimeEnabled === true,
   });
-  // A credential being created from the variable dialog's source picker: the
-  // prefill it opens with, and how to hand the result back to that dialog.
-  const [creating, setCreating] = useState<{
-    key: string;
-    description: string;
-    resolve: (option: CredentialBindingOption | null) => void;
-  } | null>(null);
   return (
     <div className="space-y-4">
-      {creating && (
-        <RuntimeCredentialDefinitionDialog
-          definition={null}
-          initialKind="secret"
-          initialValues={{
-            name: creating.key,
-            description: creating.description,
-            icon: null,
-          }}
-          backLabel="Back to the variable"
-          onClose={() => {
-            creating.resolve(null);
-            setCreating(null);
-          }}
-          onCreated={async (id) => {
-            const { data } = await runtimeCredentials.refetch();
-            const created = data?.find((definition) => definition.id === id);
-            creating.resolve(
-              created ? toCredentialBindingOption(created) : null,
-            );
-            setCreating(null);
-          }}
-        />
-      )}
       <DeploymentEnvironmentVariablesEditor
-        onCreateCredential={
-          canCreateCredential
-            ? (prefill) =>
-                new Promise((resolve) => setCreating({ ...prefill, resolve }))
-            : undefined
-        }
+        createCredential={credentials.createCredential}
+        connectCredential={credentials.connectCredential}
+        connectGitHub={credentials.connectGitHub}
         hideHeading={hideLabel}
         value={toEnvironmentDrafts(config)}
         onChange={(drafts) => update(fromEnvironmentDrafts(config, drafts))}
@@ -454,43 +427,12 @@ export function AgentRuntimeEnvironmentFields({
         installationOnlyForSecrets
         allowRequiredStaticSecret
         normalizeKey={uppercase}
-        credentialBindingOptions={(runtimeCredentials.data ?? []).map(
-          (definition) => ({
-            ...toCredentialBindingOption(definition),
-            canAttach: canAttach(definition.id),
-          }),
-        )}
+        credentialBindingOptions={credentials.options}
       />
 
       <RuntimeClientCredentialsField value={config} onChange={onChange} />
     </div>
   );
-}
-
-function toCredentialBindingOption(
-  definition: RuntimeCredentialDefinition,
-): CredentialBindingOption {
-  return {
-    id: definition.key,
-    label: definition.name,
-    icon:
-      definition.icon ??
-      (definition.kind === "github_app_user" || definition.kind === "github_app"
-        ? "logo:github"
-        : null),
-    sourceLabel:
-      definition.kind === "github_app_user"
-        ? "GitHub connection"
-        : definition.kind === "github_app"
-          ? "GitHub App connection"
-          : undefined,
-    defaultKey: defaultCredentialEnvironmentKey(definition.key),
-    description: definition.description,
-    allowedScopes: [
-      ...(definition.allowPersonal ? (["installation"] as const) : []),
-      ...(definition.allowOrganization ? (["static"] as const) : []),
-    ],
-  };
 }
 
 function RuntimeClientCredentialsField({
@@ -945,11 +887,6 @@ function fromEnvironmentDrafts(
     environment: environment.length > 0 ? environment : null,
     credentials: credentials.length > 0 ? credentials : null,
   };
-}
-
-function defaultCredentialEnvironmentKey(key: string): string {
-  if (key === "github") return "GITHUB_TOKEN";
-  return uppercase(key.replace(/[.-]+/g, "_"));
 }
 
 function humanizeEnvironmentKey(key: string): string {

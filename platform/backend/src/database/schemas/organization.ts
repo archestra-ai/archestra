@@ -110,6 +110,17 @@ const organizationsTable = pgTable("organization", {
     .default(true),
 
   /**
+   * The blob provider new uploaded files are written to; null keeps them in
+   * the database. Files already stored stay where they were written.
+   * FK to blob_providers(id) ON DELETE NO ACTION — enforced by migration only
+   * (Drizzle .references() would be circular: blob_providers → organization).
+   * A selected provider is moved first, never silently dropped; NO ACTION is
+   * checked at the end of the statement, so deleting the organization, which
+   * cascades to its providers, still works.
+   */
+  fileStorageBlobProviderId: uuid("file_storage_blob_provider_id"),
+
+  /**
    * Lets LLM proxy requests run without an Archestra platform credential: a
    * raw provider key alone is accepted, and catch-all provider routes forward
    * anonymous requests. Off by default, so every request must present a
@@ -454,10 +465,9 @@ const organizationsTable = pgTable("organization", {
     .notNull()
     .default(true),
   /**
-   * BETA, read only where ARCHESTRA_CONNECT_APP_ENABLED is "true": the
-   * Connect page offers the `archestra` app (desktop app, tray icon,
-   * `archestra connect`). False keeps the per-agent bash and PowerShell
-   * installers only.
+   * Unused: the Connect page always offers the `archestra` app now. The
+   * column stays until a later migration drops it; the API neither reads nor
+   * writes it.
    */
   connectionAppEnabled: boolean("connection_app_enabled")
     .notNull()

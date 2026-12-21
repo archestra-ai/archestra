@@ -502,29 +502,17 @@ describe("OpenAIRequestAdapter", () => {
   });
 
   describe("isStreaming", () => {
-    test("returns true when stream is true", () => {
+    test.each([
+      { stream: true, expected: true },
+      { stream: false, expected: false },
+      { stream: undefined, expected: false },
+    ])("returns $expected when stream is $stream", ({ stream, expected }) => {
       const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: true,
+        stream,
       });
 
       const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(true);
-    });
-
-    test("returns false when stream is false", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }], {
-        stream: false,
-      });
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
-    });
-
-    test("returns false when stream is undefined", () => {
-      const request = createMockRequest([{ role: "user", content: "Hello" }]);
-
-      const adapter = openaiAdapterFactory.createRequestAdapter(request);
-      expect(adapter.isStreaming()).toBe(false);
+      expect(adapter.isStreaming()).toBe(expected);
     });
   });
 

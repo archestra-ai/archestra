@@ -1,0 +1,882 @@
+//! One coding agent session as the Miner reads it: its typed prompts, the agent's answers, its
+//! tool calls with a short summary each, tool errors and interruptions.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read};
+
+use flate2::read::MultiGzDecoder;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use thiserror::Error;
+
+use crate::text::{between, strip, truthy};
+
+/// What an event of a session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// A prompt the person typed.
+    User,
+    /// Text the agent wrote.
+    Assistant,
+    /// A tool call; `text` is its summary, `tool` its name.
+    Tool,
+    /// A tool result marked as an error.
+    Error,
+    /// The person interrupted the agent.
+    Interrupted,
+    /// A tool call that failed before, the same tool with the same summary, now succeeded;
+    /// `text` is its summary, `tool` its name. Other successful results are not kept.
+    Recovered,
+}
+
+/// One event of a session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Event {
+    pub role: Role,
+    pub text: String,
+    /// The tool's name, for a tool call and a recovery; "" for the rest.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub tool: String,
+}
+
+/// One session, read from the agent's session file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Session {
+    pub id: String,
+    /// The folder the session ran in.
+    pub cwd: String,
+    pub title: String,
+    /// The earliest and the latest timestamp of the session's messages, as the file has them.
+    pub start: Option<String>,
+    pub end: Option<String>,
+    /// How many prompts the person typed.
+    pub prompts: usize,
+    pub events: Vec<Event>,
+    /// Where the agent compacted its context, in order.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub compactions: Vec<Compaction>,
+    /// The position in the whole session of this piece's first prompt: the prompts of the
+    /// pieces before it. A prompt is labeled by its position wherever the session is cut.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub first_prompt: usize,
+}
+
+/// A compaction of the agent's context: the events before `at` were summed up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Compaction {
+    /// The index of the first event after the compaction.
+    pub at: usize,
+    /// The timestamp of the compaction, as the file has it.
+    pub time: Option<String>,
+}
+
+/// Maximum reusable line buffer capacity kept across lines in streaming reads.
+/// A single oversized line (e.g. an inline base64 image) is released immediately
+/// instead of staying pinned for the rest of the transcript.
+const MAX_RETAINED_LINE_CAPACITY: usize = 1024 * 1024;
+/// Maximum bytes buffered for a single JSONL line. Lines larger than this
+/// (e.g. a multi-hundred-MiB base64 blob) are drained and skipped without
+/// materializing the line or building a `serde_json::Value` tree.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Error)]
+pub enum SessionReadError {
+    #[error("gzip transcript exceeded {limit} uncompressed bytes")]
+    TooLarge { limit: u64 },
+    #[error("invalid gzip transcript: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+enum LineRead {
+    Eof,
+    Line,
+    Oversized,
+}
+
+/// Read up to the next `\n` (or EOF), buffering at most `max_line_bytes` in `out`
+/// and draining any excess bytes of an oversized line while counting every byte
+/// against `max_total_bytes`.
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    out: &mut Vec<u8>,
+    max_line_bytes: usize,
+    total: &mut u64,
+    max_total_bytes: u64,
+) -> Result<LineRead, SessionReadError> {
+    out.clear();
+    let mut oversized = false;
+    let mut read_any = false;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            if !read_any {
+                return Ok(LineRead::Eof);
+            }
+            return Ok(if oversized {
+                LineRead::Oversized
+            } else {
+                LineRead::Line
+            });
+        }
+        read_any = true;
+        let (chunk, ended) = match buf.iter().position(|&b| b == b'\n') {
+            Some(pos) => (&buf[..=pos], true),
+            None => (buf, false),
+        };
+        let chunk_len = chunk.len();
+        *total = total.saturating_add(chunk_len as u64);
+        if *total > max_total_bytes {
+            return Err(SessionReadError::TooLarge {
+                limit: max_total_bytes,
+            });
+        }
+        if !oversized {
+            if out.len().saturating_add(chunk_len) <= max_line_bytes {
+                out.extend_from_slice(chunk);
+            } else {
+                out.clear();
+                oversized = true;
+            }
+        }
+        reader.consume(chunk_len);
+        if ended {
+            return Ok(if oversized {
+                LineRead::Oversized
+            } else {
+                LineRead::Line
+            });
+        }
+    }
+}
+
+fn feed_line(t: &mut Session, calls: &mut Calls, line: &[u8]) {
+    let head = &line[..line.len().min(48)];
+    if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
+        return;
+    }
+    if let Ok(Value::Object(rec)) = serde_json::from_slice::<Value>(line) {
+        read_line(t, calls, &rec);
+    }
+}
+
+impl Session {
+    /// The minutes from the first message to the last; 0 when a timestamp is missing or unreadable.
+    pub(crate) fn minutes(&self) -> f64 {
+        match (
+            self.start.as_deref().and_then(epoch_seconds),
+            self.end.as_deref().and_then(epoch_seconds),
+        ) {
+            (Some(a), Some(b)) => (b - a) / 60.0,
+            _ => 0.0,
+        }
+    }
+
+    /// The session cut at its compactions: each piece is a session of its own. The first keeps
+    /// the id; piece `n` after it gets `<id>-c<n>`. A session never compacted is one piece.
+    pub fn pieces(&self) -> Vec<Session> {
+        let mut out = Vec::new();
+        let (mut from, mut start, mut first_prompt) = (0, self.start.clone(), 0);
+        let ends = self
+            .compactions
+            .iter()
+            .map(|c| (c.at, c.time.clone()))
+            .chain([(self.events.len(), self.end.clone())]);
+        for (n, (to, end)) in ends.enumerate() {
+            let to = to.clamp(from, self.events.len());
+            let events = self.events[from..to].to_vec();
+            let prompts = events.iter().filter(|e| e.role == Role::User).count();
+            out.push(Session {
+                id: match n {
+                    0 => self.id.clone(),
+                    n => format!("{}-c{n}", self.id),
+                },
+                cwd: self.cwd.clone(),
+                title: self.title.clone(),
+                start: start.clone(),
+                end: end.clone(),
+                prompts,
+                events,
+                compactions: Vec::new(),
+                first_prompt,
+            });
+            (from, start, first_prompt) = (to, end, first_prompt + prompts);
+        }
+        out
+    }
+
+    /// The session in the bytes of a Claude Code session file
+    /// (`~/.claude/projects/*/<session id>.jsonl`), which the host reads; `id` is the session's
+    /// id, such as the file name without extension. Lines that cannot be read are left out.
+    pub fn read_claude_code(id: &str, bytes: &[u8]) -> Session {
+        let mut t = Session {
+            id: id.to_owned(),
+            ..Session::default()
+        };
+        let mut calls = Calls::default();
+        for line in bytes.split_inclusive(|&b| b == b'\n') {
+            feed_line(&mut t, &mut calls, line);
+        }
+        t
+    }
+
+    /// Stream a gzipped Claude Code session file (`<id>.jsonl.gz`) line-by-line without
+    /// materializing the full uncompressed JSONL in memory. Supports multi-member gzip streams
+    /// and rejects transcripts whose uncompressed output exceeds `max_uncompressed_bytes`.
+    pub fn read_claude_code_gzip(
+        id: &str,
+        gzip: &[u8],
+        max_uncompressed_bytes: u64,
+    ) -> Result<Session, SessionReadError> {
+        if gzip.is_empty() {
+            return Err(SessionReadError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "empty gzip stream",
+            )));
+        }
+        let decoder = MultiGzDecoder::new(gzip);
+        let limited = decoder.take(max_uncompressed_bytes.saturating_add(1));
+        let mut reader = BufReader::new(limited);
+        let mut t = Session {
+            id: id.to_owned(),
+            ..Session::default()
+        };
+        let mut calls = Calls::default();
+        let mut line = Vec::new();
+        let mut total: u64 = 0;
+        loop {
+            match read_bounded_line(
+                &mut reader,
+                &mut line,
+                MAX_LINE_BYTES,
+                &mut total,
+                max_uncompressed_bytes,
+            )? {
+                LineRead::Eof => break,
+                LineRead::Oversized => {
+                    if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+                        line = Vec::new();
+                    }
+                    continue;
+                }
+                LineRead::Line => {
+                    feed_line(&mut t, &mut calls, &line);
+                    if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+                        line = Vec::new();
+                    }
+                }
+            }
+        }
+        Ok(t)
+    }
+}
+
+// Slash commands of the harness itself: they are not prompts.
+const BUILTIN: &[&str] = &[
+    "clear",
+    "model",
+    "compact",
+    "resume",
+    "exit",
+    "config",
+    "login",
+    "logout",
+    "status",
+    "cost",
+    "help",
+    "mcp",
+    "plugin",
+    "plugins",
+    "permissions",
+    "hooks",
+    "memory",
+    "fast",
+    "context",
+    "usage",
+    "agents",
+    "ide",
+    "rename",
+    "export",
+    "doctor",
+    "add-dir",
+    "vim",
+    "theme",
+    "effort",
+    "insights",
+    "rewind",
+    "upgrade",
+    "feedback",
+    "bug",
+    "statusline",
+];
+// Text the harness puts in a user message.
+const INJECTED: &[&str] = &[
+    "<local-command-",
+    "<system-reminder>",
+    "<task-notification>",
+    "Caveat:",
+    "This session is being continued",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<user-prompt-submit-hook>",
+    "[Image",
+    "<command-message>",
+];
+// The input fields of a tool call that summarize it, the first one present wins.
+const SUMMARY_KEYS: &[&str] = &[
+    "command",
+    "file_path",
+    "pattern",
+    "skill",
+    "description",
+    "prompt",
+    "url",
+    "query",
+    "path",
+];
+
+/// The tool calls of a session as its file is read, to tell a recovery from a plain success.
+#[derive(Default)]
+struct Calls {
+    /// The tool and the summary of each call, by its `tool_use` id.
+    by_id: HashMap<String, (String, String)>,
+    /// The calls, by tool and summary, whose last result was an error.
+    failing: HashSet<(String, String)>,
+}
+
+fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
+    let kind = rec.get("type").and_then(Value::as_str).unwrap_or_default();
+    if kind == "ai-title" {
+        if let Some(title) = rec.get("aiTitle").and_then(Value::as_str)
+            && !title.is_empty()
+        {
+            t.title = title.to_owned();
+        }
+        return;
+    }
+    let Some(msg) = rec.get("message").and_then(Value::as_object) else {
+        return;
+    };
+    if truthy(rec.get("isSidechain")) {
+        return;
+    }
+    if let Some(cwd) = rec.get("cwd").and_then(Value::as_str)
+        && !cwd.is_empty()
+        && t.cwd.is_empty()
+    {
+        t.cwd = cwd.to_owned();
+    }
+    if let Some(ts) = rec.get("timestamp").and_then(Value::as_str) {
+        if t.start.as_deref().is_none_or(|s| ts < s) {
+            t.start = Some(ts.to_owned());
+        }
+        if t.end.as_deref().is_none_or(|e| ts > e) {
+            t.end = Some(ts.to_owned());
+        }
+    }
+    let text_block;
+    let blocks: Vec<&Map<String, Value>> = match msg.get("content") {
+        Some(Value::String(content)) => {
+            let mut block = Map::new();
+            block.insert("type".into(), Value::from("text"));
+            block.insert("text".into(), Value::from(content.as_str()));
+            text_block = block;
+            vec![&text_block]
+        }
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_object).collect(),
+        _ => return,
+    };
+    match kind {
+        "user" => read_user(t, calls, rec, &blocks),
+        "assistant" => {
+            for b in blocks {
+                match b.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        let text = b.get("text").and_then(Value::as_str).unwrap_or_default();
+                        if !strip(text).is_empty() {
+                            t.events.push(event(Role::Assistant, text, ""));
+                        }
+                    }
+                    Some("tool_use") => {
+                        let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
+                        let summary = tool_summary(b.get("input"));
+                        if let Some(id) = b.get("id").and_then(Value::as_str) {
+                            calls
+                                .by_id
+                                .insert(id.to_owned(), (name.to_owned(), summary.clone()));
+                        }
+                        t.events.push(event(Role::Tool, &summary, name));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn read_user(
+    t: &mut Session,
+    calls: &mut Calls,
+    rec: &Map<String, Value>,
+    blocks: &[&Map<String, Value>],
+) {
+    let origin = rec
+        .get("origin")
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if truthy(rec.get("isCompactSummary")) {
+        t.compactions.push(Compaction {
+            at: t.events.len(),
+            time: rec
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+        return;
+    }
+    for b in blocks {
+        let kind = b.get("type").and_then(Value::as_str);
+        if kind == Some("tool_result") {
+            let call = b
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .and_then(|id| calls.by_id.get(id))
+                .cloned();
+            match (truthy(b.get("is_error")), call) {
+                (true, call) => {
+                    t.events
+                        .push(event(Role::Error, &block_text(b.get("content")), ""));
+                    if let Some(call) = call {
+                        calls.failing.insert(call);
+                    }
+                }
+                // The output of a success is dropped; only that it recovered a failure is kept.
+                (false, Some(call)) if calls.failing.remove(&call) => {
+                    t.events.push(event(Role::Recovered, &call.1, &call.0));
+                }
+                (false, _) => {}
+            }
+            continue;
+        }
+        if kind != Some("text") || truthy(rec.get("isMeta")) {
+            continue;
+        }
+        if !origin.is_empty() && origin != "human" {
+            continue;
+        }
+        let text = b.get("text").and_then(Value::as_str).unwrap_or_default();
+        let Some(prompt) = typed(text) else {
+            continue;
+        };
+        if text.contains("[Request interrupted by user") {
+            t.events
+                .push(event(Role::Interrupted, "[interrupted the agent]", ""));
+            continue;
+        }
+        t.prompts += 1;
+        t.events.push(event(Role::User, &prompt, ""));
+    }
+}
+
+/// The prompt the user typed, or None for text the harness put in.
+fn typed(text: &str) -> Option<String> {
+    let s = strip(text);
+    if s.is_empty() {
+        return None;
+    }
+    if s.starts_with("<command-name>") {
+        let name = between(s, "<command-name>", "</command-name>");
+        let name = name.strip_prefix('/').unwrap_or(name);
+        let args = strip(between(s, "<command-args>", "</command-args>"));
+        if BUILTIN.contains(&name) {
+            return None;
+        }
+        return Some(if args.is_empty() {
+            format!("/{name}")
+        } else {
+            format!("/{name} {args}")
+        });
+    }
+    if INJECTED.iter().any(|p| s.starts_with(p)) {
+        return None;
+    }
+    Some(s.to_owned())
+}
+
+fn block_text(raw: Option<&Value>) -> String {
+    match raw {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_object)
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .map(|b| {
+                format!(
+                    "{}\n",
+                    b.get("text").and_then(Value::as_str).unwrap_or_default()
+                )
+            })
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+fn tool_summary(input: Option<&Value>) -> String {
+    let Some(input) = input.and_then(Value::as_object) else {
+        return String::new();
+    };
+    SUMMARY_KEYS
+        .iter()
+        .find_map(|k| {
+            input
+                .get(*k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+        })
+        .map(str::to_owned)
+        .unwrap_or_default()
+}
+
+fn event(role: Role, text: &str, tool: &str) -> Event {
+    Event {
+        role,
+        text: text.to_owned(),
+        tool: tool.to_owned(),
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Seconds since 1970 of an ISO 8601 timestamp such as `2026-01-02T03:04:05.678Z`. A timestamp
+/// with no offset is read as UTC.
+fn epoch_seconds(ts: &str) -> Option<f64> {
+    let num = |s: &str| -> Option<i64> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse().ok()
+    };
+    let (date, time) = match ts.get(10..11) {
+        Some("T" | " ") => (ts.get(..10)?, ts.get(11..)?),
+        _ => (ts.get(..10)?, ""),
+    };
+    let (y, m, d) = (
+        num(date.get(..4)?)?,
+        num(date.get(5..7)?)?,
+        num(date.get(8..10)?)?,
+    );
+    if date.get(4..5)? != "-" || date.get(7..8)? != "-" || !(1..=12).contains(&m) {
+        return None;
+    }
+    let (clock, offset) = match time.find(['Z', 'z', '+', '-']) {
+        None => (time, 0),
+        Some(at) => (&time[..at], offset_seconds(&time[at..])?),
+    };
+    let mut seconds = 0.0;
+    if !clock.is_empty() {
+        let mut parts = clock.splitn(3, ':');
+        let h = num(parts.next()?)?;
+        let min = num(parts.next()?)?;
+        let sec: f64 = match parts.next() {
+            None => 0.0,
+            Some(s) => s.parse().ok()?,
+        };
+        seconds = (h * 3600 + min * 60) as f64 + sec;
+    }
+    Some((days_from_civil(y, m, d) * 86_400 - offset) as f64 + seconds)
+}
+
+fn offset_seconds(s: &str) -> Option<i64> {
+    if s.eq_ignore_ascii_case("z") {
+        return Some(0);
+    }
+    let sign = if s.starts_with('-') { -1 } else { 1 };
+    let digits: String = s[1..].chars().filter(|c| *c != ':').collect();
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let h: i64 = digits[..2].parse().ok()?;
+    let m: i64 = digits[2..].parse().ok()?;
+    Some(sign * (h * 3600 + m * 60))
+}
+
+/// Days since 1970-01-01 of a date of the proleptic Gregorian calendar.
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(v: Value) -> String {
+        format!("{v}\n")
+    }
+
+    fn user(text: &str, ts: &str) -> String {
+        line(serde_json::json!({
+            "type": "user", "timestamp": ts, "cwd": "/work/demo",
+            "message": {"role": "user", "content": text},
+        }))
+    }
+
+    #[test]
+    fn reads_prompts_tools_errors_and_interruptions() {
+        let file = [
+            line(serde_json::json!({"type": "ai-title", "aiTitle": "Fix the build"})),
+            user("fix the build", "2026-01-02T10:00:00.000Z"),
+            user("<command-name>/clear</command-name>", "2026-01-02T10:00:01.000Z"),
+            user("<command-name>/release</command-name><command-args> 1.2 </command-args>", "2026-01-02T10:00:02.000Z"),
+            line(serde_json::json!({
+                "type": "assistant", "timestamp": "2026-01-02T10:01:00.000Z",
+                "message": {"content": [
+                    {"type": "text", "text": "Looking."},
+                    {"type": "tool_use", "name": "Bash", "input": {"description": "d", "command": "make"}},
+                ]},
+            })),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-01-02T10:02:00.000Z",
+                "message": {"content": [{"type": "tool_result", "is_error": true, "content": [{"type": "text", "text": "boom"}]}]},
+            })),
+            user("[Request interrupted by user]", "2026-01-02T10:03:00.000Z"),
+            line(serde_json::json!({"type": "user", "isSidechain": true, "message": {"content": "hidden"}})),
+            "not json\n".to_owned(),
+        ]
+        .concat();
+
+        let s = Session::read_claude_code("abc", file.as_bytes());
+
+        assert_eq!(s.title, "Fix the build");
+        assert_eq!(s.cwd, "/work/demo");
+        assert_eq!(s.prompts, 2);
+        assert_eq!(s.minutes(), 3.0);
+        let got: Vec<(Role, &str, &str)> = s
+            .events
+            .iter()
+            .map(|e| (e.role, e.text.as_str(), e.tool.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (Role::User, "fix the build", ""),
+                (Role::User, "/release 1.2", ""),
+                (Role::Assistant, "Looking.", ""),
+                (Role::Tool, "make", "Bash"),
+                (Role::Error, "boom\n", ""),
+                (Role::Interrupted, "[interrupted the agent]", ""),
+            ]
+        );
+    }
+
+    fn call(id: &str, command: &str) -> String {
+        line(serde_json::json!({
+            "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}},
+            ]},
+        }))
+    }
+
+    fn result(id: &str, error: bool) -> String {
+        line(serde_json::json!({
+            "type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "output"},
+            ]},
+        }))
+    }
+
+    #[test]
+    fn a_call_that_failed_then_succeeded_is_a_recovery() {
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            call("b", "cargo fmt"),
+            result("b", false),
+            call("c", "cargo test"),
+            result("c", false),
+            // Succeeding again recovers nothing more.
+            call("d", "cargo test"),
+            result("d", false),
+        ]
+        .concat();
+
+        let s = Session::read_claude_code("abc", file.as_bytes());
+
+        let got: Vec<(Role, &str)> = s
+            .events
+            .iter()
+            .filter(|e| e.role != Role::Tool)
+            .map(|e| (e.role, e.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [(Role::Error, "output"), (Role::Recovered, "cargo test")]
+        );
+        assert!(
+            s.events
+                .iter()
+                .all(|e| !(e.role == Role::Recovered && e.tool != "Bash"))
+        );
+    }
+
+    #[test]
+    fn a_session_is_cut_into_pieces_at_its_compactions() {
+        let file = [
+            user("first", "2026-01-02T10:00:00.000Z"),
+            user("second", "2026-01-02T10:10:00.000Z"),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-01-02T11:00:00.000Z", "isCompactSummary": true,
+                "message": {"role": "user", "content": "This session is being continued..."},
+            })),
+            user("third", "2026-01-03T09:00:00.000Z"),
+        ]
+        .concat();
+
+        let s = Session::read_claude_code("abc", file.as_bytes());
+        let pieces = s.pieces();
+
+        assert_eq!(s.prompts, 3);
+        let got: Vec<(&str, usize, Option<&str>, Option<&str>)> = pieces
+            .iter()
+            .map(|p| {
+                (
+                    p.id.as_str(),
+                    p.prompts,
+                    p.start.as_deref(),
+                    p.end.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "abc",
+                    2,
+                    Some("2026-01-02T10:00:00.000Z"),
+                    Some("2026-01-02T11:00:00.000Z")
+                ),
+                (
+                    "abc-c1",
+                    1,
+                    Some("2026-01-02T11:00:00.000Z"),
+                    Some("2026-01-03T09:00:00.000Z")
+                ),
+            ]
+        );
+        assert!(
+            !pieces[1]
+                .events
+                .iter()
+                .any(|e| e.text.contains("continued"))
+        );
+        // The host's prompt positions count across the pieces.
+        assert_eq!(
+            pieces.iter().map(|p| p.first_prompt).collect::<Vec<_>>(),
+            [0, 2]
+        );
+    }
+
+    fn gzip_bytes(raw: &[u8]) -> Vec<u8> {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(raw).unwrap();
+        enc.finish().unwrap()
+    }
+
+    #[test]
+    fn read_claude_code_gzip_matches_plain_and_handles_multi_member() {
+        let part1 = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:00.000Z",
+                "cwd": "/work/demo",
+                "message": { "content": "first prompt" }
+            })
+        );
+        let part2 = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:05:00.000Z",
+                "message": { "content": "second prompt" }
+            })
+        );
+        let combined = format!("{part1}{part2}");
+        let expected = Session::read_claude_code("s1", combined.as_bytes());
+
+        let single_gz = gzip_bytes(combined.as_bytes());
+        let got_single = Session::read_claude_code_gzip("s1", &single_gz, 1024 * 1024).unwrap();
+        assert_eq!(got_single, expected);
+
+        let mut multi_gz = gzip_bytes(part1.as_bytes());
+        multi_gz.extend_from_slice(&gzip_bytes(part2.as_bytes()));
+        let got_multi = Session::read_claude_code_gzip("s1", &multi_gz, 1024 * 1024).unwrap();
+        assert_eq!(got_multi, expected);
+    }
+
+    #[test]
+    fn read_claude_code_gzip_rejects_oversized_and_invalid_streams() {
+        let raw = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:00.000Z",
+                "message": { "content": "x".repeat(512) }
+            })
+        );
+        let gz = gzip_bytes(raw.as_bytes());
+        let err = Session::read_claude_code_gzip("s1", &gz, 128).unwrap_err();
+        assert!(matches!(err, SessionReadError::TooLarge { limit: 128 }));
+
+        let empty_err = Session::read_claude_code_gzip("s1", b"", 1024).unwrap_err();
+        assert!(matches!(empty_err, SessionReadError::Io(_)));
+
+        let corrupt_err = Session::read_claude_code_gzip("s1", b"not gzip", 1024).unwrap_err();
+        assert!(matches!(corrupt_err, SessionReadError::Io(_)));
+    }
+
+    #[test]
+    fn read_bounded_line_skips_oversized_record_and_keeps_following_lines() {
+        let oversized = format!("{}\n", "a".repeat(256));
+        let good = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:00.000Z",
+                "message": { "content": "kept prompt" }
+            })
+        );
+        let combined = format!("{oversized}{good}");
+        let mut reader = BufReader::new(combined.as_bytes());
+        let mut buf = Vec::new();
+        let mut total = 0;
+        let first = read_bounded_line(&mut reader, &mut buf, 128, &mut total, 1024).unwrap();
+        assert!(matches!(first, LineRead::Oversized));
+        assert!(buf.is_empty());
+        assert_eq!(total, oversized.len() as u64);
+
+        let second = read_bounded_line(&mut reader, &mut buf, 256, &mut total, 1024).unwrap();
+        assert!(matches!(second, LineRead::Line));
+        assert_eq!(buf, good.as_bytes());
+        assert_eq!(total, combined.len() as u64);
+    }
+}

@@ -16,9 +16,15 @@ export type SkillSandboxReplayEventKind = z.infer<
 export const SkillSandboxFileKindSchema = z.enum(["upload", "artifact"]);
 export type SkillSandboxFileKind = z.infer<typeof SkillSandboxFileKindSchema>;
 
-/** Where a file's bytes live: Postgres bytea, an external filesystem, or S3. */
+/**
+ * Where a file's bytes live: inline in Postgres (`db`), or in the blob
+ * provider the row names (`blob_provider`). `filesystem` and `s3` are rows
+ * written while the store was chosen by `ARCHESTRA_FILE_STORAGE_PROVIDER`;
+ * startup points them at the blob provider created from those variables.
+ */
 export const SkillSandboxFileStorageProviderSchema = z.enum([
   "db",
+  "blob_provider",
   "filesystem",
   "s3",
 ]);
@@ -135,6 +141,7 @@ export type SandboxArtifactRow = {
   createdAt: Date;
   storageProvider: SkillSandboxFileStorageProvider;
   objectKey: string | null;
+  blobProviderId: string | null;
   /** Owning project; null = the author's own file. */
   projectId: string | null;
 };

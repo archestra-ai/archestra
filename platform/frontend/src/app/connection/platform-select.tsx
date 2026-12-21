@@ -83,23 +83,40 @@ export function ConnectionPlatformToggle({
   options = CONNECT_PLATFORM_OPTIONS,
   ariaLabel = "Select a platform",
   dataTestId,
+  size = "sm",
+  logosOnly = false,
+  fill = false,
 }: {
   value: ConnectPlatformOption;
   onValueChange: (value: ConnectPlatformOption) => void;
   options?: readonly ConnectPlatformOption[];
   ariaLabel?: string;
   dataTestId?: string;
+  /** The height of the controls it sits beside: 32px, or 36px by default size. */
+  size?: "sm" | "default";
+  /** Show the logos alone; the names stay in the text for a screen reader. */
+  logosOnly?: boolean;
+  /** Take the width of the box it is in, in equal parts. */
+  fill?: boolean;
 }) {
   return (
     <Tabs
       value={value}
       onValueChange={(next) => onValueChange(next as ConnectPlatformOption)}
+      className={fill ? "w-full" : undefined}
     >
-      <TabsList size="sm" aria-label={ariaLabel} data-testid={dataTestId}>
+      <TabsList
+        size={size}
+        aria-label={ariaLabel}
+        data-testid={dataTestId}
+        className={fill ? "w-full" : undefined}
+      >
         {options.map((platform) => (
           <TabsTrigger key={platform} value={platform}>
             <OsLogos platform={platform} />
-            <span>{platformLabels[platform]}</span>
+            <span className={logosOnly ? "sr-only" : undefined}>
+              {platformLabels[platform]}
+            </span>
           </TabsTrigger>
         ))}
       </TabsList>

@@ -2,8 +2,8 @@
 
 import { Plus } from "lucide-react";
 import { useEffect } from "react";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { PageLayout } from "@/components/page-layout";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {

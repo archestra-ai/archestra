@@ -38,6 +38,7 @@ import { handleLlmUsageRollup } from "./llm-usage-rollup-handler";
 import { handleLogArchive } from "./log-archive-handler.ee";
 import { handleMcpToolDescriptionBackfill } from "./mcp-tool-description-backfill-handler";
 import { handleModelCostBackfill } from "./model-cost-backfill-handler";
+import { handleNocturneTrajectoryCleanup } from "./nocturne-trajectory-cleanup-handler";
 import { handleP4ShimReconcile } from "./p4-shim-reconcile-handler";
 import { handlePermissionSync } from "./permission-sync-handler";
 import { handlePluginGithubSync } from "./plugin-github-sync-handler";
@@ -89,6 +90,10 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   );
   taskQueueService.registerHandler("p4_shim_reconcile", handleP4ShimReconcile);
   taskQueueService.registerHandler("audit_log_cleanup", handleAuditLogCleanup);
+  taskQueueService.registerHandler(
+    "nocturne_trajectory_cleanup",
+    handleNocturneTrajectoryCleanup,
+  );
   taskQueueService.registerHandler("audit_log_export", handleAuditLogExport);
   taskQueueService.registerHandler(
     "headless_sandbox_cleanup",
@@ -171,8 +176,10 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     reconcileToolSearchTexts,
   );
   taskQueueService.registerHandler("llm_model_sync", handleLlmModelSync);
-  taskQueueService.registerHandler("dreamer_run", async (payload, context) =>
-    (await port("dreamerRun")).handleDreamerRun(payload, context),
+  taskQueueService.registerHandler(
+    "nocturne_run_v2",
+    async (payload, context) =>
+      (await port("nocturneRun")).handleNocturneRun(payload, context),
   );
   taskQueueService.registerHandler("auto_routing_dispatch", () =>
     autoRoutingDispatcher.dispatch(),

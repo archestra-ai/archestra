@@ -6,6 +6,7 @@ import {
   parseReportedProgram,
   type ReportedProgramValues,
 } from "@/services/archestra-cli/served-program";
+import { deviceOfCliGrantToken } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import type { KeyedNotifier } from "@/services/pg-notify-hub";
 import { sharedNotifyHub } from "@/services/shared-notify-hub";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
@@ -64,14 +65,23 @@ class DesktopTunnelService {
   /** Resolves the device a tunnel request speaks for, or rejects the request. */
   async authenticate(params: {
     tunnelId: string;
+    /**
+     * The bearer token: a device key, or a `connect` token of the CLI grant
+     * of the person's `archestra` program, which holds no device key then.
+     */
     deviceKey: string | null;
   }): Promise<DesktopDevice> {
-    if (!params.deviceKey?.startsWith(DESKTOP_DEVICE_KEY_PREFIX)) {
-      throw new ApiError(401, "A device key is required.");
+    if (!params.deviceKey) {
+      throw new ApiError(
+        401,
+        "A device key, or the sign-in of archestra, is required.",
+      );
     }
-    const device = await DesktopDeviceModel.findByKeyHash(
-      this.hashDeviceKey(params.deviceKey),
-    );
+    const device = params.deviceKey.startsWith(DESKTOP_DEVICE_KEY_PREFIX)
+      ? await DesktopDeviceModel.findByKeyHash(
+          this.hashDeviceKey(params.deviceKey),
+        )
+      : await deviceOfCliGrantToken(params.deviceKey);
     if (!device) {
       throw new ApiError(
         401,
@@ -165,7 +175,7 @@ class DesktopTunnelService {
       // The device row changes only when there is something new to store: a
       // device is offline after 35 s, so a poll each few seconds need not
       // write its time each time. A program that just updated itself is
-      // something new: the Devices page must show it at once.
+      // something new: the list of devices must show it at once.
       isPollWorthRecording(device) || isProgramChanged(device, program)
         ? DesktopDeviceModel.recordPoll(device.id, program)
         : undefined,

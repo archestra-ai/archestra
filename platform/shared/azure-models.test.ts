@@ -16,6 +16,21 @@ describe("Azure backing-model evidence", () => {
     ["gpt-4o-transcribe-diarize", "audio", ["audio-transcription"]],
     ["text-embedding-3-small", "embedding", ["embedding"]],
     ["DeepSeek-V4-Pro", "text", ["chat", "responses"]],
+    // Foundry reports some backing models without a version suffix.
+    ["tts", "audio", ["audio-speech"]],
+    ["whisper", "audio", ["audio-transcription", "audio-translation"]],
+    ["MAI-Image-2.6", "image", ["image-generation"]],
+    ["FLUX.2-pro", "image", ["image-generation"]],
+    ["FLUX-1.1-pro", "image", ["image-generation"]],
+    ["FLUX.1-Kontext-pro", "image", ["image-generation"]],
+    ["model-router", "text", ["chat", "responses"]],
+    ["embed-v-4-0", "embedding", ["embedding"]],
+    ["Cohere-embed-v3-multilingual", "embedding", ["embedding"]],
+    ["cohere-command-a", "text", ["chat", "responses"]],
+    // Meta Muse on Foundry: chat-completion and responses.
+    ["muse-ember-1.1", "text", ["chat", "responses"]],
+    ["muse-spark-1.3", "text", ["chat", "responses"]],
+    ["muse-wonder-1.0", "text", ["chat", "responses"]],
   ])(
     "classifies the provider-reported backing model %s",
     (underlyingModelName, kind, operations) => {

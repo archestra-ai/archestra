@@ -10,6 +10,7 @@ import type {
   PolicyDeclarations,
   TokenEnvReader,
 } from "@archestra/openappa-rs";
+import { GOOGLE_DRIVE_MCP_URL } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { LRUCacheManager } from "@/cache-manager";
 import config from "@/config";
@@ -39,6 +40,8 @@ import {
   type DeployedBattery,
   declaredAnnotators,
   declaredCredentials,
+  WORKSPACE_BATTERY,
+  WORKSPACE_DIRECTORY,
 } from "./battery-target";
 import {
   withHostClientCodingAliases,
@@ -183,6 +186,7 @@ class OpenAppaDeclarations {
    */
   publishBridgeToken(): string {
     process.env[OPENAPPA_BRIDGE_TOKEN_ENV] = this.bridgeToken;
+    process.env.APPA_ARCHESTRA_HELPERS_URL = helpersUrl();
     process.env[OPENAPPA_ARCHESTRA_ANNOTATOR_URL_ENV] =
       `http://127.0.0.1:${config.api.port}${OPENAPPA_ARCHESTRA_ANNOTATOR_PATH}`;
     // Default for an omitted `externals.max_body_bytes`. An explicit policy
@@ -718,22 +722,35 @@ class OpenAppaDeclarations {
   }
 
   /**
-   * The batteries bundled with the pinned OpenAPPA checkout. One whose helpers
-   * the platform answers itself reads no credential and needs no setup.
+   * The batteries bundled with the pinned OpenAPPA checkout. A helper the
+   * platform answers itself uses this host's setup and credential requirements.
    */
   async bundledBatteries(): Promise<NativeBatteryPackage[]> {
     const native = await loadNative();
     this.bundled ??= native
       .listBundledOpenappaBatteries()
       .then((batteries) =>
-        batteries.map((battery) =>
-          archestraAudience.servesBattery({
-            batteryName: battery.name,
-            packageHash: null,
-          })
-            ? { ...battery, credentials: [], setup: undefined }
-            : battery,
-        ),
+        batteries.map((battery) => {
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          if (battery.name === WORKSPACE_BATTERY && battery.multiUser) {
+            return {
+              ...battery,
+              setup: WORKSPACE_SETUP,
+              multiUser: { ...battery.multiUser, setup: WORKSPACE_SETUP },
+            };
+          }
+          // SPDX-SnippetEnd
+          if (
+            archestraAudience.servesBattery({
+              batteryName: battery.name,
+              packageHash: null,
+            })
+          )
+            return { ...battery, credentials: [], setup: undefined };
+          return battery;
+        }),
       )
       .catch((error) => {
         this.bundled = null;
@@ -818,9 +835,28 @@ class OpenAppaDeclarations {
 
 export const openappaDeclarations = new OpenAppaDeclarations();
 
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+// Both setup views describe the native Directory connection. The package's
+// default instructions are for the single-user Claude connector.
+const WORKSPACE_SETUP = [
+  `In MCP Registry, add Google Drive (${GOOGLE_DRIVE_MCP_URL}) with your organization's Google OAuth client for AI agents. Sync all 18 tools. In Guardrails → Batteries, attach Google Workspace to that server.`,
+  "Enable the Admin SDK API. Give a dedicated service account domain-wide delegation for admin.directory.user.readonly and admin.directory.group.member.readonly only. Do not grant it Drive access.",
+  "Add two top-level strings to the service account key JSON: subject (a Directory admin's primary email) and customer_id (the Workspace customer ID). In Settings → Credentials, save it as an organization secret with a name of your choice.",
+  `In Batteries → Google Workspace → Credentials, bind ${WORKSPACE_DIRECTORY} to that secret.`,
+  "In Guardrails → Policy, leave self unset under [policy.audience]. If you added a [[policy.authority]] with permits.audience_missing, add google-workspace to its except_tags.",
+  "Each member connects or reconnects their own Drive using their primary work email. Choose personal scope when connecting. Only reads in private sessions are available.",
+].join("\n");
+// SPDX-SnippetEnd
+
+function helpersUrl(): string {
+  return `http://127.0.0.1:${config.api.port}${OPENAPPA_HELPERS_PREFIX}`;
+}
+
 /** The endpoint a battery's `command` helpers are served under, by owning row. */
 export function helperUrlBase(installId: string): string {
-  return `http://127.0.0.1:${config.api.port}${OPENAPPA_HELPERS_PREFIX}/${installId}`;
+  return `${helpersUrl()}/${installId}`;
 }
 
 /** The battery an entry that resolves to nothing composes as, under its own name. */

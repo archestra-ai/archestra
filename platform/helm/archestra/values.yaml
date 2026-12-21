@@ -9,7 +9,7 @@ archestra:
   # We use the "generic" updater with inline annotation to preserve YAML comments throughout the file.
   # See: https://github.com/googleapis/release-please/blob/main/docs/customizing.md#updating-arbitrary-files
   # See: https://github.com/googleapis/release-please/issues/2195
-  imageTag: "1.6.0-rc.2" # x-release-please-version
+  imageTag: "1.6.0-rc.7" # x-release-please-version
 
   # Which build of the image the chart runs, as a suffix on imageTag.
   # `slim` (the default) is the Kubernetes image: no bundled PostgreSQL and no
@@ -501,9 +501,14 @@ archestra:
     # Set to a positive integer such as 1 to enable during targeted investigations.
     heapSnapshotsNearHeapLimit: 0
 
-  # Persistent "My Files" file storage. provider "db" (default) keeps bytes in
-  # Postgres; "filesystem" stores them on a PVC. When filesystem, the chart
-  # creates a PVC unless `existingClaim` names a pre-provisioned one.
+  # A volume for uploaded files. provider "db" (default) mounts nothing;
+  # "filesystem" mounts a PVC into the web and worker pods, for filesystem
+  # blob providers. The chart creates the PVC unless `existingClaim` names a
+  # pre-provisioned one. Which store uploaded files go to is an organization
+  # setting (Settings > Agents > File Storage); on the first start with
+  # "filesystem", a blob provider for the volume is created and selected there.
+  # Keep mountPath at /data/archestra_results: from 1.7.0 filesystem blob
+  # providers only use that path.
   fileStorage:
     provider: db
     filesystem:
@@ -782,7 +787,7 @@ archestra:
     enabled: true
 
     # Base image for MCP server containers
-    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.2" # x-release-please-version
+    # Default: "ghcr.io/archestra-ai/mcp-server-base:1.6.0-rc.7" # x-release-please-version
     # (released charts pin it to its digest; see releaseImageDigests)
     baseImage: ""
 

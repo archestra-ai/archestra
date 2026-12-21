@@ -1,4 +1,7 @@
-import { CLAUDE_CLIENT_ID } from "@archestra/shared";
+import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CLAUDE_CLIENT_ID,
+} from "@archestra/shared";
 import {
   connectAgentLabel,
   OAUTH_AGENTS,
@@ -10,17 +13,17 @@ import {
   eq,
   isNotNull,
   isNull,
+  or,
   type SQL,
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import db, { schema, type Transaction } from "@/database";
+import db, { schema } from "@/database";
 import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
 import {
   type AdoptionUse,
   type ConnectedClientId,
   type ConnectedClientRecord,
-  type ConnectionSetupClientId,
   type ConnectionSetupResult,
   readConnectionSetupResult,
 } from "@/types";
@@ -41,8 +44,10 @@ class ConnectedClientModel {
    * is connected while one of its setups is: its newest connected setup
    * carries the entry, with the machines it is connected on. A client whose
    * every setup the program reported as disconnected has `disconnectedAt`
-   * and the machines it was disconnected on. Gateway sign-ins are merged in
-   * by services/connected-client.ts.
+   * and the machines it was disconnected on. A setup the app made under its
+   * sign-in on a computer counts only while that sign-in is live, as the
+   * devices list the computer only then. Gateway sign-ins are merged in by
+   * services/connected-client.ts.
    */
   static async listRedeemedForUser(params: {
     organizationId: string;
@@ -65,6 +70,7 @@ class ConnectedClientModel {
           eq(setups.userId, params.userId),
           isNotNull(setups.consumedAt),
           isNull(setups.revokedAt),
+          or(isNull(setups.oauthGrantId), liveCliGrant(setups.oauthGrantId)),
         ),
       )
       .orderBy(desc(setups.consumedAt));
@@ -201,39 +207,6 @@ class ConnectedClientModel {
       lastSeenAt: toUtcDate(row.last_seen_at),
     }));
   }
-
-  /**
-   * Mark the user's redeemed setups for one client as disconnected, so the
-   * client drops out of both lists. Returns the stamped setups' skill share
-   * link ids (for revocation) and how many setups changed.
-   */
-  static async revokeForUser(params: {
-    organizationId: string;
-    userId: string;
-    clientId: ConnectionSetupClientId;
-    revokedByUserId: string;
-    tx: Transaction;
-  }): Promise<{ count: number; skillShareLinkIds: string[] }> {
-    const rows = await params.tx
-      .update(setups)
-      .set({ revokedAt: new Date(), revokedByUserId: params.revokedByUserId })
-      .where(
-        and(
-          eq(setups.organizationId, params.organizationId),
-          eq(setups.userId, params.userId),
-          eq(setups.clientId, params.clientId),
-          isNotNull(setups.consumedAt),
-          isNull(setups.revokedAt),
-        ),
-      )
-      .returning({ skillShareLinkId: setups.skillShareLinkId });
-    return {
-      count: rows.length,
-      skillShareLinkIds: rows.flatMap((r) =>
-        r.skillShareLinkId ? [r.skillShareLinkId] : [],
-      ),
-    };
-  }
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -278,6 +251,19 @@ interface AdoptionWindow {
 /** The last `days` days up to `now`. */
 export function lastDays(days: number, now = new Date()): AdoptionWindow {
   return { since: new Date(now.getTime() - days * DAY_MS), until: now };
+}
+
+/**
+ * Whether the app's sign-in `grantId` is live: it has a refresh token that is
+ * not revoked or expired, as `OAuthRefreshTokenModel.listLiveGrants` reads it.
+ */
+function liveCliGrant(grantId: SQLWrapper): SQL {
+  const refresh = schema.oauthRefreshTokensTable;
+  return sql`EXISTS (SELECT 1 FROM ${refresh}
+    WHERE ${refresh.authorizationCodeId} = ${grantId}
+      AND ${refresh.clientId} = ${ARCHESTRA_CLI_OAUTH_CLIENT_ID}
+      AND ${refresh.revoked} IS NULL
+      AND ${refresh.expiresAt} > ${timestampSql(new Date())})`;
 }
 
 /** Raw timestamps hold UTC wall time; an ISO string cast drops its zone. */

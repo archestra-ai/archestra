@@ -423,6 +423,7 @@ const OUTCOME_WORD: Partial<Record<Outcome, string>> = {
   dismissed: "Dismissed",
   unreachable: "Unreachable",
   non_success: "Errored",
+  refused: "Refused",
   malformed: "Malformed reply",
   module_error: "Module error",
   module_panicked: "Module panicked",
@@ -527,6 +528,8 @@ function outcomeDetail(view: ConsultView) {
       return <span className="truncate">Could not connect</span>;
     case "non_success":
       return <span className="truncate">Service returned an error</span>;
+    case "refused":
+      return <span className="truncate">Service refused the request</span>;
     case "malformed":
       return <span className="truncate">Reply failed schema check</span>;
     case "module_error":

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   DEFAULT_APP_NAME,
+  GOOGLE_DRIVE_MCP_URL,
   OFFLINE_ACCESS_OAUTH_SCOPE,
   RouteId,
   TimeInMs,
@@ -14,8 +15,19 @@ import config from "@/config";
 import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import { InternalMcpCatalogModel, OrganizationModel } from "@/models";
+import { DRIVE_SCOPES } from "@/openappa/drive-catalog";
+import {
+  bindDriveAccount,
+  driveOAuthInstall,
+} from "@/openappa/google-workspace";
 import { secretManager } from "@/secrets-manager";
 import { loadOAuthCatalogForCaller } from "@/services/mcp-oauth-access";
+import {
+  buildMcpOAuthClientMetadataDocument,
+  getMcpOAuthClientMetadataUnavailableReason,
+  getMcpOAuthClientMetadataUrl,
+  McpOAuthClientMetadataDocumentSchema,
+} from "@/services/mcp-oauth-client-metadata";
 import {
   getMcpOAuthCallerBinding,
   issueMcpOAuthCredentialGrant,
@@ -31,10 +43,18 @@ import {
   classifyThrownRefreshError,
   type OAuthRefreshOutcome,
 } from "@/services/oauth-refresh-classification";
+import {
+  discoverOAuthResourceMetadata,
+  OAuthMetadataValidationError,
+  type ResourceMetadataDiscoveryOptions,
+} from "@/services/oauth-resource-metadata";
 import { ApiError, constructResponseSchema, UuidIdSchema } from "@/types";
 import { checkPreregisteredCredentialBinding } from "./oauth-issuer-binding";
 import { validateAuthorizationResponseIssuer } from "./oauth-issuer-validation";
-import { OAUTH_CALLBACK_PATH } from "./route-paths";
+import {
+  MCP_OAUTH_CLIENT_METADATA_PATH,
+  OAUTH_CALLBACK_PATH,
+} from "./route-paths";
 
 /**
  * Generate PKCE code verifier
@@ -50,12 +70,10 @@ export function generateCodeChallenge(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-interface OAuthDiscoveryOverrides {
-  fetchFn?: typeof fetch;
+type OAuthDiscoveryOverrides = ResourceMetadataDiscoveryOptions & {
   authServerUrl?: string;
-  resourceMetadataUrl?: string;
   wellKnownUrl?: string;
-}
+};
 
 interface OAuthScopeConfig {
   server_url: string;
@@ -66,94 +84,6 @@ interface OAuthScopeConfig {
   resource_metadata_url?: string;
   well_known_url?: string;
   additional_scopes?: string[];
-}
-
-/**
- * Discover OAuth resource metadata (for MCP servers)
- * Sends MCP-Protocol-Version header for MCP-aware servers
- */
-async function discoverOAuthResourceMetadata(
-  serverUrl: string,
-  overrides?: OAuthDiscoveryOverrides,
-) {
-  // MCP SDK uses "path-aware discovery": /.well-known/{type}{pathname}
-  // For https://huggingface.co/mcp -> https://huggingface.co/.well-known/oauth-protected-resource/mcp
-  // Like the SDK, fall back to the root well-known document for servers that
-  // publish their metadata only at /.well-known/oauth-protected-resource.
-  const url = new URL(serverUrl);
-  const pathname = url.pathname.endsWith("/")
-    ? url.pathname.slice(0, -1)
-    : url.pathname;
-  const rootWellKnownUrl = `${url.origin}/.well-known/oauth-protected-resource`;
-  const wellKnownUrls = overrides?.resourceMetadataUrl
-    ? [overrides.resourceMetadataUrl]
-    : [...new Set([`${rootWellKnownUrl}${pathname}`, rootWellKnownUrl])];
-
-  let lastError: unknown;
-  let originResourceError: OAuthMetadataValidationError | undefined;
-  for (const wellKnownUrl of wellKnownUrls) {
-    try {
-      const response = await (overrides?.fetchFn ?? createMcpOAuthFetch())(
-        wellKnownUrl,
-        {
-          headers: {
-            "MCP-Protocol-Version": "2025-06-18",
-            Accept: "application/json",
-          },
-        },
-      );
-
-      if (!response.ok) {
-        throw new Error(
-          `Failed to fetch resource metadata: ${response.status}`,
-        );
-      }
-
-      const metadata = await response.json();
-      // The root fallback describes the origin, while a path-aware document
-      // describes the resource used to construct it. An explicit metadata URL
-      // still describes the configured MCP endpoint.
-      const expectedResource =
-        !overrides?.resourceMetadataUrl &&
-        wellKnownUrl === rootWellKnownUrl &&
-        pathname !== ""
-          ? url.origin
-          : serverUrl;
-      if (metadata?.resource !== expectedResource) {
-        const error = new OAuthMetadataValidationError(
-          "Protected resource metadata resource does not match the requested resource",
-        );
-        if (
-          !overrides?.resourceMetadataUrl &&
-          wellKnownUrl !== rootWellKnownUrl &&
-          metadata?.resource === url.origin
-        ) {
-          // Some servers serve origin metadata at every well-known path.
-          // Discard this document and independently validate the root document;
-          // none of its scopes or authorization servers are trusted here.
-          originResourceError = error;
-          continue;
-        }
-        throw error;
-      }
-      return metadata;
-    } catch (error) {
-      if (
-        error instanceof McpOAuthOutboundError ||
-        error instanceof OAuthMetadataValidationError
-      )
-        throw error;
-      lastError = error;
-    }
-  }
-
-  // A failed root lookup must not turn an identity failure into a transport
-  // failure that callers can bypass with legacy discovery or endpoint overrides.
-  if (originResourceError) throw originResourceError;
-
-  throw new Error(
-    `Resource metadata discovery failed: ${lastError instanceof Error ? lastError.message : "Unknown error"}`,
-  );
 }
 
 /**
@@ -454,12 +384,8 @@ interface AuthorizationServerMetadata {
   issuer?: string;
   /** RFC 9207 Section 2.3 advertisement. */
   authorization_response_iss_parameter_supported?: boolean;
-}
-
-class OAuthMetadataValidationError extends ApiError {
-  constructor(message: string) {
-    super(502, message);
-  }
+  /** The server accepts a Client ID Metadata Document URL as `client_id`. */
+  client_id_metadata_document_supported?: boolean;
 }
 
 interface DiscoveredEndpoints {
@@ -473,6 +399,7 @@ interface DiscoveredEndpoints {
    */
   issuer?: string;
   issParameterSupported?: boolean;
+  clientIdMetadataDocumentSupported?: boolean;
 }
 
 interface ExplicitOAuthEndpoints {
@@ -602,6 +529,9 @@ export async function discoverOAuthEndpoints(
       issuer: typeof metadata.issuer === "string" ? metadata.issuer : undefined,
       issParameterSupported:
         metadata.authorization_response_iss_parameter_supported === true,
+      ...(metadata.client_id_metadata_document_supported === true && {
+        clientIdMetadataDocumentSupported: true,
+      }),
     };
   } catch (error) {
     if (
@@ -885,6 +815,23 @@ export async function refreshOAuthToken(params: {
 
         const currentTokens = secret.secret as StoredOAuthTokens;
 
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (
+          secret.secret.openappaDrive &&
+          (catalogItem.serverUrl !== GOOGLE_DRIVE_MCP_URL ||
+            tokenEndpoint !== "https://oauth2.googleapis.com/token")
+        ) {
+          return {
+            ok: false,
+            kind: "terminal",
+            category: "refresh_failed",
+            message: "refresh_failed",
+          };
+        }
+        // SPDX-SnippetEnd
+
         if (
           !granted &&
           staleAccessToken !== undefined &&
@@ -965,6 +912,14 @@ export async function refreshOAuthToken(params: {
         const updatedSecretPayload = {
           ...currentTokens,
           ...tokenData,
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // A refresh rotates tokens. Only an interactive sign-in can bind an account.
+          ...("openappaDrive" in tokenData && {
+            openappaDrive: secret.secret.openappaDrive,
+          }),
+          // SPDX-SnippetEnd
           // Use new refresh token if provided, otherwise keep the old one
           refresh_token: tokenData.refresh_token || currentTokens.refresh_token,
           // Add computed expiration timestamp for reliable expiration checking
@@ -1146,6 +1101,30 @@ async function requestOAuthRefreshGrant(params: {
 
 const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
   /**
+   * This instance's Client ID Metadata Document as an OAuth client of remote
+   * MCP servers. Public: their authorization servers fetch it, without
+   * credentials, when Archestra presents its URL as the client_id.
+   */
+  fastify.get(
+    MCP_OAUTH_CLIENT_METADATA_PATH,
+    {
+      schema: {
+        operationId: RouteId.GetMcpOAuthClientMetadataDocument,
+        description:
+          "OAuth Client ID Metadata Document of this instance as a client of remote MCP servers. Authorization servers that support Client ID Metadata Documents fetch it when this URL is presented as the client_id.",
+        tags: ["OAuth"],
+        response: constructResponseSchema(McpOAuthClientMetadataDocumentSchema),
+      },
+    },
+    async (_request, reply) =>
+      reply
+        // Authorization servers cache the document; an hour lets a changed
+        // name or redirect URI reach them the same day.
+        .header("Cache-Control", "public, max-age=3600")
+        .send(await buildMcpOAuthClientMetadataDocument()),
+  );
+
+  /**
    * Initiate OAuth flow for an MCP server
    * Returns the authorization URL to redirect the user to
    */
@@ -1177,11 +1156,16 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           await loadOAuthCatalogForCaller({ request, catalogId, serverId });
 
         const oauthConfig = catalogItem.oauthConfig;
+        const drive =
+          catalogItem.serverUrl === GOOGLE_DRIVE_MCP_URL &&
+          (await driveOAuthInstall(organizationId, catalogId));
         const { missingClientId, missingClientSecret } =
           getRequiredOAuthAppCredentialState({
             serverType: catalogItem.serverType,
             oauthConfig:
-              catalogItem.awsIamConfig || catalogItem.enterpriseManagedConfig
+              catalogItem.awsIamConfig ||
+              catalogItem.workloadGrantConfig ||
+              catalogItem.enterpriseManagedConfig
                 ? undefined
                 : oauthConfig,
           });
@@ -1225,7 +1209,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         const { configuredScopes, discoveredScopes } = resolvedScopes;
         // Mutable: a successful dynamic registration may narrow this to the
         // scope set the server actually granted the client (RFC 7591).
-        let scopesToUse = resolvedScopes.scopesToUse;
+        let scopesToUse = drive ? DRIVE_SCOPES : resolvedScopes.scopesToUse;
 
         fastify.log.info(
           {
@@ -1250,6 +1234,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         let discoveredIssuer: string | undefined;
         let discoveredIssSupported: boolean | undefined;
         let discoveredTokenEndpoint: string | undefined;
+        let clientIdMetadataDocumentSupported = false;
 
         // For proxy servers, skip discovery and use the MCP server URL directly
         if (oauthConfig.requires_proxy) {
@@ -1274,6 +1259,8 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
               endpoints.tokenEndpointAuthMethodsSupported ?? [];
             discoveredIssuer = endpoints.issuer;
             discoveredIssSupported = endpoints.issParameterSupported;
+            clientIdMetadataDocumentSupported =
+              endpoints.clientIdMetadataDocumentSupported === true;
           } catch (error) {
             if (error instanceof McpOAuthOutboundError) throw error;
             fastify.log.error(
@@ -1289,6 +1276,22 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
             );
           }
         }
+
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (
+          drive &&
+          (authorizationEndpoint !==
+            "https://accounts.google.com/o/oauth2/v2/auth" ||
+            discoveredTokenEndpoint !== "https://oauth2.googleapis.com/token")
+        ) {
+          throw new ApiError(
+            400,
+            "This Drive catalog must use Google's OAuth endpoints.",
+          );
+        }
+        // SPDX-SnippetEnd
 
         // SEP-2352: operator-configured credentials belong to the authorization
         // server they were registered with. Dynamically registered ones are not
@@ -1466,13 +1469,39 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }
         }
 
-        // Ensure we have a usable client ID (either static or from dynamic registration)
+        // Client ID Metadata Document: when the server accepts one and dynamic
+        // registration is unavailable or failed, this instance's document URL
+        // is the client_id. The server fetches the document to learn the
+        // client's name and redirect URIs; nothing is registered or stored.
+        let clientIdMetadataDocumentError: string | undefined;
+        if (!clientId && clientIdMetadataDocumentSupported) {
+          const unavailableReason =
+            getMcpOAuthClientMetadataUnavailableReason(redirectUri);
+          if (unavailableReason) {
+            clientIdMetadataDocumentError = `this server accepts a Client ID Metadata Document, but this instance's cannot be used: ${unavailableReason}`;
+          } else {
+            clientId = getMcpOAuthClientMetadataUrl();
+            clientSecret = undefined;
+            tokenEndpointAuthMethod = "none";
+            fastify.log.info(
+              {
+                client_id: clientId,
+                afterRegistrationError: !!registrationError,
+              },
+              "Using Client ID Metadata Document as client_id",
+            );
+          }
+        }
+
+        // Ensure we have a usable client ID (configured, dynamically
+        // registered, or this instance's Client ID Metadata Document)
         if (!clientId) {
           throw new ApiError(
             400,
-            registrationError
-              ? `No client ID available: dynamic client registration failed (${registrationError}). Configure a client_id in the catalog item or fix the OAuth scope configuration.`
-              : "No client ID available. Configure a client_id in the catalog item or ensure the OAuth server supports dynamic client registration.",
+            buildMissingClientIdMessage({
+              registrationError,
+              clientIdMetadataDocumentError,
+            }),
           );
         }
 
@@ -1508,6 +1537,15 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         authUrl.searchParams.set("code_challenge", codeChallenge);
         authUrl.searchParams.set("code_challenge_method", "S256");
         authUrl.searchParams.set("state", state);
+        // SPDX-SnippetBegin
+        // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+        // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+        if (drive) {
+          // Google issues a refresh token on consent and rejects offline_access as a scope.
+          authUrl.searchParams.set("access_type", "offline");
+          authUrl.searchParams.set("prompt", "consent");
+        }
+        // SPDX-SnippetEnd
         // An empty scope list means "let the server apply the client's
         // default scope set" — omit the parameter rather than sending scope=""
         if (scopesToUse.length > 0) {
@@ -1641,6 +1679,7 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         access_token: string;
         refresh_token?: string;
         expires_in?: number;
+        scope?: string;
       };
 
       // For proxy servers, use MCP SDK's exchangeAuthorization function
@@ -1773,10 +1812,27 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, `OAuth token exchange failed: ${errorMsg}`);
       }
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      const openappaDrive =
+        catalogItem.serverUrl === GOOGLE_DRIVE_MCP_URL
+          ? await bindDriveAccount({
+              organizationId: request.organizationId,
+              catalogId: catalogItem.id,
+              serverId: oauthState.serverId,
+              userId: request.user.id,
+              tokens: tokenData,
+            })
+          : undefined;
+      if ("openappaDrive" in tokenData) delete tokenData.openappaDrive;
+      // SPDX-SnippetEnd
+
       // Create secret entry with the OAuth tokens
       // Store entire OAuth response to preserve provider-specific fields (scope, id_token, etc.)
       const secretPayload = {
         ...tokenData,
+        ...(openappaDrive && { openappaDrive }),
         // Add computed expiration timestamp for reliable expiration checking
         ...(tokenData.expires_in && {
           expires_at: Date.now() + tokenData.expires_in * 1000,
@@ -1828,6 +1884,21 @@ const oauthRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
   );
 };
+
+function buildMissingClientIdMessage(params: {
+  registrationError?: string;
+  clientIdMetadataDocumentError?: string;
+}): string {
+  const reasons = [
+    params.registrationError &&
+      `dynamic client registration failed (${params.registrationError})`,
+    params.clientIdMetadataDocumentError,
+  ].filter(Boolean);
+  if (reasons.length === 0) {
+    return "No client ID available. Configure a client_id in the catalog item or ensure the OAuth server supports dynamic client registration or Client ID Metadata Documents.";
+  }
+  return `No client ID available: ${reasons.join("; ")}. Configure a client_id in the catalog item${params.registrationError ? " or fix the OAuth scope configuration" : ""}.`;
+}
 
 function getExplicitOAuthEndpoints(oauthConfig: {
   authorization_endpoint?: string;

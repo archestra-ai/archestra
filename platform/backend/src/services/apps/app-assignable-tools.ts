@@ -4,7 +4,11 @@ import {
   userIsCatalogAdmin,
 } from "@/archestra-mcp-server/dynamic-tools";
 import { filterToolNamesByPermission } from "@/archestra-mcp-server/rbac";
-import { InternalMcpCatalogModel, ToolModel } from "@/models";
+import {
+  InternalMcpCatalogModel,
+  InternalMcpCatalogSharedEnvironmentModel,
+  ToolModel,
+} from "@/models";
 import type { Tool } from "@/types";
 
 /**
@@ -85,8 +89,9 @@ export async function resolveAppAssignableToolRows(params: {
     }
   }
   // Within one source (assigned, then discoverable) the lists are already
-  // newest-first. A tool in the app's own environment still beats a Default
-  // tool of the same name, whichever list it came from.
+  // newest-first. A tool in the app's own environment (its server's home, or
+  // one the server is shared with) still beats a Default tool of the same
+  // name, whichever list it came from.
   const environments = await catalogEnvironments(
     candidates.map((tool) => tool.catalogId),
   );
@@ -95,7 +100,7 @@ export async function resolveAppAssignableToolRows(params: {
     (tool) =>
       environmentId !== null &&
       tool.catalogId !== null &&
-      environments.get(tool.catalogId) === environmentId,
+      environments.get(tool.catalogId)?.has(environmentId) === true,
   );
   for (const tool of [...preferred, ...candidates]) {
     if (!byName.has(tool.name)) byName.set(tool.name, tool);
@@ -115,16 +120,30 @@ export async function resolveAppAssignableToolRows(params: {
   return byName;
 }
 
-/** Catalog id to its environment (null is Default). Missing ids stay absent. */
+/**
+ * Catalog id to the environments it is in: its home (null is Default) and the
+ * ones it is shared with. Missing ids stay absent.
+ */
 async function catalogEnvironments(
   catalogIds: Array<string | null>,
-): Promise<Map<string, string | null>> {
+): Promise<Map<string, Set<string | null>>> {
   const ids = [
     ...new Set(catalogIds.filter((id): id is string => id !== null)),
   ];
   if (ids.length === 0) return new Map();
-  const rows = await InternalMcpCatalogModel.findEnvironmentIdsByIds(ids);
-  return new Map(rows.map((row) => [row.id, row.environmentId]));
+  const [rows, shared] = await Promise.all([
+    InternalMcpCatalogModel.findEnvironmentIdsByIds(ids),
+    InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIdsForCatalogs(ids),
+  ]);
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      new Set<string | null>([
+        row.environmentId,
+        ...(shared.get(row.id) ?? []),
+      ]),
+    ]),
+  );
 }
 
 function isAppAssignable(tool: Tool): boolean {

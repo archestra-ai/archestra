@@ -30,6 +30,7 @@ import {
   McpDeploymentLeaseModel,
   McpHttpSessionModel,
   McpServerModel,
+  McpSharedEnvironmentReplicaModel,
   OrganizationModel,
 } from "@/models";
 import PlaywrightRuntimeModel from "@/models/playwright-runtime";
@@ -449,7 +450,14 @@ export class McpServerRuntimeManager {
       this.status = "running";
 
       // Get all installed local MCP servers from database
-      const installedServers = await McpServerModel.findAll();
+      const installedServers = await McpServerModel.findAll(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { includeReplicas: true },
+      );
 
       // Filter for local servers only (remote servers don't need deployments)
       const localServers: McpServer[] = [];
@@ -538,6 +546,9 @@ export class McpServerRuntimeManager {
       });
 
       logger.debug("MCP Server Runtime initialization complete");
+      // The lite dev stack reads this line to know that e2e specs that need
+      // Kubernetes can run (scripts/dev-lite.sh kubernetes_state).
+      logger.info("MCP Server Runtime is running");
       this.onRuntimeStartupSuccess();
 
       // Fire-and-forget: backfill team-id labels on existing regcred secrets
@@ -1490,6 +1501,48 @@ export class McpServerRuntimeManager {
       resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
     },
   ): Promise<void> {
+    await this.reinstallOneSharedDeployment(catalogId, options);
+    // The server's environment variants run the same configuration in the
+    // environments it is shared with: a catalog-level rollout covers them. A
+    // hard reset (which passes its lease) rebuilds only the deployment it holds.
+    if (options?.transitionLease) return;
+    const variants =
+      await McpSharedEnvironmentReplicaModel.findVariants(catalogId);
+    for (const variant of variants) {
+      if ((await McpServerModel.findByCatalogId(variant.id)).length === 0)
+        continue;
+      try {
+        await this.reinstallOneSharedDeployment(variant.id, {
+          freshImagePull: options?.freshImagePull,
+          awaitDeletion: options?.awaitDeletion,
+          awaitReady: options?.awaitReady,
+        });
+      } catch (error) {
+        logger.error(
+          { err: error, catalogId, variantCatalogId: variant.id },
+          "Failed to reinstall an environment variant of a shared deployment",
+        );
+      }
+    }
+  }
+
+  private async reinstallOneSharedDeployment(
+    catalogId: string,
+    options?: {
+      freshImagePull?: boolean;
+      awaitDeletion?: boolean;
+      /**
+       * Wait for the recreated deployment to actually serve before returning.
+       * On by default. A caller that confirms readiness itself turns it off, so
+       * one rebuild is never budgeted for two consecutive ready-waits.
+       */
+      awaitReady?: boolean;
+      /** Existing transition owner, used only by the hard-reset rebuild. */
+      transitionLease?: ClusterLeaseGuard;
+      /** Reuse the successful renewal preflight after tearing down the old process. */
+      resolvedCredentials?: Awaited<ReturnType<typeof resolveMcpCredentials>>;
+    },
+  ): Promise<void> {
     logger.info(`Reinstalling shared deployment for catalog: ${catalogId}`);
 
     const installs = await McpServerModel.findByCatalogId(catalogId);
@@ -1623,6 +1676,35 @@ export class McpServerRuntimeManager {
    * Restart a single MCP server deployment
    */
   async restartServer(
+    mcpServerId: string,
+    options?: { freshImagePull?: boolean },
+  ): Promise<void> {
+    await this.restartOneServer(mcpServerId, options);
+    // An install's environment replicas run its configuration and credentials
+    // in the environments its server is shared with, so they restart with it.
+    // A replica that fails to come back is recorded on the replica; the
+    // install itself restarted.
+    const replicas =
+      await McpSharedEnvironmentReplicaModel.findReplicasOf(mcpServerId);
+    for (const replica of replicas) {
+      try {
+        await this.restartOneServer(replica.id, options);
+        await McpServerModel.updateInstallationStatuses({
+          ids: [replica.id],
+          status: "success",
+          error: null,
+        });
+      } catch (error) {
+        await McpServerModel.updateInstallationStatuses({
+          ids: [replica.id],
+          status: "error",
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  private async restartOneServer(
     mcpServerId: string,
     options?: { freshImagePull?: boolean },
   ): Promise<void> {

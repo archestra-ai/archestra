@@ -25,18 +25,6 @@ import {
 import type { PreviousConnectionSetup } from "@/types/client-connection";
 
 /**
- * What the Connect page's button chose for the app: its gateway, the parts
- * it left out, and its plugins. They take the place of the defaults.
- */
-export interface ConnectPageChoices {
-  /** The gateway picked on the page; null or unreachable: the default one. */
-  gatewayId: string | null;
-  exclude: ConnectSetupPart[];
-  /** The plugins picked on the page; null: every one the person can use. */
-  pluginIds: string[] | null;
-}
-
-/**
  * The setup of an app that a program's sign-in connects, built on the
  * server: the approval of a sign-in shows no app, so nothing in the browser
  * prepares it. It starts from the app's earlier setup on that computer, as
@@ -53,8 +41,6 @@ export async function defaultConnectionSetupBody(params: {
   clientId: ConnectionSetupClientId;
   platform: ConnectionSetupPlatform;
   previous: PreviousConnectionSetup | null;
-  /** The Connect page's choices: they win over the earlier setup. */
-  choices?: ConnectPageChoices | null;
   /**
    * The parts the program left out (`archestra parts`, the tray's "Choose
    * what to connect"): the others are wanted. A wanted part that the earlier
@@ -68,11 +54,9 @@ export async function defaultConnectionSetupBody(params: {
   pageOrigin: string | null;
 }): Promise<CreateConnectionSetupBody | null> {
   const { clientId, platform, organization, userId } = params;
-  const choices = params.choices ?? null;
-  const previous = choices ? null : params.previous;
-  const programExclude = choices ? null : (params.programExclude ?? null);
+  const previous = params.previous;
+  const programExclude = params.programExclude ?? null;
   const leftOut = (part: ConnectSetupPart) =>
-    choices?.exclude.includes(part) === true ||
     programExclude?.includes(part) === true;
   // A part the program wants that the earlier setup lacks starts from the
   // page's defaults, as with no earlier setup.
@@ -100,7 +84,6 @@ export async function defaultConnectionSetupBody(params: {
           organization,
           userId,
           previous: previousFor("tools"),
-          picked: choices?.gatewayId ?? null,
         })
       : null;
 
@@ -123,7 +106,7 @@ export async function defaultConnectionSetupBody(params: {
 
   const pluginIds = leftOut("plugins")
     ? []
-    : (choices?.pluginIds ?? previousFor("plugins")?.pluginIds ?? null);
+    : (previousFor("plugins")?.pluginIds ?? null);
 
   const raw = {
     clientId,
@@ -232,14 +215,13 @@ function withProxySuffix(url: string): string {
 }
 
 /**
- * The page's pick, else the earlier setup's gateway, else the admin's
- * default, else the person's own.
+ * The earlier setup's gateway, else the admin's default, else the person's
+ * own.
  */
 async function defaultGatewayId(params: {
   organization: Organization;
   userId: string;
   previous: PreviousConnectionSetup | null;
-  picked: string | null;
 }): Promise<string | null> {
   const { organization, userId, previous } = params;
   const organizationId = organization.id;
@@ -250,7 +232,6 @@ async function defaultGatewayId(params: {
       : null;
   if (previous) return reachable(previous.mcpGatewayId);
   return (
-    (await reachable(params.picked)) ??
     (await reachable(organization.connectionDefaultMcpGatewayId)) ??
     (
       await AgentModel.ensurePersonalMcpGateway({

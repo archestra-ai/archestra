@@ -75,6 +75,7 @@ import {
   // SPDX-SnippetEnd
 } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
+// SPDX-SnippetEnd
 import {
   AgentIdentityBindingModel,
   AgentModel,
@@ -85,11 +86,13 @@ import {
   McpServerModel,
   McpToolCallModel,
   PlaywrightRuntimeModel,
+  ServiceAccountModel,
   TeamModel,
   ToolModel,
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
+import { driveReadGuard } from "@/openappa/google-workspace";
 import {
   discoverOAuthEndpoints,
   refreshOAuthToken,
@@ -148,12 +151,21 @@ import {
   waitForMcpServerWake,
 } from "@/services/mcp-server-wake.ee";
 // SPDX-SnippetEnd
+import {
+  resolveCallerReplicaId,
+  SharedEnvironmentReplicaUnavailableError,
+} from "@/services/mcp-shared-environment-replicas";
 import { mcpToolListChangedSync } from "@/services/mcp-tools-list-changed";
 import {
   classifyThrownRefreshError,
   type OAuthRefreshOutcome,
   refreshFailureToServerFields,
 } from "@/services/oauth-refresh-classification";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { resolveDelegatedUserId } from "@/services/service-account-delegation";
+import { workloadGrantMcpAuth } from "@/services/workload-grant/workload-grant-mcp-auth";
 import type {
   Tool as CatalogTool,
   CommonMcpToolDefinition,
@@ -174,6 +186,7 @@ import { agentOwner } from "@/types";
 import type { A2AOAuthExecution } from "@/types/a2a-actor";
 import type { AwsIamMcpAuthConfig } from "@/types/aws-iam-mcp-auth";
 import type { ClientCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
+import type { WorkloadGrantMcpAuthConfig } from "@/types/workload-grant-mcp-auth";
 import { deriveAuthMethod } from "@/utils/auth-method";
 import { buildMcpClientInfo } from "@/utils/mcp-client-info";
 import {
@@ -472,7 +485,11 @@ export type TargetInstallCaller = InstallCallerContext &
   Partial<
     Pick<
       TokenAuthContext,
-      "tokenId" | "isOrganizationToken" | "isExternalIdp" | "oauthClientId"
+      | "tokenId"
+      | "isOrganizationToken"
+      | "isExternalIdp"
+      | "oauthClientId"
+      | "organizationId"
     >
   >;
 
@@ -495,7 +512,8 @@ export type TargetInstallRefusal =
   | "missing_token_auth"
   | "missing_catalog_id"
   | "organization_token"
-  | "no_install";
+  | "no_install"
+  | "environment_replica_unavailable";
 
 /**
  * Identity fields attached to every persisted tool call and returned result:
@@ -562,9 +580,14 @@ export type UpstreamHttpCall = (params: {
   toolName: string;
   /** Stable for one installation of one catalog item. */
   installKey: string;
-  /** Which environment's egress policy governs addresses the server names. */
+  /**
+   * Whose egress policies govern addresses the server names: the server's own
+   * environment and, for a caller that reaches it through a share, the
+   * caller's environment as well.
+   */
   networkPolicyScope: {
     environmentId: string | null;
+    callerEnvironmentId: string | null;
     organizationId: string | null | undefined;
   };
   /** Bounded by the tool-call timeout and the caller's abort signal. */
@@ -749,6 +772,68 @@ class McpClient {
     Promise<Record<string, unknown>>
   >();
 
+  /**
+   * The caller's environment when it reaches this remote server through a
+   * share, and null when it is in the server's own environment or the server
+   * is not a shared remote one. Costs nothing for a server that is not shared.
+   */
+  private async sharedCallerEnvironmentId(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+  }): Promise<string | null> {
+    const { catalogItem, owner } = params;
+    if (
+      catalogItem.serverType !== "remote" ||
+      catalogItem.sharedEnvironmentIds.length === 0
+    )
+      return null;
+    const callerEnvironmentId = await this.ownerEnvironmentId(owner);
+    return callerEnvironmentId !== null &&
+      catalogItem.sharedEnvironmentIds.includes(callerEnvironmentId)
+      ? callerEnvironmentId
+      : null;
+  }
+
+  /**
+   * Network-policy gate for a remote server reached from an environment it is
+   * shared with. The transport check holds every connection to the server's
+   * home environment's policy; a caller in a shared environment is held to
+   * its own environment's policy as well, each time the backend connects for
+   * it (a tool call, a resource read, a resource or prompt listing), so
+   * sharing a server never opens a host that environment blocks, also when
+   * the policy is tightened after the server was shared. Returns the refusal,
+   * or null.
+   *
+   * A self-hosted server's egress is its home namespace's NetworkPolicy and
+   * nothing here: the pod, not the backend, makes its outbound connections.
+   */
+  private async sharedEnvironmentEgressRefusal(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "serverUrl" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+    organizationId: string | null | undefined;
+  }): Promise<string | null> {
+    const { catalogItem, owner, organizationId } = params;
+    if (!organizationId) return null;
+    const callerEnvironmentId = await this.sharedCallerEnvironmentId({
+      catalogItem,
+      owner,
+    });
+    if (callerEnvironmentId === null) return null;
+    const verdict = await evaluateRemoteServerUrlAgainstNetworkPolicy({
+      serverType: "remote",
+      serverUrl: catalogItem.serverUrl,
+      environmentId: callerEnvironmentId,
+      organizationId,
+    });
+    return verdict.allowed ? null : verdict.message;
+  }
+
   /** Close an agent's Environment-bound Playwright session. */
   async closeAgentSession(params: {
     catalogId: string;
@@ -885,6 +970,23 @@ class McpClient {
         owner,
         error: "Playwright requires an authenticated caller identity",
         mcpServerName: catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner,
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) {
+      return this.createErrorResult({
+        toolCall,
+        owner,
+        error: sharedEnvironmentRefusal,
+        mcpServerName: tool.catalogName || catalogItem.name,
         authInfo,
         encryptedChatContent,
         startedAt,
@@ -1118,10 +1220,10 @@ class McpClient {
       // An AWS IAM server is called as the agent: assume its role now, so a
       // refusal reaches the model as a clear error rather than a failed
       // request. Apps have no agent to assume it as.
-      const awsIamIdentity: AwsIamIdentity | undefined =
+      const agentSignInIdentity: AgentSignInIdentity | undefined =
         owner.type === "agent" ? { agentId: owner.id } : undefined;
       if (catalogItem.awsIamConfig) {
-        const awsIamError = !awsIamIdentity
+        const awsIamError = !agentSignInIdentity
           ? "This MCP server signs in with AWS IAM as the calling agent, so only agents can call its tools."
           : await awsIamMcpSigner
               .assumeRole({
@@ -1145,6 +1247,35 @@ class McpClient {
           });
         }
       }
+      // A Workload Authorization Grant server is called as the agent too:
+      // exchange its grant now, so the authorization server's refusal reaches
+      // the model as a clear error.
+      if (catalogItem.workloadGrantConfig) {
+        const workloadGrantError = !agentSignInIdentity
+          ? "This MCP server signs in with a Workload Authorization Grant as the calling agent, so only agents can call its tools."
+          : await workloadGrantMcpAuth
+              .signIn({
+                config: catalogItem.workloadGrantConfig,
+                catalog: catalogItem,
+                agentId: owner.id,
+              })
+              .then(
+                () => null,
+                (error: unknown) =>
+                  error instanceof Error ? error.message : String(error),
+              );
+        if (workloadGrantError) {
+          return this.createErrorResult({
+            toolCall,
+            owner,
+            error: workloadGrantError,
+            mcpServerName,
+            authInfo,
+            encryptedChatContent,
+            startedAt,
+          });
+        }
+      }
       // SPDX-SnippetEnd
 
       const secretsResult = await this.getSecretsForMcpServer({
@@ -1160,6 +1291,53 @@ class McpClient {
       }
       const { secrets, secretId, serverState, oauthRefreshErrorRecorded } =
         secretsResult;
+
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      const driveRefusal = () =>
+        this.createErrorResult({
+          toolCall,
+          owner,
+          authInfo,
+          mcpServerName,
+          encryptedChatContent,
+          startedAt,
+          error:
+            "Google Drive needs a private read with your verified personal connection. Check your connection and try again.",
+        });
+      let checkDrive: Awaited<ReturnType<typeof driveReadGuard>>;
+      try {
+        checkDrive = await driveReadGuard(
+          catalogItem,
+          secrets.openappaDrive,
+          owner.type === "agent" &&
+            tokenAuth?.userId &&
+            tokenAuth.llmSessionId &&
+            tokenAuth.llmToolCallId &&
+            tokenAuth.organizationId === catalogItem.organizationId &&
+            !tokenAuth.serviceAccountId &&
+            !tokenAuth.teamId &&
+            !tokenAuth.isOrganizationToken &&
+            !tokenAuth.oauthClientId &&
+            !enterpriseTransportCredential &&
+            !upstreamHttp &&
+            !getSyntheticResourceToolUri(tool.meta)
+            ? {
+                userId: tokenAuth.userId,
+                serverId: targetMcpServerId,
+                sessionId: tokenAuth.llmSessionId,
+                callId: tokenAuth.llmToolCallId,
+                external: tokenAuth.source === "api",
+                toolName: toolCall.name,
+                arguments: toolCall.arguments,
+              }
+            : undefined,
+        );
+      } catch {
+        return driveRefusal();
+      }
+      // SPDX-SnippetEnd
 
       // A call that succeeds with the current credential disproves a recorded
       // refresh failure (e.g. a proactive refresh failed but the existing
@@ -1241,6 +1419,13 @@ class McpClient {
       if (catalogItem.awsIamConfig) {
         connectionKey = `${connectionKey}:${awsIamConnectionSegment({
           config: catalogItem.awsIamConfig,
+          ownerKey: `${owner.type}:${owner.id}`,
+        })}`;
+      }
+      // Likewise a connection that carries one agent's access token.
+      if (catalogItem.workloadGrantConfig) {
+        connectionKey = `${connectionKey}:${workloadGrantConnectionSegment({
+          config: catalogItem.workloadGrantConfig,
           ownerKey: `${owner.type}:${owner.id}`,
         })}`;
       }
@@ -1350,6 +1535,10 @@ class McpClient {
               installKey: `${catalogItem.id}:${targetMcpServerId}`,
               networkPolicyScope: {
                 environmentId: catalogItem.environmentId,
+                callerEnvironmentId: await this.sharedCallerEnvironmentId({
+                  catalogItem,
+                  owner,
+                }),
                 organizationId:
                   catalogItem.organizationId ?? tokenAuth?.organizationId,
               },
@@ -1480,6 +1669,21 @@ class McpClient {
             ),
           );
 
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // Verify the transport that won the pool lookup, not the candidate
+          // built from cached secrets. A retry can have a different bearer.
+          if (checkDrive) {
+            const target =
+              client.transport instanceof UpstreamHttpTransport
+                ? client.transport.httpTarget
+                : undefined;
+            if (!(await checkDrive(target, targetToolName).catch(() => false)))
+              return await driveRefusal();
+          }
+          // SPDX-SnippetEnd
+
           // A detached task answers its client immediately, so the
           // synchronous patience window no longer applies — the task TTL
           // does. Without this, a task outliving the sync timeout dies at
@@ -1513,6 +1717,7 @@ class McpClient {
                       ? client.transport.httpTarget
                       : undefined;
                   if (
+                    checkDrive ||
                     !elicitationHandler ||
                     !httpTarget ||
                     !isMissingElicitationCapability(error)
@@ -1869,7 +2074,7 @@ class McpClient {
                   tokenAuth,
                   enterpriseTransportCredential ?? undefined,
                   undefined,
-                  awsIamIdentity,
+                  agentSignInIdentity,
                 ),
               resetSecrets,
               true,
@@ -1943,7 +2148,7 @@ class McpClient {
               tokenAuth,
               enterpriseTransportCredential ?? undefined,
               undefined,
-              awsIamIdentity,
+              agentSignInIdentity,
             ),
           secrets,
         );
@@ -1997,7 +2202,7 @@ class McpClient {
               tokenAuth,
               enterpriseTransportCredential ?? undefined,
               undefined,
-              awsIamIdentity,
+              agentSignInIdentity,
             );
           }, secrets),
         options?.onQueueChange,
@@ -2829,6 +3034,12 @@ class McpClient {
       }).then((error) => ({ error }));
 
     switch (resolution.refusal) {
+      case "environment_replica_unavailable":
+        return refuse(
+          new SharedEnvironmentReplicaUnavailableError(
+            tool.catalogName || catalogItem.name,
+          ).message,
+        );
       case "browser_runtime_unavailable":
         return refuse(
           "The browser runtime is not available for this Environment.",
@@ -2891,7 +3102,42 @@ class McpClient {
    * installation qualifies; {@link determineTargetMcpServerIdForCatalogItem}
    * turns it into the recorded error result.
    */
-  private async resolveTargetInstall({
+  private async resolveTargetInstall(
+    params: Parameters<McpClient["resolveHomeTargetInstall"]>[0],
+  ): Promise<TargetInstall | { refusal: TargetInstallRefusal }> {
+    const resolution = await this.resolveHomeTargetInstall(params);
+    if ("refusal" in resolution) return resolution;
+    // A self-hosted server shared into the caller's environment runs a copy
+    // there: the call goes to that copy, under that environment's rules. The
+    // install stays the identity the call ran as.
+    try {
+      const replicaId = await resolveCallerReplicaId({
+        catalogItem: params.catalogItem,
+        mcpServerId: resolution.targetMcpServerId,
+        callerEnvironmentId: await this.ownerEnvironmentId(params.owner),
+      });
+      return replicaId
+        ? { ...resolution, targetMcpServerId: replicaId }
+        : resolution;
+    } catch (error) {
+      if (error instanceof SharedEnvironmentReplicaUnavailableError) {
+        return { refusal: "environment_replica_unavailable" };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The environment of the agent or app a call is made for. Null for the
+   * Default environment.
+   */
+  private async ownerEnvironmentId(owner: ToolOwner): Promise<string | null> {
+    return owner.type === "agent"
+      ? await AgentModel.findEnvironmentId(owner.id)
+      : await AppModel.findEnvironmentId(owner.id);
+  }
+
+  private async resolveHomeTargetInstall({
     tool,
     toolName,
     owner,
@@ -3086,7 +3332,7 @@ class McpClient {
     // account (above) overrides this to force one connection for every caller.
     const resolvedServer = await this.pickInstallForCaller(
       allServers,
-      tokenAuth,
+      await delegatedCaller(tokenAuth, owner),
       serverLookup,
     );
     if (resolvedServer) {
@@ -3267,7 +3513,7 @@ class McpClient {
       headerValue: string;
     },
     onHttpFailure?: (failure: McpDiscoveryHttpFailure) => void,
-    awsIamIdentity?: AwsIamIdentity,
+    agentSignInIdentity?: AgentSignInIdentity,
   ): Promise<Transport> {
     await assertMayConnect(catalogItem.id, caller);
     // Also covers queued calls and retry paths that bypass getTransport().
@@ -3342,6 +3588,7 @@ class McpClient {
           );
         } else if (
           !catalogItem.awsIamConfig &&
+          !catalogItem.workloadGrantConfig &&
           !staticCredentialsProvideAuthorization({ catalogItem, secrets }) &&
           tokenAuth?.isExternalIdp &&
           tokenAuth.rawToken
@@ -3424,9 +3671,21 @@ class McpClient {
         const signingFetch = catalogItem.awsIamConfig
           ? awsIamMcpSigner.signingFetch({
               config: catalogItem.awsIamConfig,
-              agentId: requireAwsIamIdentity(awsIamIdentity),
+              agentId: requireAgentSignInIdentity(
+                agentSignInIdentity,
+                "AWS IAM",
+              ),
             })
-          : undefined;
+          : catalogItem.workloadGrantConfig
+            ? workloadGrantMcpAuth.authorizingFetch({
+                config: catalogItem.workloadGrantConfig,
+                catalog: catalogItem,
+                agentId: requireAgentSignInIdentity(
+                  agentSignInIdentity,
+                  "a Workload Authorization Grant",
+                ),
+              })
+            : undefined;
         // SPDX-SnippetEnd
         const baseFetch = withReadableHttpFailures(signingFetch);
         return new UpstreamHttpTransport({
@@ -3691,7 +3950,7 @@ class McpClient {
       headerValue: string;
     },
     onHttpFailure?: (failure: McpDiscoveryHttpFailure) => void,
-    awsIamIdentity?: AwsIamIdentity,
+    agentSignInIdentity?: AgentSignInIdentity,
   ): Promise<Transport> {
     if (
       PlaywrightRuntimeModel.isManagedCatalogConfig(catalogItem) &&
@@ -3728,7 +3987,7 @@ class McpClient {
       tokenAuth,
       enterpriseTransportCredential,
       onHttpFailure,
-      awsIamIdentity,
+      agentSignInIdentity,
     );
   }
 
@@ -4155,7 +4414,7 @@ class McpClient {
     staleAccessToken: unknown;
     catalogId: string;
     connectionKey: string;
-    targetMcpServerId: string;
+    targetMcpServerId: string | undefined;
   }): Promise<{
     refreshed: boolean;
     updatedSecret: Record<string, unknown> | null;
@@ -4196,10 +4455,12 @@ class McpClient {
         storedSecret.access_token !== staleAccessToken &&
         !shouldProactivelyRefreshOAuthToken(storedSecret)
       ) {
-        this.secretsCache.set(targetMcpServerId, {
-          secrets: storedSecret,
-          secretId,
-        });
+        if (targetMcpServerId) {
+          this.secretsCache.set(targetMcpServerId, {
+            secrets: storedSecret,
+            secretId,
+          });
+        }
         return {
           refreshed: true,
           updatedSecret: storedSecret,
@@ -4243,10 +4504,12 @@ class McpClient {
         };
       }
 
-      this.secretsCache.set(targetMcpServerId, {
-        secrets: updatedSecret.secret,
-        secretId,
-      });
+      if (targetMcpServerId) {
+        this.secretsCache.set(targetMcpServerId, {
+          secrets: updatedSecret.secret,
+          secretId,
+        });
+      }
 
       return { refreshed: true, updatedSecret: updatedSecret.secret, outcome };
     })()
@@ -4283,14 +4546,18 @@ class McpClient {
     staleSecrets: Record<string, unknown>;
   }): Promise<Record<string, unknown> | null> {
     const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    // Validation has a grant to refresh, but no installation to cache or update yet.
+    const installationId =
+      mcpServerId === "validation" ? undefined : mcpServerId;
     const refreshResult = await this.refreshOAuthTokenWithLock({
       secretId,
       staleAccessToken: staleSecrets.access_token,
       catalogId: catalogItem.id,
       connectionKey: `${catalogItem.id}:${mcpServerId}`,
-      targetMcpServerId: mcpServerId,
+      targetMcpServerId: installationId,
       organizationId: catalogItem.organizationId ?? undefined,
     });
+    if (!installationId) return refreshResult.updatedSecret;
 
     if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
       logger.warn(
@@ -4678,9 +4945,34 @@ class McpClient {
       }
     }
 
-    return resolvedServer
-      ? await this.describeInstallCredential(resolvedServer)
-      : null;
+    if (!resolvedServer) {
+      return null;
+    }
+    const executedAs = await this.describeInstallCredential(resolvedServer);
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // A service account reaches a person's own connection only by acting on
+    // their behalf, so the record names both, like "Admin via client-calls".
+    if (
+      executedAs.kind === "personal" &&
+      tokenAuth?.serviceAccountId &&
+      tokenAuth.organizationId
+    ) {
+      const names = await ServiceAccountModel.getNamesByIds(
+        [tokenAuth.serviceAccountId],
+        tokenAuth.organizationId,
+      );
+      return {
+        ...executedAs,
+        viaServiceAccount: {
+          id: tokenAuth.serviceAccountId,
+          name: names.get(tokenAuth.serviceAccountId) ?? null,
+        },
+      };
+    }
+    // SPDX-SnippetEnd
+    return executedAs;
   }
 
   /**
@@ -5310,6 +5602,8 @@ class McpClient {
     } = params;
 
     const runInspection = async (): Promise<unknown> => {
+      if (method === "tools/call")
+        await driveReadGuard(catalogItem, secrets.openappaDrive);
       const transport = await this.getTransport(
         params.caller,
         catalogItem,
@@ -5483,6 +5777,7 @@ class McpClient {
         id: mcpServerId,
         secretId: server.secretId,
       });
+      await driveReadGuard(catalogItem, secrets.openappaDrive);
       const enterpriseTransportCredential =
         options?.enterpriseTransportCredential ??
         (options?.owner
@@ -5502,7 +5797,7 @@ class McpClient {
         options?.tokenAuth,
         enterpriseTransportCredential ?? undefined,
         undefined,
-        awsIamIdentityFor(options),
+        agentSignInIdentityFor(options),
       );
       const client = new Client(
         buildMcpClientInfo(options?.clientName ?? "archestra-app-runner"),
@@ -6156,7 +6451,13 @@ class McpClient {
       const installs = await McpServerModel.findByCatalogId(catalogItem.id);
       // A valid service-account pin routes every caller through one install.
       if (pinnedId && installs.some((server) => server.id === pinnedId)) {
-        return pinnedId;
+        return (
+          (await resolveCallerReplicaId({
+            catalogItem,
+            mcpServerId: pinnedId,
+            callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+          })) ?? pinnedId
+        );
       }
       // Enterprise-managed credentials resolve the runtime install by their own
       // mechanism (an explicit pin or the first install), which can diverge from
@@ -6231,7 +6532,19 @@ class McpClient {
         // personal install of a shared catalog, whose secrets this read would
         // otherwise connect with. Fail closed when the caller has no accessible
         // install rather than falling back to an arbitrary one.
-        const server = await this.pickInstallForCaller(servers, tokenAuth);
+        const install = await this.pickInstallForCaller(servers, tokenAuth);
+        // In an environment the server is shared with, read from the copy
+        // running there, as a tool call does.
+        const replicaId = install
+          ? await resolveCallerReplicaId({
+              catalogItem,
+              mcpServerId: install.id,
+              callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+            })
+          : null;
+        const server = replicaId
+          ? await McpServerModel.findById(replicaId)
+          : install;
         if (server) {
           logger.info(
             { uri, agentId, serverId: server.id, serverName: catalogItem.name },
@@ -6267,6 +6580,13 @@ class McpClient {
   ): Promise<ResourceContents> {
     const { server, catalogItem } = mcpServer;
 
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner: agentOwner(agentId),
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) throw new Error(sharedEnvironmentRefusal);
+
     const readFromServer = async (): Promise<ResourceContents> => {
       const secretResult = await this.getSecretsForMcpServer({
         targetMcpServerId: server.id,
@@ -6278,6 +6598,7 @@ class McpClient {
         throw new Error(`Secret resolution failed: ${secretResult.error}`);
       }
       const { secrets, secretId } = secretResult;
+      await driveReadGuard(catalogItem, secrets.openappaDrive);
 
       // Resource reads hit the same upstream as tool calls, so they must carry
       // the same enterprise-managed credential. Without it the transport falls
@@ -6316,7 +6637,14 @@ class McpClient {
             config: catalogItem.awsIamConfig,
             ownerKey: `agent:${agentId}`,
           })}`
-        : `${catalogItem.id}:${server.id}:${agentId}`;
+        : catalogItem.workloadGrantConfig
+          ? `${catalogItem.id}:${server.id}:${agentId}:${workloadGrantConnectionSegment(
+              {
+                config: catalogItem.workloadGrantConfig,
+                ownerKey: `agent:${agentId}`,
+              },
+            )}`
+          : `${catalogItem.id}:${server.id}:${agentId}`;
       const client = await this.getOrCreateClient(
         connectionKey,
         transport,
@@ -6513,6 +6841,17 @@ class McpClient {
         // Hosted apps serve their launch tools and UI resources in-process.
         // They have no upstream transport or deployment to list.
         if (!catalogItem || catalogItem.serverType === "app") continue;
+        // A listing connects to the server as a call does, so it is held to
+        // the same policy.
+        if (
+          await this.sharedEnvironmentEgressRefusal({
+            catalogItem,
+            owner: agentOwner(agentId),
+            organizationId:
+              catalogItem.organizationId ?? tokenAuth?.organizationId,
+          })
+        )
+          continue;
 
         const targetResult =
           await this.determineTargetMcpServerIdForCatalogItem({
@@ -6618,6 +6957,13 @@ class McpClient {
         if (catalogItem.awsIamConfig) {
           connectionKey = `${connectionKey}:${awsIamConnectionSegment({
             config: catalogItem.awsIamConfig,
+            ownerKey: `agent:${agentId}`,
+          })}`;
+        }
+        // Carries this agent's access token: never shared across agents.
+        if (catalogItem.workloadGrantConfig) {
+          connectionKey = `${connectionKey}:${workloadGrantConnectionSegment({
+            config: catalogItem.workloadGrantConfig,
             ownerKey: `agent:${agentId}`,
           })}`;
         }
@@ -7725,10 +8071,11 @@ function fingerprintHeaders(headers: Record<string, string>): string {
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 /**
- * Who assumes an AWS IAM server's role: the agent making a tool call, or the
+ * Who a server that signs in as its caller (AWS IAM, or a Workload
+ * Authorization Grant) is called as: the agent making a tool call, or the
  * platform itself when it lists the server's tools.
  */
-type AwsIamIdentity = { agentId: string } | "platform";
+type AgentSignInIdentity = { agentId: string } | "platform";
 
 /**
  * The agent an AWS IAM server's role is assumed as, or null for the platform.
@@ -7753,14 +8100,15 @@ function awsIamConnectionSegment(params: {
 }
 
 /**
- * Who a direct server session to an AWS IAM server signs as: the agent that
- * owns it, or the platform for maintenance that only reads what the server
- * advertises. Anything else has no identity, so its transport fails closed.
+ * Who a direct server session to a server that signs in as its caller signs
+ * as: the agent that owns it, or the platform for maintenance that only reads
+ * what the server advertises. Anything else has no identity, so its transport
+ * fails closed.
  */
-function awsIamIdentityFor(options: {
+function agentSignInIdentityFor(options: {
   caller: GatedCaller;
   owner?: ToolOwner;
-}): AwsIamIdentity | undefined {
+}): AgentSignInIdentity | undefined {
   if (options.owner?.type === "agent") return { agentId: options.owner.id };
   if (
     options.caller.kind === "internal" &&
@@ -7772,12 +8120,69 @@ function awsIamIdentityFor(options: {
   return undefined;
 }
 
-function requireAwsIamIdentity(identity: AwsIamIdentity | undefined) {
+/**
+ * The connection-key part for a Workload Authorization Grant server: the
+ * owner whose access token it carries, and the sign-in settings, so an edited
+ * authorization server or scope never reuses a connection made with the old
+ * ones.
+ */
+function workloadGrantConnectionSegment(params: {
+  config: WorkloadGrantMcpAuthConfig;
+  ownerKey: string;
+}) {
+  const { scopes, authorizationServer } = params.config;
+  const settings = createHash("sha256")
+    .update(JSON.stringify([scopes ?? null, authorizationServer ?? null]))
+    .digest("hex")
+    .slice(0, 16);
+  return `wag:${params.ownerKey}:${settings}`;
+}
+
+/**
+ * The agent a server that signs in as the calling agent is called as, or null
+ * for the platform. `signIn` names the sign-in for the error.
+ */
+function requireAgentSignInIdentity(
+  identity: AgentSignInIdentity | undefined,
+  signIn: string,
+) {
   if (!identity) {
     throw new Error(
-      "This MCP server signs in with AWS IAM as the calling agent, and this call has no agent.",
+      `This MCP server signs in with ${signIn} as the calling agent, and this call has no agent.`,
     );
   }
   return identity === "platform" ? null : identity.agentId;
+}
+// SPDX-SnippetEnd
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * The caller whose connections a call resolved at call time uses. A service
+ * account acting on behalf of a person, through an approved delegation that
+ * covers this agent, resolves the person's, as if the person had made the
+ * call; anything else resolves its own. Asked on every call, so a revoked or
+ * paused delegation stops at the next one.
+ */
+async function delegatedCaller(
+  tokenAuth: TargetInstallCaller,
+  owner: ToolOwner,
+): Promise<TargetInstallCaller> {
+  if (
+    !tokenAuth.serviceAccountId ||
+    !tokenAuth.organizationId ||
+    owner.type !== "agent"
+  ) {
+    return tokenAuth;
+  }
+  const userId = await resolveDelegatedUserId({
+    serviceAccountId: tokenAuth.serviceAccountId,
+    agentId: owner.id,
+    organizationId: tokenAuth.organizationId,
+  });
+  return userId
+    ? { userId, organizationId: tokenAuth.organizationId }
+    : tokenAuth;
 }
 // SPDX-SnippetEnd

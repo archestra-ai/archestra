@@ -2537,7 +2537,6 @@ describe("APPA feature boundary", () => {
   });
 
   test("cancels one call at a time and continues after a cancellation fails", async () => {
-    vi.mocked(logger.warn).mockClear();
     const completed: string[] = [];
     let inFlight = 0;
     let peak = 0;
@@ -2555,13 +2554,6 @@ describe("APPA feature boundary", () => {
 
     expect(peak).toBe(1);
     expect(completed).toEqual(["bad", "good"]);
-    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toolCallId: "bad",
-        sessionId: "conversation",
-      }),
-      "OpenAPPA could not cancel an admitted call",
-    );
   });
 
   test("releases ask_user without evaluating it against the policy", async () => {

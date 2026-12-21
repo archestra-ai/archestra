@@ -376,6 +376,7 @@ export function useUpdateInternalMcpCatalogItem() {
               oauthConfig: updated.oauthConfig,
               clientSecretId: updated.clientSecretId,
               awsIamConfig: updated.awsIamConfig,
+              workloadGrantConfig: updated.workloadGrantConfig,
               enterpriseManagedConfig: updated.enterpriseManagedConfig,
             },
         );

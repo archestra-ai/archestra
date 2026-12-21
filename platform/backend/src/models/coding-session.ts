@@ -1,5 +1,5 @@
-import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
+import { and, asc, eq, notInArray, sql } from "drizzle-orm";
+import db, { schema, type Transaction } from "@/database";
 import type {
   CodingSessionClientId,
   CodingSessionFileEntry,
@@ -181,7 +181,30 @@ class CodingSessionModel {
   }
 
   /**
-   * The sessions a dreamer run reviews: each person's newest `limit` (all
+   * How many of the person's sessions, with their transcript, first arrived
+   * after the organization's newest nocturne run was started: all of them
+   * before the first run.
+   */
+  static async countNewSinceLastRun(owner: Owner): Promise<number> {
+    const result = await db.execute<{ n: number }>(sql`
+      select count(*)::int as n
+      from ${schema.codingSessionsTable} cs
+      where cs.organization_id = ${owner.organizationId}
+        and cs.user_id = ${owner.userId}
+        and cs.created_at > coalesce((
+          select max(r.created_at) from ${schema.nocturneRunsTable} r
+          where r.organization_id = ${owner.organizationId}
+        ), '-infinity'::timestamp)
+        and exists (
+          select 1 from ${schema.codingSessionFilesTable} f
+          where f.coding_session_id = cs.id
+            and f.path = cs.session_id || '.jsonl'
+        )`);
+    return result.rows[0]?.n ?? 0;
+  }
+
+  /**
+   * The sessions a nocturne run reviews: each person's newest `limit` (all
    * when `limit` is null) whose transcript arrived, newest first.
    */
   static async findForRun(
@@ -215,7 +238,7 @@ class CodingSessionModel {
     }));
   }
 
-  /** A session as the dreamer's review reads it, with its transcript's bytes. */
+  /** A session as the nocturne's review reads it, with its transcript's bytes. */
   static async findForMining(id: string) {
     const sessions = schema.codingSessionsTable;
     const files = schema.codingSessionFilesTable;
@@ -244,37 +267,36 @@ class CodingSessionModel {
     return row ?? null;
   }
 
-  static async saveMinerState(params: {
-    id: string;
-    minerState: CodingSessionMinerState;
-  }): Promise<void> {
+  static async saveMinerState(
+    params: {
+      id: string;
+      minerState: CodingSessionMinerState;
+    },
+    tx?: Transaction,
+  ): Promise<void> {
     const sessions = schema.codingSessionsTable;
-    await db
+    await (tx ?? db)
       .update(sessions)
       .set({ minerState: params.minerState })
       .where(eq(sessions.id, params.id));
   }
 
-  /** The newest checkout the person uploaded for each of these projects. */
-  static async findCheckouts(params: {
-    owner: Owner;
-    projects: string[];
-  }): Promise<Record<string, string>> {
-    if (params.projects.length === 0) return {};
-    const sessions = schema.codingSessionsTable;
-    const rows = await db
-      .select({ project: sessions.project, checkout: sessions.checkout })
-      .from(sessions)
-      .where(
-        and(ownedBy(params.owner), inArray(sessions.project, params.projects)),
-      )
-      .orderBy(asc(sessions.updatedAt));
-    const roots: Record<string, string> = {};
-    // The newest one wins: the rows come oldest first.
-    for (const row of rows) {
-      if (row.checkout) roots[row.project] = row.checkout;
-    }
-    return roots;
+  /**
+   * The Miner reviews every piece of the organization's sessions from scratch
+   * next time; a piece it skipped as private stays skipped.
+   */
+  static async resetMinerStates(
+    tx: Transaction,
+    organizationId: string,
+  ): Promise<void> {
+    await tx.execute(sql`
+      update coding_sessions cs set miner_state = jsonb_set(cs.miner_state, '{pieces}', (
+        select coalesce(jsonb_object_agg(
+          p.key, p.value || '{"record": null, "checkpoint": null}'::jsonb), '{}'::jsonb)
+        from jsonb_each(cs.miner_state -> 'pieces') p
+      ))
+      where cs.organization_id = ${organizationId}
+        and jsonb_typeof(cs.miner_state -> 'pieces') = 'object'`);
   }
 }
 

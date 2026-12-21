@@ -12,6 +12,14 @@ export const METRICS_PATH = "/metrics";
 export const WELL_KNOWN_OAUTH_PREFIX = "/.well-known/oauth-";
 /** Public OAuth redirect target; callback state is the authentication proof. */
 export const OAUTH_CALLBACK_PATH = "/api/oauth/callback";
+/** Frontend page a remote MCP server's authorization server redirects back to. */
+export const MCP_OAUTH_REDIRECT_PAGE_PATH = "/oauth-callback";
+/**
+ * Public Client ID Metadata Document of this instance as an OAuth client of
+ * remote MCP servers. Its full URL is the `client_id` it presents to them.
+ */
+export const MCP_OAUTH_CLIENT_METADATA_PATH =
+  "/api/mcp/oauth/client-metadata.json";
 /**
  * Where a Teams user starts and finishes signing in to the bot so it can read
  * the files they share in channels and group chats. Public: the pending sign-in key and OAuth state are
@@ -42,6 +50,16 @@ export const SPIFFE_ISSUER_PATH = "/api/agent-identity/spiffe";
 export const SPIFFE_DISCOVERY_PATH = `${SPIFFE_ISSUER_PATH}/.well-known/openid-configuration`;
 export const SPIFFE_JWKS_PATH = `${SPIFFE_ISSUER_PATH}/keys`;
 export const SPIFFE_BUNDLE_PATH = `${SPIFFE_ISSUER_PATH}/bundle`;
+/**
+ * Archestra's issuers of agents' Workload Authorization Grants, one per
+ * organization below this path, each with its own public metadata and keys.
+ */
+export const WORKLOAD_GRANT_ISSUER_PATH = "/api/agent-identity/wag";
+/**
+ * RFC 8414 puts an issuer's metadata between the host and the issuer's path,
+ * so this is where a client that knows only the issuer looks first.
+ */
+export const WORKLOAD_GRANT_ISSUER_METADATA_PATH = `/.well-known/oauth-authorization-server${WORKLOAD_GRANT_ISSUER_PATH}`;
 export const WELL_KNOWN_ACME_PREFIX = "/.well-known/acme-challenge/";
 export const MCP_GATEWAY_PREFIX = "/v1/mcp";
 export const PROXY_API_PREFIX = "/v1";
@@ -53,9 +71,10 @@ export const DESKTOP_TUNNEL_PREFIX = "/v1/tunnels";
 /** Download of the `archestra` program, one file per system and CPU. */
 export const ARCHESTRA_CLI_DOWNLOAD_PREFIX = "/api/archestra-cli";
 export const DESKTOP_DEVICES_PATH = "/api/desktop-devices";
-export const DESKTOP_DEVICE_SIGN_IN_PATH = `${DESKTOP_DEVICES_PATH}/sign-in`;
 /** The `archestra` program registers its device with its CLI grant. */
 export const DESKTOP_DEVICE_GRANT_PATH = `${DESKTOP_DEVICES_PATH}/grant`;
+/** The MCP bridge's own sign-in of programs before the one login: retired. */
+export const RETIRED_DESKTOP_DEVICE_SIGN_IN_PATH = `${DESKTOP_DEVICES_PATH}/sign-in`;
 export const DESKTOP_DEVICE_SETUP_CODES_PATH = `${DESKTOP_DEVICES_PATH}/setup-codes`;
 export const MODEL_ROUTER_PREFIX = `${PROXY_API_PREFIX}/model-router`;
 export const UNIFIED_MODEL_PREFIX = `${PROXY_API_PREFIX}/unified-model`;

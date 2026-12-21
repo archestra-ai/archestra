@@ -22,7 +22,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
-import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/proxy-client-instructions";
+import { PROVIDER_ORIGINAL_URLS } from "@/app/connection/provider-original-urls";
 import { AutoRoutingUnavailableHint } from "@/components/auto-routing-model-control";
 import { KeyAutoRouters } from "@/components/credential-billing/key-auto-routers";
 import Link from "@/components/link";
@@ -353,12 +353,12 @@ export function VirtualKeyConnectionGuide({
         )}
         {isPassthrough && (
           <p className="text-xs text-muted-foreground">
-            Using Claude Code or Claude Desktop? The{" "}
+            Using Claude Code or Codex CLI? The app on the{" "}
             <Link
               href="/connection"
               className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
             >
-              Connection page
+              Connect page
             </Link>{" "}
             sets this header up for you.
           </p>

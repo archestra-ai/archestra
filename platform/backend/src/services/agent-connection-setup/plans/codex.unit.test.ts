@@ -305,6 +305,106 @@ describe("buildCodexPlan", () => {
     expect(proxyOnly.needsGit).toBe(false);
   });
 
+  test("with a grant the program's helper signs Codex in to the gateway, and no sign-in runs", () => {
+    const helper = (platform: "macos" | "linux" | "windows") => {
+      const built = plan(context({ platform }), { appVersion: "0.152.0" });
+      expect(built.ending.signIn).toBeNull();
+      return step(built, "codex.mcp", "tomlSet").value as {
+        url: string;
+        required: boolean;
+        http_headers_helper: string;
+      };
+    };
+    const args = `token --url ${ORIGIN} --for mcp --resource ${MCP.url} --format headers`;
+    // Codex runs the line with `sh -c`, or with `cmd /C` on Windows.
+    for (const platform of ["macos", "linux"] as const) {
+      expect(helper(platform)).toMatchObject({
+        url: MCP.url,
+        required: true,
+        http_headers_helper: `"$HOME/.archestra/bin/archestra" ${args}`,
+      });
+    }
+    expect(helper("windows").http_headers_helper).toBe(
+      `"%USERPROFILE%\\.archestra\\bin\\archestra.exe" ${args}`,
+    );
+  });
+
+  // A keyring with no sign-in for the gateway makes `codex mcp logout` fail:
+  // on macOS and Windows a fresh setup always has none, and a Linux computer
+  // may have no keyring. A step of the tools clears the file store, which
+  // succeeds when nothing is stored; the keyring's step has no part, so its
+  // failure never marks the tools as waiting for a step by hand.
+  test("with a grant Codex's own sign-in to the gateway is cleared, after the gateway is in config.toml, on every system", () => {
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      const built = plan(context({ platform }), { appVersion: "0.177.1" });
+      const ids = built.steps.map((s) => s.id);
+      expect(ids.indexOf("codex.mcp.own-sign-in.file")).toBe(
+        ids.indexOf("codex.mcp") + 1,
+      );
+      expect(ids.indexOf("codex.mcp.own-sign-in")).toBe(
+        ids.indexOf("codex.mcp.own-sign-in.file") + 1,
+      );
+      const file = step(built, "codex.mcp.own-sign-in.file", "command");
+      expect(file.part).toBe("tools");
+      expect(file.undo).toEqual({});
+      expect(file.argv).toEqual([
+        "codex",
+        "-c",
+        "mcp_oauth_credentials_store=file",
+        "mcp",
+        "logout",
+        "prod_gateway",
+      ]);
+      const keyring = step(built, "codex.mcp.own-sign-in", "command");
+      expect(keyring.part).toBeUndefined();
+      expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
+      expect(keyring.onFailure?.warn).toContain(
+        "codex mcp logout prod_gateway",
+      );
+    }
+    // Without a grant Codex's own sign-in is the one in use.
+    expect(plan(context()).steps.map((s) => s.id)).not.toContain(
+      "codex.mcp.own-sign-in",
+    );
+  });
+
+  // Under a grant the program's login is the only one: a Codex that cannot
+  // get the gateway's token from the program gets no tools, never a sign-in.
+  test("with a grant a Codex before the helper gets no tools and no sign-in, and the run says why", () => {
+    const built = plan(context(), { appVersion: "0.151.9" });
+    expect(
+      built.steps.filter((s) => s.part === "tools" || s.id === "codex.mcp"),
+    ).toEqual([]);
+    expect(built.ending.signIn).toBeNull();
+    const note = step(built, "codex.mcp.too-old", "note");
+    expect(note.level).toBe("warn");
+    expect(note.text).toContain("Codex 0.152.0 or later");
+    expect(note.text.startsWith("This is Codex 0.151.9. ")).toBe(true);
+    // A setup with no tools has nothing to warn about.
+    const proxyOnly = plan(context({ mcp: null }), { appVersion: "0.151.9" });
+    expect(proxyOnly.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+  });
+
+  // Codex releases often: a version the program could not read gets the
+  // helper rather than losing tools that work.
+  test("with a grant a Codex of a version the program could not read gets the helper", () => {
+    const built = plan(context(), { appVersion: null });
+    expect(built.steps.map((s) => s.id)).toContain("codex.mcp");
+    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+    expect(built.ending.signIn).toBeNull();
+  });
+
+  test("with a grant an address that cmd cannot take as one word gets no tools and no sign-in", () => {
+    const built = plan(
+      context({ mcp: { ...MCP, url: `${ORIGIN}/v1/mcp/prod%20gateway` } }),
+      { appVersion: "0.177.1" },
+    );
+    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp");
+    expect(built.ending.signIn).toBeNull();
+    expect(step(built, "codex.mcp.address", "note").level).toBe("warn");
+    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+  });
+
   test("every file a step names is in Codex's footprint", () => {
     const footprint = CONNECT_APP_FOOTPRINT.codex ?? [];
     const inside = (ref: ConnectPathRef) =>
@@ -382,13 +482,16 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(
+  ctx: SetupScriptContext,
+  grant: { appVersion: string | null } | null = null,
+): ConnectPlan {
   // Every plan is valid as the route returns it.
   return ConnectPlanSchema.parse(
     buildCodexPlan({
       setup: {} as never,
       context: ctx,
-      grant: null,
+      grant,
       plan: {
         format: 1,
         clientId: "codex",

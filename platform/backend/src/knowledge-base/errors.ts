@@ -122,6 +122,20 @@ export class EmbeddingConfigUnresolvableError extends KnowledgeBaseError {
 }
 
 /**
+ * The organization has no embedding model configured, for work that cannot
+ * proceed without one (the Nocturne's grouping of an over-budget corpus).
+ */
+export class EmbeddingModelNotConfigured extends KnowledgeBaseError {
+  readonly userMessage =
+    "No embedding model is configured. Choose one in the knowledge base settings.";
+
+  constructor(public readonly organizationId: string) {
+    super("No embedding model is configured for the organization");
+    this.name = "EmbeddingModelNotConfigured";
+  }
+}
+
+/**
  * The reranker configuration is set but cannot be resolved — e.g. a stored
  * credential fails to decrypt (spec item 6). Non-fatal at query time (reranking
  * degrades); surfaced at save time.

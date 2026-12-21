@@ -6,6 +6,7 @@ import {
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import config, { parseTrustProxy } from "@/config";
+import { enterpriseTier } from "@/enterprise-tier";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import oauthServerRoutes from "./oauth-server";
 
@@ -178,6 +179,37 @@ describe("OAuth Server - Well-Known Endpoints", () => {
       expect(body.code_challenge_methods_supported).toEqual(["S256"]);
       expect(body.token_endpoint_auth_methods_supported).toContain("none");
     });
+
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    test("advertises the Workload Authorization Grant profile only on the enterprise tier", async () => {
+      const metadata = async () =>
+        (
+          await app.inject({
+            method: "GET",
+            url: "/.well-known/oauth-authorization-server",
+            headers: { host: "localhost:9000" },
+          })
+        ).json();
+      const licensed = config.enterpriseFeatures.core;
+      try {
+        config.enterpriseFeatures.core = true;
+        expect(
+          (await metadata()).authorization_grant_profiles_supported,
+        ).toEqual(["urn:ietf:params:oauth:grant-profile:wag"]);
+
+        config.enterpriseFeatures.core = false;
+        enterpriseTier.setUserCountForTesting(9999);
+        expect(await metadata()).not.toHaveProperty(
+          "authorization_grant_profiles_supported",
+        );
+      } finally {
+        config.enterpriseFeatures.core = licensed;
+        enterpriseTier.setUserCountForTesting(0);
+      }
+    });
+    // SPDX-SnippetEnd
 
     test("includes all required OAuth 2.1 metadata fields", async () => {
       const response = await app.inject({

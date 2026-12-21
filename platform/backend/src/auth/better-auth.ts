@@ -61,6 +61,7 @@ import AuditLogModel from "@/models/audit-log";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import OrganizationRoleModel from "@/models/organization-role";
 import { port } from "@/models/ports";
 import SessionModel from "@/models/session";
@@ -70,6 +71,7 @@ import { reportAuditWriteFailure } from "@/observability/metrics/audit";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { purgePersonalAppsForUser } from "@/services/apps/app-mcp-backing";
 import { cleanupAfterMembershipRemoval } from "@/services/member-removal";
+import { purgeOrganizationBlobProviderFiles } from "@/services/organization-stored-files";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError } from "@/types";
 import type { AuditEventName } from "@/types/audit-log";
@@ -273,6 +275,9 @@ export const auth = betterAuth({
             });
           }
         },
+        beforeDeleteOrganization: async ({ organization }) => {
+          await purgeOrganizationBlobProviderFiles(organization.id);
+        },
         // Once the row is gone, concurrent template saves cannot recreate its settings.
         afterDeleteOrganization: async ({ organization }) => {
           await AgentRuntimeTemplateModel.deleteForOrganization(
@@ -404,6 +409,11 @@ export const auth = betterAuth({
   user: {
     deleteUser: {
       enabled: true,
+      // Before better-auth deletes anything: a failure leaves the account
+      // whole. The user hook below takes the evidence again with the row.
+      beforeDelete: async (user) => {
+        await nocturneEvidence.retractUser(user.id);
+      },
     },
   },
 
@@ -628,6 +638,16 @@ export const auth = betterAuth({
             user.id,
             await MemberModel.findOrganizationIdsByUserId(user.id),
           );
+          // Their nocturne evidence leaves every proposal and label in the
+          // transaction that deletes the row, as `UserModel.delete` does;
+          // better-auth's own delete then finds no row. Not swallowed: a
+          // failure stops the deletion.
+          try {
+            await UserModel.deleteRowWithNocturneEvidence(user.id);
+          } catch (error) {
+            organizationsOfDeletedUser.delete(user.id);
+            throw error;
+          }
         },
         // The deleted member leaves the member rosters of their organizations.
         after: async (user: { id: string }) => {

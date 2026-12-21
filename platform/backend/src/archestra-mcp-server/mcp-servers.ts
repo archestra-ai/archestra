@@ -62,6 +62,7 @@ import {
   moveEnterpriseManagedOverrideSecrets,
   upsertCatalogClientSecretValue,
 } from "@/services/mcp-catalog-secrets";
+import { assertSharedEnvironmentsAcceptable } from "@/services/mcp-catalog-shared-environments";
 import {
   UpdateMcpCatalogItemBodySchema,
   updateMcpCatalogItem,
@@ -71,6 +72,7 @@ import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descr
 import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
+import { reconcileSharedEnvironmentReplicasInBackground } from "@/services/mcp-shared-environment-replicas";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { assertServerNameUnbound } from "@/services/openappa-server-carry-over";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -209,6 +211,12 @@ const CatalogMetadataToolSchema = z
       .optional()
       .describe(
         "ID of the environment this server belongs to. Pass null for the default environment. Omit it to use your own environment, or the organization's landing environment for new MCP servers when you have none.",
+      ),
+    sharedEnvironmentIds: z
+      .array(UuidIdSchema)
+      .optional()
+      .describe(
+        "IDs of further environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Leave out to keep it in its own environment alone. The default environment cannot be listed.",
       ),
   })
   .strict();
@@ -414,7 +422,12 @@ const EditMcpDescriptionToolArgsSchema = z
       `The catalog ID of the MCP server to edit. Use ${TOOL_GET_MCP_SERVERS_SHORT_NAME} to look it up by name.`,
     ),
   })
-  .merge(CatalogMetadataToolSchema.omit({ environmentId: true }).partial())
+  .merge(
+    CatalogMetadataToolSchema.omit({
+      environmentId: true,
+      sharedEnvironmentIds: true,
+    }).partial(),
+  )
   .strict();
 
 const EditMcpConfigToolArgsSchema = z
@@ -823,6 +836,7 @@ async function handleGetMcpServerTools(
       (await catalogReachableByAgent({
         catalogItem,
         agentId: contextAgent.id,
+        access: "use",
       }));
     if (!catalogItem || !reachableInEnvironment) {
       const getMcpServersName = archestraMcpBranding.getToolName(
@@ -905,6 +919,7 @@ async function handleEditMcpDescription(
       !(await catalogReachableByAgent({
         catalogItem: existing,
         agentId: contextAgent.id,
+        access: "manage",
       }))
     ) {
       return errorResult("MCP server not found.");
@@ -1002,6 +1017,7 @@ async function handleEditMcpConfig(
       !(await catalogReachableByAgent({
         catalogItem: existing,
         agentId: contextAgent.id,
+        access: "manage",
       }))
     ) {
       return errorResult("MCP server not found.");
@@ -1193,6 +1209,24 @@ async function handleCreateMcpServer(
     }
 
     const serverType = args.serverType ?? "local";
+    try {
+      await assertSharedEnvironmentsAcceptable({
+        organizationId,
+        userId: context.userId,
+        homeEnvironmentId: targetEnvironmentId,
+        next: args.sharedEnvironmentIds ?? [],
+        previous: [],
+        server: {
+          serverType,
+          serverUrl: args.serverUrl ?? null,
+          isVariant: false,
+        },
+        urlChanged: false,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
+    }
     if (!["local", "remote", "builtin"].includes(serverType)) {
       return errorResult("serverType must be one of: local, remote, builtin.");
     }
@@ -1265,6 +1299,8 @@ async function handleCreateMcpServer(
     if (args.userConfig !== undefined)
       createParams.userConfig = args.userConfig;
     createParams.environmentId = targetEnvironmentId;
+    if (args.sharedEnvironmentIds !== undefined)
+      createParams.sharedEnvironmentIds = args.sharedEnvironmentIds;
     if (labels) createParams.labels = labels;
 
     const validatedParams = InsertInternalMcpCatalogSchema.parse(createParams);
@@ -1293,6 +1329,7 @@ async function handleCreateMcpServer(
         name,
         organizationId,
         environmentId: targetEnvironmentId,
+        sharedEnvironmentIds: args.sharedEnvironmentIds,
         audience: catalogNameAudienceFromGrants({
           grants: args.initialGrants,
           authorId: context.userId,
@@ -1432,6 +1469,7 @@ async function handleDeployMcpServer(
       !(await catalogReachableByAgent({
         catalogItem,
         agentId: contextAgent.id,
+        access: "manage",
       }))
     ) {
       return errorResult("catalog item not found.");
@@ -1615,6 +1653,8 @@ async function handleDeployMcpServer(
       });
       broadcastMcpInstallationStatus(mcpServer.id, "pending", null);
       await McpServerRuntimeManager.startServer(mcpServer);
+      // The new install's copies in the environments its server is shared with.
+      reconcileSharedEnvironmentReplicasInBackground(catalogItem.id);
 
       void discoverLocalMcpServerTools({
         args,
@@ -2042,13 +2082,27 @@ async function assignDiscoveredToolsToAgents(params: {
  * tools are callable everywhere). Callers report a false result exactly like a
  * missing item, so the fence never confirms that an out-of-environment server
  * exists — the same rule `load_skill` applies to cross-environment skills.
+ *
+ * Sharing a server with an environment lets that environment use its tools,
+ * so reading them (`access: "use"`) passes there. Changing, deploying or
+ * inspecting the server (`access: "manage"`) stays with its own environment.
  */
 async function catalogReachableByAgent(params: {
-  catalogItem: { id: string; environmentId: string | null };
+  catalogItem: {
+    id: string;
+    environmentId: string | null;
+    sharedEnvironmentIds: string[];
+  };
   agentId: string;
+  access: "use" | "manage";
 }): Promise<boolean> {
   const agentEnvironmentId = await AgentModel.findEnvironmentId(params.agentId);
-  return catalogVisibleInEnvironment(params.catalogItem, agentEnvironmentId);
+  return catalogVisibleInEnvironment(
+    params.access === "use"
+      ? params.catalogItem
+      : { ...params.catalogItem, sharedEnvironmentIds: [] },
+    agentEnvironmentId,
+  );
 }
 
 /**
@@ -2069,8 +2123,13 @@ async function serverReachableByAgent(params: {
   );
   // A dangling catalog reference leaves the deployment environment-less, which
   // is the Default environment — same rule as a catalog-less row above.
+  // Logs and tool reloads are management, which a share does not extend.
   return catalogVisibleInEnvironment(
-    { id: params.server.catalogId, environmentId: environmentId ?? null },
+    {
+      id: params.server.catalogId,
+      environmentId: environmentId ?? null,
+      sharedEnvironmentIds: [],
+    },
     agentEnvironmentId,
   );
 }

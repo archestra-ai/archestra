@@ -50,7 +50,7 @@ const BINDINGS: PortBindings = {
   environmentsMove: () => import("@/services/openappa-environments-move"),
   ownedResourceHandoff: () => import("@/services/owned-resource-handoff"),
   chatOpsMessageReplay: () => import("@/agents/chatops/chatops-message-replay"),
-  dreamerRun: () => import("@/services/dreamer-job"),
+  nocturneRun: () => import("@/services/nocturne-job"),
   // oxlint-disable-next-line no-restricted-imports -- dual-licensed; only reached for rows the enterprise log archive moved
   archivedLogContent: () => import("@/log-archive/hydrate.ee"),
 };

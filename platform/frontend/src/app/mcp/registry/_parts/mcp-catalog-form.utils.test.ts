@@ -53,6 +53,39 @@ describe("transformFormToApiData", () => {
     });
   });
 
+  it("sends the environments a server is shared with, never its own", () => {
+    const values: McpCatalogFormValues = {
+      name: "Shared MCP",
+      description: "",
+      icon: null,
+      serverType: "remote",
+      serverUrl: "https://mcp.example.com",
+      authMethod: "none",
+      includeBearerPrefix: true,
+      oauthConfig: undefined,
+      enterpriseManagedConfig: null,
+      localConfig: undefined,
+      deploymentSpecYaml: "",
+      originalDeploymentSpecYaml: "",
+      labels: [],
+      scope: "personal",
+      teams: [],
+      environmentId: "11111111-1111-4111-8111-111111111111",
+      sharedEnvironmentIds: [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+      ],
+    };
+
+    expect(transformFormToApiData(values).sharedEnvironmentIds).toEqual([
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    expect(
+      transformFormToApiData({ ...values, sharedEnvironmentIds: undefined })
+        .sharedEnvironmentIds,
+    ).toEqual([]);
+  });
+
   it("saves AWS IAM sign-in for a remote server, and loads it back", () => {
     const awsIamConfig = {
       roleArn: "arn:aws:iam::123456789012:role/archestra-agents",
@@ -98,6 +131,98 @@ describe("transformFormToApiData", () => {
     } as never);
     expect(loaded.authMethod).toBe("aws_iam");
     expect(loaded.awsIamConfig).toEqual(awsIamConfig);
+  });
+
+  it("saves Workload Authorization Grant sign-in for a remote server, and loads it back", () => {
+    const data = transformFormToApiData({
+      name: "Partner tickets",
+      description: "",
+      icon: null,
+      serverType: "remote",
+      serverUrl: "https://mcp.partner.example/mcp",
+      authMethod: "workload_grant",
+      includeBearerPrefix: true,
+      additionalHeaders: [],
+      workloadGrantConfig: {
+        scopes: " tickets:read  tickets:write ",
+        accessTokenScopes: "tickets:read",
+        authorizationServer: " ",
+        audience: " https://auth.partner.example/token ",
+        providerTokenEndpoint: "https://wip.example.com/token",
+        subjectTokenAudience: "",
+      },
+      enterpriseManagedConfig: null,
+      labels: [],
+      scope: "org",
+      teams: [],
+    });
+
+    expect(data.workloadGrantConfig).toEqual({
+      scopes: ["tickets:read", "tickets:write"],
+      accessTokenScopes: ["tickets:read"],
+      audience: "https://auth.partner.example/token",
+      workloadIdentityProvider: {
+        tokenEndpoint: "https://wip.example.com/token",
+      },
+    });
+    expect(data.oauthConfig).toBeNull();
+    expect(data.awsIamConfig).toBeNull();
+
+    const loaded = transformCatalogItemToFormValues({
+      id: "catalog-wag",
+      name: "Partner tickets",
+      description: "",
+      icon: null,
+      serverType: "remote",
+      serverUrl: "https://mcp.partner.example/mcp",
+      oauthConfig: null,
+      enterpriseManagedConfig: null,
+      awsIamConfig: null,
+      workloadGrantConfig: data.workloadGrantConfig,
+      localConfig: null,
+      deploymentSpecYaml: null,
+      userConfig: {},
+      scope: "org",
+      teams: [],
+      labels: [],
+    } as never);
+    expect(loaded.authMethod).toBe("workload_grant");
+    expect(loaded.workloadGrantConfig).toEqual({
+      scopes: "tickets:read tickets:write",
+      accessTokenScopes: "tickets:read",
+      authorizationServer: "",
+      audience: "https://auth.partner.example/token",
+      providerTokenEndpoint: "https://wip.example.com/token",
+      subjectTokenAudience: "",
+    });
+  });
+
+  it("keeps sign-in with no settings, and clears it when another method is chosen", () => {
+    const base = {
+      name: "Partner tickets",
+      description: "",
+      icon: null,
+      serverType: "remote" as const,
+      serverUrl: "https://mcp.partner.example/mcp",
+      includeBearerPrefix: true,
+      additionalHeaders: [],
+      enterpriseManagedConfig: null,
+      labels: [],
+      scope: "org" as const,
+      teams: [],
+    };
+
+    expect(
+      transformFormToApiData({ ...base, authMethod: "workload_grant" })
+        .workloadGrantConfig,
+    ).toEqual({});
+    expect(
+      transformFormToApiData({
+        ...base,
+        authMethod: "none",
+        workloadGrantConfig: { scopes: "tickets:read" },
+      }).workloadGrantConfig,
+    ).toBeNull();
   });
 
   it("clears AWS IAM sign-in when another method is chosen", () => {
@@ -1341,6 +1466,7 @@ describe("desktop MCP servers", () => {
       icon: null,
       labels: [{ key: "team", value: "hardware" }],
       environmentId: null,
+      sharedEnvironmentIds: [],
       desktopConfig: { command: null, url: null },
     });
   });
@@ -1471,6 +1597,7 @@ describe("desktop MCP servers", () => {
       icon: null,
       labels: [{ key: "team", value: "hardware" }],
       environmentId: null,
+      sharedEnvironmentIds: [],
       desktopConfig: { command: null, url: null },
     });
   });

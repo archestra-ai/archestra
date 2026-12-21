@@ -29,9 +29,13 @@ ANCHOR = (
 PATCH = f'''    {MARKER}
     if _has_configured_mcp_servers():
         try:
-            from tools.mcp import client as _archestra_mcp_tool
+            from tools.mcp import connection as _archestra_mcp_connection
 
-            if not (_archestra_mcp_tool._ensure_mcp_sdk() and _archestra_mcp_tool._MCP_HTTP_AVAILABLE):
+            # _ensure_mcp_sdk imports the HTTP transport too; check it bound.
+            if not (
+                _archestra_mcp_connection._ensure_mcp_sdk()
+                and _archestra_mcp_connection.streamable_http_client is not None
+            ):
                 logger.warning("MCP SDK or its HTTP transport is unavailable; MCP servers cannot connect")
         except Exception:
             logger.warning("MCP SDK import failed before discovery", exc_info=True)
@@ -39,8 +43,8 @@ PATCH = f'''    {MARKER}
 
 # Locate without importing: importing these modules runs startup code.
 mcp_startup = Path(importlib.util.find_spec("hermes_cli").origin).with_name("mcp_startup.py")
-# Hermes 0.23.6 moved tools/mcp_tool.py to tools/mcp/client.py.
-mcp_tool = Path(importlib.util.find_spec("tools").origin).parent / "mcp" / "client.py"
+# Hermes 1.0.0 moved the SDK loader from tools/mcp/client.py to tools/mcp/connection.py.
+mcp_tool = Path(importlib.util.find_spec("tools").origin).parent / "mcp" / "connection.py"
 source = mcp_startup.read_text()
 mcp_tool_source = mcp_tool.read_text()
 if (
@@ -49,7 +53,7 @@ if (
     or "def start_background_mcp_discovery(*, logger, thread_name: str) -> None:" not in source
     or "def _has_configured_mcp_servers() -> bool:" not in source
     or "def _ensure_mcp_sdk() -> bool:" not in mcp_tool_source
-    or "_MCP_HTTP_AVAILABLE" not in mcp_tool_source
+    or "\nstreamable_http_client: Any = None\n" not in mcp_tool_source
 ):
     sys.exit(f"Hermes MCP discovery startup changed; review {Path(__file__).name}")
 mcp_startup.write_text(source.replace(ANCHOR, PATCH))

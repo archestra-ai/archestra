@@ -16,6 +16,7 @@ import {
   readUnverified,
   recordFederationAudit,
   toAudienceList,
+  type VerifiedClaims,
   verifyIssuerToken,
 } from "./federated-token";
 
@@ -98,27 +99,47 @@ async function verifyFederatedBearerToken(params: {
       }),
     );
 
-  const verified = await verifyIssuerToken({
-    token,
-    issuer: unverified.issuer,
-  });
-  if (!verified.ok) {
+  // Each organization has its own provider for the issuer, and may read its
+  // keys from a different place: a candidate counts only when its own
+  // provider verifies the token.
+  const byProvider = new Map<string, typeof candidates>();
+  for (const candidate of candidates)
+    byProvider.set(candidate.provider.id, [
+      ...(byProvider.get(candidate.provider.id) ?? []),
+      candidate,
+    ]);
+  let claims: VerifiedClaims | null = null;
+  const verifiedCandidates: typeof candidates = [];
+  for (const group of byProvider.values()) {
+    const verified = await verifyIssuerToken({
+      token,
+      provider: group[0].provider,
+    });
+    if (verified.ok) {
+      claims = verified.claims;
+      verifiedCandidates.push(...group);
+      continue;
+    }
     // Only a token the issuer really signed is audited: anyone can forge one
     // that names a trusted issuer, and each audit is a write.
     if (SIGNED_TOKEN_FAILURES.has(verified.reason)) {
-      await auditEach(accounts.keys(), "failure", {
-        reason: verified.reason,
-        issuer: unverified.issuer,
-      });
+      await auditEach(
+        group.map(({ account }) => account.id),
+        "failure",
+        { reason: verified.reason, issuer: unverified.issuer },
+      );
     } else {
       logger.info(
-        { issuer: unverified.issuer, reason: verified.reason },
+        {
+          issuer: unverified.issuer,
+          workloadIdentityProviderId: group[0].provider.id,
+          reason: verified.reason,
+        },
         "[workload-identity] Refused a bearer token that failed verification",
       );
     }
-    return null;
   }
-  const claims = verified.claims;
+  if (!claims) return null;
   const audiences = toAudienceList(claims.aud);
   const evidence = {
     issuer: unverified.issuer,
@@ -126,13 +147,13 @@ async function verifyFederatedBearerToken(params: {
     audience: audiences,
     claims: pickConditionClaims(
       claims,
-      candidates.map(({ credential }) => credential),
+      verifiedCandidates.map(({ credential }) => credential),
     ),
   };
 
   const mismatches: { federatedCredentialId: string; reason: string }[] = [];
   const matches: typeof candidates = [];
-  for (const candidate of candidates) {
+  for (const candidate of verifiedCandidates) {
     const reason = mismatchReason({
       credential: candidate.credential,
       claims,
@@ -149,11 +170,11 @@ async function verifyFederatedBearerToken(params: {
   }
   const matchedAccountIds = new Set(matches.map(({ account }) => account.id));
   if (matchedAccountIds.size === 0) {
-    await auditEach(accounts.keys(), "denied", {
-      reason: "no_matching_credential",
-      mismatches,
-      ...evidence,
-    });
+    await auditEach(
+      new Set(verifiedCandidates.map(({ account }) => account.id)),
+      "denied",
+      { reason: "no_matching_credential", mismatches, ...evidence },
+    );
     return null;
   }
   // A bearer token names no account; one that several trust is refused

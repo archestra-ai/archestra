@@ -1,33 +1,53 @@
 # Browser-approved client setup
 
-The Connect page's terminal command runs a public installer that connects a coding
-agent after the user approves it in the browser. The public `/connect.md` points
-agents to the Connect page, and gives agents without an installer
-(`?client=generic`) their own setup steps. `/llms.txt` links to it.
+The `archestra` app, which a person gets from the Connect page, connects the
+coding agents on their computer after they approve it in the browser. The
+single-app protocol below was the one of the old per-agent installer. No route
+serves that installer any more: its code stays in
+`services/agent-connection-setup/bootstrap` to be ported to the app. It still
+speaks the old protocol (a display code and a poll), which the routes no
+longer serve: a port must move it to the loopback sign-in below. The public
+`/connect.md` points agents to the Connect page. `/llms.txt` links to it.
 The frontend root document also links to `/llms.txt` with `rel="describedby"`.
 
 ## Protocol
 
-1. Download `GET /api/client-connections/installer`. This is a public Node.js
-   script with no deployment credentials. Run it with `--url`, `--client`, and
-   optionally `--no-open`. It detects the terminal's operating system.
-2. `POST /api/client-connections` with `{ clientId, platform }` starts a ten-minute
-   request. It returns a random browser request ID, a separate 256-bit polling
-   `deviceCode`, a display code, and a relative `verificationPath`.
+No code is shown to the person on either side. The browser takes the answer to
+the program on its own computer: an authorization code with PKCE over a
+loopback redirect (RFC 8252, RFC 7636), in `services/loopback-sign-in.ts`.
+
+1. The program (or the installer) listens on `http://127.0.0.1:<port>/<path>`
+   (or `http://[::1]:<port>/<path>`; port 1024-65535, no query or fragment,
+   never `localhost`). It makes a random PKCE verifier and `state`.
+2. `POST /api/client-connections` with `{ clientId, platform }` (or the batch
+   shape below) and `redirectUri`, `codeChallenge`
+   (base64url(sha256(verifier)), S256 only) and `state` starts a ten-minute
+   request. It returns `{ id, exchangeKey, verificationPath, expiresAt }`.
+   `exchangeKey` is half of the request's secret: the server keeps the other
+   half, and the secret (what every later step calls `deviceCode`) is
+   base64url(sha256("archestra-sign-in-v1\n" + exchangeKey + "\n" +
+   serverHalf)). Until the exchange nobody but the server knows it, not even
+   whoever started the request, so an approval link sent to someone else
+   gives the sender nothing.
 3. Open the verification path on the deployment's frontend origin. The existing
    sign-in flow preserves the URL through login and SSO. The existing Connection
    page resolves permitted defaults and creates the user's setup ticket.
 4. `GET /api/client-connections/:id` requires platform authentication and returns
-   the request id, `kind: "single"`, client, platform, device name, display code,
-   expiry, the requested options, and `clients` (the one app, as a new
-   connection). The browser requires explicit
-   confirmation that the displayed code matches the terminal.
+   the request id, `kind: "single"`, client, platform, device name, expiry,
+   the requested options, and `clients` (the one app, as a new connection).
 5. `POST /api/client-connections/:id/decision` requires platform authentication.
    An approval submits `{ decision: "approve", setupId }`; denial submits
    `{ decision: "deny" }`. The pending request is consumed atomically before
-   transferring an owned, unused, unexpired, matching setup ticket to the installer.
-6. The installer polls `POST /api/client-connections/poll` with `{ deviceCode }`.
-   Polling returns only `pending`, `approved`, `denied`, or `expired`.
+   transferring an owned, unused, unexpired, matching setup ticket to the
+   request. The answer has `redirectTo`, where the browser goes next:
+   `<redirectUri>?code=<code>&state=<state>` on approval (a single-use
+   authorization code, five minutes at most), and
+   `<redirectUri>?error=access_denied&state=<state>` on denial.
+6. The program checks `state`, then `POST /api/client-connections/token`
+   `{ code, codeVerifier, exchangeKey }` takes the code once and answers
+   `{ status: "approved", deviceCode, clients? }`. An unknown, used or expired
+   code, a wrong verifier or a wrong exchange key answers 400 and uses the code
+   up.
 7. On approval it downloads `/api/connection-setups/script/archestra_con_<deviceCode>`.
    The existing script route atomically consumes the ticket and revalidates access
    before rendering. The installer saves the script in a private temporary
@@ -35,15 +55,15 @@ The frontend root document also links to `/llms.txt` with `rel="describedby"`.
    a process-scoped execution-policy bypass, matching the existing in-memory
    PowerShell setup flow; it does not change the machine execution policy.
 
-This is an application-specific approval protocol, not an OAuth device-grant
-implementation. The configured MCP client still performs native OAuth separately.
+This is an application-specific approval protocol, shaped like an OAuth
+authorization-code grant with PKCE, not an OAuth device grant. The configured MCP client still performs native OAuth separately.
 The installer never receives the browser's login cookie or an OAuth access token.
 Cursor's model settings are written to its settings database (`state.vscdb`) by the setup script, pointing at the Unified Model API with a multi-provider virtual key. Its marketplace setup remains manual.
 
 ## `archestra connect`: several apps in one approval
 
 The `archestra` program connects several apps of one computer with one browser
-approval. It uses the same request, review, decision and poll routes, with a
+approval. It uses the same request, review, decision and token routes, with a
 second body shape, and redeems a plan instead of a script.
 
 1. The program reads `GET /api/archestra-cli/connect-manifest?platform=...`
@@ -57,11 +77,10 @@ second body shape, and redeems a plan instead of a script.
    sends it when the person turns on a part that the app's setup does not
    have (`archestra connect <app> --part <part>`, or a click in the tray
    menu), with the parts the app has on that computer plus the new one. The
-   review reports it as `fromProgram`; the Connect page's choices
-   (`fromPage`) win over it. The manifest lists `exclude` in `startFields`;
+   review reports it as `fromProgram`. The manifest lists `exclude` in `startFields`;
    a program sends it nowhere else, since the body is strict.
 3. The program opens the verification path in a browser tab, as the installer
-   does. `GET /api/client-connections/:id` returns `kind: "batch"` and, per app, the
+   does, and waits on its loopback address. `GET /api/client-connections/:id` returns `kind: "batch"` and, per app, the
    earlier choices to start from: the receipt's setup when it is the caller's
    own, else the caller's latest redeemed setup of that app on the same
    computer. Another user's setup id is ignored.
@@ -69,8 +88,19 @@ second body shape, and redeems a plan instead of a script.
    a subset of the requested apps in one transaction. One setup that does not
    match binds nothing; the request is put back without answering the terminal,
    so the user can fix the row and approve again.
-5. The poll answers `clients: [{ clientId, expiresAt }]` on approval. If that
-   answer was lost, the poll recovers it from the bound setups.
+5. The token exchange answers `clients: [{ clientId, expiresAt }]` on
+   approval. If the publication of the approval was lost, the exchange
+   recovers it from the bound setups.
+   A sign-in (`signIn: true`) may carry the `setupCode` of a login command
+   copied from Archestra (`POST /api/desktop-devices/setup-codes`,
+   `services/cli-setup-code.ts`): the person's approval itself. A code lasts
+   10 minutes, and a new code for the same command (login or MCP bridge) ends
+   the one before. The command passes it in `ARCHESTRA_SETUP_CODE`. The
+   start then builds and binds each app's setup for the person and
+   organization of the code, as the sign-in decision does, and answers
+   `{ status: "approved", deviceCode, clients }` with no browser. A setup code
+   works once, for this start or the MCP bridge's, whichever comes first; an
+   unknown, used or expired one answers 410.
 6. `POST /api/client-connections/grant` `{ deviceCode, token? }` redeems the
    approval once for the first-party `archestra-cli` grant. Without `token` it
    starts a grant: it returns a `cli_rt_` refresh token and a 15-minute
@@ -82,6 +112,12 @@ second body shape, and redeems a plan instead of a script.
    organization answers 403. Both answers name the `account`
    (`{ email, name, organizationName }`). A pending request answers 409; a
    redeemed or expired one answers 410.
+   With `lifetimeSeconds` (5 minutes to 30 days; the manifest lists it in
+   `grantFields`), a new grant is a fixed one: scopes
+   `connect mcp llm:proxy` with no `offline_access`, and it ends that many
+   seconds after it starts. A refresh rotates its tokens but never moves that
+   end, and every token of it, derived ones included, ends no later. A dev
+   build of the program asks for one hour and keeps the grant in a file.
    `POST /api/client-connections/whoami` `{ token }` answers the `account` of
    a `connect` token, or 401.
 7. Each app has its own ticket, derived by the program and the server:
@@ -123,13 +159,13 @@ second body shape, and redeems a plan instead of a script.
    given URLs this deployment serves, for setups made before receipts.
 10. A setup connects again with no approval.
    `POST /api/client-connections/refresh`
-   `{ token, setupId, run?, programVersion? }` answers `{ plan }` for the same
+   `{ token, setupId, programVersion? }` answers `{ plan }` for the same
    person, app and setup, through the same re-validation and builder as a
    redemption. The connect token must own the setup. The plan carries the same
    token, so concurrent refreshes are safe. The setup's marketplace credential
    and skills share link are replaced, and the ones of before end. 404: the
    setup does not belong to the grant. 410: the setup is revoked, what it gives
-   can no longer be given to its person, or `run` is a run of another account.
+   can no longer be given to its person.
    409: the app has no plan builder.
    `POST /api/auth/oauth2/token` with `grant_type=refresh_token`, the CLI's
    client id and the grant's refresh token rotates the grant. Its new `connect`
@@ -155,67 +191,13 @@ second body shape, and redeems a plan instead of a script.
     `disconnectedAt`; an `applied` result or a fresh plan clears it. The
     connected-clients list shows a client as connected while one of its
     setups is; a client whose every setup is disconnected carries
-    `disconnectedAt` and the machines it was disconnected on. The Connect
-    page's own disconnect (`DELETE /api/connected-clients/:clientId`) still
-    revokes the setups and the OAuth grant, so the next connect needs the
-    approval.
+    `disconnectedAt` and the machines it was disconnected on.
 
 The public routes of the program have no user, so they write no audit rows, as
 the script route does not. The plan and the refresh each write a log line with
 the app, the setup id and the program's version. The batch decision is audited like a single one, with
 `{ status, clientIds, platform }`. The `ticket` and `revokeToken` logging fields
 are redacted.
-
-### Connect runs: the Connect page follows the connect
-
-The Connect page's "Connect {App}" makes a connect run
-(`routes/client-connection-run`, `services/client-connection-run.ts`), so that it
-can show the connect as it goes:
-
-1. `POST /api/client-connections/runs` `{ clientId, platform, gateway?, plugins?,
-   exclude? }` (signed in) answers `{ id, expiresAt }`: 128 random bits in hex,
-   to take within 15 minutes. The page puts the id in the `archestra://` link
-   (`&run=`) and in the program's download (`?run=`, ignored by the file served).
-2. The program takes it once: `POST /api/client-connections/runs/take` `{ run }`
-   (public) answers `{ clientId }`; 409 when taken, 410 when expired, 404 when
-   unknown.
-3. The program names it in the batch start (`run`). The request keeps the run
-   and the page's choices for the run's app (`gateway`, `plugins`, `exclude`);
-   the review reports them on that app as `fromPage`, and the approval row
-   starts from them rather than from the earlier setup. The start answers
-   `fromPage: true` when the run brought choices: the program applies the
-   approved plan whole, with no part kept off. An app the review would hide
-   (its setup is `current`) shows when the run chose its parts, so that the
-   person approves them. The run then follows
-   the decision and the result of its app, both reports
-   (after the setup, after the sign-in). Another account's decision declines
-   the run; its approval also sets `approvedByAnotherAccount`.
-4. `GET /api/client-connections/runs/:id` (the same user) answers its state:
-   `waiting`, `taken`, `approval`, `working`, `done`, `failed`, `declined` or
-   `expired`, the `plan` once the program redeemed it (the sign-in that ends
-   the connect, `{ signIn: { howTo } | null }`), and the reported `result`
-   (outcome, parts, sign-in).
-
-5. A connect again with no approval names the run in the refresh
-   (`POST /api/client-connections/refresh` `{ token, run }`): a taken run of
-   the setup's own account, app and system goes on to `working` with
-   `reconnect: true`, and then follows the result. The page leaves the
-   approval step out for such a run and waits for no sign-in tab. A run of
-   another account refuses the refresh (410), so that the click gets its own
-   approval. So does a run whose choices differ from the kept setup: a part
-   left out that the setup has or kept that it lacks (the tools of the MCP
-   gateway count as kept when the setup names a gateway), another gateway
-   (named by its id or its slug), or other plugins. That approval starts from the page's choices. A
-   comparison that fails asks for the approval too. The page leaves out the
-   parts the deployment does not offer the app, so that a setup without them
-   matches. A refresh that follows a run with choices answers
-   `fromPage: true`: the program applies the plan whole, with the parts it
-   had turned off on the computer.
-
-A run is no credential: it never stands in for the approval. A run that does
-not fit a request (not taken, expired, of another app or system) is left out,
-and the approval goes on. Runs live in the cache under the SHA-256 of their id
-for an hour; making one is not audited, as the approval is.
 
 ## Claude Desktop
 
@@ -227,39 +209,42 @@ continues running when the approved installer restarts Desktop.
 This requires an allowed host-terminal tool. Computer use cannot be assumed
 to type commands into a terminal. Cowork's execution
 sandbox cannot configure the host app. Desktop Code can also deny localhost
-network access. The Connect page offers Claude Desktop a downloaded installer,
-with a terminal option for Desktops already on a third-party profile.
+network access.
 Do not infer the host OS from Cowork's sandbox or report sandbox edits as success.
 
 ## State and failure behavior
 
-The shared PostgreSQL-backed cache holds pending requests and polling status with
-an absolute expiry and TTL. It supports different replicas handling each step.
-Only hashes of the polling secret and derived setup token are stored. Display
-prefixes follow the existing setup-ticket convention. Raw setup scripts and raw
-polling secrets are not stored in the cache. A batch request keeps each app's
-ticket hash in the cache; the setup row keeps no batch id.
+The shared PostgreSQL-backed cache holds pending requests, each request's
+approval status and the authorization codes, with an absolute expiry and TTL.
+It supports different replicas handling each step. Only hashes of the
+request's secret, of the exchange key, of each code and of the derived setup
+tokens are stored, with the server's half of the secret; never the secret
+itself. Display prefixes follow the existing setup-ticket convention. Raw setup
+scripts are not stored in the cache. A batch request keeps each app's ticket
+hash in the cache; the setup row keeps no batch id.
 
-`cacheManager.getAndDelete` serializes competing approval/denial requests. It uses
-an atomic database operation, so at most one decision succeeds. Transferring a
-setup ticket checks user, organization, client, platform, expiry, and consumption
-in a single model update. The browser's old setup command becomes invalid.
+`cacheManager.getAndDelete` serializes competing approval/denial requests and
+competing exchanges of one code. It uses an atomic database operation, so at
+most one decision and one exchange succeed. Transferring a setup ticket checks
+user, organization, client, platform, expiry, and consumption in a single model
+update. The browser's old setup command becomes invalid.
 
-Polling is repeatable. Script redemption remains single-use. A lost script response
-or a failure after the request is claimed requires starting again; no decision
-retry can issue a second credential. Loss of pending cache state fails closed. Polling tolerates
-network errors, HTTP 429, and HTTP 5xx until the original deadline. Initial creation
-and script redemption are not automatically retried.
+An authorization code is single-use, and so is script redemption. A lost
+exchange answer, a lost script response or a failure after the request is
+claimed requires starting again; no decision retry can issue a second
+credential. Loss of pending cache state fails closed. Initial creation, the
+exchange and script redemption are not automatically retried.
 
-Public creation and polling have separate per-IP rate limits. Review and decision
-use ordinary platform authentication and endpoint permissions. Success is audited
-as `clientConnection.updated` with pending and approved/denied states, client, and
-platform. The audit contains no polling proof or setup token. The `deviceCode`
-logging field is redacted.
+Public creation and the exchange have separate per-IP rate limits. Review and
+decision use ordinary platform authentication and endpoint permissions. Success
+is audited as `clientConnection.updated` with pending and approved/denied
+states, client, and platform. The audit contains no secret, code or setup
+token, and never `redirectTo`. The `deviceCode`, `exchangeKey`,
+`codeVerifier`, `setupCode` and `redirectTo` logging fields are redacted.
 
 A reverse proxy must allow unauthenticated access to `/connect.md`, `/llms.txt`,
-`GET /api/client-connections/installer`, `POST /api/client-connections`,
-`POST /api/client-connections/poll`, the `archestra` program's routes
+`POST /api/client-connections`,
+`POST /api/client-connections/token`, the `archestra` program's routes
 (`POST /api/client-connections/grant`, `/plan`, `/refresh`, `/reissue`,
 `/result`, `/revoke` and `/whoami`), `POST /api/auth/oauth2/token` and
 `/api/auth/oauth2/revoke`, and
@@ -273,16 +258,14 @@ HTTPS is required except on loopback addresses for local development.
 From `platform/`:
 
 ```sh
-pnpm --dir backend exec vitest run src/routes/client-connection/decision.client-connection.route.test.ts src/services/agent-connection-setup/bootstrap/client-connection-installer.unit.test.ts
-pnpm --dir frontend exec vitest run src/app/connection/client-connection-approval.test.tsx src/app/connection/connect-command-panel.test.tsx
+pnpm --dir backend exec vitest run src/routes/client-connection src/services/agent-connection-setup/bootstrap/client-connection-installer.unit.test.ts
+pnpm --dir frontend exec vitest run src/app/connection
 ```
 
-For a real run, use Tilt, fetch the installer from the local frontend, and run it
-inside a disposable container or VM. Use Chrome to approve or deny the printed URL.
-Check the generated client configuration and complete native MCP OAuth. Do not run
-setup against a developer's personal client configuration as a test fixture.
+For a real run, use the `archestra` app against a local stack, and approve or deny
+its request in Chrome. Do not run setup against a developer's personal client
+configuration as a test fixture.
 
-Test the signed-out redirect, matching code requirement, mismatched client/OS,
-denial, expired request, duplicate decision, transient polling failures, and
-single-use script download. Check the original connection page still works without
-`connectRequest` in its URL.
+Test the signed-out redirect, the redirect to the program, denial, expired request,
+duplicate decision, a reused code and transient cache failures. Check the Connect page still
+works without `connectRequest` in its URL.

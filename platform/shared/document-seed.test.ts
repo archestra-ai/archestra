@@ -14,7 +14,12 @@ function idsFor(
   search: string | null = null,
   features: Parameters<typeof documentSeedReads>[0]["features"] = {},
 ) {
-  return documentSeedReads({ pathname, search, features }).map(({ id }) => id);
+  return documentSeedReads({
+    pathname,
+    search,
+    features,
+    platform: "macos",
+  }).map(({ id }) => id);
 }
 
 describe("documentSeedReads", () => {
@@ -35,6 +40,7 @@ describe("documentSeedReads", () => {
         pathname: "/chat",
         search: null,
         features: { agentRuntime: true },
+        platform: "macos",
       }).map(({ id, url }) => [id, url]),
     );
 
@@ -78,6 +84,7 @@ describe("documentSeedReads", () => {
       pathname: `/chat/${CONVERSATION}`,
       search: null,
       features: {},
+      platform: "macos",
     }).find(({ id }) => id === "conversation");
 
     expect(conversation?.url).toBe(
@@ -88,6 +95,28 @@ describe("documentSeedReads", () => {
     expect(idsFor(`/chat/runs/${RUN}`)).not.toContain("conversation");
     expect(idsFor("/mcp/registry")).toContain("mcpRegistryIssueIndex");
   });
+
+  it.each(["/connection", "/next/connection"])(
+    "reads what %s waits for, without when the agents were last active",
+    (pathname) => {
+      const urls = documentSeedReads({
+        pathname,
+        search: "?signIn=approved",
+        features: {},
+        platform: "windows",
+      }).map(({ url }) => url);
+
+      expect(urls).toEqual(
+        expect.arrayContaining([
+          "/api/connected-clients?lastSeen=omit",
+          "/api/connected-devices",
+          "/api/archestra-cli/connect-manifest?platform=windows",
+        ]),
+      );
+      // The slow read would hold the document back.
+      expect(urls).not.toContain("/api/connected-clients");
+    },
+  );
 
   it("puts nothing from the path into a request unless it is an id", () => {
     for (const pathname of [

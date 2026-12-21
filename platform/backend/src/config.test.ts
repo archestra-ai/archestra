@@ -51,7 +51,7 @@ import config, {
   parseDatabasePoolMax,
   parseDatabaseStatementTimeoutMillis,
   parseSandboxDeniedCidrs,
-  parseFileStorageFilesystemRoot,
+  parseFilesystemBlobProviderVolume,
   parseFileStorageProvider,
   parseFileStorageS3Config,
   parseFrontendBaseUrl,
@@ -78,6 +78,7 @@ import config, {
   parseOptionalNamespace,
   parseOptionalPort,
   parseOtelCaptureContent,
+  parseNocturneCuratorIsolation,
   parseProcessType,
   parseRefreshTokenReuseGraceSeconds,
   parseRetentionDays,
@@ -88,6 +89,7 @@ import config, {
   parseTrustProxy,
   parseVirtualKeyDefaultExpiration,
   resolveAllowedOrigins,
+  resolveAuthCookiePrefix,
   validateShutdownPodGrace,
 } from "./config";
 
@@ -876,6 +878,65 @@ describe("parseBodyLimit", () => {
     test("should return default value for space between number and unit", () => {
       expect(parseBodyLimit("50 MB", DEFAULT_VALUE)).toBe(DEFAULT_VALUE);
     });
+  });
+});
+
+describe("resolveAuthCookiePrefix", () => {
+  // Browsers ignore the port of a cookie, so two local stacks on one host
+  // need cookie names of their own.
+  test("a development run on another port names its cookies with the port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("archestra_47610");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 41733,
+        production: false,
+      }),
+    ).toBe("archestra_41733");
+  });
+
+  test("the default port keeps the default prefix", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: undefined,
+        port: 3000,
+        production: false,
+      }),
+    ).toBe("archestra");
+  });
+
+  // A new name would sign every person out once at the upgrade.
+  test("a production run keeps the default prefix on every port", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "  ",
+        port: 8080,
+        production: true,
+      }),
+    ).toBe("archestra");
+  });
+
+  test("ARCHESTRA_AUTH_COOKIE_PREFIX wins", () => {
+    expect(
+      resolveAuthCookiePrefix({
+        configured: " staging ",
+        port: 47610,
+        production: false,
+      }),
+    ).toBe("staging");
+    expect(
+      resolveAuthCookiePrefix({
+        configured: "staging",
+        port: 3000,
+        production: true,
+      }),
+    ).toBe("staging");
   });
 });
 
@@ -2474,25 +2535,28 @@ describe("parseFileStorageS3Config", () => {
   });
 });
 
-describe("parseFileStorageFilesystemRoot", () => {
-  test("ignores the root when provider is db", () => {
-    expect(parseFileStorageFilesystemRoot({ provider: "db", value: "" })).toBe(
-      "",
-    );
+describe("parseFilesystemBlobProviderVolume", () => {
+  test("is the fixed volume path unless the filesystem provider is set", () => {
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "db", value: "/mnt/x" }),
+    ).toBe("/data/archestra_results");
+    expect(
+      parseFilesystemBlobProviderVolume({ provider: "s3", value: undefined }),
+    ).toBe("/data/archestra_results");
   });
 
-  test("trims a configured absolute root for the filesystem provider", () => {
+  test("is the deprecated root while the filesystem provider is set", () => {
     expect(
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
-        value: "  /data/archestra_results  ",
+        value: "  /mnt/files/  ",
       }),
-    ).toBe("/data/archestra_results");
+    ).toBe("/mnt/files");
   });
 
   test("requires a root when provider is filesystem", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({ provider: "filesystem", value: " " }),
+      parseFilesystemBlobProviderVolume({ provider: "filesystem", value: " " }),
     ).toThrow(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
     );
@@ -2500,7 +2564,7 @@ describe("parseFileStorageFilesystemRoot", () => {
 
   test("rejects a relative root for the filesystem provider", () => {
     expect(() =>
-      parseFileStorageFilesystemRoot({
+      parseFilesystemBlobProviderVolume({
         provider: "filesystem",
         value: "relative/dir",
       }),
@@ -2509,6 +2573,18 @@ describe("parseFileStorageFilesystemRoot", () => {
     );
   });
 });
+describe("parseNocturneCuratorIsolation", () => {
+  test("defaults to process and accepts sandbox", () => {
+    expect(parseNocturneCuratorIsolation(undefined)).toBe("process");
+    expect(parseNocturneCuratorIsolation("")).toBe("process");
+    expect(parseNocturneCuratorIsolation(" Sandbox ")).toBe("sandbox");
+  });
+
+  test("refuses any other value instead of weakening the confinement", () => {
+    expect(() => parseNocturneCuratorIsolation("sandbx")).toThrow();
+  });
+});
+
 describe("parseProcessType", () => {
   test("should return 'all' when undefined", () => {
     expect(parseProcessType(undefined)).toBe("all");

@@ -104,17 +104,17 @@ jobs:
   create-releases:
     name: Create releases for merged release PRs
     needs: release-policy
-    permissions: {} # The shared workflow writes with the release App token only.
-    uses: archestra-ai/.github/.github/workflows/release-please.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    permissions:
+      id-token: write # The shared workflow mints the release App token through workload federation; every write uses that token.
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
       target-branch: ${{ github.ref_name }}
       skip-github-pull-request: true
-      # The archestra-releaser App's key lives only in this environment, which
-      # main and release/* alone can deploy to.
+      # Archestra Platform Releaser trusts this file on
+      # main and each supported release/X.Y; the environment keeps every other
+      # branch out.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       environment: releaser
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
 
   release-please:
     name: Release Please
@@ -122,11 +122,11 @@ jobs:
     # The fixture skips release-policy and create-releases.
     if: ${{ !cancelled() && (inputs.handoff-fixture || needs.create-releases.result == 'success') }}
     runs-on: ubuntu-latest
-    # Holds the archestra-releaser App's key; main and release/* only, so the
-    # handoff fixture is dispatched from one of those branches too.
+    # main and release/* only (archestra-platform-releaser's federation policies trust
+    # no other branch), so the handoff fixture is dispatched from one of those too.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     permissions:
       contents: read # Check out the repository; the App token makes every write.
       id-token: write # Required for Workload Identity Federation in downstream release jobs.
@@ -147,14 +147,13 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           # Read scanned queue artifacts from other runs.
           permission-actions: read
           # Read draft releases and create release tags; the fixture only reads.
           permission-contents: ${{ inputs.handoff-fixture && 'read' || 'write' }}
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # All releases start as drafts. Both channels publish after all artifacts
       # are ready and release-publisher's approval (every release, RCs included).
@@ -167,13 +166,12 @@ jobs:
       - name: Generate a publisher token
         if: ${{ !inputs.handoff-fixture }}
         id: publisher-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           owner: archestra-ai
           repositories: release-publisher
           permission-actions: read # Read the publisher's runs.
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # Draft releases don't create the underlying git tag, but downstream build jobs
       # check out the tag ref (checkout_ref) and release-please needs the tag to exist
@@ -338,10 +336,10 @@ jobs:
     if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Holds the archestra-releaser App's key; main and release/* only.
+    # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     permissions:
       contents: read # Check out the handoff scripts.
       actions: read # Download the selection release-please retained in this run.
@@ -375,12 +373,11 @@ jobs:
 
       - name: Generate a token
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           # Read scanned queue artifacts from other runs.
           permission-actions: read
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Download verified release selection
         uses: $/.github/actions/github-download-artifact
@@ -394,7 +391,7 @@ jobs:
       # sha256 the scan run's GitHub artifacts record.
       - name: Authenticate to the release candidate store
         id: candidate-store
-        uses: archestra-ai/.github/actions/google-auth@v1.48.0
+        uses: archestra-ai/.github/actions/google-auth@v1.50.0
         with:
           service_account: ci-release-candidates-reader@friendly-path-465518-r6.iam.gserviceaccount.com
           workload_identity_provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
@@ -415,17 +412,17 @@ jobs:
     name: Create or update the next release PR
     needs: [release-policy, release-please]
     if: ${{ !inputs.handoff-fixture && needs.release-policy.outputs.create_pr == 'true' }}
-    permissions: {} # The shared workflow writes with the release App token only.
-    uses: archestra-ai/.github/.github/workflows/release-please.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    permissions:
+      id-token: write # The shared workflow mints the release App token through workload federation; every write uses that token.
+    uses: archestra-ai/.github/.github/workflows/release-please.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
       target-branch: ${{ github.ref_name }}
       skip-github-release: true
-      # The archestra-releaser App's key lives only in this environment, which
-      # main and release/* alone can deploy to.
+      # Archestra Platform Releaser trusts this file on
+      # main and each supported release/X.Y; the environment keeps every other
+      # branch out.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       environment: releaser
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
 
   build-and-push-mcp-server-docker-image:
     name: Build and push MCP Server Docker image
@@ -621,10 +618,10 @@ jobs:
     # attestations first.
     if: ${{ needs.release-please.outputs.platform_should_publish == 'true' }}
     runs-on: ubuntu-latest
-    # Holds the archestra-releaser App's key; main and release/* only.
+    # main and release/* only: archestra-platform-releaser's federation policies trust no other branch.
     environment:
       name: releaser
-      deployment: false # A secrets and branch gate; nothing is deployed.
+      deployment: false # A branch gate; nothing is deployed.
     timeout-minutes: 30
     needs:
       - release-please
@@ -636,6 +633,7 @@ jobs:
       - publish-platform-helm-chart
     permissions:
       contents: read # Check out the publication policy script.
+      id-token: write # Mints the release App token through workload federation.
     outputs:
       images: ${{ steps.request.outputs.images }}
       latest: ${{ steps.request.outputs.latest }}
@@ -653,12 +651,11 @@ jobs:
 
       - name: Generate a release token
         id: release-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
+          client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
           # Draft releases are listed only with push access.
           permission-contents: write
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Check publication is still allowed
         id: publication-policy
@@ -759,14 +756,14 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance attestation.
       attestations: write # Store the build provenance attestation.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
     with:
       subjects: ${{ needs.release-subjects.outputs.subjects }}
 
   # Hands the request to release-publisher and ends once its run exists. The
   # release waits for its approval (every release, RCs too) in the publisher,
   # for up to GitHub's 30 days; release-finalize.yml publishes the GitHub
-  # release after the publisher run succeeds (dispatched by Release Gate, or
+  # release after the publisher run succeeds (dispatched by Archestra Release Gate, or
   # its schedule).
   publish-release-images:
     name: Publish release images and chart
@@ -781,9 +778,11 @@ jobs:
       id-token: write # sign the image contents attestations (release-publish.yml)
       attestations: write # store them
       packages: read # pull the staged images to scan them
-    uses: archestra-ai/.github/.github/workflows/release-publish.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    uses: archestra-ai/.github/.github/workflows/release-publish.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
-      # Holds the archestra-releaser App's key; main and release/* only.
+      # archestra-platform-releaser trusts this file on main and each release/X.Y;
+      # the environment keeps every other branch out.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       environment: releaser
       project: archestra
       version: ${{ needs.release-please.outputs.platform_version }}
@@ -810,8 +809,6 @@ jobs:
         platform/docker_images/sandbox_base/Dockerfile
       wait: false
     secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
       DHI_TOKEN: ${{ secrets.DOCKERHUB_DHI_TOKEN }}
 
   publisher-smoke:
@@ -841,7 +838,7 @@ jobs:
       # The runner's skopeo cannot copy an index whose image has zstd layers
       # with its digest preserved.
       - name: Set up skopeo
-        uses: archestra-ai/.github/actions/setup-skopeo@v1.48.0
+        uses: archestra-ai/.github/actions/setup-skopeo@v1.50.0
 
       # Real release digests, already public, staged like a release stages them.
       - name: Stage the published images
@@ -902,7 +899,7 @@ jobs:
     permissions:
       id-token: write # Sign the build provenance attestation.
       attestations: write # Store the build provenance attestation.
-    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    uses: archestra-ai/.github/.github/workflows/attest-provenance.yml@4bdcab608c379908ba10ad970a9b4c4ad73be342 # v1.50.0
     with:
       subjects: ${{ needs.publisher-smoke.outputs.subjects }}
 
@@ -915,18 +912,17 @@ jobs:
       id-token: write # sign the image contents attestations (release-publish.yml)
       attestations: write # store them
       packages: read # pull the staged images to scan them
-    uses: archestra-ai/.github/.github/workflows/release-publish.yml@274cdd49a9ed5e58ac2c7e6e1ba984e999a12e31 # v1.48.0
+    uses: archestra-ai/.github/.github/workflows/release-publish.yml@e4b8b7cb0f96d4bc4b66bf76f0ce2d770402ce9b # v2.0.0
     with:
-      # Holds the archestra-releaser App's key; main and release/* only.
+      # archestra-platform-releaser trusts this file on main and each release/X.Y;
+      # the environment keeps every other branch out.
+      client-id: ${{ vars.ARCHESTRA_PLATFORM_RELEASER_GITHUB_APP_CLIENT_ID }}
       environment: releaser
       project: archestra
       version: 0.0.0-smoke.${{ github.run_id }}
       images: ${{ needs.publisher-smoke.outputs.images }}
       chart-artifact: release-helm-chart
       smoke: true
-    secrets:
-      APP_ID: ${{ secrets.APP_ID }}
-      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
 
   verify-handoff-fixture:
     name: Verify non-publishing artifact handoff

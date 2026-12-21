@@ -421,6 +421,8 @@ export const SelectOrganizationSchema = InternalSelectOrganizationSchema.omit({
   // Superseded by connectionClientProviderKeys; retained in DB only.
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 const OrganizationDefaultModelRefSchema = z.object({
   id: z.string().uuid(),
@@ -471,6 +473,8 @@ export const InsertOrganizationSchema = createInsertSchema(
   presetEntityDefaultValidationRegex: true,
   connectionDefaultProviderKeys: true,
   appsHackathonRecorderEnabled: true,
+  // The Connect page always offers the app; retained in DB only.
+  connectionAppEnabled: true,
 });
 /**
  * The white-label app name is not only shown in the UI: it is substituted into
@@ -515,6 +519,13 @@ export const UpdateAppearanceSettingsSchema = z.object({
 export const UpdateSecuritySettingsSchema = z.object({
   playwrightMcpEnabled: z.boolean().optional(),
   allowChatFileUploads: z.boolean().optional(),
+  fileStorageBlobProviderId: z
+    .uuid()
+    .nullable()
+    .optional()
+    .describe(
+      "The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are.",
+    ),
   allowUnauthenticatedLlmProxyRequests: z.boolean().optional(),
   keepMediaInLogs: z.boolean().optional(),
   blockUnpricedModels: z
@@ -689,12 +700,6 @@ export const UpdateConnectionSettingsSchema = z.object({
   connectionLlmProxyEnabled: z.boolean().optional(),
   connectionPluginsEnabled: z.boolean().optional(),
   connectionRuntimeHandoffEnabled: z.boolean().optional(),
-  connectionAppEnabled: z
-    .boolean()
-    .optional()
-    .describe(
-      "Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
-    ),
   connectionRuntimeHandoffInstructions: z
     .string()
     .trim()

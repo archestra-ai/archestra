@@ -148,6 +148,12 @@ type PromptCacheParams = {
    * other providers (Bedrock keys off its own provider entry).
    */
   anthropicNativeEndpoint?: boolean;
+  /**
+   * False keeps every marker at the 5-minute TTL: for requests that follow one
+   * another within minutes, where each read refreshes the entry for free and a
+   * 1-hour write (2x input, not 1.25x) buys nothing. Defaults to true.
+   */
+  oneHourTtl?: boolean;
 };
 
 /**
@@ -217,6 +223,7 @@ function markBreakpoints(
     model,
     messages,
     anthropicNativeEndpoint = true,
+    oneHourTtl = true,
     step,
   } = params;
   if (provider === "anthropic" && !anthropicNativeEndpoint) {
@@ -252,6 +259,7 @@ function markBreakpoints(
   // pre-exists keeps ordering valid.
   const useOneHour =
     !step &&
+    oneHourTtl &&
     !!model &&
     supportsOneHourCache(config, model) &&
     existingBreakpoints === 0;

@@ -6,17 +6,17 @@
 # Debian mirror.
 # TODO: move to python 3.15 (lazy imports) once ML wheels such as torch and
 # onnxruntime ship cp315 on PyPI.
-FROM dhi.io/node:24.23.0-debian13@sha256:0b4f7d07a01fafd48c90550ca69ca62917349d7c295b4a88c087e71aea11cb6f AS node-runtime
+FROM dhi.io/node:24.24.0-1-debian13@sha256:d2d8b4a8cf9b669d1cdff930d1d3d0eebfbeb611458ec3132be2667bcc9ef274 AS node-runtime
 
 FROM ghcr.io/astral-sh/uv:0.13.8-python3.14-trixie-slim@sha256:81a1340fea1e72ad4a8e9a016128b0c61041cf182ea49fd788023e52842bc147 AS uv-bin
 
 # Held at this digest: the tag's later build (sha256:7bf1aa8d…) ships apt
 # 3.0.4+deb13u0+dhi0, which the release scan fails on (CVE-2026-109518).
-FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:3fc7669d54c2e072fac8ae26907fb29373bd754136185a324dc202b863aead15
+FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:09f6e5caa33cbe3f56085362fe1bc3dd4ecef63c1919d5603a23074d05f9cb70
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-17
+ARG OS_PACKAGES_REFRESHED=2026-12-21
 COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
 RUN ln -s /usr/bin/python3 /usr/local/bin/python3
@@ -34,10 +34,16 @@ RUN ln -s /usr/bin/python3 /usr/local/bin/python3
 # the build without Debian's CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496
 # fix in DHI's build of 3.5.10-1~deb13u1 (3.5.10-1~deb13u1+dhi0).
 # Upgrade inherited apt packages too; CVE-2026-109518 is fixed in 3.0.4.
+# The base ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129), krb5 +dhi1
+# (CVE-2026-144713, CVE-2026-144714) and git's liberror-perl +dhi1
+# (CVE-2026-119252): upgrade every installed binary of those source packages,
+# and the floors fail the build without DHI's fixed builds.
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       apt libapt-pkg7.0 bash coreutils curl git jq ca-certificates build-essential nodejs npm libbrotli1 zlib1g libc6 libc-bin gzip unzip zip \
       libssl3t64 openssl openssl-provider-legacy \
+ && apt-get install -y --no-install-recommends --only-upgrade \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "liberror-perl" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.0.4 || exit 1; \
     done \
@@ -49,6 +55,17 @@ RUN apt-get update -qq \
  && for package in libssl3t64 openssl openssl-provider-legacy; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1+dhi0 || exit 1; \
     done \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "liberror-perl"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && while read -r source version; do \
+      case "$source" in \
+        perl) floor='5.40.1-6+deb13u1+dhi6' ;; \
+        krb5) floor='1.21.3-5+deb13u2+dhi2' ;; \
+        *) floor='0.17030-1+deb13u0+dhi2' ;; \
+      esac; \
+      dpkg --compare-versions "$version" ge "$floor" || exit 1; \
+    done < /tmp/base-versions \
+ && rm /tmp/base-versions \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/sandbox /skills \
  && chown -R 1000:1000 /home/sandbox /skills \

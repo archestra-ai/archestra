@@ -11,6 +11,7 @@ export function makeInstalledServer(
     name: "test-server",
     deploymentName: null,
     catalogId: "test-catalog",
+    replicaOfId: null,
     serverType: "local",
     secretId: null,
     environmentValues: null,

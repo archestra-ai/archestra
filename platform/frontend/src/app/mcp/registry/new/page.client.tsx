@@ -57,6 +57,31 @@ type SourceSubStep = "source" | "configure";
 type CreateData = archestraApiTypes.CreateInternalMcpCatalogItemData["body"];
 
 export default function NewMcpCatalogItemPage() {
+  return (
+    <PageLayout
+      // Both short enough to sit whole beside the step indicator.
+      title="Add MCP Server"
+      description="Available to install once added."
+      backLink={<PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>}
+      actionButton={<SetupStepper activeStep="configuration" />}
+      maxWidth="wizard"
+      contentOverflowX="clip"
+    >
+      <NewMcpServerBody />
+    </PageLayout>
+  );
+}
+
+/**
+ * Choose where the server comes from, then its configuration form. On save
+ * it opens the new server's setup at the connection test.
+ */
+export function NewMcpServerBody({
+  basePath = "/mcp/registry",
+}: {
+  /** Where the registry's pages live: the old routes or /next. */
+  basePath?: string;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const createMutation = useCreateInternalMcpCatalogItem();
@@ -132,7 +157,7 @@ export default function NewMcpCatalogItemPage() {
   // Continue the setup wizard on the created item: test the connection,
   // review tools, configure guardrails.
   const openCreated = (id: string) =>
-    router.push(`/mcp/registry/${id}/edit?step=test`);
+    router.push(`${basePath}/${id}/edit?step=test`);
 
   const onSubmit = (
     values: McpCatalogFormValues,
@@ -207,7 +232,7 @@ export default function NewMcpCatalogItemPage() {
           ) {
             ran({ state: "moved", carried }, createdItem.id);
             // Where Done leads: loaded meanwhile, it opens at once.
-            router.prefetch(`/mcp/registry/${createdItem.id}/edit?step=test`);
+            router.prefetch(`${basePath}/${createdItem.id}/edit?step=test`);
             return;
           }
           openCreated(createdItem.id);
@@ -265,15 +290,7 @@ export default function NewMcpCatalogItemPage() {
   };
 
   return (
-    <PageLayout
-      // Both short enough to sit whole beside the step indicator.
-      title="Add MCP Server"
-      description="Available to install once added."
-      backLink={<PageBackLink href="/mcp/registry">MCP Registry</PageBackLink>}
-      actionButton={<SetupStepper activeStep="configuration" />}
-      maxWidth="wizard"
-      contentOverflowX="clip"
-    >
+    <>
       {cloneSource ? (
         <GuardrailsMoveDialog
           open={cloning !== null}
@@ -398,7 +415,7 @@ export default function NewMcpCatalogItemPage() {
                           type="button"
                           asChild
                         >
-                          <Link href="/mcp/registry">Cancel</Link>
+                          <Link href={basePath}>Cancel</Link>
                         </Button>
                       ) : (
                         <Button
@@ -426,6 +443,6 @@ export default function NewMcpCatalogItemPage() {
           </>
         )}
       </div>
-    </PageLayout>
+    </>
   );
 }

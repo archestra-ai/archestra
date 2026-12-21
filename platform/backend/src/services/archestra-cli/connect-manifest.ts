@@ -57,8 +57,10 @@ export async function buildConnectManifest(params: {
     mcpToolPrefix: archestraMcpBranding.toolPrefix,
     resultFields: ["parts", "signIn"],
     startFields: ["exclude"],
+    grantFields: ["lifetimeSeconds"],
     setupRefresh: true,
     cliGrant: true,
+    grantDevice: true,
     icon,
     apps: INSTALLER_CLIENT_IDS.map((id) => ({
       id,

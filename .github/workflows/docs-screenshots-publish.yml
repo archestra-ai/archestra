@@ -1,0 +1,113 @@
+name: Publish Docs Screenshots
+
+# Opens the pull request for a manual Docs run's screenshots (docs.yml,
+# docs-screenshots job). That run may be on any branch, but the Archestra
+# Automation Bot's workload federation policy trusts one file on main only, so
+# the capture job holds no token: it uploads the changed files under
+# docs/assets as the `docs-screenshots` artifact, and this workflow, which
+# always runs from main, opens the pull request into the run's branch.
+#
+# An App token, not GITHUB_TOKEN: the organization does not let GITHUB_TOKEN
+# open pull requests, and its pushes would not start CI.
+#
+# Only manual runs of this repository's Docs workflow publish (people with
+# write access), and only .webp and .svg files under docs/assets are taken
+# from the artifact.
+on: # zizmor: ignore[dangerous-triggers] see above: only manual runs by people with write access publish, no code from the run executes, and only docs/assets images are taken from its artifact.
+  workflow_run:
+    workflows: [Docs]
+    types: [completed]
+
+permissions: {}
+
+# One publication per Docs run; a redelivered event waits and finds the
+# branch already pushed.
+concurrency:
+  group: docs-screenshots-publish-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Open the screenshot pull request
+    if: >-
+      github.repository == 'archestra-ai/archestra'
+      && github.event.workflow_run.event == 'workflow_dispatch'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # Download the Docs run's artifact.
+      id-token: write # Mint the Archestra Automation Bot's token through workload federation.
+    steps:
+      - name: Download the screenshots
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          count=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" \
+            --jq '[.artifacts[] | select(.name == "docs-screenshots" and (.expired | not))] | length')
+          if [ "$count" = 0 ]; then
+            echo "The run changed no screenshots."
+            exit 0
+          fi
+          gh run download "$RUN_ID" --name docs-screenshots --dir "$RUNNER_TEMP/screenshots"
+          cd "$RUNNER_TEMP/screenshots"
+          bad=$(find . -type l -o -type f ! \( -path './docs/assets/*' \( -name '*.webp' -o -name '*.svg' \) \) -print)
+          if [ -n "$bad" ]; then
+            echo "::error::The artifact holds files other than docs/assets images:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate a GitHub App token
+        id: token
+        if: steps.download.outputs.found == 'true'
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
+        with:
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
+          permission-contents: write # push the screenshot branch
+          permission-pull-requests: write # open the screenshot pull request
+
+      - name: Checkout the captured commit
+        if: steps.download.outputs.found == 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: true # zizmor: ignore[artipacked] the job pushes the screenshot branch; no code from the checkout runs.
+          fetch-depth: 1
+
+      - name: Configure Git identity
+        if: steps.download.outputs.found == 'true'
+        uses: $/.github/actions/configure-git-identity
+
+      - name: Open the pull request
+        if: steps.download.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          BASE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_RUN: ${{ github.event.workflow_run.html_url }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          cp -R "$RUNNER_TEMP/screenshots/docs/." docs/
+          if [ -z "$(git status --porcelain -- docs/assets)" ]; then
+            echo "Screenshots are up to date."
+            exit 0
+          fi
+          branch="docs/screenshots-${RUN_ID}"
+          git switch -c "$branch"
+          git add docs/assets
+          git diff --cached --stat
+          git commit -m "docs: update screenshots"
+          git push origin "$branch"
+          gh pr create \
+            --base "$BASE_BRANCH" \
+            --head "$branch" \
+            --title "docs: update screenshots" \
+            --body "Re-captured the docs screenshots of the app in light and dark mode ([Docs run](${SOURCE_RUN}))."

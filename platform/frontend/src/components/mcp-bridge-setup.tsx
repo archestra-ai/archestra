@@ -19,9 +19,7 @@ import { Button } from "@/components/ui/button";
 import { copyToClipboard } from "@/lib/clipboard";
 import {
   type DesktopDevice,
-  useDecideDesktopDeviceSignIn,
   useDesktopDeviceSetupCode,
-  useDesktopDeviceSetupSignIn,
   useDesktopDevices,
 } from "@/lib/desktop-device.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
@@ -37,14 +35,16 @@ import { cn } from "@/lib/utils/tailwind";
  * look and move the same. {@link McpBridgeSetupStatus} goes in the footer of
  * the dialog around it.
  *
- * The command carries a setup code: the program sends it with its sign-in,
- * and step 2 here shows that sign-in with Approve and Deny, so no approval
- * page opens in another tab. Without a code (it could not be had) the
- * program opens the approval page, as before.
+ * The command carries a setup code: copying it from here is the approval.
+ * Running it signs the computer in to the app, the one sign-in everything on
+ * it uses, and links it, with no browser page and nothing to compare. The
+ * code works once. Without a code (it could not be had) the program signs in
+ * the way `archestra login` does, in the browser.
  *
  * `device` is the user's device once it is linked, null before. The caller
  * reads it live (`useDesktopDevices`), so the steps turn done by themselves:
- * the last one once the MCP bridge on it is online, not when it is approved.
+ * step 2 once the device is there, the last one once its MCP bridge is
+ * online.
  */
 export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
   const appName = useAppName();
@@ -54,20 +54,9 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
   useEffect(() => setWindows(detectPlatform() === "windows"), []);
   const { data: setupCode } = useDesktopDeviceSetupCode({
     enabled: device === null,
+    command: "bridge",
   });
   const command = bridgeCommand(baseUrl, windows, setupCode ?? undefined);
-  const { data: request } = useDesktopDeviceSetupSignIn({
-    setupCode,
-    enabled: device === null,
-  });
-  const decide = useDecideDesktopDeviceSignIn(request?.id ?? "");
-  // The answer the user gave to the request that is shown, by its id: a
-  // command run again starts a new request, which needs a new answer.
-  const [answer, setAnswer] = useState<{
-    id: string;
-    decision: "approve" | "deny";
-  } | null>(null);
-  const answered = request && answer?.id === request.id ? answer : null;
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -75,8 +64,8 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
     return () => clearTimeout(timer);
   }, [copied]);
   const done = device?.online === true;
-  const approved = device !== null || answered?.decision === "approve";
-  const commandRan = approved || Boolean(request);
+  const deviceName = device?.name ?? null;
+  const approved = deviceName !== null;
 
   return (
     <div className="space-y-5 text-sm">
@@ -84,10 +73,10 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
         {`Connect your device to ${appName}, so it can use MCP servers running there.`}
       </p>
       <ol className="space-y-[18px]">
-        <SetupStep number={1} state={commandRan ? "done" : "current"}>
+        <SetupStep number={1} state={approved ? "done" : "current"}>
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-[3px]">
-              <p className={commandRan ? "text-foreground/80" : "font-medium"}>
+              <p className={approved ? "text-foreground/80" : "font-medium"}>
                 {`Run the command to install the ${appName} CLI.`}
               </p>
               <TextButton
@@ -122,40 +111,21 @@ export function McpBridgeSetup({ device }: { device: DesktopDevice | null }) {
             </p>
           </div>
         </SetupStep>
-        <SetupStep
-          number={2}
-          state={approved ? "done" : request ? "current" : "upcoming"}
-          multiline={Boolean(request) && !approved}
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-            <p
-              className={cn(
-                request && !approved
-                  ? "pt-[3px] font-medium"
-                  : "text-foreground/80",
-              )}
-            >
-              {setupCode
-                ? "Approve your device here."
-                : "Approve your device on the browser page it opens."}
-            </p>
-            {request && !approved ? (
-              <SignInRequest
-                deviceName={request.deviceName}
-                userCode={request.userCode}
-                denied={answered?.decision === "deny"}
-                pending={decide.isPending}
-                onDecide={(decision) => {
-                  decide.mutate(
-                    { decision },
-                    {
-                      onSuccess: () => setAnswer({ id: request.id, decision }),
-                    },
-                  );
-                }}
-              />
-            ) : null}
-          </div>
+        <SetupStep number={2} state={approved ? "done" : "upcoming"}>
+          <p className="text-foreground/80">
+            {deviceName ? (
+              <>
+                <span className="font-medium text-foreground">
+                  {deviceName}
+                </span>
+                <span>{` is signed in to ${appName} and linked to your account.`}</span>
+              </>
+            ) : setupCode ? (
+              `Running it signs your device in to ${appName} and links it to your account.`
+            ) : (
+              `Your device signs in to ${appName} on the browser page it opens.`
+            )}
+          </p>
         </SetupStep>
         <SetupStep
           number={3}
@@ -228,70 +198,6 @@ export function StepsStatus({
         {children}
       </span>
     </output>
-  );
-}
-
-/**
- * The sign-in that the command started, in step 2: which device, the code to
- * compare with the terminal, and the answer.
- */
-function SignInRequest({
-  deviceName,
-  userCode,
-  denied,
-  pending,
-  onDecide,
-}: {
-  deviceName: string;
-  userCode: string;
-  denied: boolean;
-  pending: boolean;
-  onDecide: (decision: "approve" | "deny") => void;
-}) {
-  if (denied) {
-    return (
-      <p className="text-muted-foreground">
-        {`You denied ${deviceName}. To link a device, run the command again.`}
-      </p>
-    );
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border bg-background px-4 py-3.5">
-      <Laptop className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className="font-medium">
-          <span>{deviceName}</span>
-          <span> wants to link</span>
-        </p>
-        <p className="text-muted-foreground">
-          <span>Make sure your terminal shows the code </span>
-          <span className="font-mono font-medium text-foreground">
-            {userCode}
-          </span>
-          <span>.</span>
-        </p>
-      </div>
-      <div className="flex gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={pending}
-          onClick={() => onDecide("deny")}
-        >
-          Deny
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          disabled={pending}
-          onClick={() => onDecide("approve")}
-        >
-          {pending ? <Loader2 className="animate-spin" /> : null}
-          <span>Approve</span>
-        </Button>
-      </div>
-    </div>
   );
 }
 

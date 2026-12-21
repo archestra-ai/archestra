@@ -21,6 +21,8 @@ export const CacheKey = {
   /** Policy repository pull request results checked, and repositories that refused a check. */
   OpenAppaPolicyCheck: "openappa-policy-check",
   ClientConnection: "client-connection",
+  /** "Last active" of a person's agents on the Connect page, with tombstones for none. */
+  ConnectedClientLastSeen: "connected-client-last-seen",
   ClientConnectionRateLimit: "client-connection-rate-limit",
   /** Public `archestra` program routes (connect manifest, known origins) per IP */
   ArchestraCliRateLimit: "archestra-cli-rate-limit",
@@ -47,6 +49,8 @@ export const CacheKey = {
   McpGatewayRateLimit: "mcp-gateway-rate-limit",
   /** GitHub Actions OIDC token ids already exchanged, until they expire. */
   GitHubActionsTokenJti: "github-actions-token-jti",
+  /** Workload Authorization Grant ids already exchanged, until they expire. */
+  WorkloadAuthorizationGrantJti: "workload-authorization-grant-jti",
   /** GitHub Actions token exchange requests, before verifying the OIDC token. */
   GitHubActionsTokenRateLimit: "github-actions-token-rate-limit",
   /** Workload identity token exchange requests, before verifying the OIDC token. */
@@ -147,8 +151,6 @@ export const CacheKey = {
   ConnectionSetupConversation: "connection-setup-conversation",
   /** Archestra VAF Add On package and script rate limiting per IP */
   MfilesVafAddOnPackageRateLimit: "mfiles-vaf-add-on-package-rate-limit",
-  /** Resolved release pin (package URL + ref) for the Archestra VAF Add On installer */
-  MfilesVafAddOnReleasePin: "mfiles-vaf-add-on-release-pin",
   ConnectionHealthRateLimit: "connection-health-rate-limit",
   /** GitHub Copilot device-flow sign-in rate limiting per user */
   GithubCopilotDeviceAuthRateLimit: "github-copilot-device-auth-rate-limit",
@@ -275,7 +277,7 @@ export type AllowedCacheKey =
   | `${CacheKeyPrefix}`
   | `${CacheKeyPrefix}-${string}`;
 
-type TransactionalCache = Pick<
+export type TransactionalCache = Pick<
   CacheManager,
   "get" | "set" | "delete" | "getAndDelete" | "getAndDeleteMany"
 >;

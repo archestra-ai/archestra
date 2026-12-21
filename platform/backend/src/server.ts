@@ -74,6 +74,7 @@ import {
   createAgentToolsIndexes,
   createInteractionsIndexes,
   createMcpServerIndexes,
+  createMcpToolCallsIndexes,
   dropContentTrgmIndexesUnderEncryption,
   dropLegacyPayloadTrgmIndexes,
 } from "@/database/index-maintenance";
@@ -124,6 +125,7 @@ import {
   APP_BASE_CSS_PATH,
   APP_SDK_PATH,
 } from "@/services/apps/app-sdk-injection";
+import { latestReleaseFollower } from "@/services/archestra-cli/latest-release";
 import { instanceAnalyticsService } from "@/services/instance-analytics";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -133,6 +135,10 @@ import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { mcpGatewayTaskReaper } from "@/services/mcp-gateway-task-reaper";
 import { mcpImageUpdateChecker } from "@/services/mcp-image-update-checker";
+import {
+  startSharedEnvironmentReplicaSweep,
+  stopSharedEnvironmentReplicaSweep,
+} from "@/services/mcp-shared-environment-replicas";
 import { reconcileCatalogToolPrefixes } from "@/services/mcp-tool-names";
 import { mcpToolsRefreshManager } from "@/services/mcp-tools-refresh";
 import { initializeManagedPlaywrightRuntime } from "@/services/playwright-runtime";
@@ -796,6 +802,10 @@ const startMcpServerRuntime = async (
       // Set up callbacks for runtime initialization
       McpServerRuntimeManager.onRuntimeStartupSuccess = () => {
         fastify.log.info("MCP Server Runtime initialized successfully");
+        // Copies of shared self-hosted servers in their shared environments:
+        // created or removed now for shares changed while this was down, and
+        // swept periodically after.
+        startSharedEnvironmentReplicaSweep();
         void initializeManagedPlaywrightRuntime().catch((error) =>
           fastify.log.error(
             { err: error },
@@ -1055,6 +1065,10 @@ const startWebServer = async () => {
     // 0 disables).
     mcpImageUpdateChecker.start();
 
+    // Serve the newest desktop release from GitHub instead of the pinned one
+    // (ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE, staging only).
+    latestReleaseFollower.start();
+
     // Post-TTL lifecycle for gateway-minted MCP tasks: mark expired orphans
     // failed, purge rows past the retention grace (the two steps the Tasks
     // extension sanctions).
@@ -1069,8 +1083,9 @@ const startWebServer = async () => {
       // Fire-and-forget index maintenance, all concurrent (non-write-blocking):
       // drop the legacy interactions payload indexes on deployments upgrading
       // from before migration 0116 stopped creating them, and build the
-      // agent_tools, mcp_server and interactions lookup indexes (the
-      // session-preview backfill and passthrough-key indexes). Idempotent;
+      // agent_tools, mcp_server, interactions and mcp_tool_calls lookup
+      // indexes (the session-preview backfill, passthrough-key and
+      // "Last active" indexes). Idempotent;
       // errors are logged inside and retried next boot.
       void dropLegacyPayloadTrgmIndexes();
       void createAgentToolsIndexes();
@@ -1079,6 +1094,7 @@ const startWebServer = async () => {
       // bounded batches; the session list scans interactions until it is done.
       void InteractionSessionHeadModel.backfill();
       void createInteractionsIndexes();
+      void createMcpToolCallsIndexes();
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1431,7 +1447,11 @@ function registerWebServerShutdown(
 
       mcpToolsRefreshManager.stop();
 
+      stopSharedEnvironmentReplicaSweep();
+
       mcpImageUpdateChecker.stop();
+
+      latestReleaseFollower.stop();
 
       mcpGatewayTaskReaper.stop();
 
@@ -1583,6 +1603,7 @@ const startWorker = async () => {
     void createMcpServerIndexes();
     void InteractionSessionHeadModel.backfill();
     void createInteractionsIndexes();
+    void createMcpToolCallsIndexes();
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

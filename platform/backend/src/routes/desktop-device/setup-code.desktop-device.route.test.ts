@@ -1,16 +1,19 @@
 import { vi } from "vitest";
+import { cacheManager } from "@/cache-manager";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
-import DesktopDeviceModel from "@/models/desktop-device";
+import { cliSetupCodeService } from "@/services/cli-setup-code";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import type { User } from "@/types";
 import { buildDesktopDeviceTestApp } from "./desktop-device.test-helpers";
 
-describe("setup codes: the setup dialog approves the sign-in of its command", () => {
+// The code of a command copied from Archestra (the MCP bridge setup dialog,
+// the login command): the program signs the computer in with it, through
+// the sign-in of `archestra login` (client-connection routes).
+describe("POST /api/desktop-devices/setup-codes", () => {
   setupTestCacheManager();
   let app: FastifyInstanceWithZod;
-  let otherApp: FastifyInstanceWithZod;
   let user: User;
   let organizationId: string;
 
@@ -19,127 +22,125 @@ describe("setup codes: the setup dialog approves the sign-in of its command", ()
     organizationId = (await makeOrganization()).id;
     await makeMember(user.id, organizationId);
     app = await buildDesktopDeviceTestApp({ user, organizationId });
-    const other = await makeUser();
-    await makeMember(other.id, organizationId);
-    otherApp = await buildDesktopDeviceTestApp({ user: other, organizationId });
   });
   afterEach(async () => {
     await app.close();
-    await otherApp.close();
   });
 
-  async function setupCode(on = app) {
-    const response = await on.inject({
+  async function setupCode() {
+    const response = await app.inject({
       method: "POST",
       url: "/api/desktop-devices/setup-codes",
     });
     expect(response.statusCode).toBe(200);
-    return response.json<{ setupCode: string; expiresAt: string }>().setupCode;
+    return response.json<{ setupCode: string; expiresAt: string }>();
   }
 
-  async function start(params: { setupCode?: string; deviceName?: string }) {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/desktop-devices/sign-in",
-      payload: {
-        deviceName: params.deviceName ?? "MBP-0142",
-        platform: "macos",
-        ...(params.setupCode ? { setupCode: params.setupCode } : {}),
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    return response.json<{
-      id: string;
-      deviceCode: string;
-      userCode: string;
-      approveInArchestra: boolean;
-    }>();
-  }
-
-  async function pending(code: string, on = app) {
-    const response = await on.inject({
-      url: `/api/desktop-devices/setup-codes/${code}/sign-in`,
-    });
-    expect(response.statusCode).toBe(200);
-    return response.json<{
-      id: string;
-      deviceName: string;
-      userCode: string;
-    } | null>();
-  }
-
-  test("the dialog finds the sign-in of its command and approves it in place", async () => {
-    const code = await setupCode();
+  test("gives the signed-in user a code that signs a computer in once, for them", async () => {
+    const { setupCode: code, expiresAt } = await setupCode();
     expect(code).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    // Before the command runs, there is nothing to approve.
-    expect(await pending(code)).toBeNull();
+    expect(Date.parse(expiresAt)).toBeGreaterThan(Date.now());
 
-    const signIn = await start({ setupCode: code });
-    expect(signIn.approveInArchestra).toBe(true);
-
-    const request = await pending(code);
-    expect(request).toEqual({
-      id: signIn.id,
-      deviceName: "MBP-0142",
-      platform: "macos",
-      userCode: signIn.userCode,
-      expiresAt: expect.any(String),
-    });
-    // Never the secret of the device.
-    expect(JSON.stringify(request)).not.toContain(signIn.deviceCode);
-
-    const approved = await app.inject({
-      method: "POST",
-      url: `/api/desktop-devices/sign-in/${signIn.id}/decision`,
-      payload: { decision: "approve" },
-    });
-    expect(approved.statusCode).toBe(200);
-    expect(await DesktopDeviceModel.findByUserId(user.id)).toMatchObject({
-      name: "MBP-0142",
-    });
-    // Answered: the dialog has nothing more to show.
-    expect(await pending(code)).toBeNull();
+    expect(
+      await cliSetupCodeService.use({ setupCode: code, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
+    await expect(
+      cliSetupCodeService.use({ setupCode: code, expired: "expired" }),
+    ).rejects.toMatchObject({ statusCode: 410 });
   });
 
-  test("only the user who got the code sees the sign-in", async () => {
-    const code = await setupCode();
-    await start({ setupCode: code });
-
-    expect(await pending(code, otherApp)).toBeNull();
-    expect(await pending(code)).not.toBeNull();
+  test("a new code of a command ends the one before, and leaves the other command's", async () => {
+    const code = async (purpose?: "login" | "bridge") => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/desktop-devices/setup-codes",
+        ...(purpose ? { payload: { purpose } } : {}),
+      });
+      expect(response.statusCode).toBe(200);
+      const answer = response.json<{ setupCode: string; expiresAt: string }>();
+      // A code signs a computer in with no approval: it lives briefly.
+      expect(Date.parse(answer.expiresAt) - Date.now()).toBeLessThanOrEqual(
+        10 * 60_000,
+      );
+      return answer.setupCode;
+    };
+    const login = await code();
+    const bridge = await code("bridge");
+    const newer = await code("login");
+    await expect(
+      cliSetupCodeService.use({ setupCode: login, expired: "expired" }),
+    ).rejects.toMatchObject({ statusCode: 410 });
+    expect(
+      await cliSetupCodeService.use({ setupCode: bridge, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
+    expect(
+      await cliSetupCodeService.use({ setupCode: newer, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
   });
 
-  test("running the command again shows the newer sign-in", async () => {
-    const code = await setupCode();
-    await start({ setupCode: code, deviceName: "first" });
-    const second = await start({ setupCode: code, deviceName: "second" });
-
-    expect(await pending(code)).toMatchObject({
-      id: second.id,
-      deviceName: "second",
-    });
-  });
-
-  test("a command with an unknown code, or none, gets the approval page", async () => {
-    expect((await start({})).approveInArchestra).toBe(false);
-    const unknown = "A".repeat(22);
-    expect((await start({ setupCode: unknown })).approveInArchestra).toBe(
-      false,
+  test("codes asked for at once leave one live code of the command", async () => {
+    const codes = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        cliSetupCodeService.create({
+          userId: user.id,
+          organizationId,
+          purpose: "login",
+        }),
+      ),
     );
-    expect(await pending(unknown)).toBeNull();
+    const results = await Promise.allSettled(
+      codes.map(({ setupCode: code }) =>
+        cliSetupCodeService.use({ setupCode: code, expired: "expired" }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   });
 
-  test("a code that is not 22 base64url characters is refused", async () => {
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/desktop-devices/sign-in",
-      payload: {
-        deviceName: "MBP-0142",
-        platform: "macos",
-        setupCode: "not a code",
-      },
+  test("a new code that cannot end the one before is not given, and the one before stays", async () => {
+    const { setupCode: earlier } = await cliSetupCodeService.create({
+      userId: user.id,
+      organizationId,
+      purpose: "bridge",
     });
-    expect(response.statusCode).toBe(400);
+    const withLock = cacheManager.withLock.bind(cacheManager);
+    vi.spyOn(cacheManager, "withLock").mockImplementationOnce(
+      (scope, callback) =>
+        withLock(scope, (cache, tx) =>
+          callback(
+            {
+              ...cache,
+              delete: async () => {
+                throw new Error("cache down");
+              },
+            },
+            tx,
+          ),
+        ),
+    );
+
+    await expect(
+      cliSetupCodeService.create({
+        userId: user.id,
+        organizationId,
+        purpose: "bridge",
+      }),
+    ).rejects.toMatchObject({ statusCode: 503 });
+    expect(
+      await cliSetupCodeService.use({ setupCode: earlier, expired: "expired" }),
+    ).toEqual({ userId: user.id, organizationId });
+  });
+
+  test("the MCP bridge's own sign-in of an older program says it needs an update", async () => {
+    for (const url of [
+      "/api/desktop-devices/sign-in",
+      "/api/desktop-devices/sign-in/poll",
+    ]) {
+      const response = await app.inject({ method: "POST", url, payload: {} });
+      expect(response.statusCode).toBe(410);
+      expect(response.json().error.message).toBe(
+        "Update archestra to sign in.",
+      );
+    }
   });
 
   test("getting a setup code writes no audit record", async () => {

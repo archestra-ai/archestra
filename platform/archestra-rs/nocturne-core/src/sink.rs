@@ -1562,16 +1562,22 @@ fn repo_file(checkout: &Checkout, rel_path: &str) -> Result<Place, Abstain> {
             path: rel_path.to_owned(),
         });
     }
+    let role = role_of(checkout, &path);
+    Ok(Place::repo(checkout, path, role))
+}
+
+/// The role of an existing physical file, whichever selector named it: a rule file before a
+/// skill, so a `SKILL.md` linking to `AGENTS.md` is still edited as the rule file.
+fn role_of(checkout: &Checkout, path: &RepoPath) -> TargetRole {
     // A skill's markdown, its references included, is edited as the skill (D42).
-    let in_skill = path.file_name().ends_with(".md") && skill_folder(checkout, &path).is_some();
-    let skill = skill_md_of(checkout, &path).is_some();
-    let role = match (checkout.rule_files.contains(&path), skill, in_skill) {
+    let in_skill = path.file_name().ends_with(".md") && skill_folder(checkout, path).is_some();
+    let skill = skill_md_of(checkout, path).is_some();
+    match (checkout.rule_files.contains(path), skill, in_skill) {
         (true, _, _) => TargetRole::RepoRuleFile,
         (false, true, _) => TargetRole::ExistingSkill,
         (false, false, true) => TargetRole::SkillReference,
         (false, false, false) => TargetRole::RepoFile,
-    };
-    Ok(Place::repo(checkout, path, role))
+    }
 }
 
 fn repo_skill(checkout: &Checkout, skill_path: &str) -> Result<Place, Abstain> {
@@ -1586,7 +1592,8 @@ fn repo_skill(checkout: &Checkout, skill_path: &str) -> Result<Place, Abstain> {
     };
     let linked = physical(checkout, path.clone());
     if skill_md_of(checkout, &linked).is_some() {
-        return Ok(Place::repo(checkout, linked, TargetRole::ExistingSkill));
+        let role = role_of(checkout, &linked);
+        return Ok(Place::repo(checkout, linked, role));
     }
     // A new skill is only created at a path no symlink leads through.
     let through_link = linked != path;
@@ -3739,6 +3746,19 @@ mod tests {
             super::repo_skill(checkout, "SKILL.md").unwrap(),
         ] {
             assert_eq!((place.role, place.skill), (TargetRole::ExistingSkill, None));
+        }
+        // A skill that is a rule file underneath is edited as the rule file, by either selector.
+        let checkout = ctx.checkout.as_mut().unwrap();
+        checkout
+            .symlinks
+            .insert(rp(".agents/skills/rules/SKILL.md"), rp("AGENTS.md"));
+        let checkout = ctx.checkout.as_ref().unwrap();
+        assert!(checkout.rule_files.contains(&rp("AGENTS.md")));
+        for place in [
+            super::repo_file(checkout, "AGENTS.md").unwrap(),
+            super::repo_skill(checkout, ".agents/skills/rules").unwrap(),
+        ] {
+            assert_eq!(place.role, TargetRole::RepoRuleFile);
         }
     }
 

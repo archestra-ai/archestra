@@ -515,13 +515,14 @@ fn remove_leftovers(app: &Path, program: &Path) -> io::Result<bool> {
 }
 
 /// The program at `served` is newer than the one at `program`, or may be:
-/// its version did not come in time.
+/// a version did not come in time.
 #[cfg(any(target_os = "macos", test))]
 fn served_is_newer(served: &Path, program: &Path) -> bool {
     use crate::connect::install::{Probe, probe_version};
     match (probe_version(served), probe_version(program)) {
         (Probe::Named(served), Probe::Named(program)) => served > program,
-        (Probe::Unknown, _) => true,
+        // Either did not answer in time: it may be newer.
+        (Probe::Unknown, _) | (_, Probe::Unknown) => true,
         _ => false,
     }
 }

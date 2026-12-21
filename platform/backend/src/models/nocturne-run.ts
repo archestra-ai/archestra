@@ -4,6 +4,7 @@ import type {
   NocturneInsightKind,
   NocturneInsightQuote,
   NocturneProposalBody,
+  NocturneRunProgress,
   NocturneRunStage,
   NocturneScope,
   NocturneSkipReason,
@@ -96,7 +97,13 @@ class NocturneRunModel {
   }
 
   static async findById(params: { organizationId: string; id: string }) {
-    const [run] = await selectRuns()
+    const [row] = await db
+      .select({ ...runColumns, state: schema.nocturneRunsTable.state })
+      .from(schema.nocturneRunsTable)
+      .leftJoin(
+        schema.usersTable,
+        eq(schema.usersTable.id, schema.nocturneRunsTable.startedByUserId),
+      )
       .where(
         and(
           eq(schema.nocturneRunsTable.id, params.id),
@@ -104,7 +111,9 @@ class NocturneRunModel {
         ),
       )
       .limit(1);
-    return run ?? null;
+    if (!row) return null;
+    const { state, ...run } = row;
+    return { ...run, progress: summarizeRunProgress(state) };
   }
 
   /** The organization's last run that finished, or null before the first. */
@@ -819,12 +828,108 @@ const runColumns = {
   startedByName: schema.usersTable.name,
   startedAt: schema.nocturneRunsTable.startedAt,
   finishedAt: schema.nocturneRunsTable.finishedAt,
+  updatedAt: schema.nocturneRunsTable.updatedAt,
   sessionsLimit: schema.nocturneRunsTable.sessionsLimit,
   sessions: schema.nocturneRunsTable.sessions,
   sessionsMined: schema.nocturneRunsTable.sessionsMined,
+  sessionsSucceeded: schema.nocturneRunsTable.sessionsSucceeded,
+  sessionsSkipped: schema.nocturneRunsTable.sessionsSkipped,
+  sessionsFailed: schema.nocturneRunsTable.sessionsFailed,
   stage: schema.nocturneRunsTable.stage,
   callsDone: schema.nocturneRunsTable.callsDone,
+  stageTokens: schema.nocturneRunsTable.stageTokens,
 };
+
+/**
+ * Coarse stage progress from `nocturne_runs.state` without exposing raw state
+ * or any private session text.
+ */
+function summarizeRunProgress(
+  state: Record<string, unknown> | null,
+): NocturneRunProgress | null {
+  if (!state || typeof state !== "object") return null;
+  switch (state.stage) {
+    case "miner": {
+      const batch = state.minerBatch;
+      if (!batch || typeof batch !== "object") return null;
+      const slots = Array.isArray((batch as { slots?: unknown }).slots)
+        ? (
+            batch as {
+              slots: Array<{ status?: unknown; customIds?: unknown }>;
+            }
+          ).slots
+        : [];
+      const requestsObj = (batch as { requests?: unknown }).requests;
+      const requests =
+        requestsObj && typeof requestsObj === "object"
+          ? (requestsObj as Record<string, { outcome?: unknown }>)
+          : {};
+      const activeSlots = slots.filter(
+        (slot) =>
+          slot?.status === "planned" ||
+          slot?.status === "intent" ||
+          slot?.status === "submitted",
+      );
+      const activeIds = new Set<string>();
+      for (const slot of activeSlots) {
+        if (!Array.isArray(slot.customIds)) continue;
+        for (const id of slot.customIds) {
+          if (typeof id === "string") activeIds.add(id);
+        }
+      }
+      let requestsPending = 0;
+      for (const id of activeIds) {
+        if (requests[id]?.outcome === "pending") requestsPending += 1;
+      }
+      return {
+        stage: "miner_batch",
+        batchesTotal: slots.length,
+        batchesPending: activeSlots.length,
+        requestsTotal: Object.keys(requests).length,
+        requestsPending,
+      };
+    }
+    case "grouper": {
+      const lanesObj = state.lanes;
+      if (!lanesObj || typeof lanesObj !== "object") return null;
+      const lanes = Object.values(lanesObj as Record<string, unknown>);
+      const lanesDone = lanes.filter(
+        (lane) => lane !== null && typeof lane === "object" && "output" in lane,
+      ).length;
+      return {
+        stage: "grouper",
+        lanesDone,
+        lanesTotal: lanes.length,
+      };
+    }
+    case "curator": {
+      const insights = Array.isArray(state.insights) ? state.insights : [];
+      const curator = state.curator;
+      const scopes =
+        curator &&
+        typeof curator === "object" &&
+        Array.isArray((curator as { scopes?: unknown }).scopes)
+          ? (curator as { scopes: Array<{ outcome?: { kind?: unknown } | null }> })
+              .scopes
+          : [];
+      const scopesDone = scopes.filter(
+        (scope) => scope?.outcome?.kind === "done",
+      ).length;
+      const scopesFailed = scopes.filter(
+        (scope) => scope?.outcome?.kind === "failed",
+      ).length;
+      return {
+        stage: "curator",
+        scopesDone,
+        scopesTotal: scopes.length,
+        scopesFailed,
+        insightsTotal: insights.length,
+      };
+    }
+    default:
+      return null;
+  }
+}
 
 async function insertRun(tx: Transaction, params: NewRun) {
   const table = schema.nocturneRunsTable;

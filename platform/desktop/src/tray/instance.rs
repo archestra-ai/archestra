@@ -204,10 +204,16 @@ pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) 
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|at| std::time::SystemTime::now().duration_since(at).ok());
-    if !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS)
-        && !app_runs_the_installed(home)
-    {
+    // Once in this process, a start that the app makes sure of goes first:
+    // a start that fails then waits for the schedule as any other.
+    static UNSCHEDULED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let unscheduled =
+        !UNSCHEDULED.load(std::sync::atomic::Ordering::SeqCst) && app_runs_the_installed(home);
+    if !unscheduled && !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS) {
         return false;
+    }
+    if unscheduled {
+        UNSCHEDULED.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     // With no record, a start that keeps the old program would come again
     // at each check: no start then.

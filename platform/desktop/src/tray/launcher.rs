@@ -329,14 +329,18 @@ impl LaunchServices for SystemLaunchServices {
 /// signature of its own. A program that carries the quarantine of a
 /// download, or that is on another volume, is copied byte for byte
 /// instead: the copy has the same signature and none of the attributes of
-/// the download. An install of the program links it again
-/// ([`refresh_app`]).
+/// the download. Any other program than the installed one (a download
+/// that runs before an install, a build) is copied too: a tool that writes
+/// that file in place later must not change the app's program. An install
+/// of the program links it again ([`refresh_app`]).
 #[cfg(any(target_os = "macos", test))]
 #[derive(Debug)]
 pub(crate) struct AppBundle<L> {
     app: PathBuf,
     program: PathBuf,
     services: L,
+    /// The program may be linked: it is the installed one.
+    links: bool,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -346,7 +350,14 @@ impl<L: LaunchServices> AppBundle<L> {
             app,
             program,
             services,
+            links: true,
         }
+    }
+
+    /// The app gets a copy of the program, never a link to it.
+    pub(crate) fn copying(mut self) -> Self {
+        self.links = false;
+        self
     }
 
     /// The text of `Contents/Info.plist`: the release's, with the version
@@ -384,7 +395,7 @@ impl<L: LaunchServices> AppBundle<L> {
         if let Some(folder) = inside.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        if !quarantined(&self.program) {
+        if self.links && !quarantined(&self.program) {
             // The link goes in place in one rename, as a copy would. Its
             // name is of this process and this call: an install and a tray
             // icon may write the app at the same time.
@@ -509,11 +520,11 @@ pub(crate) fn refresh_app(home: &Path) {
 /// files: away from them, macOS may stop it at launch.
 #[cfg(target_os = "macos")]
 pub(crate) fn app_of_this_user(home: &Path, program: PathBuf) -> AppBundle<SystemLaunchServices> {
-    AppBundle::new(
-        app_path(home),
-        crate::connect::install::program_to_install(program),
-        SystemLaunchServices,
-    )
+    let installed = crate::layout::program_path(home);
+    let program = crate::connect::install::program_to_install(program);
+    let links = crate::connect::install::same_file(&program, &installed);
+    let bundle = AppBundle::new(app_path(home), program, SystemLaunchServices);
+    if links { bundle } else { bundle.copying() }
 }
 
 /// Moves the app at `app` to the Trash of the user, as the Finder does:
@@ -1488,6 +1499,25 @@ mod tests {
         assert!(!quarantined(&inside));
         // The same bytes: a second start copies nothing.
         assert!(!bundle.ensure().expect("again"));
+    }
+
+    /// A program that is not the installed one (a download that runs
+    /// before an install) is copied: writing its file in place later leaves
+    /// the app's program as it was.
+    #[test]
+    fn a_program_other_than_the_installed_one_is_copied() {
+        let home = tempfile::tempdir().expect("home");
+        let program = home.path().join("Downloads").join("archestra");
+        std::fs::create_dir_all(program.parent().expect("folder")).expect("folder");
+        std::fs::write(&program, b"the program").expect("program");
+        let register = Register::default();
+        let app = app_path(home.path());
+        let bundle = AppBundle::new(app.clone(), program.clone(), &register).copying();
+        assert!(bundle.ensure().expect("ensure"));
+        let inside = app_program(&app);
+        assert!(!crate::connect::install::same_file(&inside, &program));
+        std::fs::write(&program, b"another build").expect("in place");
+        assert_eq!(std::fs::read(&inside).expect("the copy"), b"the program");
     }
 
     /// An app that an earlier version wrote with the name and the icon of

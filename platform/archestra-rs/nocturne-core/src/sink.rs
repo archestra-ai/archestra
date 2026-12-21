@@ -906,6 +906,10 @@ pub enum Abstain {
     MalformedProtection { error: MarkerError },
     #[error("{path:?} is frozen under several names with different text")]
     ConflictingAliasBases { path: String },
+    #[error(
+        "earlier edits of {path:?} in this run were fit on another version of it, so it takes no more changes in this run"
+    )]
+    LedgerOutdated { path: String },
     #[error("not eligible: {reason:?}")]
     Ineligible { reason: IneligibleReason },
     #[error(
@@ -1215,11 +1219,16 @@ fn resolve_for(
         citations: weighed.citations,
         skill: place.skill,
     };
-    // Spend of a ledger entry fit on another base or protection is no spend of this file.
-    let spent = ledger
-        .get(&resolved.destination)
-        .filter(|t| t.binds(&resolved))
-        .map_or_else(Spent::default, |t| t.spent);
+    // Submit takes no edit next to ones fit on another base or protection, whatever is resolved
+    // again: say so here, not with a budget no draft could use.
+    let spent = match ledger.get(&resolved.destination) {
+        Some(t) if !t.binds(&resolved) => {
+            return Err(Abstain::LedgerOutdated {
+                path: resolved.destination.target(),
+            });
+        }
+        entry => entry.map_or_else(Spent::default, |t| t.spent),
+    };
     let left = remaining(
         budget,
         ctx.batch_budget_tokens,
@@ -2295,10 +2304,6 @@ fn check_insights(
     Ok(ids)
 }
 
-/// Reference files by name: `<skill name>.md`-style, unique, only for a new skill, and all of
-/// them, names and framing included, no larger than one base the host would freeze. Each file
-/// also answers to the budget, but a count of files does not bound what a reviewer reads; their
-/// bytes do, and they are counted before any line of them is scanned.
 /// Whether a new skill's reference file may not have this name: one named like a rule file or a
 /// skill would load, capped, as one on a later run, its markers minted by the model; on case-blind
 /// disks too. Every writer of references checks it, proposals kept from before it included.
@@ -2309,6 +2314,10 @@ pub fn reserved_reference_name(file: &str) -> bool {
         .any(|name| name.eq_ignore_ascii_case(file.trim()))
 }
 
+/// Reference files by name: `<skill name>.md`-style, unique, only for a new skill, and all of
+/// them, names and framing included, no larger than one base the host would freeze. Each file
+/// also answers to the budget, but a count of files does not bound what a reviewer reads; their
+/// bytes do, and they are counted before any line of them is scanned.
 fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReference)>, Rejected> {
     match (draft.change, draft.references.is_empty()) {
         (_, true) => return Ok(Vec::new()),
@@ -3382,7 +3391,11 @@ mod tests {
         changed.frozen[0].hash = ContentHash("other".into());
         assert_eq!(
             route(&rule("AGENTS.md", "pnpm enqueue\n"), &mut back, &changed),
-            Err(Rejected::StaleBase)
+            Err(Rejected::Abstained {
+                abstain: Abstain::LedgerOutdated {
+                    path: "AGENTS.md".into()
+                }
+            })
         );
     }
 
@@ -3694,7 +3707,11 @@ mod tests {
                 &mut old,
                 &ctx
             ),
-            Err(Rejected::StaleBase)
+            Err(Rejected::Abstained {
+                abstain: Abstain::LedgerOutdated {
+                    path: "AGENTS.md".into()
+                }
+            })
         );
     }
 
@@ -4905,7 +4922,8 @@ mod tests {
         let after = resolve(&repo_file(".gitignore"), &keys, &ledger, &ctx, hosted()).unwrap();
         assert_eq!(after.remaining_budget_tokens, 1);
         assert_eq!(after.remaining_growth_tokens, fresh.remaining_growth_tokens);
-        // Spend fit under another binding, or by a version that kept none, is not this file's.
+        // Next to edits fit under another binding, or by a version that kept none, no draft
+        // would be taken: resolve says so rather than showing a budget.
         for binding in [
             None,
             Some(LedgerBinding {
@@ -4916,8 +4934,12 @@ mod tests {
         ] {
             let mut other = ledger.clone();
             other.targets[0].binding = binding;
-            let after = resolve(&repo_file(".gitignore"), &keys, &other, &ctx, hosted()).unwrap();
-            assert_eq!(after.remaining_budget_tokens, fresh.remaining_budget_tokens);
+            assert_eq!(
+                resolve(&repo_file(".gitignore"), &keys, &other, &ctx, hosted()),
+                Err(Abstain::LedgerOutdated {
+                    path: ".gitignore".into()
+                })
+            );
         }
     }
 

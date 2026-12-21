@@ -15,7 +15,8 @@ rig-core = "0.47"
 # The local app's one database file: SQLite compiled in, no system library.
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `raw_value`: a diagnostic input's refused payloads stay unparsed bytes.
+serde_json = { version = "1", features = ["raw_value"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync", "fs"] }

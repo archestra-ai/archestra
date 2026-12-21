@@ -23,6 +23,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
         .env("GIT_AUTHOR_DATE", "2025-02-01T12:00:00Z")
+        // The machine's own git settings (merge.ff, hooks, signing) never shape a fixture.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_COMMITTER_DATE", "2025-02-01T12:00:00Z")
         .output()
         .unwrap();
@@ -111,4 +114,74 @@ fn loose_ends_refuses_mixed_owners_without_naming_the_other() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("SOMEONE_ELSE"));
+}
+
+#[test]
+fn a_repo_folder_still_guards_the_whole_checkout() {
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    std::fs::create_dir(repo.path().join("platform")).unwrap();
+    std::fs::write(repo.path().join("platform/a"), "1").unwrap();
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-q", "-m", "a"]);
+    let work = tempfile::tempdir().unwrap();
+    let manifest = work.path().join("manifest.json");
+    write_json(&manifest, &json!({"entries": []}));
+    let out = diagnose(&[
+        "drift",
+        "--repo",
+        repo.path().join("platform").to_str().unwrap(),
+        "--repo-id",
+        "x",
+        "--manifest",
+        manifest.to_str().unwrap(),
+        "--out",
+        repo.path().join("reports").to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!repo.path().join("reports").exists());
+}
+
+#[test]
+fn the_shadow_sheet_never_replaces_its_run_report_and_keeps_stdout_one_document() {
+    let work = tempfile::tempdir().unwrap();
+    let records = work.path().join("records.json");
+    let snapshots = work.path().join("snapshots.json");
+    let run_report = work.path().join("report.json");
+    write_json(&records, &json!({"records": []}));
+    write_json(&snapshots, &json!({"snapshots": []}));
+    write_json(&run_report, &json!({"insights": [], "scopes": []}));
+    let common = [
+        "quotes",
+        "--records",
+        records.to_str().unwrap(),
+        "--snapshots",
+        snapshots.to_str().unwrap(),
+        "--run-report",
+        run_report.to_str().unwrap(),
+    ];
+
+    let out = diagnose(
+        &[
+            &common[..],
+            &["--export-shadow-sheet", run_report.to_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.status.code(), Some(2));
+    let kept: Value = serde_json::from_slice(&std::fs::read(&run_report).unwrap()).unwrap();
+    assert_eq!(kept, json!({"insights": [], "scopes": []}));
+
+    let sheet = work.path().join("sheet.json");
+    let out = diagnose(
+        &[
+            &common[..],
+            &["--export-shadow-sheet", sheet.to_str().unwrap()],
+        ]
+        .concat(),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let stdout: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(stdout["problems"], 0);
+    assert!(sheet.exists());
 }

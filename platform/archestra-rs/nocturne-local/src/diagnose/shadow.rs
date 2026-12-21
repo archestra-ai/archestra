@@ -168,7 +168,13 @@ pub fn sheet(report: &RunReport, blind: bool) -> Sheet {
                 hint: Some(format!("{}: {}", s.category, s.detail)),
             });
         }
-        for t in scope.rejected.iter().chain(&scope.abstained) {
+        // A turn-away tied to no insight (a target that did not resolve) has nothing to label.
+        for t in scope
+            .rejected
+            .iter()
+            .chain(&scope.abstained)
+            .filter(|t| !t.insight_ids.is_empty())
+        {
             decided.extend(t.insight_ids.iter().cloned());
             drafts.push(Draft {
                 stratum: Stratum::NonProposal,
@@ -205,14 +211,21 @@ pub fn sheet(report: &RunReport, blind: bool) -> Sheet {
     }
     let by_id: BTreeMap<&str, &InsightIn> =
         report.insights.iter().map(|i| (i.id.as_str(), i)).collect();
+    // A row's id hashes its insights and how many rows of the same insights came before it:
+    // nothing of the stratum, so the id cannot tell a blind rater what became of the row.
+    let mut occurrences: BTreeMap<Vec<String>, usize> = BTreeMap::new();
     let mut rows: Vec<Row> = drafts
         .into_iter()
-        .enumerate()
-        .map(|(n, d)| Row {
-            row: sha256_hex(
-                format!("{n}\0{:?}\0{}", d.stratum, d.insight_ids.join(",")).as_bytes(),
-            )[..16]
-                .to_owned(),
+        .map(|d| {
+            let mut ids = d.insight_ids.clone();
+            ids.sort();
+            let n = occurrences.entry(ids.clone()).or_default();
+            let id = sha256_hex(format!("{}\0{n}", ids.join("\0")).as_bytes())[..16].to_owned();
+            *n += 1;
+            (id, d)
+        })
+        .map(|(row, d)| Row {
+            row,
             stratum: (!blind).then_some(d.stratum),
             insights: d
                 .insight_ids
@@ -310,5 +323,34 @@ mod tests {
                 .unwrap()
                 .contains("RATIONALE_HINT")
         );
+    }
+
+    #[test]
+    fn a_turn_away_tied_to_no_insight_is_no_row() {
+        let mut r = report();
+        r.scopes[0].abstained.push(TurnedIn {
+            insight_ids: Vec::new(),
+            code: "unresolved".into(),
+            reason: "x".into(),
+        });
+        assert_eq!(sheet(&r, false).rows.len(), 5);
+    }
+
+    #[test]
+    fn a_row_id_does_not_depend_on_its_stratum() {
+        let one = |scope: serde_json::Value| -> String {
+            let r: RunReport = serde_json::from_value(json!({
+                "insights": [{"id": "i1", "what": "w", "description": "d"}],
+                "scopes": [scope],
+            }))
+            .unwrap();
+            sheet(&r, true).rows[0].row.clone()
+        };
+        let routed =
+            one(json!({"insights": ["i1"], "routed": [{"insight_ids": ["i1"], "rationale": "r"}]}));
+        let skipped = one(
+            json!({"insights": ["i1"], "skipped": [{"insight_id": "i1", "category": "c", "detail": "d"}]}),
+        );
+        assert_eq!(routed, skipped);
     }
 }

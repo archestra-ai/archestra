@@ -72,25 +72,6 @@ impl RepoPath {
         &self.0
     }
 
-    /// `self` with `rel` (relative to this path's folder) applied, `..` folded; `None` when it
-    /// climbs above the repository root.
-    pub fn sibling(&self, rel: &str) -> Option<RepoPath> {
-        let mut parts: Vec<&str> = match self.0.rsplit_once('/') {
-            Some((dir, _)) => dir.split('/').collect(),
-            None => Vec::new(),
-        };
-        for part in rel.split('/') {
-            match part {
-                "" | "." => {}
-                ".." => {
-                    parts.pop()?;
-                }
-                p => parts.push(p),
-            }
-        }
-        RepoPath::try_from(parts.join("/")).ok()
-    }
-
     pub fn is_under(&self, dir: &RepoPath) -> bool {
         self.0
             .strip_prefix(dir.as_str())
@@ -130,24 +111,64 @@ pub enum Output {
     Folder(PathBuf),
 }
 
+/// What a run reads and what else it writes, checked before anything is written.
+pub struct Paths<'a> {
+    pub checkouts: &'a [&'a Path],
+    pub inputs: &'a [&'a Path],
+    /// Other files the run writes, already [`resolved`].
+    pub outputs: &'a [&'a Path],
+}
+
 impl Output {
-    /// `out` checked against every checkout the diagnostic reads: a report never lands inside
-    /// a repository it audits.
-    pub fn new(out: Option<PathBuf>, checkouts: &[&Path]) -> Result<Self, DiagnoseError> {
-        let Some(out) = out else {
-            return Ok(Self::Stdout);
+    /// `out` for the report `name`, refused when any file the run writes would land inside a
+    /// checkout it audits, replace one of its inputs, or replace another of its outputs.
+    pub fn new(out: Option<PathBuf>, name: &str, paths: &Paths<'_>) -> Result<Self, DiagnoseError> {
+        let output = match out {
+            None => Self::Stdout,
+            Some(out) => Self::Folder(resolved(&out)?),
         };
-        let resolved = absolute(&out);
-        for checkout in checkouts {
-            if resolved.starts_with(absolute(checkout)) {
-                return Err(DiagnoseError::Usage(format!(
-                    "--out {} is inside the checkout {}; diagnostics never write into a repository",
-                    out.display(),
+        let mut outputs: Vec<PathBuf> = paths.outputs.iter().map(|p| p.to_path_buf()).collect();
+        if let Self::Folder(dir) = &output {
+            outputs.extend(Self::files(dir, name));
+        }
+        let checkouts = paths
+            .checkouts
+            .iter()
+            .map(|c| resolved(c))
+            .collect::<Result<Vec<_>, _>>()?;
+        let inputs = paths
+            .inputs
+            .iter()
+            .map(|i| resolved(i))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (n, file) in outputs.iter().enumerate() {
+            let clash = match (
+                checkouts.iter().find(|c| file.starts_with(c)),
+                inputs.contains(file) || outputs[..n].contains(file),
+            ) {
+                (Some(checkout), _) => Some(format!(
+                    "{} is inside the checkout {}; diagnostics never write into a repository",
+                    file.display(),
                     checkout.display()
-                )));
+                )),
+                (None, true) => Some(format!(
+                    "{} would be written over an input or another output",
+                    file.display()
+                )),
+                (None, false) => None,
+            };
+            if let Some(why) = clash {
+                return Err(DiagnoseError::Usage(why));
             }
         }
-        Ok(Self::Folder(out))
+        Ok(output)
+    }
+
+    fn files(dir: &Path, name: &str) -> [PathBuf; 2] {
+        [
+            dir.join(format!("{name}.json")),
+            dir.join(format!("{name}.md")),
+        ]
     }
 
     /// Writes `<name>.json` and `<name>.md`, returning their paths; on stdout, the JSON only.
@@ -167,6 +188,7 @@ impl Output {
                 Ok(Vec::new())
             }
             Self::Folder(dir) => {
+                let [json_file, md_file] = Self::files(dir, name);
                 let write = |file: PathBuf, bytes: &[u8]| {
                     std::fs::create_dir_all(dir)
                         .and_then(|()| write_atomic(&file, bytes))
@@ -174,47 +196,43 @@ impl Output {
                         .map_err(|source| DiagnoseError::Write { path: file, source })
                 };
                 Ok(vec![
-                    write(dir.join(format!("{name}.json")), json.as_bytes())?,
-                    write(dir.join(format!("{name}.md")), markdown.as_bytes())?,
+                    write(json_file, json.as_bytes())?,
+                    write(md_file, markdown.as_bytes())?,
                 ])
             }
         }
     }
 }
 
-/// `path` made absolute and lexically normalized, symlinks resolved where the path exists:
-/// the output folder may not exist yet, so its nearest existing ancestor is canonicalized.
-fn absolute(path: &Path) -> PathBuf {
+/// `path` as the filesystem will reach it: its nearest existing ancestor canonicalized (every
+/// symlink and `..` in it followed in order), then the rest, which may name only new files and
+/// folders, never `.` or `..`.
+pub fn resolved(path: &Path) -> Result<PathBuf, DiagnoseError> {
+    let bad = |why: &str| DiagnoseError::Usage(format!("{}: {why}", path.display()));
     let joined = match path.is_absolute() {
         true => path.to_owned(),
-        false => std::env::current_dir().unwrap_or_default().join(path),
+        false => std::env::current_dir()
+            .map_err(|_| bad("no current folder to resolve it from"))?
+            .join(path),
     };
-    let mut normal = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            Component::ParentDir => {
-                normal.pop();
-            }
-            Component::CurDir => {}
-            c => normal.push(c),
-        }
-    }
-    let mut existing = normal.as_path();
+    let mut existing = joined.as_path();
     let mut rest = Vec::new();
-    while !existing.exists() {
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
+    // `symlink_metadata`: a dangling link exists, so it is canonicalized (and refused) rather
+    // than written through.
+    while existing.symlink_metadata().is_err() {
+        match (existing.parent(), existing.components().next_back()) {
+            (Some(parent), Some(Component::Normal(name))) => {
                 rest.push(name.to_owned());
                 existing = parent;
             }
-            _ => return normal,
+            _ => return Err(bad("a new part of the path is `.` or `..`")),
         }
     }
     let mut resolved = existing
         .canonicalize()
-        .unwrap_or_else(|_| existing.to_owned());
+        .map_err(|e| bad(&format!("cannot resolve it: {e}")))?;
     resolved.extend(rest.iter().rev());
-    resolved
+    Ok(resolved)
 }
 
 /// A rate with a zero denominator is 0: an empty corpus has nothing to report, not NaN.
@@ -236,17 +254,53 @@ mod tests {
         for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "./a"] {
             assert!(RepoPath::try_from(bad.to_owned()).is_err(), "{bad}");
         }
-        let p = RepoPath::try_from("a/b/c.md".to_owned()).unwrap();
-        assert_eq!(p.sibling("../d").unwrap().as_str(), "a/d");
-        assert!(p.sibling("../../../x").is_none());
+    }
+
+    fn guard(out: PathBuf, checkouts: &[&Path], inputs: &[&Path], outputs: &[&Path]) -> bool {
+        let paths = Paths {
+            checkouts,
+            inputs,
+            outputs,
+        };
+        Output::new(Some(out), "r", &paths).is_ok()
     }
 
     #[test]
     fn an_output_folder_inside_an_audited_checkout_is_refused() {
         let repo = tempfile::tempdir().unwrap();
-        let inside = repo.path().join("nested/out");
-        assert!(Output::new(Some(inside), &[repo.path()]).is_err());
         let elsewhere = tempfile::tempdir().unwrap();
-        assert!(Output::new(Some(elsewhere.path().join("out")), &[repo.path()]).is_ok());
+        assert!(!guard(
+            repo.path().join("nested/out"),
+            &[repo.path()],
+            &[],
+            &[]
+        ));
+        assert!(guard(
+            elsewhere.path().join("out"),
+            &[repo.path()],
+            &[],
+            &[]
+        ));
+        // `link/..` is the checkout, as the filesystem follows it, not `elsewhere`.
+        std::fs::create_dir(repo.path().join("sub")).unwrap();
+        std::os::unix::fs::symlink(repo.path().join("sub"), elsewhere.path().join("link")).unwrap();
+        assert!(!guard(
+            elsewhere.path().join("link/../reports"),
+            &[repo.path()],
+            &[],
+            &[]
+        ));
+        assert!(!guard(elsewhere.path().join("new/../x"), &[], &[], &[]));
+    }
+
+    #[test]
+    fn a_report_never_replaces_an_input_or_another_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("r.json");
+        std::fs::write(&input, "{}").unwrap();
+        assert!(!guard(dir.path().to_owned(), &[], &[&input], &[]));
+        let sheet = resolved(&dir.path().join("out/r.md")).unwrap();
+        assert!(!guard(dir.path().join("out"), &[], &[], &[&sheet]));
+        assert!(guard(dir.path().join("out"), &[], &[&input], &[]));
     }
 }

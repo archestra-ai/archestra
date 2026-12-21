@@ -13,13 +13,15 @@ const NEGATION_REACH: usize = 4;
 pub fn own_words(text: &str) -> String {
     let mut kept = Vec::new();
     let mut pasted = false;
-    let mut fence: Option<&str> = None;
+    // The open fence's character and length: only a line of at least as many closes it.
+    let mut fence: Option<(char, usize)> = None;
     for line in text.lines() {
         let t = line.trim_start();
         match (pasted, fence) {
             (true, _) => pasted = !line.contains("</pasted_content>"),
-            (false, Some(open)) => {
-                if t.starts_with(open) {
+            (false, Some((mark, len))) => {
+                let t = t.trim_end();
+                if t.len() >= len && t.chars().all(|c| c == mark) {
                     fence = None;
                 }
             }
@@ -27,7 +29,8 @@ pub fn own_words(text: &str) -> String {
                 pasted = !line.contains("</pasted_content>");
             }
             (false, None) if t.starts_with("```") || t.starts_with("~~~") => {
-                fence = Some(&t[..3]);
+                let mark = if t.starts_with('`') { '`' } else { '~' };
+                fence = Some((mark, t.chars().take_while(|c| *c == mark).count()));
             }
             (false, None) if t.starts_with('>') => {}
             (false, None) => kept.push(line),
@@ -61,9 +64,11 @@ pub fn find(haystack: &[String], phrase: &[String]) -> Option<usize> {
 
 /// Whether a negator comes shortly before word `at`.
 pub fn negated(words: &[String], at: usize) -> bool {
-    words[at.saturating_sub(NEGATION_REACH)..at]
-        .iter()
-        .any(|w| NEGATORS.contains(&w.as_str()))
+    any_negator(&words[at.saturating_sub(NEGATION_REACH)..at])
+}
+
+pub fn any_negator(words: &[String]) -> bool {
+    words.iter().any(|w| NEGATORS.contains(&w.as_str()))
 }
 
 /// A sentence of a text, and whether it asks rather than states.
@@ -111,6 +116,8 @@ mod tests {
         let text = "mine\n<pasted_content>\nlater todo\n</pasted_content>\n```\ngive up\n```\n> defer\nalso mine";
         assert_eq!(own_words(text), "mine\nalso mine");
         assert_eq!(own_words("a\n<pasted_content>\nnever closed"), "a");
+        let four = "mine\n````\n```\ndefer this\n```\n````\nalso mine";
+        assert_eq!(own_words(four), "mine\nalso mine");
     }
 
     #[test]

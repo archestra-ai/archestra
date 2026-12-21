@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use nocturne_core::sha256_hex;
 use serde::{Deserialize, Serialize};
 
-use super::git::{Checkout, Commit, Resolved, Tree};
+use super::git::{Checkout, Commit, Resolved, Tree, Walk};
 use super::{DiagnoseError, RepoPath};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -239,97 +239,139 @@ impl Audit<'_> {
         manifest: &Manifest,
         tree: &Tree,
     ) -> Result<Passage, DiagnoseError> {
-        let unknown = |why: &str| Ok(Passage::Gone(Outcome::Unknown(why.to_owned())));
-        if entry.repo != self.repo {
-            return unknown("the entry is for another repository than this checkout");
-        }
-        let anchor = entry.passage_anchor.as_str();
-        if anchor.trim().is_empty() {
-            return unknown("the passage anchor is empty");
-        }
-        if let Some(hash) = &entry.passage_hash
-            && !hash.eq_ignore_ascii_case(&sha256_hex(anchor.as_bytes()))
-        {
-            return unknown("the passage hash does not match its anchor");
-        }
-        let landed = match &entry.landed {
-            Landed::DeviceState(_) => {
-                return unknown("landed as device state: no commit of this repository records it");
-            }
-            Landed::Commit(rev) => match self.checkout.commit(rev) {
-                Some(landed) => landed,
-                None => return unknown("the landed commit is not in this checkout"),
-            },
+        let landed = match self.landing(entry)? {
+            Ok(landed) => landed,
+            Err(why) => return Ok(Passage::Gone(Outcome::Unknown(why.to_owned()))),
         };
-        if !self.checkout.is_ancestor(&landed, self.commit)? {
-            return unknown("the landed commit is not reachable from the pinned commit");
-        }
-        let landed_tree = self.checkout.tree(&landed)?;
-        let at_landing = self.checkout.read(&landed_tree, &entry.path)?;
-        if !at_landing.is_some_and(|text| text.contains(anchor)) {
-            return unknown("the passage is not in its file at the landed commit");
-        }
+        let anchor = entry.passage_anchor.as_str();
         let in_file = self
             .checkout
             .read(tree, &entry.path)?
             .map_or(0, |text| text.matches(anchor).count());
-        let elsewhere = match tree.resolve(self.checkout, &entry.path)? {
-            Resolved::File(own) => self
-                .checkout
-                .files_containing(self.commit, tree, anchor)?
-                .into_iter()
-                .filter(|p| *p != own)
-                .count(),
-            _ => self
-                .checkout
-                .files_containing(self.commit, tree, anchor)?
-                .len(),
-        };
-        Ok(match (in_file, elsewhere) {
-            (1, _) => match self.removed_since(entry, &landed)? {
+        Ok(match in_file {
+            1 => match self.removed_since(entry, &landed, tree)? {
                 true => Passage::Gone(Outcome::Reintroduced),
                 false => Passage::Surviving,
             },
-            (0, 0) => Passage::Gone(self.why_absent(entry, manifest, &landed)?),
+            0 => {
+                let elsewhere = self.checkout.files_containing(self.commit, tree, anchor)?;
+                match elsewhere.is_empty() {
+                    true => Passage::Gone(self.why_absent(entry, manifest, &landed, tree)?),
+                    false => Passage::Gone(Outcome::MovedOrAmbiguous),
+                }
+            }
             _ => Passage::Gone(Outcome::MovedOrAmbiguous),
         })
     }
 
-    /// Whether some commit between landing and the pin had the passage out of its file.
-    fn removed_since(&self, entry: &Entry, landed: &Commit) -> Result<bool, DiagnoseError> {
-        for commit in self.checkout.changes(landed, self.commit, &[&entry.path])? {
-            let tree = self.checkout.tree(&commit)?;
-            let kept = self
-                .checkout
-                .read(&tree, &entry.path)?
-                .is_some_and(|text| text.contains(&entry.passage_anchor));
-            if !kept {
+    /// The commit the entry's passage landed at, if its provenance checks out: this
+    /// repository, a pinned anchor, a commit the pin's history reaches, the passage in its file
+    /// there.
+    fn landing(&self, entry: &Entry) -> Result<Result<Commit, &'static str>, DiagnoseError> {
+        if entry.repo != self.repo {
+            return Ok(Err(
+                "the entry is for another repository than this checkout",
+            ));
+        }
+        let anchor = entry.passage_anchor.as_str();
+        if anchor.trim().is_empty() {
+            return Ok(Err("the passage anchor is empty"));
+        }
+        if let Some(hash) = &entry.passage_hash
+            && !hash.eq_ignore_ascii_case(&sha256_hex(anchor.as_bytes()))
+        {
+            return Ok(Err("the passage hash does not match its anchor"));
+        }
+        let landed = match &entry.landed {
+            Landed::DeviceState(_) => {
+                return Ok(Err(
+                    "landed as device state: no commit of this repository records it",
+                ));
+            }
+            Landed::Commit(rev) => match self.checkout.commit(rev) {
+                Some(landed) => landed,
+                None => return Ok(Err("the landed commit is not in this checkout")),
+            },
+        };
+        if !self.checkout.is_ancestor(&landed, self.commit)? {
+            return Ok(Err(
+                "the landed commit is not reachable from the pinned commit",
+            ));
+        }
+        // The file itself first; only a path through a symlink needs the commit's whole tree.
+        let there = match self.checkout.show(&landed, &entry.path)? {
+            Some(text) if text.contains(anchor) => true,
+            _ => {
+                let landed_tree = self.checkout.tree(&landed)?;
+                self.checkout
+                    .read(&landed_tree, &entry.path)?
+                    .is_some_and(|text| text.contains(anchor))
+            }
+        };
+        Ok(match there {
+            true => Ok(landed),
+            false => Err("the passage is not in its file at the landed commit"),
+        })
+    }
+
+    /// Whether some commit descending from the landing had the passage out of its file: the
+    /// entry's path and, behind a symlink, the file it points to at the pin.
+    fn removed_since(
+        &self,
+        entry: &Entry,
+        landed: &Commit,
+        tree: &Tree,
+    ) -> Result<bool, DiagnoseError> {
+        let file = match tree.resolve(self.checkout, &entry.path)? {
+            Resolved::File(file) => file,
+            _ => entry.path.clone(),
+        };
+        let paths = [&entry.path, &file];
+        for commit in self
+            .checkout
+            .changes(landed, self.commit, &paths, Walk::Descendants)?
+        {
+            let text = match self.checkout.show(&commit, &file)? {
+                Some(text) => Some(text),
+                None => self.checkout.show(&commit, &entry.path)?,
+            };
+            if !text.is_some_and(|text| text.contains(&entry.passage_anchor)) {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    /// A revert names the landing commit; a superseding entry names this one. Neither: absent.
+    /// A revert names the landing commit; a superseding entry of this repository, itself
+    /// landed and present at the pin, names this one. Neither: absent.
     fn why_absent(
         &self,
         entry: &Entry,
         manifest: &Manifest,
         landed: &Commit,
+        tree: &Tree,
     ) -> Result<Outcome, DiagnoseError> {
         if let Some(by) = self.checkout.revert_of(landed, self.commit)? {
             return Ok(Outcome::Reverted { by });
         }
-        let superseding = manifest
+        let mut successors: Vec<&Entry> = manifest
             .entries
             .iter()
             .filter(|e| e.supersedes.contains(&entry.id))
-            .map(|e| e.id.clone())
-            .min();
-        Ok(match superseding {
-            Some(by) => Outcome::Superseded { by },
-            None => Outcome::Absent,
-        })
+            .collect();
+        successors.sort_by(|a, b| a.id.cmp(&b.id));
+        for successor in successors {
+            let present = self
+                .checkout
+                .read(tree, &successor.path)?
+                .is_some_and(|text| text.contains(&successor.passage_anchor));
+            if present && self.landing(successor)?.is_ok() {
+                return Ok(Outcome::Superseded {
+                    by: successor.id.clone(),
+                });
+            }
+        }
+        Ok(Outcome::Absent)
     }
 }
 
@@ -432,15 +474,24 @@ impl Witnesses<'_> {
                 Verdict::Unknown(SELF_WITNESS.into())
             }
             Resolved::File(_) => Verdict::Holds,
-            Resolved::Dir(dir) => match self
-                .tree
-                .files_under(&dir)
-                .any(|f| !self.excluded.contains(f))
-            {
+            Resolved::Dir(dir) => match self.independent_file_under(&dir)? {
                 true => Verdict::Holds,
                 false => Verdict::Unknown(SELF_WITNESS.into()),
             },
         })
+    }
+
+    /// Whether the folder holds a file that is not guidance once its symlinks are followed: an
+    /// alias of the rule in a folder of its own is no witness to the folder.
+    fn independent_file_under(&self, dir: &RepoPath) -> Result<bool, DiagnoseError> {
+        for path in self.tree.files_under(dir) {
+            if let Resolved::File(file) = self.tree.resolve(self.checkout, path)?
+                && !self.excluded.contains(&file)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// `judge` on the text of the regular file `raw` names, unless that file is guidance.
@@ -852,5 +903,87 @@ mod tests {
             (serde_json::to_string(&report).unwrap(), markdown(&report))
         };
         assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn a_binary_copy_of_the_rule_is_no_witness() {
+        let (repo, landed) = seeded();
+        repo.write("docs/rule.bin", &format!("\0{RULE}\npnpm check:lint\n"));
+        repo.commit("binary copy", "2025-02-03");
+        let premise = serde_json::json!([{"kind": "token_in_file", "path": "docs/rule.bin", "token": "check:lint"}]);
+        let report = audit(&repo, vec![entry("r1", "AGENTS.md", &landed, premise)]);
+        assert_eq!(
+            only(&report).premises[0].verdict,
+            Verdict::Unknown(SELF_WITNESS.into())
+        );
+    }
+
+    #[test]
+    fn a_folder_holding_only_an_alias_of_the_rule_is_no_witness() {
+        let (repo, landed) = seeded();
+        repo.link("rules/alias.md", "../AGENTS.md");
+        repo.commit("alias folder", "2025-02-03");
+        let premise = serde_json::json!([{"kind": "path_exists", "path": "rules"}]);
+        let report = audit(&repo, vec![entry("r1", "AGENTS.md", &landed, premise)]);
+        assert_eq!(
+            only(&report).premises[0].verdict,
+            Verdict::Unknown(SELF_WITNESS.into())
+        );
+    }
+
+    #[test]
+    fn a_passage_removed_and_restored_behind_an_alias_is_reintroduced() {
+        let (repo, _) = seeded();
+        repo.link("CLAUDE.md", "AGENTS.md");
+        let landed = repo.commit("alias", "2025-02-02");
+        repo.write("AGENTS.md", "# Rules\n");
+        repo.commit("drop", "2025-02-03");
+        repo.write("AGENTS.md", &format!("# Rules\n\n{RULE}\n"));
+        repo.commit("restore", "2025-02-04");
+        let report = audit(
+            &repo,
+            vec![entry("r1", "CLAUDE.md", &landed, serde_json::json!([]))],
+        );
+        assert_eq!(only(&report).outcome, Outcome::Reintroduced);
+    }
+
+    #[test]
+    fn a_side_branch_forked_before_landing_is_no_removal() {
+        // The merge keeps both edits, so history walks the side branch too: its commit never
+        // had the rule, yet it is no removal of a rule that landed after it forked.
+        let filler = "a\nb\nc\nd\ne\nf\n";
+        let repo = Repo::new();
+        repo.write("AGENTS.md", &format!("# Rules\n\n{filler}end\n"));
+        repo.commit("base", "2025-01-30");
+        repo.git(&["checkout", "-q", "-b", "side"], "2025-01-31");
+        repo.write("AGENTS.md", &format!("# Rules\n\n{filler}side end\n"));
+        repo.commit("side edit", "2025-01-31");
+        repo.git(&["checkout", "-q", "main"], "2025-02-01");
+        repo.write("AGENTS.md", &format!("# Rules\n\n{RULE}\n\n{filler}end\n"));
+        let landed = repo.commit("land", "2025-02-01");
+        repo.git(&["merge", "-q", "--no-edit", "side"], "2025-02-02");
+        let report = audit(
+            &repo,
+            vec![entry("r1", "AGENTS.md", &landed, serde_json::json!([]))],
+        );
+        assert_eq!(only(&report).outcome, Outcome::Valid);
+    }
+
+    #[test]
+    fn a_successor_that_has_not_landed_does_not_supersede() {
+        let (repo, landed) = seeded();
+        repo.write("AGENTS.md", "# Rules\n");
+        let gone = repo.commit("drop", "2025-02-03");
+        let mut successor = entry("r2", "AGENTS.md", &gone, serde_json::json!([]));
+        successor["passage_anchor"] = "Lint with `pnpm lint`.".into();
+        successor["supersedes"] = serde_json::json!(["r1"]);
+        let report = audit(
+            &repo,
+            vec![
+                entry("r1", "AGENTS.md", &landed, serde_json::json!([])),
+                successor,
+            ],
+        );
+        assert_eq!(report.entries[0].outcome, Outcome::Absent);
     }
 }

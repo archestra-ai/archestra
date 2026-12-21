@@ -12,10 +12,11 @@ use std::fmt::Write as _;
 
 use nocturne_core::{Problem, sha256_hex};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use super::loose_ends::Authorization;
 use super::rate;
-use super::text::{find, negated, own_words, words};
+use super::text::{any_negator, find, negated, own_words, words};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,8 +31,8 @@ pub struct SnapshotIn {
     pub revision: String,
     pub authorization: Authorization,
     /// `[{ordinal, text}]`, the person's prompts by their position in the whole session
-    /// (`[U<ordinal>]`). Left unparsed until the snapshot is authorized.
-    pub prompts: serde_json::Value,
+    /// (`[U<ordinal>]`). Raw JSON until the snapshot is authorized: a refused one is never parsed.
+    pub prompts: Box<RawValue>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -67,8 +68,13 @@ enum Snapshot {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("an authorized snapshot's prompts are not a list of {{ordinal, text}}: {0}")]
-pub struct BadSnapshot(serde_json::Error);
+pub enum BadSnapshot {
+    #[error("an authorized snapshot's prompts are not a list of {{ordinal, text}}: {0}")]
+    Prompts(serde_json::Error),
+    /// Two rows for one snapshot could carry two decisions: neither is taken.
+    #[error("{0} snapshot(s) appear more than once (same piece key and revision)")]
+    Repeated(usize),
+}
 
 /// Every class, in the report's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -114,6 +120,15 @@ pub struct Checker {
 
 impl Checker {
     pub fn new(input: Snapshots) -> Result<Self, BadSnapshot> {
+        let mut seen = std::collections::BTreeSet::new();
+        let repeated = input
+            .snapshots
+            .iter()
+            .filter(|s| !seen.insert((&s.piece_key, &s.revision)))
+            .count();
+        if repeated > 0 {
+            return Err(BadSnapshot::Repeated(repeated));
+        }
         let mut snapshots = BTreeMap::new();
         for s in input.snapshots {
             let key = SnapshotKey {
@@ -123,7 +138,7 @@ impl Checker {
             let snapshot = match s.authorization {
                 Authorization::Authorized => {
                     let prompts: Vec<PromptIn> =
-                        serde_json::from_value(s.prompts).map_err(BadSnapshot)?;
+                        serde_json::from_str(s.prompts.get()).map_err(BadSnapshot::Prompts)?;
                     Snapshot::Authorized(prompts.into_iter().map(|p| (p.ordinal, p.text)).collect())
                 }
                 _ => Snapshot::Refused,
@@ -179,7 +194,9 @@ struct Match {
 }
 
 /// Where `quote` sits in `prompt`, if it does: verbatim, or word for word with each `...`
-/// standing for any gap.
+/// standing for any gap. Misleading unless some placement lies in the person's own words with
+/// no negation just before it and none in a gap the quote elided ("Please ... deploy" of
+/// "Please do not deploy").
 fn matched(prompt: &str, quote: &str) -> Option<Match> {
     let exact = prompt.contains(quote);
     let segments: Vec<Vec<String>> = quote
@@ -188,26 +205,43 @@ fn matched(prompt: &str, quote: &str) -> Option<Match> {
         .map(words)
         .filter(|w| !w.is_empty())
         .collect();
-    let in_order = |haystack: &[String]| -> Option<usize> {
-        let mut from = 0;
-        let mut first = None;
-        for segment in &segments {
-            let at = from + find(&haystack[from..], segment)?;
-            first.get_or_insert(at);
-            from = at + segment.len();
-        }
-        first
-    };
     let all = words(prompt);
-    if !exact && in_order(&all).is_none() {
+    if !exact && placements(&all, &segments).next().is_none() {
         return None;
     }
     let own = words(&own_words(prompt));
-    let misleading = match in_order(&own) {
-        None => true,
-        Some(at) => negated(&own, at),
-    };
-    Some(Match { exact, misleading })
+    let faithful = placements(&own, &segments).any(|spans| {
+        let before = spans
+            .first()
+            .is_some_and(|(start, _)| !negated(&own, *start));
+        let gaps = spans.windows(2).all(|w| !any_negator(&own[w[0].1..w[1].0]));
+        before && gaps
+    });
+    Some(Match {
+        exact,
+        misleading: !faithful,
+    })
+}
+
+/// Every placement of `segments` in order: each start of the first, the rest placed at their
+/// next occurrence after it; each as the segments' `(start, end)` word spans.
+fn placements<'a>(
+    haystack: &'a [String],
+    segments: &'a [Vec<String>],
+) -> impl Iterator<Item = Vec<(usize, usize)>> + 'a {
+    (0..haystack.len()).filter_map(move |start| {
+        let (first, rest) = segments.split_first()?;
+        if !haystack[start..].starts_with(first) {
+            return None;
+        }
+        let mut spans = vec![(start, start + first.len())];
+        for segment in rest {
+            let from = spans.last()?.1;
+            let at = from + find(&haystack[from..], segment)?;
+            spans.push((at, at + segment.len()));
+        }
+        Some(spans)
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -227,12 +261,14 @@ pub struct Report {
     pub refused_snapshots: usize,
     pub counts: BTreeMap<QuoteClass, usize>,
     pub rates: BTreeMap<QuoteClass, f64>,
-    /// Matches and misses alike, picked by a hash of their key: the same on every run.
+    /// Matches and misses alike, picked by a hash of their key: the same on every run. Only
+    /// problems of authorized snapshots are sampled.
     pub samples: BTreeMap<QuoteClass, Vec<Sample>>,
 }
 
 pub fn check(checker: &Checker, records: &Records, per_class: usize) -> Report {
-    let mut classified: BTreeMap<QuoteClass, Vec<(String, Sample)>> = BTreeMap::new();
+    let mut counts: BTreeMap<QuoteClass, usize> = CLASSES.iter().map(|c| (*c, 0)).collect();
+    let mut sampled: BTreeMap<QuoteClass, Vec<(String, Sample)>> = BTreeMap::new();
     for record in &records.records {
         let key = SnapshotKey {
             piece_key: record.piece_key.clone(),
@@ -240,19 +276,16 @@ pub fn check(checker: &Checker, records: &Records, per_class: usize) -> Report {
         };
         for problem in &record.problems {
             let class = checker.classify(&key, problem);
+            *counts.entry(class).or_default() += 1;
+            // Only a problem of an authorized snapshot may show its words: a refused or missing
+            // snapshot's quotes are counted, never displayed.
+            let Some(Snapshot::Authorized(prompts)) = checker.snapshots.get(&key) else {
+                continue;
+            };
             let order = sha256_hex(
                 format!("{}\0{}\0{}", key.piece_key, key.revision, problem.id).as_bytes(),
             );
-            let cited_text = match checker.snapshots.get(&key) {
-                Some(Snapshot::Authorized(prompts)) => problem
-                    .prompts
-                    .iter()
-                    .filter_map(|n| prompts.get(n))
-                    .map(|t| t.chars().take(SAMPLE_PROMPT_CHARS).collect())
-                    .collect(),
-                Some(Snapshot::Refused) | None => Vec::new(),
-            };
-            classified.entry(class).or_default().push((
+            sampled.entry(class).or_default().push((
                 order,
                 Sample {
                     piece_key: key.piece_key.clone(),
@@ -260,21 +293,22 @@ pub fn check(checker: &Checker, records: &Records, per_class: usize) -> Report {
                     problem: problem.id.clone(),
                     quote: problem.quote.clone(),
                     cited: problem.prompts.clone(),
-                    cited_text,
+                    cited_text: problem
+                        .prompts
+                        .iter()
+                        .filter_map(|n| prompts.get(n))
+                        .map(|t| t.chars().take(SAMPLE_PROMPT_CHARS).collect())
+                        .collect(),
                 },
             ));
         }
     }
-    let problems = classified.values().map(Vec::len).sum();
-    let counts: BTreeMap<QuoteClass, usize> = CLASSES
-        .iter()
-        .map(|c| (*c, classified.get(c).map_or(0, Vec::len)))
-        .collect();
+    let problems = counts.values().sum();
     let rates = counts
         .iter()
         .map(|(c, n)| (*c, rate(*n, problems)))
         .collect();
-    let samples = classified
+    let samples = sampled
         .into_iter()
         .map(|(class, mut rows)| {
             rows.sort_by(|a, b| a.0.cmp(&b.0));
@@ -472,5 +506,66 @@ mod tests {
             serde_json::to_string(&report).unwrap() + &markdown(&report),
             serde_json::to_string(&again).unwrap() + &markdown(&again)
         );
+    }
+
+    #[test]
+    fn an_elided_negation_is_misleading() {
+        let input: Snapshots = serde_json::from_value(json!({"snapshots": [{
+            "piece_key": "s1", "revision": "r1", "authorization": "authorized",
+            "prompts": [
+                {"ordinal": 1, "text": "Please do not deploy to production on Fridays."},
+                {"ordinal": 2, "text": "Never run the seed script. Okay, run the seed script now."},
+            ],
+        }]}))
+        .unwrap();
+        let c = Checker::new(input).unwrap();
+        assert_eq!(
+            class(&c, "Please ... deploy to production", &[1]),
+            QuoteClass::ContextuallyMisleading
+        );
+        // A negated first occurrence does not hide a faithful later one.
+        assert_eq!(
+            class(&c, "run the seed script", &[2]),
+            QuoteClass::ExactMatch
+        );
+    }
+
+    #[test]
+    fn a_snapshot_listed_twice_is_refused() {
+        let snapshot = json!({"piece_key": "s", "revision": "r", "authorization": "authorized", "prompts": []});
+        let input: Snapshots =
+            serde_json::from_value(json!({"snapshots": [snapshot.clone(), snapshot]})).unwrap();
+        assert!(matches!(Checker::new(input), Err(BadSnapshot::Repeated(1))));
+    }
+
+    #[test]
+    fn quotes_of_refused_or_missing_snapshots_are_counted_never_shown() {
+        let records: Records = serde_json::from_value(json!({"records": [
+            {"piece_key": "gone", "revision": "r", "problems": [
+                {"id": "p1", "what": "", "quote": "CANARY words of a missing piece", "skill": "", "needed": "", "prompts": [0]},
+            ]},
+        ]}))
+        .unwrap();
+        let report = check(&checker("withdrawn"), &records, 5);
+        assert_eq!(report.counts[&QuoteClass::UnverifiableSource], 1);
+        let out = serde_json::to_string(&report).unwrap() + &markdown(&report);
+        assert!(!out.contains("CANARY"));
+    }
+
+    #[test]
+    fn samples_are_picked_by_hash_whatever_the_input_order() {
+        let c = checker("authorized");
+        let problem = |id: &str| json!({"id": id, "what": "", "quote": "made up words entirely here", "skill": "", "needed": "", "prompts": [3]});
+        let pick = |order: [&str; 2]| {
+            let records: Records = serde_json::from_value(json!({"records": [
+                {"piece_key": "s1", "revision": "r1", "problems": [problem(order[0]), problem(order[1])]},
+            ]}))
+            .unwrap();
+            let report = check(&c, &records, 1);
+            let samples = &report.samples[&QuoteClass::NotFound];
+            assert_eq!(samples.len(), 1);
+            samples[0].problem.clone()
+        };
+        assert_eq!(pick(["p1", "p2"]), pick(["p2", "p1"]));
     }
 }

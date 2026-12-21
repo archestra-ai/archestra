@@ -8,7 +8,7 @@ use nocturne_core::corpus::Day;
 
 use super::git::Checkout;
 use super::loose_ends::{self, History, OwnerId, Scope, TenantId};
-use super::{DiagnoseError, Output, drift, quotes, read_json, shadow};
+use super::{DiagnoseError, Output, Paths, drift, quotes, read_json, resolved, shadow};
 use crate::artifacts::write_atomic;
 
 fn day(raw: &str) -> Result<Day, String> {
@@ -129,23 +129,13 @@ pub fn run(command: Diagnose) -> ExitCode {
             export_shadow_sheet,
             run_report,
             blind,
-        } => run_quotes(&records, &snapshots, samples, out).and_then(|written| {
-            match (export_shadow_sheet, run_report) {
-                (Some(path), Some(report)) => {
-                    let sheet = shadow::sheet(&read_json(&report)?, blind);
-                    let json = serde_json::to_string_pretty(&sheet)
-                        .map_err(|e| DiagnoseError::Usage(e.to_string()))?
-                        + "\n";
-                    write_atomic(&path, json.as_bytes()).map_err(|source| {
-                        DiagnoseError::Write {
-                            path: path.clone(),
-                            source,
-                        }
-                    })?;
-                    Ok(written.into_iter().chain([path]).collect())
-                }
-                _ => Ok(written),
-            }
+        } => run_quotes(QuotesArgs {
+            records,
+            snapshots,
+            samples,
+            out,
+            shadow: export_shadow_sheet.zip(run_report),
+            blind,
         }),
     };
     match result {
@@ -174,9 +164,17 @@ fn run_drift(
     manifest: &Path,
     out: Option<PathBuf>,
 ) -> Result<Vec<PathBuf>, DiagnoseError> {
-    let output = Output::new(out, &[repo])?;
-    let manifest: drift::Manifest = read_json(manifest)?;
     let checkout = Checkout::open(repo)?;
+    let output = Output::new(
+        out,
+        "drift",
+        &Paths {
+            checkouts: &[checkout.root()],
+            inputs: &[manifest],
+            outputs: &[],
+        },
+    )?;
+    let manifest: drift::Manifest = read_json(manifest)?;
     let commit = checkout
         .commit(commit)
         .ok_or_else(|| DiagnoseError::Usage(format!("--commit {commit} names no commit")))?;
@@ -207,19 +205,32 @@ fn run_loose_ends(args: LooseEndsArgs) -> Result<Vec<PathBuf>, DiagnoseError> {
             "--eval-window-end is before --cutoff".into(),
         ));
     }
-    let checkouts: Vec<&Path> = args.repo.iter().map(PathBuf::as_path).collect();
-    let output = Output::new(args.out, &checkouts)?;
+    let checkout = args.repo.as_deref().map(Checkout::open).transpose()?;
+    let checkouts: Vec<&Path> = checkout.iter().map(Checkout::root).collect();
+    let output = Output::new(
+        args.out,
+        "loose-ends",
+        &Paths {
+            checkouts: &checkouts,
+            inputs: &[&args.pieces],
+            outputs: &[],
+        },
+    )?;
     let input: loose_ends::Pieces = read_json(&args.pieces)?;
     let gated =
-        loose_ends::gate(input, &args.scope).map_err(|e| DiagnoseError::Usage(e.to_string()))?;
-    let checkout = args.repo.as_deref().map(Checkout::open).transpose()?;
+        loose_ends::gate(input, args.scope).map_err(|e| DiagnoseError::Usage(e.to_string()))?;
+    // One checkout is one repository's history: it says nothing about another partition's.
+    if checkout.is_some() && gated.repos() > 1 {
+        return Err(DiagnoseError::Usage(
+            "--repo follows one repository, but the authorized pieces span several; filter the input to one repository".into(),
+        ));
+    }
     let history = checkout
         .as_ref()
-        .map(|c| History::new(c, &args.repo_ref, args.scope.cutoff, args.eval_window_end))
+        .map(|c| History::new(c, &args.repo_ref, gated.cutoff(), args.eval_window_end))
         .transpose()?;
     let report = loose_ends::diagnose(
         &gated,
-        &args.scope,
         &loose_ends::Options {
             include_quotes: args.include_quotes,
             history: history.as_ref(),
@@ -229,15 +240,52 @@ fn run_loose_ends(args: LooseEndsArgs) -> Result<Vec<PathBuf>, DiagnoseError> {
     output.emit("loose-ends", &report, &loose_ends::markdown(&report))
 }
 
-fn run_quotes(
-    records: &Path,
-    snapshots: &Path,
+struct QuotesArgs {
+    records: PathBuf,
+    snapshots: PathBuf,
     samples: usize,
     out: Option<PathBuf>,
-) -> Result<Vec<PathBuf>, DiagnoseError> {
-    let output = Output::new(out, &[])?;
-    let checker = quotes::Checker::new(read_json(snapshots)?)
+    /// The sheet's path, and the run report it is made from.
+    shadow: Option<(PathBuf, PathBuf)>,
+    blind: bool,
+}
+
+fn run_quotes(args: QuotesArgs) -> Result<Vec<PathBuf>, DiagnoseError> {
+    let sheet_path = args
+        .shadow
+        .as_ref()
+        .map(|(sheet, _)| resolved(sheet))
+        .transpose()?;
+    let mut inputs: Vec<&Path> = vec![&args.records, &args.snapshots];
+    inputs.extend(args.shadow.as_ref().map(|(_, report)| report.as_path()));
+    let output = Output::new(
+        args.out,
+        "quotes",
+        &Paths {
+            checkouts: &[],
+            inputs: &inputs,
+            outputs: &sheet_path.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        },
+    )?;
+    let checker = quotes::Checker::new(read_json(&args.snapshots)?)
         .map_err(|e| DiagnoseError::Usage(e.to_string()))?;
-    let report = quotes::check(&checker, &read_json(records)?, samples);
-    output.emit("quotes", &report, &quotes::markdown(&report))
+    let report = quotes::check(&checker, &read_json(&args.records)?, args.samples);
+    let mut written = output.emit("quotes", &report, &quotes::markdown(&report))?;
+    let (Some(path), Some((_, run_report))) = (sheet_path, &args.shadow) else {
+        return Ok(written);
+    };
+    let sheet = shadow::sheet(&read_json(run_report)?, args.blind);
+    let json = serde_json::to_string_pretty(&sheet)
+        .map_err(|e| DiagnoseError::Usage(e.to_string()))?
+        + "\n";
+    write_atomic(&path, json.as_bytes()).map_err(|source| DiagnoseError::Write {
+        path: path.clone(),
+        source,
+    })?;
+    match output {
+        // stdout holds the report's JSON alone; the sheet's path goes beside it.
+        Output::Stdout => eprintln!("{}", path.display()),
+        Output::Folder(_) => written.push(path),
+    }
+    Ok(written)
 }

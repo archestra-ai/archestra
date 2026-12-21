@@ -2,7 +2,7 @@
 //! commit. Nothing here reads the working tree, so unsaved or uncommitted edits never reach a
 //! diagnostic, and nothing writes: optional locks are off, so not even the index is refreshed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,21 +33,34 @@ struct Answer {
 }
 
 impl Checkout {
+    /// The checkout whose worktree holds `dir`, at its top level: every query and the output
+    /// guard then see the whole repository, whichever folder of it was named.
     pub fn open(dir: &Path) -> Result<Self, DiagnoseError> {
-        let checkout = Self {
+        let probe = Self {
             dir: dir.to_owned(),
         };
-        checkout.ok(&["rev-parse", "--git-dir"])?;
-        Ok(checkout)
+        let top = probe.ok(&["rev-parse", "--show-toplevel"])?;
+        let top = String::from_utf8_lossy(&top).trim().to_owned();
+        Ok(Self {
+            dir: PathBuf::from(top),
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.dir
     }
 
     fn run(&self, args: &[&str]) -> Result<Answer, DiagnoseError> {
         let output = Command::new("git")
             .arg("-C")
             .arg(&self.dir)
+            // A file a person named is that file, never a glob over others.
+            .arg("--literal-pathspecs")
             .args(["-c", "core.quotepath=off"])
             .args(args)
             .env("GIT_OPTIONAL_LOCKS", "0")
+            // A local replacement object must not change what a commit id says.
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
@@ -114,20 +127,27 @@ impl Checkout {
     pub fn as_of(&self, rev: &Commit, day: Day) -> Result<Option<Commit>, DiagnoseError> {
         let end = (day.days_since(Day::of_unix_seconds(0)) + 1) * 86_400 - 1;
         let before = format!("--before=@{end}");
-        let out = self.ok(&["rev-list", "-1", &before, rev.as_str()])?;
+        // First parent only: a side branch's old commit merged after `day` was not there yet.
+        let out = self.ok(&["rev-list", "-1", "--first-parent", &before, rev.as_str()])?;
         let id = String::from_utf8_lossy(&out).trim().to_owned();
         Ok((!id.is_empty()).then_some(Commit(id)))
     }
 
     /// The commits after `from` up to `to` that changed any of `paths`, newest first.
+    /// `Walk::Descendants` keeps only commits that descend from `from`.
     pub fn changes(
         &self,
         from: &Commit,
         to: &Commit,
         paths: &[&RepoPath],
+        walk: Walk,
     ) -> Result<Vec<Commit>, DiagnoseError> {
         let range = format!("{}..{}", from.as_str(), to.as_str());
-        let mut args = vec!["rev-list", range.as_str(), "--"];
+        let mut args = vec!["rev-list"];
+        if walk == Walk::Descendants {
+            args.push("--ancestry-path");
+        }
+        args.extend([range.as_str(), "--"]);
         args.extend(paths.iter().map(|p| p.as_str()));
         Ok(lines(&self.ok(&args)?).map(Commit).collect())
     }
@@ -139,6 +159,16 @@ impl Checkout {
         let grep = format!("--grep=This reverts commit {}", landed.as_str());
         let out = self.ok(&["rev-list", "-1", "-F", &grep, &range])?;
         Ok(lines(&out).next().map(Commit))
+    }
+
+    /// The text of the file at exactly `path` in `commit`, no symlink followed.
+    pub fn show(&self, commit: &Commit, path: &RepoPath) -> Result<Option<String>, DiagnoseError> {
+        let spec = format!("{}:{}", commit.as_str(), path.as_str());
+        let answer = self.run(&["cat-file", "blob", &spec])?;
+        Ok(match answer.code {
+            Some(0) => Some(String::from_utf8_lossy(&answer.stdout).into_owned()),
+            _ => None,
+        })
     }
 
     pub fn tree(&self, commit: &Commit) -> Result<Tree, DiagnoseError> {
@@ -185,7 +215,8 @@ impl Checkout {
     }
 
     /// The regular files of `commit` holding `needle`, by a fixed-string search of the commit's
-    /// objects; a multi-line needle is searched by its first line, then confirmed whole.
+    /// objects, binary ones too (they are read as text elsewhere); a multi-line needle is searched
+    /// by its first line, then confirmed whole.
     pub fn files_containing(
         &self,
         commit: &Commit,
@@ -201,7 +232,7 @@ impl Checkout {
             "-l",
             "-z",
             "-F",
-            "-I",
+            "-a",
             "-e",
             first,
             commit.as_str(),
@@ -244,6 +275,12 @@ fn lines(out: &[u8]) -> impl Iterator<Item = String> + '_ {
         .map(str::to_owned)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    All,
+    Descendants,
+}
+
 #[derive(Debug)]
 enum Node {
     Blob(String),
@@ -271,37 +308,47 @@ pub enum Resolved {
 const SYMLINK_HOPS: usize = 40;
 
 impl Tree {
+    /// Follows `path` one component at a time, as the filesystem would: a symlink met on the
+    /// way is replaced by its target before any later `..` applies.
     pub fn resolve(&self, checkout: &Checkout, path: &RepoPath) -> Result<Resolved, DiagnoseError> {
-        let mut current = path.clone();
-        'hops: for _ in 0..SYMLINK_HOPS {
-            let parts: Vec<&str> = current.as_str().split('/').collect();
-            for end in 1..=parts.len() {
-                let prefix = RepoPath(parts[..end].join("/"));
-                let Some(Node::Symlink(oid)) = self.nodes.get(&prefix) else {
-                    continue;
-                };
-                let target = checkout.blob(oid)?;
-                let target = target.trim_end_matches('\n');
-                let Some(linked) = (!target.starts_with('/'))
-                    .then(|| prefix.sibling(target))
-                    .flatten()
-                else {
-                    return Ok(Resolved::Escapes);
-                };
-                let rest = &parts[end..];
-                current = match rest.is_empty() {
-                    true => linked,
-                    false => RepoPath(format!("{linked}/{}", rest.join("/"))),
-                };
-                continue 'hops;
+        let mut queue: VecDeque<String> = path.as_str().split('/').map(str::to_owned).collect();
+        let mut done: Vec<String> = Vec::new();
+        let mut hops = 0;
+        while let Some(part) = queue.pop_front() {
+            match part.as_str() {
+                "" | "." => {}
+                ".." => {
+                    if done.pop().is_none() {
+                        return Ok(Resolved::Escapes);
+                    }
+                }
+                name => {
+                    done.push(name.to_owned());
+                    let Some(Node::Symlink(oid)) = self.nodes.get(&RepoPath(done.join("/"))) else {
+                        continue;
+                    };
+                    hops += 1;
+                    let target = checkout.blob(oid)?;
+                    let target = target.trim_end_matches('\n');
+                    if hops > SYMLINK_HOPS || target.starts_with('/') {
+                        return Ok(Resolved::Escapes);
+                    }
+                    done.pop();
+                    for c in target.split('/').rev() {
+                        queue.push_front(c.to_owned());
+                    }
+                }
             }
-            return Ok(match self.nodes.get(&current) {
-                Some(_) => Resolved::File(current),
-                None if self.files_under(&current).next().is_some() => Resolved::Dir(current),
-                None => Resolved::Missing,
-            });
         }
-        Ok(Resolved::Escapes)
+        // The repository root itself is no file or folder a premise can name.
+        let Ok(current) = RepoPath::try_from(done.join("/")) else {
+            return Ok(Resolved::Escapes);
+        };
+        Ok(match self.nodes.get(&current) {
+            Some(_) => Resolved::File(current),
+            None if self.files_under(&current).next().is_some() => Resolved::Dir(current),
+            None => Resolved::Missing,
+        })
     }
 
     /// The entries under folder `dir`, at any depth.
@@ -343,6 +390,9 @@ pub(crate) mod fixture {
                 .args(["-c", "commit.gpgsign=false"])
                 .args(args)
                 .env("GIT_AUTHOR_DATE", &date)
+                // The machine's own git settings (merge.ff, hooks, signing) never shape a fixture.
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_COMMITTER_DATE", &date)
                 .output()
                 .unwrap();
@@ -407,6 +457,12 @@ mod tests {
         repo.link("CLAUDE.md", ".agents/skills/x/SKILL.md");
         repo.link("out", "../../etc");
         repo.link("abs", "/etc");
+        // `link/..` is `packages`, not the root: the link is followed before `..` applies.
+        repo.write("packages/sub/x", "");
+        repo.write("packages/pkg/package.json", "{}");
+        repo.write("pkg/package.json", "{}");
+        repo.link("link", "packages/sub");
+        repo.link("app", "link/../pkg");
         let id = repo.commit("links", "2025-01-02");
         let checkout = Checkout::open(repo.path()).unwrap();
         let tree = checkout.tree(&checkout.commit(&id).unwrap()).unwrap();
@@ -424,6 +480,10 @@ mod tests {
         assert_eq!(
             tree.resolve(&checkout, &path("abs/passwd")).unwrap(),
             Resolved::Escapes
+        );
+        assert_eq!(
+            tree.resolve(&checkout, &path("app/package.json")).unwrap(),
+            Resolved::File(path("packages/pkg/package.json"))
         );
         assert_eq!(
             tree.resolve(&checkout, &path(".claude/skills")).unwrap(),
@@ -450,5 +510,48 @@ mod tests {
             first
         );
         assert!(checkout.as_of(&head, day("2025-02-01")).unwrap().is_none());
+    }
+
+    #[test]
+    fn as_of_follows_first_parents_and_named_files_are_literal() {
+        let repo = Repo::new();
+        repo.write("src/i.ts", "1");
+        repo.write("src/[id].ts", "1");
+        repo.commit("base", "2025-03-01");
+        repo.git(&["checkout", "-q", "-b", "side"], "2025-03-02");
+        repo.write("side", "1");
+        // Newer than main's work and before the cutoff, but merged only after it.
+        repo.commit("side work", "2025-03-05");
+        repo.git(&["checkout", "-q", "main"], "2025-03-03");
+        repo.write("src/i.ts", "2");
+        let main = repo.commit("main work", "2025-03-03");
+        repo.git(&["merge", "-q", "--no-edit", "side"], "2025-03-20");
+        let checkout = Checkout::open(repo.path()).unwrap();
+        let head = checkout.commit("HEAD").unwrap();
+        let at = checkout
+            .as_of(&head, Day::try_from("2025-03-10").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(at.as_str(), main);
+        let base = checkout.commit("HEAD~1~1").unwrap();
+        let literal = path("src/[id].ts");
+        assert!(
+            checkout
+                .changes(&base, &head, &[&literal], Walk::All)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_folder_of_the_checkout_opens_the_whole_checkout() {
+        let repo = Repo::new();
+        repo.write("sub/a", "1");
+        repo.commit("a", "2025-03-01");
+        let checkout = Checkout::open(&repo.path().join("sub")).unwrap();
+        assert_eq!(
+            checkout.root().canonicalize().unwrap(),
+            repo.path().canonicalize().unwrap()
+        );
     }
 }

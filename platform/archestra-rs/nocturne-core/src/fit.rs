@@ -25,6 +25,7 @@ use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+use crate::protect::{END_MARKER, ProtectedBlocks, START_MARKER, keeps_blocks};
 use crate::weight::TokenBudget;
 
 /// The estimate's divisor: about four characters a token for English prose and code.
@@ -98,6 +99,14 @@ pub enum FitRejection {
     OverlapsAccepted { edit: usize },
     #[error("edit {edit} deletes or rewrites a protected procedure")]
     DeletesProtected { edit: usize },
+    #[error(
+        "edit {edit} touches a protected block (its marker lines included): anchor on lines outside it"
+    )]
+    TouchesProtectedBlock { edit: usize },
+    #[error(
+        "the changed file does not keep its protected blocks verbatim and in order: never add, move or unbalance protected markers or the fences around them"
+    )]
+    ProtectedBlocksChanged,
     #[error("edit {edit} rewrites too large a region to compare: split it into smaller edits")]
     EditTooLarge { edit: usize },
     #[error("{changed} changed tokens, the cap is {cap}")]
@@ -125,6 +134,11 @@ pub struct GrowthLimit {
     pub context_cap_tokens: Option<u32>,
 }
 
+/// Blocks given to [`TargetLedger::with_blocks`] that are not the marked blocks of its base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the protected blocks are not of this text")]
+pub struct BlocksNotOfBase;
+
 /// The edits accepted so far on one target file of a batch.
 #[derive(Clone, Debug)]
 pub struct TargetLedger {
@@ -133,6 +147,8 @@ pub struct TargetLedger {
     /// Byte offset where each line of the base starts.
     line_starts: Vec<usize>,
     protected: BTreeSet<usize>,
+    /// The marked blocks a capped file keeps verbatim; `None` where markers are not enforced.
+    blocks: Option<ProtectedBlocks>,
     context_cap: ContextCap,
     /// `max(B)` over the insights of the batch.
     batch_budget: TokenBudget,
@@ -161,15 +177,13 @@ impl TargetLedger {
         context_cap: ContextCap,
         batch_budget: TokenBudget,
     ) -> Self {
-        let line_starts = std::iter::once(0)
-            .chain(base.match_indices('\n').map(|(i, _)| i + 1))
-            .filter(|&i| i < base.len())
-            .collect();
+        let line_starts = line_starts(&base);
         let mut ledger = Self {
             base_chars: base.chars().count(),
             base,
             line_starts,
             protected: BTreeSet::new(),
+            blocks: None,
             context_cap,
             batch_budget,
             accepted: Vec::new(),
@@ -189,6 +203,39 @@ impl TargetLedger {
             .collect();
         ledger.protected = protected;
         ledger
+    }
+
+    /// Enforce `blocks`, parsed from this ledger's base: checked again here, so blocks of another
+    /// text never protect lines that merely look alike.
+    pub fn with_blocks(mut self, blocks: ProtectedBlocks) -> Result<Self, BlocksNotOfBase> {
+        let line = |i: usize| {
+            let text = &self.base[self.line_starts[i]..self.line_end(i)];
+            text.trim()
+        };
+        let mut after = 0;
+        for span in blocks.spans() {
+            let fits = *span.start() >= after
+                && span.start() < span.end()
+                && *span.end() < self.line_starts.len()
+                && line(*span.start()) == START_MARKER
+                && line(*span.end()) == END_MARKER;
+            if !fits {
+                return Err(BlocksNotOfBase);
+            }
+            after = span.end() + 1;
+        }
+        self.blocks = Some(blocks);
+        Ok(self)
+    }
+
+    /// The protected lines, legacy passages and marked blocks alike, counted from 1 and merged:
+    /// what the curator is shown it must keep.
+    pub fn protected_ranges(&self) -> (Vec<LineRange>, u32) {
+        let mut lines = self.protected.clone();
+        for span in self.blocks.iter().flat_map(ProtectedBlocks::spans) {
+            lines.extend(span.clone());
+        }
+        (line_ranges(&lines), saturate(lines.len()))
     }
 
     /// What the accepted proposals spent on this file so far.
@@ -225,7 +272,9 @@ impl TargetLedger {
 
         // One rendering, the one the pull request gets: what appends add is what they add to
         // it, separator newlines included.
-        let applied_chars = apply(&self.base, edits)?.text.chars().count();
+        let applied = apply(&self.base, edits)?.text;
+        self.check_blocks(edits, &applied)?;
+        let applied_chars = applied.chars().count();
         let appended = match edits.iter().any(|e| matches!(e, Edit::Append { .. })) {
             true => {
                 let replaces: Vec<Edit> = edits
@@ -295,6 +344,36 @@ impl TargetLedger {
         })
     }
 
+    fn touches_block(&self, span: &RangeInclusive<usize>) -> bool {
+        self.blocks
+            .iter()
+            .flat_map(ProtectedBlocks::spans)
+            .any(|block| overlaps(block, span))
+    }
+
+    /// Edits on a file with enforced blocks touch none of them, and `post`, the file they leave,
+    /// keeps them all; a replace whose anchor is not in the base once touches nothing here.
+    pub(crate) fn check_blocks(&self, edits: &[Edit], post: &str) -> Result<(), FitRejection> {
+        let Some(blocks) = &self.blocks else {
+            return Ok(());
+        };
+        for (index, edit) in edits.iter().enumerate() {
+            let Edit::Replace { anchor, with } = edit else {
+                continue;
+            };
+            let Ok(start) = locate(&self.base, anchor, index) else {
+                continue;
+            };
+            if self.touches_block(&self.rewrite(start, anchor, with).0) {
+                return Err(FitRejection::TouchesProtectedBlock { edit: index });
+            }
+        }
+        match keeps_blocks(&self.base, blocks, post) {
+            true => Ok(()),
+            false => Err(FitRejection::ProtectedBlocksChanged),
+        }
+    }
+
     fn line_of(&self, offset: usize) -> usize {
         self.line_starts.partition_point(|&s| s <= offset) - 1
     }
@@ -329,6 +408,9 @@ impl TargetLedger {
         };
         let start = locate(&self.base, anchor, index)?;
         let (span, old, new) = self.rewrite(start, anchor, with);
+        if self.touches_block(&span) {
+            return Err(FitRejection::TouchesProtectedBlock { edit: index });
+        }
         let too_large = FitRejection::EditTooLarge { edit: index };
         if span.clone().any(|line| self.protected.contains(&line)) {
             let first_line = *span.start();
@@ -391,6 +473,15 @@ impl TargetLedger {
         Ok(())
     }
 }
+/// Byte offset where each line of `text` starts: after every `\n` but a last one, so a file
+/// ending in a newline has no empty last line. The one line model of the fit and of protection.
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .filter(|&i| i < text.len())
+        .collect()
+}
+
 /// A file with a proposal's edits applied.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -588,16 +679,21 @@ pub fn changed_line_ranges(base: &str, edits: &[Edit]) -> Result<Vec<LineRange>,
         let first = *span.start();
         changed.extend(span.filter(|line| !kept.contains(&(line - first))));
     }
+    Ok(line_ranges(&changed))
+}
+
+/// Lines counted from 0, as merged ranges counted from 1.
+fn line_ranges(lines: &BTreeSet<usize>) -> Vec<LineRange> {
     let mut ranges: Vec<LineRange> = Vec::new();
-    for line in changed {
-        // The ledger counts lines from 0; git, from 1.
+    for &line in lines {
+        // The ledger counts lines from 0; git and the curator's `read_file`, from 1.
         let at = NonZeroU32::MIN.saturating_add(saturate(line));
         match ranges.last_mut() {
             Some(last) if last.end.get().checked_add(1) == Some(at.get()) => last.end = at,
             _ => ranges.push(LineRange { start: at, end: at }),
         }
     }
-    Ok(ranges)
+    ranges
 }
 
 /// The estimated tokens of `s`: every Unicode scalar counts, whitespace and newlines included,

@@ -34,6 +34,7 @@ pub mod lanes;
 pub mod later_edit;
 pub mod partition;
 pub mod person;
+pub mod protect;
 pub mod sink;
 pub mod weight;
 

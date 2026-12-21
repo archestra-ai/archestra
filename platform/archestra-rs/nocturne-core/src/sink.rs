@@ -2334,13 +2334,13 @@ fn fence(line: &str) -> bool {
 
 /// An open code fence: its character and how many of it opened it.
 #[derive(Clone, Copy)]
-struct Fence {
+pub(crate) struct Fence {
     mark: char,
     len: usize,
 }
 
 impl Fence {
-    fn opened_by(line: &str) -> Option<Self> {
+    pub(crate) fn opened_by(line: &str) -> Option<Self> {
         ['`', '~'].into_iter().find_map(|mark| {
             let rest = line.trim_start_matches(mark);
             // Both marks are one byte.
@@ -2350,7 +2350,7 @@ impl Fence {
     }
 
     /// CommonMark: the same character, at least as many of it, and nothing after.
-    fn closed_by(self, line: &str) -> bool {
+    pub(crate) fn closed_by(self, line: &str) -> bool {
         let rest = line.trim_start_matches(self.mark);
         line.len() - rest.len() >= self.len && rest.trim().is_empty()
     }

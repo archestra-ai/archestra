@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import db from "@/database";
@@ -256,8 +257,8 @@ describe("createMcpServerIndexes", () => {
 
 describe("createInteractionsIndexes", () => {
   const name = "interactions_session_preview_missing_idx";
-  const passthroughName = "interactions_passthrough_key_activity_idx";
-  const replacedName = "interactions_passthrough_virtual_key_id_idx";
+  const passthroughName = "interactions_passthrough_virtual_key_id_idx";
+  const passthroughActivityName = "interactions_passthrough_key_activity_idx";
   const modelHistoryName = "interactions_model_created_at_idx";
   const mediaCostName = "interactions_media_cost_unavailable_idx";
   const userActivityName = "interactions_user_activity_idx";
@@ -272,7 +273,9 @@ describe("createInteractionsIndexes", () => {
   beforeEach(async () => {
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${name}"`));
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${passthroughName}"`));
-    await db.execute(sql.raw(`DROP INDEX IF EXISTS "${replacedName}"`));
+    await db.execute(
+      sql.raw(`DROP INDEX IF EXISTS "${passthroughActivityName}"`),
+    );
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${modelHistoryName}"`));
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${mediaCostName}"`));
     await db.execute(sql.raw(`DROP INDEX IF EXISTS "${userActivityName}"`));
@@ -282,6 +285,7 @@ describe("createInteractionsIndexes", () => {
     expect(await createInteractionsIndexes(options)).toEqual({
       [name]: "created",
       [passthroughName]: "created",
+      [passthroughActivityName]: "created",
       [mediaCostName]: "created",
       [modelHistoryName]: "created",
       [userActivityName]: "created",
@@ -296,6 +300,7 @@ describe("createInteractionsIndexes", () => {
     expect(await createInteractionsIndexes(options)).toEqual({
       [name]: "already_valid",
       [passthroughName]: "already_valid",
+      [passthroughActivityName]: "already_valid",
       [mediaCostName]: "already_valid",
       [modelHistoryName]: "already_valid",
       [userActivityName]: "already_valid",
@@ -311,7 +316,7 @@ describe("createInteractionsIndexes", () => {
       "created",
     );
     expect(await indexDefinition(passthroughName)).toBe(
-      `CREATE INDEX ${passthroughName} ON public.interactions USING btree (passthrough_virtual_key_id, created_at) INCLUDE (external_agent_id, profile_id, source, run_id) WHERE (passthrough_virtual_key_id IS NOT NULL)`,
+      `CREATE INDEX ${passthroughName} ON public.interactions USING btree (passthrough_virtual_key_id) WHERE (passthrough_virtual_key_id IS NOT NULL)`,
     );
     const oid = await indexOid(passthroughName);
 
@@ -322,63 +327,38 @@ describe("createInteractionsIndexes", () => {
     expect(await advisoryLockCount()).toBe(0);
   });
 
-  test("drops the index the passthrough key index replaces, once it is built", async () => {
-    // What a deployment on an earlier release has.
-    await createReplacedIndex();
-
-    const upgraded = await createInteractionsIndexes(options);
-
-    expect(upgraded[passthroughName]).toBe("created");
-    expect(upgraded[replacedName]).toBe("dropped");
-    expect(await indexExists(replacedName)).toBe(false);
-    // The next boot finds nothing left to do.
-    const next = await createInteractionsIndexes(options);
-    expect(next[passthroughName]).toBe("already_valid");
-    expect(next).not.toHaveProperty(replacedName);
-    expect(await advisoryLockCount()).toBe(0);
+  test("builds a passthrough key's calls in time order, with what Last active reads", async () => {
+    expect(
+      (await createInteractionsIndexes(options))[passthroughActivityName],
+    ).toBe("created");
+    expect(await indexDefinition(passthroughActivityName)).toBe(
+      `CREATE INDEX ${passthroughActivityName} ON public.interactions USING btree (passthrough_virtual_key_id, created_at) INCLUDE (external_agent_id, profile_id, source) WHERE ((passthrough_virtual_key_id IS NOT NULL) AND (run_id IS NULL))`,
+    );
+    expect(
+      (await createInteractionsIndexes(options))[passthroughActivityName],
+    ).toBe("already_valid");
   });
 
-  test("keeps the replaced index while its replacement could not be built", async () => {
-    await createReplacedIndex();
-    const failing = {
-      ...options,
-      client: {
-        query: (text: string, values?: unknown[]) =>
-          text.startsWith("CREATE INDEX") && text.includes(passthroughName)
-            ? Promise.reject(new Error("canceling statement"))
-            : options.client.query(text, values),
-      },
-    };
+  // Both ids are the caller's, and one index row holds 2704 bytes: an index
+  // that carries both refuses the write.
+  test("a call with a long agent id and a long run id can still be written", async () => {
+    await createInteractionsIndexes(options);
+    // Random, so the index cannot store them compressed.
+    const agentId = randomBytes(1_000).toString("hex");
+    const runId = randomBytes(1_000).toString("hex");
 
-    expect((await createInteractionsIndexes(failing))[passthroughName]).toBe(
-      "failed",
-    );
-    expect(await indexExists(replacedName)).toBe(true);
+    const written = await db.transaction(async (tx) => {
+      // The key's own row does not matter here: no foreign key checks.
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      return tx.execute(sql`
+        INSERT INTO interactions
+          (request, response, type, external_agent_id, run_id, passthrough_virtual_key_id)
+        VALUES ('{}', '{}', 'openai:chatCompletions', ${agentId}, ${runId}, gen_random_uuid())
+        RETURNING id`);
+    });
 
-    // The next boot builds it and finishes the replacement.
-    expect((await createInteractionsIndexes(options))[replacedName]).toBe(
-      "dropped",
-    );
+    expect(written.rows).toHaveLength(1);
   });
-
-  test("leaves an operator's own index under the replaced name alone", async () => {
-    await db.execute(
-      sql.raw(`CREATE INDEX "${replacedName}" ON interactions (model)`),
-    );
-
-    expect((await createInteractionsIndexes(options))[replacedName]).toBe(
-      "unexpected_definition",
-    );
-    expect(await indexExists(replacedName)).toBe(true);
-  });
-
-  async function createReplacedIndex() {
-    await db.execute(
-      sql.raw(
-        `CREATE INDEX "${replacedName}" ON interactions (passthrough_virtual_key_id) WHERE passthrough_virtual_key_id IS NOT NULL`,
-      ),
-    );
-  }
 
   test("creates the media cost index, then leaves it alone", async () => {
     expect((await createInteractionsIndexes(options))[mediaCostName]).toBe(

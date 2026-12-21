@@ -212,6 +212,11 @@ pub enum GrantError {
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Lock(#[from] LockError),
+    /// A dev sign-in past its end whose revoke did not go through: its file
+    /// keeps the only token that revokes it, and no new sign-in takes its
+    /// place until the deployment answers.
+    #[error("the sign-in to {0} ended, and {0} has not revoked it yet. Try again when it answers.")]
+    NotRevoked(String),
 }
 
 /// The sign-in of this computer to `origin`, from its file. Reads no
@@ -220,7 +225,16 @@ pub fn signed_in(home: &Path, origin: &str) -> Option<SignedIn> {
     GrantFile::read(home, origin)
         .ok()
         .flatten()
+        // One past its end is over, also while its file waits for the
+        // revoke ([`end_here_and_there`]).
+        .filter(|file| !file.ended())
         .map(GrantFile::into_signed_in)
+}
+
+/// This computer keeps a sign-in to `origin`, also one past its end whose
+/// file waits for the revoke: what a sign-out ends.
+pub fn holds_sign_in(home: &Path, origin: &str) -> bool {
+    GrantFile::read(home, origin).ok().flatten().is_some()
 }
 
 /// Every deployment this computer is signed in to.
@@ -235,7 +249,7 @@ pub fn every_sign_in(home: &Path) -> Vec<SignedIn> {
         .filter(|entry| is_dev_file(&entry.path()) == secrets::dev_build())
         .filter_map(|entry| fs::read(entry.path()).ok())
         .filter_map(|bytes| serde_json::from_slice::<GrantFile>(&bytes).ok())
-        .filter(|file| file.format == FORMAT)
+        .filter(|file| file.format == FORMAT && !file.ended())
         .map(GrantFile::into_signed_in)
         .collect();
     found.sort_by(|a, b| a.origin.cmp(&b.origin));
@@ -257,10 +271,17 @@ pub async fn redeem(
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
     let mut held = GrantFile::read_with_tokens(home, &origin)?;
+    let held_store = held.as_ref().map(|file| file.store);
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
             Ok(token) => Some(token),
             Err(GrantError::SignedOut(_)) => {
+                // An ended sign-in whose revoke did not go through keeps its
+                // file: a new one in its place would lose the token that
+                // revokes it.
+                if GrantFile::read(home, &origin)?.is_some_and(|file| file.ended()) {
+                    return Err(GrantError::NotRevoked(origin));
+                }
                 held = None;
                 None
             }
@@ -295,7 +316,16 @@ pub async fn redeem(
                 origin: origin.clone(),
                 account: granted.account.clone(),
                 signed_in_at: now,
-                store: secrets::preferred(),
+                // A new grant in place of one that the release keeps in the
+                // Keychain stays there, so that no item is left with no
+                // file; any other goes where this build puts a new sign-in.
+                // A dev build holds none there.
+                store: match (held_store, secrets::preferred()) {
+                    (Some(Store::System), Store::File) if !secrets::file_chosen() && !dev_build => {
+                        Store::System
+                    }
+                    (_, preferred) => preferred,
+                },
                 refresh_token: None,
                 tokens: BTreeMap::new(),
                 tokens_in_file: false,

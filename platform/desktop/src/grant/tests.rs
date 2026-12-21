@@ -1012,6 +1012,18 @@ fn an_ended_dev_sign_in_stays_until_the_deployment_revoked_it() {
     ));
     assert!(path.exists());
     assert!(fake.lock().unwrap().revoked.is_empty());
+    // Over, though its file waits; a sign-out still finds it.
+    assert!(signed_in(home.path(), &origin).is_none());
+    assert!(every_sign_in(home.path()).is_empty());
+    assert!(holds_sign_in(home.path(), &origin));
+    // No new sign-in in its place while the revoke waits: the file keeps
+    // the only token that revokes it.
+    let before = fs::read_to_string(&path).unwrap();
+    assert!(matches!(
+        run(redeem(home.path(), &remote, "device", false)),
+        Err(GrantError::NotRevoked(_))
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
 
     fake.lock().unwrap().revoke_down = false;
     assert!(matches!(

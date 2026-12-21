@@ -94,7 +94,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "fdc4aeb03cf8";
+pub const PIPELINE_VERSION: &str = "31dc1ddde113";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -134,7 +134,8 @@ mod tests {
     use crate::grouper::{INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL, QUOTES_MAX};
     use crate::miner::{CHECKPOINT_FORMAT, MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{
-        CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER, SYSTEM,
+        CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, GROUPER_CONSOLIDATE,
+        MINER, SYSTEM,
     };
     use crate::render::RENDERER_VERSION;
 
@@ -185,6 +186,7 @@ mod tests {
                 SYSTEM,
                 MINER,
                 GROUPER,
+                GROUPER_CONSOLIDATE,
                 CURATOR_AGENT,
                 CURATOR_AGENT_REPO,
                 CURATOR_AGENT_PERSONAL,

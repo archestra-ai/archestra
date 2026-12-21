@@ -61,6 +61,18 @@ export declare function groundingLookups(groundingJson: string): string
 /** The `GrouperState` JSON after the answer to one call. */
 export declare function grouperApply(stateJson: string, callId: string, answer: string): string
 
+/**
+ * The validated `ConsolidateMerge[]` JSON parsed from the model's answer to
+ * `grouper_consolidate_call`.
+ */
+export declare function grouperConsolidateApply(insightsJson: string, answer: string): string
+
+/**
+ * The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
+ * nothing can be consolidated.
+ */
+export declare function grouperConsolidateCall(insightsJson: string): string
+
 /** The `GrouperLaneOutput` JSON of a lane that is done. */
 export declare function grouperFinish(stateJson: string): string
 

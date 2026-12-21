@@ -2231,7 +2231,7 @@ describe("handleNocturneRun", () => {
   test("more unseen entries than one Grouper call takes, without an embedding model: the run goes on, one call per lane split by id", async ({
     world,
   }) => {
-    await manySessions(world, 61);
+    await manySessions(world, 121);
     const model = serveModel((_, model) =>
       model === GROUPER_MODEL ? "{}" : undefined,
     );
@@ -2239,7 +2239,7 @@ describe("handleNocturneRun", () => {
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    // 61 entries halve into lanes of 31 and 30, each one call.
+    // 121 entries halve into lanes of 61 and 60, each one call.
     expect(model.grouper()).toHaveLength(2);
   });
 
@@ -2248,7 +2248,7 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    await manySessions(world, 61);
+    await manySessions(world, 121);
     const embedded = await embeddingTopics(world, {
       makeSecret,
       makeLlmProviderApiKey,
@@ -2260,12 +2260,12 @@ describe("handleNocturneRun", () => {
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(embedded.flat()).toHaveLength(61);
+    expect(embedded.flat()).toHaveLength(121);
     // The person's own words are never sent to embed.
     expect(embedded.flat().some((text) => text.includes(MANY_QUOTE))).toBe(
       false,
     );
-    // One lane, one call, per topic: 31 even entries and 30 odd ones.
+    // One lane, one call, per topic: 61 even entries and 60 odd ones.
     expect(model.grouper()).toHaveLength(2);
   });
 
@@ -2274,7 +2274,7 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const sessions = EMBEDDING_BATCH_SIZE + 1;
+    const sessions = Math.max(EMBEDDING_BATCH_SIZE + 1, 121);
     await manySessions(world, sessions);
     const records = await db.select().from(schema.nocturneRecordsTable);
     let withdrawn: string | null = null;
@@ -2316,7 +2316,8 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    const sessions = Math.max(EMBEDDING_BATCH_SIZE + 1, 121);
+    await manySessions(world, sessions);
     const embedded = await embeddingTopics(
       world,
       { makeSecret, makeLlmProviderApiKey },
@@ -2334,7 +2335,7 @@ describe("handleNocturneRun", () => {
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(embedded.map((batch) => batch.length)).toEqual([
       EMBEDDING_BATCH_SIZE,
-      1,
+      sessions - EMBEDDING_BATCH_SIZE,
     ]);
   });
 
@@ -2346,7 +2347,7 @@ describe("handleNocturneRun", () => {
     // Titan on Bedrock: one InvokeModel request per text, eight at a time.
     const wave = 8;
     // More than one Grouper call takes, so the lanes need embeddings.
-    const sessions = 61;
+    const sessions = 121;
     await manySessions(world, sessions);
     const records = await db.select().from(schema.nocturneRecordsTable);
     const host = "https://bedrock-runtime.us-east-1.amazonaws.com";
@@ -2410,7 +2411,7 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    await manySessions(world, Math.max(EMBEDDING_BATCH_SIZE + 1, 121));
     const id = await world.create();
     let other: string | null = null;
     const embedded = await embeddingTopics(

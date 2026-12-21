@@ -112,6 +112,17 @@ export const nocturneCore = {
   grouperApply: napi.grouperApply,
   grouperFinish: (state: string) =>
     parsed<Wire.GrouperLaneOutput>(napi.grouperFinish(state)),
+  grouperConsolidateCall: (insights: Wire.ConsolidateInsight[]) =>
+    parsed<Wire.Call | null>(
+      napi.grouperConsolidateCall(JSON.stringify(insights)),
+    ),
+  grouperConsolidateApply: (
+    insights: Wire.ConsolidateInsight[],
+    answer: string,
+  ) =>
+    parsed<Wire.ConsolidateMerge[]>(
+      napi.grouperConsolidateApply(JSON.stringify(insights), answer),
+    ),
   lanesReconcile: (
     plan: Wire.LanePlan,
     outputs: Wire.GrouperLaneOutput[],

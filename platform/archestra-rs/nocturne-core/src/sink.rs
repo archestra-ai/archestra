@@ -1424,7 +1424,9 @@ impl Place {
     fn repo(checkout: &Checkout, path: RepoPath, role: TargetRole) -> Self {
         let skill = match role {
             TargetRole::ExistingSkill | TargetRole::SkillReference | TargetRole::NewSkill => {
-                skill_folder(checkout, &path)
+                skill_md_of(checkout, &path)
+                    .and_then(|skill_md| skill_md.parent())
+                    .or_else(|| skill_folder(checkout, &path))
                     .or_else(|| path.parent())
                     .and_then(|f| SkillName::parse(f.file_name()))
             }
@@ -1525,6 +1527,22 @@ pub(crate) fn follow_links(symlinks: &BTreeMap<RepoPath, RepoPath>, path: RepoPa
     path
 }
 
+/// The `SKILL.md` that loads the physical file `path` as a skill: the file itself, or the first
+/// `SKILL.md` symlink leading to it, whatever the file's own name. Its folder names the skill, so
+/// every selector of one skill agrees on its role and name.
+fn skill_md_of(checkout: &Checkout, path: &RepoPath) -> Option<RepoPath> {
+    match checkout.skills.contains(path) {
+        true => Some(path.clone()),
+        false => checkout
+            .symlinks
+            .keys()
+            .find(|alias| {
+                alias.file_name() == "SKILL.md" && physical(checkout, (*alias).clone()) == *path
+            })
+            .cloned(),
+    }
+}
+
 /// The folder of the existing skill `path` is in, if any.
 fn skill_folder(checkout: &Checkout, path: &RepoPath) -> Option<RepoPath> {
     checkout
@@ -1546,17 +1564,11 @@ fn repo_file(checkout: &Checkout, rel_path: &str) -> Result<Place, Abstain> {
     }
     // A skill's markdown, its references included, is edited as the skill (D42).
     let in_skill = path.file_name().ends_with(".md") && skill_folder(checkout, &path).is_some();
-    // A `SKILL.md` that links to a file elsewhere loads that file as the skill: whatever its
-    // own name, it is the skill's, capped and protected as one.
-    let linked_skill = checkout
-        .symlinks
-        .keys()
-        .any(|alias| alias.file_name() == "SKILL.md" && physical(checkout, alias.clone()) == path);
-    let role = match (checkout.rule_files.contains(&path), in_skill, linked_skill) {
+    let skill = skill_md_of(checkout, &path).is_some();
+    let role = match (checkout.rule_files.contains(&path), skill, in_skill) {
         (true, _, _) => TargetRole::RepoRuleFile,
-        (false, true, _) if path.file_name() == "SKILL.md" => TargetRole::ExistingSkill,
-        (false, _, true) => TargetRole::ExistingSkill,
-        (false, true, false) => TargetRole::SkillReference,
+        (false, true, _) => TargetRole::ExistingSkill,
+        (false, false, true) => TargetRole::SkillReference,
         (false, false, false) => TargetRole::RepoFile,
     };
     Ok(Place::repo(checkout, path, role))
@@ -1573,7 +1585,7 @@ fn repo_skill(checkout: &Checkout, skill_path: &str) -> Result<Place, Abstain> {
         _ => path.join("SKILL.md").ok_or_else(invalid)?,
     };
     let linked = physical(checkout, path.clone());
-    if checkout.skills.contains(&linked) {
+    if skill_md_of(checkout, &linked).is_some() {
         return Ok(Place::repo(checkout, linked, TargetRole::ExistingSkill));
     }
     // A new skill is only created at a path no symlink leads through.
@@ -2291,11 +2303,17 @@ fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReferenc
         .references
         .iter()
         .map(|r| {
-            let valid = r
-                .file
-                .strip_suffix(".md")
-                .and_then(SkillName::parse)
-                .is_some();
+            // A reference named like a rule file or a skill would load, capped, as one on a later
+            // run, its markers minted by the model: on case-blind disks too.
+            let reserved = crate::checkout::RULE_FILES
+                .iter()
+                .chain(&["SKILL.md"])
+                .any(|name| name.eq_ignore_ascii_case(&r.file));
+            let valid = !reserved
+                && r.file
+                    .strip_suffix(".md")
+                    .and_then(SkillName::parse)
+                    .is_some();
             match valid && seen.insert(r.file.as_str()) {
                 true => Ok((format!("references/{}", r.file), r)),
                 false => Err(Rejected::InvalidReference {
@@ -3694,6 +3712,37 @@ mod tests {
     }
 
     #[test]
+    fn every_selector_of_a_skill_agrees_on_its_role_and_name() {
+        let mut ctx = ctx();
+        let checkout = ctx.checkout.as_mut().unwrap();
+        checkout.files.insert(rp("docs/deploy.md"));
+        checkout.files.insert(rp("SKILL.md"));
+        checkout.skills.insert(rp("SKILL.md"));
+        checkout
+            .symlinks
+            .insert(rp(".agents/skills/deploy/SKILL.md"), rp("docs/deploy.md"));
+        let checkout = ctx.checkout.as_ref().unwrap();
+        let deploy = SkillName::parse("deploy");
+        for place in [
+            super::repo_file(checkout, "docs/deploy.md").unwrap(),
+            super::repo_file(checkout, ".agents/skills/deploy/SKILL.md").unwrap(),
+            super::repo_skill(checkout, ".agents/skills/deploy").unwrap(),
+            super::repo_skill(checkout, ".agents/skills/deploy/SKILL.md").unwrap(),
+        ] {
+            assert_eq!(
+                (place.role, &place.skill),
+                (TargetRole::ExistingSkill, &deploy)
+            );
+        }
+        for place in [
+            super::repo_file(checkout, "SKILL.md").unwrap(),
+            super::repo_skill(checkout, "SKILL.md").unwrap(),
+        ] {
+            assert_eq!((place.role, place.skill), (TargetRole::ExistingSkill, None));
+        }
+    }
+
+    #[test]
     fn repo_binding_comes_from_every_citation() {
         let ctx = ctx();
         let target = repo_file(".gitignore");
@@ -3881,17 +3930,22 @@ mod tests {
             Err(Rejected::SkillAlreadyProposed)
         );
 
-        let bad_ref = ProposalDraft {
-            references: vec![SkillReference {
-                file: "../escape.md".into(),
-                text: "x\n".into(),
-            }],
-            ..new.clone()
-        };
-        assert!(matches!(
-            route(&bad_ref, &mut SinkLedger::default(), &ctx),
-            Err(Rejected::InvalidReference { .. })
-        ));
+        for file in ["../escape.md", "AGENTS.md", "claude.md", "SKILL.md"] {
+            let bad_ref = ProposalDraft {
+                references: vec![SkillReference {
+                    file: file.into(),
+                    text: "x\n".into(),
+                }],
+                ..new.clone()
+            };
+            assert!(
+                matches!(
+                    route(&bad_ref, &mut SinkLedger::default(), &ctx),
+                    Err(Rejected::InvalidReference { .. })
+                ),
+                "{file}"
+            );
+        }
         let long_ref = ProposalDraft {
             references: vec![SkillReference {
                 file: "long.md".into(),

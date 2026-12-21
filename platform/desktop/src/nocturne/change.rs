@@ -210,11 +210,14 @@ fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>,
         Some(text) => text,
         // A rule file a person does not have starts empty. A skill does not:
         // a few changed lines of one are no skill.
-        // A file admitted as there and gone since is not made again from nothing.
-        None if matches!(
-            proposal.admission.as_ref().map(|a| &a.base),
-            Some(AdmittedBase::Existing { .. })
-        ) =>
+        // A file admitted as there and gone since is not made again from nothing. Nor is one
+        // admitted unread: only a rule file a person lacks may start empty, so a settings file
+        // or skill that vanished is not rebuilt from the lines appended to it.
+        None if match proposal.admission.as_ref().map(|a| &a.base) {
+            Some(AdmittedBase::Existing { .. }) => true,
+            Some(AdmittedBase::Unread) => proposal.change_kind != "rule",
+            Some(AdmittedBase::New { .. }) | None => false,
+        } =>
         {
             return Err(ChangeError::Readmit {
                 target: proposal.target.clone(),
@@ -470,14 +473,25 @@ mod tests {
             }),
             ..proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")])
         };
+        // Nor one admitted unread that is not a rule file: its appends are no whole file.
+        let unread_skill = Proposal {
+            admission: admitted(nocturne_core::protect::AdmittedBase::Unread),
+            ..proposal(
+                "skill_edit",
+                "~/.claude/skills/deploy/SKILL.md",
+                &[("", "- Ask first.")],
+            )
+        };
         let empty = tempfile::tempdir().unwrap();
-        assert!(matches!(
-            plan(empty.path(), &change),
-            Err(ChangeError::Readmit {
-                reason: Readmit::BaseMissing,
-                ..
-            })
-        ));
+        for change in [&change, &unread_skill] {
+            assert!(matches!(
+                plan(empty.path(), change),
+                Err(ChangeError::Readmit {
+                    reason: Readmit::BaseMissing,
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]

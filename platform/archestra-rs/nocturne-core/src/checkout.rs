@@ -14,7 +14,7 @@ use crate::sink::{
 };
 
 /// The always-on instruction files coding agents read, wherever they sit in the tree.
-const RULE_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+pub(crate) const RULE_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
 
 /// Tracked files whose strings are no facts of the repo: lockfiles list every package name and
 /// version string, minified bundles any identifier, so a grounding value found only there

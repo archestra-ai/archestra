@@ -1311,6 +1311,14 @@ export const RouteId = {
   RestartDesktopDeviceServer: "restartDesktopDeviceServer",
   TestDesktopDeviceServer: "testDesktopDeviceServer",
   GetDesktopDeviceServerLog: "getDesktopDeviceServerLog",
+  // Agent bridge: coding harnesses run on a person's own computer
+  CreateAgentBridgeHostToken: "createAgentBridgeHostToken",
+  GetAgentBridgeHosts: "getAgentBridgeHosts",
+  GetAgentBridgeRuns: "getAgentBridgeRuns",
+  CreateAgentBridgeRun: "createAgentBridgeRun",
+  GetAgentBridgeRun: "getAgentBridgeRun",
+  SendAgentBridgeRunInput: "sendAgentBridgeRunInput",
+  StopAgentBridgeRun: "stopAgentBridgeRun",
   // white-label-ok: wire identifier of the `archestra` program's download, not copy
   DownloadArchestraCli: "downloadArchestraCli",
   // white-label-ok: wire identifier of the `archestra` program's macOS app download, not copy

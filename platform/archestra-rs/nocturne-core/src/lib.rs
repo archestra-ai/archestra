@@ -34,6 +34,7 @@ pub mod lanes;
 pub mod later_edit;
 pub mod partition;
 pub mod person;
+pub mod run;
 pub mod sink;
 pub mod weight;
 
@@ -123,6 +124,15 @@ pub enum NocturneError {
 }
 
 impl NocturneError {
+    /// The error's code, as a host names it.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoJson(_) => "ARCHESTRA_NOCTURNE_NO_JSON",
+            Self::UnknownCall(_) => "ARCHESTRA_NOCTURNE_UNKNOWN_CALL",
+            Self::NotFinished => "ARCHESTRA_NOCTURNE_NOT_FINISHED",
+        }
+    }
+
     fn no_json(answer: &str) -> Self {
         Self::NoJson(text::head(answer, 200).to_owned())
     }

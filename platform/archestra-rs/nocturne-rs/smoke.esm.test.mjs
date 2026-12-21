@@ -32,7 +32,7 @@ const infallible = {
   ],
 };
 // A fallible export whose later arguments are no strings gets only its JSON.
-const jsonOnly = new Set(["lanesPlan"]);
+const jsonOnly = new Set(["runAdvance"]);
 // Exports whose invalid-input test needs non-string argument types (e.g. Buffer).
 const customFail = {
   readClaudeCodeGzipPieces: ["s1", Buffer.from("not gzip")],

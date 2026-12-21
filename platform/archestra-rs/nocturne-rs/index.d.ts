@@ -58,44 +58,6 @@ export declare function frozenTargetHash(text: string): string
  */
 export declare function groundingLookups(groundingJson: string): string
 
-/** The `GrouperState` JSON after the answer to one call. */
-export declare function grouperApply(stateJson: string, callId: string, answer: string): string
-
-/**
- * The validated `ConsolidateMerge[]` JSON parsed from the model's answer to
- * `grouper_consolidate_call`.
- */
-export declare function grouperConsolidateApply(insightsJson: string, answer: string): string
-
-/**
- * The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
- * nothing can be consolidated.
- */
-export declare function grouperConsolidateCall(insightsJson: string): string
-
-/** The `GrouperLaneOutput` JSON of a lane that is done. */
-export declare function grouperFinish(stateJson: string): string
-
-/** The Grouper's next `Call` JSON, or `null` when it is done. */
-export declare function grouperNextCall(stateJson: string): string
-
-/** A `GrouperState` JSON for one lane from a `GrouperLaneInput` JSON. */
-export declare function grouperStart(inputJson: string): string
-
-/**
- * `LanesRequest` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
- * the texts to embed when a repository's pool does not fit one call. On the final pass,
- * `vectors` holds the values of the request's packed vectors, end to end.
- */
-export declare function lanesPlan(inputJson: string, vectors?: Float32Array | undefined | null): string
-
-/**
- * The run's `GroupedInsight[]` JSON from the `LanePlan` JSON and every lane's
- * `GrouperLaneOutput` (from `grouperFinish`): a problem stays in the first lane's insight by
- * lane id. Insights of no lane are left out: they are unchanged.
- */
-export declare function lanesReconcile(planJson: string, outputsJson: string, thresholdsJson?: string | undefined | null): string
-
 /**
  * `BlameCheck` JSON to `null`, or the `Rejected` JSON of a line edited after the evidence: what
  * blame said of a routed draft's `later_edit` lines.
@@ -153,11 +115,25 @@ export declare function readClaudeCodeGzipPieces(id: string, gzip: Buffer, maxUn
  */
 export declare function readClaudeCodeSession(id: string, file: Buffer): string
 
-/** The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON. */
-export declare function recordEntries(recordJson: string, originJson: string): string
-
 /** The positions of a `ReviewKey[]` JSON in the review order the proposals are listed in. */
 export declare function reviewOrder(keysJson: string): Array<number>
+
+/**
+ * One step of a run: what the host did (`Event` JSON), on the `Run` JSON it holds and the
+ * memo of the step before, both left out at the attempt's start. With an `embedded` event,
+ * `vectors` holds the values of its items, end to end.
+ */
+export declare function runAdvance(eventJson: string, runJson?: string | undefined | null, memoJson?: string | undefined | null, vectors?: Float32Array | undefined | null): RunStep
+
+/**
+ * A run after one step, each part as JSON: the `Run` to save at a checkpoint (none before the
+ * first), the attempt's memo to pass to the next step, and the `Command[]` to carry out.
+ */
+export interface RunStep {
+  run?: string
+  memo: string
+  commands: string
+}
 
 /** `ScoreAskRequest` JSON to `ScoreAsk` JSON: the call that scores a routed proposal. */
 export declare function scoreAsk(requestJson: string): string

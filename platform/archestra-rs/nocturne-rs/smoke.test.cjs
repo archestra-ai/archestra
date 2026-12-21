@@ -97,151 +97,89 @@ assert.deepEqual(JSON.parse(nocturne.parseMinerAnswer('{"skip": "finances"}', mi
   skip: "finances",
 });
 
-const entries = JSON.parse(
-  nocturne.recordEntries(
-    JSON.stringify(outcome.record),
-    JSON.stringify({ session: "aaaa1111-2222", day: "2026-01-02", repo: "", person: "dev" }),
-  ),
-);
-assert.equal(entries[0].id, "aaaa1111:t3");
-assert.equal(entries[0].content_hash, outcome.record.tasks[0].content_hash);
-
-// --- Grouper: plan the lanes, run the one lane, reconcile
-const lanesOutcome = nocturne.lanesPlan(
-  JSON.stringify({ unseen: entries, earlier: [], insights: [], now: "2026-01-03" }),
-);
-const planned = JSON.parse(lanesOutcome).plan;
-const lanePlan = JSON.stringify(planned);
-const lanes = planned.lanes;
-assert.equal(lanes.length, 1);
-assert.equal(lanes[0].repo, "cross_repo");
-assert.deepEqual(lanes[0].unseen, [entries[0].id]);
-// More unseen entries than one call takes: the first pass asks for the texts to embed, the
-// final pass without any vector splits them by id.
-const many = Array.from({ length: 121 }, (_, k) => ({ ...entries[0], id: `aaaa1111:t${k}` }));
-const firstPass = JSON.parse(
-  nocturne.lanesPlan(JSON.stringify({ unseen: many, earlier: [], insights: [], now: "2026-01-03" })),
-);
-assert.equal(firstPass.embeddings_required.length, 121);
-assert.deepEqual(firstPass.embeddings_required[0].id, { unseen: "aaaa1111:t0" });
-const finalPass = JSON.parse(
-  nocturne.lanesPlan(
-    JSON.stringify({
-      unseen: many,
-      earlier: [],
-      insights: [],
-      now: "2026-01-03",
-      embeddings: { final: [] },
-    }),
-  ),
-);
-assert.equal(finalPass.plan.lanes.length, 2);
-assert.equal(finalPass.plan.lanes.flatMap((lane) => lane.unseen).length, 121);
-// The final pass's vectors travel packed beside the JSON, here from a view into a larger
-// buffer: two topics by parity of the entry, so each lane is one topic.
+// --- A run: its lanes planned and asked, the one lane answered, the insights handed on
+const session = { run_id: "run-1", now: "2026-01-03", thresholds: JSON.parse(thresholds) };
+const task = (k) => ({ id: `t${k}`, did: "fixed the build", steps: "", contentHash: `h${k}` });
+const record = (tasks) => ({
+  id: "r1",
+  userId: "dev",
+  sessionId: "aaaa1111-2222",
+  repo: "",
+  day: "2026-01-02",
+  tasks,
+  problems: [],
+  version: "v1",
+});
+const start = (sampled) =>
+  JSON.stringify({ start: { session, stored: [], sampled, places: [], seen: [], notices: [] } });
+const started = nocturne.runAdvance(start([record([task(3)])]));
+const [checkpoint, ask] = JSON.parse(started.commands);
+assert.equal(checkpoint, "checkpoint");
+const run = JSON.parse(started.run);
+assert.equal(run.stage, "grouper");
+assert.deepEqual(run.sampled, ["aaaa1111:t3"]);
+assert.deepEqual(run.refs["aaaa1111:t3"], { recordId: "r1", entryId: "t3", contentHash: "h3" });
+assert.equal(run.plan.lanes[0].repo, "cross_repo");
+assert.equal(ask.ask.call.id, `grouper:${run.plan.lanes[0].id}:0`);
+assert.deepEqual(Object.keys(ask.ask.call.prompt).sort(), ["system", "user"]);
+const answered = (call, text) => JSON.stringify({ answered: { call, text } });
+// An answer with no JSON object is asked once more.
+const again = nocturne.runAdvance(answered(ask.ask.call.id, "No."), started.run, started.memo);
+assert.equal(JSON.parse(again.commands)[0].ask.again, "no_json");
+const grouped = nocturne.runAdvance(answered(ask.ask.call.id, "{}"), again.run, again.memo);
+assert.deepEqual(JSON.parse(grouped.commands), ["checkpoint"]);
+assert.deepEqual(JSON.parse(grouped.run).insights, []);
+assert.equal(JSON.parse(grouped.run).stage, "curator");
+assert.throws(() => nocturne.runAdvance(answered("grouper:x:0", "{}"), started.run, started.memo), {
+  code: "ARCHESTRA_NOCTURNE_UNKNOWN_CALL",
+});
+// More unseen entries than one call takes: the texts to embed, whose vectors travel packed
+// beside the JSON, here from a view into a larger buffer: two topics by parity of the entry,
+// so each lane is one topic.
+const many = Array.from({ length: 121 }, (_, k) => task(k));
+const pooled = nocturne.runAdvance(start([record(many)]));
+const { items } = JSON.parse(pooled.commands)[0].embed;
+assert.equal(items.length, 121);
+assert.deepEqual(items[0], { ...items[0], id: { unseen: "aaaa1111:t0" }, record: "r1" });
 const backing = new Float32Array(1 + 121 * 2);
 const packed = backing.subarray(1);
 many.forEach((_, k) => packed.set(k % 2 === 0 ? [1, 0] : [0, 1], k * 2));
-const embedded = JSON.parse(
-  nocturne.lanesPlan(
-    JSON.stringify({
-      unseen: many,
-      earlier: [],
-      insights: [],
-      now: "2026-01-03",
-      embeddings: { final: many.map(({ id }) => ({ id: { unseen: id }, len: 2 })) },
-    }),
-    packed,
-  ),
-);
+const embeddedEvent = JSON.stringify({
+  embedded: { items: items.map(({ id }) => ({ id, len: 2 })) },
+});
+const embedded = JSON.parse(nocturne.runAdvance(embeddedEvent, null, pooled.memo, packed).run);
 const topicOf = (id) => Number(id.split(":t")[1]) % 2;
 assert.equal(embedded.plan.lanes.length, 2);
 for (const lane of embedded.plan.lanes) {
   assert.equal(new Set(lane.unseen.map(topicOf)).size, 1);
 }
 // Values that do not match the items they name are refused.
-assert.throws(
-  () =>
-    nocturne.lanesPlan(
-      JSON.stringify({
-        unseen: many,
-        earlier: [],
-        insights: [],
-        now: "2026-01-03",
-        embeddings: { final: [{ id: { unseen: many[0].id }, len: 2 }] },
-      }),
-      new Float32Array(3),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" },
-);
-
-// An insight too large for a call on its own fails the plan with its own code.
-assert.throws(
-  () =>
-    nocturne.lanesPlan(
-      JSON.stringify({
-        unseen: entries,
-        earlier: [],
-        insights: [
-          {
-            id: "huge",
-            canonical_repo: null,
-            newest_day: "2026-01-02",
-            kind: "problem",
-            what: "huge",
-            description: "x".repeat(400_000),
-            entries: 1,
-          },
-        ],
-        now: "2026-01-03",
-        embeddings: { final: [] },
-      }),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_LANE_TOO_LARGE" },
-);
-
-let grouper = nocturne.grouperStart(
-  JSON.stringify({
-    lane: lanes[0].id,
-    insights: [],
-    secondary_insights: [],
-    members: [],
-    earlier: [],
-    unseen: entries,
-  }),
-);
-const call = JSON.parse(nocturne.grouperNextCall(grouper));
-assert.equal(call.id, `grouper:${lanes[0].id}:0`);
-assert.deepEqual(Object.keys(call.prompt).sort(), ["system", "user"]);
-grouper = nocturne.grouperApply(grouper, call.id, "{}");
-assert.equal(JSON.parse(nocturne.grouperNextCall(grouper)), null);
-const laneOutput = JSON.parse(nocturne.grouperFinish(grouper));
-assert.deepEqual(laneOutput, { lane: lanes[0].id, insights: [], entries: {} });
-assert.deepEqual(
-  JSON.parse(nocturne.lanesReconcile(lanePlan, JSON.stringify([laneOutput]), thresholds)),
-  [],
-);
-assert.throws(() => nocturne.lanesReconcile(lanePlan, "[]"), {
-  code: "ARCHESTRA_NOCTURNE_LANES",
-});
-const consolidateItems = JSON.stringify([
-  { id: "i-1", existing: true, kind: "problem", what: "flaky test", description: "d1", entries_count: 3 },
-  { id: "i-2", existing: false, kind: "problem", what: "flaky test dup", description: "d2", entries_count: 2 },
-]);
-const consolidateCall = JSON.parse(nocturne.grouperConsolidateCall(consolidateItems));
-assert.equal(consolidateCall.id, "grouper:consolidate:0");
-assert.deepEqual(
-  JSON.parse(nocturne.grouperConsolidateApply(consolidateItems, '{"merges": [{"keep": "C1", "drop": ["C2"]}]}')),
-  [{ keep: "i-1", drop: "i-2" }],
-);
-
-// A Grouper state persisted by the v1 pipeline is refused with a coded error,
-// so the host starts the stage again instead of resuming a mixed state.
-const legacyGrouper =
-  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"team_people":2}}';
-assert.throws(() => nocturne.grouperNextCall(legacyGrouper), {
+assert.throws(() => nocturne.runAdvance(embeddedEvent, null, pooled.memo, new Float32Array(3)), {
   code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
 });
+// An insight too large for a call on its own fails the run with what a person reads.
+const hugeInsight = {
+  id: "huge",
+  what: "huge",
+  kind: "problem",
+  description: "x".repeat(400_000),
+  quotes: [],
+  entries: [{ recordId: "r0", entryId: "p0" }],
+};
+const huge = nocturne.runAdvance(
+  JSON.stringify({
+    start: {
+      session,
+      stored: [hugeInsight],
+      sampled: [record([task(3)])],
+      places: [{ id: "r0", canonicalRepo: null, day: "2026-01-02" }],
+      seen: [],
+      notices: [],
+    },
+  }),
+);
+const failed = nocturne.runAdvance(JSON.stringify({ embedded: { items: [] } }), null, huge.memo);
+assert.match(JSON.parse(failed.commands)[0].fail.message, /too long to fit in a single grouping request/);
 
 // --- Corpus, weight, eligibility
 const REPO = "github.com/archestra-ai/archestra";
@@ -535,23 +473,6 @@ assert.throws(() => nocturne.minerPlan("not json"), {
 assert.throws(() => nocturne.parseMinerAnswer("I cannot tell.", minedPiece, minedPart), {
   code: "ARCHESTRA_NOCTURNE_NO_JSON",
 });
-assert.throws(
-  () =>
-    nocturne.grouperFinish(
-      nocturne.grouperStart(
-        JSON.stringify({
-          lane: "x#e",
-          insights: [],
-          secondary_insights: [],
-          members: [],
-          earlier: [],
-          unseen: entries,
-        }),
-      ),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_NOT_FINISHED" },
-);
-
 // --- Decisions
 const spec = JSON.parse(nocturne.decisionSpec());
 assert.equal(spec.default_jev_model, "jev-1.16.0");

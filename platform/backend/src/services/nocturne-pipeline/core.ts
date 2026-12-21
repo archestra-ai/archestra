@@ -8,12 +8,6 @@ import type { AnswersParse } from "@/decisions/transport";
  */
 export type EncodedPiece = string & { readonly __brand: "EncodedPiece" };
 
-/** The lane plan's input, but which pass it is. */
-type LanesInput = Omit<Wire.LanesRequest, "embeddings">;
-
-/** A pool item's vector, as the embedding model gave it. */
-export type ItemVector = { id: Wire.PoolId; vector: Float32Array };
-
 /**
  * The nocturne core (`@archestra/nocturne-rs`) typed by its generated wire
  * types (`wire.d.ts`): each call stringifies its input and parses its output
@@ -73,68 +67,29 @@ export const nocturneCore = {
         idFloor ? JSON.stringify(idFloor) : undefined,
       ),
     ),
-  recordEntries: (record: Wire.Record, origin: Wire.EntryOrigin) =>
-    parsed<Wire.Entry[]>(
-      napi.recordEntries(JSON.stringify(record), JSON.stringify(origin)),
-    ),
   /**
-   * Throws `ARCHESTRA_NOCTURNE_LANE_TOO_LARGE` for an item too large for a call alone. The
-   * final pass's vectors go packed in one `Float32Array` beside the JSON: as JSON numbers,
-   * a run's vectors would outgrow the longest string V8 builds.
+   * One step of a run (`nocturne_core::run`): what the job just did, on the run and the
+   * attempt's memo the step before gave, both kept as the core's JSON. An `embedded` event's
+   * vectors go packed in one `Float32Array` beside the JSON: as JSON numbers, a run's
+   * vectors would outgrow the longest string V8 builds.
    */
-  lanesPlan: (input: LanesInput, embeddings: "pending" | ItemVector[]) => {
-    if (embeddings === "pending") {
-      return parsed<Wire.LanesOutcome>(napi.lanesPlan(JSON.stringify(input)));
-    }
-    const values = new Float32Array(
-      embeddings.reduce((sum, { vector }) => sum + vector.length, 0),
+  runAdvance: (
+    event: Wire.RunEvent,
+    held: { run: string | null; memo?: string },
+    vectors?: Float32Array,
+  ) => {
+    const step = napi.runAdvance(
+      JSON.stringify(event),
+      held.run ?? undefined,
+      held.memo,
+      vectors,
     );
-    let offset = 0;
-    for (const { vector } of embeddings) {
-      values.set(vector, offset);
-      offset += vector.length;
-    }
-    const request: Wire.LanesRequest = {
-      ...input,
-      embeddings: {
-        final: embeddings.map(({ id, vector }) => ({ id, len: vector.length })),
-      },
+    return {
+      run: step.run ?? null,
+      memo: step.memo,
+      commands: parsed<Wire.RunCommand[]>(step.commands),
     };
-    return parsed<Wire.LanesOutcome>(
-      napi.lanesPlan(JSON.stringify(request), values),
-    );
   },
-  /** A lane's core state stays the core's JSON string: the run stores it as is. */
-  grouperStart: (input: Wire.GrouperLaneInput): string =>
-    napi.grouperStart(JSON.stringify(input)),
-  grouperNextCall: (state: string) =>
-    parsed<Wire.Call | null>(napi.grouperNextCall(state)),
-  grouperApply: napi.grouperApply,
-  grouperFinish: (state: string) =>
-    parsed<Wire.GrouperLaneOutput>(napi.grouperFinish(state)),
-  grouperConsolidateCall: (insights: Wire.ConsolidateInsight[]) =>
-    parsed<Wire.Call | null>(
-      napi.grouperConsolidateCall(JSON.stringify(insights)),
-    ),
-  grouperConsolidateApply: (
-    insights: Wire.ConsolidateInsight[],
-    answer: string,
-  ) =>
-    parsed<Wire.ConsolidateMerge[]>(
-      napi.grouperConsolidateApply(JSON.stringify(insights), answer),
-    ),
-  lanesReconcile: (
-    plan: Wire.LanePlan,
-    outputs: Wire.GrouperLaneOutput[],
-    thresholds: Wire.Thresholds,
-  ) =>
-    parsed<Wire.GroupedInsight[]>(
-      napi.lanesReconcile(
-        JSON.stringify(plan),
-        JSON.stringify(outputs),
-        JSON.stringify(thresholds),
-      ),
-    ),
   corpusEvaluate: (input: Wire.CorpusRequest) =>
     parsed<Wire.CorpusAnswer[]>(napi.corpusEvaluate(JSON.stringify(input))),
   weigh: (input: Wire.WeightInputs) =>

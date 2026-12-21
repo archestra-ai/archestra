@@ -11,16 +11,16 @@ use nocturne_core::corpus::{Corpus, CorpusError};
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::EvidenceInput;
-use nocturne_core::grouper::{ConsolidateInsight, GrouperLaneOutput};
-use nocturne_core::lanes::{LaneError, LanePlan};
+use nocturne_core::lanes::LaneError;
 use nocturne_core::later_edit::{self, BlameCheck};
 use nocturne_core::partition::PartitionError;
 use nocturne_core::person::PersonAlias;
+use nocturne_core::run::{self, RunError};
 use nocturne_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
 use nocturne_core::weight::{WeightConfig, WeightError, WeightInputs};
 use nocturne_core::{
-    AgentScope, CanonicalRepo, EntryOrigin, GrouperLaneInput, GrouperState, MinerCheckpoint,
-    NextIds, NocturneError, Part, PromptLabels, Record, Session, Thresholds, TriagePolicy,
+    AgentScope, CanonicalRepo, MinerCheckpoint, NextIds, NocturneError, Part, PromptLabels, Record,
+    Session, Thresholds, TriagePolicy,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -30,7 +30,7 @@ mod wire;
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
     CheckoutBasePathRequest, CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest,
-    ErrorCode, LanesRequest, ScoreAskRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
+    ErrorCode, ScoreAskRequest, SinkReceipt, SinkResolveOutcome, SinkResolveRequest,
     SinkSubmitAnswer, SinkSubmitOutcome, SinkSubmitRequest, WeighAnswer, WireError,
 };
 
@@ -81,6 +81,16 @@ impl From<LaneError> for WireError {
         Self {
             code,
             message: error.to_string(),
+        }
+    }
+}
+
+impl From<RunError> for WireError {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::Lanes(error) => error.into(),
+            RunError::Core(error) => error.into(),
+            RunError::Invalid(message) => Self::invalid_input(message),
         }
     }
 }
@@ -254,109 +264,40 @@ pub fn parse_miner_answer(
     })
 }
 
-/// The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON.
-#[napi]
-pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let record: Record = parse(&record_json, "record")?;
-        let origin: EntryOrigin = parse(&origin_json, "entry origin")?;
-        to_json(&record.entries(&origin))
-    })
+/// A run after one step, each part as JSON: the `Run` to save at a checkpoint (none before the
+/// first), the attempt's memo to pass to the next step, and the `Command[]` to carry out.
+#[napi(object)]
+pub struct RunStep {
+    pub run: Option<String>,
+    pub memo: String,
+    pub commands: String,
 }
 
-/// `LanesRequest` JSON to `LanesOutcome` JSON: the run's `LanePlan`, or, on the first pass only,
-/// the texts to embed when a repository's pool does not fit one call. On the final pass,
-/// `vectors` holds the values of the request's packed vectors, end to end.
+/// One step of a run: what the host did (`Event` JSON), on the `Run` JSON it holds and the
+/// memo of the step before, both left out at the attempt's start. With an `embedded` event,
+/// `vectors` holds the values of its items, end to end.
 #[napi]
-pub fn lanes_plan(input_json: String, vectors: Option<Float32Array>) -> napi::Result<String> {
+pub fn run_advance(
+    event_json: String,
+    run_json: Option<String>,
+    memo_json: Option<String>,
+    vectors: Option<Float32Array>,
+) -> napi::Result<RunStep> {
     guarded(|| {
-        let LanesRequest {
-            mut input,
-            embeddings,
-        } = parse(&input_json, "lanes input")?;
-        input.embeddings = embeddings.unpack(vectors.as_deref().unwrap_or_default())?;
-        to_json(&nocturne_core::lanes::plan_lanes(input)?)
-    })
-}
-
-/// The run's `GroupedInsight[]` JSON from the `LanePlan` JSON and every lane's
-/// `GrouperLaneOutput` (from `grouperFinish`): a problem stays in the first lane's insight by
-/// lane id. Insights of no lane are left out: they are unchanged.
-#[napi]
-pub fn lanes_reconcile(
-    plan_json: String,
-    outputs_json: String,
-    thresholds_json: Option<String>,
-) -> napi::Result<String> {
-    guarded(|| {
-        let plan: LanePlan = parse(&plan_json, "lane plan")?;
-        let outputs: Vec<GrouperLaneOutput> = parse(&outputs_json, "grouper lane outputs")?;
-        let thresholds: Option<Thresholds> =
-            parse_optional(thresholds_json.as_deref(), "thresholds")?;
-        to_json(&nocturne_core::grouper::merge(
-            &plan,
-            outputs,
-            &thresholds.unwrap_or_default(),
-        )?)
-    })
-}
-
-/// A `GrouperState` JSON for one lane from a `GrouperLaneInput` JSON.
-#[napi]
-pub fn grouper_start(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: GrouperLaneInput = parse(&input_json, "grouper lane input")?;
-        to_json(&GrouperState::new(input))
-    })
-}
-
-/// The Grouper's next `Call` JSON, or `null` when it is done.
-#[napi]
-pub fn grouper_next_call(state_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let state: GrouperState = parse(&state_json, "grouper state")?;
-        to_json(&state.next_call())
-    })
-}
-
-/// The `GrouperState` JSON after the answer to one call.
-#[napi]
-pub fn grouper_apply(state_json: String, call_id: String, answer: String) -> napi::Result<String> {
-    guarded(|| {
-        let mut state: GrouperState = parse(&state_json, "grouper state")?;
-        state.apply(&call_id, &answer)?;
-        to_json(&state)
-    })
-}
-
-/// The `GrouperLaneOutput` JSON of a lane that is done.
-#[napi]
-pub fn grouper_finish(state_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let state: GrouperState = parse(&state_json, "grouper state")?;
-        to_json(&state.finish()?)
-    })
-}
-
-/// The post-lane consolidation `Call` JSON for a `ConsolidateInsight[]` JSON, or `null` when
-/// nothing can be consolidated.
-#[napi]
-pub fn grouper_consolidate_call(insights_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let insights: Vec<ConsolidateInsight> = parse(&insights_json, "consolidate insights")?;
-        to_json(&nocturne_core::grouper::consolidate_call(&insights))
-    })
-}
-
-/// The validated `ConsolidateMerge[]` JSON parsed from the model's answer to
-/// `grouper_consolidate_call`.
-#[napi]
-pub fn grouper_consolidate_apply(insights_json: String, answer: String) -> napi::Result<String> {
-    guarded(|| {
-        let insights: Vec<ConsolidateInsight> = parse(&insights_json, "consolidate insights")?;
-        to_json(&nocturne_core::grouper::parse_consolidate_answer(
-            &insights, &answer,
-        )?)
+        let mut event: run::Event = parse(&event_json, "run event")?;
+        if let run::Event::Embedded { values, .. } = &mut event {
+            *values = vectors.as_deref().unwrap_or_default().to_vec();
+        }
+        let step = run::advance(
+            parse_optional(run_json.as_deref(), "run")?,
+            parse_optional(memo_json.as_deref(), "run memo")?.unwrap_or_default(),
+            event,
+        )?;
+        Ok(RunStep {
+            run: step.run.as_ref().map(to_json).transpose()?,
+            memo: to_json(&step.memo)?,
+            commands: to_json(&step.commands)?,
+        })
     })
 }
 

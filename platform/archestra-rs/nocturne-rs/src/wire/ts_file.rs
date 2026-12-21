@@ -11,14 +11,12 @@ use nocturne_core::decisions::{
 };
 use nocturne_core::eligibility::Eligibility;
 use nocturne_core::evidence::{EvidenceInput, EvidenceOutput};
-use nocturne_core::grouper::{ConsolidateInsight, ConsolidateMerge, GrouperLaneOutput};
-use nocturne_core::lanes::{LanesInput, LanesOutcome};
+use nocturne_core::lanes::LanePlan;
 use nocturne_core::later_edit::BlameCheck;
 use nocturne_core::person::PersonAlias;
+use nocturne_core::run::{Command, Event, LaneProgress, RunInsight, StoredInsight};
 use nocturne_core::weight::WeightInputs;
-use nocturne_core::{
-    Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session, TriagePolicy,
-};
+use nocturne_core::{Entry, MinerOutcome, MinerPlan, Session, TriagePolicy};
 use nocturne_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
     ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
@@ -89,14 +87,13 @@ fn generate() -> String {
     d.visit::<MinerPlan>();
     d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();
-    d.visit::<EntryOrigin>();
-    d.visit::<LanesRequest>();
-    d.visit::<LanesOutcome>();
-    d.visit::<GrouperLaneOutput>();
-    d.visit::<GrouperLaneInput>();
-    d.visit::<ConsolidateInsight>();
-    d.visit::<ConsolidateMerge>();
-    d.visit::<Call>();
+    d.visit::<Event>();
+    d.visit::<Command>();
+    d.visit::<Entry>();
+    d.visit::<LanePlan>();
+    d.visit::<StoredInsight>();
+    d.visit::<LaneProgress>();
+    d.visit::<RunInsight>();
     d.visit::<CorpusRequest>();
     d.visit::<CorpusAnswer>();
     d.visit::<WeightInputs>();
@@ -224,21 +221,10 @@ mod fidelity {
         assert_eq!(serde_json::from_value::<Session>(written).unwrap(), session);
     }
 
-    /// `config?: LaneConfig`, `window?: Window`, `citations?: Array<PieceKey>`: left out reads
+    /// `window?: Window`, `citations?: Array<PieceKey>`: left out reads
     /// the default; `null` is not a value of the declared type.
     #[test]
     fn an_optional_field_is_not_nullable() {
-        let lanes = |config: Option<Value>| {
-            let mut request =
-                json!({ "unseen": [], "earlier": [], "insights": [], "now": "2026-12-01" });
-            if let Some(config) = config {
-                request["config"] = config;
-            }
-            serde_json::from_value::<LanesInput>(request)
-        };
-        assert!(lanes(None).is_ok());
-        assert!(lanes(Some(Value::Null)).is_err());
-
         let corpus = |window: Option<Value>, citations: Option<Value>| {
             let mut query = json!({ "scope": "cross_repo" });
             if let Some(citations) = citations {

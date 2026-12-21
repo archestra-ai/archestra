@@ -47,7 +47,6 @@ import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
 import { handleNocturneRun } from "./nocturne-job";
 import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
-import { LANE_TOO_LARGE_MESSAGE } from "./nocturne-pipeline/stages/prepare";
 import { getNocturneSettings } from "./nocturne-settings";
 
 const BASE_URL = "https://llm.test/v1";
@@ -2222,7 +2221,7 @@ describe("handleNocturneRun", () => {
 
     expect(await runRow(id)).toMatchObject({
       status: "failed",
-      error: LANE_TOO_LARGE_MESSAGE,
+      error: expect.stringContaining("too long to fit in a single grouping"),
       state: null,
     });
     expect(model.grouper()).toEqual([]);

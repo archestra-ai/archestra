@@ -4,7 +4,10 @@ import { AGENT_CATALOG_NAMES } from "@archestra/shared";
 import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AgentForm } from "@/components/agent-form";
-import { useAvailableAgentCatalogTemplates } from "@/components/agent-pages/agent-catalog";
+import {
+  type AgentCatalogTemplate,
+  useAvailableAgentCatalogTemplates,
+} from "@/components/agent-pages/agent-catalog";
 import { defaultAgentRuntime } from "@/components/agent-runtime-fields";
 import { Card } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
@@ -67,10 +70,16 @@ function NewAgentFromSource({ source }: { source: string }) {
   const router = useRouter();
   const { templates, isLoading, isError, refetch } =
     useAvailableAgentCatalogTemplates();
-  const template =
+  // The form's runtime field reads this list afresh as it appears, and the
+  // list is empty meanwhile. The choice stands through that: without it the
+  // page would take the form away, show it again and never stop.
+  const [chosen, setChosen] = useState<AgentCatalogTemplate | null>(null);
+  const listed =
     source === CHAT_SOURCE || source === IMAGE_SOURCE
       ? null
       : (templates.find((each) => each.id === source) ?? null);
+  if (listed && !chosen) setChosen(listed);
+  const template = chosen ?? listed;
   // One object for as long as the choice stands: the form seeds itself again
   // whenever its initial values change identity, which would discard every
   // keystroke.
@@ -118,7 +127,12 @@ function NewAgentFromSource({ source }: { source: string }) {
     form?.requestSubmit();
   };
 
-  if (isLoading && source !== CHAT_SOURCE && source !== IMAGE_SOURCE) {
+  if (
+    isLoading &&
+    !template &&
+    source !== CHAT_SOURCE &&
+    source !== IMAGE_SOURCE
+  ) {
     return (
       <>
         <PageBar back={{ label: "Choose an agent", href: NEW_AGENT_HREF }} />

@@ -9,7 +9,8 @@
  * request on the host is relayed to the provider unchanged. Every host that is
  * not opened is tunnelled without being read.
  *
- * The cloud providers' hosts are opened, not api.anthropic.com: a client
+ * The cloud providers' hosts (Amazon Bedrock, Microsoft Foundry, Google
+ * Vertex AI) are opened, not api.anthropic.com: a client
  * with an Anthropic API key also uses the key for Anthropic's own account
  * endpoints, which an Archestra key cannot answer, so it reaches Anthropic
  * through a tunnel, as if the proxy were not there.
@@ -22,14 +23,23 @@ export type InterceptedRoute =
       url: string;
       /** Header renames the LLM Proxy route needs, from → to. */
       renameHeaders?: Readonly<Record<string, string>>;
+      /**
+       * A Vertex AI call, whose body must be reshaped into the Anthropic
+       * format and whose credential is the proxy's own (see index.ts).
+       */
+      vertex?: { model: string | null; stream: boolean };
     }
   | { kind: "origin" };
 
-type InterceptedHost = "bedrock" | "foundry";
+type InterceptedHost = "bedrock" | "foundry" | "vertex";
 
 const BEDROCK_RUNTIME_HOST =
   /^bedrock-runtime(?:-fips)?\.[a-z0-9-]+\.amazonaws\.com$/;
 const FOUNDRY_HOST = /^[a-z0-9][a-z0-9-]*\.services\.ai\.azure\.com$/;
+const VERTEX_HOST = /^(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com$/;
+/** Claude on Vertex AI: `…/publishers/anthropic/models/<model>:<method>`. */
+const VERTEX_ANTHROPIC_PATH =
+  /^\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+\/publishers\/anthropic\/models\/([^/:]+):(rawPredict|streamRawPredict)$/;
 const BEDROCK_MODEL_PATH =
   /^\/model\/[^/]+\/(?:invoke|invoke-with-response-stream|converse|converse-stream)$/;
 
@@ -38,6 +48,7 @@ function interceptedHost(hostname: string): InterceptedHost | null {
   const host = hostname.toLowerCase();
   if (BEDROCK_RUNTIME_HOST.test(host)) return "bedrock";
   if (FOUNDRY_HOST.test(host)) return "foundry";
+  if (VERTEX_HOST.test(host)) return "vertex";
   return null;
 }
 
@@ -80,6 +91,45 @@ export function resolveInterceptedRoute(params: {
           }
         : { kind: "origin" };
     }
+    case "vertex":
+      return vertexRoute(path);
+  }
+}
+
+/**
+ * Vertex AI serves Claude in the Anthropic format, except that the model is
+ * in the URL, the API version is in the body and the method says whether to
+ * stream. Token counting is the model `count-tokens`, with the model in the
+ * body. Query strings are Vertex's own and are not passed on.
+ */
+function vertexRoute(path: string): InterceptedRoute {
+  const match = path.match(VERTEX_ANTHROPIC_PATH);
+  if (!match) return { kind: "origin" };
+  const [, model, method] = match;
+  if (model === "count-tokens") {
+    return method === "rawPredict"
+      ? {
+          kind: "llm-proxy",
+          url: "/v1/anthropic/v1/messages/count_tokens",
+          vertex: { model: null, stream: false },
+        }
+      : { kind: "origin" };
+  }
+  return {
+    kind: "llm-proxy",
+    url: "/v1/anthropic/v1/messages",
+    vertex: {
+      model: safeDecode(model),
+      stream: method === "streamRawPredict",
+    },
+  };
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
 }
 

@@ -88,14 +88,14 @@ Helm cannot read timeout values inside a Secret or ConfigMap. When importing lon
   - The main API port keeps serving these endpoints. In Helm, set `archestra.publicEndpointsPort`, which also exposes the port on the Service.
   - See [Public Webhook Endpoints](/docs/admin/deployment/networking#public-webhook-endpoints).
 
-- **`ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT`** - Extra port where the LLM Proxy also works as an HTTPS proxy. Clients set it as `HTTPS_PROXY` and keep their provider's own URL, for clients that turn features off behind a gateway URL, such as [Claude Code's Code Mode](/docs/integrations/ai-clients/claude-code#code-mode-on-amazon-bedrock-or-microsoft-foundry).
+- **`ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT`** - Extra port where the LLM Proxy also works as an HTTPS proxy. Clients set it as `HTTPS_PROXY` and keep their provider's own URL, for clients that turn features off behind a gateway URL, such as [Claude Code's Code Mode](/docs/integrations/ai-clients/claude-code#code-mode-on-amazon-bedrock-microsoft-foundry-or-google-vertex-ai).
   - Default: unset (no HTTPS proxy)
   - Values: `1`–`65535`. Any other value disables the port and logs a warning.
   - Needs `ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_CERT` and `ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_KEY`; without them the port stays closed and the server logs an error.
-  - Every connection must carry an Archestra virtual key or personal token as the proxy password. Model calls to Amazon Bedrock and Microsoft Foundry go through the LLM Proxy. Everything else is tunnelled to public addresses unread.
+  - Every connection must carry an Archestra virtual key or personal token as the proxy password. Model calls to Amazon Bedrock, Microsoft Foundry and Claude on Google Vertex AI go through the LLM Proxy. Everything else is tunnelled to public addresses unread.
   - Clients must reach the port directly or through a TCP load balancer: an HTTP ingress does not pass `CONNECT`. In Helm, set `archestra.llmProxyHttpsProxyPort`, which also exposes the port on the Service.
 
-- **`ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_CERT`** - The CA certificate, PEM, that signs the certificates the HTTPS proxy presents for Bedrock and Foundry hosts. Clients must trust it.
+- **`ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_CERT`** - The CA certificate, PEM, that signs the certificates the HTTPS proxy presents for Bedrock, Foundry and Vertex AI hosts. Clients must trust it.
   - Default: unset
   - The CA must be a certificate authority (`basicConstraints CA:TRUE`) with an EC, RSA or Ed25519 key. Further certificates after the first are sent as its chain, for a CA issued by your own root.
   - `\n` in the value is read as a line break.

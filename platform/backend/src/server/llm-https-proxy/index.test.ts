@@ -60,8 +60,12 @@ async function startProxy(
     request.on("data", (chunk) => {
       body += chunk;
     });
-    request.on("end", () => {
+    request.on("end", async () => {
+      // The LLM Proxy refuses to start inference for a client that is gone,
+      // and it gets there after at least a tick, so check the same way.
+      await new Promise((resolve) => setImmediate(resolve));
       llmProxyCalls.push({ url: request.url, headers: request.headers, body });
+      if (response.destroyed) return;
       response
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify({ handledBy: "llm-proxy" }));
@@ -194,6 +198,56 @@ describe("LLM Proxy HTTPS proxy", () => {
     expect(llmProxyCalls[0].url).toBe(
       "/v1/bedrock/model/us.anthropic.claude-haiku-5-5/invoke-with-response-stream",
     );
+  });
+
+  test("reshapes Vertex AI Claude calls for the Anthropic route, with the proxy token as the key", async () => {
+    const { port, llmProxyCalls } = await startProxy();
+    const response = await fetch(
+      "https://us-east5-aiplatform.googleapis.com/v1/projects/my-project/locations/us-east5/publishers/anthropic/models/claude-haiku-5-5:streamRawPredict",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer ya29.google-access-token",
+          "anthropic-beta": "interleaved-thinking-2025-05-14",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          anthropic_version: "vertex-2023-10-16",
+          max_tokens: 10,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+        dispatcher: proxyAgent(port),
+      },
+    );
+    expect(await response.json()).toEqual({ handledBy: "llm-proxy" });
+    expect(llmProxyCalls).toHaveLength(1);
+    const [call] = llmProxyCalls;
+    expect(call.url).toBe("/v1/anthropic/v1/messages");
+    expect(JSON.parse(call.body)).toEqual({
+      max_tokens: 10,
+      messages: [{ role: "user", content: "hi" }],
+      model: "claude-haiku-5-5",
+      stream: true,
+    });
+    expect(call.headers.authorization).toBeUndefined();
+    expect(call.headers["x-api-key"]).toBe(VALID_TOKEN);
+    expect(call.headers["anthropic-version"]).toBe("2023-06-01");
+    expect(call.headers["anthropic-beta"]).toBe(
+      "interleaved-thinking-2025-05-14",
+    );
+    expect(call.headers["content-length"]).toBe(
+      String(Buffer.byteLength(call.body)),
+    );
+  });
+
+  test("refuses a Vertex AI call whose body is not JSON", async () => {
+    const { port, llmProxyCalls } = await startProxy();
+    const response = await fetch(
+      "https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/anthropic/models/claude-haiku-5-5:rawPredict",
+      { method: "POST", body: "not json", dispatcher: proxyAgent(port) },
+    );
+    expect(response.status).toBe(400);
+    expect(llmProxyCalls).toEqual([]);
   });
 
   test("relays other calls on an opened host to the provider", async () => {

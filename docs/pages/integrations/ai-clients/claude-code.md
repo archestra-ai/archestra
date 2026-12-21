@@ -31,14 +31,14 @@ Run `/mcp` and confirm that the gateway is connected. Enable the gateway if it i
 
 If inference works but tools do not, authenticate the gateway separately. If no request appears in the proxy logs, check that you started a new session and that another Claude configuration does not override the generated settings.
 
-## Code Mode on Amazon Bedrock or Microsoft Foundry
+## Code Mode on Amazon Bedrock, Microsoft Foundry or Google Vertex AI
 
-[Code Mode](https://code.claude.com/docs/en/code-mode) is off whenever Claude Code reaches its provider through a gateway URL: with `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_BASE_URL` or `ANTHROPIC_FOUNDRY_BASE_URL` pointing at Archestra, Claude Code starts with *"it isn't offered yet through a gateway or proxy"*. Code Mode stays available when Claude Code keeps the provider's own URL and goes through an HTTPS proxy, so Archestra can serve it that way.
+[Code Mode](https://code.claude.com/docs/en/code-mode) is off whenever Claude Code reaches its provider through a gateway URL: with `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_FOUNDRY_BASE_URL` or `ANTHROPIC_VERTEX_BASE_URL` pointing at Archestra, Claude Code starts with *"it isn't offered yet through a gateway or proxy"*. Code Mode stays available when Claude Code keeps the provider's own URL and goes through an HTTPS proxy, so Archestra can serve it that way.
 
 An administrator first turns on the LLM Proxy's [HTTPS proxy](/docs/admin/deployment/configuration#ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT) and its CA. Then, on each computer:
 
 1. Download the CA certificate: `curl -o ~/.archestra-ca.pem http://<archestra-host>:<https-proxy-port>/ca.pem`.
-2. In the `env` block of `~/.claude/settings.json`, remove `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and any `Authorization` line in `ANTHROPIC_CUSTOM_HEADERS`, then set:
+2. In the `env` block of `~/.claude/settings.json`, remove `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_VERTEX_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and any `Authorization` line in `ANTHROPIC_CUSTOM_HEADERS`, then set:
 
    | Variable | Value |
    | --- | --- |
@@ -46,7 +46,7 @@ An administrator first turns on the LLM Proxy's [HTTPS proxy](/docs/admin/deploy
    | `NODE_EXTRA_CA_CERTS` | the path of the CA certificate from step 1 |
    | `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` | `1` |
 
-   For Amazon Bedrock, also set `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION` to any Bedrock region, and `AWS_BEARER_TOKEN_BEDROCK` to the virtual key. For Microsoft Foundry, set `CLAUDE_CODE_USE_FOUNDRY=1`, `ANTHROPIC_FOUNDRY_RESOURCE` to any resource name, and `ANTHROPIC_FOUNDRY_API_KEY` to the virtual key. The virtual key must map a Bedrock key, or for Foundry an Anthropic key whose base URL is your Foundry resource. Archestra sends the call to that key's provider, whatever region or resource Claude Code names.
+   For Amazon Bedrock, also set `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION` to any Bedrock region, and `AWS_BEARER_TOKEN_BEDROCK` to the virtual key. For Microsoft Foundry, set `CLAUDE_CODE_USE_FOUNDRY=1`, `ANTHROPIC_FOUNDRY_RESOURCE` to any resource name, and `ANTHROPIC_FOUNDRY_API_KEY` to the virtual key. For Google Vertex AI, set `CLAUDE_CODE_USE_VERTEX=1`, `CLOUD_ML_REGION` and `ANTHROPIC_VERTEX_PROJECT_ID` to any values, and `CLAUDE_CODE_SKIP_VERTEX_AUTH=1`: the HTTPS proxy authenticates Vertex calls with the virtual key in `HTTPS_PROXY` and drops any Google token. The virtual key must map a Bedrock key for Bedrock, and an Anthropic key for Foundry or Vertex AI: one whose base URL is your Foundry resource, or the server's [Anthropic on Vertex AI](/docs/llm-proxy/providers/anthropic#anthropic-on-vertex-ai) setup. Archestra sends the call to that key's provider, whatever region, resource or project Claude Code names.
 3. Start Claude Code with a model that Code Mode supports, for example `claude --model claude-opus-5-5`, and choose **Yes, turn on Code Mode**.
 
 Each model call then appears in **Logs → LLM Proxy** like any other. In Code Mode, Claude calls only two tools, `REPL` and `Poll`, and runs the shell commands and file edits inside the JavaScript it sends to `REPL`. Tool rules in [Guardrails](/docs/agents/guardrails) see the `REPL` call and its code, not each command inside it.

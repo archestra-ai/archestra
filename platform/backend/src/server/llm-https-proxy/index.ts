@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import {
   createServer,
-  type IncomingMessage,
+  IncomingMessage,
   type Server,
   type ServerResponse,
 } from "node:http";
@@ -32,7 +32,8 @@ import { isInterceptedHost, resolveInterceptedRoute } from "./routes";
  *
  * - A CONNECT must carry an Archestra token in Proxy-Authorization (a virtual
  *   API key or a personal token, usually as the password of the proxy URL).
- * - A CONNECT to a provider host the proxy knows (`routes.ts`) is opened with
+ * - A CONNECT to a provider host the proxy knows (`routes.ts`: Amazon
+ *   Bedrock, Microsoft Foundry, Google Vertex AI) is opened with
  *   a certificate minted for that host by the operator's CA. Its inference
  *   calls are handed to the LLM Proxy route for the provider, on the main
  *   server, and everything else on the host is relayed to the provider.
@@ -111,23 +112,47 @@ export function createLlmHttpsProxyServer(params: {
 }): Server {
   const { authority, routeToLlmProxy } = params;
   const dialTunnel = params.dialTunnel ?? dialPublicAddress;
-  /** The host each opened TLS connection was CONNECTed to. */
-  const openedHosts = new WeakMap<Socket, string>();
+  /** The host each opened TLS connection was CONNECTed to, and its token. */
+  const openedHosts = new WeakMap<
+    Socket,
+    { hostname: string; token: string }
+  >();
 
   // Never listens: it parses the HTTP inside each opened TLS connection.
   const opened = createServer(
     { keepAliveTimeout: config.api.keepAliveTimeoutMs },
     (request, response) => {
-      const hostname = openedHosts.get(request.socket);
-      if (!hostname) {
+      const opening = openedHosts.get(request.socket);
+      if (!opening) {
         response.writeHead(500).end();
         return;
       }
+      const { hostname, token } = opening;
       const route = resolveInterceptedRoute({
         hostname,
         method: request.method ?? "GET",
         url: request.url ?? "/",
       });
+      if (route.kind === "llm-proxy" && route.vertex) {
+        const { vertex, url } = route;
+        void reshapeVertexRequest({ request, url, vertex, token })
+          .then((reshaped) => routeToLlmProxy(reshaped, response))
+          .catch((error) => {
+            const status = error instanceof ApiError ? error.statusCode : 400;
+            response
+              .writeHead(status, { "content-type": "application/json" })
+              .end(
+                JSON.stringify({
+                  type: "error",
+                  error: {
+                    type: "invalid_request_error",
+                    message: error instanceof Error ? error.message : "",
+                  },
+                }),
+              );
+          });
+        return;
+      }
       if (route.kind === "llm-proxy") {
         for (const [from, to] of Object.entries(route.renameHeaders ?? {})) {
           const value = request.headers[from];
@@ -213,7 +238,7 @@ export function createLlmHttpsProxyServer(params: {
         ALPNProtocols: ["http/1.1"],
       });
       tlsSocket.on("error", () => tlsSocket.destroy());
-      openedHosts.set(tlsSocket, target.hostname);
+      openedHosts.set(tlsSocket, { hostname: target.hostname, token });
       opened.emit("connection", tlsSocket);
       return;
     }
@@ -297,6 +322,90 @@ async function dialPublicAddress(params: {
     socket.once("error", reject);
   });
   return socket;
+}
+
+/**
+ * A Vertex AI request for Claude, as the Anthropic route takes it: the model
+ * from the URL into the body, Vertex's `anthropic_version` out of it, and
+ * `stream` set by the method. The credential is the proxy token the
+ * connection was opened with: Vertex clients send a Google access token, or
+ * nothing (CLAUDE_CODE_SKIP_VERTEX_AUTH), and a Google token must not reach
+ * the LLM Proxy, which would forward it upstream as a provider key.
+ */
+async function reshapeVertexRequest(params: {
+  request: IncomingMessage;
+  url: string;
+  vertex: { model: string | null; stream: boolean };
+  token: string;
+}): Promise<IncomingMessage> {
+  const { request, url, vertex, token } = params;
+  const raw = await readBody(request, config.api.bodyLimit);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    throw new ApiError(400, "The request body is not JSON");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new ApiError(400, "The request body is not a JSON object");
+  }
+  const { anthropic_version: _vertexVersion, ...anthropic } = body as Record<
+    string,
+    unknown
+  >;
+  if (vertex.model) anthropic.model = vertex.model;
+  if (vertex.stream) anthropic.stream = true;
+  const payload = Buffer.from(JSON.stringify(anthropic));
+
+  const headers: IncomingMessage["headers"] = { ...request.headers };
+  delete headers.authorization;
+  delete headers["transfer-encoding"];
+  headers["x-api-key"] = token;
+  headers["content-type"] = "application/json";
+  headers["content-length"] = String(payload.length);
+  headers["anthropic-version"] ??= "2023-06-01";
+
+  const reshaped = new IncomingMessage(request.socket);
+  reshaped.method = "POST";
+  reshaped.url = url;
+  reshaped.httpVersion = "1.1";
+  reshaped.httpVersionMajor = 1;
+  reshaped.httpVersionMinor = 1;
+  reshaped.headers = headers;
+  reshaped.rawHeaders = Object.entries(headers).flatMap(([name, value]) =>
+    Array.isArray(value)
+      ? value.flatMap((item) => [name, item])
+      : value === undefined
+        ? []
+        : [name, value],
+  );
+  reshaped.push(payload);
+  reshaped.push(null);
+  // Without it, Node takes the end of this body for an aborted request and
+  // destroys the socket, response and all.
+  reshaped.complete = true;
+  return reshaped;
+}
+
+/** The whole body, refused with 413 past `limit` bytes. */
+function readBody(request: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        request.off("data", onData);
+        request.resume();
+        reject(new ApiError(413, "The request body is too large"));
+        return;
+      }
+      chunks.push(chunk);
+    };
+    request.on("data", onData);
+    request.once("end", () => resolve(Buffer.concat(chunks)));
+    request.once("error", reject);
+  });
 }
 
 /** Relay a request on an opened host to the provider, as the client sent it. */

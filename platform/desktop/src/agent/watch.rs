@@ -213,9 +213,17 @@ async fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
 /// at once.
 #[derive(Debug, Default)]
 pub struct Watch {
-    /// The observation, and when it was made.
-    last: Mutex<Option<(Observation, std::time::Instant)>>,
+    last: Mutex<Option<Kept>>,
     again: tokio::sync::Notify,
+}
+
+/// An observation that the watch keeps.
+#[derive(Debug)]
+struct Kept {
+    observation: Observation,
+    at: std::time::Instant,
+    /// How old it was when it was kept: zero, but for a test.
+    age_then: Duration,
 }
 
 impl Watch {
@@ -229,7 +237,7 @@ impl Watch {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map(|(observation, at)| (observation.clone(), at.elapsed()))
+            .map(|kept| (kept.observation.clone(), kept.at.elapsed() + kept.age_then))
     }
 
     /// The next look asks the current Archestra at once.
@@ -238,17 +246,21 @@ impl Watch {
     }
 
     pub(crate) fn keep(&self, observation: Observation) {
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((observation, std::time::Instant::now()));
+        self.keep_aged(observation, Duration::ZERO);
     }
 
     /// [`Watch::keep`], with an observation that was made `ago`.
     #[cfg(test)]
     pub(crate) fn keep_from(&self, observation: Observation, ago: Duration) {
-        let at = std::time::Instant::now()
-            .checked_sub(ago)
-            .expect("a time before now");
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some((observation, at));
+        self.keep_aged(observation, ago);
+    }
+
+    fn keep_aged(&self, observation: Observation, age_then: Duration) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(Kept {
+            observation,
+            at: std::time::Instant::now(),
+            age_then,
+        });
     }
 }
 

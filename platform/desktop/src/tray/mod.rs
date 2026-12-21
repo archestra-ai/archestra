@@ -527,27 +527,44 @@ fn from_agent(home: &Path, base_url: &str) -> Option<Option<snapshot::Check>> {
 }
 
 /// How long the tray icon waits for an agent that answers to find the
-/// current Archestra (after a start, or a switch of the context), before
-/// it asks Archestra itself, and how often it looks meanwhile.
+/// current Archestra at the start of the tray icon, before it asks
+/// Archestra itself, and how often it looks meanwhile.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const AGENT_FIRST_LOOK: std::time::Duration = std::time::Duration::from_secs(3);
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const AGENT_FIRST_LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// What the tray icon knows of the Archestra at `base_url`, and the wait
-/// until the next check ([`snapshot::check_wait`]). The agent asks
-/// Archestra ([`crate::agent::watch`]), and the tray icon reads what it
-/// found from the local API. When the agent found nothing there yet (it
-/// starts, or the context changed just now), it asks again, and the tray
-/// icon waits a moment for it. Where no agent answers (none runs yet, or
-/// one of an older program), or it did not find it in that moment, the
-/// tray icon asks Archestra itself: the menu is never without a check for
-/// long. It asks itself too when the agent says that Archestra does not
-/// answer: the agent may not reach it where this session does (a proxy
-/// that only the session knows).
+/// What one look of the tray icon gave ([`look`]).
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn look(home: &Path, base_url: Option<&str>) -> (Option<snapshot::Check>, std::time::Duration) {
-    look_with(home, base_url, AGENT_FIRST_LOOK, snapshot::check)
+struct Looked {
+    /// The check for the menu. `None`: there is no current context.
+    check: Option<snapshot::Check>,
+    /// What the agent had found then ([`from_agent`]). The wait for the
+    /// next check ends when the agent found something else.
+    agent: Option<Option<snapshot::Check>>,
+    /// The wait until the next check ([`snapshot::check_wait`]).
+    wait: std::time::Duration,
+}
+
+/// What the tray icon knows of the Archestra at `base_url`. The agent asks
+/// Archestra ([`crate::agent::watch`]), and the tray icon reads what it
+/// found from the local API. The tray icon asks Archestra itself:
+///
+/// - where no agent answers (none runs yet, or one of an older program),
+///   or what it found is old;
+/// - when the agent says that Archestra does not answer: the agent may not
+///   reach it where this session does (a proxy that only the session
+///   knows);
+/// - after it was `woken` (a run ended, a sign-in, a switch of the
+///   context): what the agent found is from before that. The agent was
+///   asked to ask again too ([`wait_for_the_next_check`]);
+/// - at its start, when the agent found nothing yet and does not in the
+///   moment that the tray icon waits for it.
+///
+/// So the menu is never without a check for long.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn look(home: &Path, base_url: Option<&str>, woken: bool) -> Looked {
+    look_with(home, base_url, woken, AGENT_FIRST_LOOK, snapshot::check)
 }
 
 /// [`look`], with the wait for the agent and the ask of the tray icon
@@ -556,26 +573,42 @@ fn look(home: &Path, base_url: Option<&str>) -> (Option<snapshot::Check>, std::t
 fn look_with(
     home: &Path,
     base_url: Option<&str>,
+    woken: bool,
     first_look: std::time::Duration,
     own_check: impl Fn(&Path, &str) -> snapshot::Check,
-) -> (Option<snapshot::Check>, std::time::Duration) {
-    let check = base_url.map(|base_url| match from_agent(home, base_url) {
-        Some(Some(found)) if found.reachable => found,
-        Some(Some(_)) => own_check(home, base_url),
+) -> Looked {
+    let Some(base_url) = base_url else {
+        return Looked {
+            check: None,
+            agent: None,
+            wait: snapshot::check_wait(None, fastrand::f64()),
+        };
+    };
+    let mut agent = from_agent(home, base_url);
+    let check = match &agent {
+        _ if woken => own_check(home, base_url),
+        Some(Some(found)) if found.reachable => found.clone(),
+        Some(Some(_)) | None => own_check(home, base_url),
         Some(None) => {
             crate::agent::api::ask_again(home);
-            crate::bridge::wait::wait_until(first_look, AGENT_FIRST_LOOK_EVERY, || {
+            let found = crate::bridge::wait::wait_until(first_look, AGENT_FIRST_LOOK_EVERY, || {
                 Ok::<_, std::convert::Infallible>(from_agent(home, base_url).flatten())
             })
             .ok()
-            .flatten()
-            .filter(|found| found.reachable)
-            .unwrap_or_else(|| own_check(home, base_url))
+            .flatten();
+            if found.is_some() {
+                agent = Some(found.clone());
+            }
+            found
+                .filter(|found| found.reachable)
+                .unwrap_or_else(|| own_check(home, base_url))
         }
-        None => own_check(home, base_url),
-    });
-    let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-    (check, wait)
+    };
+    Looked {
+        wait: snapshot::check_wait(Some(&check), fastrand::f64()),
+        check: Some(check),
+        agent,
+    }
 }
 
 /// How a wait for the next check ended.
@@ -586,27 +619,26 @@ enum Waited {
     Due,
     /// The tray icon was woken, as after a switch of the context or a run
     /// that ended: the agent was asked to ask Archestra again, and the next
-    /// check asks the apps too.
+    /// check asks Archestra and the apps itself.
     Woken,
     /// The tray icon ends.
     Ended,
 }
 
-/// Waits for the next check: for `wait`, until the tray icon is woken, or
-/// until the agent reached the Archestra at `base_url` and found something
-/// else than `last`, the check that the menu shows. So the menu follows the
-/// agent in seconds, and what comes after a check (the connect of an app
-/// that waits, the sweep, the start from an updated program) runs about
-/// once a minute as before, and when something changed.
+/// Waits for the next check after `looked`: for its wait, until the tray
+/// icon is woken, or until the agent found something else at the Archestra
+/// at `base_url` than it had then. So the menu follows the agent in
+/// seconds, and what comes after a check (the connect of an app that
+/// waits, the sweep, the start from an updated program) runs about once a
+/// minute as before, and when something changed.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn wait_for_the_next_check(
     home: &Path,
     woken: &std::sync::mpsc::Receiver<()>,
-    wait: std::time::Duration,
+    looked: &Looked,
     base_url: Option<&str>,
-    last: Option<&snapshot::Check>,
 ) -> Waited {
-    wait_for_the_next_check_every(home, woken, wait, AGENT_LOOK_EVERY, base_url, last)
+    wait_for_the_next_check_every(home, woken, looked, AGENT_LOOK_EVERY, base_url)
 }
 
 /// [`wait_for_the_next_check`], with a look at the agent each `every`.
@@ -614,14 +646,14 @@ fn wait_for_the_next_check(
 fn wait_for_the_next_check_every(
     home: &Path,
     woken: &std::sync::mpsc::Receiver<()>,
-    wait: std::time::Duration,
+    looked: &Looked,
     every: std::time::Duration,
     base_url: Option<&str>,
-    last: Option<&snapshot::Check>,
 ) -> Waited {
     use std::sync::mpsc::RecvTimeoutError;
 
-    let until = std::time::Instant::now() + wait;
+    let had = looked.agent.as_ref().and_then(Option::as_ref);
+    let until = std::time::Instant::now() + looked.wait;
     loop {
         let left = until.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -638,14 +670,11 @@ fn wait_for_the_next_check_every(
             Err(RecvTimeoutError::Disconnected) => return Waited::Ended,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        // Nothing found there yet is no change: the menu keeps what it
-        // shows until the agent found something. No answer of Archestra to
-        // the agent is none either: the check asks itself then, at its own
-        // times.
+        // An agent that found nothing there yet, or that no longer
+        // answers, is no change: the menu keeps what it shows.
         if let Some(base_url) = base_url
             && let Some(Some(found)) = from_agent(home, base_url)
-            && found.reachable
-            && Some(&found) != last
+            && had != Some(&found)
         {
             return Waited::Due;
         }
@@ -901,9 +930,9 @@ mod tests {
     use super::*;
 
     /// With an agent that answers, the tray icon takes what the agent found
-    /// at the current Archestra, asks no Archestra itself, and checks again
-    /// after the wait of a check. When the agent found nothing there yet,
-    /// the tray icon waits a moment for it, and asks itself after that.
+    /// at the current Archestra and asks no Archestra itself. It asks
+    /// itself when the agent found nothing in the moment it waits, says
+    /// that Archestra does not answer, found it long ago, or after a wake.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_tray_reads_what_the_agent_found() {
@@ -936,22 +965,34 @@ mod tests {
                 },
             )
         };
-        let own_ask = |check: &snapshot::Check| check.offered.as_deref() == Some(&[][..]);
+        let own_ask = |looked: &Looked| {
+            looked
+                .check
+                .as_ref()
+                .is_some_and(|check| check.offered.as_deref() == Some(&[][..]))
+        };
         let moment = Duration::from_millis(100);
         watch.keep(found(base_url));
-        let (check, wait) = look_with(home, Some(base_url), moment, own);
-        let check = check.expect("what the agent found");
-        assert!(check.reachable, "from the agent, not an ask of its own");
+        let looked = look_with(home, Some(base_url), false, moment, own);
+        let check = looked.check.clone().expect("what the agent found");
+        assert!(!own_ask(&looked), "from the agent, not an ask of its own");
         assert_eq!(
             check.offered.as_deref(),
             Some(&["claude-code".to_owned()][..])
         );
+        assert_eq!(looked.agent, Some(Some(check)));
         assert!(
-            wait >= Duration::from_secs(45),
-            "the checks keep their minute: {wait:?}"
+            looked.wait >= Duration::from_secs(45),
+            "the checks keep their minute: {:?}",
+            looked.wait
         );
 
-        // A switch just now: the agent finds the other Archestra in the
+        // Woken (a run ended): what the agent found is from before it.
+        let looked = look_with(home, Some(base_url), true, moment, own);
+        assert!(own_ask(&looked), "the tray icon asks itself");
+        assert!(looked.agent.is_some_and(|agent| agent.is_some()));
+
+        // The start of the tray icon: the agent finds the Archestra in the
         // moment that the tray icon waits for it.
         let staging = "https://staging.example.com";
         let later = std::sync::Arc::clone(&watch);
@@ -959,101 +1000,112 @@ mod tests {
             std::thread::sleep(Duration::from_millis(300));
             later.keep(found(staging));
         });
-        let (check, _) = look_with(home, Some(staging), Duration::from_secs(30), own);
+        let looked = look_with(home, Some(staging), false, Duration::from_secs(30), own);
         finds.join().expect("the agent");
-        let check = check.expect("what the agent found");
-        assert!(check.reachable, "from the agent");
-        assert_eq!(check.base_url, staging);
+        assert!(!own_ask(&looked), "from the agent");
+        assert_eq!(looked.check.expect("a check").base_url, staging);
+        assert!(looked.agent.is_some_and(|agent| agent.is_some()));
 
         // An agent that does not find it in that moment: the tray icon
         // asks itself, and the menu has a check.
         let other = "https://other.example.com";
-        let (check, _) = look_with(home, Some(other), moment, own);
-        let check = check.expect("the ask of the tray icon");
-        assert_eq!(check.base_url, other);
-        assert!(own_ask(&check), "from its own ask");
+        let looked = look_with(home, Some(other), false, moment, own);
+        assert!(own_ask(&looked), "from its own ask");
+        assert_eq!(looked.agent, Some(None));
 
         // The agent says that Archestra does not answer: it may be the
         // agent that cannot reach it, so the tray icon asks itself.
         watch.keep(Observation::unreachable(base_url));
-        let (check, _) = look_with(home, Some(base_url), moment, own);
-        assert!(own_ask(&check.expect("the ask of the tray icon")));
+        let looked = look_with(home, Some(base_url), false, moment, own);
+        assert!(own_ask(&looked));
 
         // What the agent found long ago: its watch does not turn, and the
         // tray icon asks itself.
         watch.keep_from(found(base_url), Duration::from_secs(600));
-        let (check, _) = look_with(home, Some(base_url), moment, own);
-        assert!(own_ask(&check.expect("the ask of the tray icon")));
+        let looked = look_with(home, Some(base_url), false, moment, own);
+        assert!(own_ask(&looked));
+        assert_eq!(looked.agent, None, "as no agent");
 
         // No context: no check.
-        assert_eq!(look_with(home, None, moment, own).0, None);
+        assert_eq!(look_with(home, None, false, moment, own).check, None);
     }
 
     /// Between two checks the tray icon reads the agent often: the wait
-    /// ends at once when the agent found something else, and lasts its
-    /// time when it did not, or found nothing yet.
+    /// ends at once when the agent found something else than it had at
+    /// the check, and lasts its time when it did not.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_wait_for_a_check_ends_when_the_agent_found_something_else() {
         use crate::agent::watch::{Observation, Watch};
 
         const EVERY: Duration = Duration::from_millis(20);
+        const SHORT: Duration = Duration::from_millis(200);
         let home = tempfile::tempdir().expect("home");
         let home = home.path();
         let watch = std::sync::Arc::new(Watch::default());
         crate::agent::api::serve(home, std::sync::Arc::clone(&watch)).expect("serve");
         let base_url = "http://127.0.0.1:9";
         let (wake, woken) = std::sync::mpsc::channel::<()>();
-        let wait_for = |wait, last: Option<&snapshot::Check>| {
+        // The check, as the agent has it now, with this wait.
+        let looked_now = |wait| Looked {
+            check: None,
+            agent: from_agent(home, base_url),
+            wait,
+        };
+        let wait_after = |looked: &Looked| {
             let started = std::time::Instant::now();
-            let waited =
-                wait_for_the_next_check_every(home, &woken, wait, EVERY, Some(base_url), last);
+            let waited = wait_for_the_next_check_every(home, &woken, looked, EVERY, Some(base_url));
             (waited, started.elapsed())
         };
+        let lasts = |looked: &Looked| {
+            let (waited, took) = wait_after(looked);
+            assert_eq!(waited, Waited::Due);
+            assert!(took >= SHORT, "{took:?}");
+        };
+        let ends_early = |looked: &Looked| {
+            let (waited, took) = wait_after(looked);
+            assert_eq!(waited, Waited::Due);
+            assert!(took < Duration::from_secs(30), "{took:?}");
+        };
 
-        // Nothing found yet: the wait lasts its time.
-        let (waited, took) = wait_for(Duration::from_millis(200), None);
-        assert_eq!(waited, Waited::Due);
-        assert!(took >= Duration::from_millis(200), "{took:?}");
+        // The agent found nothing yet, and finds nothing: the wait lasts.
+        lasts(&looked_now(SHORT));
 
-        // The agent found the Archestra: the menu does not show it yet.
+        // It finds the Archestra during the wait.
+        let before = looked_now(Duration::from_secs(60));
         watch.keep(Observation {
             reachable: true,
             ..Observation::unreachable(base_url)
         });
-        let (waited, took) = wait_for(Duration::from_secs(60), None);
-        assert_eq!(waited, Waited::Due);
-        assert!(took < Duration::from_secs(30), "{took:?}");
+        ends_early(&before);
+        // Nothing else since the check: the wait lasts.
+        lasts(&looked_now(SHORT));
 
-        // The menu shows what the agent found: the wait lasts its time.
-        let (shown, _) = look(home, Some(base_url));
-        assert!(shown.is_some());
-        let (waited, took) = wait_for(Duration::from_millis(200), shown.as_ref());
-        assert_eq!(waited, Waited::Due);
-        assert!(took >= Duration::from_millis(200), "{took:?}");
+        // What it found at another Archestra changes nothing here.
+        let before = looked_now(SHORT);
+        watch.keep(Observation::unreachable("https://staging.example.com"));
+        lasts(&before);
 
-        // What the agent found at another Archestra changes nothing here,
-        // and no answer to the agent does not end the wait either: the
-        // check asks itself then, at its own times.
-        for other in [
-            Observation::unreachable("https://staging.example.com"),
-            Observation::unreachable(base_url),
-        ] {
-            watch.keep(other);
-            let (waited, took) = wait_for(Duration::from_millis(200), shown.as_ref());
-            assert_eq!(waited, Waited::Due);
-            assert!(took >= Duration::from_millis(200), "{took:?}");
-        }
+        // Archestra no longer answers the agent: the check comes at once,
+        // and one time only.
+        watch.keep(Observation {
+            reachable: true,
+            ..Observation::unreachable(base_url)
+        });
+        let before = looked_now(Duration::from_secs(60));
+        watch.keep(Observation::unreachable(base_url));
+        ends_early(&before);
+        lasts(&looked_now(SHORT));
 
         // A wake ends the wait, and so does the end of the tray icon.
         wake.send(()).expect("wake");
         assert_eq!(
-            wait_for(Duration::from_secs(60), shown.as_ref()).0,
+            wait_after(&looked_now(Duration::from_secs(60))).0,
             Waited::Woken
         );
         drop(wake);
         assert_eq!(
-            wait_for(Duration::from_secs(60), shown.as_ref()).0,
+            wait_after(&looked_now(Duration::from_secs(60))).0,
             Waited::Ended
         );
     }

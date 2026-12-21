@@ -863,13 +863,19 @@ fn switches(entries: &mut [Entry]) {
 
 /// This computer is connected to the current host, as far as the menu goes:
 /// the host is the connected one, and this computer is not signed out of a
-/// deployment that signs it in. Also while a run works on the clients.
+/// deployment that signs it in. Also while a run works on the clients, and
+/// from the first client that a run that signs this computer in connected:
+/// the run goes on after its last client, and the clients stay in the menu
+/// until its end, where they are.
 fn connected_here(current: &ContextLine, state: &State) -> bool {
     let signed = !matches!(
         state.account,
         Account::SignedOut | Account::LoggingIn { .. }
     );
-    (current.connected && signed) || any_in_work(&state.apps)
+    let signing_in = current.connected
+        && matches!(state.account, Account::LoggingIn { .. })
+        && state.apps.iter().any(|app| app.connected_here);
+    (current.connected && signed) || any_in_work(&state.apps) || signing_in
 }
 
 /// The version of the program that the tray icon runs, above Quit: a line
@@ -2601,6 +2607,50 @@ mod tests {
         local_mcp_entries(&state.bridge, current, state.signs, false)
     }
 
+    /// A run that signs this computer in connects the clients, and goes on
+    /// after the last one. The clients and the uploads stay in the menu
+    /// from the first client that it connected to its end: they do not go
+    /// away for the last moments of the run and come back.
+    #[test]
+    fn the_clients_stay_in_the_menu_to_the_end_of_a_run_that_signs_in() {
+        let shows = |state: &State| {
+            drawn(&menu(state))
+                .iter()
+                .any(|line| line.contains("Codex"))
+        };
+        let logging_in = |apps: Vec<AppLine>| State {
+            account: Account::LoggingIn { waiting: false },
+            busy: true,
+            apps,
+            ..state()
+        };
+        // Before the run works on a client, the menu is the hosts.
+        assert!(!shows(&logging_in(vec![app(
+            "codex",
+            "Codex",
+            AppStatus::NotConnected
+        )])));
+        // The run works on the client, then it is connected, and the run
+        // has not ended.
+        assert!(shows(&logging_in(vec![app(
+            "codex",
+            "Codex",
+            AppStatus::Connecting
+        )])));
+        assert!(shows(&logging_in(vec![app(
+            "codex",
+            "Codex",
+            AppStatus::Connected
+        )])));
+        // A host that this computer is signed out of, at rest: the hosts.
+        let signed_out = State {
+            account: Account::SignedOut,
+            apps: vec![app("codex", "Codex", AppStatus::Connected)],
+            ..state()
+        };
+        assert!(!shows(&signed_out));
+    }
+
     /// While a run connects or disconnects a host, the MCP bridge follows
     /// it: the menu does not ask the person to set it up or to start it,
     /// with a line that the run takes away again. The line is there once
@@ -2691,22 +2741,32 @@ mod tests {
     #[test]
     fn the_credential_has_no_line_and_the_host_line_says_it() {
         let with = |account: Account| State { account, ..state() };
+        // A run that signs this computer in, before it connected a client.
+        let signing_in = State {
+            apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
+            ..with(Account::LoggingIn { waiting: false })
+        };
         // Nothing between the line of the hosts and the clients.
-        for (case, account) in [
-            ("no credential offered", Account::NotOffered),
-            ("no credential", Account::SignedOut),
+        for (case, state) in [
+            ("no credential offered", with(Account::NotOffered)),
+            ("no credential", with(Account::SignedOut)),
             (
                 "a credential",
-                Account::SignedIn("ada@example.com".to_owned()),
+                with(Account::SignedIn("ada@example.com".to_owned())),
             ),
-            ("a connect in work", Account::LoggingIn { waiting: false }),
+            ("a connect in work", signing_in),
         ] {
-            let lines = drawn(&menu(&with(account.clone())));
+            let lines = drawn(&menu(&state));
             let top = lines.iter().position(|line| line == "---").unwrap();
             let next = &lines[top + 1];
             // Signed out, or signing in: nothing but the way to connect
-            // until this computer is connected.
-            let connected = !matches!(account, Account::SignedOut | Account::LoggingIn { .. });
+            // until this computer is connected, or the run connected a
+            // client
+            // ([`the_clients_stay_in_the_menu_to_the_end_of_a_run_that_signs_in`]).
+            let connected = !matches!(
+                state.account,
+                Account::SignedOut | Account::LoggingIn { .. }
+            );
             assert!(
                 if connected {
                     next.starts_with("Connect all") || next.starts_with("[claude-code]")

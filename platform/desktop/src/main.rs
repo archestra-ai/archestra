@@ -183,10 +183,7 @@ fn main() -> ExitCode {
 
     match command {
         Command::Install(args) => or_report(install::run(args)),
-        Command::Background(args) => background::run(args).unwrap_or_else(|error| {
-            error!(%error, "archestra cannot run in the background");
-            ExitCode::FAILURE
-        }),
+        Command::Background(args) => background::run_watched(args),
         Command::Connect(args) => {
             let shown = Shown::events(args.events);
             let cancel = CancelRequest::default();

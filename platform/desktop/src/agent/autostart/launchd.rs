@@ -329,6 +329,11 @@ fn launch_agent_plist(agent: &LaunchAgent<'_>) -> String {
 {arguments}  </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>StandardOutPath</key>
   <string>{log_path}</string>
   <key>StandardErrorPath</key>
@@ -483,6 +488,7 @@ with open(sys.argv[1], "rb") as file:
 assert agent["Label"] == "ai.archestra.agent", agent
 assert agent["ProgramArguments"] == [sys.argv[2], "background"], agent
 assert agent["RunAtLoad"] is True, agent
+assert agent["KeepAlive"] == {"SuccessfulExit": False}, agent
 assert agent["EnvironmentVariables"] == {"PATH": "/opt/homebrew/bin:/usr/bin:/bin"}, agent
 assert agent["StandardOutPath"] == sys.argv[3], agent
 assert agent["StandardErrorPath"] == sys.argv[3], agent

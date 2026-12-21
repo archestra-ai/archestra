@@ -24,6 +24,7 @@ export async function answer<T>(params: {
   apply: (answer: string) => T;
 }): Promise<T> {
   const { run, ask, call, signal, apply } = params;
+  let firstRetryReason: "length" | "no_json" | null = null;
   for (let attempt = 1; ; attempt++) {
     const started = Date.now();
     const turn = await ask({ prompt: call.prompt, signal }).catch((error) => {
@@ -39,15 +40,32 @@ export async function answer<T>(params: {
         callId: call.id,
         promptChars: call.prompt.system.length + call.prompt.user.length,
         answerChars: turn.text.length,
+        finishReason: turn.finishReason,
         ms: Date.now() - started,
       },
       "Nocturne model call",
     );
+    if (turn.finishReason === "length") {
+      if (attempt === 1) {
+        firstRetryReason = "length";
+        logger.info(
+          { runId: run.runId, callId: call.id },
+          "Nocturne: the answer hit the output token limit; asking again",
+        );
+        continue;
+      }
+      throw new NocturneRunError(
+        firstRetryReason === "length"
+          ? `The model answered ${call.id} twice hitting the output token limit`
+          : `The model answer to ${call.id} failed twice (first with no JSON object, then hitting the output token limit)`,
+      );
+    }
     try {
       return apply(turn.text);
     } catch (error) {
       const code = errorCode(error);
       if (code === NO_JSON && attempt === 1) {
+        firstRetryReason = "no_json";
         logger.info(
           { runId: run.runId, callId: call.id },
           "Nocturne: the answer held no JSON object; asking again",
@@ -56,7 +74,9 @@ export async function answer<T>(params: {
       }
       throw new NocturneRunError(
         code === NO_JSON
-          ? `The model answered ${call.id} twice with no JSON object`
+          ? firstRetryReason === "no_json"
+            ? `The model answered ${call.id} twice with no JSON object`
+            : `The model answer to ${call.id} failed twice (first hitting the output token limit, then with no JSON object)`
           : `The nocturne core could not apply the answer to ${call.id} (${code ?? "unknown error"})`,
       );
     }
@@ -67,7 +87,7 @@ export async function answer<T>(params: {
 export type Ask = (params: {
   prompt: Wire.Prompt;
   signal: AbortSignal;
-}) => Promise<{ text: string }>;
+}) => Promise<{ text: string; finishReason?: string }>;
 
 /**
  * The step's LLM key and model of the nocturne settings (the Grouper's falls
@@ -111,7 +131,7 @@ export function askOf(
         AbortSignal.timeout(CALL_TIMEOUT_MS),
       ]),
     });
-    return { text: turn.content };
+    return { text: turn.content, finishReason: turn.finishReason };
   };
 }
 

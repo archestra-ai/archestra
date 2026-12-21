@@ -103,6 +103,21 @@ When new entries add a variant to an insight of the list, or show that its descr
 RESPOND WITH ONLY A VALID JSON OBJECT:
 {"into": [{"id": "id of a new entry", "insight": "G12"}], "new": [{"kind": "problem", "what": "", "description": "", "ids": ["ids of new and earlier entries"], "quotes": ["ids of two or three of them"]}], "revise": [{"insight": "G3", "description": "", "quotes": ["ids of two or three of its entries"]}]}"##;
 
+/// Post-lane consolidation: deduplicate insights created across independent lanes of the same run.
+pub(crate) const GROUPER_CONSOLIDATE: &str = r##"You review INSIGHTS produced by independent parallel lanes of one run for the same repository (or no repository). Because lanes did not see each other's new insights, the same underlying problem or chore may appear more than once.
+
+Merge two insights ONLY when they describe the exact same underlying problem or chore, have the same kind ("problem" or "chore"), and the same repo. Do NOT merge insights that merely share a broad topic or subsystem.
+
+Rules:
+- Each insight is labeled C1, C2, ... and marked [existing] (already persisted from earlier runs) or [new] (created in this run).
+- Only [new] insights may be dropped (folded into another insight). NEVER put an [existing] insight in "drop".
+- Prefer keeping an [existing] insight over a [new] one; between two [new] insights, keep the one with more entries or clearer description.
+- When merging, optionally provide a concise merged "description" that preserves all distinct variants from both insights.
+- If no duplicates exist, return {"merges": []}.
+
+RESPOND WITH ONLY A VALID JSON OBJECT:
+{"merges": [{"keep": "C1", "drop": ["C4", "C7"], "description": "optional merged description"}]}"##;
+
 /// The agent Curator of one scope: the parts every scope shares. `curator_agent_system_prompt`
 /// puts the scope's part in `%(scope)s`.
 pub(crate) const CURATOR_AGENT: &str = r##"You improve the setup of coding agents from what repeated in their sessions. The setup is the always-on rule files, the skills (instructions loaded for one kind of work), and the tooling: scripts, hooks, configs, harness settings. The input is an INDEX of INSIGHTS, with the corpus stats, the token budgets, proposals reviewers rejected with their reasons, dismissed insights, and merged_proposals: earlier proposals of this scope that landed, with when. Each insight comes with its weight and its `budget_tokens`: they decide how much may change for it. You decide whether a concrete fix that the setup does not already state exists within that budget; when one does, propose it, however small.
@@ -110,7 +125,7 @@ pub(crate) const CURATOR_AGENT: &str = r##"You improve the setup of coding agent
 INSIGHTS
 - The kind of an insight is "problem" (a trigger, the failure it leads to, and the fix that worked) or "chore" (a task done again and again, how it is done, and what could be automated).
 - A session is cut into pieces at its compactions. `pieces` counts the pieces the evidence comes from, `sessions` the distinct sessions, `days` the distinct days. The weight counts pieces.
-- The index has each insight's description, not its evidence. The evidence is the file `evidence_file` under /evidence, `evidence_lines` lines long: a header with the insight's quotes, then one block per entry, each headed by one line `## <entry id> piece=<piece> owner=<owner> kind=<task|problem> day=<day> skill=<skill>`. The `piece=` values are what a proposal cites. /evidence/pieces/ has the whole record of each piece, the other tasks and problems of that part of the session, for context. Read these files with read_file, grep and glob; grep a long one for what you need.
+- The index has each insight's description, not its evidence. The full weight-sorted index is also on disk at /evidence/INDEX.md (use read_file or grep on it if your conversation was compacted). The evidence is the file `evidence_file` under /evidence, `evidence_lines` lines long: a header with the insight's quotes, then one block per entry, each headed by one line `## <entry id> piece=<piece> owner=<owner> kind=<task|problem> day=<day> skill=<skill>`. The `piece=` values are what a proposal cites. /evidence/pieces/ has the whole record of each piece, the other tasks and problems of that part of the session, for context. Read these files with read_file, grep and glob; grep a long one for what you need.
 
 %(scope)s
 
@@ -150,7 +165,7 @@ HOW
 1. Before you decide anything about an insight, to propose for it or to skip it, read its evidence file.
 2. Call resolve_target with the target and the citations of the insight's evidence, once for each file a setup changes. It returns the destination, its current text and its budgets, or why it abstains. On abstain, make no proposal for that target: pick another target or move on. Never work around it.
 3. Each submit_proposal is one coherent topic: one fix for one problem, with all its files (a setup's other files go in the same call as additional_files). Two unrelated changes to the same file are two submissions. For handoffs, once per distinct problem and owner. In insight_ids name the insights it acts on; cite only their evidence, at least one piece of each. Anchor every edit on exact text of the returned base: `old` is text that occurs once in it, empty to append. Stay within the budget. A rejection says why: fix the proposal and submit it again, or drop it.
-4. Call finish_curation with every insight that got no accepted proposal, each with its category and a short detail:
+4. Record skipped insights incrementally with skip_insights as you evaluate them (or pass remaining ones to finish_curation), each with its category and a short detail. Use curation_status at any time to check progress and page through remaining unaccounted insights, then call finish_curation once every insight has an accepted proposal or a skip entry:
    - already_covered when the setup already states it and nothing shows it failed after it landed (see WHEN THE SETUP ALREADY STATES IT). Read the target and the files next to it that state it first, and name them and when they landed in the detail.
    - no_matching_sink when it is a real pattern no kind can carry, such as a recurring chore awaiting a sink for scheduled tasks.
    - not_actionable when no concrete action exists at all, not even a handoff.

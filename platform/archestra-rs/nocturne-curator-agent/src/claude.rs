@@ -15,7 +15,7 @@ use tokio::process::Command;
 
 use crate::ipc::{CuratorInput, CuratorOutput};
 use crate::mcp::{MCP_PATH, McpTools, router};
-use crate::relay::lock;
+use crate::relay::{StopReason, lock};
 use crate::tools::FINISH_TOOL;
 use crate::{CuratorError, Prepared, prepare};
 
@@ -123,8 +123,11 @@ pub async fn run_with_claude(
     let limit = Duration::from_secs(input.timeout_secs.get());
     let ended = run(command, dir.path(), &message, limit, &finished).await;
     drop(serving);
-    if let Some(fatal) = link.fatal() {
-        return Err(CuratorError::Host(fatal));
+    if let Some(stop) = link.stop_reason() {
+        return Err(match stop {
+            StopReason::Host(fatal) => CuratorError::Host(fatal),
+            StopReason::FinishLoop(detail) => CuratorError::FinishLoop(detail),
+        });
     }
     let report = match &ended {
         Ended::Exited(output) => parse_result(&output.stdout),
@@ -495,7 +498,7 @@ echo '{result}'
         let seen = std::fs::read_to_string(seen).unwrap();
         let first: Value = serde_json::from_str(seen.lines().next().unwrap()).unwrap();
         assert_eq!(first["result"]["isError"], true, "{seen}");
-        assert!(seen.contains("i-1"), "{seen}");
+        assert!(seen.contains("1 remaining"), "{seen}");
         assert_eq!(
             *observer.results.lock().unwrap(),
             [

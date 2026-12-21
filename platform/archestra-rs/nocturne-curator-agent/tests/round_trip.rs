@@ -158,6 +158,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
     assert_eq!(
         tools,
         [
+            "curation_status",
             "finish_curation",
             "git_log",
             "git_show",
@@ -165,6 +166,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
             "grep",
             "read_file",
             "resolve_target",
+            "skip_insights",
             "submit_proposal"
         ]
     );
@@ -478,7 +480,13 @@ fn host_error_fails_the_run_without_stdout() {
     tools.sort_unstable();
     assert_eq!(
         tools,
-        ["finish_curation", "resolve_target", "submit_proposal"]
+        [
+            "curation_status",
+            "finish_curation",
+            "resolve_target",
+            "skip_insights",
+            "submit_proposal",
+        ]
     );
 }
 
@@ -514,11 +522,13 @@ fn a_personal_scope_with_evidence_gets_file_tools_and_a_virtual_root() {
     assert_eq!(
         tools,
         [
+            "curation_status",
             "finish_curation",
             "glob",
             "grep",
             "read_file",
             "resolve_target",
+            "skip_insights",
             "submit_proposal"
         ]
     );
@@ -552,4 +562,32 @@ fn a_relative_or_missing_evidence_dir_is_invalid_input() {
         assert_eq!(output.status.code(), Some(2), "{evidence}");
         assert!(output.stdout.is_empty());
     }
+}
+
+#[test]
+fn three_no_progress_finish_refusals_stop_before_a_fourth_model_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let finish = |id: &str| {
+        json!({
+            "content": "",
+            "toolCalls": [{"id": id, "name": "finish_curation", "arguments": {"skipped": []}}],
+            "usage": {"inputTokens": 20, "outputTokens": 5}
+        })
+    };
+    // Only 3 replies: if the agent attempted a 4th model call, the relay would block/fail.
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![finish("call-1"), finish("call-2"), finish("call-3")],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    personal.as_object_mut().unwrap().remove("repo_root");
+
+    let output = run_agent(&personal);
+    let requests = relay.join().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("finish_curation"), "{stderr}");
 }

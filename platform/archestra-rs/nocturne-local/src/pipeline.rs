@@ -1857,6 +1857,11 @@ mod tests {
     use super::*;
 
     /// `n` problems of one repository from `n` sessions, about two topics.
+    /// The Grouper's items per call, as `nocturne_core::grouper::PER_CALL` has it.
+    const PER_CALL: usize = 120;
+    /// A cold start over two calls of each topic.
+    const OVER_TWO_CALLS: usize = PER_CALL * 2 + 10;
+
     fn cold_start(n: usize) -> Vec<Entry> {
         let remote = "git@github.com:acme/demo.git";
         (0..n)
@@ -1889,7 +1894,7 @@ mod tests {
     fn assert_each_once_within_a_call(plan: &LanePlan, n: usize) {
         let mut seen = BTreeSet::new();
         for lane in &plan.lanes {
-            assert!((1..=60).contains(&lane.unseen.len()), "{}", lane.id.0);
+            assert!((1..=PER_CALL).contains(&lane.unseen.len()), "{}", lane.id.0);
             assert!(lane.unseen.iter().all(|k| seen.insert(k.clone())));
         }
         assert_eq!(seen.len(), n);
@@ -1897,14 +1902,14 @@ mod tests {
 
     #[test]
     fn a_cold_start_over_one_call_splits_by_topic_with_local_vectors() {
-        let plan = plan(cold_start(130), now(), hashed_words).unwrap();
+        let plan = plan(cold_start(OVER_TWO_CALLS), now(), hashed_words).unwrap();
         assert!(plan.lanes.len() >= 3);
         assert!(
             plan.lanes
                 .iter()
                 .all(|l| matches!(l.leaf, LeafId::Embedded(_)))
         );
-        assert_each_once_within_a_call(&plan, 130);
+        assert_each_once_within_a_call(&plan, OVER_TWO_CALLS);
         // The two topics never share a lane.
         for lane in &plan.lanes {
             let topics: BTreeSet<usize> = lane
@@ -1918,11 +1923,11 @@ mod tests {
 
     #[test]
     fn injected_vectors_split_the_pool_and_entries_without_one_are_halved_by_id() {
-        let entries = cold_start(130);
+        let entries = cold_start(OVER_TWO_CALLS);
         // The injected embedder knows only the login topic.
         let embed = |text: &str| text.contains("login").then(|| vec![1.0, 0.0]);
         let plan = plan(entries, now(), embed).unwrap();
-        assert_each_once_within_a_call(&plan, 130);
+        assert_each_once_within_a_call(&plan, OVER_TWO_CALLS);
         let kinds: BTreeSet<bool> = plan
             .lanes
             .iter()

@@ -118,6 +118,11 @@ fn install_and_start(
     launchctl: &mut impl Launchctl,
 ) -> Result<(), AutostartError> {
     let program = install_program(options.home, options.current_program)?;
+    // The job of an older program goes first: macOS has no lock that would
+    // keep two agents, and two MCP bridges, from running side by side. A
+    // bootout that launchd refuses stops the start, and leaves the older
+    // agent running.
+    retire_older(launchctl, options.home)?;
     let agent_path = agent_path(options.home);
     write_agent(&agent_path, options, &program)?;
     // launchd opens the log file when it starts the job, so a large file is
@@ -140,11 +145,6 @@ fn install_and_start(
         let session = session_agent_path(options.home);
         write_agent(&session, options, &program)?;
         start_now(launchctl, &session)?;
-    }
-    // The job of an older program goes once this one runs. One that stays
-    // is not a failed start.
-    if let Err(error) = retire_older(launchctl, options.home) {
-        tracing::warn!(%error, "the job of an older program stays");
     }
     Ok(())
 }
@@ -535,9 +535,9 @@ mod tests {
         (login_agent, session_agent, config_path)
     }
 
-    /// A start copies the program, runs the agent now and at each login,
-    /// with no part of the MCP bridge in its command, and then retires the
-    /// job of an older program.
+    /// A start copies the program, retires the job of an older program,
+    /// and runs the agent now and at each login, with no part of the MCP
+    /// bridge in its command.
     #[test]
     fn a_start_runs_the_agent_now_and_at_login_and_retires_the_older_job() {
         let fixture = Fixture::new();
@@ -562,11 +562,10 @@ mod tests {
         assert_eq!(
             launchctl.calls,
             [
-                "bootout gui/501/ai.archestra.agent".to_owned(),
-                format!("bootstrap gui/501 {}", agent_path.display()),
-                // The older job goes once the agent runs.
                 "print gui/501/ai.archestra.mcp-bridge".to_owned(),
                 "bootout gui/501/ai.archestra.mcp-bridge".to_owned(),
+                "bootout gui/501/ai.archestra.agent".to_owned(),
+                format!("bootstrap gui/501 {}", agent_path.display()),
             ]
         );
 
@@ -598,16 +597,16 @@ assert agent["StandardErrorPath"] == sys.argv[3], agent
             ..fixture.options()
         };
         // No older job any more: launchd does not have it.
-        let mut launchctl = Recorder::answering(&[true, true, false]);
+        let mut launchctl = Recorder::answering(&[false]);
         install_and_start(&options, &mut launchctl).expect("start again");
         assert_eq!(fs::read(&program).expect("read"), b"program bytes");
         assert!(agent_path.exists());
         assert_eq!(
             launchctl.calls,
             [
+                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
                 "bootout gui/501/ai.archestra.agent".to_owned(),
                 format!("bootstrap gui/501 {}", agent_path.display()),
-                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
             ]
         );
     }

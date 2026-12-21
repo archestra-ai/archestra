@@ -86,7 +86,24 @@ pub(super) fn stop(home: &Path) -> Result<bool, AutostartError> {
 /// each start.
 #[cfg(target_os = "linux")]
 pub(super) fn remove_login(home: &Path) -> Result<bool, AutostartError> {
-    retire_older(home, &mut SystemSystemctl)
+    leave_older_login(home, &mut SystemSystemctl)
+}
+
+/// The older program's agent no longer starts at login: its unit is
+/// disabled and its autostart entry goes. A unit that runs keeps running
+/// until a start of this agent replaces it ([`retire_older`]): the tray
+/// icon calls this at its start, which may start no agent.
+fn leave_older_login(home: &Path, systemctl: &mut impl Systemctl) -> Result<bool, AutostartError> {
+    let mut left = false;
+    if older_unit_path(home).exists() {
+        match systemctl.run(&["disable", OLDER_UNIT]) {
+            Ok(_) => left = true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(LinuxError::Systemctl(error).into()),
+        }
+    }
+    left |= remove_entry(&older_desktop_entry_path(home))?;
+    Ok(left)
 }
 
 /// Whether the agent runs on Linux.
@@ -184,16 +201,29 @@ fn install_and_start(
     // of an older program, would keep the lock, and the new one would end
     // at once.
     background.stop().map_err(AutostartError::StopRunning)?;
-    // An older program's unit that stays is not a reason to leave no agent.
+    let entry = start_entry(home, systemctl, background, &command, &program, &arguments)?;
+    // The older program's unit goes once this agent runs, so that a failed
+    // start leaves it. One that stays is not a failed start.
     if let Err(error) = retire_older(home, systemctl) {
         tracing::warn!(%error, "the unit of an older program stays");
     }
+    Ok(entry)
+}
 
+/// Writes the agent's start at login and starts it now.
+fn start_entry(
+    home: &Path,
+    systemctl: &mut impl Systemctl,
+    background: &mut impl Background,
+    command: &ExecCommand<'_>,
+    program: &Path,
+    arguments: &[std::ffi::OsString],
+) -> Result<Entry, AutostartError> {
     if has_user_session(systemctl) {
         // The agent ran as a process of its own before: its entry goes, as
         // systemd starts it at login now.
         remove_entry(&desktop_entry_path(home))?;
-        write_entry(&unit_path(home), &unit_file(&command))?;
+        write_entry(&unit_path(home), &unit_file(command))?;
         run_checked(systemctl, &["daemon-reload"])?;
         // The start at login is not the start now: a unit that cannot be
         // enabled still runs until the next login.
@@ -204,9 +234,9 @@ fn install_and_start(
         run_checked(systemctl, &["restart", UNIT])?;
         Ok(Entry::SystemdUnit)
     } else {
-        write_entry(&desktop_entry_path(home), &desktop_entry(&command))?;
+        write_entry(&desktop_entry_path(home), &desktop_entry(command))?;
         background
-            .start(&program, &arguments)
+            .start(program, arguments)
             .map_err(AutostartError::StartBackground)?;
         Ok(Entry::OwnProcess)
     }
@@ -596,12 +626,13 @@ mod tests {
         assert_eq!(
             systemctl.calls,
             [
-                "disable --now archestra-mcp-bridge.service",
-                "daemon-reload",
                 "show-environment",
                 "daemon-reload",
                 "enable archestra-agent.service",
                 "restart archestra-agent.service",
+                // The older unit goes once the agent runs.
+                "disable --now archestra-mcp-bridge.service",
+                "daemon-reload",
             ]
         );
         assert_eq!(background.calls, ["stop"]);
@@ -766,8 +797,24 @@ mod tests {
         assert!(systemctl.calls.is_empty());
     }
 
-    /// The tray icon retires what an older program ran, and leaves the
-    /// agent's own unit and entry as they are.
+    /// The tray icon takes the older program's agent out of the start at
+    /// login: its unit is disabled, not stopped, and its file stays until a
+    /// start of this agent replaces it.
+    #[test]
+    fn the_tray_leaves_the_older_unit_running_until_a_start() {
+        let fixture = Fixture::new();
+        let home = fixture.home.path();
+        let mut systemctl = SystemctlRecorder::default();
+        assert!(!leave_older_login(home, &mut systemctl).expect("nothing older"));
+        write_older(home);
+        assert!(leave_older_login(home, &mut systemctl).expect("leave"));
+        assert_eq!(systemctl.calls, ["disable archestra-mcp-bridge.service"]);
+        assert!(older_unit_path(home).exists());
+        assert!(!older_desktop_entry_path(home).exists());
+    }
+
+    /// Retiring what an older program ran leaves the agent's own unit and
+    /// entry as they are.
     #[test]
     fn retiring_the_older_program_leaves_the_agent_alone() {
         let fixture = Fixture::new();

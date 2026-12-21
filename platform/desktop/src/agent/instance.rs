@@ -110,6 +110,13 @@ pub fn is_running(home: &Path) -> io::Result<bool> {
     held(&Place::agent(home))
 }
 
+/// `true` while the agent, or an older program's, holds its lock: the
+/// status of the agent counts an older one that still runs.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+pub fn any_running(home: &Path) -> io::Result<bool> {
+    Ok(held(&Place::agent(home))? || held(&Place::of_an_older_program(home))?)
+}
+
 /// `true` while an agent holds the lock of `place`.
 fn held(place: &Place) -> io::Result<bool> {
     let file = match open_lock_file(&place.lock_path, false) {

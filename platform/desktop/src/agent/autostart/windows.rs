@@ -75,7 +75,7 @@ pub(super) fn remove_login(_home: &Path) -> Result<bool, AutostartError> {
 /// Whether the agent runs on Windows.
 #[cfg(windows)]
 pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
-    let running = crate::agent::instance::is_running(home).unwrap_or(false);
+    let running = crate::agent::instance::any_running(home).unwrap_or(false);
     Ok(super::Status { running })
 }
 
@@ -100,10 +100,15 @@ fn install_and_start(
     background.stop().map_err(AutostartError::StopRunning)?;
     let program = install_program(options.home, options.current_program)?;
     let arguments = background_arguments(options.config_path);
-    retire_older(run_key)?;
-    run_key
-        .set(RUN_VALUE_NAME, &run_value(&program, &arguments))
-        .map_err(WindowsError::Set)?;
+    // The start at login is not the start now: a `Run` key that a policy
+    // keeps from being written leaves the agent running, until the next
+    // login.
+    if let Err(error) = retire_older(run_key) {
+        tracing::warn!(%error, "the Run value of an older program stays");
+    }
+    if let Err(error) = run_key.set(RUN_VALUE_NAME, &run_value(&program, &arguments)) {
+        tracing::warn!(%error, "the agent does not start at login");
+    }
     background
         .start(&program, &arguments)
         .map_err(AutostartError::StartBackground)?;

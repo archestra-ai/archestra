@@ -414,7 +414,7 @@ pub fn background_runs(home: &Path) -> bool {
     // Where the MCP bridge holds a lock of its own (Linux, Windows), a lock
     // that cannot be read counts too: the status reads it as not running.
     #[cfg(any(target_os = "linux", windows))]
-    let lock_held = crate::agent::instance::is_running(home).unwrap_or(true);
+    let lock_held = crate::agent::instance::any_running(home).unwrap_or(true);
     #[cfg(not(any(target_os = "linux", windows)))]
     let lock_held = false;
     archestra_url(home).is_some()

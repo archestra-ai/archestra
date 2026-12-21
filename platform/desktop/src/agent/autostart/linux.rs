@@ -92,7 +92,7 @@ pub(super) fn remove_login(home: &Path) -> Result<bool, AutostartError> {
 /// Whether the agent runs on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
-    let process_runs = crate::agent::instance::is_running(home).unwrap_or(false);
+    let process_runs = crate::agent::instance::any_running(home).unwrap_or(false);
     agent_status(home, &mut SystemSystemctl, process_runs)
 }
 
@@ -184,7 +184,11 @@ fn install_and_start(
         remove_entry(&desktop_entry_path(home))?;
         write_entry(&unit_path(home), &unit_file(&command))?;
         run_checked(systemctl, &["daemon-reload"])?;
-        run_checked(systemctl, &["enable", UNIT])?;
+        // The start at login is not the start now: a unit that cannot be
+        // enabled still runs until the next login.
+        if let Err(error) = run_checked(systemctl, &["enable", UNIT]) {
+            tracing::warn!(%error, "the agent does not start at login");
+        }
         // A unit that runs gets the new program and config.
         run_checked(systemctl, &["restart", UNIT])?;
         Ok(Entry::SystemdUnit)

@@ -63,40 +63,6 @@ pub enum BackgroundError {
     Lock(#[source] std::io::Error),
 }
 
-/// How many panics in a row the agent runs again after
-/// ([`run_watched`]). After that it ends with a failure, which launchd and
-/// systemd start it again from.
-const PANICS_TO_RUN_AGAIN: u32 = 4;
-
-/// `archestra background`: [`run`], and [`run`] again after a panic of the
-/// agent, after a wait that grows with each one ([`update::RETRY_WAITS`]).
-/// This is the watch of an agent that no OS tool starts again (the `Run` key
-/// of Windows, an XDG autostart entry); with launchd and systemd it comes
-/// first. An error that ends the agent (no home folder, the lock) ends it.
-pub fn run_watched(args: BackgroundArgs) -> ExitCode {
-    let mut panics = 0;
-    loop {
-        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(args.clone())));
-        match ran {
-            Ok(Ok(code)) => return code,
-            Ok(Err(error)) => {
-                error!(%error, "archestra cannot run in the background");
-                return ExitCode::FAILURE;
-            }
-            Err(_) if panics >= PANICS_TO_RUN_AGAIN => {
-                error!("archestra in the background stopped after {panics} panics");
-                return ExitCode::FAILURE;
-            }
-            Err(_) => {
-                panics += 1;
-                let wait = update::retry_wait(panics, &update::RETRY_WAITS);
-                error!(?wait, "archestra in the background panicked: it runs again");
-                std::thread::sleep(wait);
-            }
-        }
-    }
-}
-
 /// Runs `archestra background` until the OS stops it.
 pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     let home = std::env::home_dir().ok_or(BackgroundError::NoHome)?;

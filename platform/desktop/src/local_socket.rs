@@ -3,8 +3,8 @@
 //! ([`crate::tray::handover`]), and the agent answers the tray icon on it
 //! ([`crate::agent::api`]).
 //!
-//! - Unix: a socket of mode 0600 in a folder of mode 0700 that only the user
-//!   reads.
+//! - Unix: a socket of mode 0600 in a folder that only the user reads (its
+//!   mode is made 0700).
 //! - Windows: a named pipe that takes no remote client. Its name has a
 //!   random part and is in a file that only the user reads.
 //!
@@ -138,6 +138,11 @@ impl Listener {
     }
 }
 
+/// How long [`Listener::bind`] waits for the lock of a listener that is
+/// ending: a tray icon that starts again takes the place of the one before
+/// it, which lets go of the lock when its process ends.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
 /// Takes the lock file beside `path` (`<path>.lock`), which the listener
 /// there holds. The OS frees it when the process ends, in any way.
 fn lock_beside(path: &Path) -> io::Result<File> {
@@ -149,24 +154,41 @@ fn lock_beside(path: &Path) -> io::Result<File> {
         .create(true)
         .truncate(false)
         .open(PathBuf::from(name))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            "another process listens there",
-        )),
-        Err(TryLockError::Error(error)) => Err(error),
+    let until = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrInUse,
+                    "another process listens there",
+                ));
+            }
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
     }
 }
 
-/// A folder that only the user reads (mode 0700).
+/// A folder that only the user reads (mode 0700). One that is there with
+/// another mode gets this one: the socket in it is open to its mode for a
+/// moment, between its bind and its own mode.
 #[cfg(unix)]
 fn make_private_folder(folder: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(folder)
+        .create(folder)?;
+    if std::fs::metadata(folder)?.permissions().mode() & 0o077 != 0
+        && let Err(error) = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+    {
+        // The socket still gets its own mode.
+        tracing::warn!(%error, folder = %folder.display(), "the folder of a local channel stays open to others");
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

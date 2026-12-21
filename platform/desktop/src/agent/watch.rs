@@ -93,10 +93,20 @@ impl Observation {
 /// first, and for the person's proposals when this computer is signed in
 /// there. Only the agent calls it: the ask for the proposals reads the
 /// device key from the credential store of the system.
-pub async fn observe(home: &Path, base_url: &str) -> Observation {
+///
+/// `last`: what the look before found. When the ask for the proposals does
+/// not end in time, the ones that it found at this Archestra stay: the
+/// menu does not lose them for a credential store that waits.
+pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) -> Observation {
     let mut observation = observe_manifest(base_url).await;
     if observation.apps.is_some() {
-        observation.proposals = proposals_in_time(home, base_url).await;
+        observation.proposals = match proposals_in_time(home, base_url).await {
+            Some(found) => found,
+            None => last
+                .filter(|last| last.base_url == base_url)
+                .map(|last| last.proposals.clone())
+                .unwrap_or_default(),
+        };
     }
     observation
 }
@@ -149,11 +159,12 @@ static ASKS_PROPOSALS: AtomicBool = AtomicBool::new(false);
 
 /// [`proposals`], for [`REQUEST_TIMEOUT`] at most, on a thread that may
 /// wait: the watch goes on when the credential store or the grant of a
-/// token does not answer. None then.
-async fn proposals_in_time(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
+/// token does not answer. `None`: not known now (the ask took too long, or
+/// one before it did not end yet).
+async fn proposals_in_time(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>> {
     if ASKS_PROPOSALS.swap(true, Ordering::AcqRel) {
         tracing::debug!("an earlier ask for the Nocturne proposals did not end yet");
-        return Vec::new();
+        return None;
     }
     let runtime = tokio::runtime::Handle::current();
     let (home, base_url) = (home.to_owned(), base_url.to_owned());
@@ -163,15 +174,15 @@ async fn proposals_in_time(home: &Path, base_url: &str) -> Vec<ObservedProposal>
         found
     });
     match tokio::time::timeout(REQUEST_TIMEOUT, asked).await {
-        Ok(Ok(found)) => found,
+        Ok(Ok(found)) => Some(found),
         Ok(Err(error)) => {
             ASKS_PROPOSALS.store(false, Ordering::Release);
             tracing::warn!(%error, "the ask for the Nocturne proposals ended early");
-            Vec::new()
+            None
         }
         Err(_) => {
             tracing::warn!("the ask for the Nocturne proposals took too long");
-            Vec::new()
+            None
         }
     }
 }
@@ -246,7 +257,7 @@ pub async fn run(home: &Path, watch: Arc<Watch>) {
             (Some(_), None) => true,
         };
         if let Some(base_url) = current.filter(|_| due) {
-            let observation = observe(home, &base_url).await;
+            let observation = observe(home, &base_url, watch.last().as_ref()).await;
             let wait = if observation.reachable {
                 ASK_EVERY
             } else {

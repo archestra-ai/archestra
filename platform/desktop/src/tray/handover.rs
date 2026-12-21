@@ -107,7 +107,8 @@ fn endpoint(home: &Path) -> crate::local_socket::Endpoint {
 }
 
 /// Where the tray icon takes messages. Make it while holding the lock of
-/// the tray icon: it replaces what a tray icon before it left.
+/// the tray icon: it replaces what a tray icon before it left, and waits a
+/// moment for one that is ending ([`crate::local_socket::Listener::bind`]).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Listener {
     listener: crate::local_socket::Listener,
@@ -123,14 +124,12 @@ impl Listener {
     }
 
     /// Waits for the next message. A run that sends nothing that can be
-    /// read is answered `no` and does not end the wait.
+    /// read is answered `no` and does not end the wait. An error: the
+    /// listener takes no more connections.
     pub fn next(&mut self) -> io::Result<Message> {
         loop {
-            let taken = self
-                .listener
-                .accept()
-                .and_then(|mut stream| take(&mut stream));
-            match taken {
+            let mut stream = self.listener.accept()?;
+            match take(&mut stream) {
                 Ok(Some(message)) => return Ok(message),
                 Ok(None) => tracing::debug!("a run sent the tray icon no message it knows"),
                 Err(error) => tracing::debug!(%error, "a run did not finish its message"),

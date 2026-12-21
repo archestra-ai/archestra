@@ -98,6 +98,10 @@ const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// After this long with tool calls in work, the update goes on: one tool
 /// call is never in work for longer than two minutes.
 const IDLE_WAIT_MAX: Duration = Duration::from_secs(10 * 60);
+/// The same wait after the download, for work that started during it. The
+/// lock of the update is held then, and `archestra update` is refused for
+/// as long: a minute at most.
+const IDLE_WAIT_BEFORE_INSTALL: Duration = Duration::from_secs(60);
 /// The waits before the next try of a program whose update did not finish,
 /// by the number of tries so far: after the first, the second, the third,
 /// and every later one. Every updater follows them: `archestra` in the
@@ -1047,29 +1051,30 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, busy: &[&AtomicU
                                 info!("the Archestra of the update changed during the download");
                             }
                             Ok(downloaded) => {
-                                // The download may have been long: work
-                                // that started meanwhile ends first, as the
-                                // install stops this process.
-                                wait_until_idle(busy).await;
-                                match install(auto_update, &update, &downloaded) {
-                                    Ok(()) => {
-                                        // The install takes the lock over
-                                        // (`archestra install` holds it
-                                        // until it ends): let go of it now.
-                                        drop(lock);
-                                        info!(
-                                            version =
-                                                update.version.as_deref().unwrap_or("unknown"),
-                                            "the new program installs itself; this archestra ends soon"
-                                        );
-                                    }
-                                    Err(error) => {
-                                        // Its install did not start: no one
-                                        // runs from the download, so it
-                                        // goes.
-                                        remove_downloaded_program(home);
-                                        warn!(%error, "the update of the program failed");
-                                    }
+                                // Work that started during the download
+                                // ends first, as the install stops this
+                                // process. A short wait: the lock of the
+                                // update is held.
+                                wait_until_idle_for(busy, IDLE_WAIT_BEFORE_INSTALL).await;
+                                if !still_the_source(home, &base_url) {
+                                    remove_downloaded_program(home);
+                                    info!("the Archestra of the update changed before the install");
+                                } else if let Err(error) =
+                                    install(auto_update, &update, &downloaded)
+                                {
+                                    // Its install did not start: no one
+                                    // runs from the download, so it goes.
+                                    remove_downloaded_program(home);
+                                    warn!(%error, "the update of the program failed");
+                                } else {
+                                    // The install takes the lock over
+                                    // (`archestra install` holds it until
+                                    // it ends): let go of it now.
+                                    drop(lock);
+                                    info!(
+                                        version = update.version.as_deref().unwrap_or("unknown"),
+                                        "the new program installs itself; this archestra ends soon"
+                                    );
                                 }
                             }
                             Err(error) => warn!(%error, "the update of the program failed"),
@@ -1127,7 +1132,12 @@ pub fn trusted_source(home: &Path, base_url: &str) -> bool {
 }
 
 async fn wait_until_idle(busy: &[&AtomicUsize]) {
-    let deadline = tokio::time::Instant::now() + IDLE_WAIT_MAX;
+    wait_until_idle_for(busy, IDLE_WAIT_MAX).await;
+}
+
+/// Waits until no count of `busy` is above zero, for `longest` at most.
+async fn wait_until_idle_for(busy: &[&AtomicUsize], longest: Duration) {
+    let deadline = tokio::time::Instant::now() + longest;
     while busy.iter().any(|count| count.load(Ordering::Relaxed) > 0)
         && tokio::time::Instant::now() < deadline
     {
@@ -1794,11 +1804,15 @@ mod tests {
                 .is_none()
         );
         drop(first);
-        assert!(
-            UpdateLock::try_acquire(home.path())
-                .expect("lock")
-                .is_some()
-        );
+        // A process that another test starts just now holds the lock until
+        // its `exec`: try for that short time.
+        let again = crate::bridge::wait::wait_until(
+            Duration::from_secs(10),
+            Duration::from_millis(20),
+            || UpdateLock::try_acquire(home.path()),
+        )
+        .expect("lock");
+        assert!(again.is_some());
     }
 
     #[test]

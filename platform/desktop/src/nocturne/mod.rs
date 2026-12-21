@@ -11,10 +11,10 @@
 pub(crate) mod change;
 mod history;
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use self::change::{ChangeError, Proposal};
@@ -156,10 +156,6 @@ const WATCH_PAUSE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How often a process that waits for the lock of the watch tries again.
 const WATCH_LOCK_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
-/// How long the agent leaves the proposals to the watch of a tray icon of
-/// another program, which starts again from this program soon after an
-/// update.
-const OTHER_TRAY_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The lock of the watch: the one process that waits for the proposals of
 /// this computer holds it for as long as it does, so that one process
@@ -194,8 +190,9 @@ impl WatchLock {
 
 /// `archestra nocturne watch`: polls, with the current context of each turn,
 /// until its stdin ends (the tray icon that started it ended). It does not
-/// return. What it applied stays known between the polls ([`Handled`]), so
-/// a report that did not reach Archestra never writes a change twice.
+/// return. What it applied stays known between the polls and for the
+/// process after it ([`Handled`]), so a report that did not reach Archestra
+/// never writes a change twice.
 ///
 /// It polls only while it holds the lock of the watch, and ends as soon as
 /// an agent with the local API runs: that agent waits for the proposals
@@ -213,25 +210,26 @@ fn watch(home: &Path) -> ! {
         tracing::warn!("archestra cannot wait for Nocturne proposals");
         std::process::exit(1);
     };
-    let mut handled = Handled::default();
-    let mut lock = None;
+    let mut watching: Option<(WatchLock, Handled)> = None;
     loop {
         if crate::agent::api::state(home).is_some() {
             tracing::info!("the agent waits for Nocturne proposals: this watch ends");
             std::process::exit(0);
         }
-        if lock.is_none() {
-            lock = WatchLock::try_acquire(home).unwrap_or_else(|error| {
-                tracing::warn!(%error, "cannot take the lock of the watch of Nocturne");
-                None
-            });
+        if watching.is_none() {
+            watching = WatchLock::try_acquire(home)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "cannot take the lock of the watch of Nocturne");
+                    None
+                })
+                .map(|lock| (lock, Handled::load(home)));
         }
-        if lock.is_none() {
+        let Some((_, handled)) = watching.as_mut() else {
             // Another process waits for the proposals.
             std::thread::sleep(WATCH_PAUSE);
             continue;
-        }
-        match runtime.block_on(watch_once(home, &mut handled, None)) {
+        };
+        match runtime.block_on(watch_once(home, handled, None)) {
             Watched::Applied => {
                 println!("applied");
                 let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -242,23 +240,48 @@ fn watch(home: &Path) -> ! {
     }
 }
 
-/// What `archestra nocturne watch` does, as a part of the agent, which
-/// waits for the proposals of this computer for as long as it runs.
+/// Starts what `archestra nocturne watch` does, as a part of the agent,
+/// which waits for the proposals of this computer for as long as it runs.
 /// `applied` is called after proposals came and were applied, and
-/// `applying` counts an apply that is in work, with its report: an update
-/// and the end of the agent wait for it. It does not return.
+/// `applying` counts an apply that is in work: an update and the end of
+/// the agent wait for it.
+///
+/// On a thread and a runtime of its own: each poll reads the device key
+/// from the credential store of the system, which can wait for the person,
+/// and an apply writes files. Neither holds the other parts of the agent.
+pub(crate) fn watch_in_agent(
+    home: &Path,
+    applying: Arc<AtomicUsize>,
+    applied: impl Fn() + Send + 'static,
+) -> std::io::Result<()> {
+    let home = home.to_owned();
+    std::thread::Builder::new()
+        .name("agent-nocturne".to_owned())
+        .spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(watch_for_the_agent(&home, &applying, applied)),
+                Err(error) => {
+                    tracing::warn!(%error, "the agent cannot wait for Nocturne proposals")
+                }
+            }
+        })?;
+    Ok(())
+}
+
+/// The watch of the agent. It does not return.
 ///
 /// It starts only with the lock of the watch: a watch of the tray icon that
 /// still runs lets go of it when it sees the local API of this agent. The
-/// watch of a tray icon of an older program takes no lock, so the agent
-/// first leaves the proposals to a tray icon of another program for a
-/// while: after an update that tray icon starts again from this program.
-pub(crate) async fn watch_in_agent(home: &Path, applying: &AtomicUsize, applied: impl Fn()) {
-    let started = std::time::Instant::now();
+/// watch of a tray icon from before the local API takes no lock and does
+/// not end for an agent, so the agent leaves the proposals to it for as
+/// long as that tray icon runs: after an update it starts again from this
+/// program.
+async fn watch_for_the_agent(home: &Path, applying: &AtomicUsize, applied: impl Fn()) {
     let _lock = loop {
-        let other_tray =
-            started.elapsed() < OTHER_TRAY_WAIT && crate::tray::runs_another_program(home);
-        if !other_tray {
+        if !crate::tray::watches_nocturne_itself(home) {
             match WatchLock::try_acquire(home) {
                 Ok(Some(lock)) => break lock,
                 Ok(None) => {}
@@ -269,7 +292,7 @@ pub(crate) async fn watch_in_agent(home: &Path, applying: &AtomicUsize, applied:
         }
         tokio::time::sleep(WATCH_LOCK_RETRY).await;
     };
-    let mut handled = Handled::default();
+    let mut handled = Handled::load(home);
     loop {
         match watch_once(home, &mut handled, Some(applying)).await {
             Watched::Applied => applied(),
@@ -501,13 +524,90 @@ pub(crate) fn write_with_history(
     }))
 }
 
-/// The applies this program made for the proposals that waited for it,
+/// The applies this computer made for the proposals that waited for it,
 /// by proposal and the time of its click, with why one failed. A proposal
 /// that comes again with the same click was written already: only how it
 /// went is sent again, so a report that did not reach Archestra never
 /// writes the change twice.
+///
+/// It is kept in `~/.archestra/nocturne/handled.json`, which the holder of
+/// the lock of the watch reads at its start and writes after each apply:
+/// the next process that waits for the proposals (the agent after the
+/// watch of a tray icon, a new start after an update) knows what was
+/// written before it. The last [`HANDLED_KEPT`] stay.
 #[derive(Debug, Default)]
-pub(crate) struct Handled(HashMap<(String, String), Option<String>>);
+pub(crate) struct Handled(Vec<HandledApply>);
+
+/// How many applies [`Handled`] keeps.
+const HANDLED_KEPT: usize = 200;
+
+/// One apply or undo that was made here.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct HandledApply {
+    /// The proposal.
+    id: String,
+    /// Its click: the state and the time that Archestra gave it.
+    click: String,
+    /// Why it failed. `None`: it was written.
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// The file of [`Handled`]. A field may be added, none renamed.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct HandledFile {
+    format: u32,
+    #[serde(default)]
+    applies: Vec<HandledApply>,
+}
+
+impl Handled {
+    /// What was applied here before. A file that is missing or cannot be
+    /// read is nothing applied.
+    pub(crate) fn load(home: &Path) -> Self {
+        let applies = std::fs::read(crate::layout::nocturne_handled_path(home))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<HandledFile>(&bytes).ok())
+            .map(|file| file.applies)
+            .unwrap_or_default();
+        Self(applies)
+    }
+
+    /// How the apply of this click of the proposal went, when it was made.
+    fn outcome(&self, id: &str, click: &str) -> Option<Option<String>> {
+        self.0
+            .iter()
+            .find(|apply| apply.id == id && apply.click == click)
+            .map(|apply| apply.error.clone())
+    }
+
+    /// Keeps how an apply went, here and in the file. A file that cannot
+    /// be written is a warning: this process still knows.
+    fn keep(&mut self, home: &Path, id: &str, click: &str, error: Option<String>) {
+        self.0.push(HandledApply {
+            id: id.to_owned(),
+            click: click.to_owned(),
+            error,
+        });
+        let extra = self.0.len().saturating_sub(HANDLED_KEPT);
+        self.0.drain(..extra);
+        let file = HandledFile {
+            format: 1,
+            applies: self.0.clone(),
+        };
+        let written = serde_json::to_vec(&file)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                crate::bridge::files::replace_file(
+                    &crate::layout::nocturne_handled_path(home),
+                    |temporary| std::fs::write(temporary, &bytes),
+                )
+            });
+        if let Err(error) = written {
+            tracing::warn!(%error, "cannot keep what was applied for Nocturne");
+        }
+    }
+}
 
 /// Applies or undoes the proposals that wait for this computer: their
 /// Apply or Undo button on the page was clicked. The tray icon runs this as
@@ -530,9 +630,8 @@ pub(crate) async fn apply_waiting(
             .as_ref()
             .map(|apply| format!("{} {}", apply.state, apply.updated_at))
             .unwrap_or_default();
-        let key = (proposal.id.clone(), click);
-        let outcome = match handled.0.get(&key) {
-            Some(outcome) => outcome.clone(),
+        let outcome = match handled.outcome(&proposal.id, &click) {
+            Some(outcome) => outcome,
             None => {
                 let outcome = if undo {
                     undo_with_history(home, proposal)
@@ -551,7 +650,7 @@ pub(crate) async fn apply_waiting(
                         tracing::warn!(id = %proposal.id, %reason, undo, "a Nocturne proposal was not changed")
                     }
                 }
-                handled.0.insert(key, outcome.clone());
+                handled.keep(home, &proposal.id, &click, outcome.clone());
                 outcome
             }
         };
@@ -761,11 +860,15 @@ mod tests {
             "held by the first"
         );
         drop(first);
-        assert!(
-            WatchLock::try_acquire(home.path())
-                .expect("the lock")
-                .is_some()
-        );
+        // A process that another test starts just now holds the lock until
+        // its `exec`: try for that short time.
+        let again = crate::bridge::wait::wait_until(
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(20),
+            || WatchLock::try_acquire(home.path()),
+        )
+        .expect("the lock");
+        assert!(again.is_some());
     }
 
     /// The agent waits for no proposal while the watch of a tray icon
@@ -782,7 +885,7 @@ mod tests {
         // it, it only tries the lock again.
         let waited = tokio::time::timeout(
             std::time::Duration::from_millis(300),
-            watch_in_agent(home.path(), &applying, || {}),
+            watch_for_the_agent(home.path(), &applying, || {}),
         )
         .await;
         assert!(waited.is_err(), "it does not return");
@@ -798,6 +901,38 @@ mod tests {
         assert_eq!(applying.load(Ordering::Relaxed), 1);
         drop(in_work);
         assert_eq!(applying.load(Ordering::Relaxed), 0);
+    }
+
+    /// What one process applied, the next one knows from the file, and
+    /// only the last applies are kept.
+    #[test]
+    fn the_next_process_knows_what_was_applied_before_it() {
+        let home = tempfile::tempdir().expect("home");
+        let mut first = Handled::load(home.path());
+        assert_eq!(first.outcome("a", "running 1"), None);
+        first.keep(home.path(), "a", "running 1", None);
+        first.keep(home.path(), "b", "running 2", Some("no file".to_owned()));
+
+        let next = Handled::load(home.path());
+        assert_eq!(next.outcome("a", "running 1"), Some(None), "written");
+        assert_eq!(
+            next.outcome("b", "running 2"),
+            Some(Some("no file".to_owned()))
+        );
+        assert_eq!(next.outcome("a", "undoing 3"), None, "another click");
+
+        let mut many = Handled::load(home.path());
+        for n in 0..HANDLED_KEPT {
+            many.keep(home.path(), "c", &format!("running {n}"), None);
+        }
+        let kept = Handled::load(home.path());
+        assert_eq!(kept.0.len(), HANDLED_KEPT);
+        assert_eq!(kept.outcome("a", "running 1"), None, "the oldest went");
+        assert_eq!(kept.outcome("c", "running 0"), Some(None));
+
+        // A file that cannot be read is nothing applied.
+        std::fs::write(crate::layout::nocturne_handled_path(home.path()), "{").expect("write");
+        assert!(Handled::load(home.path()).0.is_empty());
     }
 
     fn proposal(id: &str) -> Proposal {
@@ -1164,6 +1299,16 @@ mod tests {
             *reports.lock().unwrap(),
             vec![done.clone(), failed.clone(), done, failed]
         );
+
+        // The process after this one (the agent after the watch of a tray
+        // icon, a new start) knows it too: the rule is not added twice.
+        let mut next = Handled::load(home.path());
+        assert!(apply_waiting(home.path(), &api, &all, &mut next).await);
+        assert_eq!(
+            std::fs::read_to_string(&rules).unwrap(),
+            "- Ask before you push.\n"
+        );
+        assert_eq!(reports.lock().unwrap().len(), 6);
     }
 
     #[tokio::test]

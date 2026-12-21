@@ -13,8 +13,9 @@
 //!   manifest and the person's Nocturne proposals, about once a minute, which
 //!   the tray icon reads from the local API ([`crate::agent::api`]).
 //! - The proposals of Nocturne that wait for this computer
-//!   ([`crate::nocturne::watch_in_agent`]), applied as they come. An update
-//!   and the end of the agent wait for an apply that is in work.
+//!   ([`crate::nocturne::watch_in_agent`]), applied as they come, on a
+//!   thread of its own. An update and the end of the agent wait for an
+//!   apply that is in work.
 //!
 //!   These two run only in the agent that answers the local API. A second
 //!   `archestra background` of the same user does not get it, and leaves
@@ -55,9 +56,15 @@ const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// again.
 const RESTART_DELAY: Duration = Duration::from_secs(60);
 /// How long the agent that was asked to stop lets an apply of a Nocturne
-/// proposal end, with its report. Below the time that launchd gives a job
-/// to stop.
-const APPLY_END_WAIT: Duration = Duration::from_secs(10);
+/// proposal end. Clearly below the time that a stop waits for the agent
+/// before it gives up or ends it: 10 seconds for an install on Linux and
+/// Windows ([`crate::agent::autostart`]), 20 for launchd. A report that
+/// this cuts off is sent again by the next agent, which knows what was
+/// written ([`crate::nocturne::Handled`]).
+const APPLY_END_WAIT: Duration = Duration::from_secs(5);
+/// How long the end of the agent waits for a thread that still asks the
+/// credential store of the system.
+const RUNTIME_END_WAIT: Duration = Duration::from_secs(1);
 
 /// The options of `archestra background`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -141,8 +148,17 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
             false
         }
     };
-    // An apply of a Nocturne proposal that is in work, with its report.
-    let applying = AtomicUsize::new(0);
+    // An apply of a Nocturne proposal that is in work. The watch of the
+    // proposals runs on a thread of its own.
+    let applying = Arc::new(AtomicUsize::new(0));
+    if api_runs {
+        let asked = Arc::clone(&watch);
+        if let Err(error) =
+            crate::nocturne::watch_in_agent(&home, Arc::clone(&applying), move || asked.ask_again())
+        {
+            tracing::warn!(%error, "the agent does not wait for Nocturne proposals");
+        }
+    }
     runtime.block_on(async {
         let archestra = async {
             if api_runs {
@@ -150,38 +166,26 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
             }
             std::future::pending::<()>().await
         };
-        let nocturne = async {
-            if api_runs {
-                crate::nocturne::watch_in_agent(&home, &applying, || watch.ask_again()).await;
-            }
-            std::future::pending::<()>().await
-        };
-        tokio::pin!(nocturne);
-        let busy = [in_flight.as_ref(), &applying];
+        let busy = [in_flight.as_ref(), applying.as_ref()];
         tokio::select! {
             () = update::auto_update_loop(auto_update.as_ref(), &busy) => {}
             () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
             () = archestra => {}
-            () = &mut nocturne => {}
             () = shutdown.wait() => info!("stopping"),
         }
-        // An apply that is in work ends first, with its report: a change
-        // that Archestra does not know of would be written again.
-        if applying.load(Ordering::Relaxed) > 0 {
-            let ended = async {
-                while applying.load(Ordering::Relaxed) > 0 {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-            };
-            tokio::select! {
-                () = &mut nocturne => {}
-                () = ended => {}
-                () = tokio::time::sleep(APPLY_END_WAIT) => {
-                    tracing::warn!("an apply of a Nocturne proposal did not end in time");
-                }
+        // An apply that is in work ends first: its files are written whole.
+        let until = tokio::time::Instant::now() + APPLY_END_WAIT;
+        while applying.load(Ordering::Relaxed) > 0 {
+            if tokio::time::Instant::now() >= until {
+                tracing::warn!("an apply of a Nocturne proposal did not end in time");
+                break;
             }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     });
+    // Not a plain drop: it would wait for a thread that the credential
+    // store holds, and the agent would not end.
+    runtime.shutdown_timeout(RUNTIME_END_WAIT);
     #[cfg(any(target_os = "linux", windows))]
     drop(instance);
     Ok(ExitCode::SUCCESS)

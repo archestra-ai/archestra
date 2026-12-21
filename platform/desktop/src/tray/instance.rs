@@ -51,6 +51,11 @@ impl TrayLock {
         crate::bridge::files::replace_file(&layout::tray_pid_path(home), |temporary| {
             fs::write(temporary, std::process::id().to_string())
         })?;
+        // This tray icon leaves the Nocturne proposals to an agent with the
+        // local API ([`watches_nocturne_itself`]).
+        crate::bridge::files::replace_file(&layout::tray_follows_agent_path(home), |temporary| {
+            fs::write(temporary, std::process::id().to_string())
+        })?;
         // The program as it is now, before a setup can replace its file.
         let recorded = match at_start(home).sha256.as_deref() {
             Some(sha256) => {
@@ -281,23 +286,23 @@ fn outdated(running: Option<&str>, to_start: Option<&str>) -> bool {
     }
 }
 
-/// A tray icon runs, and from another program than this process: after an
-/// update, the one from before it, until it starts again from the new
-/// program. A tray icon of before `tray.program` is one too. `false` when
-/// this process cannot read its own program.
-pub fn runs_another_program(home: &Path) -> bool {
+/// A tray icon runs that waits for the Nocturne proposals with a watch of
+/// its own next to any agent: one of a program from before the local API
+/// of the agent, until it starts again from this program. A tray icon of
+/// this program writes its process id to `tray.follows-agent` too: it
+/// starts no watch while an agent answers.
+pub fn watches_nocturne_itself(home: &Path) -> bool {
     if !is_running(home).unwrap_or(false) {
         return false;
     }
-    let running = fs::read_to_string(layout::tray_program_path(home)).ok();
-    match (
-        running.as_deref().map(str::trim),
-        crate::program::own_sha256(),
-    ) {
-        (_, None) => false,
-        (None, Some(_)) => true,
-        (Some(running), Some(own)) => running != own,
-    }
+    let id = |path: PathBuf| {
+        fs::read_to_string(path)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    };
+    let running = id(layout::tray_pid_path(home));
+    // No id yet: a tray icon that starts just now. The next look knows.
+    running.is_none() || running != id(layout::tray_follows_agent_path(home))
 }
 
 /// The folder of the tray icon, private to the user: the socket of the
@@ -381,24 +386,24 @@ fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
 mod tests {
     use super::*;
 
-    /// A tray icon that runs from another program than this process is
-    /// one from before an update; none that runs is none.
+    /// A tray icon of this program says that it leaves the Nocturne
+    /// proposals to the agent; one of a program from before it does not,
+    /// and none that runs has no watch.
     #[test]
-    fn a_tray_icon_of_another_program_is_known_by_its_record() {
+    fn a_tray_icon_from_before_the_local_api_watches_nocturne_itself() {
         let home = tempfile::tempdir().expect("home");
-        assert!(!runs_another_program(home.path()), "no tray icon runs");
+        assert!(!watches_nocturne_itself(home.path()), "no tray icon runs");
 
         let _lock = TrayLock::acquire(home.path(), Duration::ZERO)
             .expect("acquire")
             .expect("free");
-        // The record of this process: the same program.
-        assert!(!runs_another_program(home.path()));
+        assert!(!watches_nocturne_itself(home.path()), "of this program");
 
-        fs::write(layout::tray_program_path(home.path()), "0000").expect("write");
-        assert!(runs_another_program(home.path()));
-        // A tray icon of before the record.
-        fs::remove_file(layout::tray_program_path(home.path())).expect("remove");
-        assert!(runs_another_program(home.path()));
+        // What a tray icon of this program left, and an older one runs now.
+        fs::write(layout::tray_follows_agent_path(home.path()), "1").expect("write");
+        assert!(watches_nocturne_itself(home.path()));
+        fs::remove_file(layout::tray_follows_agent_path(home.path())).expect("remove");
+        assert!(watches_nocturne_itself(home.path()));
     }
 
     #[test]

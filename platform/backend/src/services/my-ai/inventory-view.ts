@@ -32,11 +32,13 @@ export function mergeServers(reported: MyAiReportedServer[]): MyAiServer[] {
 
 /**
  * One row per skill: the same skill (the same digest) found in both harnesses
- * is merged. Its marketplace status is the best any of its entries got.
+ * is merged. Its marketplace status is the best any of its entries got. The
+ * skills a harness ships with are left out: the person did not choose them.
  */
 export function mergeSkills(stored: MyAiStoredSkill[]): MyAiSkill[] {
   const groups = new Map<string, MyAiStoredSkill[]>();
   for (const skill of stored) {
+    if (isBuiltInSkill(skill)) continue;
     groups.set(skill.digest, [...(groups.get(skill.digest) ?? []), skill]);
   }
   return [...groups.entries()]
@@ -78,6 +80,15 @@ const MARKETPLACE_RANK: Record<MyAiSkillMarketplace["status"], number> = {
   failed: 1,
   not_uploaded: 2,
 };
+
+/**
+ * The plugin marketplaces inside the Codex app: it installs and enables their
+ * plugins by itself. `openai-curated` is not one, a person picks from it.
+ */
+const CODEX_BUILT_IN_MARKETPLACES = new Set([
+  "openai-bundled",
+  "openai-primary-runtime",
+]);
 
 /** Flags that only say "speak stdio", which some configs add and others leave out. */
 const TRAILING_TRANSPORT_FLAGS = [
@@ -302,6 +313,15 @@ function basename(command: string): string {
       .pop()
       ?.replace(/\.(cmd|exe)$/, "") ?? ""
   );
+}
+
+/** Whether the skill came with its harness, itself or in one of its plugins. */
+function isBuiltInSkill(skill: MyAiStoredSkill): boolean {
+  if (skill.source === "system") return true;
+  if (skill.source !== "plugin" || skill.harness !== "codex") return false;
+  // A plugin's reference is `name@marketplace`.
+  const marketplace = skill.sourceRef?.split("@").pop() ?? "";
+  return CODEX_BUILT_IN_MARKETPLACES.has(marketplace);
 }
 
 function skillPreference(a: MyAiStoredSkill, b: MyAiStoredSkill): number {

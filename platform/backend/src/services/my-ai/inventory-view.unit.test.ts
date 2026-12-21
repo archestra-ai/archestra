@@ -189,6 +189,46 @@ describe("mergeSkills", () => {
       }),
     ]);
   });
+
+  test("leaves out the skills a harness ships with, itself or in its own plugins", () => {
+    const rows = mergeSkills([
+      skill({ harness: "codex", source: "system", name: "imagegen" }),
+      skill({
+        harness: "codex",
+        source: "plugin",
+        sourceRef: "pdf@openai-primary-runtime",
+        name: "pdf",
+        digest: "b".repeat(64),
+      }),
+      skill({
+        harness: "codex",
+        source: "plugin",
+        sourceRef: "visualize@openai-bundled",
+        name: "visualize",
+        digest: "c".repeat(64),
+      }),
+      skill({
+        harness: "codex",
+        source: "plugin",
+        sourceRef: "superpowers@openai-curated",
+        name: "brainstorm",
+        digest: "d".repeat(64),
+      }),
+    ]);
+
+    expect(rows.map((row) => row.name)).toEqual(["brainstorm"]);
+  });
+
+  test("keeps the person's own copy of a skill a harness also ships with", () => {
+    const [row] = mergeSkills([
+      skill({ harness: "codex", source: "system" }),
+      skill({ harness: "claude_code", source: "user" }),
+    ]);
+
+    expect(row.sources).toEqual([
+      { harness: "claude_code", source: "user", sourceRef: null },
+    ]);
+  });
 });
 
 // === helpers ===

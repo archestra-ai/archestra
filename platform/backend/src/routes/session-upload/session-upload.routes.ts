@@ -7,6 +7,7 @@ import {
   CodingSessionClientIdSchema,
   MissingResponseSchema,
   PutAgentSetupBodySchema,
+  PutAgentSetupItemBodySchema,
   PutCodingSessionBodySchema,
   PutSessionFileResponseSchema,
   SESSION_FILE_BODY_MAX,
@@ -108,6 +109,29 @@ const sessionUploadRoutes: FastifyPluginAsyncZod = async (fastify) => {
           gzip: Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0),
         }),
       );
+    },
+  );
+
+  fastify.put(
+    "/api/session-uploads/setup/item",
+    {
+      bodyLimit: SETUP_BODY_MAX,
+      schema: {
+        operationId: RouteId.PutAgentSetupItem,
+        hide: true,
+        description:
+          "Sync one personal rule or skill after a local change without completing a session upload.",
+        tags: ["Session uploads"],
+        body: PutAgentSetupItemBodySchema,
+        response: constructResponseSchema(z.object({ ok: z.literal(true) })),
+      },
+    },
+    async (request, reply) => {
+      const caller = await sessionUploadService.caller(
+        request.headers.authorization,
+      );
+      await sessionUploadService.putSetupItem(caller, request.body);
+      return reply.send({ ok: true });
     },
   );
 

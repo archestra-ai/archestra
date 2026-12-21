@@ -117,6 +117,20 @@ export const AgentSetupItemInputSchema = z.object({
 });
 export type AgentSetupItemInput = z.infer<typeof AgentSetupItemInputSchema>;
 
+/** One personal file after Apply or Undo. A missing file is an explicit removal. */
+export const PutAgentSetupItemBodySchema = z.union([
+  z
+    .object({
+      item: AgentSetupItemInputSchema.extend({
+        scope: z.literal("personal"),
+        text: AgentSetupItemInputSchema.shape.text.unwrap(),
+      }),
+    })
+    .strict(),
+  z.object({ remove: AgentSetupItemInputSchema.shape.path }).strict(),
+]);
+export type PutAgentSetupItemBody = z.infer<typeof PutAgentSetupItemBodySchema>;
+
 export const PutAgentSetupBodySchema = z.object({
   items: z
     .array(AgentSetupItemInputSchema)

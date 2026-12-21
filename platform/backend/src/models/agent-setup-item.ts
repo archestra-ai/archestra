@@ -1,6 +1,9 @@
 import { and, asc, eq, notInArray } from "drizzle-orm";
-import db, { schema } from "@/database";
-import type { AgentSetupItemInput } from "@/types/session-upload";
+import db, { schema, type Transaction } from "@/database";
+import type {
+  AgentSetupItemInput,
+  PutAgentSetupItemBody,
+} from "@/types/session-upload";
 
 /** The rule files and skills that people's `archestra` programs uploaded. */
 class AgentSetupItemModel {
@@ -55,32 +58,28 @@ class AgentSetupItemModel {
             ? and(ownedBy(params.owner), notInArray(items.path, paths))
             : ownedBy(params.owner),
         );
-      for (const item of params.items) {
-        const fields = {
-          kind: item.kind,
-          label: item.label,
-          name: item.name,
-          scope: item.scope,
-          description: item.description,
-          deviceMtime: item.mtime ?? null,
-        };
-        if (item.text === undefined) {
-          await tx
-            .update(items)
-            .set(fields)
-            .where(and(ownedBy(params.owner), eq(items.path, item.path)));
-          continue;
-        }
-        const withText = { ...fields, sha256: item.sha256, text: item.text };
-        await tx
-          .insert(items)
-          .values({ ...params.owner, path: item.path, ...withText })
-          .onConflictDoUpdate({
-            target: [items.organizationId, items.userId, items.path],
-            set: { ...withText, updatedAt: new Date() },
-          });
-      }
+      for (const item of params.items) await storeItem(tx, params.owner, item);
     });
+  }
+
+  static async changePersonalItem(
+    owner: Owner,
+    body: PutAgentSetupItemBody,
+  ): Promise<void> {
+    const items = schema.agentSetupItemsTable;
+    if ("remove" in body) {
+      await db
+        .delete(items)
+        .where(
+          and(
+            ownedBy(owner),
+            eq(items.path, body.remove),
+            eq(items.scope, "personal"),
+          ),
+        );
+      return;
+    }
+    await storeItem(db, owner, body.item, "personal");
   }
 }
 
@@ -96,4 +95,38 @@ function ownedBy(owner: Owner) {
     eq(items.organizationId, owner.organizationId),
     eq(items.userId, owner.userId),
   );
+}
+
+async function storeItem(
+  tx: Transaction | typeof db,
+  owner: Owner,
+  item: AgentSetupItemInput,
+  onlyScope?: "personal",
+) {
+  const items = schema.agentSetupItemsTable;
+
+  const fields = {
+    kind: item.kind,
+    label: item.label,
+    name: item.name,
+    scope: item.scope,
+    description: item.description,
+    deviceMtime: item.mtime ?? null,
+  };
+  if (item.text === undefined) {
+    await tx
+      .update(items)
+      .set(fields)
+      .where(and(ownedBy(owner), eq(items.path, item.path)));
+    return;
+  }
+  const withText = { ...fields, sha256: item.sha256, text: item.text };
+  await tx
+    .insert(items)
+    .values({ ...owner, path: item.path, ...withText })
+    .onConflictDoUpdate({
+      target: [items.organizationId, items.userId, items.path],
+      set: { ...withText, updatedAt: new Date() },
+      setWhere: onlyScope ? eq(items.scope, onlyScope) : undefined,
+    });
 }

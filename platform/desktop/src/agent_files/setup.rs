@@ -135,6 +135,38 @@ pub(crate) fn collect(home: &Path, claude_dir: &Path, sessions: &[(&str, &str)])
     items.list
 }
 
+/// Read only the personal file Nocturne changed. Use the same metadata and
+/// size limit as a full upload. A read failure must never mean deletion.
+pub(crate) fn personal_item(home: &Path, file: &Path) -> Option<SetupItem> {
+    let root = super::claude_dir(home);
+    let mut items = Items {
+        home,
+        list: Vec::new(),
+    };
+    if file == root.join("CLAUDE.md") {
+        let shown = tilde(home, file);
+        items.rule(
+            file,
+            format!("{shown} (personal, every repo)"),
+            SkillScope::Personal,
+        );
+    } else {
+        let folder = file.parent()?;
+        if file.file_name()? != "SKILL.md" || folder.parent()? != root.join("skills") {
+            return None;
+        }
+        items.skill(
+            file,
+            folder.file_name()?.to_str()?.to_owned(),
+            &SkillScope::Personal,
+        );
+    }
+    items
+        .list
+        .pop()
+        .filter(|item| item.path == tilde(home, file))
+}
+
 /// The items found so far; a file found twice (through a link) is kept
 /// once.
 struct Items<'a> {
@@ -178,25 +210,29 @@ impl Items<'_> {
             .collect();
         files.sort();
         for (name, file) in files {
-            let Some(Read {
-                path,
-                text,
-                modified,
-            }) = self.read(&file)
-            else {
-                continue;
-            };
-            self.list.push(SetupItem {
-                kind: ItemKind::Skill,
-                path,
-                label: name.clone(),
-                name,
-                scope: scope.clone(),
-                description: description(&text),
-                text,
-                modified,
-            });
+            self.skill(&file, name, scope);
         }
+    }
+
+    fn skill(&mut self, file: &Path, name: String, scope: &SkillScope) {
+        let Some(Read {
+            path,
+            text,
+            modified,
+        }) = self.read(file)
+        else {
+            return;
+        };
+        self.list.push(SetupItem {
+            kind: ItemKind::Skill,
+            path,
+            label: name.clone(),
+            name,
+            scope: scope.clone(),
+            description: description(&text),
+            text,
+            modified,
+        });
     }
 
     /// A file that is there, is not too large and is not on the list yet.

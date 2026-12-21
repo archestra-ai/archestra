@@ -350,7 +350,21 @@ async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result
         tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how the apply went");
         eprintln!("archestra could not tell Archestra how the apply went: {error}");
     }
+    if written.is_ok() {
+        sync_setup(home, api, proposal, false).await;
+    }
     written.map_err(|_| reason.unwrap_or_default())
+}
+
+/// Setup sync is best effort. Its failure cannot undo a local write or
+/// turn a successful apply into a request to apply the same edit again.
+async fn sync_setup(home: &Path, api: &Api, proposal: &Proposal, undo: bool) {
+    let Ok(file) = change::home_path(home, &proposal.target) else {
+        return;
+    };
+    if let Err(error) = api.sync_setup_item(&file, undo).await {
+        tracing::warn!(%error, id = %proposal.id, "Nocturne setup sync failed; the next session upload will retry");
+    }
 }
 
 /// Writes the files, between the two commits of the history: the person's
@@ -416,6 +430,7 @@ pub(crate) async fn apply_waiting(
             .map(|apply| format!("{} {}", apply.state, apply.updated_at))
             .unwrap_or_default();
         let key = (proposal.id.clone(), click);
+        let mut changed = false;
         let outcome = match handled.0.get(&key) {
             Some(outcome) => outcome.clone(),
             None => {
@@ -430,6 +445,7 @@ pub(crate) async fn apply_waiting(
                 .err();
                 match &outcome {
                     None => {
+                        changed = true;
                         tracing::info!(id = %proposal.id, target = %proposal.target, undo, "changed the files for a Nocturne proposal")
                     }
                     Some(reason) => {
@@ -450,6 +466,9 @@ pub(crate) async fn apply_waiting(
         if let Err(error) = report {
             tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how it went");
             reported = false;
+        }
+        if changed {
+            sync_setup(home, api, proposal, undo).await;
         }
     }
     reported
@@ -864,7 +883,7 @@ mod tests {
 
     /// A home folder with a current context for `url`, signed in with a
     /// device key, and an Archestra there that keeps each apply report.
-    async fn signed_in_home() -> (tempfile::TempDir, Api, Reports) {
+    async fn signed_in_home() -> (tempfile::TempDir, Api, Reports, SetupUpdates) {
         use axum::extract::{Path as UrlPath, State};
         use axum::routing::put;
 
@@ -889,12 +908,23 @@ mod tests {
         }
 
         let reports = Reports::default();
+        let setup = SetupUpdates::default();
+        let updates = setup.clone();
         let app = axum::Router::new()
+            .route(
+                "/api/session-uploads/setup/item",
+                put(
+                    move |axum::Json(body): axum::Json<serde_json::Value>| async move {
+                        updates.lock().unwrap().push(body);
+                        axum::http::StatusCode::OK
+                    },
+                ),
+            )
             .route("/api/nocturne-device/proposals/{id}/apply", put(report))
             .route("/api/nocturne-device/proposals/{id}/undo", put(report_undo))
             .with_state(reports.clone());
         let (dir, api) = home_signed_in_to(app).await;
-        (dir, api, reports)
+        (dir, api, reports, setup)
     }
 
     /// A home folder with a current context for an Archestra that answers
@@ -928,11 +958,89 @@ mod tests {
         (dir, api)
     }
 
+    type SetupUpdates = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
     type Reports = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
 
     #[tokio::test]
+    async fn cli_syncs_a_new_skill_and_undo_removes_it() {
+        let (home, api, _, updates) = signed_in_home().await;
+        let mut skill = proposal("00000000-0000-4000-8000-000000000009");
+        skill.target = "~/.claude/skills/deploy/SKILL.md".into();
+        skill.change_kind = "new_skill".into();
+        skill.edits = vec![Edit {
+            old: String::new(),
+            new: "# Deploy\n".into(),
+        }];
+        apply_and_report(home.path(), &api, &skill).await.unwrap();
+        skill.apply = Some(Apply {
+            state: "undoing".into(),
+            updated_at: "2026-12-17T14:05:00.000Z".into(),
+            error: None,
+            url: None,
+        });
+        assert!(apply_waiting(home.path(), &api, &[skill], &mut Handled::default()).await);
+        let updates = updates.lock().unwrap();
+        assert_eq!(updates[0]["item"]["kind"], "skill");
+        assert_eq!(updates[0]["item"]["name"], "deploy");
+        assert_eq!(
+            updates[1],
+            serde_json::json!({"remove":"~/.claude/skills/deploy/SKILL.md"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_setup_outage_does_not_fail_or_repeat_a_local_apply() {
+        use axum::routing::put;
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = attempts.clone();
+        let app = axum::Router::new()
+            .route(
+                "/api/session-uploads/setup/item",
+                put(move || async move {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }),
+            )
+            .route(
+                "/api/nocturne-device/proposals/{id}/apply",
+                put(|| async { axum::http::StatusCode::OK }),
+            );
+        let (home, api) = home_signed_in_to(app).await;
+        let mut rule = proposal("00000000-0000-4000-8000-000000000007");
+        rule.edits.remove(0);
+        rule.apply = Some(Apply {
+            state: "running".into(),
+            updated_at: "2026-12-17T14:05:00.000Z".into(),
+            error: None,
+            url: None,
+        });
+        let mut handled = Handled::default();
+        for _ in 0..2 {
+            assert!(
+                apply_waiting(home.path(), &api, std::slice::from_ref(&rule), &mut handled).await
+            );
+        }
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".claude/CLAUDE.md")).unwrap(),
+            rule.edits[0].new
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_respects_files_excluded_from_upload() {
+        let (home, api, reports, updates) = signed_in_home().await;
+        crate::sessions::skip::write_text(home.path(), "- file: ~/.claude/CLAUDE.md\n").unwrap();
+        let mut rule = proposal("00000000-0000-4000-8000-000000000008");
+        rule.edits.remove(0);
+        apply_and_report(home.path(), &api, &rule).await.unwrap();
+        assert_eq!(reports.lock().unwrap().len(), 1);
+        assert!(updates.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn the_tray_applies_what_waits_once_and_says_how_it_went_again_when_asked_again() {
-        let (home, api, reports) = signed_in_home().await;
+        let (home, api, reports, setup) = signed_in_home().await;
         let waits = |id: &str, edits: Vec<Edit>| Proposal {
             edits,
             apply: Some(Apply {
@@ -995,11 +1103,13 @@ mod tests {
             *reports.lock().unwrap(),
             vec![done.clone(), failed.clone(), done, failed]
         );
+        // The failed write and the repeated reports do not sync anything.
+        assert_eq!(setup.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
     async fn the_tray_undoes_what_it_applied_when_undo_is_clicked() {
-        let (home, api, reports) = signed_in_home().await;
+        let (home, api, reports, setup) = signed_in_home().await;
         let rules = home.path().join(".claude/CLAUDE.md");
         std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
         std::fs::write(&rules, "- Be brief.\n").unwrap();
@@ -1027,6 +1137,17 @@ mod tests {
         let undo = [asked("undoing", "2026-12-17T14:05:00.000Z")];
         assert!(apply_waiting(home.path(), &api, &undo, &mut handled).await);
         assert_eq!(std::fs::read_to_string(&rules).unwrap(), "- Be brief.\n");
+        let updates = setup.lock().unwrap();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(
+            updates[0]["item"]["text"],
+            "- Be brief.\n- Ask before you push.\n"
+        );
+        assert_eq!(updates[1]["item"]["text"], "- Be brief.\n");
+        assert_eq!(
+            updates[1]["item"]["sha256"],
+            crate::program::sha256_hex(b"- Be brief.\n")
+        );
         assert_eq!(
             reports.lock().unwrap().last().unwrap(),
             &(

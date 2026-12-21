@@ -15,6 +15,7 @@ import { ApiError } from "@/types";
 import {
   type AgentSetupItemInput,
   type CodingSessionClientId,
+  type PutAgentSetupItemBody,
   type PutCodingSessionBody,
   SESSION_FILE_SIZE_MAX,
   type SessionUploadState,
@@ -118,6 +119,14 @@ class SessionUploadService {
     return { path: named.path, size: named.size, sha256 };
   }
 
+  async putSetupItem(
+    caller: Caller,
+    body: PutAgentSetupItemBody,
+  ): Promise<void> {
+    if ("item" in body) checkSetupHash(body.item);
+    await AgentSetupItemModel.changePersonalItem(caller.owner, body);
+  }
+
   /**
    * Replaces the person's rule files and skills. Returns the files sent with
    * no text that the deployment does not have at that hash; then nothing
@@ -138,14 +147,7 @@ class SessionUploadService {
       )
       .map(({ path }) => path);
     if (missing.length > 0) return missing;
-    for (const item of params.items) {
-      if (
-        item.text !== undefined &&
-        createHash("sha256").update(item.text).digest("hex") !== item.sha256
-      ) {
-        throw new ApiError(422, `The text of ${item.path} is not its hash.`);
-      }
-    }
+    for (const item of params.items) checkSetupHash(item);
     await AgentSetupItemModel.replace({
       owner: params.caller.owner,
       items: params.items,
@@ -163,6 +165,15 @@ export type Caller = {
 };
 
 // === internal ===
+
+function checkSetupHash(item: AgentSetupItemInput) {
+  if (
+    item.text !== undefined &&
+    createHash("sha256").update(item.text).digest("hex") !== item.sha256
+  ) {
+    throw new ApiError(422, `The text of ${item.path} is not its hash.`);
+  }
+}
 
 const NO_KEY =
   "Send the device key, or the sign-in token, of the archestra program: Authorization: Bearer <token>.";

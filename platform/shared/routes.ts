@@ -1298,6 +1298,7 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
+  PutAgentSetupItem: "putAgentSetupItem",
   // Nocturne proposals the `archestra` program shows and applies
   GetNocturneDeviceProposals: "getNocturneDeviceProposals",
   GetNocturneDeviceTeamProposals: "getNocturneDeviceTeamProposals",

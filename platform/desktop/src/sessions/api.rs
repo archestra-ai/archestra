@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::store::FileHash;
+use super::skip::SkipList;
+use super::store::{FileHash, Store};
 use crate::agent_files::setup::{ItemKind, SetupItem, SkillScope};
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
 use crate::connect::plan::PROGRAM_VERSION;
@@ -150,6 +151,7 @@ pub(crate) struct Api {
     http: reqwest::Client,
     base_url: String,
     home: PathBuf,
+    store: Store,
 }
 
 impl Api {
@@ -168,6 +170,7 @@ impl Api {
             http,
             base_url,
             home: home.to_path_buf(),
+            store: Store::of(home, context),
         })
     }
 
@@ -369,6 +372,54 @@ impl Api {
             })
             .await?;
         Ok(self.read::<Missing>(&bytes)?.missing)
+    }
+
+    /// Refresh just the changed file. A full setup PUT would replace the
+    /// other files and signal the end of an unrelated session upload.
+    pub(crate) async fn sync_setup_item(&self, file: &Path, undo: bool) -> Result<(), ApiError> {
+        let local_error = |error: std::io::Error| ApiError::Client(error.to_string());
+        let target = crate::agent_files::tilde(&self.home, file);
+        let skip = SkipList::read(&self.home).map_err(ApiError::Client)?;
+        if skip.skips_file(&self.home, &target)
+            || self
+                .store
+                .read_state()
+                .map_err(local_error)?
+                .excluded_items
+                .contains(&target)
+        {
+            return Ok(());
+        }
+        let body = if undo && !file.try_exists().map_err(local_error)? {
+            serde_json::json!({"remove":target})
+        } else {
+            let item =
+                crate::agent_files::setup::personal_item(&self.home, file).ok_or_else(|| {
+                    ApiError::Client("could not read the changed personal rule or skill".into())
+                })?;
+            let hash = crate::program::sha256_hex(item.text.as_bytes());
+            serde_json::json!({"item":setup_body(&item, &hash, true)})
+        };
+        let url = format!("{}/api/session-uploads/setup/item", self.base_url);
+        let json =
+            serde_json::to_vec(&body).map_err(|error| ApiError::Client(error.to_string()))?;
+        match self
+            .call(|http, token| {
+                http.put(&url)
+                    .bearer_auth(token)
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(json.clone())
+                    .timeout(Duration::from_secs(5))
+            })
+            .await
+        {
+            // Older deployments get the file with the next normal upload.
+            Ok(_)
+            | Err(ApiError::Status {
+                status: 400 | 404, ..
+            }) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     /// The person's personal Nocturne proposals that this program applies

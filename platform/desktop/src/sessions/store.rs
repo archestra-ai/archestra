@@ -278,10 +278,11 @@ impl Store {
     }
 
     pub(crate) fn state(&self) -> StoreState {
-        read_json(&self.dir.join("state.json"))
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+        self.read_state().unwrap_or_default()
+    }
+
+    pub(crate) fn read_state(&self) -> io::Result<StoreState> {
+        Ok(read_json(&self.dir.join("state.json"))?.unwrap_or_default())
     }
 
     pub(crate) fn save_state(&self, state: &StoreState) -> io::Result<()> {

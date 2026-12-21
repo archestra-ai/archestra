@@ -698,6 +698,7 @@ mod tests {
         };
         vec![
             prompt("fix the tests", 0),
+            prompt("run all of them", 2),
             calls(&["a", "b"]),
             result("a", true),
             result("b", false),
@@ -714,6 +715,7 @@ mod tests {
             })),
             result("f", true),
             prompt("now the build", 12),
+            prompt("the release build", 14),
             calls(&["g"]),
             result("g", false),
             prompt("ship it", 20),
@@ -741,6 +743,7 @@ mod tests {
             .collect();
         assert_eq!(recovered, [1, 1]);
         for triage in [TriagePolicy::Off, TriagePolicy::Active] {
+            let mut continued = BTreeSet::new();
             for cut in 0..=lines.len() {
                 let prefix = Session::read_claude_code("s", lines[..cut].concat().as_bytes());
                 for (old, new) in prefix.pieces().iter().zip(&whole) {
@@ -763,6 +766,7 @@ mod tests {
                     match resumed {
                         MinerPlan::UpToDate => assert_eq!(last, whole_checkpoint),
                         MinerPlan::Continue { part, checkpoint } => {
+                            continued.insert((old.id.clone(), cut));
                             assert_eq!(part.from, old.events.len(), "cut {cut}");
                             assert_eq!(part.to, new.events.len(), "cut {cut}");
                             assert_eq!(checkpoint, whole_checkpoint, "cut {cut}");
@@ -771,6 +775,15 @@ mod tests {
                     }
                 }
             }
+            // Every cut inside the first piece's calls and results, the parallel overlap and
+            // the interleaved failures included, resumes under either policy; so does every
+            // cut of the second piece past its two prompts.
+            let first: BTreeSet<_> = (2..=11).map(|cut| ("s".to_owned(), cut)).collect();
+            let second: BTreeSet<_> = (16..lines.len())
+                .map(|cut| ("s-c1".to_owned(), cut))
+                .collect();
+            assert!(continued.is_superset(&first), "{triage:?}: {continued:?}");
+            assert!(continued.is_superset(&second), "{triage:?}: {continued:?}");
         }
     }
 

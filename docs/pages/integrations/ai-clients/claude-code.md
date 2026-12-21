@@ -31,6 +31,28 @@ Run `/mcp` and confirm that the gateway is connected. Enable the gateway if it i
 
 If inference works but tools do not, authenticate the gateway separately. If no request appears in the proxy logs, check that you started a new session and that another Claude configuration does not override the generated settings.
 
+## Code Mode on Amazon Bedrock or Microsoft Foundry
+
+[Code Mode](https://code.claude.com/docs/en/code-mode) is off whenever Claude Code reaches its provider through a gateway URL: with `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_BASE_URL` or `ANTHROPIC_FOUNDRY_BASE_URL` pointing at Archestra, Claude Code starts with *"it isn't offered yet through a gateway or proxy"*. Code Mode stays available when Claude Code keeps the provider's own URL and goes through an HTTPS proxy, so Archestra can serve it that way.
+
+An administrator first turns on the LLM Proxy's [HTTPS proxy](/docs/admin/deployment/configuration#ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT) and its CA. Then, on each computer:
+
+1. Download the CA certificate: `curl -o ~/.archestra-ca.pem http://<archestra-host>:<https-proxy-port>/ca.pem`.
+2. In the `env` block of `~/.claude/settings.json`, remove `ANTHROPIC_BASE_URL`, `ANTHROPIC_BEDROCK_BASE_URL`, `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and any `Authorization` line in `ANTHROPIC_CUSTOM_HEADERS`, then set:
+
+   | Variable | Value |
+   | --- | --- |
+   | `HTTPS_PROXY` | `http://archestra:<virtual-key>@<archestra-host>:<https-proxy-port>` |
+   | `NODE_EXTRA_CA_CERTS` | the path of the CA certificate from step 1 |
+   | `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` | `1` |
+
+   For Amazon Bedrock, also set `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION` to any Bedrock region, and `AWS_BEARER_TOKEN_BEDROCK` to the virtual key. For Microsoft Foundry, set `CLAUDE_CODE_USE_FOUNDRY=1`, `ANTHROPIC_FOUNDRY_RESOURCE` to any resource name, and `ANTHROPIC_FOUNDRY_API_KEY` to the virtual key. The virtual key must map a Bedrock key, or for Foundry an Anthropic key whose base URL is your Foundry resource. Archestra sends the call to that key's provider, whatever region or resource Claude Code names.
+3. Start Claude Code with a model that Code Mode supports, for example `claude --model claude-opus-5-5`, and choose **Yes, turn on Code Mode**.
+
+Each model call then appears in **Logs → LLM Proxy** like any other. In Code Mode, Claude calls only two tools, `REPL` and `Poll`, and runs the shell commands and file edits inside the JavaScript it sends to `REPL`. Tool rules in [Guardrails](/docs/agents/guardrails) see the `REPL` call and its code, not each command inside it.
+
+Code Mode with an Anthropic API key is not covered: Claude Code also sends that key to Anthropic's own account endpoints, which an Archestra virtual key cannot answer, so the HTTPS proxy passes `api.anthropic.com` through untouched.
+
 ## Gateway Tool Permissions
 
 Setup lets Claude Code run gateway tools through [`run_tool`](/docs/reference/archestra-mcp-server#run_tool) without asking each time. A permission prompt or Claude Code's auto mode then does not stop a task such as a [handoff](/docs/agents/runtime/handoff) halfway. Setup adds the allow rule to `permissions.allow` in `settings.json`.

@@ -1048,6 +1048,12 @@ export const parseAnthropicWifConfig = (env: {
   };
 };
 
+/** A PEM value from the environment, with escaped `\\n` line breaks restored. */
+function parsePemEnv(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.replace(/\\n/g, "\n") : undefined;
+}
+
 /**
  * Parse an optional dedicated-port env var (e.g. ARCHESTRA_PUBLIC_ENDPOINTS_PORT).
  * Unset/empty means the feature is disabled (returns undefined); an invalid
@@ -4114,6 +4120,24 @@ const config = {
       process.env.ARCHESTRA_LLM_PROXY_STREAM_KEEPALIVE_INTERVAL_MS,
       DEFAULT_LLM_PROXY_STREAM_KEEPALIVE_INTERVAL_MS,
     ),
+    /**
+     * The LLM Proxy as an HTTPS proxy, for clients that keep features on only
+     * while they talk to the provider's own URL (see
+     * server/llm-https-proxy). Off unless the port is set; the CA certificate
+     * and key are PEM, with `\n` accepted for line breaks.
+     */
+    httpsProxy: {
+      port: parseOptionalPort({
+        envVarName: "ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT",
+        envValue: process.env.ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT,
+      }),
+      caCertificatePem: parsePemEnv(
+        process.env.ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_CERT,
+      ),
+      caPrivateKeyPem: parsePemEnv(
+        process.env.ARCHESTRA_LLM_PROXY_HTTPS_PROXY_CA_KEY,
+      ),
+    },
   },
   autoRouting: {
     /**

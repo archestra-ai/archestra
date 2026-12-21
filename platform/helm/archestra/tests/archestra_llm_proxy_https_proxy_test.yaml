@@ -1,0 +1,60 @@
+suite: test archestra platform -- LLM Proxy HTTPS proxy port
+templates:
+  - archestra-platform.yaml
+tests:
+  - it: adds no port by default
+    asserts:
+      - notContains:
+          path: spec.ports
+          content:
+            name: llm-https-proxy
+          any: true
+        documentIndex: 0
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT
+          any: true
+        documentIndex: 1
+
+  - it: exposes the port on the Service and the container, and passes it to the backend
+    set:
+      archestra.llmProxyHttpsProxyPort: 3128
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            port: 3128
+            targetPort: llm-https-proxy
+            protocol: TCP
+            name: llm-https-proxy
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: llm-https-proxy
+            containerPort: 3128
+            protocol: TCP
+        documentIndex: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ARCHESTRA_LLM_PROXY_HTTPS_PROXY_PORT
+            value: "3128"
+        documentIndex: 1
+
+  - it: sets the node port when the Service is a NodePort
+    set:
+      archestra.llmProxyHttpsProxyPort: 3128
+      archestra.service.type: NodePort
+      archestra.service.nodePorts.llmProxyHttpsProxy: 30128
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            port: 3128
+            targetPort: llm-https-proxy
+            protocol: TCP
+            name: llm-https-proxy
+            nodePort: 30128

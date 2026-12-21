@@ -131332,7 +131332,8 @@
                                             "archestraDir",
                                             "claudeConfigDir",
                                             "claudeConfigHome",
-                                            "codexHome"
+                                            "codexHome",
+                                            "claudeDesktopDir"
                                           ]
                                         },
                                         "rel": {
@@ -131382,7 +131383,8 @@
                                         "archestraDir",
                                         "claudeConfigDir",
                                         "claudeConfigHome",
-                                        "codexHome"
+                                        "codexHome",
+                                        "claudeDesktopDir"
                                       ]
                                     },
                                     "rel": {
@@ -221594,7 +221596,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -221664,7 +221667,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -221736,7 +221740,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -221830,7 +221835,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -221932,7 +221938,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -222006,7 +222013,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -222136,7 +222144,8 @@
                                                     "archestraDir",
                                                     "claudeConfigDir",
                                                     "claudeConfigHome",
-                                                    "codexHome"
+                                                    "codexHome",
+                                                    "claudeDesktopDir"
                                                   ]
                                                 },
                                                 "rel": {
@@ -222215,7 +222224,8 @@
                                               "archestraDir",
                                               "claudeConfigDir",
                                               "claudeConfigHome",
-                                              "codexHome"
+                                              "codexHome",
+                                              "claudeDesktopDir"
                                             ]
                                           },
                                           "rel": {
@@ -222390,7 +222400,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -222474,7 +222485,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -222578,6 +222590,296 @@
                                 "required": [
                                   "id",
                                   "type",
+                                  "name",
+                                  "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopProfile"
+                                    ]
+                                  },
+                                  "profileId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "profileId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopCredential"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "headers": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "deployment",
+                                  "url",
+                                  "model"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "name",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopMarketplace"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
                                   "name",
                                   "cloneUrl"
                                 ],
@@ -223151,7 +223453,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -223221,7 +223524,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -223293,7 +223597,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -223387,7 +223692,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -223489,7 +223795,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -223563,7 +223870,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -223693,7 +224001,8 @@
                                                     "archestraDir",
                                                     "claudeConfigDir",
                                                     "claudeConfigHome",
-                                                    "codexHome"
+                                                    "codexHome",
+                                                    "claudeDesktopDir"
                                                   ]
                                                 },
                                                 "rel": {
@@ -223772,7 +224081,8 @@
                                               "archestraDir",
                                               "claudeConfigDir",
                                               "claudeConfigHome",
-                                              "codexHome"
+                                              "codexHome",
+                                              "claudeDesktopDir"
                                             ]
                                           },
                                           "rel": {
@@ -223947,7 +224257,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -224031,7 +224342,8 @@
                                           "archestraDir",
                                           "claudeConfigDir",
                                           "claudeConfigHome",
-                                          "codexHome"
+                                          "codexHome",
+                                          "claudeDesktopDir"
                                         ]
                                       },
                                       "rel": {
@@ -224135,6 +224447,296 @@
                                 "required": [
                                   "id",
                                   "type",
+                                  "name",
+                                  "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopProfile"
+                                    ]
+                                  },
+                                  "profileId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "profileId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopCredential"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "headers": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "deployment",
+                                  "url",
+                                  "model"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopGateway"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "url": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "deployment": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "name",
+                                  "url",
+                                  "deployment"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "claudeDesktopMarketplace"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome",
+                                          "claudeDesktopDir"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
                                   "name",
                                   "cloneUrl"
                                 ],

@@ -179,6 +179,17 @@ fn can_sign_in(check: Option<&Check>) -> bool {
     check.is_some_and(|check| check.reachable && check.sign_in)
 }
 
+/// The reach of the current Archestra, for a computer that is signed out of
+/// it (`signed_out`) as well: one that answers with nothing to sign in with
+/// (a proxy in its place, a format of a newer program) is out of reach.
+/// "Not connected" would say that a click connects it, and none can now.
+fn reach_of(check: Option<&Check>, signed_out: bool) -> Reach {
+    match reach(check) {
+        Reach::Reachable if signed_out && !can_sign_in(check) => Reach::Unreachable,
+        reach => reach,
+    }
+}
+
 /// This computer has a credential for the Archestra at `base_url`.
 fn has_credential(home: &Path, base_url: &str) -> bool {
     crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
@@ -446,6 +457,12 @@ pub fn read(sources: &Sources<'_>) -> State {
         .check
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
     let offer = offer_of(current.and_then(|current| current.offer.as_ref()), check);
+    let account = account(
+        home,
+        current.map(|current| current.base_url.as_str()),
+        offer.as_ref(),
+        runs,
+    );
     let bridge = bridge(home, current, sources);
     let mut state = State {
         product: current
@@ -462,7 +479,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 })
                 .collect(),
         ),
-        reach: reach(check),
+        reach: reach_of(check, account == Account::SignedOut),
         apps: with_shared_approval(
             with_failed_run_of_all(home, apps(&listed, offer.as_ref(), sources), sources.runs),
             sources.runs,
@@ -472,12 +489,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         switching: runs.switching(),
         busy: runs.busy(),
         sessions: sessions(home, runs),
-        account: account(
-            home,
-            current.map(|current| current.base_url.as_str()),
-            offer.as_ref(),
-            runs,
-        ),
+        account,
         knows_offer: offer.is_some(),
         can_sign_in: can_sign_in(check),
         has_credential: current.is_some_and(|current| has_credential(home, &current.base_url)),
@@ -640,7 +652,7 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
             .as_ref()
             .and_then(|current| current.app_name.clone())
             .unwrap_or_else(|| PRODUCT.to_owned()),
-        reach(check),
+        reach_of(check, signed_out),
         current
             .into_iter()
             .map(|current| ContextLine {
@@ -651,7 +663,10 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
             })
             .collect(),
     );
-    if signed_out && let Contexts::Ready(lines) = &state.contexts {
+    if signed_out
+        && can_sign_in(check)
+        && let Contexts::Ready(lines) = &state.contexts
+    {
         let shown = lines.first().map(ContextLine::shown).unwrap_or_default();
         return Face {
             tooltip: format!("{}\nNot connected to {shown}", state.product),
@@ -677,21 +692,23 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
             let current = listed.iter().find(|context| context.current);
             let check = check
                 .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
+            let account = account(
+                home,
+                current.map(|current| current.base_url.as_str()),
+                offer_of(current.and_then(|current| current.offer.as_ref()), check).as_ref(),
+                runs,
+            );
+            let reach = reach_of(check, account == Account::SignedOut);
             State {
                 busy: !runs.idle(),
                 switching: runs.switching(),
-                account: account(
-                    home,
-                    current.map(|current| current.base_url.as_str()),
-                    offer_of(current.and_then(|current| current.offer.as_ref()), check).as_ref(),
-                    runs,
-                ),
+                account,
                 can_sign_in: can_sign_in(check),
                 host_run: runs.host(),
                 host_failure: runs.host_failure(),
                 ..blank(
                     PRODUCT.to_owned(),
-                    reach(check),
+                    reach,
                     listed
                         .iter()
                         .map(|context| ContextLine {
@@ -1657,14 +1674,24 @@ mod tests {
         assert_eq!(statuses(&read(Some(&stray))), statuses(&with_the_answer));
         assert_eq!(statuses(&read(None)), statuses(&with_the_answer));
 
-        // The icon says of a deployment that is there what the line of the
-        // host says: this computer is signed out of it.
-        for check in [&answered, &newer_format, &stray] {
-            let face = face(home.path(), Some(check), None);
-            assert_eq!(face.health, Health::NotConnected, "{check:?}");
+        // The menu, the hosts window and the icon say the same of it, and
+        // the words go with the click: "Not connected" where a click signs
+        // in, "Can't reach" where it can only disconnect.
+        for (check, sign, health) in [
+            (&answered, Sign::Reached, Health::NotConnected),
+            (&newer_format, Sign::Failed, Health::Failed),
+            (&stray, Sign::Failed, Health::Failed),
+            (&no_answer, Sign::Failed, Health::Failed),
+        ] {
+            let state = read(Some(check));
+            let Contexts::Ready(lines) = &state.contexts else {
+                panic!("the contexts can be read");
+            };
+            assert_eq!(super::super::model::host_state(&lines[0], &state).0, sign);
+            let window = hosts(home.path(), Some(check), &Runs::default());
+            assert_eq!(window.hosts[0].sign, sign, "{check:?}");
+            assert_eq!(face(home.path(), Some(check), None).health, health);
         }
-        let failed = face(home.path(), Some(&no_answer), None);
-        assert_eq!(failed.health, Health::Failed);
     }
 
     /// The clients on this computer, by the commands that are found.

@@ -1188,7 +1188,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         let mut entries: Vec<Entry> = wrapped(why, WRAP_AT).into_iter().map(Entry::Note).collect();
         entries.push(Entry::Separator);
         entries.push(match in_work(state) {
-            false => item(TRY_AGAIN.to_owned(), action, Mark::None),
+            false => item(TRY_AGAIN.to_owned(), host_connect(context), Mark::None),
             true => Entry::Note(TRY_AGAIN.to_owned()),
         });
         return Entry::Submenu {
@@ -1327,10 +1327,19 @@ fn host_action(context: &ContextLine, state: &State) -> (&'static str, Action) {
         context.current && state.account == Account::SignedOut && state.can_sign_in;
     if context.connected && !needs_credential {
         ("Disconnect", Action::DisconnectContext { name })
-    } else if context.current {
-        ("Connect", Action::ConnectContext { name })
     } else {
-        ("Connect", Action::UseContext { name })
+        ("Connect", host_connect(context))
+    }
+}
+
+/// The connect of a host, whatever its state: what "Try again" does behind
+/// a connect that failed, also while a click on the host disconnects it.
+fn host_connect(context: &ContextLine) -> Action {
+    let name = context.name.clone();
+    if context.current {
+        Action::ConnectContext { name }
+    } else {
+        Action::UseContext { name }
     }
 }
 
@@ -2671,6 +2680,25 @@ mod tests {
         assert_eq!(click(Reach::Reachable, false), "Disconnect");
         assert_eq!(click(Reach::Unreachable, false), "Disconnect");
         assert_eq!(click(Reach::Unknown, false), "Disconnect");
+
+        // "Try again" behind a connect that failed connects, also while the
+        // host does not answer: it never takes the clients off.
+        let failed = State {
+            account: Account::SignedOut,
+            reach: Reach::Unreachable,
+            can_sign_in: false,
+            host_failure: Some((
+                "https://acme.example.com".to_owned(),
+                "It failed".to_owned(),
+            )),
+            ..state()
+        };
+        let again = drawn(&menu(&failed))
+            .into_iter()
+            .find(|line| line.contains(TRY_AGAIN))
+            .expect("Try again");
+        assert!(again.contains("ConnectContext"), "{again}");
+        assert!(!again.contains("Disconnect"), "{again}");
     }
 
     /// While a run connects or disconnects a host, the MCP bridge follows

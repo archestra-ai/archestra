@@ -302,21 +302,10 @@ fn claude_desktop_token(
             return Exit::Failed;
         }
     };
-    let mut headers = serde_json::Map::new();
-    if kept.subscription
-        && let Ok(remote) = Remote::new(&origin_of(&args.url))
-    {
-        match runtime().block_on(grant::token_for(
-            home,
-            &remote.with_home(home),
-            &Purpose::Llm,
-        )) {
-            Ok(held) => {
-                headers.insert(
-                    "X-Archestra-Virtual-Key".to_owned(),
-                    json!(format!("Bearer {}", held.token)),
-                );
-            }
+    let mut headers = std::collections::BTreeMap::new();
+    if kept.subscription {
+        match crate::connect::desktop::identity_headers(home, &args.url) {
+            Ok(identity) => headers = identity,
             Err(error) => {
                 let _ = writeln!(err, "{error}");
             }

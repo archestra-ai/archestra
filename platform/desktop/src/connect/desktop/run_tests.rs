@@ -62,6 +62,14 @@ impl Services for Fake {
         }
     }
 
+    fn identity(&self, _: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
+        assert_eq!(deployment, BASE_URL);
+        Ok(BTreeMap::from([(
+            "X-Archestra-Virtual-Key".to_owned(),
+            "Bearer cli_at_identity".to_owned(),
+        )]))
+    }
+
     fn head_revision(&self, _: &str) -> Result<String, String> {
         Ok(REVISION.to_owned())
     }
@@ -263,6 +271,8 @@ fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
         "https://archestra.example.com/v1/anthropic/profile-123"
     );
     assert_eq!(headers["anthropic-beta"], "oauth-2025-04-20");
+    // The proxy takes a subscription only with the person's sign-in beside it.
+    assert_eq!(headers["X-Archestra-Virtual-Key"], "Bearer cli_at_identity");
     // Desktop was closed for the changes and opened again after.
     assert_eq!(run.fake.quits.load(Ordering::SeqCst), 1);
     assert_eq!(run.fake.opens.load(Ordering::SeqCst), 1);

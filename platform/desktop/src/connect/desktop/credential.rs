@@ -139,15 +139,25 @@ fn obtain(
     account: &str,
     file: &Path,
 ) -> Result<Kept, StepError> {
+    let failed = |reason: String| StepError::Failed(format!("{reason}. {UNCHANGED}"));
+    // A subscription goes with the header of the program's sign-in, as the
+    // credential helper sends it: the proxy takes it only so.
+    let mut headers = credential.headers.clone();
+    if credential.key.is_none() {
+        let identity = cx
+            .desktop
+            .identity(home, &credential.deployment)
+            .map_err(|reason| failed(reason.trim_end_matches('.').to_owned()))?;
+        headers.extend(identity);
+    }
     let check = |token: &str| {
         cx.desktop.check(&Check {
             url: &credential.url,
-            headers: &credential.headers,
+            headers: &headers,
             model: &credential.model,
             token,
         })
     };
-    let failed = |reason: String| StepError::Failed(format!("{reason}. {UNCHANGED}"));
     if let Some(key) = &credential.key {
         return match check(key) {
             Checked::Accepted => Ok(Kept {

@@ -91,6 +91,10 @@ pub struct Location<'a> {
 pub trait Services: Send + Sync {
     /// Sends one small request to the LLM proxy with a credential.
     fn check(&self, check: &Check<'_>) -> Checked;
+    /// The headers that name the person to the LLM proxy beside a Claude
+    /// subscription: the program's sign-in to `deployment`, as the
+    /// credential helper sends them ([`identity_headers`]).
+    fn identity(&self, home: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String>;
     /// The commit that `HEAD` of the marketplace at `clone_url` names.
     fn head_revision(&self, clone_url: &str) -> Result<String, String>;
     /// Signs the person in to their Claude subscription with the browser,
@@ -132,6 +136,10 @@ impl Services for System {
         http::check(check)
     }
 
+    fn identity(&self, home: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
+        identity_headers(home, deployment)
+    }
+
     fn head_revision(&self, clone_url: &str) -> Result<String, String> {
         http::head_revision(clone_url)
     }
@@ -153,6 +161,38 @@ impl Services for System {
     fn open(&self, at: &Location<'_>) -> Result<(), String> {
         app::open(at)
     }
+}
+
+/// The header of the program's sign-in to `deployment` for the LLM proxy:
+/// the proxy takes a Claude subscription only with it, as it names the
+/// person. Claude Desktop's credential helper prints it beside the
+/// subscription, and the setup's check sends it the same way.
+pub fn identity_headers(home: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
+    let home = home.to_path_buf();
+    let origin = super::remote::origin_of(deployment);
+    let token = std::thread::spawn(move || -> Result<String, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let remote = super::remote::Remote::new(&origin)
+            .map_err(|error| error.to_string())?
+            .with_home(&home);
+        runtime
+            .block_on(crate::grant::token_for(
+                &home,
+                &remote,
+                &crate::grant::Purpose::Llm,
+            ))
+            .map(|held| held.token)
+            .map_err(|error| error.to_string())
+    })
+    .join()
+    .map_err(|_| "archestra's sign-in stopped".to_owned())??;
+    Ok(BTreeMap::from([(
+        "X-Archestra-Virtual-Key".to_owned(),
+        format!("Bearer {token}"),
+    )]))
 }
 
 /// Claude Desktop's third-party folder in a setup.

@@ -12,6 +12,31 @@ export {
   type OpenCodeFamilyClientId,
 } from "./opencode-family";
 
+/** The systems a connection setup is made for. */
+export type ConnectPlatform = "macos" | "linux" | "windows";
+
+/**
+ * The system a browser runs on, from what it says of itself: its platform
+ * name or its user agent. macOS when nothing matches.
+ */
+export function connectPlatformOf(hint: string): ConnectPlatform {
+  const raw = hint.toLowerCase();
+  // macOS/darwin must come before the "win" check: "darwin" contains "win".
+  if (
+    raw.includes("mac") ||
+    raw.includes("darwin") ||
+    raw.includes("iphone") ||
+    raw.includes("ipad")
+  ) {
+    return "macos";
+  }
+  if (raw.includes("win")) return "windows";
+  if (raw.includes("linux") || raw.includes("android") || raw.includes("x11")) {
+    return "linux";
+  }
+  return "macos";
+}
+
 /** Clients whose proxy requests carry a native conversation identity. */
 export const NATIVE_SESSION_CLIENT_LABELS = {
   "claude-code": "Claude Code",

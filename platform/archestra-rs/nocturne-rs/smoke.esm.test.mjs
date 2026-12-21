@@ -33,6 +33,10 @@ const infallible = {
 };
 // A fallible export whose later arguments are no strings gets only its JSON.
 const jsonOnly = new Set(["lanesPlan"]);
+// Exports whose invalid-input test needs non-string argument types (e.g. Buffer).
+const customFail = {
+  readClaudeCodeGzipPieces: ["s1", Buffer.from("not gzip")],
+};
 for (const name of esmKeys) {
   const fn = mod[name];
   assert.equal(typeof fn, "function", name);
@@ -40,7 +44,12 @@ for (const name of esmKeys) {
     assert.notEqual(fn(...infallible[name]), undefined, name);
     continue;
   }
-  const args = jsonOnly.has(name) ? ["not json"] : ["not json", "not json", "not json"];
+  const args =
+    name in customFail
+      ? customFail[name]
+      : jsonOnly.has(name)
+        ? ["not json"]
+        : ["not json", "not json", "not json"];
   assert.throws(() => fn(...args), (error) => {
     assert.match(error.code, /^ARCHESTRA_NOCTURNE_/, name);
     return true;

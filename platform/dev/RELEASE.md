@@ -94,6 +94,7 @@ If a breaking commit makes Release Please propose a new major version during an 
 ### Backport Targets And Recovery
 
 - `.github/backport-targets.json` lists the branches that accept automatic backports. The automation reads it from the default branch, including for manual retries. Keep the release-line `docker` entries in `.github/dependabot.yml` on the same branches; `test_base_image_pins.py` fails until they agree. The nightly release image scan follows the list on its own.
+- The weekly **Docs Refresh** (docs screenshots and LLM proxy benchmark numbers) runs on `main` and starts a run on each listed branch that has `.github/workflows/docs-refresh.yml`. A listed line without that file is skipped, and its published docs (`/docs/vX.Y`) keep the screenshots and numbers it was cut with. A line cut from a `main` that has the workflow carries it.
 - A new line is enabled once the cut's `main` pull request merges (it adds the line after the supported one), not when `X.Y.0` publishes. Backports merged before `X.Y.0` publishes ship in `X.Y.1`: Release Please opens no new release PR on the line while its `release-as: X.Y.0` is set, and `Previous Release Published` holds the `X.Y.1` release PR until `X.Y.0` is out. A `backport release/X.Y` label added before the line is enabled stays: the five-minute schedule opens its backport once it is. Do not open those backports by hand.
 - Only merged PRs from branches in this repository that target the default branch are eligible. Fork PRs are not, including through retries.
 - Retry with **Open Backport PRs → Run workflow**: the merged main PR number and, optionally, one target. An existing backport PR (open or closed) is not duplicated or reopened, and an existing backport branch is never force-pushed or reset; investigate an unexpected one instead of deleting it.
@@ -159,6 +160,7 @@ A complete cutover: once `X.Y.0` publishes, it is the only supported stable line
 - **Release Finalize** opens the PR removing the consumed `release-as` on `release/1.5` (patches continue at `1.5.1`), and does the same on `main` once `1.6.0-rc.1` publishes, which resumes rolling RCs.
 - **Move Release Line** opens the PR on `main` that leaves `release/1.5` alone in `.github/backport-targets.json` (backports, the nightly image scan, client-version updates) and removes the `release/1.4` Dependabot entries.
 - archestra.ai serves `/docs/v1.5` at the next `main` commit after the branch exists.
+- The next Monday's **Docs Refresh** opens `automation/docs-refresh/release/1.5`, once the Docs Refresh federation policy for `release/1.5` is in place. Its PR waits for review like any release-line change.
 
 ### Write The Upgrade Guide
 

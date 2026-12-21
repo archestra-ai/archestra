@@ -35,6 +35,7 @@ import { postConnected } from "@/lib/connect-signal";
 import {
   type ConnectedClient,
   useConnectedClients,
+  useConnectedClientsLastSeen,
 } from "@/lib/connected-client.query";
 import { useConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
@@ -101,10 +102,12 @@ vi.mock("@/lib/connect-program.query", () => ({
 }));
 vi.mock("@/lib/connected-client.query", () => ({
   useConnectedClients: vi.fn(),
+  useConnectedClientsLastSeen: vi.fn(),
   useRefreshConnectedClients: () => refreshConnectedMock,
 }));
 vi.mock("@/lib/connected-device.query", () => ({
   useConnectedDevices: vi.fn(),
+  usePrefetchConnectedDevices: vi.fn(),
   useRevokeConnectedDevice: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -143,6 +146,7 @@ beforeEach(() => {
     replace: routerReplace,
   } as unknown as ReturnType<typeof useRouter>);
   mockDevices([]);
+  mockLastSeen({ data: {} });
   vi.mocked(useHasPermissions).mockReturnValue({
     data: false,
   } as ReturnType<typeof useHasPermissions>);
@@ -221,6 +225,17 @@ function mockConnected(data: {
     data,
     isPending: false,
   } as unknown as ReturnType<typeof useConnectedClients>);
+}
+
+/** When the reader's agents were last active, which is read on its own. */
+function mockLastSeen(state: {
+  data?: Record<string, string | null>;
+  isFetching?: boolean;
+}) {
+  vi.mocked(useConnectedClientsLastSeen).mockReturnValue({
+    isFetching: false,
+    ...state,
+  } as unknown as ReturnType<typeof useConnectedClientsLastSeen>);
 }
 
 /** A deployment that serves the app and connects these agents with it. */
@@ -385,7 +400,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Claude Code",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: ["work-laptop"],
-          lastSeenAt: null,
           parts: [
             { part: "tools", label: "MCP gateway", state: "done" },
             {
@@ -402,7 +416,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Codex",
           lastConnectedAt: "2026-01-01T00:00:00.000Z",
           deviceNames: ["work-laptop"],
-          lastSeenAt: null,
           disconnectedAt: "2026-01-03T00:00:00.000Z",
         },
       ],
@@ -439,7 +452,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Claude Code",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: ["work-laptop"],
-          lastSeenAt: null,
         },
         // Signed in to the gateway by hand: on no computer of the app.
         {
@@ -447,7 +459,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Codex",
           lastConnectedAt: "2026-01-01T00:00:00.000Z",
           deviceNames: [],
-          lastSeenAt: null,
         },
       ],
     });
@@ -479,7 +490,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Claude Code",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: ["work-laptop", "home-desktop"],
-          lastSeenAt: null,
         },
       ],
     });
@@ -528,7 +538,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Codex",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: [],
-          lastSeenAt: null,
         },
       ],
     });
@@ -557,7 +566,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Claude Code",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: ["work-laptop"],
-          lastSeenAt: null,
         },
       ],
     });
@@ -590,7 +598,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Claude Code",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: ["work-laptop"],
-          lastSeenAt: null,
         },
       ],
     });
@@ -696,7 +703,6 @@ describe("ConnectPage (no connect request)", () => {
           name: "Claude Code",
           lastConnectedAt: "2026-01-02T00:00:00.000Z",
           deviceNames: ["work-laptop"],
-          lastSeenAt: null,
           parts: [{ part: "proxy", label: "LLM proxy", state: "done" }],
         },
       ],

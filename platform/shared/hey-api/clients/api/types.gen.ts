@@ -59817,7 +59817,12 @@ export type GetConfigResponse = GetConfigResponses[keyof GetConfigResponses];
 export type GetConnectedClientsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Set to `omit` to leave out when each client was last seen: `lastSeenAt` is then null for all of them. That part reads a month of the user's traffic and can be slow.
+         */
+        lastSeen?: 'omit';
+    };
     url: '/api/connected-clients';
 };
 

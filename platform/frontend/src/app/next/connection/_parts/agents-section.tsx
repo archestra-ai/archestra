@@ -32,7 +32,8 @@ export function AgentsSection({
   connecting = false,
   local = false,
 }: {
-  overview: Pick<ConnectOverview, "agents" | "guardrails">;
+  overview: Pick<ConnectOverview, "agents" | "guardrails"> &
+    Partial<Pick<ConnectOverview, "lastSeenLoading">>;
   /** The person just approved the app's sign-in: its agents are on the way. */
   connecting?: boolean;
   /**
@@ -66,6 +67,7 @@ export function AgentsSection({
             guardrails={guardrails}
             online={local ? null : isAgentOnline(agent, devices)}
             lastActive={!local}
+            lastSeenLoading={overview.lastSeenLoading}
             showComputers={computers.length !== 1}
           />
         ))}
@@ -90,11 +92,36 @@ export function LocalAgentsSection() {
   return <AgentsSection overview={{ agents, guardrails: null }} local />;
 }
 
+/**
+ * When the agent was last active. It is read after the list shows; when it
+ * could not be read, the row says nothing rather than "Not active yet".
+ */
+function LastActive({
+  at,
+  loading,
+}: {
+  at: string | null | undefined;
+  loading: boolean;
+}) {
+  if (at === undefined)
+    return loading ? (
+      <output aria-label="Loading last active" className="block">
+        <Skeleton className="h-4 w-20" />
+      </output>
+    ) : null;
+  return (
+    <span className="text-muted-foreground">
+      {at ? formatRelativeTimeFromNow(at) : "Not active yet"}
+    </span>
+  );
+}
+
 function AgentRow({
   agent,
   guardrails,
   online,
   lastActive,
+  lastSeenLoading = false,
   showComputers,
 }: {
   agent: ConnectedAgent;
@@ -102,6 +129,7 @@ function AgentRow({
   /** Null while the devices are not known, or never (the local app). */
   online: boolean | null;
   lastActive: boolean;
+  lastSeenLoading?: boolean;
   showComputers: boolean;
 }) {
   const need = needOf(agent);
@@ -144,11 +172,7 @@ function AgentRow({
       }
       trailing={
         lastActive && (
-          <span className="text-muted-foreground">
-            {agent.lastSeenAt
-              ? formatRelativeTimeFromNow(agent.lastSeenAt)
-              : "Not active yet"}
-          </span>
+          <LastActive at={agent.lastSeenAt} loading={lastSeenLoading} />
         )
       }
     />

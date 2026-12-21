@@ -17,6 +17,9 @@ import {
   conversationsQueryKey,
 } from "@/lib/chat/conversations-query-key";
 import { newChatSeedQueries } from "@/lib/chat/new-chat-seed";
+import { connectManifestQueryKey } from "@/lib/connect-program.query";
+import { connectedClientKeys } from "@/lib/connected-client.query";
+import { connectedDevicesQueryKey } from "@/lib/connected-device.query";
 import { environmentKeys } from "@/lib/environment.query";
 import { guardrailsDeploymentQueryKey } from "@/lib/guardrails-deployment.query";
 import { mcpRegistryIssueIndexQueryKey } from "@/lib/mcp/mcp-registry.query";
@@ -108,6 +111,17 @@ const SEED_QUERIES: Record<DocumentSeedId, (data: unknown) => SeedQuery[]> = {
     newChatSeedQueries(
       data as archestraApiTypes.GetNewChatBootstrapResponses["200"],
     ),
+  connectedClients: (data) => [{ queryKey: connectedClientKeys.mine(), data }],
+  connectedDevices: (data) => [{ queryKey: connectedDevicesQueryKey, data }],
+  "connectManifest:macos": (data) => [
+    { queryKey: connectManifestQueryKey("macos"), data },
+  ],
+  "connectManifest:linux": (data) => [
+    { queryKey: connectManifestQueryKey("linux"), data },
+  ],
+  "connectManifest:windows": (data) => [
+    { queryKey: connectManifestQueryKey("windows"), data },
+  ],
   conversation: (data) => {
     const { conversation, composer } =
       data as archestraApiTypes.GetConversationBootstrapResponses["200"];

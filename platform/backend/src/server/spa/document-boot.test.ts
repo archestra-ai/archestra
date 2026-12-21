@@ -37,16 +37,21 @@ async function startApi(
     return { from: path };
   });
   api.get("/chat", async (request) => resolveDocumentBoot(api, request));
+  api.get("/connection", async (request) => resolveDocumentBoot(api, request));
   api.get("/chat/:id", async (request) => resolveDocumentBoot(api, request));
   await api.ready();
   return { requested };
 }
 
-async function bootFor(url: string, cookie = "archestra.session_token=abc") {
+async function bootFor(
+  url: string,
+  cookie = "archestra.session_token=abc",
+  browser: Record<string, string> = {},
+) {
   const response = await api.inject({
     method: "GET",
     url,
-    headers: cookie ? { cookie } : {},
+    headers: { ...browser, ...(cookie ? { cookie } : {}) },
   });
   return response.json() as Awaited<ReturnType<typeof resolveDocumentBoot>>;
 }
@@ -160,6 +165,56 @@ describe("resolveDocumentBoot", () => {
     expect(
       boot.shell?.seeds.find(({ id }) => id === "siteNotification"),
     ).toEqual({ id: "siteNotification", data: null });
+  });
+
+  test.each<{ browser: Record<string, string>; platform: string }>([
+    {
+      browser: { "sec-ch-ua-platform": '"Windows"', "user-agent": "Macintosh" },
+      platform: "windows",
+    },
+    {
+      browser: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64)" },
+      platform: "linux",
+    },
+  ])(
+    "the Connect page carries the $platform manifest for a browser on it",
+    async ({ browser, platform }) => {
+      const { requested } = await startApi();
+
+      const boot = await bootFor("/connection", undefined, browser);
+
+      expect(seedIds(boot)).toEqual(
+        expect.arrayContaining([
+          `connectManifest:${platform}`,
+          "connectedClients",
+          "connectedDevices",
+        ]),
+      );
+      expect(requested).toContain(
+        `/api/archestra-cli/connect-manifest?platform=${platform}`,
+      );
+    },
+  );
+
+  // A rate limit per address would otherwise count every visitor's reads as
+  // one visitor's.
+  test("the reads come from the visitor's address", async () => {
+    const addresses = new Set<string>();
+    api = Fastify();
+    api.get("/api/*", async (request) => {
+      addresses.add(request.ip);
+      return SESSION;
+    });
+    api.get("/chat", async (request) => resolveDocumentBoot(api, request));
+
+    await api.inject({
+      method: "GET",
+      url: "/chat",
+      remoteAddress: "203.0.113.7",
+      headers: { cookie: "archestra.session_token=abc" },
+    });
+
+    expect([...addresses]).toEqual(["203.0.113.7"]);
   });
 
   test("a refused session gets no seed at all", async () => {

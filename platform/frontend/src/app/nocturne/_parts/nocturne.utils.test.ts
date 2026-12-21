@@ -5,8 +5,10 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { NocturneProposal, NocturneRun } from "./nocturne.query";
 import {
+  insightsWithOutcome,
   listProposals,
   ownerQuery,
+  parseOutcomeFilter,
   parseOwnerFilter,
   parseRunFilter,
   proposalDiff,
@@ -507,3 +509,24 @@ function run(overrides: Partial<NocturneRun>): NocturneRun {
     ...overrides,
   };
 }
+
+describe("the insight outcome filter", () => {
+  const insights = [
+    { id: "a", proposalCount: 1, skipReason: null },
+    { id: "b", proposalCount: 0, skipReason: "not_actionable" as const },
+    { id: "c", proposalCount: 0, skipReason: "no_matching_sink" as const },
+    { id: "d", proposalCount: 0, skipReason: null },
+  ];
+  const ids = (raw: string | null) =>
+    insightsWithOutcome(insights, parseOutcomeFilter(raw)).map((i) => i.id);
+
+  it("keeps the insights with a proposal, or those skipped for one reason", () => {
+    expect(ids("proposed")).toEqual(["a"]);
+    expect(ids("no_matching_sink")).toEqual(["c"]);
+  });
+
+  it("keeps them all for no outcome or one it does not know", () => {
+    expect(ids(null)).toEqual(["a", "b", "c", "d"]);
+    expect(ids("bogus")).toEqual(["a", "b", "c", "d"]);
+  });
+});

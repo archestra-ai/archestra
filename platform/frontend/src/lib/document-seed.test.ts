@@ -13,6 +13,9 @@ import {
   conversationQueryKey,
   conversationsQueryKey,
 } from "@/lib/chat/conversations-query-key";
+import { connectManifestQueryKey } from "@/lib/connect-program.query";
+import { connectedClientKeys } from "@/lib/connected-client.query";
+import { connectedDevicesQueryKey } from "@/lib/connected-device.query";
 import { applyDocumentSeeds } from "./document-seed";
 
 const CONVERSATION = "0b8f2c1e-5a4d-4c3b-9e2f-1a2b3c4d5e6f";
@@ -66,6 +69,26 @@ describe("applyDocumentSeeds", () => {
     expect(client.getQueryData(authQueryKeys.defaultCredentialsEnabled())).toBe(
       true,
     );
+  });
+
+  it("files what the Connect page waits for under the keys it reads", () => {
+    const clients = { appSignedIn: true, clients: [] };
+    const manifest = { programVersion: "1.0.0" };
+
+    const client = seeded([
+      { id: "connectedClients", data: clients },
+      { id: "connectedDevices", data: [] },
+      { id: "connectManifest:windows", data: manifest },
+    ]);
+
+    expect(client.getQueryData(connectedClientKeys.mine())).toEqual(clients);
+    expect(client.getQueryData(connectedDevicesQueryKey)).toEqual([]);
+    expect(client.getQueryData(connectManifestQueryKey("windows"))).toEqual(
+      manifest,
+    );
+    expect(
+      client.getQueryData(connectManifestQueryKey("macos")),
+    ).toBeUndefined();
   });
 
   it("files a run under its own id", () => {

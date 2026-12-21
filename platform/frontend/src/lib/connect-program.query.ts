@@ -1,9 +1,13 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
+import type { ConnectPlatform } from "@archestra/shared/connection-setup";
 import { useQuery } from "@tanstack/react-query";
 import { throwOnApiError } from "@/lib/utils/api";
 
 export type ConnectManifest =
   archestraApiTypes.GetArchestraCliConnectManifestResponses["200"];
+
+export const connectManifestQueryKey = (platform: ConnectPlatform) =>
+  ["archestra-cli-connect-manifest", platform] as const;
 
 /**
  * What this deployment tells the `archestra` program: the program version it
@@ -11,11 +15,12 @@ export type ConnectManifest =
  * whether to offer the app's download. Read once per OS; a failed read
  * offers none, so it shows no toast.
  */
-export function useConnectManifest(params: {
-  platform: "macos" | "linux" | "windows";
-}): { data: ConnectManifest | null | undefined; isPending: boolean } {
+export function useConnectManifest(params: { platform: ConnectPlatform }): {
+  data: ConnectManifest | null | undefined;
+  isPending: boolean;
+} {
   const query = useQuery({
-    queryKey: ["archestra-cli-connect-manifest", params.platform] as const,
+    queryKey: connectManifestQueryKey(params.platform),
     staleTime: MANIFEST_STALE_MS,
     refetchOnWindowFocus: false,
     retry: false,

@@ -140,13 +140,21 @@ export async function createMcpServerIndexes(
  * Built the same way as {@link createAgentToolsIndexes}: concurrently, so
  * proxy writes to interactions are never blocked.
  *
- * Also the partial index behind "the LLM calls sent with these passthrough
- * keys": `interactions (passthrough_virtual_key_id) WHERE
- * passthrough_virtual_key_id IS NOT NULL`. The Connect page attributes a call
- * sent with a passthrough key to the key's author, and finds the calls of the
- * keys a user authored through it; without it, every Connect page load scans
- * the window's interactions. It also serves the ON DELETE SET NULL lookup when
- * a virtual key is deleted. Partial, as most calls carry no passthrough key.
+ * Also the partial index behind "the LLM calls sent with this passthrough
+ * key": `interactions (passthrough_virtual_key_id) WHERE
+ * passthrough_virtual_key_id IS NOT NULL`. It serves the ON DELETE SET NULL
+ * lookup when a virtual key is deleted, which without it scans the table.
+ * Partial, as most calls carry no passthrough key.
+ *
+ * And those calls in time order, without runs: `interactions
+ * (passthrough_virtual_key_id, created_at) INCLUDE (...) WHERE
+ * passthrough_virtual_key_id IS NOT NULL AND run_id IS NULL`. The Connect page
+ * attributes a call sent with a passthrough key to the key's author, and reads
+ * the last 30 days of the keys a user authored through it, index-only, instead
+ * of every call those keys ever made. It cannot take over from the index
+ * above: that lookup needs the runs' calls too, and carrying run_id instead of
+ * filtering on it would put two ids of the caller's choice in one index row,
+ * which fails the write when they are long together (2704 bytes at most).
  *
  * And the partial index of a person's own calls in time order: `interactions
  * (user_id, created_at) INCLUDE (...) WHERE run_id IS NULL`. The Connect
@@ -374,6 +382,14 @@ const INTERACTIONS_INDEXES: readonly MaintainedIndex[] = [
     name: "interactions_passthrough_virtual_key_id_idx",
     columns: ["passthrough_virtual_key_id"],
     predicate: "(passthrough_virtual_key_id IS NOT NULL)",
+  },
+  {
+    table: "interactions",
+    name: "interactions_passthrough_key_activity_idx",
+    columns: ["passthrough_virtual_key_id", "created_at"],
+    include: ["external_agent_id", "profile_id", "source"],
+    predicate:
+      "((passthrough_virtual_key_id IS NOT NULL) AND (run_id IS NULL))",
   },
   {
     table: "interactions",

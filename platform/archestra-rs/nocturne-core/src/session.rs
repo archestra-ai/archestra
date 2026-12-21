@@ -2,9 +2,12 @@
 //! tool calls with a short summary each, tool errors and interruptions.
 
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read};
 
+use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 use crate::text::{between, strip, truthy};
 
@@ -75,6 +78,95 @@ pub struct Compaction {
     pub time: Option<String>,
 }
 
+/// Maximum reusable line buffer capacity kept across lines in streaming reads.
+/// A single oversized line (e.g. an inline base64 image) is released immediately
+/// instead of staying pinned for the rest of the transcript.
+const MAX_RETAINED_LINE_CAPACITY: usize = 1024 * 1024;
+/// Maximum bytes buffered for a single JSONL line. Lines larger than this
+/// (e.g. a multi-hundred-MiB base64 blob) are drained and skipped without
+/// materializing the line or building a `serde_json::Value` tree.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Error)]
+pub enum SessionReadError {
+    #[error("gzip transcript exceeded {limit} uncompressed bytes")]
+    TooLarge { limit: u64 },
+    #[error("invalid gzip transcript: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+enum LineRead {
+    Eof,
+    Line,
+    Oversized,
+}
+
+/// Read up to the next `\n` (or EOF), buffering at most `max_line_bytes` in `out`
+/// and draining any excess bytes of an oversized line while counting every byte
+/// against `max_total_bytes`.
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    out: &mut Vec<u8>,
+    max_line_bytes: usize,
+    total: &mut u64,
+    max_total_bytes: u64,
+) -> Result<LineRead, SessionReadError> {
+    out.clear();
+    let mut oversized = false;
+    let mut read_any = false;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            if !read_any {
+                return Ok(LineRead::Eof);
+            }
+            return Ok(if oversized {
+                LineRead::Oversized
+            } else {
+                LineRead::Line
+            });
+        }
+        read_any = true;
+        let (chunk, ended) = match buf.iter().position(|&b| b == b'\n') {
+            Some(pos) => (&buf[..=pos], true),
+            None => (buf, false),
+        };
+        let chunk_len = chunk.len();
+        *total = total.saturating_add(chunk_len as u64);
+        if *total > max_total_bytes {
+            return Err(SessionReadError::TooLarge {
+                limit: max_total_bytes,
+            });
+        }
+        if !oversized {
+            if out.len().saturating_add(chunk_len) <= max_line_bytes {
+                out.extend_from_slice(chunk);
+            } else {
+                out.clear();
+                oversized = true;
+            }
+        }
+        reader.consume(chunk_len);
+        if ended {
+            return Ok(if oversized {
+                LineRead::Oversized
+            } else {
+                LineRead::Line
+            });
+        }
+    }
+}
+
+fn feed_line(t: &mut Session, calls: &mut Calls, line: &[u8]) {
+    let head = &line[..line.len().min(48)];
+    if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
+        return;
+    }
+    if let Ok(Value::Object(rec)) = serde_json::from_slice::<Value>(line) {
+        read_line(t, calls, &rec);
+    }
+}
+
 impl Session {
     /// The minutes from the first message to the last; 0 when a timestamp is missing or unreadable.
     pub(crate) fn minutes(&self) -> f64 {
@@ -130,15 +222,59 @@ impl Session {
         };
         let mut calls = Calls::default();
         for line in bytes.split_inclusive(|&b| b == b'\n') {
-            let head = &line[..line.len().min(48)];
-            if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
-                continue;
-            }
-            if let Ok(Value::Object(rec)) = serde_json::from_slice::<Value>(line) {
-                read_line(&mut t, &mut calls, &rec);
-            }
+            feed_line(&mut t, &mut calls, line);
         }
         t
+    }
+
+    /// Stream a gzipped Claude Code session file (`<id>.jsonl.gz`) line-by-line without
+    /// materializing the full uncompressed JSONL in memory. Supports multi-member gzip streams
+    /// and rejects transcripts whose uncompressed output exceeds `max_uncompressed_bytes`.
+    pub fn read_claude_code_gzip(
+        id: &str,
+        gzip: &[u8],
+        max_uncompressed_bytes: u64,
+    ) -> Result<Session, SessionReadError> {
+        if gzip.is_empty() {
+            return Err(SessionReadError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "empty gzip stream",
+            )));
+        }
+        let decoder = MultiGzDecoder::new(gzip);
+        let limited = decoder.take(max_uncompressed_bytes.saturating_add(1));
+        let mut reader = BufReader::new(limited);
+        let mut t = Session {
+            id: id.to_owned(),
+            ..Session::default()
+        };
+        let mut calls = Calls::default();
+        let mut line = Vec::new();
+        let mut total: u64 = 0;
+        loop {
+            match read_bounded_line(
+                &mut reader,
+                &mut line,
+                MAX_LINE_BYTES,
+                &mut total,
+                max_uncompressed_bytes,
+            )? {
+                LineRead::Eof => break,
+                LineRead::Oversized => {
+                    if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+                        line = Vec::new();
+                    }
+                    continue;
+                }
+                LineRead::Line => {
+                    feed_line(&mut t, &mut calls, &line);
+                    if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
+                        line = Vec::new();
+                    }
+                }
+            }
+        }
+        Ok(t)
     }
 }
 
@@ -655,5 +791,92 @@ mod tests {
             pieces.iter().map(|p| p.first_prompt).collect::<Vec<_>>(),
             [0, 2]
         );
+    }
+
+    fn gzip_bytes(raw: &[u8]) -> Vec<u8> {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(raw).unwrap();
+        enc.finish().unwrap()
+    }
+
+    #[test]
+    fn read_claude_code_gzip_matches_plain_and_handles_multi_member() {
+        let part1 = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:00.000Z",
+                "cwd": "/work/demo",
+                "message": { "content": "first prompt" }
+            })
+        );
+        let part2 = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:05:00.000Z",
+                "message": { "content": "second prompt" }
+            })
+        );
+        let combined = format!("{part1}{part2}");
+        let expected = Session::read_claude_code("s1", combined.as_bytes());
+
+        let single_gz = gzip_bytes(combined.as_bytes());
+        let got_single = Session::read_claude_code_gzip("s1", &single_gz, 1024 * 1024).unwrap();
+        assert_eq!(got_single, expected);
+
+        let mut multi_gz = gzip_bytes(part1.as_bytes());
+        multi_gz.extend_from_slice(&gzip_bytes(part2.as_bytes()));
+        let got_multi = Session::read_claude_code_gzip("s1", &multi_gz, 1024 * 1024).unwrap();
+        assert_eq!(got_multi, expected);
+    }
+
+    #[test]
+    fn read_claude_code_gzip_rejects_oversized_and_invalid_streams() {
+        let raw = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:00.000Z",
+                "message": { "content": "x".repeat(512) }
+            })
+        );
+        let gz = gzip_bytes(raw.as_bytes());
+        let err = Session::read_claude_code_gzip("s1", &gz, 128).unwrap_err();
+        assert!(matches!(err, SessionReadError::TooLarge { limit: 128 }));
+
+        let empty_err = Session::read_claude_code_gzip("s1", b"", 1024).unwrap_err();
+        assert!(matches!(empty_err, SessionReadError::Io(_)));
+
+        let corrupt_err = Session::read_claude_code_gzip("s1", b"not gzip", 1024).unwrap_err();
+        assert!(matches!(corrupt_err, SessionReadError::Io(_)));
+    }
+
+    #[test]
+    fn read_bounded_line_skips_oversized_record_and_keeps_following_lines() {
+        let oversized = format!("{}\n", "a".repeat(256));
+        let good = format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "user",
+                "timestamp": "2026-01-02T10:00:00.000Z",
+                "message": { "content": "kept prompt" }
+            })
+        );
+        let combined = format!("{oversized}{good}");
+        let mut reader = BufReader::new(combined.as_bytes());
+        let mut buf = Vec::new();
+        let mut total = 0;
+        let first = read_bounded_line(&mut reader, &mut buf, 128, &mut total, 1024).unwrap();
+        assert!(matches!(first, LineRead::Oversized));
+        assert!(buf.is_empty());
+        assert_eq!(total, oversized.len() as u64);
+
+        let second = read_bounded_line(&mut reader, &mut buf, 256, &mut total, 1024).unwrap();
+        assert!(matches!(second, LineRead::Line));
+        assert_eq!(buf, good.as_bytes());
+        assert_eq!(total, combined.len() as u64);
     }
 }

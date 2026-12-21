@@ -17,6 +17,8 @@ import {
   entryCountsLabel,
   formatDay,
   INSIGHT_KIND_LABELS,
+  type InsightOutcome,
+  insightsWithOutcome,
   listQuery,
   ofLabel,
 } from "./nocturne.utils";
@@ -28,7 +30,11 @@ export function InsightsTab({
   ready,
   hasActiveFilters,
   onClearFilters,
-}: RunListProps) {
+  outcome,
+}: RunListProps & {
+  /** What became of the insights to show; undefined for all. */
+  outcome: InsightOutcome | undefined;
+}) {
   const router = useRouter();
   const local = useLocalMode();
   const query = listQuery({ runId, owner });
@@ -43,6 +49,10 @@ export function InsightsTab({
     owner,
     enabled: ready,
   });
+  const shown = useMemo(
+    () => insightsWithOutcome(insights.data ?? [], outcome),
+    [insights.data, outcome],
+  );
 
   if (insights.isLoadingError) {
     return (
@@ -56,7 +66,7 @@ export function InsightsTab({
   return (
     <DataTable
       columns={columns}
-      data={insights.data ?? []}
+      data={shown}
       flexibleColumnIds={["insight"]}
       hideSelectedCount
       urlPagination

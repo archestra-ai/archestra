@@ -157,7 +157,8 @@ function run(fields: Partial<NocturneRun> = {}): NocturneRun {
     error: null,
     startedByUserId: "u-1",
     startedByName: "Admin",
-    startedAt: "2026-12-14T10:42:00.000Z",
+    // The page shows the reader's own time, whatever zone runs the tests.
+    startedAt: new Date(2026, 11, 14, 10, 42).toISOString(),
     finishedAt: null,
     sessionsLimit: 100,
     sessions: 300,

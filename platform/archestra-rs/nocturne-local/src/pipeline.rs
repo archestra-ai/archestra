@@ -22,8 +22,8 @@ use nocturne_core::sink::{OrgId, OwnerId};
 use nocturne_core::weight::{TokenBudget, Weight};
 use nocturne_core::{
     AgentScope, CanonicalRepo, InsightKind, MinerAnswer, MinerCheckpoint, MinerOutcome, MinerPlan,
-    NextIds, PieceMeta, Prompt, PromptLabels, Record, Thresholds, TriagePolicy,
-    curator_agent_system_prompt, miner_answer, miner_prompt, plan_review,
+    PieceMeta, Prompt, PromptLabels, Record, Thresholds, TriagePolicy, curator_agent_system_prompt,
+    miner_answer, miner_prompt, plan_review,
 };
 use nocturne_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject};
 use serde::Serialize;
@@ -427,37 +427,33 @@ async fn run_stages<L: Llm>(
     };
     for piece in &set.pieces {
         let before = kept.get(&piece.session.id);
-        let state = before.and_then(|b| b.state.as_ref());
-        let last = state.map(|s| &s.checkpoint);
+        let last = before.and_then(|b| b.checkpoint.as_ref());
+        let record = before.map(|b| b.record.clone()).unwrap_or_default();
         let mut unchanged = None;
-        let floor = before.map(|b| b.floor).unwrap_or_default();
         let (outcome, review) = match plan_review(&piece.session, &thresholds, last, policy) {
             MinerPlan::Fresh { part, checkpoint } => {
-                (PieceOutcome::Failed, Some((part, checkpoint, None)))
+                (PieceOutcome::Failed, Some((part, checkpoint, false)))
             }
             MinerPlan::Continue { part, checkpoint } => {
-                let prev = state.map(|s| s.record.clone());
-                (PieceOutcome::Failed, Some((part, checkpoint, prev)))
+                (PieceOutcome::Failed, Some((part, checkpoint, true)))
             }
             MinerPlan::TooShort => (PieceOutcome::TooShort, None),
             MinerPlan::UpToDate => {
-                let (before, state) = before.zip(state).expect("only a checkpoint is up to date");
-                unchanged = Some(before.record_id.clone());
-                (PieceOutcome::Record(state.record.clone()), None)
+                unchanged = before.map(|b| b.record_id.clone());
+                (PieceOutcome::Record(record.clone()), None)
             }
         };
-        let checkpoint = review.map(|(part, checkpoint, prev)| {
+        let checkpoint = review.map(|(part, checkpoint, continues)| {
+            let prev = continues.then_some(&record);
             prompts.push(MinerJob {
                 index: mined.len(),
                 piece: piece.session.id.clone(),
-                prompt: miner_prompt(&piece.session, part, prev.as_ref()),
-                rendered: (prev.as_ref().filter(|_| config.decisions.is_some()))
+                prompt: miner_prompt(&piece.session, part, prev),
+                rendered: (prev.filter(|_| config.decisions.is_some()))
                     .map(|_| miner_prompt(&piece.session, part, None).user),
                 labels: PromptLabels::of(&piece.session, part),
-                empty: (!before.is_some_and(|b| b.has_findings))
-                    .then(|| prev.as_ref().map_or(floor, |prev| prev.next_ids)),
-                prev,
-                floor,
+                before: record,
+                continues,
             });
             checkpoint
         });
@@ -515,15 +511,7 @@ async fn run_stages<L: Llm>(
             Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
             Err(_) => continue,
         };
-        mined[i].outcome = match outcome {
-            PieceOutcome::Record(record) => {
-                let before = kept.get(&mined[i].key.0);
-                let state = before.and_then(|b| b.state.as_ref());
-                let floor = before.map(|b| b.floor).unwrap_or_default();
-                PieceOutcome::Record(record.replacing(state.map(|s| &s.record), floor))
-            }
-            other => other,
-        };
+        mined[i].outcome = outcome;
         if let Some(w) = &mut writer {
             store_record(w, i, &mined[i])?;
         }
@@ -879,7 +867,9 @@ async fn triage_all<L: Llm>(
                 .await
                 .expect("the gate is never closed");
             let rendered = job.rendered.as_ref().unwrap_or(&job.prompt.user);
-            let triage = triage_piece(&client, rendered, job.empty).await;
+            // An empty record would erase the findings of the one it replaces.
+            let empty = job.before.is_empty().then_some(job.before.next_ids);
+            let triage = triage_piece(&client, rendered, empty).await;
             (job, triage)
         });
     }
@@ -977,12 +967,10 @@ struct MinerJob {
     /// What triage reads of a part the Miner goes on to: the prompt without its record.
     rendered: Option<String>,
     labels: PromptLabels,
-    /// The record a review of what was appended goes on from.
-    prev: Option<Record>,
-    /// Below which a fresh review gives no entry id.
-    floor: NextIds,
-    /// Where an empty record goes on numbering; none when it would erase findings.
-    empty: Option<NextIds>,
+    /// The piece's last record; empty when it had none.
+    before: Record,
+    /// Whether the review goes on from it, or is a fresh one.
+    continues: bool,
 }
 
 /// One piece's Miner answers as `miner/<index>.json` keeps them.
@@ -1026,11 +1014,15 @@ fn mine<L: Llm>(
                         break PieceOutcome::Failed;
                     }
                 };
-                let (prev, asked) = (job.prev.as_ref(), answers.len() as u32 + 1);
-                let answer = miner_answer(asked, &reply.content, prev, job.floor, job.labels);
                 answers.push(reply.content);
-                match answer {
-                    Ok(MinerAnswer::Settled(outcome)) => break outcome.into(),
+                let (asked, answer) = (answers.len() as u32, &answers[answers.len() - 1]);
+                let (before, floor) = (&job.before, job.before.next_ids);
+                let prev = job.continues.then_some(before);
+                match miner_answer(asked, answer, prev, floor, job.labels) {
+                    Ok(MinerAnswer::Settled(MinerOutcome::Record(record))) => {
+                        break PieceOutcome::Record(record.replacing(before));
+                    }
+                    Ok(MinerAnswer::Settled(skipped)) => break skipped.into(),
                     Ok(MinerAnswer::AskAgain) => {}
                     Err(e) => {
                         errors.push(e.to_string());

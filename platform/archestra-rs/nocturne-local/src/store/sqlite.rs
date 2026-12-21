@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 
 use super::types::{
     Apply, ApplyState, Citation, DecisionChoice, Discoveries, Entry, EntryInsight, FoundInsight,
-    FoundProblem, FoundProposal, GrouperHistory, InsightDetail, InsightQuote, InsightSummary,
-    Label, LabelTarget, LabelValue, LabelWithTarget, LandedApply, MinedPiece, MinerState,
-    NewInsight, NewRecord, NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page,
-    Paged, Pagination, Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem,
-    RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem,
-    StoredSettings, StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
+    FoundProblem, FoundProposal, GrouperHistory, InsightDetail, InsightSummary, Label, LabelTarget,
+    LabelValue, LabelWithTarget, LandedApply, MinedPiece, MinerState, NewInsight, NewRecord,
+    NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged, Pagination,
+    Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem, RecordSummary,
+    RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem, StoredSettings,
+    StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn, legacy_record,
 };
 use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
@@ -29,7 +29,7 @@ use nocturne_core::outcome::Change;
 use nocturne_core::partition::InsightId;
 use nocturne_core::plan::CorpusPiece;
 use nocturne_core::run::{self, STATE_VERSION};
-use nocturne_core::{CanonicalRepo, InsightKind, NextIds, canonical_repo};
+use nocturne_core::{CanonicalRepo, InsightKind, canonical_repo};
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
 const MIGRATIONS: &[&str] = &[
@@ -675,13 +675,13 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
 fn leave_insights(tx: &Transaction<'_>, record: &str, kept: &[&str]) -> Result<(), StoreError> {
     let gone = "record_id = ?1 AND entry_id NOT IN (SELECT value FROM json_each(?2))";
     let kept_json = to_json(&kept)?;
-    let touched: Vec<(String, String)> = {
+    let touched: Vec<String> = {
         let mut stmt = tx
             .prepare(&format!(
-                "SELECT id, quotes FROM nocturne_insights WHERE id IN (SELECT insight_id FROM nocturne_insight_entries WHERE {gone})"
+                "SELECT DISTINCT insight_id FROM nocturne_insight_entries WHERE {gone}"
             ))
             .map_err(db)?;
-        stmt.query_map([record, &kept_json], |r| Ok((r.get(0)?, r.get(1)?)))
+        stmt.query_map([record, &kept_json], |r| r.get(0))
             .map_err(db)?
             .collect::<Result<_, _>>()
             .map_err(db)?
@@ -691,18 +691,31 @@ fn leave_insights(tx: &Transaction<'_>, record: &str, kept: &[&str]) -> Result<(
         [record, &kept_json],
     )
     .map_err(db)?;
-    for (insight, quotes) in touched {
-        let mut quotes: Vec<InsightQuote> = from_json(&quotes)?;
-        quotes.retain(|q| q.record_id != record || kept.contains(&q.entry_id.as_str()));
+    for insight in touched {
         tx.execute(
-            "UPDATE nocturne_insights SET quotes = ?2, no_change = NULL, updated_at = ?3 WHERE id = ?1",
-            params![insight, to_json(&quotes)?, now_iso()],
+            "UPDATE nocturne_insights SET no_change = NULL, updated_at = ?2 WHERE id = ?1",
+            [&insight, &now_iso()],
+        )
+        .map_err(db)?;
+        keep_linked_quotes(tx, &insight)?;
+        tx.execute(
+            "DELETE FROM nocturne_insights WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM nocturne_insight_entries WHERE insight_id = ?1)",
+            [&insight],
         )
         .map_err(db)?;
     }
+    Ok(())
+}
+
+/// Keeps only the insight's quotes of entries it has.
+fn keep_linked_quotes(tx: &Transaction<'_>, insight: &str) -> Result<(), StoreError> {
     tx.execute(
-        "DELETE FROM nocturne_insights WHERE NOT EXISTS (SELECT 1 FROM nocturne_insight_entries e WHERE e.insight_id = nocturne_insights.id)",
-        [],
+        "UPDATE nocturne_insights SET quotes = (
+           SELECT json_group_array(json(q.value)) FROM json_each(quotes) q WHERE EXISTS (
+             SELECT 1 FROM nocturne_insight_entries e WHERE e.insight_id = ?1
+               AND e.record_id = json_extract(q.value, '$.recordId') AND e.entry_id = json_extract(q.value, '$.entryId')))
+         WHERE id = ?1",
+        [insight],
     )
     .map_err(db)?;
     Ok(())
@@ -786,6 +799,14 @@ impl Store for SqliteStore {
             ],
         )
         .map_err(db)?;
+        if end.seen.is_some() {
+            // The next run reads only the last one's.
+            conn.execute(
+                "UPDATE nocturne_runs SET state = NULL WHERE id <> ?1 AND state IS NOT NULL",
+                [id],
+            )
+            .map_err(db)?;
+        }
         get_run(&conn, id)
     }
 
@@ -910,32 +931,18 @@ impl Store for SqliteStore {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT session_id, id, miner_state,
-                        (SELECT json_group_array(json_extract(e.value, '$.id')) FROM json_each(tasks) e),
-                        (SELECT json_group_array(json_extract(e.value, '$.id')) FROM json_each(problems) e)
-                 FROM nocturne_records WHERE user_id = ?1",
+                "SELECT session_id, id, miner_state, tasks, problems FROM nocturne_records WHERE user_id = ?1",
             )
             .map_err(db)?;
         stmt.query_map([OWNER], |r| {
-            let state: Option<MinerState> = json_col(r, 2)?;
-            let (tasks, problems): (Vec<String>, Vec<String>) = (json_col(r, 3)?, json_col(r, 4)?);
-            // A record stored before its state was: past every id it gave.
-            let past = |ids: &[String]| {
-                let numbers = ids.iter().filter_map(|id| id.get(1..)?.parse::<u32>().ok());
-                numbers.max().map_or(0, |last| last + 1)
-            };
-            let floor = match &state {
-                Some(state) => state.record.next_ids,
-                None => NextIds {
-                    task: past(&tasks),
-                    problem: past(&problems),
-                },
+            let (record, checkpoint) = match json_col::<Option<MinerState>>(r, 2)? {
+                Some(state) => (state.record, Some(state.checkpoint)),
+                None => (legacy_record(json_col(r, 3)?, json_col(r, 4)?), None),
             };
             let piece = MinedPiece {
                 record_id: r.get(1)?,
-                has_findings: !tasks.is_empty() || !problems.is_empty(),
-                state,
-                floor,
+                record,
+                checkpoint,
             };
             Ok((r.get(0)?, piece))
         })
@@ -1133,6 +1140,10 @@ impl Store for SqliteStore {
                     .optional()
                     .map_err(db)?
                     .is_some();
+            if i.existing && !kept {
+                // Its evidence was withdrawn while the run went on, and its text goes with it.
+                continue;
+            }
             if !kept {
                 tx.execute(
                     "INSERT INTO nocturne_insights (id, what, kind, description, quotes, created_run_id, updated_run_id, created_at, updated_at)
@@ -1156,6 +1167,8 @@ impl Store for SqliteStore {
                     )
                     .map_err(db)?;
             }
+            // A run reads quotes before it asks: evidence withdrawn since is not quoted again.
+            keep_linked_quotes(&tx, &i.id)?;
             // An earlier insight that gains an entry is the run's too, and loses its no-change.
             if kept && added > 0 {
                 tx.execute(

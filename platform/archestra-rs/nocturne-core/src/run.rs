@@ -974,13 +974,14 @@ impl Machine {
         else {
             return Ok(());
         };
-        let mut outputs = Vec::new();
-        for lane in lanes.values() {
-            match lane {
-                LaneProgress::Output(output) => outputs.push(output.clone()),
-                LaneProgress::State(_) => return Ok(()),
-            }
-        }
+        let outputs = lanes.values().map(|lane| match lane {
+            LaneProgress::Output(output) => Some(output),
+            LaneProgress::State(_) => None,
+        });
+        let Some(outputs) = outputs.collect::<Option<Vec<_>>>() else {
+            return Ok(());
+        };
+        let outputs = outputs.into_iter().cloned().collect();
         let mut insights: IndexMap<InsightId, RunInsight> = stored
             .iter()
             .map(|(id, insight)| {
@@ -1180,18 +1181,13 @@ impl Prep {
             .map(|facts| &facts.id)
             .filter(|id| !plan.archived.contains(id))
             .collect();
-        let mut members = Vec::new();
-        for link in self
-            .stored
+        let mut read: BTreeSet<&String> = self.sampled_records.iter().collect();
+        self.stored
             .iter()
             .filter(|row| active.contains(&row.id))
             .flat_map(|row| &row.entries)
-        {
-            if !self.sampled_records.contains(&link.record_id) && !members.contains(&link.record_id)
-            {
-                members.push(link.record_id.clone());
-            }
-        }
-        members
+            .filter(|link| read.insert(&link.record_id))
+            .map(|link| link.record_id.clone())
+            .collect()
     }
 }

@@ -370,10 +370,11 @@ fn change(run: &RunFacts, r: &Routed, score: Option<&DecisionScore>) -> Change {
     let mut records: BTreeMap<PieceKey, (&str, &RunEntry)> = BTreeMap::new();
     let mut behind = Vec::new();
     for e in &run.entries {
-        let (piece, Some(at)) = (e.piece(), run.refs.get(&e.entry.id)) else {
+        let piece = e.piece();
+        let Some(at) = run.refs.get(&e.entry.id).filter(|_| cited.contains(&piece)) else {
             continue;
         };
-        if cited.contains(&piece) && evidence.contains(&e.entry.id) {
+        if evidence.contains(&e.entry.id) {
             behind.push(e);
         }
         records.entry(piece).or_insert((&at.record_id, e));

@@ -505,8 +505,12 @@ fn parse_miner_answer(
 }
 
 impl Record {
-    /// This record in the place of `before`, whose ids are all below `floor` (`name_entries`).
-    pub fn replacing(mut self, before: Option<&Record>, floor: NextIds) -> Self {
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty() && self.problems.is_empty()
+    }
+
+    /// This record in the place of `before` (`name_entries`).
+    pub fn replacing(mut self, before: &Record) -> Self {
         let key = |id: &str, hash: ContentHash| HashedEntry {
             id: id.to_owned(),
             hash: hash.0,
@@ -515,15 +519,15 @@ impl Record {
         let problem = |p: &Problem| key(&p.id, p.hash());
         let tasks = name_entries(&EntryNaming {
             kind: 't',
-            before: before.map_or_else(Vec::new, |r| r.tasks.iter().map(task).collect()),
+            before: before.tasks.iter().map(task).collect(),
             after: self.tasks.iter().map(task).collect(),
-            floor: floor.task,
+            floor: before.next_ids.task,
         });
         let problems = name_entries(&EntryNaming {
             kind: 'p',
-            before: before.map_or_else(Vec::new, |r| r.problems.iter().map(problem).collect()),
+            before: before.problems.iter().map(problem).collect(),
             after: self.problems.iter().map(problem).collect(),
-            floor: floor.problem,
+            floor: before.next_ids.problem,
         });
         for (task, id) in self.tasks.iter_mut().zip(tasks.ids) {
             task.id = id;
@@ -940,7 +944,7 @@ mod tests {
             ],
             ..Record::default()
         }
-        .replacing(Some(&before), before.next_ids);
+        .replacing(&before);
         let ids: Vec<&str> = after.problems.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["p6", "p0", "p5"]);
         assert_eq!((after.next_ids.task, after.next_ids.problem), (0, 7));

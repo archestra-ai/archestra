@@ -8,7 +8,7 @@ use nocturne_core::outcome::{Change, Citation};
 use nocturne_core::partition::InsightId;
 use nocturne_core::sink::ContentHash;
 use nocturne_core::sink::{ChangeKind, Fingerprint, IntentKey};
-use nocturne_core::{MinerCheckpoint, Record};
+use nocturne_core::{MinerCheckpoint, Problem, Record};
 use nocturne_local::local::OWNER;
 use nocturne_local::store::types::{
     ApplyState, EntryRef, InsightQuote, LabelTarget, LabelValue, MinerState, NewInsight, NewRecord,
@@ -202,6 +202,29 @@ fn a_deleted_record_is_withdrawn_and_takes_its_emptied_insight_along() {
     let kept = store.insight(&both).unwrap().unwrap();
     assert_eq!(kept.entries.len(), 1);
     assert_eq!(kept.summary.pieces, 1);
+    // What a run still going made of the deleted record does not come back with its results.
+    let quote = |record: &String| InsightQuote {
+        record_id: record.clone(),
+        entry_id: "p0".into(),
+        text: "use strict mode".into(),
+    };
+    let revised = |id: &String| NewInsight {
+        id: id.clone(),
+        existing: true,
+        revised: true,
+        what: "tests need strict mode".into(),
+        kind: "problem".into(),
+        description: "revised".into(),
+        quotes: vec![quote(&ids[0]), quote(&ids[1])],
+        entries: Vec::new(),
+    };
+    store
+        .put_insights(&run_id, &[revised(&both), revised(&only_a)])
+        .unwrap();
+    assert!(store.insight(&only_a).unwrap().is_none());
+    let kept = store.insight(&both).unwrap().unwrap();
+    assert_eq!(kept.summary.description, "revised");
+    assert_eq!(kept.quotes, [quote(&ids[1])]);
     assert!(store.withdrawn_pieces().unwrap().contains("sess-a"));
     // Mining the same session again replaces its record, keeping its id.
     let again = store
@@ -476,7 +499,7 @@ fn a_record_mined_again_takes_what_changed_out_of_its_insights() {
 }
 
 #[test]
-fn a_record_stored_before_its_miner_state_was_keeps_its_entry_ids_taken() {
+fn a_record_stored_before_its_miner_state_was_reads_back_with_its_ids_taken() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let store = SqliteStore::open(file.path()).unwrap();
     let empty = NewRecord {
@@ -487,10 +510,8 @@ fn a_record_stored_before_its_miner_state_was_keeps_its_entry_ids_taken() {
         .put_records(&[record("sess-found", "2026-12-01"), empty])
         .unwrap();
     let state = record("sess-found", "2026-12-01").miner_state;
-    assert_eq!(
-        store.mined_pieces().unwrap()["sess-found"].state,
-        Some(state)
-    );
+    let found = &store.mined_pieces().unwrap()["sess-found"];
+    assert_eq!(found.checkpoint, Some(state.checkpoint));
 
     let conn = rusqlite::Connection::open(file.path()).unwrap();
     conn.execute("UPDATE nocturne_records SET miner_state = NULL", [])
@@ -498,11 +519,23 @@ fn a_record_stored_before_its_miner_state_was_keeps_its_entry_ids_taken() {
     let pieces = store.mined_pieces().unwrap();
     let of = |session: &str| {
         let piece = &pieces[session];
-        assert_eq!(piece.state, None);
-        (piece.has_findings, piece.floor.task, piece.floor.problem)
+        assert_eq!(piece.checkpoint, None);
+        piece.record.clone()
     };
-    assert_eq!(of("sess-found"), (true, 0, 1));
-    assert_eq!(of("sess-empty"), (false, 0, 0));
+    let same = Record {
+        problems: vec![Problem {
+            what: "flaky mocks".into(),
+            quote: "use strict mode".into(),
+            ..Problem::default()
+        }],
+        ..Record::default()
+    };
+    let again = same.replacing(&of("sess-found"));
+    assert_eq!(
+        (again.problems[0].id.as_str(), again.next_ids.problem),
+        ("p0", 1)
+    );
+    assert_eq!(of("sess-empty"), Record::default());
 }
 
 #[test]

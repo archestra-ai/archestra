@@ -1504,6 +1504,25 @@ describe("handleNocturneRun", () => {
     expect(await db.select().from(schema.nocturneInsightsTable)).toEqual([]);
   });
 
+  test("a run with nothing to ask is handed back, not finished, when its worker stops meanwhile", async ({
+    world,
+  }) => {
+    serveModel();
+    const shutdown = new AbortController();
+    const read = NocturneRunModel.findLastDoneState.bind(NocturneRunModel);
+    vi.spyOn(NocturneRunModel, "findLastDoneState").mockImplementationOnce(
+      (organizationId) => {
+        shutdown.abort();
+        return read(organizationId);
+      },
+    );
+
+    const id = await world.create();
+    await runUntilShutdown(id, shutdown);
+
+    expect(await runRow(id)).toMatchObject({ status: "running" });
+  });
+
   test("a run stopped by a shutdown mid-scope resumes where it was: no answered turn is asked again, no proposal is stored twice", async ({
     world,
   }) => {

@@ -134,6 +134,8 @@ export async function group(params: {
     });
     wave = next;
   }
+  // A run with no call to make never enters the pool, which checks this.
+  params.signal.throwIfAborted();
   const state: GrouperStage | CuratorStage = JSON.parse(held.run ?? "null");
   if (state?.stage !== "curator") {
     throw new Error("The Grouper's stage ended before the Curator's");

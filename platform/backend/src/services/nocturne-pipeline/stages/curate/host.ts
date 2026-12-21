@@ -189,35 +189,40 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   async resolveTarget(args: Wire.ResolveTargetArgs, call: HostToolCall) {
+    this.forgetFailedFacts();
     const result = await this.answer({ resolve_target: args }, call);
     return result as Wire.ResolveTargetResult;
   }
 
   async submitProposal(args: Wire.SubmitProposalArgs, call: HostToolCall) {
+    const asked = { submit_proposal: args };
+    // Files and git are read before its turn: a slow search holds up no scope.
+    this.forgetFailedFacts();
+    await this.decide(asked, call);
     // Other scopes may edit the same files: their accepted edits count
     // against this one until its receipt is kept, so one submits at a time.
     const { ledgerWrites } = this.params;
     const next = ledgerWrites.last
       .catch(() => {})
-      .then(() => this.answer({ submit_proposal: args }, call));
+      .then(() => this.answer(asked, call));
     ledgerWrites.last = next;
     return (await next) as Wire.SubmitProposalResult;
   }
 
   // === private ===
 
-  /** The core's answer to a tool call, given each fact it asks for. */
-  private async answer(
-    asked: Wire.ToolCall,
-    call: HostToolCall,
-  ): Promise<Wire.ToolResult> {
-    const { scope, progress } = this.params;
-    // What could not be searched or read is tried again by the next call.
+  /** What could not be searched or read is tried again by the next call. */
+  private forgetFailedFacts(): void {
     const { bases, git } = this.facts;
     this.facts.git = git.filter(({ code }) => code === 0 || code === 1);
     this.facts.bases = bases.filter(
       ({ text, unfit }) => text !== null || unfit !== null,
     );
+  }
+
+  /** The core's answer to a tool call, given each fact it asks for. */
+  private async decide(asked: Wire.ToolCall, call: HostToolCall) {
+    const { scope, progress } = this.params;
     const found = { pending_handoff: null, proposed_before: null };
     for (;;) {
       const step = nocturneCore.curatorTool(
@@ -232,30 +237,35 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         },
         scope.input.budgets.team_people,
       );
-      if ("need" in step) {
-        Object.assign(found, await this.find(step.need));
-        continue;
-      }
-      const { receipt, result } = step.done;
-      if (receipt) {
-        scope.receipts.push(receipt);
-        await this.save();
-      }
-      // A kept answer is logged again: a stop between the receipt and its
-      // log lost it.
-      await this.logging((trajectoryId) =>
-        NocturneTrajectoryModel.appendHostResult({
-          trajectoryId,
-          hostResult: {
-            callId: call.toolCallId,
-            tool:
-              "resolve_target" in asked ? "resolve_target" : "submit_proposal",
-            result,
-          },
-        }),
-      );
-      return result;
+      if ("done" in step) return step.done;
+      Object.assign(found, await this.find(step.need));
     }
+  }
+
+  /** The answer, its receipt kept and logged. */
+  private async answer(
+    asked: Wire.ToolCall,
+    call: HostToolCall,
+  ): Promise<Wire.ToolResult> {
+    const { receipt, result } = await this.decide(asked, call);
+    if (receipt) {
+      this.params.scope.receipts.push(receipt);
+      await this.save();
+    }
+    // A kept answer is logged again: a stop between the receipt and its
+    // log lost it.
+    await this.logging((trajectoryId) =>
+      NocturneTrajectoryModel.appendHostResult({
+        trajectoryId,
+        hostResult: {
+          callId: call.toolCallId,
+          tool:
+            "resolve_target" in asked ? "resolve_target" : "submit_proposal",
+          result,
+        },
+      }),
+    );
+    return result;
   }
 
   /** Find what the core needs: files and git for the scope, the rest for this call. */

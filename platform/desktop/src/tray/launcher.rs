@@ -43,9 +43,12 @@ pub fn ensure(home: &Path) {
     // an install. A release's app that the person dragged over it is
     // installed first, when it is newer.
     #[cfg(target_os = "macos")]
-    let written = {
-        install_the_served_copy(home);
+    let written = if install_the_served_copy(home) {
         app_of_this_user(home).map_or(Ok(false), |app| app.ensure())
+    } else {
+        // The served copy is the only one of that program: the app stays
+        // as it is until it is installed, at a later start.
+        Ok(false)
     };
     match written {
         Ok(true) => tracing::info!("the entry among the apps of this user is written"),
@@ -378,7 +381,7 @@ impl<L: LaunchServices> AppBundle<L> {
         wrote |= write_if_other(&contents.join("Info.plist"), Self::info_plist().as_bytes())?;
         wrote |= write_if_other(&contents.join("PkgInfo"), b"APPL????")?;
         wrote |= write_if_other(&contents.join("Resources").join("archestra.icns"), ICNS)?;
-        wrote |= remove_leftovers(&self.app)?;
+        wrote |= remove_leftovers(&self.app, &self.program)?;
         if wrote {
             self.services.register(&self.app)?;
         }
@@ -479,7 +482,7 @@ impl<L: LaunchServices> AppBundle<L> {
 /// record of the program that its copy was of, and its ad-hoc signature,
 /// which covered that copy. `true`: something went.
 #[cfg(any(target_os = "macos", test))]
-fn remove_leftovers(app: &Path) -> io::Result<bool> {
+fn remove_leftovers(app: &Path, program: &Path) -> io::Result<bool> {
     let contents = app.join("Contents");
     let mut removed = false;
     match std::fs::remove_file(contents.join("Resources").join("program.sha256")) {
@@ -490,7 +493,18 @@ fn remove_leftovers(app: &Path) -> io::Result<bool> {
     // The signature of a release's app, and the served copy that it
     // carries, when the person dragged that app here: the app of this user
     // has the installed program only.
-    for folder in ["_CodeSignature", "Helpers"] {
+    // A served copy newer than the program stays: it is the only one of
+    // that program until an install takes it ([`ensure`]).
+    let served = contents.join("Helpers").join("archestra");
+    let keeps_served = served.is_file()
+        && !crate::connect::install::same_bytes(&served, program)
+        && served_is_newer(&served, program);
+    let folders: &[&str] = if keeps_served {
+        &["_CodeSignature"]
+    } else {
+        &["_CodeSignature", "Helpers"]
+    };
+    for folder in folders {
         match std::fs::remove_dir_all(contents.join(folder)) {
             Ok(()) => removed = true,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -498,6 +512,18 @@ fn remove_leftovers(app: &Path) -> io::Result<bool> {
         }
     }
     Ok(removed)
+}
+
+/// The program at `served` is newer than the one at `program`, or may be:
+/// its version did not come in time.
+#[cfg(any(target_os = "macos", test))]
+fn served_is_newer(served: &Path, program: &Path) -> bool {
+    use crate::connect::install::{Probe, probe_version};
+    match (probe_version(served), probe_version(program)) {
+        (Probe::Named(served), Probe::Named(program)) => served > program,
+        (Probe::Unknown, _) => true,
+        _ => false,
+    }
 }
 
 /// The file has the quarantine of a download. Linked into the app, it would
@@ -560,22 +586,31 @@ pub(crate) fn app_of_this_user(home: &Path) -> Option<AppBundle<SystemLaunchServ
 /// The served copy that a release's app carries, when the person dragged
 /// one to the place of the app of this user: installed, as opening that
 /// app from a download installs it, unless the installed program is newer.
-/// Then the app follows the installed program again.
+/// Then the app follows the installed program again. `false`: the copy is
+/// there and was not installed (its version did not come in time, or the
+/// install failed), so the app must keep it.
 #[cfg(target_os = "macos")]
-fn install_the_served_copy(home: &Path) {
+fn install_the_served_copy(home: &Path) -> bool {
     use crate::connect::install;
     let served = app_served_program(&app_path(home));
     let installed = crate::layout::program_path(home);
     if !served.is_file() || (installed.is_file() && install::same_bytes(&served, &installed)) {
-        return;
+        return true;
     }
     let install::Probe::Named((major, minor, patch)) = install::probe_version(&served) else {
-        return;
+        tracing::warn!("the served copy of the app named no version: it is not installed yet");
+        return false;
     };
     let version = format!("{major}.{minor}.{patch}");
     match install::install_from(home, &served, &version, install::Replaces::Older) {
-        Ok(installed) => tracing::info!(?installed, "the served copy of the app"),
-        Err(error) => tracing::warn!(%error, "the served copy of the app is not installed"),
+        Ok(installed) => {
+            tracing::info!(?installed, "the served copy of the app");
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the served copy of the app is not installed yet");
+            false
+        }
     }
 }
 

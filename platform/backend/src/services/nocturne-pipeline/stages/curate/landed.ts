@@ -61,7 +61,7 @@ export async function landedProposals(params: {
       {
         wire: {
           change: row.changeKind,
-          path: row.body.to.path,
+          path: row.body.to.path ?? null,
           merged_at: at,
           rationale_excerpt: excerpt(row.body.rationale),
         },

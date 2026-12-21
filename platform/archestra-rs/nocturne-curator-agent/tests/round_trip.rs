@@ -68,6 +68,8 @@ fn input(socket: &Path, root: &Path, commit: &str) -> Value {
         "canonical_repo": "github.com/acme/app",
         "commit_sha": commit,
         "repo_root": root,
+        "evidence_dir": null,
+        "context_window_tokens": null,
         "corpus_stats": {"n": 4},
         "insights": [{"insight_id": "i-1", "summary": "tests need a db"}],
         "budgets": {"batch_budget_tokens": 30},
@@ -344,7 +346,10 @@ fn finishing_without_an_outcome_for_every_insight_is_refused() {
         vec![finish("call-1", json!([])), finish("call-2", skip.clone())],
     );
     let mut personal = input(&socket, dir.path(), "abcdef0");
-    personal.as_object_mut().unwrap().remove("repo_root");
+    personal
+        .as_object_mut()
+        .unwrap()
+        .insert("repo_root".into(), Value::Null);
 
     let output = run_agent(&personal);
     let requests = relay.join().unwrap();
@@ -380,7 +385,7 @@ fn an_incomplete_finish_on_the_last_turn_is_taken_without_the_entries_that_canno
     );
     let mut last = input(&socket, dir.path(), "abcdef0");
     let object = last.as_object_mut().unwrap();
-    object.remove("repo_root");
+    object.insert("repo_root".into(), Value::Null);
     object.insert("max_turns".into(), json!(1));
 
     let output = run_agent(&last);
@@ -470,7 +475,7 @@ fn host_error_fails_the_run_without_stdout() {
     );
     let mut personal = input(&socket, dir.path(), "abcdef0");
     let object = personal.as_object_mut().unwrap();
-    object.remove("repo_root");
+    object.insert("repo_root".into(), Value::Null);
     let output = run_agent(&personal);
     let requests = relay.join().unwrap();
 
@@ -511,7 +516,7 @@ fn a_personal_scope_with_evidence_gets_file_tools_and_a_virtual_root() {
     );
     let mut personal = input(&socket, dir.path(), "abcdef0");
     let object = personal.as_object_mut().unwrap();
-    object.remove("repo_root");
+    object.insert("repo_root".into(), Value::Null);
     object.insert("evidence_dir".into(), json!(evidence));
     let output = run_agent(&personal);
     let requests = relay.join().unwrap();
@@ -556,7 +561,7 @@ fn a_relative_or_missing_evidence_dir_is_invalid_input() {
     for evidence in [json!("evidence"), json!(dir.path().join("missing"))] {
         let mut value = input(Path::new("/nonexistent.sock"), Path::new("/"), "abcdef0");
         let object = value.as_object_mut().unwrap();
-        object.remove("repo_root");
+        object.insert("repo_root".into(), Value::Null);
         object.insert("evidence_dir".into(), evidence.clone());
         let output = run_agent(&value);
         assert_eq!(output.status.code(), Some(2), "{evidence}");
@@ -581,7 +586,10 @@ fn three_no_progress_finish_refusals_stop_before_a_fourth_model_call() {
         vec![finish("call-1"), finish("call-2"), finish("call-3")],
     );
     let mut personal = input(&socket, dir.path(), "abcdef0");
-    personal.as_object_mut().unwrap().remove("repo_root");
+    personal
+        .as_object_mut()
+        .unwrap()
+        .insert("repo_root".into(), Value::Null);
 
     let output = run_agent(&personal);
     let requests = relay.join().unwrap();

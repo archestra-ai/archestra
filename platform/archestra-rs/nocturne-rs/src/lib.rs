@@ -499,6 +499,12 @@ pub fn sink_path(raw: String, personal: bool) -> Option<String> {
     }
 }
 
+/// Whether a new skill's reference file may not be named `file`, as a rule file or a skill.
+#[napi]
+pub fn reserved_reference_name(file: String) -> bool {
+    nocturne_core::sink::reserved_reference_name(&file)
+}
+
 /// An empty `SinkLedger` JSON, for the first draft of a batch.
 #[napi]
 pub fn sink_ledger_new() -> napi::Result<String> {

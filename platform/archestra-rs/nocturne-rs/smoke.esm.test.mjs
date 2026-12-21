@@ -23,6 +23,7 @@ const infallible = {
   curatorAgentSystemPrompt: ["repo"],
   frozenTargetHash: ["text"],
   sinkPath: ["a", false],
+  reservedReferenceName: ["AGENTS.md"],
   personAlias: ["user"],
   readClaudeCodeSession: ["s1", Buffer.from("")],
   parseMinerAnswer: [

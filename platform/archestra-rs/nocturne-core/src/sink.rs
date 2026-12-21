@@ -2173,6 +2173,14 @@ fn fit_file(
     }
     let before = target.spent().changed_chars;
     let outcome = target.fit(fresh.budget_tokens, edits).map_err(rejected)?;
+    // An unread base was fit as empty: its size is not known, not nothing.
+    let outcome = match fresh.base {
+        Base::Unread => FitOutcome {
+            base_tokens: None,
+            ..outcome
+        },
+        Base::New | Base::Existing { .. } => outcome,
+    };
     let changed_chars = target.spent().changed_chars.saturating_sub(before);
     let accepted = AcceptedFit {
         weight: fresh.weight,
@@ -2291,6 +2299,16 @@ fn check_insights(
 /// them, names and framing included, no larger than one base the host would freeze. Each file
 /// also answers to the budget, but a count of files does not bound what a reviewer reads; their
 /// bytes do, and they are counted before any line of them is scanned.
+/// Whether a new skill's reference file may not have this name: one named like a rule file or a
+/// skill would load, capped, as one on a later run, its markers minted by the model; on case-blind
+/// disks too. Every writer of references checks it, proposals kept from before it included.
+pub fn reserved_reference_name(file: &str) -> bool {
+    crate::checkout::RULE_FILES
+        .iter()
+        .chain(&["SKILL.md"])
+        .any(|name| name.eq_ignore_ascii_case(file.trim()))
+}
+
 fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReference)>, Rejected> {
     match (draft.change, draft.references.is_empty()) {
         (_, true) => return Ok(Vec::new()),
@@ -2310,13 +2328,7 @@ fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReferenc
         .references
         .iter()
         .map(|r| {
-            // A reference named like a rule file or a skill would load, capped, as one on a later
-            // run, its markers minted by the model: on case-blind disks too.
-            let reserved = crate::checkout::RULE_FILES
-                .iter()
-                .chain(&["SKILL.md"])
-                .any(|name| name.eq_ignore_ascii_case(&r.file));
-            let valid = !reserved
+            let valid = !reserved_reference_name(&r.file)
                 && r.file
                     .strip_suffix(".md")
                     .and_then(SkillName::parse)
@@ -3643,6 +3655,7 @@ mod tests {
             )
         };
         let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(routed.fit.map(|f| f.base_tokens), Some(None));
         assert_eq!(routed.admission.map(|a| a.base), Some(AdmittedBase::Unread));
     }
 
@@ -3759,6 +3772,33 @@ mod tests {
             super::repo_skill(checkout, ".agents/skills/rules").unwrap(),
         ] {
             assert_eq!(place.role, TargetRole::RepoRuleFile);
+        }
+        // As a checkout indexes it: the skill's link is relative to its folder, and every
+        // selector of it lands on the rule file, as the rule file.
+        let tracked = |path: &str, link: Option<&str>| crate::checkout::TrackedFile {
+            path: path.into(),
+            link: link.map(Into::into),
+            text: None,
+        };
+        let checkout = crate::checkout::index(
+            checkout.repo.clone(),
+            &[
+                tracked("AGENTS.md", None),
+                tracked(".agents/skills/deploy/SKILL.md", Some("../../../AGENTS.md")),
+            ],
+        )
+        .checkout;
+        let places = [
+            super::repo_file(&checkout, "AGENTS.md").unwrap(),
+            super::repo_file(&checkout, ".agents/skills/deploy/SKILL.md").unwrap(),
+            super::repo_skill(&checkout, ".agents/skills/deploy").unwrap(),
+            super::repo_skill(&checkout, ".agents/skills/deploy/SKILL.md").unwrap(),
+        ];
+        for place in &places {
+            assert_eq!(
+                (&place.destination, place.role, &place.skill),
+                (&places[0].destination, TargetRole::RepoRuleFile, &None),
+            );
         }
     }
 

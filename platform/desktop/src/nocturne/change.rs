@@ -4,7 +4,7 @@
 //! written until every file is known.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use nocturne_core::fit::{self, FitRejection};
@@ -101,6 +101,9 @@ pub(crate) struct Apply {
 pub(crate) struct Write {
     pub path: PathBuf,
     pub text: String,
+    /// Made where nothing is: a file or symlink there since the plan stops the write, never
+    /// truncated or followed.
+    pub new_file: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -151,6 +154,9 @@ pub(crate) enum ChangeError {
 pub(crate) struct OtherFile {
     pub path: String,
     pub edits: Vec<Edit>,
+    /// What this file's edits were admitted against, as the target's own.
+    #[serde(default)]
+    pub admission: Option<Admission>,
 }
 
 /// The files the proposal writes in `home`, with their new text.
@@ -180,7 +186,8 @@ pub(crate) fn plan_repo(
         };
         anchors_once(&other.path, &base, &other.edits)?;
         writes.push(Write {
-            text: apply_edits(&other.path, &base, &other.edits, None)?,
+            text: apply_edits(&other.path, &base, &other.edits, other.admission.as_ref())?,
+            new_file: false,
             path,
         });
     }
@@ -235,21 +242,38 @@ fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>,
     if strict {
         anchors_once(&proposal.target, &base, &proposal.edits)?;
     }
-    let text = apply_edits(&proposal.target, &base, &proposal.edits, proposal.admission.as_ref())?;
+    let text = apply_edits(
+        &proposal.target,
+        &base,
+        &proposal.edits,
+        proposal.admission.as_ref(),
+    )?;
     let mut writes = vec![Write {
         path: path.to_path_buf(),
         text,
+        new_file: new_skill,
     }];
     if new_skill {
         let folder = path.parent().unwrap_or(path).join("references");
         for reference in &proposal.references {
             let name = reference.file.trim();
-            if name.is_empty() || name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
+            if name.is_empty()
+                || name.contains(['/', '\\', '\0'])
+                || name == "."
+                || name == ".."
+                || nocturne_core::sink::reserved_reference_name(name)
+            {
                 return Err(ChangeError::BadReference(reference.file.clone()));
             }
+            let path = folder.join(name);
+            // `symlink_metadata`: a link there, dangling or not, is there too.
+            if fs::symlink_metadata(&path).is_ok() {
+                return Err(ChangeError::Exists(path.display().to_string()));
+            }
             writes.push(Write {
-                path: folder.join(name),
+                path,
                 text: reference.text.clone(),
+                new_file: true,
             });
         }
     }
@@ -262,7 +286,14 @@ pub(crate) fn write(writes: &[Write]) -> io::Result<()> {
         if let Some(parent) = write.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&write.path, &write.text)?;
+        match write.new_file {
+            true => fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&write.path)?
+                .write_all(write.text.as_bytes())?,
+            false => fs::write(&write.path, &write.text)?,
+        }
     }
     Ok(())
 }
@@ -498,16 +529,70 @@ mod tests {
     fn a_file_changed_after_the_plan_is_left_as_it_is() {
         let home = home_with("- Be brief.\n");
         let change = proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")]);
-        let writes = plan(home.path(), &change).unwrap();
         let file = home.path().join(".claude/CLAUDE.md");
-        let edited = format!(
-            "- Be brief.\n{}\n- Mine.\n{}\n",
-            nocturne_core::protect::START_MARKER,
-            nocturne_core::protect::END_MARKER
+        let edited = "- Be brief.\n- Mine.\n";
+        let plans = std::cell::Cell::new(0);
+        // The person edits the file between the first plan and the write; the change still fits.
+        let plan_then_edit = || {
+            let writes = plan(home.path(), &change);
+            if plans.replace(plans.get() + 1) == 0 {
+                fs::write(&file, edited).unwrap();
+            }
+            writes
+        };
+        assert_eq!(
+            crate::nocturne::write_with_history(home.path(), &change, plan_then_edit),
+            Err(ChangeError::ChangedMeanwhile("~/.claude/CLAUDE.md".into()))
         );
-        fs::write(&file, &edited).unwrap();
-        assert!(crate::nocturne::write_with_history(home.path(), &change, &writes).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    #[test]
+    fn an_additional_file_is_applied_on_its_own_admission() {
+        use nocturne_core::protect::{AdmittedBase, END_MARKER, ProtectedBlocks, START_MARKER};
+        let checkout = tempfile::tempdir().unwrap();
+        let text = format!("# Agents\n{START_MARKER}\n- Never push.\n{END_MARKER}\n");
+        fs::write(checkout.path().join("AGENTS.md"), &text).unwrap();
+        let skill = proposal("new_skill", ".agents/skills/x/SKILL.md", &[("", "Do x.\n")]);
+        let other = |admission| OtherFile {
+            path: "AGENTS.md".into(),
+            edits: vec![Edit {
+                old: String::new(),
+                new: "- See the x skill.\n".into(),
+            }],
+            admission,
+        };
+        let blocks = ProtectedBlocks::parse(&text).unwrap().digest(&text);
+        let admitted = admitted(AdmittedBase::Existing {
+            blocks: Some(blocks),
+            allowed_growth_tokens: 100,
+        });
+        assert!(plan_repo(checkout.path(), &skill, &[other(admitted)]).is_ok());
+        assert!(matches!(
+            plan_repo(checkout.path(), &skill, &[other(None)]),
+            Err(ChangeError::Readmit {
+                reason: Readmit::NoAdmission,
+                ..
+            })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_is_not_written_over_or_through_a_link() {
+        let home = tempfile::tempdir().unwrap();
+        let victim = home.path().join("AGENTS.md");
+        fs::write(&victim, "- Mine.\n").unwrap();
+        let link = home.path().join("ci.md");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let error = write(&[Write {
+            path: link,
+            text: "- tests\n".into(),
+            new_file: true,
+        }])
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "- Mine.\n");
     }
 
     #[test]
@@ -553,6 +638,7 @@ mod tests {
             [Write {
                 path: file.clone(),
                 text: "- Be brief and plain.\n- Answer first.\n- Ask before you push.\n".into(),
+                new_file: false,
             }]
         );
         write(&writes).unwrap();
@@ -700,10 +786,12 @@ mod tests {
                 Write {
                     path: skill.join("SKILL.md"),
                     text: "---\nname: push\n---\nAsk first.\n".into(),
+                    new_file: true,
                 },
                 Write {
                     path: skill.join("references/checklist.md"),
                     text: "- tests\n".into(),
+                    new_file: true,
                 },
             ]
         );
@@ -719,6 +807,23 @@ mod tests {
         assert_eq!(
             plan(home.path(), &change),
             Err(ChangeError::BadReference("../escape.md".into()))
+        );
+        // Named like a rule file or a skill, whatever its case, it would load as one.
+        for name in ["AGENTS.md", "claude.md", "Skill.md"] {
+            change.references[0].file = name.into();
+            assert_eq!(
+                plan(home.path(), &change),
+                Err(ChangeError::BadReference(name.into()))
+            );
+        }
+        // A reference already there is not written over.
+        let taken = home.path().join(".claude/skills/other/references/ci.md");
+        fs::create_dir_all(taken.parent().unwrap()).unwrap();
+        fs::write(&taken, "- Mine.\n").unwrap();
+        change.references[0].file = "ci.md".into();
+        assert_eq!(
+            plan(home.path(), &change),
+            Err(ChangeError::Exists(taken.display().to_string()))
         );
     }
 

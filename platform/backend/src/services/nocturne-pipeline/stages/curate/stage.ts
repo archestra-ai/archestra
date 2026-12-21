@@ -395,7 +395,7 @@ async function startScopeAgent(
       // A scope planned before steering was frozen has none.
       org_instructions: scope.input.org_instructions ?? null,
       personal_instructions: scope.input.personal_instructions ?? null,
-      canonical_repo: scope.repo,
+      canonical_repo: scope.repo ?? null,
       commit_sha: repo?.commitSha ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,

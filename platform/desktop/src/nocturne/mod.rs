@@ -338,10 +338,8 @@ struct Applied {
 /// Archestra how it went: the files written, or why nothing was. A history
 /// or a report that fails is logged: the files stay as they are.
 async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result<Applied, String> {
-    let written = change::plan(home, proposal).and_then(|writes| {
-        let commit = write_with_history(home, proposal, &writes)?;
-        Ok(Applied { writes, commit })
-    });
+    let written = write_with_history(home, proposal, || change::plan(home, proposal))
+        .map(|(writes, commit)| Applied { writes, commit });
     let reason = written.as_ref().err().map(ToString::to_string);
     if let Err(error) = api
         .put_nocturne_apply(&proposal.id, reason.as_deref())
@@ -353,25 +351,29 @@ async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result
     written.map_err(|_| reason.unwrap_or_default())
 }
 
-/// Writes the files, between the two commits of the history: the person's
-/// own edits before, the proposal after. Returns the proposal's commit.
+/// Writes the files `plan` gives, between the two commits of the history: the person's
+/// own edits before, the proposal after. Returns the writes and the proposal's commit.
 pub(crate) fn write_with_history(
     home: &Path,
     proposal: &Proposal,
-    writes: &[change::Write],
-) -> Result<Option<String>, ChangeError> {
+    plan: impl Fn() -> Result<Vec<change::Write>, ChangeError>,
+) -> Result<(Vec<change::Write>, Option<String>), ChangeError> {
+    let writes = plan()?;
     let history = history::History::open(home)
-        .and_then(|history| history.keep_edits(writes).map(|()| history))
+        .and_then(|history| history.keep_edits(&writes).map(|()| history))
         .inspect_err(|error| tracing::warn!(%error, "the Nocturne history did not keep the files"))
         .ok();
-    // The files may have changed since the plan read them: admit the change again on them as
-    // they are now, and write only what that admits.
-    if change::plan(home, proposal)? != writes {
+    // The files may have changed since the plan read them, keeping the person's edits
+    // included: admit the change again on them as they are now, and write only what that admits.
+    if plan()? != writes {
         return Err(ChangeError::ChangedMeanwhile(proposal.target.clone()));
     }
-    change::write(writes).map_err(|error| ChangeError::Read {
-        path: proposal.target.clone(),
-        reason: error.to_string(),
+    change::write(&writes).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AlreadyExists => ChangeError::ChangedMeanwhile(proposal.target.clone()),
+        _ => ChangeError::Read {
+            path: proposal.target.clone(),
+            reason: error.to_string(),
+        },
     })?;
     let message = format!(
         "{} to {}\n\n{}\n\nProposal: {}",
@@ -380,15 +382,16 @@ pub(crate) fn write_with_history(
         proposal.why,
         proposal.url
     );
-    Ok(history.and_then(|history| {
+    let commit = history.and_then(|history| {
         history
-            .keep_change(writes, &message)
+            .keep_change(&writes, &message)
             .inspect_err(
                 |error| tracing::warn!(%error, "the Nocturne history did not keep the change"),
             )
             .ok()
             .flatten()
-    }))
+    });
+    Ok((writes, commit))
 }
 
 /// The applies this program made for the proposals that waited for it,
@@ -427,8 +430,7 @@ pub(crate) async fn apply_waiting(
                 let outcome = if undo {
                     undo_with_history(home, proposal)
                 } else {
-                    change::plan(home, proposal)
-                        .and_then(|writes| write_with_history(home, proposal, &writes))
+                    write_with_history(home, proposal, || change::plan(home, proposal))
                         .map(drop)
                         .map_err(|error| error.to_string())
                 }

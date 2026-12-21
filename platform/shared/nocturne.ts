@@ -809,8 +809,8 @@ export const NocturneProposalFitSchema = z.object({
   net_tokens: z.number().int(),
   /** How much the file could grow. */
   allowed_growth_tokens: z.number().int(),
-  /** The file's tokens before the edits. */
-  base_tokens: z.number().int(),
+  /** The file's tokens before the edits; null when its text was not read. */
+  base_tokens: z.number().int().nullable(),
   /** The ceiling of a file an agent loads into its context; null for any other file. */
   context_cap_tokens: z.number().int().nullable(),
 });

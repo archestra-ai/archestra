@@ -182,6 +182,12 @@ test("referencePath puts a reference beside the new skill's SKILL.md", () => {
   expect(() => referencePath(".agents/skills/x/SKILL.md", "../ci.md")).toThrow(
     NocturneSinkError,
   );
+  // A reference named like a rule file or a skill, whatever its case, would load as one.
+  for (const name of ["AGENTS.md", "claude.md", "Gemini.md", "skill.MD"]) {
+    expect(() => referencePath(".agents/skills/x/SKILL.md", name)).toThrow(
+      NocturneSinkError,
+    );
+  }
 });
 
 test("pullRequestText has the change, why, counts and link, and names edits to move", () => {

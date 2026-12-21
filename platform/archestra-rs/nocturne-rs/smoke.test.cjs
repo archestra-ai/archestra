@@ -511,6 +511,13 @@ for (const [raw, personal, path] of [
 ]) {
   assert.equal(nocturne.sinkPath(raw, personal), path, raw);
 }
+for (const [file, reserved] of [
+  ["agents.md", true],
+  [" SKILL.md ", true],
+  ["deploy.md", false],
+]) {
+  assert.equal(nocturne.reservedReferenceName(file), reserved, file);
+}
 assert.deepEqual(JSON.parse(nocturne.personAlias("Łukasz Ćwik 日本")), {
   pseudonym: "person-e1f639",
   display_name: "Person e1f639",

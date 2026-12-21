@@ -581,10 +581,10 @@ const RESOLVE_AGAIN =
   "resolution_outdated: this resolve predates the file's protected lines; call resolve_target again";
 
 /** A base's text as the agent reads it: none for an unread file. */
-function baseText(base: Wire.Base | KeptResolved["base"]): string | null {
+function baseText(base: Wire.Base): string | null {
   switch (base.state) {
     case "existing":
-      return "text" in base ? base.text : null;
+      return base.text;
     case "new":
       return "";
     case "unread":

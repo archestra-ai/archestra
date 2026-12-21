@@ -27,20 +27,19 @@ pub struct HomeApplier {
 impl Applier for HomeApplier {
     fn apply(&self, proposal: &ProposalDetail, checkout: Option<&Path>) -> Result<(), String> {
         let (proposal, others) = of_local(proposal, checkout.is_some())?;
-        let writes = match checkout {
+        if let Some(checkout) = checkout
+            && !checkout.starts_with(&self.home)
+        {
+            return Err(format!(
+                "{} is outside your home folder, so a change there could not be undone. Make it by hand.",
+                checkout.display()
+            ));
+        }
+        let plan = || match checkout {
             None => crate::nocturne::change::plan(&self.home, &proposal),
-            Some(checkout) => {
-                if !checkout.starts_with(&self.home) {
-                    return Err(format!(
-                        "{} is outside your home folder, so a change there could not be undone. Make it by hand.",
-                        checkout.display()
-                    ));
-                }
-                crate::nocturne::change::plan_repo(checkout, &proposal, &others)
-            }
+            Some(checkout) => crate::nocturne::change::plan_repo(checkout, &proposal, &others),
         };
-        writes
-            .and_then(|writes| crate::nocturne::write_with_history(&self.home, &proposal, &writes))
+        crate::nocturne::write_with_history(&self.home, &proposal, plan)
             .map(drop)
             .map_err(|error| error.to_string())
     }

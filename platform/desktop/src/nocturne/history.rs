@@ -166,6 +166,7 @@ impl History {
                 Ok(text) => super::change::write(&[Write {
                     path: real.clone(),
                     text,
+                    new_file: false,
                 }])
                 .map_err(|error| file_error(real, &error))?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => self.remove(real)?,
@@ -307,6 +308,7 @@ mod tests {
         let write = |text: &str| Write {
             path: rules.clone(),
             text: text.to_owned(),
+            new_file: false,
         };
 
         // A new file: nothing to keep before it.
@@ -376,10 +378,12 @@ mod tests {
                 Write {
                     path: skill.clone(),
                     text: "Write notes.\n".into(),
+                    new_file: false,
                 },
                 Write {
                     path: reference.clone(),
                     text: "Form\n".into(),
+                    new_file: false,
                 },
             ],
         );
@@ -397,6 +401,7 @@ mod tests {
             &[Write {
                 path: rules.clone(),
                 text: "- Be brief.\n- Ask before you push.\n".into(),
+                new_file: false,
             }],
         );
         fs::write(&rules, "- Be kind.\n- Be brief.\n- Ask before you push.\n").unwrap();
@@ -416,6 +421,7 @@ mod tests {
             &[Write {
                 path: rules.clone(),
                 text: "- Be kind.\n- Be brief.\n- Be plain.\n".into(),
+                new_file: false,
             }],
         );
         fs::write(&rules, "- Be kind.\n- Be brief.\n- Be very plain.\n").unwrap();

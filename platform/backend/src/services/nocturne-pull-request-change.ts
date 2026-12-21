@@ -281,7 +281,8 @@ export async function changedFiles(params: {
 
 /**
  * Where a new skill's reference files go: `references/<file>` beside its
- * SKILL.md. A file name with a folder in it is refused.
+ * SKILL.md. A file name with a folder in it, or named like a rule file or a
+ * skill, is refused: a proposal kept from before submit checked names too.
  *
  * @internal exported for tests
  */
@@ -290,7 +291,8 @@ export function referencePath(skillFile: string, file: string): string {
   if (
     !name ||
     name.includes("/") ||
-    nocturneCore.sinkPath(name, false) === null
+    nocturneCore.sinkPath(name, false) === null ||
+    nocturneCore.reservedReferenceName(name)
   ) {
     throw new NocturneSinkError(`${file} is not a reference file name.`);
   }

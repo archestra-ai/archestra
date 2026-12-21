@@ -23,8 +23,8 @@ import {
 import { useId } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { CatalogAgentIcon } from "@/components/agent-pages/agent-catalog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   BuiltInRuntimeDialog,
   CustomRuntimeDialog,

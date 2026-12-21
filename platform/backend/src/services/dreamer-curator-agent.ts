@@ -11,6 +11,7 @@ import type * as Wire from "@archestra/dreamer-rs/wire";
 import type {
   DreamerCuratorFailedTurn,
   DreamerCuratorTurnInput,
+  DreamerCuratorTurnPurpose,
 } from "@archestra/shared/dreamer";
 import {
   type JSONSchema7,
@@ -74,7 +75,21 @@ export type CuratorRunFailure =
 
 export type CuratorRunResult =
   | { ok: true; output: Wire.CuratorOutput }
-  | { ok: false; failure: CuratorRunFailure };
+  | { ok: false; failure: CuratorRunFailure; at: CuratorFailedAt };
+
+/** Where in the agent's conversation a run failed. */
+export type CuratorFailedAt = {
+  /**
+   * The model turn the failure is of: the call in flight or the last one,
+   * left unanswered; the answered turn whose host-tool call failed; or,
+   * with every call answered, the next one.
+   */
+  ordinal: number;
+  /** Null when every call asked was answered. */
+  purpose: DreamerCuratorTurnPurpose | null;
+  /** No turn of this attempt, replayed or asked, had been answered. */
+  beforeAnsweredTurn: boolean;
+};
 
 /** The model of the scope; the relay serves the agent's turns with it. */
 export type CuratorChatParams = Omit<
@@ -157,22 +172,28 @@ export async function runCuratorAgent(params: {
     runController.abort();
     await relay.settled();
 
+    const at = relay.failedAt() ?? relay.position();
     const relayFailure = relay.failure();
-    if (relayFailure) return failed(relayFailure);
+    if (relayFailure) return failed(relayFailure, at);
     switch (exit.kind) {
       case "timed_out":
       case "aborted":
-        return failed({ kind: exit.kind });
+        return failed({ kind: exit.kind }, at);
       case "spawn_failed":
-        return failed({ kind: "spawn_failed", cause: exit.cause });
+        return failed({ kind: "spawn_failed", cause: exit.cause }, at);
       case "relay_failed":
-        return failed({ kind: "protocol", detail: "relay failed" });
+        return failed({ kind: "protocol", detail: "relay failed" }, at);
     }
     if (exit.code !== 0) {
-      return failed({ kind: "exited", code: exit.code, signal: exit.signal });
+      return failed(
+        { kind: "exited", code: exit.code, signal: exit.signal },
+        at,
+      );
     }
     const output = parseOutput(exit.stdout);
-    return output ? { ok: true, output } : failed({ kind: "invalid_output" });
+    return output
+      ? { ok: true, output }
+      : failed({ kind: "invalid_output" }, at);
   } finally {
     runController.abort();
     await relay.close();
@@ -264,6 +285,7 @@ export async function startCuratorRelay(params: {
   const token = randomBytes(32).toString("base64url");
   const tokenBytes = Buffer.from(token);
   let failure: CuratorRunFailure | undefined;
+  let failedAt: CuratorFailedAt | undefined;
   const failedController = new AbortController();
   const inFlight = new Set<Promise<void>>();
   // Model turns the agent has asked for, in order: the next one's ordinal.
@@ -272,6 +294,19 @@ export async function startCuratorRelay(params: {
   let nextOrdinal = 0;
   // The agent turn whose answer the agent acts on: its host-tool calls belong to it.
   let lastTurn = -1;
+  // The last model call asked and not answered: in flight, or ended
+  // unanswered (a caller's abort cuts it short before the child is seen to end).
+  // The agent asks one at a time.
+  let asking: { ordinal: number; purpose: DreamerCuratorTurnPurpose } | null =
+    null;
+  // Turns of this attempt answered, replayed ones included.
+  let answered = 0;
+  const position = (
+    turn: Pick<CuratorFailedAt, "ordinal" | "purpose"> | null = asking,
+  ): CuratorFailedAt => ({
+    ...(turn ?? { ordinal: nextOrdinal, purpose: null }),
+    beforeAnsweredTurn: answered === 0,
+  });
   // The provider's own messages of each answered turn, by the answer as the
   // agent sends it back: reasoning signatures go back to the provider as it
   // sent them. Keyed by content, since compaction drops earlier answers from
@@ -279,10 +314,15 @@ export async function startCuratorRelay(params: {
   // rebuilds them turn by turn from the store.
   const providerTurns = new Map<string, ProviderTurn>();
 
-  const fail = (reason: CuratorRunFailure) => {
+  const failAt = (
+    reason: CuratorRunFailure,
+    at: CuratorFailedAt = position(),
+  ) => {
     // Once the run is ending, a call cut short is a consequence, not a cause.
     if (params.abortSignal.aborted) return;
-    failure ??= reason;
+    if (failure) return;
+    failure = reason;
+    failedAt = at;
     failedController.abort();
   };
 
@@ -291,11 +331,11 @@ export async function startCuratorRelay(params: {
     try {
       frame = JSON.parse(line);
     } catch {
-      fail({ kind: "protocol", detail: "a frame is not JSON" });
+      failAt({ kind: "protocol", detail: "a frame is not JSON" });
       return errorReply("malformed frame");
     }
     if (!hasToken(frame, tokenBytes)) {
-      fail({ kind: "foreign_frame" });
+      failAt({ kind: "foreign_frame" });
       return errorReply("unauthorized");
     }
     if (failure || params.abortSignal.aborted) {
@@ -306,16 +346,31 @@ export async function startCuratorRelay(params: {
     }
     const parsed = ChatTurnRequestSchema.safeParse(frame);
     if (!parsed.success) {
-      fail({ kind: "protocol", detail: "invalid model turn frame" });
+      failAt({ kind: "protocol", detail: "invalid model turn frame" });
       return errorReply("invalid model turn frame");
     }
     const request = parsed.data;
     const ordinal = nextOrdinal++;
+    const turnAt = { ordinal, purpose: request.purpose };
+    asking = turnAt;
+    return handleTurn(request, turnAt);
+  };
+
+  const handleTurn = async (
+    request: Wire.ChatTurnRequest,
+    turnAt: { ordinal: number; purpose: DreamerCuratorTurnPurpose },
+  ): Promise<unknown> => {
+    const { ordinal } = turnAt;
+    // Failures of this turn are of this turn, whatever else is in flight.
+    const fail = (reason: CuratorRunFailure) =>
+      failAt(reason, position(turnAt));
     const compaction = request.purpose === "compaction";
     const hash = params.turns ? requestHash(request) : "";
     const answer = (turn: CuratorTurnRecord) => {
       providerTurns.set(answerKey(turn), turn.providerTurn);
       if (!compaction) lastTurn = ordinal;
+      answered++;
+      asking = null;
       return sortedReply(replyOf(turn));
     };
     const kept = params.turns?.replay(ordinal, hash);
@@ -427,11 +482,19 @@ export async function startCuratorRelay(params: {
   const handleHostTool = async (frame: unknown): Promise<unknown> => {
     const parsed = HostToolRequestSchema.safeParse(frame);
     if (!parsed.success) {
-      fail({ kind: "protocol", detail: "invalid host tool frame" });
+      failAt({ kind: "protocol", detail: "invalid host tool frame" });
       return errorReply("invalid host tool frame");
     }
     const { hostTool, args, toolCallId } = parsed.data;
     const call = { toolCallId, turn: lastTurn };
+    // A host tool acts on the agent turn it answers.
+    const fail = (reason: CuratorRunFailure) =>
+      failAt(
+        reason,
+        position(
+          lastTurn < 0 ? asking : { ordinal: lastTurn, purpose: "agent" },
+        ),
+      );
     if (holdsUnstorable(args)) {
       fail({
         kind: "protocol",
@@ -471,7 +534,7 @@ export async function startCuratorRelay(params: {
   };
 
   const server: Server = createServer((socket) => {
-    const work = serveConnection(socket, handleFrame, fail).finally(() =>
+    const work = serveConnection(socket, handleFrame, failAt).finally(() =>
       inFlight.delete(work),
     );
     inFlight.add(work);
@@ -490,6 +553,10 @@ export async function startCuratorRelay(params: {
     token,
     failed: failedController.signal,
     failure: () => failure,
+    /** Where the first failure happened. */
+    failedAt: () => failedAt,
+    /** Where the agent is: the turn it asked and has no answer to, or the next one. */
+    position: () => position(),
     /** Resolves once every frame in progress has its reply. */
     settled,
     close: async () => {
@@ -551,16 +618,19 @@ function holdsUnstorable(value: unknown): boolean {
   return false;
 }
 
-function failed(failure: CuratorRunFailure): CuratorRunResult {
+function failed(
+  failure: CuratorRunFailure,
+  at: CuratorFailedAt,
+): CuratorRunResult {
   const exit =
     failure.kind === "exited"
       ? { code: failure.code, signal: failure.signal }
       : {};
   logger.warn(
-    { kind: failure.kind, ...exit },
+    { kind: failure.kind, ...exit, ...at },
     "[dreamer] The curator agent failed",
   );
-  return { ok: false, failure };
+  return { ok: false, failure, at };
 }
 
 function errorReply(message: string) {
@@ -699,7 +769,9 @@ async function relayChatTurn(
   if (turn.finishReason === "length") throw new TruncatedTurn(turn.usage);
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
-      throw new ProtocolError(`the model called ${toolName} without an object`);
+      // A failure's detail reaches the run's error, which the whole
+      // organization reads: the tool name is the model's to choose.
+      throw new ProtocolError("the model called a tool without an object");
     }
     return {
       id: toolCallId,

@@ -866,7 +866,7 @@ const layerTable = [
   },
   {
     name: "policy",
-    path: "^src/(openappa|proxy|auto-routing|skills|task-queue|plugins|features|data-retention)/",
+    path: "^src/(openappa|proxy|auto-routing|decisions|skills|task-queue|plugins|features|data-retention)/",
     project: APP,
   },
   {

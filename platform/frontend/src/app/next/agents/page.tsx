@@ -22,6 +22,7 @@ import {
   resolveDefaultAgentBadge,
 } from "@/components/default-agent-tag";
 import { ImportAgentDialog } from "@/components/import-agent-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -63,7 +64,6 @@ import {
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import { isProviderApiKeyId } from "@/components/provider-key-filter-select";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { DEFAULT_AGENT_SORT_BY, DEFAULT_SORT_DIRECTION } from "@/consts";
 import { getA2aRemoteAgentDeleteDescription } from "@/lib/a2a-remote-agent-delete";

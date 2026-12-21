@@ -18,9 +18,9 @@ import {
   it,
   vi,
 } from "vitest";
+import { MenuItem } from "@/components/kit/menu";
 import type { ResourcePermissions as Policy } from "@/lib/resource-permissions.query";
 import { ResourceListActions } from "./resource-list-actions";
-import { DropdownMenuItem } from "./ui/dropdown-menu";
 
 const navigation = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
 vi.mock("@/lib/navigation", () => ({
@@ -105,7 +105,7 @@ function renderActions({
   render(
     <QueryClientProvider client={client}>
       <ResourceListActions resource={resource}>
-        {secondary ? <DropdownMenuItem>Import Agent</DropdownMenuItem> : null}
+        {secondary ? <MenuItem>Import Agent</MenuItem> : null}
       </ResourceListActions>
     </QueryClientProvider>,
   );
@@ -150,49 +150,24 @@ it("edits only the all-agents policy and guards dismissing unsaved changes", asy
       name: "Permission for Support",
     }),
   );
-  const capabilities = screen.getByRole("list", { name: "Capabilities" });
-  expect(within(capabilities).getByText("Read")).toBeVisible();
-  expect(within(capabilities).getByText("Update")).toBeVisible();
-  expect(within(capabilities).queryByText("View")).not.toBeInTheDocument();
-  expect(within(capabilities).queryByText("Edit")).not.toBeInTheDocument();
   await user.click(screen.getByRole("option", { name: /Can edit/ }));
-  const footer = within(dialog).getByRole("group", {
-    name: "Permission actions",
-  });
-  expect(footer).toHaveTextContent("Unsaved changes");
-  expect(
-    within(footer).getByRole("button", { name: "Save permissions" }),
-  ).toBeEnabled();
-  expect(
-    within(footer).getByRole("button", { name: "Discard changes" }),
-  ).toBeEnabled();
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
   expect(
     within(dialog).queryByRole("button", { name: "Done" }),
   ).not.toBeInTheDocument();
+  // Esc with changes asks first, in the same dialog.
   await user.keyboard("{Escape}");
-  expect(
-    screen.getByRole("dialog", { name: "Discard unsaved changes?" }),
-  ).toHaveTextContent("Discard unsaved changes");
+  expect(screen.getByRole("dialog", { name: "Discard unsaved changes?" })).toBe(
+    dialog,
+  );
   expect(writes).toHaveLength(0);
   await user.click(screen.getByRole("button", { name: "Keep editing" }));
-  await user.click(
-    within(footer).getByRole("button", { name: "Discard changes" }),
-  );
-  expect(within(footer).getByRole("button", { name: "Done" })).toBeEnabled();
-  expect(
-    within(footer).queryByRole("button", { name: "Save permissions" }),
-  ).not.toBeInTheDocument();
   expect(
     within(dialog).getByRole("combobox", { name: "Permission for Support" }),
-  ).toHaveTextContent("Can read");
-  await user.click(
-    within(dialog).getByRole("combobox", { name: "Permission for Support" }),
-  );
-  await user.click(screen.getByRole("option", { name: /Can edit/ }));
+  ).toHaveTextContent("Can edit");
 
-  await user.click(
-    within(dialog).getByRole("button", { name: "Save permissions" }),
-  );
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(writes).toEqual([
       {
@@ -208,11 +183,37 @@ it("edits only the all-agents policy and guards dismissing unsaved changes", asy
   );
   await waitFor(() =>
     expect(
-      within(dialog).queryByText("Unsaved changes"),
+      within(dialog).queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument(),
   );
   await user.click(within(dialog).getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("cancels a draft from the dialog's footer without asking", async () => {
+  renderActions();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Permissions" }));
+  let dialog = await screen.findByRole("dialog", {
+    name: "Permissions for all agents",
+  });
+  await user.click(
+    await within(dialog).findByRole("combobox", {
+      name: "Permission for Support",
+    }),
+  );
+  await user.click(screen.getByRole("option", { name: /Can edit/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Permissions" }));
+  dialog = await screen.findByRole("dialog", {
+    name: "Permissions for all agents",
+  });
+  expect(
+    await within(dialog).findByRole("combobox", {
+      name: "Permission for Support",
+    }),
+  ).toHaveTextContent("Can read");
 });
 
 it("does not offer all-resource permissions to a recipient with only individual access", async () => {
@@ -298,19 +299,5 @@ it("adds recipients to the permission draft in the same dialog", async () => {
   expect(
     within(dialog).getByRole("combobox", { name: "Permission for Design" }),
   ).toHaveTextContent("Can use");
-  const footer = within(dialog).getByRole("group", {
-    name: "Permission actions",
-  });
-  expect(
-    within(footer).getByRole("button", { name: "Save permissions" }),
-  ).toBeEnabled();
-  await user.click(
-    within(footer).getByRole("button", { name: "Discard changes" }),
-  );
-  expect(
-    within(dialog).queryByRole("combobox", { name: "Permission for Design" }),
-  ).not.toBeInTheDocument();
-  expect(
-    within(dialog).getByRole("combobox", { name: "Permission for Support" }),
-  ).toHaveTextContent("Can read");
+  expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
 });

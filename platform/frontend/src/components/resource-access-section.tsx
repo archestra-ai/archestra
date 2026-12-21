@@ -6,7 +6,7 @@ import {
   type InitialPermissionGrant,
   InitialResourcePermissions,
 } from "@/components/initial-resource-permissions";
-import { ResourcePermissions } from "@/components/resource-permissions";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 
 /**
@@ -51,7 +51,10 @@ export function ResourceAccessSection({
    * IaC-managed label shows its access without letting anyone change it here.
    */
   labels?: ReadonlyArray<{ key: string; value: string }> | null;
-  /** `kit`: the access list drawn with the kit's RowList (/next pages). */
+  /**
+   * `kit`: the create form's access list drawn with the kit's RowList (/next
+   * pages). A saved object's access is always kit.
+   */
   variant?: "default" | "kit";
 }) {
   const lockedReason = useIacManagedLockReason(labels);
@@ -73,11 +76,8 @@ export function ResourceAccessSection({
       scope={id}
       onDirtyChange={onDirtyChange}
       registerSave={registerSave}
-      standalone={standalone}
       title="Permissions"
-      embedded
       lockedReason={lockedReason && `${lockedReason}.`}
-      variant={variant}
     />
   );
 }

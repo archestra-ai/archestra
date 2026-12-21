@@ -70,6 +70,7 @@ function ChoiceCard({
     return (
       <Link
         href={href}
+        data-kit
         data-slot="choice-card"
         className={cn(CARD_CLASS, className)}
       >
@@ -79,6 +80,7 @@ function ChoiceCard({
   }
   return (
     <PlainButton
+      data-kit
       data-slot="choice-card"
       disabled={disabled}
       onClick={onClick}
@@ -93,6 +95,7 @@ function ChoiceCard({
 function ChoiceGrid({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
+      data-kit
       data-slot="choice-grid"
       className={cn(
         "grid grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] gap-4",
@@ -159,6 +162,7 @@ function ChoiceCards<T extends string>(props: ChoiceCardsProps<T>) {
     const chosen = props.value;
     return (
       <fieldset
+        data-kit
         data-slot="choice-cards"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
@@ -208,6 +212,7 @@ function ChoiceCards<T extends string>(props: ChoiceCardsProps<T>) {
   const { value, onValueChange } = props;
   return (
     <RadioGroupPrimitive.Root
+      data-kit
       data-slot="choice-cards"
       value={value}
       onValueChange={(next) => onValueChange(next as T)}

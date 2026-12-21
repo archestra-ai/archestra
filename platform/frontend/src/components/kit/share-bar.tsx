@@ -40,7 +40,11 @@ function ShareBar({
   className?: string;
 }) {
   return (
-    <div data-slot="share-bar" className={cn("flex flex-col gap-3", className)}>
+    <div
+      data-kit
+      data-slot="share-bar"
+      className={cn("flex flex-col gap-3", className)}
+    >
       <ul className="flex flex-col gap-2">
         {rows.map((row) => {
           const total = row.shares.reduce(

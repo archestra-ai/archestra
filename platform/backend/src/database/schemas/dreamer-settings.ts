@@ -58,6 +58,24 @@ const dreamerSettingsTable = pgTable("dreamer_settings", {
   repoAllowlist: text("repo_allowlist").array(),
   /** Mine through OpenRouter's Batch API when the Miner's model allows it. */
   minerBatch: boolean("miner_batch").notNull().default(false),
+  /**
+   * The key of Dreamer's System-1 decisions (pre-Miner triage, proposal
+   * scoring); null for none: no decision call is made, and ranking stays by
+   * weight. Never borrowed from chat or the auto-router.
+   */
+  decisionLlmApiKeyId: uuid("decision_llm_api_key_id").references(
+    () => llmProviderApiKeysTable.id,
+    { onDelete: "set null" },
+  ),
+  /** A model of the decision key; null for the provider's default. */
+  decisionModelId: uuid("decision_model_id").references(() => modelsTable.id, {
+    onDelete: "set null",
+  }),
+  /**
+   * Organization-wide steering for the Curator: what to focus on and what to
+   * keep. Read by every scope's Curator as data, from the next run on.
+   */
+  instructions: text("instructions"),
   thresholds: jsonb("thresholds")
     .$type<Partial<DreamerThresholds>>()
     .notNull()

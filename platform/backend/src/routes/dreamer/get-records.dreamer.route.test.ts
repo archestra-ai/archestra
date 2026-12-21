@@ -1,3 +1,7 @@
+import type { DreamerTriage } from "@archestra/shared/dreamer";
+import { eq } from "drizzle-orm";
+import { schema } from "@/database";
+import { dreamerTransaction } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { DREAMER_TEST_REPO, useDreamerTestApp } from "@/test/dreamer-route-app";
 
@@ -106,6 +110,37 @@ describe("GET /api/dreamer/records", () => {
       sessionId: "s1",
       tasks: [{ id: "t0", did: "Fixed the flaky build", skill: "ci-debug" }],
       problems: [{ id: "p0", quote: "why is it so slow again", skill: null }],
+      triage: null,
     });
+  });
+
+  test("a record reads with the triage its review had", async () => {
+    await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
+    const id = await ctx.recordId(ctx.alice, "s1");
+    const triage: DreamerTriage = {
+      provider: "jev",
+      model: "jev-1.16.0",
+      specVersion: "dreamer-triage/1",
+      renderVersion: "r1",
+      skipThreshold: 0.25,
+      contentHash: "c1",
+      outcome: { kind: "low_signal" },
+      probabilities: { friction: 0.1, chore: 0.05, sensitive: 0.01 },
+      cost: { latencyMs: 40, inputTokens: 900, outputTokens: 0, costUsd: null },
+    };
+    await dreamerTransaction((tx) =>
+      tx
+        .update(schema.dreamerRecordsTable)
+        .set({ triage })
+        .where(eq(schema.dreamerRecordsTable.id, id)),
+    );
+
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: `/api/dreamer/records/${id}`,
+      headers: ctx.as(ctx.alice),
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().triage).toEqual(triage);
   });
 });

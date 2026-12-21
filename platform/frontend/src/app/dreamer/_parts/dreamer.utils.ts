@@ -199,8 +199,9 @@ export function proposalDiff(proposal: DreamerProposal): DiffFile[] {
 
 /**
  * The proposals of the kind (undefined for all): those still to decide on,
- * then the decided ones, each in the server's order, the heaviest first. A
- * proposal's page steps through them in this order.
+ * then the decided ones, each in the review order the server listed them in
+ * (the dreamer core's, which no browser code repeats). A proposal's page
+ * steps through them in this order.
  */
 export function listProposals<
   T extends Pick<DreamerProposal, "apply" | "label" | "changeKind">,

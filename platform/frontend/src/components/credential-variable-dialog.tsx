@@ -8,9 +8,9 @@ import type {
   EnvVarDraft,
 } from "@/components/environment-variable-dialog";
 import { GitHubConnectButton } from "@/components/github-connect-button";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
 import Link from "@/components/link";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field-description";

@@ -1,11 +1,14 @@
-import type { DreamerThresholds } from "@archestra/shared/dreamer";
-import { eq } from "drizzle-orm";
+import type {
+  DreamerAdminSettings,
+  DreamerThresholds,
+} from "@archestra/shared/dreamer";
+import { and, eq, isNotNull } from "drizzle-orm";
 import db, { schema } from "@/database";
 
 /**
  * The organization's settings of the dreamer: one row. Any member writes the
- * models and thresholds; only admins write the repository access, so the two
- * writes set disjoint columns.
+ * models and thresholds; only admins write the repository access, and the
+ * steering and decision key, so the writes set disjoint columns.
  */
 class DreamerSettingsModel {
   static async find(organizationId: string) {
@@ -46,9 +49,75 @@ class DreamerSettingsModel {
   }) {
     return upsert(params);
   }
+
+  static async findAdminSettingsForAudit(
+    organizationId: string,
+  ): Promise<DreamerAdminSettings> {
+    return adminSettingsOf(await DreamerSettingsModel.find(organizationId));
+  }
+
+  static async putAdminSettings(params: {
+    organizationId: string;
+    instructions: string | null;
+    decisionLlmApiKeyId: string | null;
+    decisionModelId: string | null;
+  }) {
+    return upsert(params);
+  }
+
+  /**
+   * The steering a run reads at its start: the organization's, and each
+   * person's own (only those who wrote some), by user id.
+   */
+  static async effectiveInstructions(
+    organizationId: string,
+  ): Promise<DreamerEffectiveInstructions> {
+    const users = schema.dreamerUserSettingsTable;
+    const [row, personal] = await Promise.all([
+      DreamerSettingsModel.find(organizationId),
+      db
+        .select({ userId: users.userId, instructions: users.instructions })
+        .from(users)
+        .where(
+          and(
+            eq(users.organizationId, organizationId),
+            isNotNull(users.instructions),
+          ),
+        ),
+    ]);
+    return {
+      organization: row?.instructions ?? null,
+      personal: new Map(
+        personal.flatMap(({ userId, instructions }) =>
+          instructions === null ? [] : [[userId, instructions] as const],
+        ),
+      ),
+    };
+  }
 }
 
 export default DreamerSettingsModel;
+
+export interface DreamerEffectiveInstructions {
+  organization: string | null;
+  /** User id to that person's own steering. */
+  personal: ReadonlyMap<string, string>;
+}
+
+/** A model id outlives its key's `set null`: no key, no model. */
+export function adminSettingsOf(
+  row: typeof schema.dreamerSettingsTable.$inferSelect | null,
+): DreamerAdminSettings {
+  return {
+    instructions: row?.instructions ?? null,
+    decision: row?.decisionLlmApiKeyId
+      ? {
+          llmApiKeyId: row.decisionLlmApiKeyId,
+          modelId: row.decisionModelId,
+        }
+      : null,
+  };
+}
 
 // === internal ===
 

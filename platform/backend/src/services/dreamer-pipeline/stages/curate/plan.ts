@@ -4,6 +4,9 @@ import AgentSetupItemModel from "@/models/agent-setup-item";
 import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import { sameIntent } from "@/models/dreamer-feedback";
 import DreamerRecordModel from "@/models/dreamer-record";
+import DreamerSettingsModel, {
+  type DreamerEffectiveInstructions,
+} from "@/models/dreamer-settings";
 import { dreamerCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
@@ -57,7 +60,19 @@ export async function planScopes(params: {
 
   const progress: ScopeProgress[] = [];
   const setups: Record<string, PersonalSetup> = {};
-  const pinning = { run, state, plans, feedback, corpus, teamPeople, setups };
+  const steering = await DreamerSettingsModel.effectiveInstructions(
+    run.organizationId,
+  );
+  const pinning = {
+    run,
+    state,
+    plans,
+    feedback,
+    corpus,
+    teamPeople,
+    setups,
+    steering,
+  };
   for (const scope of [...scopes.values()].sort((a, b) =>
     a.key.localeCompare(b.key),
   )) {
@@ -262,6 +277,7 @@ async function pin(params: {
   teamPeople: number;
   /** The people's setups pinned so far; this scope's owners are added. */
   setups: Record<string, PersonalSetup>;
+  steering: DreamerEffectiveInstructions;
 }): Promise<ScopeProgress> {
   const { run, state, scope, plans, setups } = params;
   const { stats, insights: kept } = scope;
@@ -333,6 +349,17 @@ async function pin(params: {
           insight.pieces.filter((piece) => piece in citations),
         ]),
       ),
+      // A rule or skill edit must rest on a failure: the pieces where each insight's problems are.
+      insight_problems: Object.fromEntries(
+        kept.map((insight) => [
+          insight.id,
+          unique(
+            insight.entries
+              .filter((entry) => entry.kind === "problem")
+              .map(pieceOf),
+          ).filter((piece) => piece in citations),
+        ]),
+      ),
       insight_prompts: Object.fromEntries(
         kept.map((insight) => [
           insight.id,
@@ -359,6 +386,13 @@ async function pin(params: {
       })),
       budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
+      org_instructions: params.steering.organization,
+      // A repository scope's brief is shared with its team, whoever's
+      // setups it may edit: only a person's own scope reads their steering.
+      personal_instructions:
+        scope.owner === null
+          ? null
+          : (params.steering.personal.get(scope.owner) ?? null),
     },
     rejected: fed.rejected,
     landed: await landedProposals({
@@ -395,19 +429,22 @@ async function personalSetup(params: {
     (item) => item.scope === "personal" && item.path.startsWith("~/"),
   );
   const frozen: Wire.FrozenTarget[] = [];
-  const freeze = (itemPath: string, text: string) =>
+  const modified: Record<string, string> = {};
+  const freeze = (item: (typeof items)[number]) => {
     frozen.push({
-      destination: { kind: "personal", owner: params.owner, path: itemPath },
-      text,
-      hash: dreamerCore.frozenTargetHash(text),
+      destination: { kind: "personal", owner: params.owner, path: item.path },
+      text: item.text,
+      hash: dreamerCore.frozenTargetHash(item.text),
     });
+    if (item.deviceMtime) modified[item.path] = item.deviceMtime.toISOString();
+  };
   const rule = items.find((item) => item.kind === "rule") ?? null;
-  if (rule) freeze(rule.path, rule.text);
+  if (rule) freeze(rule);
   const skills: Record<string, string> = {};
   for (const item of items) {
     if (item.kind !== "skill" || !item.name || item.name in skills) continue;
     skills[item.name] = item.path;
-    freeze(item.path, item.text);
+    freeze(item);
   }
   return {
     inventory: {
@@ -418,6 +455,7 @@ async function personalSetup(params: {
       repo_skills: repoSkillNames(uploaded, params.repos),
     },
     frozen,
+    modified,
   };
 }
 

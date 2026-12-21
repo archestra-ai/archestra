@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -254,10 +255,14 @@ pub enum TargetRef {
     PersonalRule {
         owner: OwnerId,
     },
-    /// A handoff for the repository's team: no file. A handoff is always bound to the scope's
-    /// repository; one for a person alone is no longer made.
+    /// A handoff for the repository's team: no file.
     RepoHandoff {
         repo: CanonicalRepo,
+    },
+    /// A handoff for one person alone, for their human eyes only: friction in their own tools or
+    /// environment (a broken CLI, local credentials, their IDE or VM) that only they can fix.
+    PersonalHandoff {
+        owner: OwnerId,
     },
 }
 
@@ -526,6 +531,9 @@ pub struct BatchContext {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub insight_prompts: BTreeMap<InsightId, BTreeMap<PieceKey, BTreeSet<PromptHash>>>,
+    /// Per insight, its pieces that hold at least one of its `problem` entries. Required, so a
+    /// host that does not know them fails at parse rather than passing every rule as unbacked.
+    pub insight_problems: BTreeMap<InsightId, BTreeSet<PieceKey>>,
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
@@ -560,6 +568,19 @@ pub enum Destination {
     Personal { owner: OwnerId, path: PersonalPath },
     RepoScope { repo: CanonicalRepo },
     PersonalScope { owner: OwnerId },
+}
+
+impl Destination {
+    /// What a proposal names as its target: the file, the repository of a repository's
+    /// handoff, or `personal`.
+    pub fn target(&self) -> String {
+        match self {
+            Self::Repo { path, .. } => path.as_str().to_owned(),
+            Self::Personal { path, .. } => path.as_str().to_owned(),
+            Self::RepoScope { repo } => repo.as_str().to_owned(),
+            Self::PersonalScope { .. } => "personal".to_owned(),
+        }
+    }
 }
 
 impl fmt::Display for Destination {
@@ -834,8 +855,10 @@ pub enum Rejected {
     ReferencesNotAllowed,
     #[error("{file:?} is not a valid, unique reference file name")]
     InvalidReference { file: String },
-    #[error("a new skill has at most {MAX_SKILL_REFERENCES} reference files, not {count}")]
-    TooManyReferences { count: usize },
+    #[error(
+        "the reference files take {bytes} bytes with their names, at most {cap}: keep the detail a session showed"
+    )]
+    ReferencesTooLarge { bytes: usize, cap: usize },
     #[error("a proposal must rest on a concrete fact of the repo or tool")]
     NoGrounding,
     #[error("grounding {index} ({value:?}) is not found in the repo, the target or its index")]
@@ -870,6 +893,14 @@ pub enum Rejected {
     },
     #[error("a proposal names the insights it acts on")]
     NoInsights,
+    #[error(
+        "a rule acts on exactly one insight, not {count}: submit one rule per insight, or make it a skill"
+    )]
+    RuleOfSeveralInsights { count: usize },
+    #[error(
+        "a rule or a skill edit rests on a failure: cite at least one piece with a problem entry of a named insight"
+    )]
+    NoProblemCited,
     #[error("insight {insight:?} is not one of this scope's")]
     UnknownInsight { insight: InsightId },
     #[error("piece {piece:?} is not evidence of a named insight")]
@@ -898,12 +929,25 @@ pub enum Rejected {
         "a handoff for a coding agent rests on at least one fact of the repository checkout, not only on session evidence"
     )]
     NoRepoGrounding,
+    #[error(
+        "a coding agent works in a repository: a person's own handoff is for that person, owner human"
+    )]
+    CodingAgentNeedsRepo,
     #[error("grounding {index} is session evidence: only a handoff rests on that")]
     EvidenceGroundingNotAllowed { index: usize },
     #[error(
         "a handoff goes to a repository team or a person, not a file; a file change is not a handoff"
     )]
     ScopeTargetMismatch,
+    #[error(
+        "{file}: commit {commit} edited lines this change rewrites on {committed}, after the newest failure it cites ({evidence}); that edit may already address it"
+    )]
+    TouchedLinesEditedAfterEvidence {
+        file: String,
+        commit: String,
+        committed: Day,
+        evidence: Day,
+    },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1028,7 +1072,9 @@ fn resolve_for(
                 (None, None) => return Err(Abstain::SkillNotFound { path: name.clone() }),
             }
         }
-        TargetRef::RepoHandoff { .. } => return Err(Abstain::ScopeTarget),
+        TargetRef::RepoHandoff { .. } | TargetRef::PersonalHandoff { .. } => {
+            return Err(Abstain::ScopeTarget);
+        }
     };
     let base = frozen_base(&place, ctx)?;
     let admits = |kind| place.role.admits(kind);
@@ -1850,7 +1896,9 @@ fn fit_file(
 /// The draft acts on named insights of the scope, with their evidence only: every cited piece
 /// is a named insight's, every named insight has a cited piece, and for a repository change
 /// each named insight's own cited pieces come from enough people, so one person's quirk does not
-/// ride along a team's finding. The named insights, each once, in draft order.
+/// ride along a team's finding. A rule is one topic, so one insight; a rule or a skill edit
+/// changes guidance agents already follow, so it must answer to a failure, not codify a habit
+/// that works. The named insights, each once, in draft order.
 fn check_insights(
     draft: &ProposalDraft,
     scope: &ScopeKey,
@@ -1891,6 +1939,29 @@ fn check_insights(
             piece: (*piece).clone(),
         });
     }
+    let problem_cited = || {
+        ids.iter().any(|id| {
+            ctx.insight_problems
+                .get(id)
+                .is_some_and(|ps| ps.iter().any(|p| cited.contains(p)))
+        })
+    };
+    match (draft.change, ids.len()) {
+        (ChangeKind::Rule, count) if count > 1 => {
+            return Err(Rejected::RuleOfSeveralInsights { count });
+        }
+        (ChangeKind::Rule | ChangeKind::SkillEdit, _) if !problem_cited() => {
+            return Err(Rejected::NoProblemCited);
+        }
+        (
+            ChangeKind::Rule
+            | ChangeKind::SkillEdit
+            | ChangeKind::NewSkill
+            | ChangeKind::Setup
+            | ChangeKind::Handoff,
+            _,
+        ) => {}
+    }
     // A personal destination cites its owner alone (`personal_inventory`).
     if let ScopeKey::Personal { .. } = scope {
         return Ok(ids);
@@ -1909,20 +1980,23 @@ fn check_insights(
     Ok(ids)
 }
 
-/// At most this many reference files per new skill. Each may be as long as the entry point,
-/// so a new skill stays within `(1 + MAX_SKILL_REFERENCES) * B` lines a reviewer reads at once;
-/// a skill that needs more detail is several skills, or detail no session showed.
-pub const MAX_SKILL_REFERENCES: usize = 4;
-
-/// Reference files by name: `<skill name>.md`-style, unique, few, only for a new skill.
+/// Reference files by name: `<skill name>.md`-style, unique, only for a new skill, and all of
+/// them, names and framing included, no larger than one base the host would freeze. Each file
+/// also answers to the budget, but a count of files does not bound what a reviewer reads; their
+/// bytes do, and they are counted before any line of them is scanned.
 fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReference)>, Rejected> {
-    match (draft.change, draft.references.len()) {
-        (_, 0) => return Ok(Vec::new()),
-        (ChangeKind::NewSkill, n) if n > MAX_SKILL_REFERENCES => {
-            return Err(Rejected::TooManyReferences { count: n });
-        }
-        (ChangeKind::NewSkill, _) => {}
-        (_, _) => return Err(Rejected::ReferencesNotAllowed),
+    match (draft.change, draft.references.is_empty()) {
+        (_, true) => return Ok(Vec::new()),
+        (ChangeKind::NewSkill, false) => {}
+        (
+            ChangeKind::Rule | ChangeKind::SkillEdit | ChangeKind::Setup | ChangeKind::Handoff,
+            false,
+        ) => return Err(Rejected::ReferencesNotAllowed),
+    }
+    let cap = crate::checkout::MAX_BASE_BYTES;
+    let bytes = serde_json::to_vec(&draft.references).map_or(usize::MAX, |b| b.len());
+    if bytes > cap {
+        return Err(Rejected::ReferencesTooLarge { bytes, cap });
     }
     let mut seen = BTreeSet::new();
     draft
@@ -2096,18 +2170,16 @@ fn check_added_text(
     if !doc {
         return Ok(());
     }
-    let lines = |text: &str| -> Vec<(String, String)> {
-        text.lines()
-            .filter_map(|l| doc_line(l).map(|n| (n, l.trim().to_owned())))
-            .collect()
-    };
-    let base: BTreeSet<String> = lines(fresh.base.text())
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect();
-    for (before, after) in &added {
-        let mut kept: Vec<String> = lines(before).into_iter().map(|(n, _)| n).collect();
-        for (normal, line) in lines(after) {
+    let base_text = fresh.base.text();
+    let base: BTreeSet<String> = doc_lines(base_text).map(|(n, _)| n).collect();
+    let whole = |text: &str| doc_lines_within(text, 0..text.len());
+    let in_place = edits
+        .iter()
+        .map(|e| edit_lines(base_text, e))
+        .chain(references.iter().map(|r| (Vec::new(), whole(&r.text))));
+    for (before, after) in in_place {
+        let mut kept: Vec<String> = before.into_iter().map(|(n, _)| n).collect();
+        for (normal, line) in after {
             // A line the anchor already had, however re-spelled, is an edit, not an addition.
             if let Some(i) = kept.iter().position(|k| k == &normal) {
                 kept.swap_remove(i);
@@ -2135,6 +2207,50 @@ fn check_added_text(
     Ok(())
 }
 
+/// A prose line as duplicates compare it, and the line as written, trimmed.
+type DocLine = (String, String);
+
+/// What an edit's anchor held and what its new text says, as prose lines read where they sit:
+/// in the fence state the whole document gives them, so a line put inside an existing example
+/// is code, and prose after a fence the edit closes is prose. An anchor the base does not hold
+/// is read on its own.
+fn edit_lines(base: &str, edit: &Edit) -> (Vec<DocLine>, Vec<DocLine>) {
+    match edit {
+        Edit::Replace { anchor, with } => match base.find(anchor.as_str()) {
+            Some(at) => {
+                let end = at + anchor.len();
+                let edited = format!("{}{with}{}", &base[..at], &base[end..]);
+                (
+                    doc_lines_within(base, at..end),
+                    doc_lines_within(&edited, at..at + with.len()),
+                )
+            }
+            None => (
+                doc_lines_within(anchor, 0..anchor.len()),
+                doc_lines_within(with, 0..with.len()),
+            ),
+        },
+        // Appended as `fit` appends: on a line of its own.
+        Edit::Append { text } => {
+            let separator = match base.is_empty() || base.ends_with('\n') {
+                true => "",
+                false => "\n",
+            };
+            let edited = format!("{base}{separator}{text}");
+            let start = base.len() + separator.len();
+            (Vec::new(), doc_lines_within(&edited, start..edited.len()))
+        }
+    }
+}
+
+/// The prose lines of `text` on the lines `span` touches, read with the whole text's fences.
+fn doc_lines_within(text: &str, span: Range<usize>) -> Vec<DocLine> {
+    doc_lines_at(text)
+        .filter(|(line, _, _)| line.start < span.end && span.start < line.end)
+        .map(|(_, normal, raw)| (normal, raw.trim().to_owned()))
+        .collect()
+}
+
 /// `items` less one of each of `removed` (a multiset difference), in order.
 fn less(mut items: Vec<String>, removed: Vec<String>) -> Vec<String> {
     for r in removed {
@@ -2145,26 +2261,99 @@ fn less(mut items: Vec<String>, removed: Vec<String>) -> Vec<String> {
     items
 }
 
-/// Fewer words than this make a line too generic to be another doc's duplicate.
-const MIN_DOC_LINE_WORDS: usize = 6;
-
 /// A doc line as duplicates compare: lowercase, without its list marker, emphasis, backticks
-/// or final period, whitespace collapsed. `None` for a header and a line of fewer than
-/// `MIN_DOC_LINE_WORDS` words.
+/// or final period, whitespace collapsed. `None` only for markdown structure, which every doc
+/// repeats and no doc states: a header, a bare list or quote marker, a code fence, a rule or a
+/// table's delimiter row. A short line is a line: two docs that both say it say it twice.
 pub(crate) fn doc_line(raw: &str) -> Option<String> {
-    let line = raw.trim();
-    if line.starts_with('#') {
+    let line = commands::strip_list_marker(raw.trim());
+    if line.starts_with('#') || bare_marker(line) || fence(line) {
         return None;
     }
     // Emphasis inside a word (`snake_case`) joins its parts, alike in both texts.
-    let stripped: String = commands::strip_list_marker(line)
+    let stripped: String = line
         .to_lowercase()
         .chars()
         .filter(|c| !matches!(c, '*' | '_' | '`'))
         .collect();
     let normal = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     let normal = normal.trim_end_matches('.').trim_end();
-    (normal.split(' ').count() >= MIN_DOC_LINE_WORDS).then(|| normal.to_owned())
+    let structure = !normal.chars().any(char::is_alphanumeric);
+    (!structure).then(|| normal.to_owned())
+}
+
+/// The prose lines of a doc as `doc_line` reads them, each with its raw line. Code inside a
+/// fence is skipped: the same `}` or `pnpm install` in two examples is no repeated advice.
+pub(crate) fn doc_lines(text: &str) -> impl Iterator<Item = (String, &str)> {
+    doc_lines_at(text).map(|(_, normal, raw)| (normal, raw))
+}
+
+/// `doc_lines`, each with the byte range of its raw line in `text`.
+fn doc_lines_at(text: &str) -> impl Iterator<Item = (Range<usize>, String, &str)> {
+    let mut open: Option<Fence> = None;
+    let mut at = 0;
+    text.split_inclusive('\n').filter_map(move |chunk| {
+        let start = at;
+        at += chunk.len();
+        let raw = chunk.strip_suffix('\n').unwrap_or(chunk);
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let line = commands::strip_list_marker(raw.trim());
+        match open {
+            Some(fence) => {
+                if fence.closed_by(line) {
+                    open = None;
+                }
+                None
+            }
+            None => match Fence::opened_by(line) {
+                Some(fence) => {
+                    open = Some(fence);
+                    None
+                }
+                None => doc_line(raw).map(|n| (start..start + raw.len(), n, raw)),
+            },
+        }
+    })
+}
+
+/// A list or quote marker with nothing after it, which `strip_list_marker` keeps: it strips a
+/// marker only before a space.
+fn bare_marker(line: &str) -> bool {
+    let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    matches!(
+        (line, digits.len() < line.len(), digits),
+        ("-" | "*" | "+" | ">", _, _) | (_, true, "." | ")")
+    )
+}
+
+/// A fence line: three or more backticks or tildes, then an optional info string, which a
+/// backtick fence's may not hold a backtick in (CommonMark).
+fn fence(line: &str) -> bool {
+    Fence::opened_by(line).is_some()
+}
+
+/// An open code fence: its character and how many of it opened it.
+#[derive(Clone, Copy)]
+struct Fence {
+    mark: char,
+    len: usize,
+}
+
+impl Fence {
+    fn opened_by(line: &str) -> Option<Self> {
+        ['`', '~'].into_iter().find_map(|mark| {
+            let rest = line.trim_start_matches(mark);
+            // Both marks are one byte.
+            let len = line.len() - rest.len();
+            (len >= 3 && (mark == '~' || !rest.contains('`'))).then_some(Self { mark, len })
+        })
+    }
+
+    /// CommonMark: the same character, at least as many of it, and nothing after.
+    fn closed_by(self, line: &str) -> bool {
+        let rest = line.trim_start_matches(self.mark);
+        line.len() - rest.len() >= self.len && rest.trim().is_empty()
+    }
 }
 
 /// The lines the edits leave changed in `base`: an append's text, a replacement with the rest
@@ -2472,6 +2661,11 @@ mod tests {
                 (InsightId("i-n".into()), keyset(&["a1", "n1"])),
             ]),
             insight_prompts: BTreeMap::new(),
+            insight_problems: BTreeMap::from([
+                (InsightId("i-1".into()), keyset(&["a1", "a2", "b1"])),
+                (InsightId("i-o".into()), keyset(&["o1"])),
+                (InsightId("i-n".into()), keyset(&["a1", "n1"])),
+            ]),
             corpus: CorpusStats {
                 eligible_pieces: 20,
                 uploaders: 2,
@@ -3722,15 +3916,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_skill_has_few_reference_files() {
+    fn a_new_skills_reference_files_are_bounded_by_their_bytes_not_their_count() {
         let target = TargetRef::RepoSkill {
             repo: repo(),
             skill_path: ".agents/skills/preview-stack/SKILL.md".into(),
         };
-        let with = |n: usize| ProposalDraft {
+        let with = |n: usize, name: &dyn Fn(usize) -> String| ProposalDraft {
             references: (0..n)
                 .map(|k| SkillReference {
-                    file: format!("part-{k}.md"),
+                    file: format!("{}.md", name(k)),
                     text: "Stop the stack with `pnpm enqueue`.\n".into(),
                 })
                 .collect(),
@@ -3740,24 +3934,18 @@ mod tests {
                 append("# Preview\nSee references.\n"),
             )
         };
-        assert!(
-            route(
-                &with(MAX_SKILL_REFERENCES),
-                &mut SinkLedger::default(),
-                &ctx()
-            )
-            .is_ok()
-        );
-        assert_eq!(
-            route(
-                &with(MAX_SKILL_REFERENCES + 1),
-                &mut SinkLedger::default(),
-                &ctx()
-            ),
-            Err(Rejected::TooManyReferences {
-                count: MAX_SKILL_REFERENCES + 1
-            })
-        );
+        let short = |k: usize| format!("part-{k}");
+        assert!(route(&with(12, &short), &mut SinkLedger::default(), &ctx()).is_ok());
+        // The same few lines under names long enough to pass the cap: the names count too, and
+        // the cap holds before a line of them is checked.
+        let long = |k: usize| format!("{k}-{}", "x".repeat(32 * 1024));
+        let text_bytes = 12 * "Stop the stack with `pnpm enqueue`.\n".len();
+        assert!(text_bytes < crate::checkout::MAX_BASE_BYTES);
+        assert!(matches!(
+            route(&with(12, &long), &mut SinkLedger::default(), &ctx()),
+            Err(Rejected::ReferencesTooLarge { bytes, cap })
+                if cap == crate::checkout::MAX_BASE_BYTES && bytes > cap
+        ));
     }
 
     #[test]
@@ -4254,7 +4442,7 @@ mod tests {
 
     #[test]
     fn an_added_line_must_not_repeat_a_skill_or_rule_file() {
-        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n";
+        let sibling = "- Always run `pnpm install` from a clean checkout of the PR head.\n- Keep it short.\n}\n```bash\npnpm lint\n";
         let ctx = indexed(ctx(), &[(SKILL, sibling)]);
         let at = |edits: Vec<Edit>, ctx: &BatchContext| {
             let d = ProposalDraft {
@@ -4274,8 +4462,16 @@ mod tests {
         // The sibling skill's line, re-spelled in case, emphasis and backticks.
         let respelled = "1. ALWAYS run **pnpm install** from a clean checkout of the PR head";
         assert_eq!(at(with_fact(respelled), &ctx), duplicate(respelled, SKILL));
-        // Short lines and headers say too little to repeat anything.
+        // A short line repeats as much as a long one; another line, a header or a fence does not.
+        assert_eq!(
+            at(with_fact("Keep it **short**"), &ctx),
+            duplicate("Keep it **short**", SKILL)
+        );
         assert!(at(with_fact("Always run `pnpm install` there."), &ctx).is_ok());
+        assert!(at(with_fact("```bash\npnpm lint\n```"), &ctx).is_ok());
+        // Code in a fence and a line of punctuation are no advice, whatever they repeat.
+        assert!(at(with_fact("```text\nKeep it short.\n```"), &ctx).is_ok());
+        assert!(at(with_fact("}"), &ctx).is_ok());
         assert!(
             at(
                 with_fact("## Always run pnpm install from a clean checkout of the PR head"),
@@ -4300,6 +4496,57 @@ mod tests {
             with: format!("Run **pnpm install** only after the lockfile is merged.\n{fact}"),
         }];
         assert!(at(respell, &own).is_ok());
+    }
+
+    #[test]
+    fn a_fence_closes_only_on_its_own_character_at_least_as_long() {
+        let prose = |text: &str| -> Vec<String> { doc_lines(text).map(|(n, _)| n).collect() };
+        assert_eq!(prose("```\n~~~\nhidden\n```\nshown\n"), ["shown"]);
+        assert_eq!(prose("````md\n```\nhidden\n````\nshown\n"), ["shown"]);
+        assert_eq!(
+            prose("```\nhidden\n``` not a closer\nhidden too\n"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_edits_lines_are_read_in_the_fences_of_the_whole_file() {
+        let ctx = indexed(ctx(), &[(SKILL, "- Keep it short.\n")]);
+        let mut fenced = ctx.clone();
+        fenced.frozen[0] = frozen(
+            "AGENTS.md",
+            "# Agents\n\n```text\nold example line\n```\n\nSome prose.\n",
+        );
+        let at = |replace: &str| {
+            let d = ProposalDraft {
+                grounding: ground(GroundingKind::Env, "ARCHESTRA_DREAMER_CURATOR_ISOLATION"),
+                ..draft(
+                    ChangeKind::Rule,
+                    repo_file("AGENTS.md"),
+                    vec![
+                        Edit::Replace {
+                            anchor: "old example line\n".into(),
+                            with: replace.into(),
+                        },
+                        Edit::Append {
+                            text: "Set `ARCHESTRA_DREAMER_CURATOR_ISOLATION` before tests.\n"
+                                .into(),
+                        },
+                    ],
+                )
+            };
+            route(&d, &mut SinkLedger::default(), &fenced)
+        };
+        // Inside the existing example: code, whatever it repeats.
+        assert!(at("Keep it short.\n").is_ok());
+        // A fence the replacement closes leaves what follows it prose.
+        assert_eq!(
+            at("```\nKeep it short.\n```\n"),
+            Err(Rejected::DuplicatesExisting {
+                line: "Keep it short.".into(),
+                file: SKILL.into(),
+            })
+        );
     }
 
     /// Fingerprints and intent keys are stored: the kind's name in their preimage is pinned.
@@ -4830,6 +5077,70 @@ mod tests {
     }
 
     #[test]
+    fn a_personal_handoff_is_its_owners_alone_and_for_a_person() {
+        let mut ctx = handoff_ctx();
+        let mut elsewhere = piece("alice", "2026-12-13", "git@github.com:acme/other.git");
+        elsewhere.evidence = "PRs wait two days for a review by the release owner".into();
+        ctx.citations.insert(key("a3"), elsewhere);
+        if let Some(pieces) = ctx.insights.get_mut(&InsightId("i-1".into())) {
+            pieces.insert(key("a3"));
+        }
+        let mine = TargetRef::PersonalHandoff {
+            owner: owner("alice"),
+        };
+        let alone = |recipient, cited: &[&str]| ProposalDraft {
+            citations: keys(cited),
+            ..handoff(mine.clone(), recipient, slow_review())
+        };
+        let routed = route_handoff(&alone(HandoffOwner::Human, &["a1", "a2"]), &ctx).unwrap();
+        assert_eq!(
+            routed.destination,
+            Destination::PersonalScope {
+                owner: owner("alice")
+            }
+        );
+        assert_eq!(routed.audience, Audience::Personal);
+        // A coding agent needs a repository, and a person's handoff rests on their sessions only.
+        assert_eq!(
+            route_handoff(&alone(HandoffOwner::CodingAgent, &["a1", "a2"]), &ctx),
+            Err(Rejected::CodingAgentNeedsRepo)
+        );
+        assert_eq!(
+            route_handoff(&alone(HandoffOwner::Human, &["a1", "b1"]), &ctx),
+            Err(Rejected::Abstained {
+                abstain: Abstain::ForeignEvidence
+            })
+        );
+        // The issue is the person's: citing a session of another repository changes nothing, and
+        // the team's handoff of the same problem is another issue.
+        let recited =
+            route_handoff(&alone(HandoffOwner::Human, &["a1", "a2", "a3"]), &ctx).unwrap();
+        assert_eq!(recited.intent_key, routed.intent_key);
+        let teams =
+            route_handoff(&handoff(team(), HandoffOwner::Human, slow_review()), &ctx).unwrap();
+        assert_ne!(teams.intent_key, routed.intent_key);
+        // Its dismissal holds by that issue, however it is cited, and not for the team's.
+        ctx.dismissals = vec![DismissedIntent {
+            canonical_repo: None,
+            kind: ChangeKind::Handoff,
+            destination: Some(Destination::PersonalScope {
+                owner: owner("alice"),
+            }),
+            pieces: keyset(&["a1", "a2"]),
+            prompts: None,
+            handoff: Some(DismissedHandoff {
+                issue_key: Some(routed.intent_key.clone()),
+                fingerprint: None,
+            }),
+        }];
+        assert_eq!(
+            route_handoff(&alone(HandoffOwner::Human, &["a1", "a2", "a3"]), &ctx),
+            Err(Rejected::HandoffDismissed)
+        );
+        assert!(route_handoff(&handoff(team(), HandoffOwner::Human, slow_review()), &ctx).is_ok());
+    }
+
+    #[test]
     fn a_handoffs_issue_ignores_only_the_punctuation_that_ends_a_sentence() {
         let ctx = handoff_ctx();
         let issue = |problem: &str| {
@@ -4904,6 +5215,12 @@ mod tests {
             (InsightId("i-early".into()), keyset(&["a1", "a2"])),
             (InsightId("i-late".into()), keyset(&["a3"])),
         ]);
+        // Each time the login had expired: a problem.
+        ctx.insight_problems.extend([
+            (InsightId("i-a".into()), keyset(&["a1", "a2", "a3"])),
+            (InsightId("i-early".into()), keyset(&["a1", "a2"])),
+            (InsightId("i-late".into()), keyset(&["a3"])),
+        ]);
         ctx
     }
 
@@ -4951,6 +5268,105 @@ mod tests {
             ..rule
         };
         assert!(route(&rule, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_rule_acts_on_one_insight_with_any_number_of_its_pieces() {
+        let ctx = three_days_of_alice();
+        let rule = |insights: &[&str], cited: &[&str]| ProposalDraft {
+            citations: keys(cited),
+            target: TargetRef::PersonalRule {
+                owner: owner("alice"),
+            },
+            edits: append("Run `make deploy-login` before a release.\n"),
+            ..own_skill(ChangeKind::Rule, "deploy", insights)
+        };
+        assert!(
+            route(
+                &rule(&["i-a"], &["a1", "a2", "a3"]),
+                &mut SinkLedger::default(),
+                &ctx
+            )
+            .is_ok()
+        );
+        // A personal destination is held to it too, and a repeated id is still one insight.
+        assert_eq!(
+            route(
+                &rule(&["i-early", "i-late"], &["a1", "a2", "a3"]),
+                &mut SinkLedger::default(),
+                &ctx
+            ),
+            Err(Rejected::RuleOfSeveralInsights { count: 2 })
+        );
+        assert!(
+            route(
+                &rule(&["i-early", "i-early"], &["a1", "a2"]),
+                &mut SinkLedger::default(),
+                &ctx
+            )
+            .is_ok()
+        );
+        // A skill may gather the insights of one workflow.
+        let skill = own_skill(
+            ChangeKind::NewSkill,
+            "deploy",
+            &["i-a", "i-early", "i-late"],
+        );
+        assert!(route(&skill, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_rule_or_a_skill_edit_answers_to_a_cited_failure() {
+        let mut ctx = ctx();
+        // Of i-1's pieces only b1 holds a problem; a1 and a2 hold only tasks.
+        ctx.insight_problems = BTreeMap::from([(InsightId("i-1".into()), keyset(&["b1"]))]);
+        let skill_edit = || {
+            draft(
+                ChangeKind::SkillEdit,
+                TargetRef::RepoSkill {
+                    repo: repo(),
+                    skill_path: SKILL.into(),
+                },
+                vec![Edit::Replace {
+                    anchor: "2. Wait for CI.\n".into(),
+                    with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n".into(),
+                }],
+            )
+        };
+        assert!(route(&skill_edit(), &mut SinkLedger::default(), &ctx).is_ok());
+        // Two people's tasks alone codify a habit that already works.
+        let mut tasks_only = ctx.clone();
+        tasks_only.insight_problems = BTreeMap::new();
+        assert_eq!(
+            route(&skill_edit(), &mut SinkLedger::default(), &tasks_only),
+            Err(Rejected::NoProblemCited)
+        );
+        let rule = draft(
+            ChangeKind::Rule,
+            repo_file("AGENTS.md"),
+            append("Run `pnpm enqueue` to merge.\n"),
+        );
+        assert_eq!(
+            route(&rule, &mut SinkLedger::default(), &tasks_only),
+            Err(Rejected::NoProblemCited)
+        );
+        // A problem of an insight the draft does not name does not count.
+        tasks_only.insight_problems = BTreeMap::from([(InsightId("i-n".into()), keyset(&["a1"]))]);
+        assert_eq!(
+            route(&rule, &mut SinkLedger::default(), &tasks_only),
+            Err(Rejected::NoProblemCited)
+        );
+        // A new skill may capture a chore that never failed.
+        let mut chores = three_days_of_alice();
+        chores.insight_problems = BTreeMap::new();
+        assert!(
+            route(
+                &own_skill(ChangeKind::NewSkill, "deploy", &["i-a"]),
+                &mut SinkLedger::default(),
+                &chores
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -5009,5 +5425,52 @@ mod tests {
             route(&team_upper, &mut ledger, &ctx),
             Err(Rejected::SkillAlreadyProposed)
         );
+    }
+    /// Blame asks about a replace's rewritten lines only, from the newest problem it cites.
+    #[test]
+    fn later_edit_plans_the_rewritten_lines_against_the_newest_cited_problem() {
+        let mut ctx = ctx();
+        let replace = ProposalDraft {
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                vec![Edit::Replace {
+                    anchor: "dist/\n".into(),
+                    with: "build/\n".into(),
+                }],
+            )
+        };
+        let plan_of = |d: &ProposalDraft, ctx: &BatchContext| {
+            let routed = route(d, &mut SinkLedger::default(), ctx).unwrap();
+            crate::later_edit::plan(&routed, ctx).unwrap()
+        };
+        let line2 = std::num::NonZeroU32::new(2).unwrap();
+        assert_eq!(
+            plan_of(&replace, &ctx),
+            Some(crate::later_edit::BlamePlan {
+                evidence_day: Day::try_from("2026-12-14").unwrap(),
+                files: vec![crate::later_edit::BlameFile {
+                    path: rp(".gitignore"),
+                    ranges: vec![crate::fit::LineRange {
+                        start: line2,
+                        end: line2
+                    }],
+                }],
+            })
+        );
+        // Only problem pieces date the evidence.
+        ctx.insight_problems = BTreeMap::from([(InsightId("i-1".into()), keyset(&["a1"]))]);
+        assert_eq!(
+            plan_of(&replace, &ctx).map(|p| p.evidence_day),
+            Some(Day::try_from("2026-12-10").unwrap())
+        );
+        let appended = ProposalDraft {
+            edits: append(".worktrees/\n"),
+            ..replace.clone()
+        };
+        assert_eq!(plan_of(&appended, &ctx), None);
+        ctx.insight_problems = BTreeMap::new();
+        assert_eq!(plan_of(&replace, &ctx), None);
     }
 }

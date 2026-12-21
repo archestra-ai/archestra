@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { JEV_SESSION_SPEC } from "@/auto-routing/signals/spec";
 import {
   decisionEndpoint,
   decisionRequestBody,
   normalizeDecisionResponse,
-} from "./decision-providers";
-import { JEV_SESSION_SPEC } from "./spec";
+} from "./providers";
 
 const STATE = { prompt: "Refactor the billing module", tools: "bash\nedit" };
 
@@ -22,7 +22,23 @@ describe("decisionEndpoint", () => {
       provider: "openrouter" as const,
       baseUrl: null,
       model: "typesafe/jev-1.14",
-      url: "https://openrouter.ai/api/alpha/decisions",
+      url: "https://openrouter.ai/api/v1/decisions",
+      header: ["authorization", "Bearer k"],
+      price: null,
+    },
+    {
+      provider: "openrouter" as const,
+      baseUrl: "https://eu.openrouter.ai/api/v1/",
+      model: "openai/gpt-6-luna-decisions",
+      url: "https://eu.openrouter.ai/api/v1/decisions",
+      header: ["authorization", "Bearer k"],
+      price: null,
+    },
+    {
+      provider: "openrouter" as const,
+      baseUrl: "https://openrouter.ai/api",
+      model: "openai/gpt-6-luna-decisions",
+      url: "https://openrouter.ai/api/v1/decisions",
       header: ["authorization", "Bearer k"],
       price: null,
     },

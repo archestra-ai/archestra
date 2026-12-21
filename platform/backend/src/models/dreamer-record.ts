@@ -291,4 +291,5 @@ const fullColumns = {
   ...summaryColumns,
   tasks: schema.dreamerRecordsTable.tasks,
   problems: schema.dreamerRecordsTable.problems,
+  triage: schema.dreamerRecordsTable.triage,
 };

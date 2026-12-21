@@ -20,6 +20,7 @@ enum TargetKind {
     PersonalSkill,
     PersonalRule,
     RepoHandoff,
+    PersonalHandoff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +49,9 @@ impl TargetKind {
             TargetKind::RepoSkill => Some(Selector::SkillPath),
             TargetKind::PersonalSettings => Some(Selector::Path),
             TargetKind::PersonalSkill => Some(Selector::Name),
-            TargetKind::PersonalRule | TargetKind::RepoHandoff => None,
+            TargetKind::PersonalRule | TargetKind::RepoHandoff | TargetKind::PersonalHandoff => {
+                None
+            }
         }
     }
 }
@@ -106,6 +109,7 @@ impl TryFrom<ModelTargetRef> for TargetRef {
             (TargetKind::PersonalSkill, Some(name)) => Ok(TargetRef::PersonalSkill { name }),
             (TargetKind::PersonalRule, _) => Ok(TargetRef::PersonalRule),
             (TargetKind::RepoHandoff, _) => Ok(TargetRef::RepoHandoff),
+            (TargetKind::PersonalHandoff, _) => Ok(TargetRef::PersonalHandoff),
             (kind, None) => Err(format!(
                 "target {} needs a nonblank {}",
                 kind_name(kind),
@@ -130,6 +134,7 @@ fn kind_name(kind: TargetKind) -> &'static str {
         TargetKind::PersonalSkill => "personal_skill",
         TargetKind::PersonalRule => "personal_rule",
         TargetKind::RepoHandoff => "repo_handoff",
+        TargetKind::PersonalHandoff => "personal_handoff",
     }
 }
 
@@ -231,6 +236,10 @@ mod tests {
             Ok(TargetRef::RepoHandoff)
         );
         assert_eq!(
+            target(json!({"kind": "personal_handoff", "name": "", "path": null})),
+            Ok(TargetRef::PersonalHandoff)
+        );
+        assert_eq!(
             target(
                 json!({"kind": "repo_file", "rel_path": "AGENTS.md", "skill_path": "", "path": null, "name": "  "})
             ),
@@ -265,7 +274,7 @@ mod tests {
             json!({"kind": "repo_skill", "rel_path": "AGENTS.md"}),
             json!({"kind": "repo_file", "rel_path": "a.md", "name": "x"}),
             json!({"kind": "personal_rule", "name": "x"}),
-            json!({"kind": "personal_handoff"}),
+            json!({"kind": "personal_handoff", "path": "~/.claude"}),
             json!({"kind": "repo_wiki", "rel_path": "a.md"}),
             json!({"kind": "repo_file", "rel_path": "a.md", "repo": "x"}),
             json!({"kind": "repo_file", "rel_path": 3}),

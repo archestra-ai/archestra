@@ -16,7 +16,10 @@ const SETTINGS: DreamerLocalSettings = {
   thresholds: { minPrompts: 3, minMinutes: 5, insightSessions: 2 },
   defaultThresholds: { minPrompts: 2, minMinutes: 1, insightSessions: 2 },
   defaultWindowDays: 90,
+  decisions: null,
+  personalInstructions: null,
   hasKey: true,
+  hasDecisionKey: false,
 };
 
 const MODELS = [

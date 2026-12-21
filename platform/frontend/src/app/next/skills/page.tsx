@@ -23,6 +23,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SkillVersionHistoryDialog } from "@/app/skills/_parts/skill-version-history-dialog";
 import { useSingleFlight } from "@/app/skills/_parts/use-single-flight";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -65,7 +66,6 @@ import { useStatusFilterCategory } from "@/components/list-filters/status-filter
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
 import { serializeAccess } from "@/components/resource-access-params";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import {
   useHasPermissions,

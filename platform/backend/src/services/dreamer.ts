@@ -950,18 +950,20 @@ async function presentProposals(
 }
 
 /**
- * The order proposals are listed and stepped through: the heaviest first,
- * then the one more pieces support, then by id so the order is the same on
- * every read. Sorted only once presented: the helpers before pair rows with
- * what they decided by index.
+ * The order proposals are listed and stepped through, the dreamer core's
+ * (`review_order`), which the frontend keeps. Sorted only once presented: the
+ * helpers before pair rows with what they decided by index.
  */
 function inReviewOrder(proposals: DreamerProposal[]): DreamerProposal[] {
-  return proposals.toSorted(
-    (a, b) =>
-      b.body.weight - a.body.weight ||
-      b.supportPieces - a.supportPieces ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  const order = dreamerCore.reviewOrder(
+    proposals.map((proposal) => ({
+      id: proposal.id,
+      weight: proposal.body.weight,
+      review_score: proposal.body.decision_score?.review_score ?? null,
+      support_pieces: proposal.supportPieces,
+    })),
   );
+  return order.map((index) => proposals[index]);
 }
 
 /** The caller's personal proposal the `archestra` program applies, when `id` is one. */

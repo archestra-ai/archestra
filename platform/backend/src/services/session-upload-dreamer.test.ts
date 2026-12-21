@@ -1,8 +1,8 @@
 import { gzipSync } from "node:zlib";
 import { minerVersion } from "@archestra/dreamer-rs";
 import { eq } from "drizzle-orm";
-import { HttpResponse, http } from "msw";
-import { vi } from "vitest";
+import { HttpResponse, http, passthrough } from "msw";
+import { onTestFinished, vi } from "vitest";
 import config from "@/config";
 import db, { schema } from "@/database";
 import {
@@ -12,20 +12,33 @@ import {
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
 import { dreamerPromptHash } from "@/models/dreamer-evidence";
+import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
   signedInDevice,
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { test as baseTest, describe, expect } from "@/test";
+import type { TestAccess } from "@/test/access-grants";
 import { publishOver } from "@/test/dreamer-evidence";
 import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
+import {
+  type FakeDecisionReply,
+  startFakeDecisionServer,
+} from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
+import { DreamerDecisionsUnavailable } from "./dreamer-decisions";
+import { dreamerDecisionSpec } from "./dreamer-pipeline/core";
 import { askOf, resolveModel } from "./dreamer-pipeline/run/calls";
-import { mineSession } from "./session-upload-dreamer";
+import {
+  applyMinerAnswers,
+  mineSession,
+  minerRequests,
+} from "./session-upload-dreamer";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
@@ -604,7 +617,544 @@ describe("mineSession", () => {
   });
 });
 
+describe("mineSession with a decision model", () => {
+  test("with no usable decision key, makes no decision call and mines as before", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    // A person's own key never answers for the organization's runs.
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+      { personalKeyOf: owner.userId },
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const tooShort = await upload({ ...owner, prompts: 1 });
+    await mine(tooShort);
+    expect(model.prompts, "below the thresholds, as without triage").toEqual(
+      [],
+    );
+
+    await upload({ ...owner, prompts: 3 });
+    await mine(tooShort);
+
+    expect(decisions.requests).toEqual([]);
+    expect(model.prompts).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.triage).toBeNull();
+  });
+
+  test("triages a piece once, mines it when it has friction, and keeps the triage on its record", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.friction,
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+    await mine(id);
+
+    expect(decisions.requests).toHaveLength(1);
+    expect(model.prompts).toHaveLength(1);
+    // The triage reads what the Miner reads.
+    const asked = decisions.requests[0].body as {
+      state: { transcript: string };
+    };
+    expect(asked.state.transcript).toBe(model.prompts[0]);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks).toMatchObject([{ did: "built the page" }]);
+    expect(record.triage).toMatchObject({
+      provider: "jev",
+      model: "jev-1.16.0",
+      skipThreshold: 0.25,
+      outcome: { kind: "mine" },
+      probabilities: { friction: 0.9, chore: 0.1, sensitive: 0.01 },
+      cost: { inputTokens: 100, outputTokens: 0 },
+    });
+    expect(await decisionTokens(owner.organizationId)).toEqual({
+      input: 100,
+      output: 0,
+    });
+  });
+
+  test("a batch's requests and the answers applied to them reuse the triage", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.friction,
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    const lease = await runLease(owner.organizationId);
+
+    const planned = await minerRequests(id, lease, NEVER);
+    const replanned = await minerRequests(id, lease, NEVER);
+    const [request] = replanned.requests;
+    const applied = await applyMinerAnswers({
+      codingSessionId: id,
+      answers: [
+        {
+          pieceKey: request.pieceKey,
+          inputHash: request.inputHash,
+          evidenceHash: request.evidenceHash,
+          text: '{"tasks": [{"id": "", "did": "built the page"}]}',
+        },
+      ],
+      lease,
+      signal: NEVER,
+    });
+
+    expect(planned.requests).toEqual(replanned.requests);
+    expect(applied.get(request.pieceKey)).toBe("applied");
+    expect(decisions.requests).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.triage?.outcome).toEqual({ kind: "mine" });
+  });
+
+  test("a piece likely private is skipped as the Miner skips one, though it has no signal either", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(owner, { makeSecret, makeLlmProviderApiKey }, () => ({
+      ...ANSWERS.lowSignal,
+      sensitive: 0.7,
+    }));
+    const model = serveModel('{"tasks": []}');
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    expect(model.prompts).toEqual([]);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+    const pieces = await piecesOf(id);
+    expect(pieces.s1).toEqual({
+      checkpoint: null,
+      record: null,
+      skipped: "private",
+    });
+  });
+
+  test("a piece with neither friction nor a chore gets an empty record, with no Miner call, still in the corpus", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+    );
+    const model = serveModel('{"tasks": []}');
+    // One prompt: with triage, the length floor gives way to the triage.
+    const id = await upload({ ...owner, prompts: 1 });
+
+    await mine(id);
+    await mine(id);
+
+    expect(model.prompts).toEqual([]);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record).toMatchObject({ tasks: [], problems: [] });
+    expect(record.triage?.outcome).toEqual({ kind: "low_signal" });
+    const window = await DreamerRecordModel.findCorpusWindow({
+      organizationId: owner.organizationId,
+      since: "2026-01-01",
+    });
+    expect(window).toMatchObject([{ skipped: false, taskOnly: true }]);
+  });
+
+  test("a piece longer than triage reads is mined unasked", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+    );
+    const model = serveModel('{"tasks": [{"id": "", "did": "read the log"}]}');
+    const id = await upload({
+      ...owner,
+      prompts: 3,
+      text: (n) =>
+        `prompt ${n} ${"ł".repeat(dreamerDecisionSpec().triage_max_chars / 2)}`,
+    });
+
+    await mine(id);
+
+    expect(decisions.requests).toEqual([]);
+    expect(model.prompts).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks).toHaveLength(1);
+    expect(record.triage).toMatchObject({
+      outcome: { kind: "oversized" },
+      probabilities: null,
+    });
+  });
+
+  test("a grown piece with findings is mined again, never emptied, though its new part has no signal", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    let answers: TriageAnswers = ANSWERS.friction;
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => answers,
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "t0", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+
+    answers = ANSWERS.lowSignal;
+    await upload({ ...owner, prompts: 5 });
+    await mine(id);
+
+    expect(decisions.requests).toHaveLength(2);
+    expect(model.prompts).toHaveLength(2);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks).toMatchObject([{ id: "t0", did: "built the page" }]);
+  });
+
+  test("a piece with findings that a new Miner reviews from scratch is mined, never emptied, though triage finds no signal", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    let answers: TriageAnswers = ANSWERS.friction;
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => answers,
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+    const [session] = await db
+      .select({ minerState: schema.codingSessionsTable.minerState })
+      .from(schema.codingSessionsTable)
+      .where(eq(schema.codingSessionsTable.id, id));
+    const state = session.minerState;
+    if (!state?.pieces.s1.checkpoint) throw new Error("no checkpoint");
+    state.pieces.s1.checkpoint.miner_version = "an older miner";
+    await CodingSessionModel.saveMinerState({ id, minerState: state });
+
+    answers = ANSWERS.lowSignal;
+    await mine(id);
+
+    expect(decisions.requests).toHaveLength(2);
+    expect(model.prompts).toHaveLength(2);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks).toMatchObject([{ did: "built the page" }]);
+  });
+
+  test("a decision key whose secret cannot be read fails the session, keeping a piece mined below the ordinary thresholds", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.friction,
+    );
+    serveModel('{"tasks": [{"id": "", "did": "built the page"}]}');
+    // One prompt: mined only because triage is on.
+    const id = await upload({ ...owner, prompts: 1 });
+    await mine(id);
+    const before = await db.select().from(schema.dreamerRecordsTable);
+    expect(before).toHaveLength(1);
+    const piecesBefore = await piecesOf(id);
+
+    await unreadableDecisionKey(owner, { makeSecret, makeLlmProviderApiKey });
+
+    await expect(mine(id)).rejects.toThrow(DreamerDecisionsUnavailable);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual(before);
+    expect(await piecesOf(id)).toEqual(piecesBefore);
+  });
+
+  test("a decision key shared with a team only, not the whole organization, is never asked", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeTeam,
+  }) => {
+    const team = await makeTeam(owner.organizationId, owner.userId);
+    // Saved before its grant narrowed: each run checks it again.
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+      { access: { teams: [team.id] } },
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    expect(decisions.requests).toEqual([]);
+    expect(model.prompts).toHaveLength(1);
+  });
+
+  test("a stopped worker's batch planning makes no triage call", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const decisions = await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      () => ANSWERS.lowSignal,
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    const lease = await runLease(owner.organizationId);
+
+    await expect(
+      minerRequests(id, lease, AbortSignal.abort()),
+    ).rejects.toThrow();
+
+    expect(decisions.requests).toEqual([]);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+  });
+
+  test("a malformed answer mines the piece", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(
+      owner,
+      { makeSecret, makeLlmProviderApiKey },
+      // Out of range: never read as below the threshold.
+      () => ({ ...ANSWERS.lowSignal, friction: 1.5 }),
+    );
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.triage).toMatchObject({
+      outcome: { kind: "unanswered", reason: "invalid_response" },
+      probabilities: null,
+    });
+  });
+
+  test("a rejected call mines the piece and keeps why", async ({
+    owner,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await serveDecisions(owner, { makeSecret, makeLlmProviderApiKey }, () => ({
+      kind: "json",
+      status: 400,
+      body: {
+        error: { code: 400, message: "Model test/missing does not exist" },
+      },
+    }));
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.triage).toMatchObject({
+      outcome: {
+        kind: "unanswered",
+        reason: "http",
+        status: 400,
+        detail: "Model test/missing does not exist",
+      },
+      probabilities: null,
+    });
+  });
+});
+
 // === helpers ===
+
+const NEVER = new AbortController().signal;
+
+type TriageAnswers = { friction: number; chore: number; sensitive: number };
+
+const ANSWERS = {
+  friction: { friction: 0.9, chore: 0.1, sensitive: 0.01 },
+  lowSignal: { friction: 0.05, chore: 0.05, sensitive: 0.01 },
+} satisfies Record<string, TriageAnswers>;
+
+/**
+ * The organization's decision key, a Jev key on a fake decision endpoint
+ * answering each triage with `answer()` (or replying it as is); with `personalKeyOf`, a key of that
+ * person instead, which Dreamer must not use.
+ */
+async function serveDecisions(
+  owner: { organizationId: string },
+  fixtures: {
+    makeSecret: (input: {
+      secret: Record<string, string>;
+    }) => Promise<{ id: string }>;
+    makeLlmProviderApiKey: (
+      organizationId: string,
+      secretId: string,
+      input: {
+        provider: "jev";
+        baseUrl: string;
+        userId?: string;
+        access?: TestAccess;
+      },
+    ) => Promise<{ id: string }>;
+  },
+  answer: () => TriageAnswers | FakeDecisionReply,
+  options: { personalKeyOf?: string; access?: TestAccess } = {},
+) {
+  const decisions = await startFakeDecisionServer(() => {
+    const answered = answer();
+    if ("kind" in answered) return answered;
+    return {
+      kind: "json",
+      status: 200,
+      body: {
+        model: "jev-1.16.0",
+        answers: Object.fromEntries(
+          Object.entries(answered).map(([name, noul]) => [
+            name,
+            { type: "noul", noul },
+          ]),
+        ),
+        usage: { input_tokens: 100, output_tokens: 0, cost: 0.000004 },
+      },
+    };
+  });
+  onTestFinished(decisions.close);
+  // The fake is a real server: let MSW pass its requests through.
+  server.use(
+    http.all(
+      ({ request }) => request.url.startsWith(decisions.origin),
+      () => passthrough(),
+    ),
+  );
+  // Each test its own secret: the decision breaker keys on it.
+  const secret = await fixtures.makeSecret({
+    secret: { apiKey: `jev-${crypto.randomUUID()}` },
+  });
+  const key = await fixtures.makeLlmProviderApiKey(
+    owner.organizationId,
+    secret.id,
+    {
+      provider: "jev",
+      baseUrl: `${decisions.origin}/v1/systemone`,
+      ...(options.personalKeyOf ? { userId: options.personalKeyOf } : {}),
+      ...(options.access ? { access: options.access } : {}),
+    },
+  );
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId: owner.organizationId,
+    instructions: null,
+    decisionLlmApiKeyId: key.id,
+    decisionModelId: null,
+  });
+  return decisions;
+}
+
+/**
+ * Point the organization's decisions at a Jev key whose secret cannot be
+ * read: stored, but not decryptable, as after a botched key rotation.
+ */
+async function unreadableDecisionKey(
+  owner: { organizationId: string },
+  fixtures: {
+    makeSecret: (input: {
+      secret: Record<string, string>;
+    }) => Promise<{ id: string }>;
+    makeLlmProviderApiKey: (
+      organizationId: string,
+      secretId: string,
+      input: { provider: "jev" },
+    ) => Promise<{ id: string }>;
+  },
+) {
+  const secret = await fixtures.makeSecret({
+    secret: { apiKey: `jev-${crypto.randomUUID()}` },
+  });
+  await db
+    .update(schema.secretsTable)
+    .set({ secret: { __encrypted: "v1:not-a-ciphertext" } })
+    .where(eq(schema.secretsTable.id, secret.id));
+  const key = await fixtures.makeLlmProviderApiKey(
+    owner.organizationId,
+    secret.id,
+    { provider: "jev" },
+  );
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId: owner.organizationId,
+    instructions: null,
+    decisionLlmApiKeyId: key.id,
+    decisionModelId: null,
+  });
+}
+
+/** A claimed run of the organization, as a batch plans its requests under. */
+async function runLease(organizationId: string) {
+  const run = await DreamerRunModel.create({
+    organizationId,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  const claimed = await DreamerRunModel.claim(run.id);
+  if (!claimed) throw new Error("the run was not claimed");
+  return { id: run.id, claim: claimed.claim };
+}
+
+async function piecesOf(codingSessionId: string) {
+  const [session] = await db
+    .select({ minerState: schema.codingSessionsTable.minerState })
+    .from(schema.codingSessionsTable)
+    .where(eq(schema.codingSessionsTable.id, codingSessionId));
+  return session.minerState?.pieces ?? {};
+}
+
+/** The decision tokens the organization's runs counted, summed. */
+async function decisionTokens(organizationId: string) {
+  const runs = await db
+    .select({ stageTokens: schema.dreamerRunsTable.stageTokens })
+    .from(schema.dreamerRunsTable)
+    .where(eq(schema.dreamerRunsTable.organizationId, organizationId));
+  return runs.reduce(
+    (sum, { stageTokens }) => ({
+      input: sum.input + (stageTokens?.decision?.input ?? 0),
+      output: sum.output + (stageTokens?.decision?.output ?? 0),
+    }),
+    { input: 0, output: 0 },
+  );
+}
 
 /** The Miner's checkpoint of piece `s1` of the session. */
 async function checkpointOf(codingSessionId: string) {

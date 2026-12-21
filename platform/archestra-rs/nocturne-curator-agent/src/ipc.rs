@@ -368,18 +368,20 @@ pub struct ResolveTargetArgs {
 pub enum ResolveTargetResult {
     Resolved {
         destination: String,
-        /// The target's text at the pinned commit; edits anchor on it.
-        base_text: String,
+        /// The target's text at the pinned commit; edits anchor on it. Empty for a new file;
+        /// `None` for a personal file whose text the host has not got, so only appends fit.
+        base_text: Option<String>,
         base_hash: String,
-        /// `T`: estimated tokens of `base_text`.
-        base_tokens: u32,
+        /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
+        base_tokens: Option<u32>,
         /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
         /// config.
         context_cap_tokens: Option<u32>,
         /// How many tokens the change may insert or rewrite; deletions cost nothing.
         remaining_budget_tokens: u32,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
-        remaining_growth_tokens: u32,
+        /// `None` when it rests on the unknown size of an unread file.
+        remaining_growth_tokens: Option<u32>,
         /// A personal file's only, when its person's program sent it: when the file last
         /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
         /// after the evidence, never a reason to reject.

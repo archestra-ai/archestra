@@ -1029,60 +1029,15 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
 }
 
 #[test]
-fn the_check_asks_the_deployment_what_it_offers_and_serves() {
+fn the_check_asks_the_deployment_what_it_offers() {
     let world = World::new();
     let home = world.computer.home();
     let check = snapshot::check(&home, &world.mock.base_url);
     assert!(check.reachable);
-    assert_eq!(check.update, None);
     assert_eq!(
         check.offered.as_deref(),
         Some(&["claude-code".to_owned(), "pi".to_owned()][..])
     );
-
-    // Another program than the one installed: the update that waits.
-    let program = archestra_desktop::layout::program_path(&home);
-    std::fs::create_dir_all(program.parent().expect("bin")).expect("bin");
-    std::fs::write(&program, b"the installed program").expect("program");
-    let mut served = manifest();
-    served["programVersion"] = json!("9.9.9");
-    served["programSha256"] = json!("a".repeat(64));
-    world.mock.set_manifest(served);
-    // A file that does not start cannot say its version: it may be newer,
-    // so it is no reason to update.
-    assert_eq!(snapshot::check(&home, &world.mock.base_url).update, None);
-
-    // The installed program names no version (`--version` is unknown to
-    // it): it is from before it, so every program that names one is newer.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&program, "#!/bin/sh\nexit 2\n").expect("program");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        let found = snapshot::check(&home, &world.mock.base_url).update;
-        assert_eq!(
-            found.as_ref().and_then(|update| update.version.as_deref()),
-            Some("9.9.9")
-        );
-        assert_eq!(found.map(|update| update.sha256), Some("a".repeat(64)));
-    }
-
-    // An installed program of a newer version stays: what an older one is
-    // served is no update.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&program, "#!/bin/sh\necho 'archestra 99.0.0'\n").expect("program");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        assert_eq!(snapshot::check(&home, &world.mock.base_url).update, None);
-        std::fs::write(&program, "#!/bin/sh\necho 'archestra 9.9.9'\n").expect("program");
-        // The same version with other bytes is another build: an update.
-        assert!(
-            snapshot::check(&home, &world.mock.base_url)
-                .update
-                .is_some()
-        );
-    }
 
     // An Archestra from before the command answers: it is there, and its
     // Connect page sets up each app.
@@ -1090,7 +1045,6 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
         world.mock.set_no_manifest(before_the_program);
         let check = snapshot::check(&home, &world.mock.base_url);
         assert!(check.reachable);
-        assert_eq!(check.update, None);
         assert_eq!(check.offered.as_deref(), Some(&[][..]));
         assert_eq!(
             check.page_only.len(),
@@ -1111,155 +1065,38 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
     assert_eq!(check.offered, None);
 
     // A manifest of a newer format: what the deployment offers is not
-    // known, but the program it serves comes from its own route, so the
-    // tray icon gets the update that reads the new format.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&program, "#!/bin/sh\necho 'archestra 0.0.1'\n").expect("program");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        let mut newer = manifest();
-        newer["format"] = json!(99);
-        newer["programVersion"] = json!("9.9.9");
-        newer["programSha256"] = json!("b".repeat(64));
-        world.mock.set_manifest(newer);
-        let check = snapshot::check(&home, &world.mock.base_url);
-        assert!(check.reachable);
-        assert_eq!(check.offered, None);
-        assert_eq!(
-            check.update.map(|update| update.sha256),
-            Some("b".repeat(64))
-        );
-    }
+    // known until `archestra` in the background updates the program.
+    let mut newer = manifest();
+    newer["format"] = json!(99);
+    world.mock.set_manifest(newer);
+    let check = snapshot::check(&home, &world.mock.base_url);
+    assert!(check.reachable);
+    assert_eq!(check.offered, None);
 }
 
-/// An icon of a deployment: the one that the deployment's own tests write
-/// for this program, else the icon of the program with other pixels.
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn brand_icon() -> Vec<u8> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if let Ok(icon) = std::fs::read(folder.join("tests/fixtures/brand-icon.ico")) {
-        return icon;
-    }
-    another_icon(0x40)
-}
-
-/// The icon of the program with the first row of its first image in
-/// another colour: another file with the same images.
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn another_icon(blue: u8) -> Vec<u8> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut icon = std::fs::read(folder.join("assets/archestra.ico")).expect("the icon");
-    let offset = u32::from_le_bytes(icon[18..22].try_into().expect("offset")) as usize;
-    icon[offset + 40] = blue;
-    icon
-}
-
-// The deployment's name and icon are shown where there is a tray icon.
+// A deployment that still names its icon and its own name in the manifest:
+// the check asks for no icon and keeps none. The program shows Archestra.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
-fn the_check_takes_the_name_and_the_icon_of_the_deployment() {
-    use archestra_desktop::program::sha256_hex;
-    use archestra_desktop::tray::brand::{self, Brand};
-
+fn the_check_takes_no_icon_of_the_deployment() {
     let world = World::new().connected();
     let home = world.computer.home();
-    let current = || {
-        contexts::load(&home)
-            .ready()
-            .expect("contexts")
-            .current()
-            .cloned()
-            .expect("the current context")
-    };
-    let context = current();
-    let path = brand::icon_path(&home, &context, false);
-    let dark_path = brand::icon_path(&home, &context, true);
-    assert!(path.ends_with(format!("contexts/{}/icon.ico", context.id)));
-    assert!(dark_path.ends_with(format!("contexts/{}/icon-dark.ico", context.id)));
-    let check = || assert!(snapshot::check(&home, &world.mock.base_url).reachable);
-    let serve = |name: &str, icon: Value| {
-        let mut served = manifest();
-        served["appName"] = json!(name);
-        served["icon"] = icon;
-        world.mock.set_manifest(served);
-    };
+    let mut served = manifest();
+    served["appName"] = json!("Acme AI");
+    served["icon"] = json!({ "sha256": "ab".repeat(32), "darkSha256": "cd".repeat(32) });
+    world.mock.set_manifest(served);
 
-    // A deployment that names no icon: nothing is asked for or stored.
-    check();
+    assert!(snapshot::check(&home, &world.mock.base_url).reachable);
     assert!(world.mock.icon_requests().is_empty());
-    assert_eq!(Brand::read(&home).icon, None);
-
-    // What the deployment's own tests write as its icon is one that the
-    // tray icon can show.
-    let icon = brand_icon();
-    assert!(brand::usable(&icon), "the icon of the deployment");
-    let dark = another_icon(0x80);
-    world.mock.serve_icons(Some(&icon), Some(&dark));
-    serve(
-        "Acme AI",
-        json!({ "sha256": sha256_hex(&icon), "darkSha256": sha256_hex(&dark) }),
-    );
-    check();
-    assert_eq!(world.mock.icon_requests(), ["", "theme=dark"]);
-    assert_eq!(std::fs::read(&path).expect("the icon"), icon);
-    assert_eq!(std::fs::read(&dark_path).expect("the dark icon"), dark);
-    // The name of the product follows the manifest too.
-    assert_eq!(current().app_name.as_deref(), Some("Acme AI"));
-    let shown = Brand::read(&home);
-    assert_eq!(shown.name, "Acme AI");
-    assert_eq!(*shown.ico(false), icon);
-    assert_eq!(*shown.ico(true), dark);
-    // The stored files are the ones that the manifest names: no request.
-    check();
-    assert_eq!(world.mock.icon_requests().len(), 2);
-
-    // Another file than the manifest names, a file that is no icon, one
-    // that is too large, no file, and a deployment that does not answer:
-    // what is stored stays.
-    let newer = another_icon(0xc0);
-    let not_an_icon = b"not an icon".to_vec();
-    let large = vec![0u8; brand::MAX_ICON_LEN + 1];
-    for (served, named) in [
-        (Some(&dark), &newer),
-        (Some(&not_an_icon), &not_an_icon),
-        (Some(&large), &large),
-        (None, &newer),
-    ] {
-        world
-            .mock
-            .serve_icons(served.map(Vec::as_slice), Some(&dark));
-        serve(
-            "Acme AI",
-            json!({ "sha256": sha256_hex(named), "darkSha256": sha256_hex(&dark) }),
-        );
-        check();
-        assert_eq!(std::fs::read(&path).expect("the icon"), icon);
-    }
-    assert_eq!(world.mock.icon_requests().len(), 6);
-    world.mock.set_no_manifest(true);
-    check();
-    assert_eq!(std::fs::read(&path).expect("the icon"), icon);
-    assert_eq!(std::fs::read(&dark_path).expect("the dark icon"), dark);
-
-    // A new icon, and none for dark surfaces any more.
-    world.mock.serve_icons(Some(&newer), None);
-    serve(
-        "Acme AI",
-        json!({ "sha256": sha256_hex(&newer), "darkSha256": null }),
-    );
-    check();
-    assert_eq!(std::fs::read(&path).expect("the icon"), newer);
-    assert!(!dark_path.exists());
-    assert_eq!(*Brand::read(&home).ico(true), newer);
-
-    // No icon any more: the stored file goes, and the tray icon shows the
-    // one of the program. The name went back too.
-    serve("Archestra", Value::Null);
-    check();
-    assert!(!path.exists());
-    let shown = Brand::read(&home);
-    assert_eq!((shown.name.as_str(), shown.icon), ("Archestra", None));
+    let context = contexts::load(&home)
+        .ready()
+        .expect("contexts")
+        .current()
+        .cloned()
+        .expect("the current context");
+    let folder = context.folder(&home);
+    assert!(!folder.join("icon.ico").exists());
+    assert!(!folder.join("icon-dark.ico").exists());
 }
 
 /// Runs `archestra link` as the command line does.

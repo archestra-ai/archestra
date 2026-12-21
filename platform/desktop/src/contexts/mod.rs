@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, Offer, load, same_address, save};
 
-use crate::bridge::autostart::{self, Status};
+use crate::agent::autostart::{self, Status};
 use crate::bridge::remove::{self, DeviceRemoval};
 use crate::connect::apps::{APPS, App};
 use crate::connect::commands::Exit;
@@ -188,13 +188,13 @@ impl BridgeControl for OsBridge {
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
         crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
-        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
-        if os.running {
+        // An older program's agent does not count: this start retires it.
+        if autostart::agent_runs_at(home).map_err(|error| error.to_string())? {
             return Ok(());
         }
-        // With the config file of before contexts, it follows the contexts.
-        autostart::start_at(home, &layout::bridge_config_path(home))
-            .map_err(|error| error.to_string())
+        // With no config file of its own, the MCP bridge follows the
+        // contexts.
+        autostart::start_at(home, None).map_err(|error| error.to_string())
     }
 }
 
@@ -788,35 +788,21 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
     line::note(contexts, manifest);
 }
 
-/// The context of the deployment at `base_url`, with the contexts, for
-/// what a check keeps of it. `None` on a computer from before contexts
-/// too: its contexts are worked out from the files of before, with another
-/// id at each read. They have no folder to keep a file in, and a check does
-/// not write them: the commands that add or connect a context do.
-fn stored_context(home: &Path, base_url: &str) -> Option<(Contexts, Context)> {
+/// The context of the deployment at `base_url`, for what a check keeps of
+/// it. `None` on a computer from before contexts too: its contexts are
+/// worked out from the files of before, with another id at each read. They
+/// have no folder to keep a file in.
+fn stored_context(home: &Path, base_url: &str) -> Option<Context> {
     let contexts = load(home).ready().ok().filter(Contexts::is_stored)?;
-    let context = contexts.by_address(base_url).cloned()?;
-    Some((contexts, context))
+    contexts.by_address(base_url).cloned()
 }
 
-/// Records what the deployment at `base_url` says now, for the menu of the
-/// tray icon: its product name, and what it offers this computer. `true`:
-/// one of them was another, and was written. The contexts are written for
-/// another name only: what it offers has a file of its own. An address that
+/// Records what the deployment at `base_url` offers this computer now, for
+/// the menu of the tray icon. `true`: it was another offer, and was written.
+/// It has a file of its own: the contexts are not written. An address that
 /// is no stored context records nothing ([`stored_context`]).
-pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -> io::Result<bool> {
-    let Some((mut contexts, context)) = stored_context(home, base_url) else {
-        return Ok(false);
-    };
-    let kept = context.keep_offer(home, offer)?;
-    if context.app_name.as_deref() == Some(app_name) {
-        return Ok(kept);
-    }
-    if let Some(context) = contexts.by_id_mut(&context.id) {
-        context.app_name = Some(app_name.to_owned());
-    }
-    save(home, &contexts)?;
-    Ok(true)
+pub fn note_answer(home: &Path, base_url: &str, offer: &Offer) -> io::Result<bool> {
+    stored_context(home, base_url).map_or(Ok(false), |context| context.keep_offer(home, offer))
 }
 
 /// Records that the deployment at `base_url` answered with no manifest at
@@ -824,15 +810,13 @@ pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -
 /// stands ([`Context::note_no_manifest`]). An address that is no stored
 /// context has nothing that stands.
 pub fn note_no_manifest(home: &Path, base_url: &str, now: u64) -> io::Result<bool> {
-    stored_context(home, base_url).map_or(Ok(false), |(_, context)| {
-        context.note_no_manifest(home, now)
-    })
+    stored_context(home, base_url).map_or(Ok(false), |context| context.note_no_manifest(home, now))
 }
 
 /// Records that the deployment at `base_url` did not answer, or not in a
 /// format that this program reads ([`Context::note_no_answer`]).
 pub fn note_no_answer(home: &Path, base_url: &str) -> io::Result<()> {
-    stored_context(home, base_url).map_or(Ok(()), |(_, context)| context.note_no_answer(home))
+    stored_context(home, base_url).map_or(Ok(()), |context| context.note_no_answer(home))
 }
 
 /// `name` can be the name of a context. `own`: the id of the context that
@@ -1190,10 +1174,9 @@ mod tests {
         assert_eq!(offer_of("acme"), Some(filled.clone()));
         assert_eq!(offer_of("staging"), None);
 
-        // The same answer again writes nothing; another one is kept, with
-        // the name of the product.
+        // The same answer again writes nothing; another one is kept.
         let url = "https://acme.example.com";
-        assert!(!note_answer(home.path(), url, "Acme AI", &filled).expect("noted"));
+        assert!(!note_answer(home.path(), url, &filled).expect("noted"));
         let now = Offer::of(&manifest(true));
         // The contexts are not written for it: a switch that another
         // process makes meanwhile stays.
@@ -1201,24 +1184,17 @@ mod tests {
         let before = fs::read(&path).expect("contexts");
         // A run that loaded the contexts before, and saves them after.
         let held = load(home.path()).ready().expect("contexts");
-        assert!(note_answer(home.path(), url, "Acme AI", &now).expect("noted"));
+        assert!(note_answer(home.path(), url, &now).expect("noted"));
         assert_eq!(fs::read(&path).expect("contexts"), before);
         save(home.path(), &held).expect("saved");
         assert_eq!(offer_of("acme"), Some(now.clone()), "the newer one stays");
-        assert_eq!(offer_of("acme"), Some(now.clone()));
-        assert!(note_answer(home.path(), url, "Acme", &now).expect("noted"));
+        assert!(!note_answer(home.path(), url, &now).expect("noted"));
         let stored = load(home.path()).ready().expect("contexts");
-        assert_eq!(
-            stored.by_id(&acme).expect("acme").app_name.as_deref(),
-            Some("Acme")
-        );
         // The current context and the other contexts stay as they are, and
         // an address that is no context keeps nothing.
         assert_eq!(stored.current.as_deref(), Some(acme.as_str()));
         assert_eq!(offer_of("staging"), None);
-        assert!(
-            !note_answer(home.path(), "https://other.example.com", "Acme", &now).expect("noted")
-        );
+        assert!(!note_answer(home.path(), "https://other.example.com", &now).expect("noted"));
     }
 
     /// A deployment that gave a manifest before, and answers with none now:
@@ -1247,7 +1223,7 @@ mod tests {
         assert_eq!(file(), "");
 
         let said = Offer::of(&manifest(true));
-        note_answer(home.path(), url, "Acme AI", &said).expect("noted");
+        note_answer(home.path(), url, &said).expect("noted");
         assert!(stands(1_000));
         assert!(file().contains("\"since\": 1000"), "{}", file());
         for now in [1_060, 1_120, 1_180, 1_240, 1_299] {
@@ -1257,7 +1233,7 @@ mod tests {
         note_no_answer(home.path(), url).expect("noted");
         assert!(!file().contains("noManifest"));
         assert!(stands(1_300));
-        note_answer(home.path(), url, "Acme AI", &said).expect("noted");
+        note_answer(home.path(), url, &said).expect("noted");
         assert!(!file().contains("noManifest"));
         // A clock that went back starts the time again.
         assert!(stands(2_000));

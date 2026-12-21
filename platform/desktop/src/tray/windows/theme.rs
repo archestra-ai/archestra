@@ -167,13 +167,6 @@ pub(super) fn current() -> Look {
     Look::choose(apps_use_light_theme(), high_contrast())
 }
 
-/// The taskbar, with the notification area and the notifications, is dark:
-/// the person's choice for Windows itself, which is not the one for apps.
-/// High contrast is not dark: its colours are its own.
-pub(super) fn taskbar_is_dark() -> bool {
-    personalize("SystemUsesLightTheme") == Some(0) && !high_contrast()
-}
-
 /// The choice of light or dark for apps. `None`: not set.
 fn apps_use_light_theme() -> Option<u32> {
     personalize("AppsUseLightTheme")

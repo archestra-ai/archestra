@@ -248,7 +248,11 @@ impl ScopeHost {
                 let result = match &receipt {
                     Receipt::File(resolved) => ResolveTargetResult::Resolved {
                         destination: resolved.destination.to_string(),
-                        base_text: resolved.base.text().to_owned(),
+                        base_text: match &resolved.base {
+                            sink::Base::Existing { text, .. } => Some(text.clone()),
+                            sink::Base::New => Some(String::new()),
+                            sink::Base::Unread => None,
+                        },
                         base_hash: match &resolved.base {
                             sink::Base::Existing { hash, .. } => hash.0.clone(),
                             sink::Base::New | sink::Base::Unread => String::new(),

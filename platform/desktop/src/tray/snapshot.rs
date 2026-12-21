@@ -13,8 +13,6 @@ use super::model::{
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
-use crate::bridge::Update;
-use crate::bridge::control_plane::ServedProgram;
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
@@ -66,10 +64,6 @@ pub struct Check {
     pub base_url: String,
     /// It answered.
     pub reachable: bool,
-    /// The program that it serves is an update of the one in
-    /// `~/.archestra/bin` ([`update::update_of`]): the tray icon installs it
-    /// by itself ([`super::actions::update_due`]).
-    pub update: Option<Update>,
     /// The apps that it lets this program connect. `None`: not known.
     pub offered: Option<Vec<String>>,
     /// The apps that it shows on its Connect page and has no plan for.
@@ -89,7 +83,6 @@ impl Check {
         Self {
             base_url: base_url.to_owned(),
             reachable: false,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
@@ -99,11 +92,11 @@ impl Check {
     }
 
     /// The Archestra at `base_url` answered with `manifest`. What it
-    /// offers is kept in its context ([`note_answer`]). With no update and
-    /// no proposals: [`check`] asks for them.
+    /// offers is kept in its context ([`note_answer`]). With no proposals:
+    /// [`check`] asks for them.
     fn answered(home: &Path, base_url: &str, manifest: &manifest::Manifest) -> Self {
         let offer = Offer::of(manifest);
-        note_answer(home, base_url, &manifest.app_name, &offer);
+        note_answer(home, base_url, &offer);
         Self {
             reachable: true,
             offered: Some(offer.apps),
@@ -211,21 +204,10 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         return unreachable;
     };
     match runtime.block_on(manifest::fetch(&remote)) {
-        Ok(manifest) => {
-            let check = Check::answered(home, base_url, &manifest);
-            #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-            runtime.block_on(follow_brand(home, &remote, &manifest));
-            let served = manifest.program_sha256.map(|sha256| ServedProgram {
-                version: manifest.program_version,
-                sha256,
-                auto_update: false,
-            });
-            Check {
-                update: update::update_of(served, update::Own::installed(home).as_ref()),
-                proposals: proposals(home, base_url),
-                ..check
-            }
-        }
+        Ok(manifest) => Check {
+            proposals: proposals(home, base_url),
+            ..Check::answered(home, base_url, &manifest)
+        },
         Err(ManifestError::Remote(_)) => {
             note_no_answer(home, base_url);
             unreachable
@@ -237,20 +219,11 @@ pub fn check(home: &Path, base_url: &str) -> Check {
             Check::answered_no_manifest(home, base_url, now)
         }
         // It answered, and needs a newer program: what it offers is not
-        // known until the update. The program it serves comes from its own
-        // route, which every Archestra from 1.6.0 on has, so the tray icon
-        // gets the update that reads the new format.
+        // known until `archestra` in the background updates the program.
         Err(ManifestError::NewerFormat { .. }) => {
             note_no_answer(home, base_url);
-            let served = crate::bridge::http_client().ok().and_then(|http| {
-                runtime
-                    .block_on(update::served_program(&http, base_url))
-                    .ok()
-                    .flatten()
-            });
             Check {
                 reachable: true,
-                update: update::update_of(served, update::Own::installed(home).as_ref()),
                 ..unreachable
             }
         }
@@ -336,12 +309,12 @@ pub fn offers_credential(base_url: &str) -> Option<bool> {
     }
 }
 
-/// Keeps what the Archestra at `base_url` answered in its context: its
-/// product name, and what it offers this computer. The menu reads both
-/// from there, so it has them at the next start of the tray icon, after a
-/// switch back to this Archestra, and while this Archestra does not answer.
-fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) {
-    if let Err(error) = contexts::note_answer(home, base_url, app_name, offer) {
+/// Keeps what the Archestra at `base_url` offers this computer in its
+/// context. The menu reads it from there, so it has it at the next start of
+/// the tray icon, after a switch back to this Archestra, and while this
+/// Archestra does not answer.
+fn note_answer(home: &Path, base_url: &str, offer: &Offer) {
+    if let Err(error) = contexts::note_answer(home, base_url, offer) {
         tracing::warn!(%error, "what the deployment answered was not recorded");
     }
 }
@@ -352,20 +325,6 @@ fn note_no_answer(home: &Path, base_url: &str) {
     if let Err(error) = contexts::note_no_answer(home, base_url) {
         tracing::warn!(%error, "a check with no answer was not recorded");
     }
-}
-
-/// Takes the icon of the deployment from its manifest into the folder of
-/// its context ([`super::brand`]). The tray icon reads it again by itself.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-async fn follow_brand(home: &Path, remote: &Remote, manifest: &manifest::Manifest) {
-    let context = contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.by_address(remote.base_url()).cloned());
-    let Some(context) = context else {
-        return;
-    };
-    super::brand::follow_manifest(home, &context, remote, manifest.icon.as_ref()).await;
 }
 
 /// What an app said of its setup ([`ask`]). Asking may take seconds, so
@@ -445,12 +404,10 @@ pub fn read(sources: &Sources<'_>) -> State {
         Ok(listed) => listed,
         Err(error) => {
             return State {
-                product: PRODUCT.to_owned(),
                 contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
                 reach: Reach::Unknown,
                 apps: Vec::new(),
                 bridge: Bridge::NotLinked,
-                updating: runs.updating(),
                 switching: runs.switching(),
                 busy: runs.busy(),
                 sessions: None,
@@ -484,9 +441,6 @@ pub fn read(sources: &Sources<'_>) -> State {
     );
     let bridge = bridge(home, current, sources);
     let mut state = State {
-        product: current
-            .and_then(|current| current.app_name.clone())
-            .unwrap_or_else(|| PRODUCT.to_owned()),
         contexts: Contexts::Ready(
             listed
                 .iter()
@@ -504,7 +458,6 @@ pub fn read(sources: &Sources<'_>) -> State {
             sources.runs,
         ),
         bridge,
-        updating: runs.updating(),
         switching: runs.switching(),
         busy: runs.busy(),
         sessions: sessions(home, runs),
@@ -626,7 +579,7 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
         Err(error) => {
             let state = State {
                 contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
-                ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+                ..blank(Reach::Unknown, Vec::new())
             };
             return Face {
                 tooltip: super::model::tooltip(&state),
@@ -668,10 +621,6 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
                 && !has_credential(home, &current.base_url)
         });
     let state = blank(
-        current
-            .as_ref()
-            .and_then(|current| current.app_name.clone())
-            .unwrap_or_else(|| PRODUCT.to_owned()),
         reach_of(check, signed_out),
         current
             .into_iter()
@@ -689,7 +638,7 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
     {
         let shown = lines.first().map(ContextLine::shown).unwrap_or_default();
         return Face {
-            tooltip: format!("{}\nNot connected to {shown}", state.product),
+            tooltip: format!("{PRODUCT}\nNot connected to {shown}"),
             health: Health::NotConnected,
             faded: false,
         };
@@ -727,7 +676,6 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
                 host_run: runs.host(),
                 host_failure: runs.host_failure(),
                 ..blank(
-                    PRODUCT.to_owned(),
                     reach,
                     listed
                         .iter()
@@ -744,7 +692,7 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
         Err(error) => State {
             contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
             busy: !runs.idle(),
-            ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+            ..blank(Reach::Unknown, Vec::new())
         },
     };
     super::model::hosts_view(&state, &sign_ins(home))
@@ -765,14 +713,12 @@ fn sign_ins(home: &Path) -> super::model::SignIns {
 }
 
 /// A state with the connection only: what [`face`] needs.
-fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
+fn blank(reach: Reach, contexts: Vec<ContextLine>) -> State {
     State {
-        product,
         reach,
         contexts: Contexts::Ready(contexts),
         apps: Vec::new(),
         bridge: Bridge::NotLinked,
-        updating: false,
         switching: false,
         busy: false,
         sessions: None,
@@ -1063,7 +1009,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
         tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
-        crate::bridge::autostart::Status { running: false }
+        crate::agent::autostart::Status { running: false }
     });
     if !status.running {
         return Bridge::Stopped;
@@ -1116,7 +1062,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::bridge::autostart::Status;
+    use crate::agent::autostart::Status;
 
     /// A failure of a client is old news once its setup was written after it,
     /// or a run of all clients went well after it.
@@ -1127,23 +1073,21 @@ mod tests {
         let runs = Runs::default();
         let failed = runs.statuses().put(
             "claude-code",
-            RunStatus::connect(Some(("claude-code", "Claude Code")), "Acme AI"),
+            RunStatus::connect(Some(("claude-code", "Claude Code"))),
         );
         failed.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
         assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
         std::thread::sleep(Duration::from_millis(20));
         // A run of all clients that failed after it says nothing of it.
-        let all = runs
-            .statuses()
-            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        let all = runs.statuses().put(NO_APP, RunStatus::connect(None));
         all.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -1152,12 +1096,10 @@ mod tests {
         runs.note_shared_success(std::time::SystemTime::now());
         assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
         // A later run of all clients that fails does not bring it back.
-        let again = runs
-            .statuses()
-            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        let again = runs.statuses().put(NO_APP, RunStatus::connect(None));
         again.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -1166,13 +1108,12 @@ mod tests {
         // The setup of the client was written after its failure.
         let other = tempfile::tempdir().expect("home");
         let runs = Runs::default();
-        let failed = runs.statuses().put(
-            "codex",
-            RunStatus::connect(Some(("codex", "Codex")), "Acme AI"),
-        );
+        let failed = runs
+            .statuses()
+            .put("codex", RunStatus::connect(Some(("codex", "Codex"))));
         failed.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -1187,10 +1128,8 @@ mod tests {
     #[test]
     fn a_shared_approval_shows_once() {
         let runs = Runs::default();
-        runs.statuses().put(
-            NO_APP,
-            super::super::status::RunStatus::connect(None, "Acme AI"),
-        );
+        runs.statuses()
+            .put(NO_APP, super::super::status::RunStatus::connect(None));
         let approval = |steps: &[Step]| {
             steps
                 .iter()
@@ -1227,40 +1166,41 @@ mod tests {
         assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
         let tracked = runs.statuses().put(
             "claude-code",
-            super::super::status::RunStatus::connect(
-                Some(("claude-code", "Claude Code")),
-                "Acme AI",
-            ),
+            super::super::status::RunStatus::connect(Some(("claude-code", "Claude Code"))),
         );
         tracked.update(|status| {
             status.finish(
-                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                super::super::status::End::not_connected(
+                    &[],
+                    false,
+                    Some("it did not answer".to_owned()),
+                ),
                 false,
             );
         });
         let steps = run_steps(Path::new("/nowhere"), &runs, "claude-code");
         assert_eq!(steps.len(), 1, "{steps:?}");
         assert_eq!(steps[0].sign, Sign::Failed);
-        assert_eq!(steps[0].label, "The update did not finish");
+        assert_eq!(steps[0].label, "Your apps are not connected");
         // A run that went well leaves nothing: the line of the client says
         // its state.
         tracked.update(|status| {
-            status.finish(
-                super::super::status::End::up_to_date("Acme AI", "1.0.0"),
-                false,
-            );
+            status.finish(super::super::status::End::signed_in("Claude Code"), false);
         });
         assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
 
         // A run of no single app that failed shows once, under the first
         // client the menu lists.
-        let all = runs.statuses().put(
-            NO_APP,
-            super::super::status::RunStatus::connect(None, "Acme AI"),
-        );
+        let all = runs
+            .statuses()
+            .put(NO_APP, super::super::status::RunStatus::connect(None));
         all.update(|status| {
             status.finish(
-                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                super::super::status::End::not_connected(
+                    &[],
+                    false,
+                    Some("it did not answer".to_owned()),
+                ),
                 false,
             );
         });
@@ -1353,7 +1293,7 @@ mod tests {
         }
     }
 
-    /// `acme` (current, linked, "Acme AI") and `staging`. The manifest of
+    /// `acme` (current, linked, "Archestra") and `staging`. The manifest of
     /// `acme` last said that it connects every app; `staging` never
     /// answered.
     fn home() -> tempfile::TempDir {
@@ -1443,7 +1383,6 @@ mod tests {
         write_receipt(home.path(), "pi", "https://other.example.com");
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
 
-        assert_eq!(state.product, "Acme AI");
         // Every app of the program, in their order: this computer has
         // Cursor (its folder) and none of the others without a setup.
         let line = |id: &str| {
@@ -1563,7 +1502,6 @@ mod tests {
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: None,
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: false,
@@ -1635,7 +1573,6 @@ mod tests {
         let answered = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            update: None,
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: true,
@@ -1645,7 +1582,6 @@ mod tests {
         contexts::note_answer(
             home.path(),
             &answered.base_url,
-            "Acme AI",
             &answered.offer().expect("it answered"),
         )
         .expect("kept");
@@ -1722,13 +1658,8 @@ mod tests {
         }
         assert_eq!(read(Some(&back)).reach, Reach::Reachable);
         // Its next manifest goes again.
-        contexts::note_answer(
-            home.path(),
-            url,
-            "Acme AI",
-            &answered.offer().expect("it answered"),
-        )
-        .expect("kept");
+        contexts::note_answer(home.path(), url, &answered.offer().expect("it answered"))
+            .expect("kept");
         assert_eq!(statuses(&read(None)), statuses(&with_the_answer));
 
         // The menu, the hosts window and the icon say the same of it, and
@@ -2066,7 +1997,6 @@ mod tests {
         let no_answer = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
@@ -2133,7 +2063,6 @@ mod tests {
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            update: None,
             offered: Some(Vec::new()),
             page_only: Vec::new(),
             sign_in,
@@ -2174,7 +2103,7 @@ mod tests {
     fn the_face_says_the_connection_to_the_current_context() {
         let home = home();
         let connecting = Face {
-            tooltip: "Acme AI\nConnecting to acme".to_owned(),
+            tooltip: "Archestra\nConnecting to acme".to_owned(),
             health: Health::Connecting,
             faded: false,
         };
@@ -2182,7 +2111,6 @@ mod tests {
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
@@ -2192,7 +2120,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&check), None),
             Face {
-                tooltip: "Acme AI\nCan't reach acme".to_owned(),
+                tooltip: "Archestra\nCan't reach acme".to_owned(),
                 health: Health::Failed,
                 faded: false,
             }
@@ -2204,7 +2132,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&answered), None),
             Face {
-                tooltip: "Acme AI\nConnected to acme".to_owned(),
+                tooltip: "Archestra\nConnected to acme".to_owned(),
                 health: Health::Connected,
                 faded: false,
             }
@@ -2248,7 +2176,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&offers), None),
             Face {
-                tooltip: "Acme AI\nNot connected to acme".to_owned(),
+                tooltip: "Archestra\nNot connected to acme".to_owned(),
                 health: Health::NotConnected,
                 faded: false,
             }
@@ -2355,7 +2283,6 @@ mod tests {
         let answered = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
@@ -2365,7 +2292,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&answered), None),
             Face {
-                tooltip: "Acme AI\nDisconnected from acme".to_owned(),
+                tooltip: "Archestra\nDisconnected from acme".to_owned(),
                 health: Health::NotConnected,
                 faded: false,
             }
@@ -2381,10 +2308,9 @@ mod tests {
 
         // A run over the clients of the deployment: the client that it
         // works on says so, the others say what they are.
-        let tracked = runs.statuses().put(
-            NO_APP,
-            RunStatus::operation("Connecting to acme", "Acme AI"),
-        );
+        let tracked = runs
+            .statuses()
+            .put(NO_APP, RunStatus::operation("Connecting to acme"));
         tracked.update(|status| {
             status.apply(
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -2397,7 +2323,7 @@ mod tests {
         tracked.update(RunStatus::cancel_requested);
         let state = read_with(home.path(), RUNNING, None, &runs);
         assert_eq!(status(&state, "claude-code"), AppStatus::Cancelling);
-        tracked.update(|status| *status = RunStatus::operation("Connecting to acme", "Acme AI"));
+        tracked.update(|status| *status = RunStatus::operation("Connecting to acme"));
         tracked.update(|status| {
             status.apply(
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,

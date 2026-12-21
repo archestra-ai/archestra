@@ -750,7 +750,7 @@ mod tests {
             sign_in: true,
             ..Offer::before_the_program()
         };
-        assert!(!crate::contexts::note_answer(home.path(), a, "Acme AI", &offer).expect("noted"));
+        assert!(!crate::contexts::note_answer(home.path(), a, &offer).expect("noted"));
         assert!(!crate::contexts::note_no_manifest(home.path(), a, 1_000).expect("noted"));
         crate::contexts::note_no_answer(home.path(), a).expect("noted");
         assert_eq!(tree(home.path()), before, "an answer wrote a file");

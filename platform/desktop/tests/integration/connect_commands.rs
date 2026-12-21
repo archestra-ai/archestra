@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use archestra_desktop::bridge::autostart::Status;
+use archestra_desktop::agent::autostart::Status;
 use archestra_desktop::connect::cancel::CancelRequest;
 use archestra_desktop::connect::command::{CommandEnv, Limited};
 use archestra_desktop::connect::commands::{self, ConnectArgs, DisconnectArgs, Exit, Host, System};

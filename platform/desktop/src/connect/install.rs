@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::plan::PROGRAM_VERSION;
-use crate::bridge::autostart;
+use crate::agent::autostart;
 use crate::{layout, shell_path, update};
 
 /// How long the installed program may take to say its version.
@@ -81,7 +81,7 @@ pub fn install(home: &Path, by_double_click: bool) -> io::Result<Installed> {
     };
     install_from(
         home,
-        &program_to_install(current),
+        &program_to_install_at(home, current),
         PROGRAM_VERSION,
         replaces,
     )
@@ -100,13 +100,41 @@ fn is_of_an_app(current: &Path) -> bool {
     }
 }
 
+/// [`program_to_install`] for the home folder `home`. From the app of this
+/// user: the installed program when it runs it, else the served copy of a
+/// release's app that the person dragged there, else the installed
+/// program, never the app's own executable.
+pub(crate) fn program_to_install_at(home: &Path, current: PathBuf) -> PathBuf {
+    if !in_the_app_of_this_user(home, &current) {
+        return program_to_install(current);
+    }
+    let installed = layout::program_path(home);
+    if same_file(&current, &installed) {
+        return current;
+    }
+    // A release's app dragged there: its served copy. Never the app's own
+    // program otherwise (a release's executable, or a copy that an older
+    // tray icon signed ad hoc): the installed program stays. With none
+    // installed (the person removed `~/.archestra`), the app's program is
+    // the one there is: the installed program it ran until then.
+    let served = program_to_install(current.clone());
+    if served != current {
+        return served;
+    }
+    if installed.is_file() {
+        installed
+    } else {
+        current
+    }
+}
+
 /// The file that puts the program that runs into `~/.archestra/bin`: the
 /// program itself, or, in the release's macOS app, the served program that
 /// the app carries ([`crate::tray::launcher::app_served_program`]). The
 /// app's own executable has the signature of the app, so its bytes differ
 /// from the program that Archestra serves, and the update check compares
 /// checksums: an installed copy of it would be an update at once.
-fn program_to_install(current: PathBuf) -> PathBuf {
+pub(crate) fn program_to_install(current: PathBuf) -> PathBuf {
     #[cfg(any(target_os = "macos", test))]
     {
         use crate::tray::launcher;
@@ -167,7 +195,7 @@ pub fn install_from(
             on_path_now: false,
         });
     }
-    replace_program(current, &target)?;
+    replace_installed(home, current)?;
     // The program works without it: the shell functions use its full path.
     let on_path_now = shell_path::add(home)
         .inspect_err(|error| tracing::warn!(%error, "archestra is not on the PATH"))
@@ -240,6 +268,17 @@ pub(crate) fn runs_in_the_background(home: &Path) -> bool {
         && update::archestra_url(home).is_some()
 }
 
+/// Puts `from` in place of the installed program of `home`
+/// ([`replace_program`]). On macOS the app of this user, where there is
+/// one, runs the new program from then on: its program is a hard link to
+/// the file that this replaces.
+pub(crate) fn replace_installed(home: &Path, from: &Path) -> io::Result<()> {
+    replace_program(from, &layout::program_path(home))?;
+    #[cfg(target_os = "macos")]
+    crate::tray::launcher::refresh_app(home);
+    Ok(())
+}
+
 /// Puts the program file `from` in the place of the installed program.
 /// The shell functions of the connected apps run the installed program at
 /// each start of an app. Windows does not let the file of a running
@@ -281,16 +320,28 @@ fn remove_programs_put_aside(program: &Path) {
     }
 }
 
+/// The two paths name one file: the same path, or a hard link to the same
+/// file (the program in the macOS app of this user).
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    matches!(
+    if matches!(
         (std::fs::canonicalize(a), std::fs::canonicalize(b)),
         (Ok(a), Ok(b)) if a == b
-    )
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
 }
 
 /// Whether two files hold the same bytes. A file that cannot be read is
 /// not the same.
-fn same_bytes(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> bool {
     let length = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.len()).ok();
     length(a).is_some()
         && length(a) == length(b)
@@ -708,6 +759,44 @@ mod tests {
         .expect("install");
         assert!(matches!(installed, Installed::Copied { .. }));
         assert!(same_bytes(&served, &layout::program_path(&home)));
+
+        // The app of this user: a release's app dragged there before an
+        // install gives its served copy; once its program is the installed
+        // one, that, and not an older served copy it still carries.
+        #[cfg(unix)]
+        {
+            let user_app = crate::tray::launcher::app_path(&home);
+            let user_macos = user_app.join("Contents/MacOS");
+            let user_helpers = user_app.join("Contents/Helpers");
+            std::fs::create_dir_all(&user_macos).expect("MacOS");
+            std::fs::create_dir_all(&user_helpers).expect("Helpers");
+            let own = program(
+                &user_macos,
+                "archestra",
+                "#!/bin/sh\n# signed with the app\n",
+            );
+            let carried = program(&user_helpers, "archestra", "#!/bin/sh\n# as served\n");
+            std::fs::remove_file(layout::program_path(&home)).expect("no install yet");
+            assert_eq!(program_to_install_at(&home, own.clone()), carried);
+            std::fs::write(layout::program_path(&home), b"newer").expect("install");
+            std::fs::remove_file(&own).expect("relink");
+            std::fs::hard_link(layout::program_path(&home), &own).expect("link");
+            assert_eq!(program_to_install_at(&home, own.clone()), own);
+            // A copy in the app (an older tray icon's, signed ad hoc): the
+            // installed program, never the copy.
+            std::fs::remove_file(&own).expect("unlink");
+            // The app of this user carries no served copy once it is written.
+            std::fs::remove_dir_all(&user_helpers).expect("Helpers");
+            let copy = program(&user_macos, "archestra", "#!/bin/sh\n# ad hoc\n");
+            assert_eq!(
+                program_to_install_at(&home, copy.clone()),
+                layout::program_path(&home)
+            );
+            // None installed (the person removed `~/.archestra`): the app's
+            // program, the one there is.
+            std::fs::remove_file(layout::program_path(&home)).expect("removed");
+            assert_eq!(program_to_install_at(&home, copy.clone()), copy);
+        }
 
         // A program of no app is itself.
         let bare = program(

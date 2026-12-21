@@ -3,7 +3,10 @@
 //! menu that connects the apps, switches the context, and starts and stops
 //! the MCP bridge. It holds no tunnel: the MCP bridge stays its own process
 //! in the background, and quitting the tray icon leaves it and every app as
-//! they are.
+//! they are. It does not update the program either: `archestra` in the
+//! background does ([`crate::background`]), and the tray icon keeps it
+//! running and starts again from each program it installs
+//! ([`follow_updates`]).
 //!
 //! - [`model`]: what the menu shows, built from plain data.
 //! - [`snapshot`]: that data, read from this computer.
@@ -15,7 +18,6 @@
 //! - [`status`]: the window of a run: its steps, from the events of the run.
 //! - [`login`]: takes it out of the start at login of older programs.
 //! - [`look`]: light, dark or high contrast, and the sizes at a scale.
-//! - [`brand`]: the name and the icon of the current deployment.
 //! - `app_icons`: the logos of the apps, for their lines of the menu.
 //! - `windows`: the drawing on Windows.
 //! - `linux`: the drawing on Linux: a StatusNotifierItem on the session bus,
@@ -32,7 +34,6 @@ mod app_icons;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod badge;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-pub mod brand;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod child;
 #[cfg(any(target_os = "linux", test))]
@@ -136,10 +137,6 @@ pub fn run(args: TrayArgs) -> ExitCode {
             return ExitCode::FAILURE;
         };
         if args.foreground {
-            // The tray icon is another program than `archestra` for the
-            // Keychain of macOS, which would ask the person for their
-            // password: it reads no secret. What needs one runs `archestra`.
-            crate::grant::secrets::forbid_in_this_process();
             #[cfg(windows)]
             return windows::run(&home, args);
             #[cfg(target_os = "linux")]
@@ -154,7 +151,7 @@ pub fn run(args: TrayArgs) -> ExitCode {
         }
         match start(&home, args.after_setup) {
             Ok(()) => {
-                println!("{} is in {PLACE}.", product(&home));
+                println!("{} is in {PLACE}.", model::PRODUCT);
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -253,7 +250,9 @@ fn spawn_tray(
     {
         launcher::ensure(home);
         let app = launcher::app_path(home);
-        if launcher::app_program(&app).is_file() {
+        // Only an app that runs the installed program: one that an older
+        // program left with another stays closed.
+        if launcher::app_runs_the_installed(home) {
             // A new instance (`-n`) in the background (`-g`): the app that
             // asks is the downloaded one, which has the same identifier.
             let child = std::process::Command::new("/usr/bin/open")
@@ -269,7 +268,7 @@ fn spawn_tray(
             return Ok((child, true));
         }
     }
-    let child = crate::bridge::autostart::spawn_detached(&program_to_start(home), arguments)?;
+    let child = crate::agent::autostart::spawn_detached(&program_to_start(home), arguments)?;
     Ok((child, false))
 }
 
@@ -300,20 +299,18 @@ pub fn start_in_background(home: &Path, after_setup: bool) -> bool {
 /// log. On macOS an alert.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn tell(home: &Path, text: &str) {
-    // The text is the one of the commands: in the dialog it names the
-    // product of the current deployment, as every text of the tray icon.
-    let product = product(home);
-    let text = model::branded(text, &product);
     #[cfg(windows)]
     {
-        // The dialog has the icon of the current deployment.
-        brand::follow(home);
-        windows::tell(&product, &text);
+        let _ = home;
+        windows::tell(text);
     }
     #[cfg(target_os = "linux")]
-    linux::tell(home, &product, &text);
+    linux::tell(home, text);
     #[cfg(target_os = "macos")]
-    macos::tell(&product, &text);
+    {
+        let _ = home;
+        macos::tell(text);
+    }
 }
 
 /// A link that the OS gave a run with no terminal, where no tray icon took
@@ -465,6 +462,18 @@ fn start_the_bridge(home: &Path) {
         let Some(config) =
             crate::contexts::bridge_config_to_run(&home).filter(|config| config.is_file())
         else {
+            // No MCP bridge to run: the agent still updates the program. One
+            // that an older program ran may have been retired at this start.
+            match crate::agent::autostart::agent_runs_at(&home) {
+                Ok(false) if crate::layout::program_path(&home).is_file() => {
+                    if let Err(error) = crate::agent::autostart::start_at(&home, None) {
+                        tracing::warn!(%error, "the agent did not start with the tray icon");
+                    }
+                }
+                Ok(_) => {}
+                // Not known: an agent that runs is not stopped for a start.
+                Err(error) => tracing::warn!(%error, "whether the agent runs is not known"),
+            }
             return;
         };
         if let Err(error) = OsBridge.start(&home, &config) {
@@ -479,7 +488,7 @@ fn start_the_bridge(home: &Path) {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
     let tray = login::remove(home);
-    let bridge = crate::bridge::autostart::remove_login(home).map_err(io::Error::other);
+    let bridge = crate::agent::autostart::remove_login(home).map_err(io::Error::other);
     Ok(tray? | bridge?)
 }
 
@@ -488,19 +497,29 @@ fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn list_among_the_apps(home: &Path) {
     let home = home.to_owned();
-    std::thread::spawn(move || name_the_entries(&home));
+    std::thread::spawn(move || write_the_entries(&home));
 }
 
-/// Gives the entries of the desktop app in the system the name and the
-/// icon of the current deployment: the entry among the apps, and the name
-/// that the system shows when a browser asks to open a link. The tray icon
-/// calls it at its start and at each change of the name or the icon. On
-/// macOS the app is the entry of the links too.
+/// After each check of the tray icon. `archestra` in the background is the
+/// one updater of the program. When an update installed
+/// another program meanwhile, the tray icon starts again from it, as soon as
+/// it is `quiet` (no run, window, question or open menu): `true`, it starts
+/// again now ([`instance::restart_for_installed`]).
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn name_the_entries(home: &Path) {
+fn follow_updates(home: &Path, quiet: bool) -> bool {
+    let running = instance::at_start(home);
+    instance::restart_for_installed(home, running, quiet)
+}
+
+/// Writes the entries of the desktop app in the system again: the entry
+/// among the apps, and the one that the system names when a browser asks
+/// to open a link. The tray icon calls it at its start. On macOS the app is
+/// the entry of the links too.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn write_the_entries(home: &Path) {
     launcher::ensure(home);
     #[cfg(not(target_os = "macos"))]
-    if let Err(error) = crate::links::register::rename(home, &program_to_start(home)) {
+    if let Err(error) = crate::links::register::refresh(home, &program_to_start(home)) {
         tracing::warn!(%error, "the name of the links stays as it is");
     }
 }
@@ -595,22 +614,12 @@ fn program_to_start(home: &Path) -> PathBuf {
     std::env::current_exe().unwrap_or(installed)
 }
 
-/// The product name of the current context: its `appName`, "Archestra"
-/// with none.
-pub(crate) fn product(home: &Path) -> String {
-    crate::contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.current().map(actions::product_of))
-        .unwrap_or_else(|| model::PRODUCT.to_owned())
-}
-
 /// The icon of the tray icon, its windows and its notifications: the mark
 /// of Archestra on a dark tile. The same file is the icon of the program
 /// file (`build.rs`). It has the small and the large icon of a window at
 /// each scale from 100% to 300%, and larger ones for notifications and
 /// Explorer.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const ICON: &[u8] = include_bytes!("../../assets/archestra.ico");
 
 /// The logo as a PNG of exactly `size` pixels, for the entry among the
@@ -657,7 +666,7 @@ fn pick_image(ico: &[u8], size: u32, no_png: bool) -> Option<(u32, &[u8])> {
 
 /// The images of an `.ico` file, each with its width. `None`: not an icon
 /// file. An image that the file does not hold in full is left out.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn ico_images(ico: &[u8]) -> Option<Vec<(u32, &[u8])>> {
     let word = |at: usize| Some(u16::from_le_bytes(ico.get(at..at + 2)?.try_into().ok()?));
     let long = |at: usize| Some(u32::from_le_bytes(ico.get(at..at + 4)?.try_into().ok()?));
@@ -680,7 +689,7 @@ fn ico_images(ico: &[u8]) -> Option<Vec<(u32, &[u8])>> {
 
 /// An image of an `.ico` file is a PNG, not an image of the resource
 /// format.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn is_png(image: &[u8]) -> bool {
     image.starts_with(b"\x89PNG")
 }

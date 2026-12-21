@@ -673,6 +673,120 @@ mod tests {
         }
     }
 
+    /// A transcript with every cut the resume path meets: between a call and its result, between
+    /// a failure and its retry, a parallel overlap, interleaved failures of one call, and a
+    /// compaction with a late result of a call issued before it.
+    fn transcript() -> Vec<String> {
+        let line = |v: serde_json::Value| format!("{v}\n");
+        let prompt = |text: &str, minute: u32| {
+            line(serde_json::json!({
+                "type": "user", "timestamp": format!("2026-01-02T10:{minute:02}:00.000Z"),
+                "message": {"role": "user", "content": text},
+            }))
+        };
+        let calls = |ids: &[&str]| {
+            let blocks: Vec<serde_json::Value> = ids
+                .iter()
+                .map(|id| serde_json::json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "cargo test"}}))
+                .collect();
+            line(serde_json::json!({"type": "assistant", "message": {"content": blocks}}))
+        };
+        let result = |id: &str, error: bool| {
+            line(serde_json::json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "out"},
+            ]}}))
+        };
+        vec![
+            prompt("fix the tests", 0),
+            prompt("run all of them", 2),
+            calls(&["a", "b"]),
+            result("a", true),
+            result("b", false),
+            calls(&["c", "d"]),
+            result("c", true),
+            calls(&["e"]),
+            result("d", true),
+            result("e", false),
+            prompt("and the docs", 5),
+            calls(&["f"]),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-01-02T10:10:00.000Z", "isCompactSummary": true,
+                "message": {"role": "user", "content": "This session is being continued..."},
+            })),
+            result("f", true),
+            prompt("now the build", 12),
+            prompt("the release build", 14),
+            calls(&["g"]),
+            result("g", false),
+            prompt("ship it", 20),
+            calls(&["h"]),
+            result("h", true),
+            calls(&["i"]),
+            result("i", false),
+        ]
+    }
+
+    #[test]
+    fn a_resumed_review_covers_what_a_whole_review_covers_at_every_cut() {
+        let lines = transcript();
+        let whole = Session::read_claude_code("s", lines.concat().as_bytes()).pieces();
+        // Each recovery, in order: the retry after the parallel overlap (e recovers c, not d)
+        // and the retry after the last failure; none across the compaction.
+        let recovered: Vec<usize> = whole
+            .iter()
+            .map(|p| {
+                p.events
+                    .iter()
+                    .filter(|e| e.role == Role::Recovered)
+                    .count()
+            })
+            .collect();
+        assert_eq!(recovered, [1, 1]);
+        for triage in [TriagePolicy::Off, TriagePolicy::Active] {
+            let mut continued = BTreeSet::new();
+            for cut in 0..=lines.len() {
+                let prefix = Session::read_claude_code("s", lines[..cut].concat().as_bytes());
+                for (old, new) in prefix.pieces().iter().zip(&whole) {
+                    // Reading more of the file never rewrites what was read before.
+                    assert_eq!(old.events[..], new.events[..old.events.len()], "cut {cut}");
+                    let last = match plan_review(old, &Thresholds::default(), None, triage) {
+                        MinerPlan::Fresh { checkpoint, .. } => checkpoint,
+                        MinerPlan::TooShort => continue,
+                        other => panic!("cut {cut}: {other:?}"),
+                    };
+                    let resumed = plan_review(new, &Thresholds::default(), Some(&last), triage);
+                    let fresh = plan_review(new, &Thresholds::default(), None, triage);
+                    let MinerPlan::Fresh {
+                        checkpoint: whole_checkpoint,
+                        ..
+                    } = fresh
+                    else {
+                        panic!("cut {cut}: the whole piece is reviewed: {fresh:?}");
+                    };
+                    match resumed {
+                        MinerPlan::UpToDate => assert_eq!(last, whole_checkpoint),
+                        MinerPlan::Continue { part, checkpoint } => {
+                            continued.insert((old.id.clone(), cut));
+                            assert_eq!(part.from, old.events.len(), "cut {cut}");
+                            assert_eq!(part.to, new.events.len(), "cut {cut}");
+                            assert_eq!(checkpoint, whole_checkpoint, "cut {cut}");
+                        }
+                        other => panic!("cut {cut}, {triage:?}: {other:?}"),
+                    }
+                }
+            }
+            // Every cut inside the first piece's calls and results, the parallel overlap and
+            // the interleaved failures included, resumes under either policy; so does every
+            // cut of the second piece past its two prompts.
+            let first: BTreeSet<_> = (2..=11).map(|cut| ("s".to_owned(), cut)).collect();
+            let second: BTreeSet<_> = (16..lines.len())
+                .map(|cut| ("s-c1".to_owned(), cut))
+                .collect();
+            assert!(continued.is_superset(&first), "{triage:?}: {continued:?}");
+            assert!(continued.is_superset(&second), "{triage:?}: {continued:?}");
+        }
+    }
+
     #[test]
     fn same_miner_and_same_events_make_no_call() {
         let s = session(3);

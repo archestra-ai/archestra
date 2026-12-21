@@ -249,7 +249,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         result = {
           status: "resolved",
           destination: destinationName(outcome.resolved.destination),
-          base_text: base.state === "existing" ? base.text : "",
+          base_text: baseText(base),
           base_hash: base.state === "existing" ? base.hash : "",
           base_tokens: outcome.resolved.base_tokens,
           context_cap_tokens: outcome.resolved.context_cap_tokens,
@@ -418,7 +418,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       return result;
     }
     if (resolved?.base.state !== "existing")
-      return { ...result, base_text: "" };
+      return {
+        ...result,
+        base_text: resolved?.base.state === "unread" ? null : "",
+      };
     const text = this.bases.text(resolved.destination, resolved.base.hash);
     return text === undefined
       ? { status: "abstain", reason: BASE_CHANGED }
@@ -567,6 +570,18 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 /** Why a kept resolve has no base: its file reads otherwise now. */
 const BASE_CHANGED =
   "base_changed: the target's file no longer has the text it was resolved with; call resolve_target again";
+
+/** A base's text as the agent reads it: none for a file whose text is not known. */
+function baseText(base: Wire.Base): string | null {
+  switch (base.state) {
+    case "existing":
+      return base.text;
+    case "new":
+      return "";
+    case "unread":
+      return null;
+  }
+}
 
 /**
  * The agent's target, placed by the scope: its repository, or its person's

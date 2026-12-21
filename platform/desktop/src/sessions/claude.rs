@@ -78,17 +78,12 @@ fn claude(path: Option<&OsString>) -> Result<PathBuf, SessionsError> {
 
 /// `archestra sessions filter`: Claude Code in this terminal, with the
 /// privacy prompt. It leaves the private sessions out and uploads the rest.
-pub(super) fn filter(home: &Path, product: &str) -> Result<ExitCode, SessionsError> {
+pub(super) fn filter(home: &Path) -> Result<ExitCode, SessionsError> {
     let path = user_path();
     let claude = claude(path.as_ref())?;
     let program = program_word(home, path.as_ref());
     let status = Command::new(claude)
-        .arg(privacy::prompt(
-            &program,
-            product,
-            Run::Filter,
-            &privacy::list(home),
-        ))
+        .arg(privacy::prompt(&program, Run::Filter, &privacy::list(home)))
         .arg("--allowedTools")
         .arg(allowed_tools(&program))
         .current_dir(home)
@@ -168,13 +163,11 @@ pub fn review(home: &Path) -> Result<Option<Reviewed>, SessionsError> {
         let path = user_path();
         let claude = claude(path.as_ref())?;
         let program = program_word(home, path.as_ref());
-        let product = context.app_name.as_deref().unwrap_or("Archestra");
         let log = fs::File::create(&log_path)?;
         let status = Command::new(claude)
             .arg("-p")
             .arg(privacy::prompt(
                 &program,
-                product,
                 Run::Periodic,
                 &privacy::list(home),
             ))

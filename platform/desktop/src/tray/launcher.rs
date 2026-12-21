@@ -388,6 +388,16 @@ impl<L: LaunchServices> AppBundle<L> {
         Ok(wrote)
     }
 
+    /// The program of the app only, and the register again when it was
+    /// written. `true`: it was written.
+    pub(crate) fn relink(&self) -> io::Result<bool> {
+        let wrote = self.ensure_program()?;
+        if wrote {
+            self.services.register(&self.app)?;
+        }
+        Ok(wrote)
+    }
+
     /// The program of the app is the installed program: a hard link to it,
     /// else a copy of its bytes. `true`: it was written.
     fn ensure_program(&self) -> io::Result<bool> {
@@ -514,7 +524,19 @@ pub(crate) fn refresh_app(home: &Path) {
         return;
     }
     let program = crate::layout::program_path(home);
-    match app_of_this_user(home, program).ensure() {
+    // A newer program than this one: the app follows it, and its Info.plist
+    // is that program's to write (its tray icon does at its start).
+    let newer = crate::connect::install::keeps_installed(
+        crate::connect::install::probe_version(&program),
+        crate::update::version_core(crate::connect::plan::PROGRAM_VERSION),
+    );
+    let bundle = app_of_this_user(home, program);
+    let written = if newer {
+        bundle.relink()
+    } else {
+        bundle.ensure()
+    };
+    match written {
         Ok(true) => tracing::info!("the app of this user runs the new program"),
         Ok(false) => {}
         Err(error) => tracing::warn!(%error, "the app of this user keeps the program before"),

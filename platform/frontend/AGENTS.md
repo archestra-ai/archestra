@@ -12,7 +12,7 @@ A single-page React app built with Vite and served by the backend. There is no s
 
 ## Conventions
 
-Load the `archestra-dev-frontend` skill (`.agents/skills/archestra-dev-frontend/SKILL.md`) before editing files here. For any UI work, you must use the `archcraft` skill; under `src/app/next/` and `src/components/kit/` its rules are required.
+Load the `archestra-dev-frontend` skill (`.agents/skills/archestra-dev-frontend/SKILL.md`) before editing files here.
 
 | What | Convention |
 | --- | --- |

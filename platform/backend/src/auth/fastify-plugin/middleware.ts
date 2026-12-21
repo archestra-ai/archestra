@@ -241,6 +241,8 @@ export class Authnz {
       // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
+      // So does its My AI report.
+      (method === "PUT" && url === "/api/my-ai/inventory") ||
       // So do its calls for Nocturne proposals.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/nocturne-device/")) ||

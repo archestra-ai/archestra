@@ -909,8 +909,11 @@ function summarizeRunProgress(
         curator &&
         typeof curator === "object" &&
         Array.isArray((curator as { scopes?: unknown }).scopes)
-          ? (curator as { scopes: Array<{ outcome?: { kind?: unknown } | null }> })
-              .scopes
+          ? (
+              curator as {
+                scopes: Array<{ outcome?: { kind?: unknown } | null }>;
+              }
+            ).scopes
           : [];
       const scopesDone = scopes.filter(
         (scope) => scope?.outcome?.kind === "done",

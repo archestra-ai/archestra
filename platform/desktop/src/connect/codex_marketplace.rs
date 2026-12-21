@@ -216,9 +216,12 @@ fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<Command
         .find(command, cx.command_env)
         .ok_or_else(|| format!("archestra could not find `{command}` on the PATH"))?;
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    // The clone URL carries a credential: git keeps it out of the
+    // credential helpers of the user (the Keychain on macOS).
+    let env = super::git_credentials::without_credential_store(cx.command_env);
     let output = cx
         .runner
-        .run(&program, &args, cx.command_env)
+        .run(&program, &args, &env)
         .map_err(|error| format!("`{command}` could not start: {error}"))?;
     show_output(cx.progress, &output.output, secrets);
     Ok(output)

@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use super::names;
 use crate::bridge::config::{Config, is_secure_base_url};
 use crate::connect::apps::APPS;
+use crate::connect::manifest::Manifest;
 use crate::connect::remote::origin_of;
 use crate::connect::{config as connect_config, files, receipt};
 use crate::layout;
@@ -66,9 +67,59 @@ pub struct Context {
     /// of a connect must name the same one.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unanswered: bool,
+    /// What the manifest of the deployment last said of the apps and of
+    /// its sign-in: the menu of the tray icon goes by it while the
+    /// deployment has not answered yet, and while it does not answer.
+    /// `None`: no program that keeps it has read a manifest of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<Offer>,
     /// The fields of a newer program, kept as they are.
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+/// What a deployment offers this computer, as its manifest said it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Offer {
+    /// The apps that it lets this program connect.
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// The apps that it shows on its Connect page and has no plan for.
+    #[serde(default)]
+    pub page_only: Vec<String>,
+    /// It offers the sign-in of `archestra login`.
+    #[serde(default)]
+    pub sign_in: bool,
+}
+
+impl Offer {
+    /// What `manifest` offers.
+    pub fn of(manifest: &Manifest) -> Self {
+        let apps = |has_plan: bool| {
+            manifest
+                .apps
+                .iter()
+                .filter(|app| app.enabled && app.has_plan == has_plan)
+                .map(|app| app.id.clone())
+                .collect()
+        };
+        Self {
+            apps: apps(true),
+            page_only: apps(false),
+            sign_in: manifest.cli_grant,
+        }
+    }
+
+    /// What an Archestra from before `archestra connect` offers: it sets
+    /// every app up on its Connect page, and signs no computer in.
+    pub fn before_the_program() -> Self {
+        Self {
+            apps: Vec::new(),
+            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            sign_in: false,
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -345,6 +396,7 @@ impl Contexts {
             setup_refresh: false,
             platform_version: None,
             unanswered: false,
+            offer: None,
             other: Map::new(),
         });
         id

@@ -904,6 +904,7 @@ mod tests {
             busy: false,
             sessions: None,
             account: Account::NotOffered,
+            knows_offer: true,
             chosen_off: Vec::new(),
             proposals: Vec::new(),
             host_run: None,

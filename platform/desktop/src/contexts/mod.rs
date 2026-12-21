@@ -25,7 +25,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, load, same_address, save};
+pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, Offer, load, same_address, save};
 
 use crate::bridge::autostart::{self, Status};
 use crate::bridge::remove::{self, DeviceRemoval};
@@ -220,6 +220,9 @@ pub struct Listed {
     /// It keeps the setup of a client that is disconnected, as its
     /// manifest last said.
     pub keeps_setups: bool,
+    /// What it offers this computer, as its manifest last said. `None`:
+    /// not known yet.
+    pub offer: Option<Offer>,
 }
 
 /// The contexts with what uses each. It writes nothing.
@@ -250,6 +253,7 @@ pub fn list(home: &Path) -> Result<Vec<Listed>, ContextError> {
                 .collect(),
             bridge: context.is_linked(home),
             keeps_setups: context.setup_refresh,
+            offer: context.offer.clone(),
         })
         .collect())
 }
@@ -779,23 +783,41 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
         context
             .platform_version
             .clone_from(&manifest.platform_version);
+        context.offer = Some(Offer::of(manifest));
     }
     line::note(contexts, manifest);
 }
 
-/// Records the product name that the deployment of the context `id` says
-/// now. `true`: it was another one, and the contexts were written.
-pub fn note_product(home: &Path, id: &str, app_name: &str) -> io::Result<bool> {
+/// Records what the deployment at `base_url` says now, for the menu of the
+/// tray icon: its product name (`None`: it said none), and what it offers
+/// this computer. `true`: one of them was another, and the contexts were
+/// written. An address that is no context records nothing.
+pub fn note_answer(
+    home: &Path,
+    base_url: &str,
+    app_name: Option<&str>,
+    offer: &Offer,
+) -> io::Result<bool> {
     let Ok(mut contexts) = load(home).ready() else {
         return Ok(false);
     };
-    let Some(context) = contexts.by_id_mut(id) else {
+    let Some(id) = contexts
+        .by_address(base_url)
+        .map(|context| context.id.clone())
+    else {
         return Ok(false);
     };
-    if context.app_name.as_deref() == Some(app_name) {
+    let Some(context) = contexts.by_id_mut(&id) else {
+        return Ok(false);
+    };
+    let named = app_name.is_none_or(|app_name| context.app_name.as_deref() == Some(app_name));
+    if named && context.offer.as_ref() == Some(offer) {
         return Ok(false);
     }
-    context.app_name = Some(app_name.to_owned());
+    if let Some(app_name) = app_name {
+        context.app_name = Some(app_name.to_owned());
+    }
+    context.offer = Some(offer.clone());
     save(home, &contexts)?;
     Ok(true)
 }
@@ -1089,5 +1111,103 @@ pub async fn unlink_all(home: &Path) -> io::Result<Vec<Unlinked>> {
     match fs::remove_file(layout::contexts_path(home)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(unlinked),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(sign_in: bool) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "format": manifest::MANIFEST_FORMAT,
+            "appName": "Acme AI",
+            "minProgramVersion": "0.0.0",
+            "cliGrant": sign_in,
+            "apps": [
+                { "id": "claude-code", "label": "Claude Code", "enabled": true, "hasPlan": true },
+                { "id": "codex", "label": "Codex", "enabled": false, "hasPlan": true },
+                { "id": "cursor", "label": "Cursor", "enabled": true, "hasPlan": false },
+                { "id": "pi", "label": "Pi", "enabled": false, "hasPlan": false },
+            ],
+        }))
+        .expect("a manifest")
+    }
+
+    /// What a deployment offers this computer, from its manifest: the apps
+    /// that its admin shows, apart by whether the program connects them.
+    /// An app that the admin hides is in neither list.
+    #[test]
+    fn an_offer_has_the_shown_apps_by_whether_the_program_connects_them() {
+        assert_eq!(
+            Offer::of(&manifest(true)),
+            Offer {
+                apps: vec!["claude-code".to_owned()],
+                page_only: vec!["cursor".to_owned()],
+                sign_in: true,
+            }
+        );
+        let before = Offer::before_the_program();
+        assert!(before.apps.is_empty() && !before.sign_in);
+        assert_eq!(before.page_only.len(), crate::connect::apps::APPS.len());
+    }
+
+    /// The menu of the tray icon lists the apps by what the deployment last
+    /// said, so each manifest that the program reads keeps it with the
+    /// context: the one that adds or connects the context, and each check
+    /// of the tray icon. The file is written only when the answer differs.
+    #[test]
+    fn what_a_deployment_offers_is_kept_with_its_context() {
+        let home = tempfile::tempdir().expect("home");
+        let mut contexts = Contexts::empty();
+        let acme = contexts.add("https://acme.example.com", Some("acme"));
+        contexts.add("https://staging.example.com", Some("staging"));
+        contexts.current = Some(acme.clone());
+        // A context that no manifest filled yet: nothing is known.
+        assert_eq!(contexts.by_id(&acme).expect("acme").offer, None);
+        fill_from(&mut contexts, &acme, &manifest(false));
+        let filled = Offer::of(&manifest(false));
+        assert_eq!(
+            contexts.by_id(&acme).expect("acme").offer.as_ref(),
+            Some(&filled)
+        );
+        save(home.path(), &contexts).expect("contexts");
+        let offer_of = |name: &str| {
+            list(home.path())
+                .expect("list")
+                .into_iter()
+                .find(|listed| listed.name == name)
+                .expect("the context")
+                .offer
+        };
+        assert_eq!(offer_of("acme"), Some(filled.clone()));
+        assert_eq!(offer_of("staging"), None);
+
+        // The same answer again writes nothing; another one is kept, with
+        // the name of the product.
+        let url = "https://acme.example.com";
+        assert!(!note_answer(home.path(), url, Some("Acme AI"), &filled).expect("noted"));
+        let now = Offer::of(&manifest(true));
+        assert!(note_answer(home.path(), url, Some("Acme AI"), &now).expect("noted"));
+        assert_eq!(offer_of("acme"), Some(now.clone()));
+        assert!(note_answer(home.path(), url, Some("Acme"), &now).expect("noted"));
+        let stored = load(home.path()).ready().expect("contexts");
+        assert_eq!(
+            stored.by_id(&acme).expect("acme").app_name.as_deref(),
+            Some("Acme")
+        );
+        // An answer with no name (an Archestra from before the program)
+        // leaves the name.
+        assert!(note_answer(home.path(), url, None, &Offer::before_the_program()).expect("noted"));
+        let stored = load(home.path()).ready().expect("contexts");
+        assert_eq!(
+            stored.by_id(&acme).expect("acme").app_name.as_deref(),
+            Some("Acme")
+        );
+        // The current context and the other contexts stay as they are, and
+        // an address that is no context keeps nothing.
+        assert_eq!(stored.current.as_deref(), Some(acme.as_str()));
+        assert_eq!(offer_of("staging"), None);
+        assert!(!note_answer(home.path(), "https://other.example.com", None, &now).expect("noted"));
     }
 }

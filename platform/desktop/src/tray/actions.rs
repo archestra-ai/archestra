@@ -6791,6 +6791,18 @@ mod tests {
             .runs
             .begin(Job::Connect(None), Cancel::asking())
             .expect("free");
+        // A host that has not said yet what it offers: the run names no
+        // client that it may not set up.
+        let state = read();
+        assert_eq!(status(&state, "claude-code"), AppStatus::NotKnown);
+        assert_eq!(status(&state, "codex"), AppStatus::Connected);
+        // The host offers every client, as the manifest that added it said.
+        let every = crate::contexts::Offer {
+            apps: apps::APPS.iter().map(|app| app.id.to_owned()).collect(),
+            page_only: Vec::new(),
+            sign_in: false,
+        };
+        contexts::note_answer(home.path(), "https://acme.example.com", None, &every).expect("kept");
         let state = read();
         assert_eq!(status(&state, "claude-code"), AppStatus::Connecting);
         assert_eq!(status(&state, "codex"), AppStatus::Connected);

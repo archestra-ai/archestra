@@ -74,6 +74,10 @@ pub struct State {
     /// The sign-in of this computer to the current deployment
     /// (`archestra login`).
     pub account: Account,
+    /// The current deployment said what it offers this computer: in the
+    /// last check, or in a manifest of before, kept in its context. Not
+    /// so: the menu shows no line that depends on it.
+    pub knows_offer: bool,
     /// The parts chosen off for every app ("Choose what to connect").
     pub chosen_off: Vec<crate::connect::plan::Part>,
     /// The person's personal Nocturne proposals not applied yet.
@@ -334,6 +338,10 @@ pub enum AppStatus {
     /// only: the program does not connect it there. The menu has no line
     /// for it.
     PageOnly,
+    /// The Archestra of the context has not said yet which apps it offers,
+    /// and the app is not connected. The menu has no line for it until
+    /// then: a line shown on a guess would go away again.
+    NotKnown,
     /// Connected to the current context.
     Connected,
     /// Connected to another context: its name, else the host.
@@ -739,9 +747,10 @@ fn lines(state: &State) -> Vec<Entry> {
     // shows them all the same, with how far it is.
     if let Some(current) = current.filter(|current| connected_here(current, state)) {
         // A deployment that signs this computer in connects every app on
-        // its own. One of before has "Connect all" instead, once a check
-        // found that it is one of before.
-        if state.account == Account::NotOffered && state.reach == Reach::Reachable {
+        // its own. One of before has "Connect all" instead, once it said
+        // that it is one of before. The line stays while it does not
+        // answer, greyed ([`connects`]).
+        if state.account == Account::NotOffered && state.knows_offer {
             entries.push(connect_all(state));
             entries.push(Entry::Separator);
         }
@@ -750,14 +759,17 @@ fn lines(state: &State) -> Vec<Entry> {
         entries.extend(clients_entries(state));
         // The local MCP servers, one line each, in the menu itself as the
         // clients are: a submenu would hide a server that failed.
-        let local_mcps = local_mcp_entries(&state.bridge, current, state.signs);
+        // While a run connects or disconnects a host, the MCP bridge
+        // follows by itself: the lines that ask the person to set it up
+        // or to start it would go away again within the run.
+        let local_mcps = local_mcp_entries(&state.bridge, current, state.signs, host_moves(state));
         if !local_mcps.is_empty() {
-            entries.push(Entry::Separator);
+            separate(&mut entries);
             entries.extend(local_mcps);
         }
         // The upload and the proposals, in a part of their own.
         let sessions = state.sessions.as_ref().filter(|_| current.connected);
-        entries.push(Entry::Separator);
+        separate(&mut entries);
         if let Some(sessions) = sessions {
             entries.push(Entry::Submenu {
                 label: UPLOAD_SESSIONS.to_owned(),
@@ -800,7 +812,12 @@ fn lines(state: &State) -> Vec<Entry> {
     {
         // A start of the MCP bridge may wait for the person for minutes:
         // its line and its Cancel show before the host connects as well.
-        entries.extend(local_mcp_entries(&state.bridge, current, state.signs));
+        entries.extend(local_mcp_entries(
+            &state.bridge,
+            current,
+            state.signs,
+            false,
+        ));
         entries.push(Entry::Separator);
     }
     // The program updates itself: no line asks for it. While the update
@@ -1487,9 +1504,38 @@ fn clients_entries(state: &State) -> Vec<Entry> {
         }
     }
     if entries.is_empty() {
+        // Until the deployment says what it offers, the menu does not know
+        // that no app is there to connect: it says nothing, not a line
+        // that goes away at the answer. Nor while a run moves a host, which
+        // takes the clients off one host before it lists those of the next.
+        if host_moves(state)
+            || state.switching
+            || state
+                .apps
+                .iter()
+                .any(|app| app.status == AppStatus::NotKnown)
+        {
+            return Vec::new();
+        }
         return vec![Entry::Note(NO_CLIENTS.to_owned())];
     }
     entries
+}
+
+/// A run connects or disconnects a host: the current one, or another one
+/// that becomes the current one. Its clients and its MCP bridge follow
+/// within the run, so what the menu says of them in between is not what
+/// stays.
+fn host_moves(state: &State) -> bool {
+    state.host_run.is_some() || matches!(state.account, Account::LoggingIn { .. })
+}
+
+/// A separator after the lines so far, unless one ends them already: a
+/// part of the menu with no line leaves no second separator.
+fn separate(entries: &mut Vec<Entry>) {
+    if entries.last() != Some(&Entry::Separator) {
+        entries.push(Entry::Separator);
+    }
 }
 
 /// What the clients say with no app on this computer to connect.
@@ -1617,7 +1663,7 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         AppStatus::NotConnected | AppStatus::ConnectedElsewhere(_) => (Sign::Off, "Not connected"),
         AppStatus::Remembered => (Sign::Off, "Disconnected"),
         AppStatus::NotInstalled => (Sign::Missing, "Not installed"),
-        AppStatus::Disabled | AppStatus::PageOnly => return None,
+        AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotKnown => return None,
         AppStatus::Connected => {
             let sign_in_needed = app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed);
             let words = if sign_in_needed {
@@ -1831,8 +1877,15 @@ pub fn help(action: &Action) -> Option<String> {
 /// person: to set it up, to start one that stopped, or while a run of the
 /// tray icon moves it. One that runs with no MCP server has no line, and
 /// neither has the one of a deployment that is disconnected: the line of
-/// the host says so.
-fn local_mcp_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<Entry> {
+/// the host says so. `host_moves`: a run connects or disconnects a host
+/// ([`host_moves`]), and the MCP bridge follows it, so no line asks the
+/// person for it.
+fn local_mcp_entries(
+    bridge: &Bridge,
+    current: &ContextLine,
+    signs: bool,
+    host_moves: bool,
+) -> Vec<Entry> {
     let working = |words: &str| Entry::Note(format!("{LOCAL_MCPS} · {words}"));
     let cancel = || {
         item(
@@ -1847,6 +1900,7 @@ fn local_mcp_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec
         // that a person who closed the page of the approval can start again.
         Bridge::Starting { .. } => vec![working(bridge_working(bridge)), cancel()],
         _ if !current.connected => Vec::new(),
+        Bridge::NotLinked | Bridge::Stopped if host_moves => Vec::new(),
         Bridge::NotLinked => vec![Entry::Item {
             subtitle: None,
             label: SET_UP_LOCAL_MCPS.to_owned(),
@@ -2132,6 +2186,7 @@ mod tests {
             busy: false,
             sessions: None,
             account: Account::NotOffered,
+            knows_offer: true,
             chosen_off: Vec::new(),
             proposals: Vec::new(),
             host_run: None,
@@ -2543,7 +2598,71 @@ mod tests {
 
     fn local_mcps(state: &State) -> Vec<Entry> {
         let current = current(state).expect("a current context");
-        local_mcp_entries(&state.bridge, current, state.signs)
+        local_mcp_entries(&state.bridge, current, state.signs, false)
+    }
+
+    /// While a run connects or disconnects a host, the MCP bridge follows
+    /// it: the menu does not ask the person to set it up or to start it,
+    /// with a line that the run takes away again. The line is there once
+    /// the run ended and the MCP bridge still needs the person. Nor does
+    /// the menu say meanwhile that no app is there to connect: the run
+    /// takes the clients off one host before it lists those of the next.
+    #[test]
+    fn no_line_asks_for_the_mcp_bridge_while_a_run_moves_a_host() {
+        let asks = |state: &State| {
+            drawn(&menu(state))
+                .iter()
+                .any(|line| line.contains(SET_UP_LOCAL_MCPS) || line.contains(START_LOCAL_MCPS))
+        };
+        for bridge in [Bridge::NotLinked, Bridge::Stopped] {
+            let rests = State {
+                bridge: bridge.clone(),
+                ..state()
+            };
+            assert!(asks(&rests), "{bridge:?}");
+            for run in [HostRun::Connecting, HostRun::Disconnecting] {
+                let moves = State {
+                    host_run: Some(("https://acme.example.com".to_owned(), run)),
+                    ..rests.clone()
+                };
+                assert!(!asks(&moves), "{bridge:?} {run:?}");
+            }
+            let logging_in = State {
+                account: Account::LoggingIn { waiting: true },
+                apps: vec![app("codex", "Codex", AppStatus::Connecting)],
+                ..rests.clone()
+            };
+            assert!(!asks(&logging_in), "{bridge:?}");
+            // A run that connects another host switches to it.
+            let other = State {
+                host_run: Some((
+                    "https://staging.example.com".to_owned(),
+                    HostRun::Connecting,
+                )),
+                ..rests
+            };
+            assert!(!asks(&other), "{bridge:?}");
+        }
+        let none_here = |state: &State| drawn(&menu(state)).iter().any(|line| line == NO_CLIENTS);
+        let rests = State {
+            apps: vec![app("codex", "Codex", AppStatus::Disabled)],
+            ..state()
+        };
+        assert!(none_here(&rests));
+        let moves = State {
+            host_run: Some((
+                "https://staging.example.com".to_owned(),
+                HostRun::Connecting,
+            )),
+            busy: true,
+            ..rests.clone()
+        };
+        assert!(!none_here(&moves));
+        let switching = State {
+            switching: true,
+            ..rests
+        };
+        assert!(!none_here(&switching));
     }
 
     /// The help of each local MCP line: what shows when the pointer rests
@@ -2597,21 +2716,34 @@ mod tests {
                 "{case}: {next}"
             );
         }
-        // Before a check answers, the menu does not take the deployment for
-        // one of before: no "Connect all", which only those have.
-        let unanswered = State {
+        // Until the deployment says what it offers, the menu does not take
+        // it for one of before: no "Connect all", which only those have.
+        let not_known = State {
             reach: Reach::Unknown,
+            knows_offer: false,
             ..with(Account::NotOffered)
         };
         assert!(
-            !top(&unanswered)
+            !top(&not_known)
                 .iter()
                 .any(|line| line.starts_with("Connect all"))
         );
+        // One that said so keeps the line: greyed before its first answer
+        // of this start and while it does not answer, not gone.
+        for reach in [Reach::Unknown, Reach::Unreachable] {
+            let state = State {
+                reach,
+                ..with(Account::NotOffered)
+            };
+            assert!(
+                top(&state).iter().any(|line| line == "Connect all"),
+                "{reach:?}"
+            );
+        }
         assert!(
             top(&with(Account::NotOffered))
                 .iter()
-                .any(|line| line.starts_with("Connect all"))
+                .any(|line| line.starts_with("Connect all -> "))
         );
         let host = |state: &State| drawn(&menu(state))[0].clone();
         // A connected host with a credential: a click disconnects it.

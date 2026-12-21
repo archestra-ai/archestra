@@ -311,7 +311,15 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
     let mut contexts = Contexts::empty();
     let acme = contexts.add(&base_url, Some("acme"));
     contexts.add("https://staging.example.com", Some("staging"));
-    contexts.by_id_mut(&acme).expect("acme").app_name = Some("Acme AI".to_owned());
+    let context = contexts.by_id_mut(&acme).expect("acme");
+    context.app_name = Some("Acme AI".to_owned());
+    // Its manifest last said that it connects Claude Code: the menu lists
+    // the apps by that while it does not answer.
+    context.offer = Some(crate::contexts::Offer {
+        apps: vec!["claude-code".to_owned()],
+        page_only: Vec::new(),
+        sign_in: false,
+    });
     contexts.current = Some(acme);
     contexts::save(home.path(), &contexts).expect("contexts");
     // Claude Code is on this computer: the clients list only the apps that

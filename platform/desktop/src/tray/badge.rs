@@ -121,16 +121,17 @@ struct Place {
     clear: f32,
 }
 
-/// The badge in the lower right corner of an icon of `size` pixels. The
-/// dot is a little less than half as wide as the icon: 7 pixels at 16, 11
-/// at 24. Larger, it hides the mark of the logo.
+/// The badge in the lower right corner of an icon of `size` pixels, flush
+/// with its edges: the dot is a little over a third as wide as the icon,
+/// 6 pixels at 16, 9 at 24, as the badges of other menu bar and tray
+/// icons.
 fn corner(size: usize) -> Place {
     let side = size as f32;
     let radius = side * RADIUS;
     Place {
         centre: side - radius,
         radius,
-        clear: radius + (side * 0.07).max(1.0),
+        clear: radius + (side * 0.05).max(1.0),
     }
 }
 
@@ -161,8 +162,9 @@ pub fn draw_sign(rgba: &mut [u8], size: usize, sign: Sign, faded: bool) {
 const FAINT: u32 = 102;
 
 /// The sign alone, for a line with no logo: `size` × `size` pixels, RGBA
-/// with straight alpha, the top row first. The dot is in the middle, and a
-/// little more than half as wide as the icon, as the bullet of a line.
+/// with straight alpha, the top row first. The dot is in the middle, as the
+/// bullet of a line, and as wide as the badge on a logo of that size: one
+/// dot on every line of the menu.
 /// [`Sign::Missing`] is a clear image.
 pub fn sign_image(size: usize, sign: Sign, faded: bool) -> Vec<u8> {
     let mut rgba = vec![0; size * size * 4];
@@ -178,8 +180,9 @@ pub fn sign_image(size: usize, sign: Sign, faded: bool) -> Vec<u8> {
     rgba
 }
 
-/// The radius of a sign alone, as a part of the side of its icon.
-const ALONE: f32 = 0.3;
+/// The radius of a sign alone, as a part of the side of its icon: that of
+/// the badge.
+const ALONE: f32 = RADIUS;
 
 fn paint(rgba: &mut [u8], size: usize, badge: Badge, place: Place) {
     if size == 0 || rgba.len() != size * size * 4 {
@@ -236,7 +239,7 @@ fn paint(rgba: &mut [u8], size: usize, badge: Badge, place: Place) {
 }
 
 /// The radius of the dot, as a part of the side of the icon.
-const RADIUS: f32 = 0.22;
+const RADIUS: f32 = 0.18;
 
 /// The pixmap of a StatusNotifierItem (`size` × `size` pixels, ARGB in
 /// network byte order) with the badge of `health`, in the faded frame of its
@@ -487,6 +490,32 @@ mod tests {
             let mut missing = tile(size);
             draw_sign(&mut missing, size, Sign::Missing, false);
             assert!(missing.chunks_exact(4).all(|pixel| pixel[3] == FAINT as u8));
+        }
+    }
+
+    /// The dot of a line with no logo, as of a host, is as wide as the
+    /// badge on a logo: one size of dot on every line of the menu.
+    #[test]
+    fn a_sign_alone_is_as_wide_as_a_badge() {
+        // The area of the dot, in pixels: the dots fall on the pixels
+        // apart, in the middle and in the corner.
+        let area = |image: &[u8]| {
+            image
+                .chunks_exact(4)
+                .map(|pixel| f32::from(pixel[3]) / 255.0)
+                .sum::<f32>()
+        };
+        for size in [16, 24, 32, 48] {
+            let mut clear = vec![0; size * size * 4];
+            draw_sign(&mut clear, size, Sign::On, false);
+            let alone = area(&sign_image(size, Sign::On, false));
+            assert!((alone - area(&clear)).abs() < 0.5, "{size}");
+            // Under half the side wide.
+            let side = size as f32;
+            assert!(
+                alone < std::f32::consts::PI * (side / 4.0).powi(2),
+                "{size}"
+            );
         }
     }
 

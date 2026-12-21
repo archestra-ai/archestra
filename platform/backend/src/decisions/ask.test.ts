@@ -1,19 +1,20 @@
 import { readFileSync } from "node:fs";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import { afterEach, describe, expect, test } from "vitest";
+import { dreamerDecisionAnswers } from "@/services/dreamer-pipeline/core";
 import {
   type FakeDecisionReply,
   startFakeDecisionServer,
 } from "@/test/fake-decision-server";
 import { askDecisionQuestions } from "./ask";
 import type { DecisionProvider } from "./providers";
-import type { NoulQuestion, ScoreQuestion } from "./questions";
 
 /**
  * Requests and answers in each wire's shape, shared with the local app's
  * decision client (`archestra-rs/dreamer-local`), so both speak one format.
  */
 const WIRE: {
-  questions: { friction: NoulQuestion; quality: ScoreQuestion };
+  questions: Wire.Questions;
   state: { transcript: string };
   expected: {
     friction: number;
@@ -85,6 +86,7 @@ function ask(
     baseUrl,
     state: STATE,
     questions: QUESTIONS,
+    parseAnswers: dreamerDecisionAnswers(QUESTIONS),
     timeoutMs: extra?.timeoutMs ?? 5_000,
     signal: extra?.signal,
   });
@@ -110,9 +112,10 @@ describe("askDecisionQuestions", () => {
         type: "noul",
         probability: WIRE.expected.friction,
       });
-      expect(result.value.quality.type).toBe("score");
-      expect(result.value.quality.distribution).toHaveLength(3);
-      result.value.quality.distribution.forEach((p, level) => {
+      const quality = result.value.quality;
+      if (quality?.type !== "score") throw new Error("quality is no score");
+      expect(quality.distribution).toHaveLength(3);
+      quality.distribution.forEach((p, level) => {
         expect(p).toBeCloseTo(WIRE.expected.quality[level]);
       });
       expect(result.usage).toEqual(WIRE.expected.usage);
@@ -139,29 +142,6 @@ describe("askDecisionQuestions", () => {
       ).toBe(detail ?? undefined);
     },
   );
-
-  test("normalizes a rounded score distribution to sum to 1", async () => {
-    const server = await serve(() => ({
-      kind: "json",
-      status: 200,
-      body: {
-        ...SYSTEM_ONE_ANSWER,
-        answers: {
-          ...SYSTEM_ONE_ANSWER.answers,
-          quality: {
-            type: "score",
-            probabilities: { "0": 0.2, "1": 0.5, "2": 0.305 },
-          },
-        },
-      },
-    }));
-
-    const result = await ask("jev", server.origin);
-
-    if (!result.ok) throw new Error(result.failure.reason);
-    const sum = result.value.quality.distribution.reduce((a, b) => a + b, 0);
-    expect(sum).toBeCloseTo(1, 10);
-  });
 
   test.each(WIRE.malformed)(
     "fails as invalid_response on $name",
@@ -196,64 +176,6 @@ describe("askDecisionQuestions", () => {
       failure: { reason: "invalid_response" },
     });
   });
-
-  test.each([
-    {
-      name: "an extra level",
-      probabilities: { "0": 0.2, "1": 0.5, "2": 0.3, "3": 0 },
-    },
-    {
-      name: "a sum just under the tolerance",
-      probabilities: { "0": 0.33, "1": 0.33, "2": 0.32 },
-    },
-    {
-      name: "a sum just over the tolerance",
-      probabilities: { "0": 0.34, "1": 0.34, "2": 0.34 },
-    },
-  ])("refuses a score with $name", async ({ probabilities }) => {
-    const server = await serve(() => ({
-      kind: "json",
-      status: 200,
-      body: {
-        answers: {
-          ...SYSTEM_ONE_ANSWER.answers,
-          quality: { type: "score", probabilities },
-        },
-      },
-    }));
-
-    const result = await ask("jev", server.origin);
-
-    expect(result).toMatchObject({
-      ok: false,
-      failure: { reason: "invalid_response" },
-    });
-  });
-
-  test.each([
-    { name: "0.99", probabilities: { "0": 0.33, "1": 0.33, "2": 0.33 } },
-    { name: "1.01", probabilities: { "0": 0.34, "1": 0.34, "2": 0.33 } },
-  ])(
-    "takes a score summing to exactly $name, the tolerance's edge",
-    async ({ probabilities }) => {
-      const server = await serve(() => ({
-        kind: "json",
-        status: 200,
-        body: {
-          answers: {
-            ...SYSTEM_ONE_ANSWER.answers,
-            quality: { type: "score", probabilities },
-          },
-        },
-      }));
-
-      const result = await ask("jev", server.origin);
-
-      if (!result.ok) throw new Error(result.failure.reason);
-      const sum = result.value.quality.distribution.reduce((a, b) => a + b, 0);
-      expect(sum).toBeCloseTo(1, 10);
-    },
-  );
 
   test("refuses an OpenAI answer list that answers one question twice", async () => {
     const answer = wireOf("openai").answer as { answers: unknown[] };

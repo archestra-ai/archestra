@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-dreamer_core = { path = "../dreamer-core" }
+dreamer_core = { path = "../dreamer-core", features = ["clap"] }
 dreamer-curator-agent = { path = "../dreamer-curator-agent" }
 getrandom = "0.3"
 nitpicker-agent = "0.8"

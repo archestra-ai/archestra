@@ -5,6 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dreamer_core::checkout::{CheckoutIndex, Lookup};
+use dreamer_core::decisions::{
+    DecisionScore, DecisionSpec, PieceTriage, ReviewKey, ScoreAsk, ScoreSettle, TriagePlan,
+    TriageRequest, TriageSettle,
+};
 use dreamer_core::eligibility::Eligibility;
 use dreamer_core::evidence::{EvidenceInput, EvidenceOutput};
 use dreamer_core::grouper::GrouperLaneOutput;
@@ -112,6 +116,18 @@ fn generate() -> String {
     d.visit::<ApplyEditsRequest>();
     d.visit::<ApplyEditsOutcome>();
     d.visit::<PersonAlias>();
+    d.visit::<DecisionSpec>();
+    d.visit::<AnswersRequest>();
+    d.visit::<AnswersOutcome>();
+    d.visit::<TriageRequest>();
+    d.visit::<TriagePlan>();
+    d.visit::<TriageSettle>();
+    d.visit::<PieceTriage>();
+    d.visit::<ScoreAskRequest>();
+    d.visit::<ScoreAsk>();
+    d.visit::<ScoreSettle>();
+    d.visit::<DecisionScore>();
+    d.visit::<ReviewKey<String>>();
     // The curator agent: stdin, stdout and the socket's frames the backend reads.
     d.visit::<CuratorInput>();
     d.visit::<CuratorOutput>();

@@ -1,39 +1,30 @@
-import { createHash } from "node:crypto";
+import type * as Wire from "@archestra/dreamer-rs/wire";
 import type { DreamerTriage } from "@archestra/shared/dreamer";
-import {
-  DREAMER_TRIAGE_MAX_CHARS,
-  DREAMER_TRIAGE_QUESTIONS,
-  DREAMER_TRIAGE_SPEC_VERSION,
-  type DreamerTriageState,
-  dreamerTriageSkipThreshold,
-  dreamerTriageVerdict,
-  exceedsChars,
-} from "@archestra/shared/dreamer-decisions";
 import type { DecisionFailure } from "@/decisions/transport";
 import type { DreamerRunLease } from "@/models/dreamer-write";
 import {
   type DreamerDecisionClient,
   decisionCostOf,
 } from "./dreamer-decisions";
+import { dreamerCore } from "./dreamer-pipeline/core";
 
 /**
- * What the pre-Miner triage decides for one review of a piece:
+ * What the pre-Miner triage decides for one review of a piece (the dreamer
+ * core's `PieceTriage`):
  * - `private`: skip it as the Miner skips a private piece; nothing is kept.
  * - `low_signal`: no Miner call; the piece gets an empty record.
  * - `mine`: the Miner reviews it, as without triage.
- * `asked` is false when a kept triage of the same text, spec and model was
- * reused, so it need not be saved again.
+ * `asked` is false when a kept triage of the same text, spec, model and
+ * threshold was reused, so it need not be saved again.
  */
-export type PieceTriage =
-  | { verdict: "private" }
-  | { verdict: "low_signal" | "mine"; triage: DreamerTriage; asked: boolean };
+export type PieceTriage = Wire.PieceTriage;
 
 /**
- * Triage the text the Miner would read (`rendered`): reuse `kept` when it
- * was asked of the same text under the same spec, model and threshold, else
- * ask once. A failed call or a malformed answer mines; so does a text past
- * `DREAMER_TRIAGE_MAX_CHARS`, unasked. With `mayLeaveEmpty` false (the piece
- * has findings an empty record would erase), low signal mines too.
+ * Triage the text the Miner would read (`rendered`) as the dreamer core plans
+ * and settles it: reuse `kept` when it was asked of the same text under the
+ * same identity, mine a text past the triage's limit unasked, else ask once.
+ * A failed call or a malformed answer mines. With `mayLeaveEmpty` false (the
+ * piece has findings an empty record would erase), low signal mines too.
  */
 export async function triagePiece(params: {
   client: DreamerDecisionClient;
@@ -45,123 +36,46 @@ export async function triagePiece(params: {
   signal: AbortSignal;
 }): Promise<PieceTriage> {
   const { client } = params;
-  const identity = {
+  const plan = dreamerCore.triagePlan({
     provider: client.provider,
     model: client.model,
-    specVersion: DREAMER_TRIAGE_SPEC_VERSION,
-    renderVersion: params.renderVersion,
-    skipThreshold: dreamerTriageSkipThreshold(client.provider),
-    contentHash: createHash("sha256").update(params.rendered).digest("hex"),
-  } satisfies Partial<DreamerTriage>;
-  const kept = params.kept;
-  if (kept && sameIdentity(kept, identity)) {
-    return settle(kept, false, params.mayLeaveEmpty);
-  }
-
-  if (exceedsChars(params.rendered, DREAMER_TRIAGE_MAX_CHARS)) {
-    return settle(
-      {
-        ...identity,
-        outcome: { kind: "oversized" },
-        probabilities: null,
-        cost: null,
-      },
-      true,
-      params.mayLeaveEmpty,
-    );
-  }
-  const state: DreamerTriageState = { transcript: params.rendered };
+    render_version: params.renderVersion,
+    rendered: params.rendered,
+    kept: params.kept ?? null,
+    may_leave_empty: params.mayLeaveEmpty,
+  });
+  if (plan.kind === "decided") return plan.piece;
   // A stopping worker starts no paid call.
   params.signal.throwIfAborted();
   const result = await client.ask({
-    questions: DREAMER_TRIAGE_QUESTIONS,
-    state,
+    questions: plan.questions,
+    state: plan.state,
     lease: params.lease,
     signal: params.signal,
   });
-  if (!result.ok) {
-    // A stopping run keeps no answer it never got.
-    params.signal.throwIfAborted();
-    return settle(
-      {
-        ...identity,
-        outcome: unansweredOutcome(result.failure),
-        probabilities: null,
-        cost: null,
-      },
-      true,
-      params.mayLeaveEmpty,
-    );
-  }
-  const probabilities = {
-    friction: result.value.friction.probability,
-    chore: result.value.chore.probability,
-    sensitive: result.value.sensitive.probability,
-  };
-  const verdict = dreamerTriageVerdict(probabilities, identity.skipThreshold);
-  if (verdict === "private") return { verdict };
-  return settle(
-    {
-      ...identity,
-      outcome: { kind: verdict },
-      probabilities,
-      cost: decisionCostOf(result),
-    },
-    true,
-    params.mayLeaveEmpty,
-  );
+  // A stopping run keeps no answer it never got.
+  if (!result.ok) params.signal.throwIfAborted();
+  return dreamerCore.triageSettle({
+    identity: plan.identity,
+    may_leave_empty: params.mayLeaveEmpty,
+    answer: result.ok
+      ? {
+          answered: { answers: result.value, cost: decisionCostOf(result) },
+        }
+      : { unanswered: unansweredCall(result.failure) },
+  });
 }
 
-// === internal ===
-
-function sameIdentity(
-  kept: DreamerTriage,
-  identity: Omit<DreamerTriage, "outcome" | "probabilities" | "cost">,
-): boolean {
-  return (
-    kept.provider === identity.provider &&
-    kept.model === identity.model &&
-    kept.specVersion === identity.specVersion &&
-    kept.renderVersion === identity.renderVersion &&
-    kept.skipThreshold === identity.skipThreshold &&
-    kept.contentHash === identity.contentHash
-  );
-}
-
-/** A failed call's outcome: an HTTP failure keeps its status and detail, when it has them. */
-function unansweredOutcome(
-  failure: DecisionFailure,
-): Extract<DreamerTriage["outcome"], { kind: "unanswered" }> {
+/** A failed call's reason: an HTTP failure keeps its status and detail, when it has them. */
+function unansweredCall(failure: DecisionFailure): Wire.UnansweredCall {
   switch (failure.reason) {
     case "http":
       return {
-        kind: "unanswered",
         reason: failure.reason,
         ...(failure.status !== null && { status: failure.status }),
         ...(failure.detail !== undefined && { detail: failure.detail }),
       };
     default:
-      return { kind: "unanswered", reason: failure.reason };
-  }
-}
-
-function settle(
-  triage: DreamerTriage,
-  asked: boolean,
-  mayLeaveEmpty: boolean,
-): PieceTriage {
-  switch (triage.outcome.kind) {
-    case "low_signal":
-      return mayLeaveEmpty
-        ? { verdict: "low_signal", triage, asked }
-        : {
-            verdict: "mine",
-            triage: { ...triage, outcome: { kind: "mine" } },
-            asked,
-          };
-    case "mine":
-    case "oversized":
-    case "unanswered":
-      return { verdict: "mine", triage, asked };
+      return { reason: failure.reason };
   }
 }

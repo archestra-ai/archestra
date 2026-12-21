@@ -1,6 +1,5 @@
 import { gzipSync } from "node:zlib";
 import { minerVersion } from "@archestra/dreamer-rs";
-import { DREAMER_TRIAGE_MAX_CHARS } from "@archestra/shared/dreamer-decisions";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http, passthrough } from "msw";
 import { onTestFinished, vi } from "vitest";
@@ -33,6 +32,7 @@ import { useMswServer } from "@/test/msw";
 import type { DreamerCitation } from "@/types/dreamer";
 import { dreamerService } from "./dreamer";
 import { DreamerDecisionsUnavailable } from "./dreamer-decisions";
+import { dreamerDecisionSpec } from "./dreamer-pipeline/core";
 import { askOf, resolveModel } from "./dreamer-pipeline/run/calls";
 import {
   applyMinerAnswers,
@@ -792,7 +792,8 @@ describe("mineSession with a decision model", () => {
     const id = await upload({
       ...owner,
       prompts: 3,
-      text: (n) => `prompt ${n} ${"ł".repeat(DREAMER_TRIAGE_MAX_CHARS / 2)}`,
+      text: (n) =>
+        `prompt ${n} ${"ł".repeat(dreamerDecisionSpec().triage_max_chars / 2)}`,
     });
 
     await mine(id);

@@ -10,7 +10,6 @@ use dreamer_core::fit::Edit;
 use dreamer_core::sink::{ChangeKind, Destination};
 use serde_json::{Value, json};
 
-use crate::dreamer_decisions::Triage;
 use crate::host::Proposal;
 use crate::local::OWNER;
 use crate::store::types::{
@@ -18,6 +17,7 @@ use crate::store::types::{
     StoredTask,
 };
 use crate::store::{Store, StoreError};
+use dreamer_core::decisions::Triage;
 
 /// The store a run writes to, and the run's row in it.
 #[derive(Clone)]
@@ -199,7 +199,7 @@ impl Writer {
             change_kind: change_name(r.change).to_owned(),
             scope: audience_name(r.audience).to_owned(),
             repo: r.canonical_repo.as_ref().map(|c| c.as_str().to_owned()),
-            target: target_of(&r.destination),
+            target: r.destination.target(),
             body: body_of(p),
             sessions_n: i64::try_from(r.support.supporting).unwrap_or(i64::MAX),
             sessions_m: i64::try_from(r.support.eligible).unwrap_or(i64::MAX),
@@ -257,16 +257,6 @@ fn audience_name(audience: Audience) -> &'static str {
     }
 }
 
-/// What a proposal names as its target: its file, or a handoff's repo or `personal`.
-pub(crate) fn target_of(destination: &Destination) -> String {
-    match destination {
-        Destination::Repo { path, .. } => path.as_str().to_owned(),
-        Destination::Personal { path, .. } => path.as_str().to_owned(),
-        Destination::RepoScope { repo } => repo.as_str().to_owned(),
-        Destination::PersonalScope { .. } => "personal".to_owned(),
-    }
-}
-
 /// The file a destination is; none for a handoff's scope.
 fn path_of(destination: &Destination) -> Option<String> {
     match destination {
@@ -295,7 +285,7 @@ fn body_of(p: &Proposal) -> Value {
         },
         "edits": r.edits.iter().map(edit_of).collect::<Vec<_>>(),
         "additional_files": r.additional_files.iter().map(|f| json!({
-            "path": target_of(&f.destination),
+            "path": f.destination.target(),
             "destination": f.destination.to_string(),
             "edits": f.edits.iter().map(edit_of).collect::<Vec<_>>(),
             "fit": f.fit,

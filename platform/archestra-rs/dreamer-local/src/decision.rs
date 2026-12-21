@@ -10,7 +10,6 @@
 //! reading means the same on every provider. Failures come back typed, never as a panic; the
 //! request's state and the key are never logged.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -21,45 +20,15 @@ use serde_json::{Map, Value, json};
 
 use crate::llm::ApiKey;
 
-/// The providers whose decision models the Dreamer asks, as the cloud's
-/// `DREAMER_DECISION_PROVIDERS`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
-pub enum DecisionProvider {
-    #[serde(rename = "jev")]
-    #[value(name = "jev")]
-    Jev,
-    #[serde(rename = "openrouter")]
-    #[value(name = "openrouter")]
-    OpenRouter,
-    #[serde(rename = "openai")]
-    #[value(name = "openai")]
-    OpenAi,
-}
+pub use dreamer_core::decisions::DecisionProvider;
+use dreamer_core::decisions::{Answers, QuestionSpec, Questions, UnansweredCall, parse_answers};
 
-impl DecisionProvider {
-    /// The variable a key for this provider is read from without `--decision-key-file`.
-    pub fn key_env(self) -> &'static str {
-        match self {
-            Self::Jev => JEV_KEY_ENV,
-            Self::OpenRouter => OPENROUTER_KEY_ENV,
-            Self::OpenAi => OPENAI_KEY_ENV,
-        }
-    }
-
-    /// The model asked when none is named; only Jev has one.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Jev => "jev",
-            Self::OpenRouter => "openrouter",
-            Self::OpenAi => "openai",
-        }
-    }
-
-    pub fn default_model(self) -> Option<&'static str> {
-        match self {
-            Self::Jev => Some(crate::dreamer_decisions::DEFAULT_JEV_DECISION_MODEL),
-            Self::OpenRouter | Self::OpenAi => None,
-        }
+/// The variable a key for `provider` is read from without `--decision-key-file`.
+fn key_env(provider: DecisionProvider) -> &'static str {
+    match provider {
+        DecisionProvider::Jev => JEV_KEY_ENV,
+        DecisionProvider::OpenRouter => OPENROUTER_KEY_ENV,
+        DecisionProvider::OpenAi => OPENAI_KEY_ENV,
     }
 }
 
@@ -79,19 +48,53 @@ pub fn read_decision_key(
     let raw = match file {
         Some(path) => std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read --decision-key-file {}: {e}", path.display()))?,
-        None => std::env::var(provider.key_env()).map_err(|_| {
+        None => std::env::var(key_env(provider)).map_err(|_| {
             format!(
                 "no decision key: set {} or pass --decision-key-file",
-                provider.key_env()
+                key_env(provider)
             )
         })?,
     };
+    parse_decision_key(&raw).ok_or_else(|| "the decision key is empty or malformed".to_owned())
+}
+
+/// A decision key as pasted: a leading `Bearer ` is dropped, as a header would have it.
+fn parse_decision_key(raw: &str) -> Option<ApiKey> {
     let trimmed = raw.trim();
     let bare = match trimmed.get(..7) {
         Some(prefix) if prefix.eq_ignore_ascii_case("bearer ") => &trimmed[7..],
         _ => trimmed,
     };
-    ApiKey::parse(bare).ok_or_else(|| "the decision key is empty or malformed".to_owned())
+    ApiKey::parse(bare)
+}
+
+/// The file the local app keeps its decision key in, next to the model key: mode 0600, never
+/// in the database, never read from the environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionKeyFile(pub std::path::PathBuf);
+
+impl DecisionKeyFile {
+    pub fn read(&self) -> Option<ApiKey> {
+        std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|raw| parse_decision_key(&raw))
+    }
+
+    /// Saves `raw` as the key, readable by its owner alone; a malformed key is refused.
+    pub fn save(&self, raw: &str) -> Result<(), String> {
+        let key = parse_decision_key(raw).ok_or("the decision key is empty or malformed")?;
+        // A temp file is created with mode 0600, and the rename keeps it.
+        crate::artifacts::write_atomic(&self.0, key.expose().as_bytes())
+            .map_err(|e| format!("cannot save the decision key: {e}"))
+    }
+
+    pub fn forget(&self) -> Result<(), String> {
+        match std::fs::remove_file(&self.0) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("cannot remove the decision key: {e}")),
+        }
+    }
 }
 
 /// Takes every key variable out of this process's environment, so no child (git, here or in the
@@ -104,55 +107,6 @@ pub unsafe fn scrub_key_env() {
     for name in KEY_ENVS {
         // SAFETY: the caller guarantees this is the only thread.
         unsafe { std::env::remove_var(name) };
-    }
-}
-
-/// A typed question, named; the order of a list is the order the OpenAI wire sends.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Question {
-    pub name: &'static str,
-    pub spec: QuestionSpec,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum QuestionSpec {
-    /// A yes/no judgment: the model answers the probability of yes.
-    Noul { instructions: &'static str },
-    /// A graded judgment: the model answers a distribution over the ordered `criteria`.
-    Score {
-        instructions: &'static str,
-        criteria: &'static [&'static str],
-    },
-}
-
-/// One question's answer, read and checked.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Answer {
-    /// Probability of yes, in [0, 1].
-    Noul(f64),
-    /// Probability of each level, index-aligned with the question's criteria; sums to 1.
-    Score(Vec<f64>),
-}
-
-/// Every question's answer, by name.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Answers(BTreeMap<&'static str, Answer>);
-
-impl Answers {
-    /// The probability of yes to `name`; `None` when it is not a yes/no question asked.
-    pub fn noul(&self, name: &str) -> Option<f64> {
-        match self.0.get(name) {
-            Some(Answer::Noul(p)) => Some(*p),
-            _ => None,
-        }
-    }
-
-    /// The level distribution answered to `name`; `None` when it is not a score question asked.
-    pub fn score(&self, name: &str) -> Option<&[f64]> {
-        match self.0.get(name) {
-            Some(Answer::Score(levels)) => Some(levels),
-            _ => None,
-        }
     }
 }
 
@@ -206,6 +160,15 @@ impl DecisionFailure {
         match self {
             Self::Http { detail, .. } => detail.as_deref(),
             Self::Timeout | Self::InvalidResponse(_) | Self::CircuitOpen => None,
+        }
+    }
+
+    /// Why a triage or score has no answer, as the artifacts and the cloud keep it.
+    pub fn unanswered(&self) -> UnansweredCall {
+        UnansweredCall {
+            reason: self.reason().to_owned(),
+            status: self.status(),
+            detail: self.detail().map(str::to_owned),
         }
     }
 
@@ -315,7 +278,7 @@ impl DecisionClient {
     /// One call: `questions` about `state`, answered with checked probabilities.
     pub async fn ask(
         &self,
-        questions: &[Question],
+        questions: &Questions,
         state: &impl Serialize,
     ) -> Result<Answered, DecisionFailure> {
         if self.breaker.is_open() {
@@ -362,7 +325,7 @@ impl DecisionClient {
         }
         eprintln!(
             "\ndecision model {} {}: {failure}; later failures are recorded in triage.json and decision_scores.json",
-            self.provider.name(),
+            self.provider.as_str(),
             self.model,
         );
     }
@@ -370,7 +333,7 @@ impl DecisionClient {
     async fn exchange(
         &self,
         body: &Value,
-        questions: &[Question],
+        questions: &Questions,
     ) -> Result<(Answers, Envelope), DecisionFailure> {
         let response = self
             .http
@@ -398,7 +361,8 @@ impl DecisionClient {
         if envelope.usage.and_then(|u| u.cost).is_some_and(|c| c < 0.0) {
             return Err(DecisionFailure::InvalidResponse("negative cost".into()));
         }
-        let answers = parse_answers(questions, &envelope.answers)?;
+        let answers = parse_answers(questions, &envelope.answers)
+            .map_err(|e| DecisionFailure::InvalidResponse(e.to_string()))?;
         Ok((answers, envelope))
     }
 }
@@ -437,9 +401,6 @@ const DECISION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Transient failures in a row after which a run stops asking: a dead endpoint would otherwise
 /// cost every remaining piece a full timeout.
 const BREAKER_TRIPS: u32 = 5;
-
-/// Answers' probabilities are rounded; anything further from 1 is a broken answer.
-const PROBABILITY_SUM_TOLERANCE: f64 = 0.01;
 
 const TYPESAFE_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 const OPENROUTER_API: &str = "https://openrouter.ai/api";
@@ -504,7 +465,8 @@ fn trim_slash(url: &str) -> &str {
     url.trim_end_matches('/')
 }
 
-fn is_http_url(url: &str) -> bool {
+/// An http(s) URL with no credentials in it.
+pub fn is_http_url(url: &str) -> bool {
     match reqwest::Url::parse(url) {
         Ok(u) => {
             matches!(u.scheme(), "http" | "https")
@@ -528,25 +490,27 @@ fn system_one_question(spec: &QuestionSpec) -> Value {
 }
 
 /// The request body a wire takes for `questions` about `state`.
-fn request_body(wire: Wire, model: &str, state: Value, questions: &[Question]) -> Value {
+fn request_body(wire: Wire, model: &str, state: Value, questions: &Questions) -> Value {
     match wire {
         Wire::SystemOne => {
             let questions: Map<String, Value> = questions
+                .0
                 .iter()
-                .map(|q| (q.name.to_owned(), system_one_question(&q.spec)))
+                .map(|(name, spec)| (name.clone(), system_one_question(spec)))
                 .collect();
             json!({"model": model, "state": state, "questions": questions})
         }
         Wire::OpenAi => {
             let questions: Vec<Value> = questions
+                .0
                 .iter()
-                .map(|q| match q.spec {
+                .map(|(name, spec)| match spec {
                     QuestionSpec::Score {
                         instructions,
                         criteria,
                     } => json!({
                         "type": "score",
-                        "name": q.name,
+                        "name": name,
                         "instructions": instructions,
                         "levels": criteria.iter().enumerate().map(|(level, description)| json!({
                             "label": level.to_string(),
@@ -555,7 +519,7 @@ fn request_body(wire: Wire, model: &str, state: Value, questions: &[Question]) -
                     }),
                     QuestionSpec::Noul { instructions } => json!({
                         "type": "predicate",
-                        "name": q.name,
+                        "name": name,
                         "instructions": instructions,
                     }),
                 })
@@ -657,70 +621,6 @@ fn cost_usd(usage: Option<WireUsage>, input_price_per_million: Option<f64>) -> O
         let tokens = usage.input_tokens?;
         Some(tokens as f64 * input_price_per_million? / 1_000_000.0)
     })
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum WireAnswer {
-    Noul {
-        noul: f64,
-    },
-    Score {
-        probabilities: BTreeMap<String, f64>,
-    },
-}
-
-fn parse_answers(
-    questions: &[Question],
-    answers: &Map<String, Value>,
-) -> Result<Answers, DecisionFailure> {
-    let mut parsed = BTreeMap::new();
-    for q in questions {
-        let answer = parse_answer(&q.spec, answers.get(q.name)).map_err(|problem| {
-            DecisionFailure::InvalidResponse(format!("answer to {:?} {problem}", q.name))
-        })?;
-        parsed.insert(q.name, answer);
-    }
-    Ok(Answers(parsed))
-}
-
-fn parse_answer(spec: &QuestionSpec, raw: Option<&Value>) -> Result<Answer, String> {
-    let wire = raw
-        .and_then(|raw| WireAnswer::deserialize(raw).ok())
-        .ok_or_else(|| "is missing or of no known type".to_owned())?;
-    match (spec, wire) {
-        (QuestionSpec::Noul { .. }, WireAnswer::Noul { noul }) if (0.0..=1.0).contains(&noul) => {
-            Ok(Answer::Noul(noul))
-        }
-        (QuestionSpec::Noul { .. }, _) => Err("is not a yes/no probability".into()),
-        (QuestionSpec::Score { criteria, .. }, WireAnswer::Score { probabilities }) => {
-            if probabilities.values().any(|p| *p < 0.0) {
-                return Err("is not a score".into());
-            }
-            let not_a_distribution =
-                || format!("is not a distribution over {} levels", criteria.len());
-            // An extra level would shift every level's meaning: refused, not dropped.
-            if probabilities.len() != criteria.len() {
-                return Err(not_a_distribution());
-            }
-            let levels: Vec<f64> = (0..criteria.len())
-                .map(|level| {
-                    probabilities
-                        .get(&level.to_string())
-                        .copied()
-                        .unwrap_or(f64::NAN)
-                })
-                .collect();
-            let sum: f64 = levels.iter().sum();
-            // A missing level makes the sum NaN, which no range contains.
-            let near_one = 1.0 - PROBABILITY_SUM_TOLERANCE..=1.0 + PROBABILITY_SUM_TOLERANCE;
-            if !near_one.contains(&sum) {
-                return Err(not_a_distribution());
-            }
-            Ok(Answer::Score(levels.into_iter().map(|p| p / sum).collect()))
-        }
-        (QuestionSpec::Score { .. }, _) => Err("is not a score".into()),
-    }
 }
 
 fn transport_failure(e: &reqwest::Error) -> DecisionFailure {
@@ -914,39 +814,6 @@ mod tests {
         assert_eq!(cost_usd(Some(usage(None)), Some(0.1)), Some(0.1));
         assert_eq!(cost_usd(Some(usage(None)), None), None);
         assert_eq!(cost_usd(None, Some(0.1)), None);
-    }
-
-    #[test]
-    fn a_score_missing_a_level_or_off_one_is_malformed_and_one_close_to_one_is_renormalised() {
-        let spec = QuestionSpec::Score {
-            instructions: "",
-            criteria: &["a", "b"],
-        };
-        let score = |p: Value| json!({"type": "score", "probabilities": p});
-        assert!(parse_answer(&spec, Some(&score(json!({"0": 1.0})))).is_err());
-        assert!(parse_answer(&spec, Some(&score(json!({"0": 0.5, "1": 0.6})))).is_err());
-        let Ok(Answer::Score(levels)) =
-            parse_answer(&spec, Some(&score(json!({"0": 0.5, "1": 0.505}))))
-        else {
-            panic!("a distribution within the tolerance is read");
-        };
-        assert!((levels.iter().sum::<f64>() - 1.0).abs() < 1e-12);
-        let noul = QuestionSpec::Noul { instructions: "" };
-        assert!(parse_answer(&noul, Some(&json!({"type": "noul", "noul": 1.2}))).is_err());
-        assert!(parse_answer(&noul, Some(&score(json!({"0": 1.0})))).is_err());
-    }
-
-    #[test]
-    fn a_score_needs_exactly_its_levels_and_a_sum_within_the_tolerance_inclusive() {
-        let spec = QuestionSpec::Score {
-            instructions: "",
-            criteria: &["a", "b", "c", "d", "e"],
-        };
-        let score = |p: Value| json!({"type": "score", "probabilities": p});
-        let at_the_bound = json!({"0": 0.33, "1": 0.33, "2": 0.33, "3": 0.0, "4": 0.0});
-        assert!(parse_answer(&spec, Some(&score(at_the_bound))).is_ok());
-        let extra = json!({"0": 1.0, "1": 0.0, "2": 0.0, "3": 0.0, "4": 0.0, "5": 0.0});
-        assert!(parse_answer(&spec, Some(&score(extra))).is_err());
     }
 
     #[test]

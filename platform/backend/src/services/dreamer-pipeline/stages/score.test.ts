@@ -1,6 +1,5 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import type { DreamerDecisionScore } from "@archestra/shared/dreamer";
-import { DREAMER_SCORE_SPEC_VERSION } from "@archestra/shared/dreamer-decisions";
 import { http, passthrough } from "msw";
 import { onTestFinished } from "vitest";
 import DreamerRunModel from "@/models/dreamer-run";
@@ -11,6 +10,7 @@ import {
   startFakeDecisionServer,
 } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
+import { dreamerDecisionSpec } from "../core";
 import type { RunContext } from "../run/context";
 import { type CuratorStage, STATE_VERSION } from "../run/state";
 import type { ScopeProgress } from "./curate/progress";
@@ -42,7 +42,7 @@ describe("score", () => {
     expect(state.scores?.[keyOf("fp-kept")]).toEqual(kept);
     // Weight 2, expected level 3 of 4, worst flag 0.2.
     expect(state.scores?.[keyOf("fp-new")]?.review_score).toBeCloseTo(
-      2 * 0.75 * 0.8,
+      0.5 * 0.75 * 0.8,
     );
     expect(run.saved.at(-1)?.scores).toEqual(state.scores);
   });
@@ -151,7 +151,7 @@ function keyOf(callId: string): string {
   return `${SCOPE}:${callId}`;
 }
 
-/** A routed rule of weight 2 for `AGENTS.md` (or `path`), resting on insight `i1`. */
+/** A routed rule of weight 0.5 for `AGENTS.md` (or `path`), resting on insight `i1`. */
 function routed(fingerprint: string, path = "AGENTS.md"): Wire.Routed {
   return {
     change: "rule",
@@ -159,7 +159,7 @@ function routed(fingerprint: string, path = "AGENTS.md"): Wire.Routed {
     audience: "team",
     canonical_repo: "github.com/acme/app",
     skill: null,
-    weight: 2,
+    weight: 0.5,
     budget_tokens: 100,
     support: { supporting: 3, eligible: 10 },
     fit: null,
@@ -250,7 +250,7 @@ function keptScore(reviewScore: number): DreamerDecisionScore {
   return {
     provider: "jev",
     model: "jev-1.16.0",
-    spec_version: DREAMER_SCORE_SPEC_VERSION,
+    spec_version: dreamerDecisionSpec().score_spec_version,
     review_score: reviewScore,
     actionable_quality: 0.5,
     distribution: [0, 0.25, 0.5, 0.25, 0],

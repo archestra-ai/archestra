@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import type {
-  DreamerDecisionScore,
   DreamerProposalBody,
   DreamerProposalFit,
 } from "@archestra/shared/dreamer";
@@ -173,9 +170,6 @@ describe("listProposals", () => {
       id: string;
       changeKind?: DreamerProposal["changeKind"];
       label?: DreamerProposal["label"];
-      weight: number;
-      reviewScore?: number;
-      supportPieces?: number;
     }>,
     kind?: DreamerProposal["changeKind"],
   ) =>
@@ -185,53 +179,32 @@ describe("listProposals", () => {
         changeKind: item.changeKind ?? "rule",
         label: item.label ?? null,
         apply: null,
-        supportPieces: item.supportPieces ?? 1,
-        body: body({
-          weight: item.weight,
-          ...(item.reviewScore === undefined
-            ? {}
-            : { decision_score: score(item.reviewScore) }),
-        }),
       })),
       kind,
     ).map((item) => item.id);
 
-  it("puts the decided ones last, each part heaviest first", () => {
+  it("keeps the server's order, the decided ones last", () => {
     expect(
       listed([
-        { id: "dismissed", label: bad, weight: 9 },
-        { id: "light", weight: 0.2 },
-        { id: "heavy", changeKind: "setup", weight: 3 },
-        { id: "mid", weight: 1 },
+        { id: "first" },
+        { id: "dismissed", label: bad },
+        { id: "second", changeKind: "setup" },
+        { id: "third" },
       ]),
-    ).toEqual(["heavy", "mid", "light", "dismissed"]);
+    ).toEqual(["first", "second", "third", "dismissed"]);
   });
 
   it("keeps only the proposals of the kind picked", () => {
     expect(
       listed(
         [
-          { id: "dismissed", label: bad, weight: 9 },
-          { id: "heavy", changeKind: "setup", weight: 3 },
-          { id: "mid", weight: 1 },
+          { id: "dismissed", label: bad },
+          { id: "setup", changeKind: "setup" },
+          { id: "rule" },
         ],
         "rule",
       ),
-    ).toEqual(["mid", "dismissed"]);
-  });
-
-  // The same cases the backend's shared order and the local app's are checked on.
-  it.each(REVIEW_ORDER.cases)("$name", ({ items, expected }) => {
-    expect(
-      listed(
-        items.map((item) => ({
-          id: item.id,
-          weight: item.weight,
-          reviewScore: item.review_score,
-          supportPieces: item.support_pieces,
-        })),
-      ),
-    ).toEqual(expected);
+    ).toEqual(["rule", "dismissed"]);
   });
 });
 
@@ -467,45 +440,6 @@ function handoffProposal(): DreamerProposal {
       }),
     }),
     target: "github.com/archestra-ai/archestra",
-  };
-}
-
-const REVIEW_ORDER: {
-  cases: Array<{
-    name: string;
-    items: Array<{
-      id: string;
-      weight: number;
-      review_score?: number;
-      support_pieces: number;
-    }>;
-    expected: string[];
-  }>;
-} = JSON.parse(
-  readFileSync(
-    path.resolve(
-      import.meta.dirname,
-      "../../../../../archestra-rs/dreamer-local/tests/fixtures/decisions/review-order.json",
-    ),
-    "utf8",
-  ),
-);
-
-function score(reviewScore: number): DreamerDecisionScore {
-  return {
-    provider: "jev",
-    model: "jev-1.16.0",
-    spec_version: "dreamer-score/1",
-    review_score: reviewScore,
-    actionable_quality: 0.5,
-    distribution: [0, 0.25, 0.5, 0.25, 0],
-    flags: {
-      generic_platitude: 0,
-      umbrella_or_bundled: 0,
-      short_lived_or_trivial: 0,
-      rewrites_unrelated_user_text: 0,
-    },
-    cost: { latencyMs: 10, inputTokens: 100, outputTokens: 0, costUsd: null },
   };
 }
 

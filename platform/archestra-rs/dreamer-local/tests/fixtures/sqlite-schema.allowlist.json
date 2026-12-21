@@ -32,8 +32,12 @@
   "dreamer_settings.repo_allowlist": "repositories read through GitHub; the local app reads the listed checkouts",
   "dreamer_settings.miner_batch": "OpenRouter Batch API mining; a local run mines with plain calls",
   "dreamer_tombstones.organization_id": "one person, no organization",
-  "dreamer_settings.decision_llm_api_key_id": "The local app takes its decision provider and key from flags, not a stored key.",
-  "dreamer_settings.decision_model_id": "The local app takes its decision model from a flag.",
-  "dreamer_settings.instructions": "The local app takes steering instructions from flags; an organization's are never copied to a device.",
-  "dreamer_user_settings": "Per-person steering is cloud-only; the local app takes it from a flag."
+  "dreamer_settings.decision_llm_api_key_id": "the cloud's LLM key catalog; locally the decision key is a file, never in the database",
+  "dreamer_settings.decision_model_id": "the cloud's model catalog; locally decision_provider and decision_model name it",
+  "dreamer_settings.instructions": "an organization's steering is cloud-only and never copied to a device",
+  "dreamer_user_settings": "per-person steering of many people; the one person's own is dreamer_settings.personal_instructions",
+  "dreamer_settings.decision_provider": "the decision provider by name, in place of the cloud's decision key's provider",
+  "dreamer_settings.decision_model": "a decision model id as the person types it, in place of the cloud's decision_model_id; null for the provider's default",
+  "dreamer_settings.decision_base_url": "the decision endpoint in place of the public one, as the cloud's stored key carries its base URL",
+  "dreamer_settings.personal_instructions": "the one person's own steering, which the cloud keeps per person in dreamer_user_settings"
 }

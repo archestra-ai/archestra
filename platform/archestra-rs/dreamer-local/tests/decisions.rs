@@ -1,20 +1,16 @@
 //! The decision client against a loopback endpoint, on the request and answer fixtures the
-//! backend's decision tests read too, and the Dreamer's decision spec against the cloud's copy.
+//! backend's decision tests read too.
 
 mod support;
 
 use std::path::Path;
 
+use dreamer_core::decisions::{PieceTriage, Questions, TRIAGE_MAX_CHARS, TriageOutcome};
 use dreamer_local::decision::{
     DecisionClient, DecisionFailure, DecisionProvider, DecisionSettings, DecisionSetupError,
-    Question, QuestionSpec,
-};
-use dreamer_local::dreamer_decisions::TriageOutcome;
-use dreamer_local::dreamer_decisions::{
-    self as spec, ReviewKey, SCORE_QUESTIONS, TRIAGE_QUESTIONS, review_order,
 };
 use dreamer_local::llm::ApiKey;
-use dreamer_local::triage::{PieceTriage, triage_piece};
+use dreamer_local::triage::triage_piece;
 use serde_json::{Value, json};
 use support::{FakeDecisions, Reply};
 
@@ -25,35 +21,9 @@ fn fixture(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// A fixture's questions, in its order; leaked, as the client takes static questions.
-fn questions_of(questions: &Value) -> Vec<Question> {
-    let leak =
-        |v: &Value| -> &'static str { Box::leak(v.as_str().unwrap().to_owned().into_boxed_str()) };
-    questions
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(name, q)| Question {
-            name: Box::leak(name.clone().into_boxed_str()),
-            spec: match q["type"].as_str().unwrap() {
-                "noul" => QuestionSpec::Noul {
-                    instructions: leak(&q["instructions"]),
-                },
-                _ => QuestionSpec::Score {
-                    instructions: leak(&q["instructions"]),
-                    criteria: Box::leak(
-                        q["criteria"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(leak)
-                            .collect::<Vec<_>>()
-                            .into_boxed_slice(),
-                    ),
-                },
-            },
-        })
-        .collect()
+/// A fixture's questions, in its order.
+fn questions_of(questions: &Value) -> Questions {
+    serde_json::from_value(questions.clone()).unwrap()
 }
 
 fn client(provider: DecisionProvider, base_url: String) -> DecisionClient {
@@ -205,71 +175,6 @@ fn an_endpoint_with_credentials_in_its_url_is_refused() {
     assert!(matches!(result, Err(DecisionSetupError::InvalidUrl)));
 }
 
-fn wire_questions(questions: &[Question]) -> Value {
-    questions
-        .iter()
-        .map(|q| match q.spec {
-            // Names, kinds and level counts only: the wording is reviewed, not pinned.
-            QuestionSpec::Noul { .. } => json!({"name": q.name, "type": "noul", "levels": null}),
-            QuestionSpec::Score { criteria, .. } => {
-                json!({"name": q.name, "type": "score", "levels": criteria.len()})
-            }
-        })
-        .collect()
-}
-
-#[test]
-fn the_dreamer_asks_what_the_cloud_asks_under_the_same_thresholds() {
-    let skip = |p| spec::triage_skip_threshold(p);
-    let ours = json!({
-        "triage": {
-            "spec_version": spec::TRIAGE_SPEC_VERSION,
-            "max_chars": spec::TRIAGE_MAX_CHARS,
-            "privacy_threshold": spec::TRIAGE_PRIVACY_THRESHOLD,
-            "skip_threshold": {
-                "jev": skip(DecisionProvider::Jev),
-                "openrouter": skip(DecisionProvider::OpenRouter),
-                "openai": skip(DecisionProvider::OpenAi),
-            },
-            "questions": wire_questions(TRIAGE_QUESTIONS),
-        },
-        "score": {
-            "spec_version": spec::SCORE_SPEC_VERSION,
-            "concurrency": spec::SCORE_CONCURRENCY,
-            "max_field_chars": spec::SCORE_MAX_FIELD_CHARS,
-            "questions": wire_questions(SCORE_QUESTIONS),
-        },
-        "default_jev_decision_model": spec::DEFAULT_JEV_DECISION_MODEL,
-    });
-    assert_eq!(ours, fixture("spec.json"));
-}
-
-#[test]
-fn proposals_are_listed_in_the_clouds_review_order() {
-    for case in fixture("review-order.json")["cases"].as_array().unwrap() {
-        let items = case["items"].as_array().unwrap();
-        // The fixture's ids are text; ours are positions, so rank them as text first.
-        let mut ids: Vec<&str> = items.iter().map(|i| i["id"].as_str().unwrap()).collect();
-        ids.sort_unstable();
-        let mut keys: Vec<(ReviewKey, &str)> = items
-            .iter()
-            .map(|i| {
-                let id = i["id"].as_str().unwrap();
-                let key = ReviewKey {
-                    review_score: i["review_score"].as_f64(),
-                    weight: i["weight"].as_f64().unwrap(),
-                    support_pieces: u32::try_from(i["support_pieces"].as_u64().unwrap()).unwrap(),
-                    id: ids.iter().position(|x| *x == id).unwrap(),
-                };
-                (key, id)
-            })
-            .collect();
-        keys.sort_by(|a, b| review_order(&a.0, &b.0));
-        let order: Vec<&str> = keys.iter().map(|(_, id)| *id).collect();
-        assert_eq!(json!(order), case["expected"], "{}", case["name"]);
-    }
-}
-
 fn triage_answer(friction: f64) -> Value {
     json!({"answers": {
         "friction": {"type": "noul", "noul": friction},
@@ -282,17 +187,17 @@ fn triage_answer(friction: f64) -> Value {
 async fn a_text_past_the_triage_limit_is_mined_unasked() {
     let server = FakeDecisions::start(Reply::Json(200, triage_answer(0.0))).await;
     let jev = client(DecisionProvider::Jev, server.origin.clone());
-    let at_limit = "ł".repeat(spec::TRIAGE_MAX_CHARS);
+    let at_limit = "ł".repeat(TRIAGE_MAX_CHARS);
 
-    let past = triage_piece(&jev, &format!("{at_limit}x")).await;
-    let PieceTriage::Mine(triage) = past else {
+    let past = triage_piece(&jev, &format!("{at_limit}x"), true).await;
+    let PieceTriage::Mine { triage, .. } = past else {
         panic!("{past:?}");
     };
     assert_eq!(triage.outcome, TriageOutcome::Oversized);
     assert!(server.requests().is_empty());
 
-    let at = triage_piece(&jev, &at_limit).await;
-    assert!(matches!(at, PieceTriage::LowSignal(_)), "{at:?}");
+    let at = triage_piece(&jev, &at_limit, true).await;
+    assert!(matches!(at, PieceTriage::LowSignal { .. }), "{at:?}");
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -321,8 +226,8 @@ async fn a_failed_or_malformed_triage_mines() {
     ] {
         let server = FakeDecisions::start(reply).await;
         let jev = client(DecisionProvider::Jev, server.origin.clone());
-        let triaged = triage_piece(&jev, "user: hi").await;
-        let PieceTriage::Mine(triage) = &triaged else {
+        let triaged = triage_piece(&jev, "user: hi", true).await;
+        let PieceTriage::Mine { triage, .. } = &triaged else {
             panic!("{triaged:?}");
         };
         assert_eq!(serde_json::to_value(&triage.outcome).unwrap(), outcome);

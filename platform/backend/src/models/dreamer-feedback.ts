@@ -3,7 +3,7 @@ import type {
   DreamerLabelTarget,
   DreamerScope,
 } from "@archestra/shared/dreamer";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DreamerPieceRef,
@@ -151,6 +151,44 @@ export const dreamerFeedback = {
         ),
       );
     return rows.map((row) => row.canonicalRepo);
+  },
+
+  /**
+   * Whether a finished run left a person's own handoff of this issue
+   * pending, unlabeled. Its issue key is the person's, whatever repository
+   * the evidence came from; the fingerprint is not.
+   */
+  async hasPendingPersonalHandoff(params: {
+    organizationId: string;
+    intentKey: string;
+  }): Promise<boolean> {
+    const proposals = schema.dreamerProposalsTable;
+    const runs = schema.dreamerRunsTable;
+    const labels = schema.dreamerLabelsTable;
+    const [found] = await db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .innerJoin(runs, eq(runs.id, proposals.runId))
+      .leftJoin(
+        labels,
+        and(
+          eq(labels.organizationId, proposals.organizationId),
+          eq(labels.targetType, "proposal"),
+          eq(labels.targetId, proposals.id),
+        ),
+      )
+      .where(
+        and(
+          eq(proposals.organizationId, params.organizationId),
+          eq(proposals.changeKind, "handoff"),
+          eq(proposals.scope, "personal"),
+          eq(proposals.intentKey, params.intentKey),
+          eq(runs.status, "done"),
+          isNull(labels.id),
+        ),
+      )
+      .limit(1);
+    return found !== undefined;
   },
 
   /**

@@ -5,7 +5,6 @@
 
 pub mod artifacts;
 pub mod decision;
-pub mod dreamer_decisions;
 #[cfg(feature = "fake-model")]
 pub mod fake;
 pub mod host;

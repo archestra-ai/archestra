@@ -27,11 +27,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::dreamer_decisions::{DecisionScore, UnansweredCall};
 use crate::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage};
 use crate::local::Snapshot;
 use crate::store::Store;
 use crate::store::types::NewTurn;
+use dreamer_core::decisions::{DecisionScore, UnansweredCall};
 
 /// A frame larger than this is not read: a model turn with the whole history stays far below.
 const MAX_FRAME: u64 = 64 << 20;

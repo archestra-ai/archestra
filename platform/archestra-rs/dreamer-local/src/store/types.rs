@@ -141,7 +141,7 @@ pub struct NewRecord {
     pub problems: Vec<StoredProblem>,
     pub friction: i64,
     /// The pre-Miner triage of the piece; none when none ran.
-    pub triage: Option<crate::dreamer_decisions::Triage>,
+    pub triage: Option<dreamer_core::decisions::Triage>,
 }
 
 /// `DreamerRecordSummarySchema`.
@@ -193,7 +193,7 @@ pub struct Record {
     pub tasks: Vec<RecordTask>,
     pub problems: Vec<RecordProblem>,
     /// The pre-Miner triage of the piece; none when none ran.
-    pub triage: Option<crate::dreamer_decisions::Triage>,
+    pub triage: Option<dreamer_core::decisions::Triage>,
 }
 
 /// One page of a list, as `createPaginatedResponseSchema` has it.
@@ -680,6 +680,29 @@ pub struct SettingsFields {
     /// The session folder; null for `~/.claude/projects`.
     pub sessions_dir: Option<String>,
     pub thresholds: Thresholds,
+    /// The decision model that triages and scores; none makes no decision call.
+    pub decisions: Option<DecisionChoice>,
+    /// The person's own steering, read by their personal scope only. An organization's
+    /// steering is never kept on the device.
+    pub personal_instructions: Option<String>,
+}
+
+/// The decision model a local run asks. Its key is a file of its own, never in the database.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionChoice {
+    pub provider: dreamer_core::decisions::DecisionProvider,
+    /// None for the provider's default; only Jev has one.
+    pub model: Option<String>,
+    /// The provider's endpoint in place of its public one.
+    pub base_url: Option<String>,
+}
+
+impl DecisionChoice {
+    /// The model asked: the chosen one, else the provider's default.
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref().or(self.provider.default_model())
+    }
 }
 
 impl Default for SettingsFields {
@@ -692,6 +715,8 @@ impl Default for SettingsFields {
             window_days: DEFAULT_WINDOW_DAYS,
             sessions_dir: None,
             thresholds: Thresholds::of(&dreamer_core::Thresholds::default()),
+            decisions: None,
+            personal_instructions: None,
         }
     }
 }
@@ -708,6 +733,7 @@ pub struct Settings {
     /// What `window_days` is when nothing is saved.
     pub default_window_days: u32,
     pub has_key: bool,
+    pub has_decision_key: bool,
     pub updated_at: Option<String>,
 }
 

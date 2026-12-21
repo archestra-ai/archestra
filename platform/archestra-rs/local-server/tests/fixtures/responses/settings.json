@@ -13,6 +13,8 @@
     "insightSessions": 2,
     "teamPeople": 2
   },
+  "decisions": null,
+  "personalInstructions": null,
   "defaultThresholds": {
     "minPrompts": 2,
     "minMinutes": 1,
@@ -21,5 +23,6 @@
   },
   "defaultWindowDays": 90,
   "hasKey": true,
+  "hasDecisionKey": false,
   "updatedAt": "2026-12-18T09:00:00.000Z"
 }

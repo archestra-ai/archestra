@@ -801,21 +801,7 @@ fn context_use_moves_the_mcp_bridge() {
         world.context(use_context("b"), &mut person, &machine),
         Exit::Done
     );
-    // The config of this build: a dev build has its own beside it.
-    let config_of = |id: &str| {
-        let path = contexts
-            .by_id(id)
-            .and_then(|context| context.bridge_config_path(&home))
-            .expect("its config");
-        let relative = path
-            .strip_prefix(&home)
-            .expect("in the home folder")
-            .to_string_lossy()
-            .into_owned();
-        assert!(relative.starts_with(&format!(".archestra/contexts/{id}/mcp-bridge.")));
-        relative
-    };
-    let b_config = config_of(&b);
+    let b_config = format!(".archestra/contexts/{b}/mcp-bridge.yaml");
     assert_eq!(machine.bridge.calls(), [format!("start {b_config}")]);
     let saved = world.contexts();
     let left = saved.by_id(&a).expect("a");
@@ -829,7 +815,7 @@ fn context_use_moves_the_mcp_bridge() {
         world.context(use_context("a"), &mut person, &machine),
         Exit::Done
     );
-    let a_config = config_of(&a);
+    let a_config = format!(".archestra/contexts/{a}/mcp-bridge.yaml");
     assert_eq!(machine.bridge.calls(), [format!("start {a_config}")]);
 
     // A disconnect of a: it keeps that its MCP bridge ran, and the connect

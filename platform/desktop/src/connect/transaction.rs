@@ -917,7 +917,6 @@ impl AppSession<'_, '_> {
             paths,
             undo: leftovers.iter().chain(&entries).cloned().collect(),
             revoke_token: plan.revoke_token.clone(),
-            dev_build: crate::grant::secrets::dev_build(),
             parts: part_statuses(plan, &warned)
                 .into_iter()
                 .filter(|status| {
@@ -1113,7 +1112,6 @@ impl AppSession<'_, '_> {
                     paths: Paths::resolve(all, self.engine.env, None),
                     undo: entries,
                     revoke_token: String::new(),
-                    dev_build: false,
                     parts: Vec::new(),
                     sign_in: None,
                     off: Vec::new(),

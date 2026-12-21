@@ -1675,12 +1675,6 @@ fn receipt_status(
         Status::Elsewhere {
             host: shown.of(&receipt.base_url),
         }
-    } else if !receipt.of_this_build() {
-        // Of this deployment, under the other build's sign-in: this build
-        // gets none of its credentials, and connecting replaces it.
-        Status::Elsewhere {
-            host: format!("{} from {}", shown.of(&receipt.base_url), receipt.made_by()),
-        }
     } else if receipt.revision < app.revision {
         Status::UpdateAvailable
     } else {

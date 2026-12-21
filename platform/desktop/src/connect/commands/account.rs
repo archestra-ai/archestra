@@ -487,8 +487,6 @@ pub(crate) fn apps_of_grant(home: &Path, origin: &str) -> Vec<String> {
         .filter(|receipt| {
             origin_of(&receipt.base_url) == origin
                 && grant::marked_setup(&receipt.revoke_token).is_some()
-                // One of the other build is of its own sign-in.
-                && receipt.of_this_build()
         })
         .map(|receipt| receipt.client_id)
         .collect()
@@ -563,37 +561,5 @@ mod tests {
             assert_eq!(code, Exit::Failed, "{purpose:?}");
         }
         assert!(out.is_empty());
-    }
-
-    /// A sign-out takes off the apps of its own sign-in: one that the other
-    /// kind of build connected is of that build's.
-    #[test]
-    fn the_apps_of_a_grant_are_those_this_build_connected() {
-        use crate::connect::paths::Paths;
-        use crate::connect::receipt::{RECEIPT_FORMAT, Receipt};
-        let home = tempfile::tempdir().expect("home");
-        let origin = "https://a.example.com";
-        Receipt {
-            format: RECEIPT_FORMAT,
-            client_id: "claude-code".to_owned(),
-            deployment_id: None,
-            base_url: origin.to_owned(),
-            setup_id: "s".to_owned(),
-            revision: 1,
-            connected_at: "2026-12-11T12:00:00Z".to_owned(),
-            program_version: "0.5.9".to_owned(),
-            paths: Paths::default(),
-            undo: Vec::new(),
-            revoke_token: grant::marker("6b7c5c1e-0000-4000-8000-000000000001"),
-            dev_build: false,
-            parts: Vec::new(),
-            sign_in: None,
-            off: Vec::new(),
-        }
-        .save(home.path())
-        .expect("receipt");
-        assert_eq!(apps_of_grant(home.path(), origin), ["claude-code"]);
-        crate::grant::secrets::memory::be_a_dev_build_in_this_thread();
-        assert!(apps_of_grant(home.path(), origin).is_empty());
     }
 }

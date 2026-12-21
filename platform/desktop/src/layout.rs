@@ -76,37 +76,8 @@ pub fn bridge_dir(home: &Path) -> PathBuf {
 /// The config file of the MCP bridge from before contexts. The context that
 /// took it over keeps it here.
 pub fn bridge_config_path(home: &Path) -> PathBuf {
-    of_this_build(bridge_dir(home).join("config.yaml"))
+    bridge_dir(home).join("config.yaml")
 }
-
-/// An MCP bridge config file of this build: a dev build
-/// ([`crate::grant::secrets::dev_build`]) keeps its own `<name>.dev.yaml`
-/// beside the release's, as it keeps its sign-in. Its device is its own, with
-/// its key in that file, and the release's key in the Keychain stays the
-/// release's.
-pub fn of_this_build(path: PathBuf) -> PathBuf {
-    if !crate::grant::secrets::dev_build() || is_dev_file(&path) {
-        return path;
-    }
-    let stem = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let name = match path.extension() {
-        Some(extension) => format!("{stem}{DEV}.{}", extension.to_string_lossy()),
-        None => format!("{stem}{DEV}"),
-    };
-    path.with_file_name(name)
-}
-
-/// The file at `path` is a dev build's ([`of_this_build`]).
-pub fn is_dev_file(path: &Path) -> bool {
-    path.file_stem()
-        .and_then(|stem| stem.to_str())
-        .is_some_and(|stem| stem.ends_with(DEV))
-}
-
-const DEV: &str = ".dev";
 
 /// The log file of the MCP bridge that runs in the background.
 pub fn bridge_log_path(home: &Path) -> PathBuf {
@@ -223,27 +194,6 @@ pub fn archestra_dir(home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A dev build has MCP bridge config files of its own, beside the
-    /// release's: the file of before contexts and that of each context.
-    #[test]
-    fn a_dev_build_has_its_own_mcp_bridge_config() {
-        let home = Path::new("/Users/someone");
-        let context = PathBuf::from("/Users/someone/.archestra/contexts/0a1b/mcp-bridge.yaml");
-        assert_eq!(of_this_build(context.clone()), context);
-        crate::grant::secrets::memory::be_a_dev_build_in_this_thread();
-        assert_eq!(
-            bridge_config_path(home),
-            PathBuf::from("/Users/someone/.archestra/mcp-bridge/config.dev.yaml")
-        );
-        let own = of_this_build(context);
-        assert_eq!(
-            own,
-            PathBuf::from("/Users/someone/.archestra/contexts/0a1b/mcp-bridge.dev.yaml")
-        );
-        assert!(is_dev_file(&own));
-        assert_eq!(of_this_build(own.clone()), own);
-    }
 
     #[test]
     fn paths_are_in_the_archestra_folder_of_the_home_folder() {

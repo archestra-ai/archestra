@@ -239,8 +239,7 @@ impl Config {
 
     /// [`Config::load`] with the device key, from the credential store of
     /// the system when the file has none. A file with the key of an older
-    /// program has it moved to the store, where the computer has one; never
-    /// the file of a dev build.
+    /// program has it moved to the store, where the computer has one.
     /// Reads the store: for `archestra`, never for the tray icon.
     pub fn load_with_key(path: &Path) -> Result<Option<Self>, ConfigError> {
         let Some(mut config) = Self::load(path)? else {
@@ -257,9 +256,7 @@ impl Config {
                 .filter(|key| is_valid_key(key))
                 .ok_or(ConfigError::NoKey { base_url })?;
             config.control_plane.api_key = key;
-        } else if crate::grant::secrets::preferred() == crate::grant::secrets::Store::System
-            && !crate::layout::is_dev_file(path)
-        {
+        } else if crate::grant::secrets::preferred() == crate::grant::secrets::Store::System {
             config.save(path)?;
         }
         Ok(Some(config))
@@ -268,14 +265,12 @@ impl Config {
     /// Writes the file with mode `0600`. The file is replaced in one step, so
     /// a reader never sees half of it. The device key goes into the
     /// credential store of the system, and the file has none; a computer
-    /// with no store, or whose store refuses it, keeps it in the file, as
-    /// the file of a dev build does ([`crate::layout::of_this_build`]).
+    /// with no store, or whose store refuses it, keeps it in the file.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         let mut on_disk = self.clone();
         let key = &self.control_plane.api_key;
         if !key.is_empty()
             && crate::grant::secrets::preferred() == crate::grant::secrets::Store::System
-            && !crate::layout::is_dev_file(path)
         {
             let account = device_key_account(&self.control_plane.base_url);
             match crate::grant::secrets::write(&account, key) {
@@ -1139,34 +1134,6 @@ mcp:
             normalize_base_url(" https://archestra.example.com// "),
             "https://archestra.example.com"
         );
-    }
-
-    /// The config file of a dev build keeps its device key, also where a
-    /// program with a credential store reads it: the release, which a dev
-    /// build's MCP bridge job may start, moves nothing of it to its store.
-    #[test]
-    fn the_config_of_a_dev_build_keeps_its_device_key_in_its_file() {
-        crate::grant::secrets::memory::use_system_store_in_this_thread();
-        let dir = tempfile::tempdir().expect("dir");
-        let path = dir.path().join("mcp-bridge.dev.yaml");
-        let config = Config::new(ControlPlaneConfig {
-            base_url: "https://dev.example.com".to_owned(),
-            tunnel_id: "tunnel_dev".to_owned(),
-            api_key: "archestra_dev_own".to_owned(),
-            grant: false,
-        });
-        config.save(&path).expect("save");
-        let loaded = Config::load_with_key(&path)
-            .expect("load")
-            .expect("the file");
-        assert_eq!(loaded.control_plane.api_key, "archestra_dev_own");
-        assert!(
-            fs::read_to_string(&path)
-                .expect("text")
-                .contains("archestra_dev_own")
-        );
-        let account = device_key_account("https://dev.example.com");
-        assert_eq!(crate::grant::secrets::read(&account).expect("store"), None);
     }
 
     /// With a system credential store the device key is there, and the file

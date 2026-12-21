@@ -114,7 +114,6 @@ impl Setup {
                 },
             ],
             revoke_token: "revoke".to_owned(),
-            dev_build: false,
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),

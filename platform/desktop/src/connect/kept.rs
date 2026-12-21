@@ -86,7 +86,6 @@ mod tests {
             paths: Paths::default(),
             undo: Vec::new(),
             revoke_token: token.to_owned(),
-            dev_build: false,
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),

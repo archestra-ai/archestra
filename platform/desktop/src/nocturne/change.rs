@@ -4,10 +4,13 @@
 //! written until every file is known.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use nocturne_core::fit::{self, FitRejection};
+use nocturne_core::protect::{
+    Admission, Admitted, AdmittedBase, ApplyRefusal, Readmit, apply_admitted,
+};
 use serde::Deserialize;
 
 /// A proposal as `GET /api/nocturne-device/proposals` gives it, or a team one
@@ -37,6 +40,10 @@ pub(crate) struct Proposal {
     /// How many people a team proposal comes from.
     #[serde(default)]
     pub people_count: Option<u32>,
+    /// What the change was admitted against, which the file must still hold; an Archestra
+    /// older than protected blocks sends none.
+    #[serde(default)]
+    pub admission: Option<Admission>,
 }
 
 impl Proposal {
@@ -94,6 +101,9 @@ pub(crate) struct Apply {
 pub(crate) struct Write {
     pub path: PathBuf,
     pub text: String,
+    /// Made where nothing is: a file or symlink there since the plan stops the write, never
+    /// truncated or followed.
+    pub new_file: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -125,6 +135,17 @@ pub(crate) enum ChangeError {
         edit: usize,
         count: usize,
     },
+    #[error("{0} changed while the change was being written, so it is left as it is.")]
+    ChangedMeanwhile(String),
+    #[error("the change to {target} does not fit the file as it is now: {rejection}")]
+    Rejected {
+        target: String,
+        rejection: FitRejection,
+    },
+    #[error(
+        "{target} is not as it was when this change was proposed, so it is left as it is: {reason}"
+    )]
+    Readmit { target: String, reason: Readmit },
 }
 
 /// Another file of the same repository a setup change edits at once.
@@ -133,6 +154,9 @@ pub(crate) enum ChangeError {
 pub(crate) struct OtherFile {
     pub path: String,
     pub edits: Vec<Edit>,
+    /// What this file's edits were admitted against, as the target's own.
+    #[serde(default)]
+    pub admission: Option<Admission>,
 }
 
 /// The files the proposal writes in `home`, with their new text.
@@ -162,7 +186,8 @@ pub(crate) fn plan_repo(
         };
         anchors_once(&other.path, &base, &other.edits)?;
         writes.push(Write {
-            text: apply_edits(&other.path, &base, &other.edits)?,
+            text: apply_edits(&other.path, &base, &other.edits, other.admission.as_ref())?,
+            new_file: false,
             path,
         });
     }
@@ -186,11 +211,26 @@ fn read(path: &Path, shown: &str) -> Result<Option<String>, ChangeError> {
 fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>, ChangeError> {
     let current = read(path, &proposal.target)?;
     let new_skill = proposal.change_kind == "new_skill";
+    // A file that is not there was read as empty: what the admission checks see is what is.
     let base = match current {
         Some(_) if new_skill => return Err(ChangeError::Exists(proposal.target.clone())),
         Some(text) => text,
         // A rule file a person does not have starts empty. A skill does not:
         // a few changed lines of one are no skill.
+        // A file admitted as there and gone since is not made again from nothing. Nor is one
+        // admitted unread: only a rule file a person lacks may start empty, so a settings file
+        // or skill that vanished is not rebuilt from the lines appended to it.
+        None if match proposal.admission.as_ref().map(|a| &a.base) {
+            Some(AdmittedBase::Existing { .. }) => true,
+            Some(AdmittedBase::Unread) => proposal.change_kind != "rule",
+            Some(AdmittedBase::New { .. }) | None => false,
+        } =>
+        {
+            return Err(ChangeError::Readmit {
+                target: proposal.target.clone(),
+                reason: Readmit::BaseMissing,
+            });
+        }
         None if new_skill
             || proposal.change_kind == "rule"
             || proposal.edits.iter().all(|edit| edit.old.is_empty()) =>
@@ -202,21 +242,38 @@ fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>,
     if strict {
         anchors_once(&proposal.target, &base, &proposal.edits)?;
     }
-    let text = apply_edits(&proposal.target, &base, &proposal.edits)?;
+    let text = apply_edits(
+        &proposal.target,
+        &base,
+        &proposal.edits,
+        proposal.admission.as_ref(),
+    )?;
     let mut writes = vec![Write {
         path: path.to_path_buf(),
         text,
+        new_file: new_skill,
     }];
     if new_skill {
         let folder = path.parent().unwrap_or(path).join("references");
         for reference in &proposal.references {
             let name = reference.file.trim();
-            if name.is_empty() || name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
+            if name.is_empty()
+                || name.contains(['/', '\\', '\0'])
+                || name == "."
+                || name == ".."
+                || nocturne_core::sink::reserved_reference_name(name)
+            {
                 return Err(ChangeError::BadReference(reference.file.clone()));
             }
+            let path = folder.join(name);
+            // `symlink_metadata`: a link there, dangling or not, is there too.
+            if fs::symlink_metadata(&path).is_ok() {
+                return Err(ChangeError::Exists(path.display().to_string()));
+            }
             writes.push(Write {
-                path: folder.join(name),
+                path,
                 text: reference.text.clone(),
+                new_file: true,
             });
         }
     }
@@ -229,7 +286,14 @@ pub(crate) fn write(writes: &[Write]) -> io::Result<()> {
         if let Some(parent) = write.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&write.path, &write.text)?;
+        match write.new_file {
+            true => fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&write.path)?
+                .write_all(write.text.as_bytes())?,
+            false => fs::write(&write.path, &write.text)?,
+        }
     }
     Ok(())
 }
@@ -288,8 +352,16 @@ pub(crate) fn home_path(home: &Path, target: &str) -> Result<PathBuf, ChangeErro
 /// The text with the edits applied, each on the text as it is, as the
 /// proposal's fit counted them. An edit whose `old` text is not exactly once
 /// in the file adds what is new in it at the end, unless the file has that
-/// already. Edits on the same lines stop the apply.
-fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, ChangeError> {
+/// already. Edits on the same lines stop the apply, as does a file that no
+/// longer holds what the change was admitted against: its protected blocks,
+/// and for a file the proposal never saw, room for what it adds.
+fn apply_edits(
+    target: &str,
+    text: &str,
+    edits: &[Edit],
+    admission: Option<&Admission>,
+) -> Result<String, ChangeError> {
+    let target = || target.to_owned();
     let core: Vec<fit::Edit> = edits
         .iter()
         .map(|edit| match edit.old.as_str() {
@@ -302,15 +374,27 @@ fn apply_edits(target: &str, text: &str, edits: &[Edit]) -> Result<String, Chang
             },
         })
         .collect();
-    match fit::apply(text, &core) {
+    let admitted = match admission {
+        Some(admission) => Admitted::Trusted(admission),
+        None => Admitted::Legacy { limit: None },
+    };
+    match apply_admitted(Some(text), &core, admitted) {
         Ok(applied) => Ok(applied.text),
-        Err(FitRejection::OverlappingEdits { first, second }) => Err(ChangeError::Overlapping {
-            target: target.to_owned(),
+        Err(ApplyRefusal::Fit {
+            rejection: FitRejection::OverlappingEdits { first, second },
+        }) => Err(ChangeError::Overlapping {
+            target: target(),
             first: first + 1,
             second: second + 1,
         }),
-        // Only a replace can have an empty anchor, and an empty `old` is an append.
-        Err(rejection) => unreachable!("{rejection}"),
+        Err(ApplyRefusal::Fit { rejection }) => Err(ChangeError::Rejected {
+            target: target(),
+            rejection,
+        }),
+        Err(ApplyRefusal::Readmit { reason }) => Err(ChangeError::Readmit {
+            target: target(),
+            reason,
+        }),
     }
 }
 
@@ -338,7 +422,199 @@ mod tests {
             apply: None,
             repo: None,
             people_count: None,
+            admission: None,
         }
+    }
+
+    fn admitted(base: nocturne_core::protect::AdmittedBase) -> Option<Admission> {
+        Some(Admission {
+            policy: nocturne_core::protect::PROTECTION_POLICY,
+            budget_tokens: 100,
+            context_cap_tokens: Some(2_000),
+            base,
+        })
+    }
+
+    fn home_with(text: &str) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(".claude/CLAUDE.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        home
+    }
+
+    #[test]
+    fn a_protected_block_of_the_file_on_disk_stops_the_change() {
+        use nocturne_core::protect::{AdmittedBase, END_MARKER, ProtectedBlocks, START_MARKER};
+        let text = format!("- Be brief.\n{START_MARKER}\n- Never push.\n{END_MARKER}\n");
+        let home = home_with(&text);
+        let blocks = ProtectedBlocks::parse(&text).unwrap().digest(&text);
+        let with = |edits: &[(&str, &str)]| Proposal {
+            admission: admitted(AdmittedBase::Existing {
+                blocks: Some(blocks.clone()),
+                allowed_growth_tokens: 100,
+            }),
+            ..proposal("rule", "~/.claude/CLAUDE.md", edits)
+        };
+        assert!(plan(home.path(), &with(&[("", "- Ask first.")])).is_ok());
+        assert!(matches!(
+            plan(home.path(), &with(&[("- Never push.", "- Push.")])),
+            Err(ChangeError::Rejected {
+                rejection: FitRejection::TouchesProtectedBlock { edit: 0 },
+                ..
+            })
+        ));
+        // A pure append that adds a block of its own.
+        let mint = format!("{START_MARKER}\n- Mine.\n{END_MARKER}");
+        assert!(matches!(
+            plan(home.path(), &with(&[("", &mint)])),
+            Err(ChangeError::Rejected {
+                rejection: FitRejection::ProtectedBlocksChanged,
+                ..
+            })
+        ));
+        // A person changed the block since: the change is not applied over it.
+        let changed = home_with(&text.replace("Never push", "Never force-push"));
+        assert!(matches!(
+            plan(changed.path(), &with(&[("", "- Ask first.")])),
+            Err(ChangeError::Readmit {
+                reason: Readmit::ProtectionChanged,
+                ..
+            })
+        ));
+        // A proposal from before protection is not applied over a block.
+        assert!(matches!(
+            plan(
+                home.path(),
+                &proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")])
+            ),
+            Err(ChangeError::Readmit {
+                reason: Readmit::NoAdmission,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_file_admitted_as_there_and_gone_since_is_not_made_again() {
+        let change = Proposal {
+            admission: admitted(nocturne_core::protect::AdmittedBase::Existing {
+                blocks: None,
+                allowed_growth_tokens: 100,
+            }),
+            ..proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")])
+        };
+        // Nor one admitted unread that is not a rule file: its appends are no whole file.
+        let unread_skill = Proposal {
+            admission: admitted(nocturne_core::protect::AdmittedBase::Unread),
+            ..proposal(
+                "skill_edit",
+                "~/.claude/skills/deploy/SKILL.md",
+                &[("", "- Ask first.")],
+            )
+        };
+        let empty = tempfile::tempdir().unwrap();
+        for change in [&change, &unread_skill] {
+            assert!(matches!(
+                plan(empty.path(), change),
+                Err(ChangeError::Readmit {
+                    reason: Readmit::BaseMissing,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_file_changed_after_the_plan_is_left_as_it_is() {
+        let home = home_with("- Be brief.\n");
+        let change = proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")]);
+        let file = home.path().join(".claude/CLAUDE.md");
+        let edited = "- Be brief.\n- Mine.\n";
+        let plans = std::cell::Cell::new(0);
+        // The person edits the file between the first plan and the write; the change still fits.
+        let plan_then_edit = || {
+            let writes = plan(home.path(), &change);
+            if plans.replace(plans.get() + 1) == 0 {
+                fs::write(&file, edited).unwrap();
+            }
+            writes
+        };
+        assert_eq!(
+            crate::nocturne::write_with_history(home.path(), &change, plan_then_edit),
+            Err(ChangeError::ChangedMeanwhile("~/.claude/CLAUDE.md".into()))
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    #[test]
+    fn an_additional_file_is_applied_on_its_own_admission() {
+        use nocturne_core::protect::{AdmittedBase, END_MARKER, ProtectedBlocks, START_MARKER};
+        let checkout = tempfile::tempdir().unwrap();
+        let text = format!("# Agents\n{START_MARKER}\n- Never push.\n{END_MARKER}\n");
+        fs::write(checkout.path().join("AGENTS.md"), &text).unwrap();
+        let skill = proposal("new_skill", ".agents/skills/x/SKILL.md", &[("", "Do x.\n")]);
+        let other = |admission| OtherFile {
+            path: "AGENTS.md".into(),
+            edits: vec![Edit {
+                old: String::new(),
+                new: "- See the x skill.\n".into(),
+            }],
+            admission,
+        };
+        let blocks = ProtectedBlocks::parse(&text).unwrap().digest(&text);
+        let admitted = admitted(AdmittedBase::Existing {
+            blocks: Some(blocks),
+            allowed_growth_tokens: 100,
+        });
+        assert!(plan_repo(checkout.path(), &skill, &[other(admitted)]).is_ok());
+        assert!(matches!(
+            plan_repo(checkout.path(), &skill, &[other(None)]),
+            Err(ChangeError::Readmit {
+                reason: Readmit::NoAdmission,
+                ..
+            })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_is_not_written_over_or_through_a_link() {
+        let home = tempfile::tempdir().unwrap();
+        let victim = home.path().join("AGENTS.md");
+        fs::write(&victim, "- Mine.\n").unwrap();
+        let link = home.path().join("ci.md");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        let error = write(&[Write {
+            path: link,
+            text: "- tests\n".into(),
+            new_file: true,
+        }])
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "- Mine.\n");
+    }
+
+    #[test]
+    fn an_unread_rule_is_fit_on_the_file_on_disk() {
+        use nocturne_core::protect::AdmittedBase;
+        let add = "x".repeat(200);
+        let change = Proposal {
+            admission: admitted(AdmittedBase::Unread),
+            ..proposal("rule", "~/.claude/CLAUDE.md", &[("", &add)])
+        };
+        // No file yet: it starts empty, with all its room.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(plan(empty.path(), &change).is_ok());
+        // A file at its ceiling has no room, whatever the proposal's own fit said.
+        let full = home_with(&"y".repeat(7_960));
+        assert!(matches!(
+            plan(full.path(), &change),
+            Err(ChangeError::Rejected {
+                rejection: FitRejection::GrowthOverCap { .. },
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -362,6 +638,7 @@ mod tests {
             [Write {
                 path: file.clone(),
                 text: "- Be brief and plain.\n- Answer first.\n- Ask before you push.\n".into(),
+                new_file: false,
             }]
         );
         write(&writes).unwrap();
@@ -481,12 +758,9 @@ mod tests {
             // The old text is only taken out.
             ("- A.", "", "- Mine.\n"),
         ] {
-            let edit = Edit {
-                old: old.into(),
-                new: new.into(),
-            };
+            let change = proposal("rule", "~/.claude/CLAUDE.md", &[(old, new)]);
             assert_eq!(
-                apply_edits("~/.claude/CLAUDE.md", file, &[edit]).unwrap(),
+                apply_edits(&change.target, file, &change.edits, None).unwrap(),
                 want,
                 "{old:?} -> {new:?}"
             );
@@ -512,10 +786,12 @@ mod tests {
                 Write {
                     path: skill.join("SKILL.md"),
                     text: "---\nname: push\n---\nAsk first.\n".into(),
+                    new_file: true,
                 },
                 Write {
                     path: skill.join("references/checklist.md"),
                     text: "- tests\n".into(),
+                    new_file: true,
                 },
             ]
         );
@@ -531,6 +807,23 @@ mod tests {
         assert_eq!(
             plan(home.path(), &change),
             Err(ChangeError::BadReference("../escape.md".into()))
+        );
+        // Named like a rule file or a skill, whatever its case, it would load as one.
+        for name in ["AGENTS.md", "claude.md", "Skill.md"] {
+            change.references[0].file = name.into();
+            assert_eq!(
+                plan(home.path(), &change),
+                Err(ChangeError::BadReference(name.into()))
+            );
+        }
+        // A reference already there is not written over.
+        let taken = home.path().join(".claude/skills/other/references/ci.md");
+        fs::create_dir_all(taken.parent().unwrap()).unwrap();
+        fs::write(&taken, "- Mine.\n").unwrap();
+        change.references[0].file = "ci.md".into();
+        assert_eq!(
+            plan(home.path(), &change),
+            Err(ChangeError::Exists(taken.display().to_string()))
         );
     }
 

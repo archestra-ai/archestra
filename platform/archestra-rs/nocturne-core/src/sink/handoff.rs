@@ -222,6 +222,7 @@ pub fn submit_handoff(
         budget_tokens: fresh.budget_tokens,
         support: fresh.support,
         fit: None,
+        admission: None,
         edits: Vec::new(),
         references: Vec::new(),
         additional_files: Vec::new(),

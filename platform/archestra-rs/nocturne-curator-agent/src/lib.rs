@@ -327,6 +327,8 @@ mod tests {
             "token": "t",
             "canonical_repo": repo,
             "commit_sha": null,
+            "repo_root": null,
+            "evidence_dir": null,
             "corpus_stats": {},
             "insights": [],
             "budgets": {},

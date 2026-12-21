@@ -1092,6 +1092,7 @@ function toDeviceProposal(proposal: NocturneProposal): NocturneDeviceProposal {
       config.frontendBaseUrl,
     ).toString(),
     apply: proposal.apply,
+    admission: proposal.body.admission ?? null,
   };
 }
 

@@ -7,7 +7,7 @@
 //!   is the success shape, or an [`ErrorReply`].
 
 use std::fmt;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
 use nitpicker_agent::llm::CacheBreakpoints;
@@ -56,6 +56,8 @@ impl fmt::Debug for BearerToken {
 // ---------------------------------------------------------------------------------------------
 // stdin / stdout
 
+/// A nullable field the wire requires is read with `Option::deserialize`: `null` is `None`, and
+/// a peer that leaves it out is refused, not read as `None`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -63,12 +65,16 @@ pub struct CuratorInput {
     pub socket_path: PathBuf,
     pub token: BearerToken,
     /// `None` for a personal scope that spans no single repo.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub canonical_repo: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub commit_sha: Option<String>,
     /// The read-only checkout at `commit_sha`. `None` runs the agent without repo tools.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub repo_root: Option<PathBuf>,
     /// An existing host dir of per-insight evidence files, read-only, shown to the agent as
     /// [`EVIDENCE_ROOT`].
+    #[serde(deserialize_with = "Option::deserialize")]
     pub evidence_dir: Option<PathBuf>,
     // The next fields are context for the model. Their schema is owned by the host (nocturne-core
     // builds them); this binary forwards them verbatim and only needs each insight's id.
@@ -107,6 +113,7 @@ pub struct CuratorInput {
     /// The model's context window, `None` when unknown. The agent compacts its history at
     /// [`crate::compact_threshold`] of it; the host keeps the value fixed for the scope, so a
     /// resumed agent compacts at the same turn as the first one did.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub context_window_tokens: Option<NonZeroU64>,
 }
 
@@ -122,6 +129,7 @@ pub struct CuratorInput {
 pub struct MergedProposal {
     pub change: Change,
     /// The file it changed; `None` for a handoff.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub path: Option<String>,
     /// When it landed, as an ISO 8601 time.
     pub merged_at: String,
@@ -354,6 +362,37 @@ pub enum TargetRef {
     PersonalHandoff,
 }
 
+/// A resolved file's base, as the host has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "ResolvedBaseState"))]
+#[serde(rename_all = "snake_case")]
+pub enum BaseState {
+    Existing,
+    New,
+    Unread,
+}
+
+/// The protected lines of a resolved file: a person's marked blocks, markers included, and any
+/// passage the host protects. Sorted, disjoint ranges counted from 1, as `read_file` numbers
+/// lines, and how many lines they cover.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedLines {
+    pub ranges: Vec<ProtectedRange>,
+    pub lines: u32,
+}
+
+/// Lines `start..=end`, counted from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ProtectedRange {
+    pub start: NonZeroU32,
+    pub end: NonZeroU32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
@@ -368,20 +407,33 @@ pub struct ResolveTargetArgs {
 pub enum ResolveTargetResult {
     Resolved {
         destination: String,
-        /// The target's text at the pinned commit; edits anchor on it. Empty for a new file;
-        /// `None` for a personal file whose text the host has not got, so only appends fit.
+        /// Whether the file exists with the text below, does not exist yet, or exists on the
+        /// person's computer with text the host has not got.
+        base_state: BaseState,
+        /// The target's text at the pinned commit; edits anchor on it. `None` for an unread
+        /// base: its text is not known, so only appends fit.
+        #[serde(deserialize_with = "Option::deserialize")]
         base_text: Option<String>,
-        base_hash: String,
+        /// `None` for a new or an unread base.
+        #[serde(deserialize_with = "Option::deserialize")]
+        base_hash: Option<String>,
         /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
+        #[serde(deserialize_with = "Option::deserialize")]
         base_tokens: Option<u32>,
         /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
         /// config.
+        #[serde(deserialize_with = "Option::deserialize")]
         context_cap_tokens: Option<u32>,
         /// How many tokens the change may insert or rewrite; deletions cost nothing.
         remaining_budget_tokens: u32,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
-        /// `None` when it rests on the unknown size of an unread file.
+        /// `None` when it rests on the unknown size of an unread file: its growth is checked
+        /// against the file when the change is applied.
+        #[serde(deserialize_with = "Option::deserialize")]
         remaining_growth_tokens: Option<u32>,
+        /// The lines no edit may touch; `None` when they are not known (an unread file).
+        #[serde(deserialize_with = "Option::deserialize")]
+        protected: Option<ProtectedLines>,
         /// A personal file's only, when its person's program sent it: when the file last
         /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
         /// after the evidence, never a reason to reject.
@@ -532,6 +584,7 @@ mod tests {
             "canonical_repo": "github.com/acme/app",
             "commit_sha": "0123456789abcdef0123456789abcdef01234567",
             "repo_root": "/work/checkout",
+            "evidence_dir": null,
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
             "budgets": {"batch_budget_tokens": 40},
@@ -540,6 +593,7 @@ mod tests {
             "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],
             "system_prompt": "curate",
             "model": "m",
+            "context_window_tokens": null,
         })
     }
 
@@ -557,13 +611,66 @@ mod tests {
     fn decodes_personal_scope_without_repo() {
         let mut value = valid_input();
         let object = value.as_object_mut().unwrap();
-        object.remove("repo_root");
+        object.insert("repo_root".into(), Value::Null);
         object.insert("canonical_repo".into(), Value::Null);
         object.insert("commit_sha".into(), Value::Null);
         object.insert("max_turns".into(), json!(5));
         let input: CuratorInput = serde_json::from_value(value).unwrap();
         assert!(input.repo_root.is_none());
         assert_eq!(input.max_turns.get(), 5);
+    }
+
+    #[test]
+    fn a_required_nullable_field_may_be_null_but_not_left_out() {
+        for field in [
+            "canonical_repo",
+            "commit_sha",
+            "repo_root",
+            "evidence_dir",
+            "context_window_tokens",
+        ] {
+            let mut value = valid_input();
+            value[field] = Value::Null;
+            assert!(
+                serde_json::from_value::<CuratorInput>(value.clone()).is_ok(),
+                "{field}"
+            );
+            value.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<CuratorInput>(value).is_err(),
+                "{field}"
+            );
+        }
+        let resolved = json!({
+            "status": "resolved", "destination": "personal:o:~/.claude/CLAUDE.md",
+            "base_state": "unread", "base_text": null, "base_hash": null, "base_tokens": null,
+            "context_cap_tokens": null, "remaining_budget_tokens": 10,
+            "remaining_growth_tokens": null, "protected": null,
+        });
+        assert!(serde_json::from_value::<ResolveTargetResult>(resolved.clone()).is_ok());
+        for field in [
+            "base_text",
+            "base_hash",
+            "base_tokens",
+            "context_cap_tokens",
+            "remaining_growth_tokens",
+            "protected",
+        ] {
+            let mut value = resolved.clone();
+            value.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<ResolveTargetResult>(value).is_err(),
+                "{field}"
+            );
+        }
+        let mut merged = valid_input();
+        merged["merged_proposals"][0]["path"] = Value::Null;
+        assert!(serde_json::from_value::<CuratorInput>(merged.clone()).is_ok());
+        merged["merged_proposals"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("path");
+        assert!(serde_json::from_value::<CuratorInput>(merged).is_err());
     }
 
     #[test]
@@ -631,6 +738,34 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_resolved_file_carries_its_base_state_and_protected_lines() {
+        let existing = json!({
+            "status": "resolved", "destination": "repo:r:AGENTS.md", "base_state": "existing",
+            "base_text": "a\n", "base_hash": "h", "base_tokens": 1, "context_cap_tokens": 2000,
+            "remaining_budget_tokens": 10, "remaining_growth_tokens": 9,
+            "protected": {"ranges": [{"start": 3, "end": 5}], "lines": 3},
+        });
+        let parsed: ResolveTargetResult = serde_json::from_value(existing.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), existing);
+        // An unread file: what rests on its text is null, never 0.
+        let unread = json!({
+            "status": "resolved", "destination": "personal:o:~/.claude/CLAUDE.md",
+            "base_state": "unread", "base_text": null, "base_hash": null, "base_tokens": null,
+            "context_cap_tokens": 2000, "remaining_budget_tokens": 10,
+            "remaining_growth_tokens": null, "protected": null,
+        });
+        let parsed: ResolveTargetResult = serde_json::from_value(unread.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), unread);
+        // Lines count from 1, and a host and an agent of other versions do not half-agree.
+        let mut zero = existing.clone();
+        zero["protected"]["ranges"][0]["start"] = json!(0);
+        assert!(serde_json::from_value::<ResolveTargetResult>(zero).is_err());
+        let mut extra = existing;
+        extra["protected"]["digest"] = json!("d");
+        assert!(serde_json::from_value::<ResolveTargetResult>(extra).is_err());
     }
 
     #[test]

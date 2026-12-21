@@ -1,4 +1,6 @@
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import type {
+  NocturneProposalAdmission,
   NocturneProposalEdit,
   NocturneProposalFit,
 } from "@archestra/shared/nocturne";
@@ -72,28 +74,39 @@ export interface NocturneChangedFile extends NocturneBaseFile {
  * what is new in it at the end, unless the file has that already; those
  * edits are returned by number, from 1. What goes at the end may grow the
  * file no more than its `fit` allowed (null for edits fit before budgets
- * were in tokens): more fails the file.
+ * were in tokens): more fails the file. The file must still hold what the
+ * sink admitted the change against (`admission`): its protected blocks stay
+ * as they are, pure appends included, and a proposal made before admissions
+ * were kept is applied only where the file has none.
  *
  * @internal exported for tests
  */
 export function applyEdits(params: {
   path: string;
-  file: string;
+  /** The file on the branch; null when it is not there. */
+  file: string | null;
   edits: NocturneProposalEdit[];
   fit: NocturneProposalFit | null;
+  admission?: NocturneProposalAdmission | null;
 }): { text: string; atEnd: number[] } {
-  const { path, file, edits, fit } = params;
+  const { path, file, edits, fit, admission } = params;
   if (edits.length === 0) {
     throw new NocturneSinkError(`The proposal has no edits for ${path}.`);
   }
   const outcome = nocturneCore.applyEdits({
     file,
     edits: edits.map(wireEdit),
+    admission: admission ?? null,
     limit: fit && {
       allowed_growth_tokens: fit.allowed_growth_tokens,
       context_cap_tokens: fit.context_cap_tokens,
     },
   });
+  if ("readmit" in outcome) {
+    throw new NocturneSinkError(
+      `${path} is no longer as it was when this change was proposed: ${readmitReason(outcome.readmit)}. Nothing was changed.`,
+    );
+  }
   if ("rejected" in outcome) {
     const { rejected } = outcome;
     throw new NocturneSinkError(
@@ -101,13 +114,34 @@ export function applyEdits(params: {
         ? `Edits ${rejected.overlapping_edits.first + 1} and ${rejected.overlapping_edits.second + 1} of ${path} change the same lines.`
         : typeof rejected === "object" && "stale_over_cap" in rejected
           ? `The text edit ${rejected.stale_over_cap.edit + 1} of ${path} replaces is no longer in the file, and adding it at the end would grow the file by ${rejected.stale_over_cap.net} tokens, more than the ${rejected.stale_over_cap.allowed} the proposal may add. Make the change by hand.`
-          : `The proposal's edits of ${path} cannot be applied (${JSON.stringify(rejected)}).`,
+          : typeof rejected === "object" &&
+              "touches_protected_block" in rejected
+            ? `Edit ${rejected.touches_protected_block.edit + 1} of ${path} changes lines a person marked to keep.`
+            : rejected === "protected_blocks_changed"
+              ? `The edits of ${path} would change the lines a person marked to keep.`
+              : `The proposal's edits of ${path} cannot be applied (${JSON.stringify(rejected)}).`,
     );
   }
   return {
     text: outcome.applied.text,
     atEnd: outcome.applied.stale.map((index) => index + 1),
   };
+}
+
+/** Why a file no longer holds what its change was admitted against, in plain words. */
+function readmitReason(reason: Wire.Readmit): string {
+  switch (reason.reason) {
+    case "no_admission":
+      return "it has lines a person marked to keep, and this proposal was made before those were checked";
+    case "policy_changed":
+      return "the rules for lines a person marks to keep changed since";
+    case "protection_changed":
+      return "the lines a person marked to keep changed since";
+    case "base_missing":
+      return "it is no longer there";
+    case "malformed_markers":
+      return `its markers of lines to keep do not pair up (line ${reason.error.line})`;
+  }
 }
 
 /**
@@ -152,13 +186,23 @@ export async function changedFiles(params: {
     );
   }
   const edited = [
-    { path: target, edits: change.edits, fit: change.fit },
+    {
+      path: target,
+      edits: change.edits,
+      fit: change.fit,
+      admission: change.admission,
+    },
     ...change.additional_files.map((file) => {
       const path = nocturneCore.sinkPath(file.path, false);
       if (!path) {
         throw new NocturneSinkError(`${file.path} is not a file in the repo.`);
       }
-      return { path, edits: file.edits, fit: file.fit };
+      return {
+        path,
+        edits: file.edits,
+        fit: file.fit,
+        admission: file.admission,
+      };
     }),
   ];
   const paths = new Set<string>();
@@ -170,7 +214,7 @@ export async function changedFiles(params: {
   }
 
   const files = await Promise.all(
-    edited.map(async ({ path, edits, fit }): Promise<NocturneChangedFile> => {
+    edited.map(async ({ path, ...file }): Promise<NocturneChangedFile> => {
       const base = await params.readBase(path);
       switch (proposal.changeKind) {
         case "new_skill":
@@ -196,9 +240,10 @@ export async function changedFiles(params: {
       }
       const { text, atEnd } = applyEdits({
         path,
-        file: base?.text ?? "",
-        edits,
-        fit,
+        file: base?.text ?? null,
+        edits: file.edits,
+        fit: file.fit,
+        admission: file.admission,
       });
       return { path, text, atEnd, mode: base?.mode ?? "100644" };
     }),
@@ -236,7 +281,8 @@ export async function changedFiles(params: {
 
 /**
  * Where a new skill's reference files go: `references/<file>` beside its
- * SKILL.md. A file name with a folder in it is refused.
+ * SKILL.md. A file name with a folder in it, or named like a rule file or a
+ * skill, is refused: a proposal kept from before submit checked names too.
  *
  * @internal exported for tests
  */
@@ -245,7 +291,8 @@ export function referencePath(skillFile: string, file: string): string {
   if (
     !name ||
     name.includes("/") ||
-    nocturneCore.sinkPath(name, false) === null
+    nocturneCore.sinkPath(name, false) === null ||
+    nocturneCore.reservedReferenceName(name)
   ) {
     throw new NocturneSinkError(`${file} is not a reference file name.`);
   }

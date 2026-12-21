@@ -162,6 +162,7 @@ export const nocturneCore = {
     ),
   frozenTargetHash: napi.frozenTargetHash,
   sinkPath: napi.sinkPath,
+  reservedReferenceName: napi.reservedReferenceName,
   applyEdits: (input: Wire.ApplyEditsRequest) =>
     parsed<Wire.ApplyEditsOutcome>(napi.applyEdits(JSON.stringify(input))),
   personAlias: (userId: string) =>

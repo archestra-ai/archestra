@@ -54,6 +54,7 @@ describe("GET /api/nocturne-device/proposals/team", () => {
         corpusPieces: 5,
         url: expect.stringMatching(new RegExp(`/nocturne/proposals/${team}$`)),
         apply: null,
+        admission: null,
         repo: "github.com/archestra-ai/archestra",
         peopleCount: 2,
       },

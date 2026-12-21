@@ -2,7 +2,8 @@
 /* eslint-disable */
 /**
  * `ApplyEditsRequest` JSON to `ApplyEditsOutcome` JSON: the file with the edits applied as
- * their fit counted them, or why they cannot all be.
+ * their fit counted them, once the file still holds what admission knew of it (its protected
+ * blocks above all), or why they cannot all be.
  */
 export declare function applyEdits(inputJson: string): string
 
@@ -155,6 +156,9 @@ export declare function readClaudeCodeSession(id: string, file: Buffer): string
 
 /** The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON. */
 export declare function recordEntries(recordJson: string, originJson: string): string
+
+/** Whether a new skill's reference file may not be named `file`, as a rule file or a skill. */
+export declare function reservedReferenceName(file: string): boolean
 
 /** The positions of a `ReviewKey[]` JSON in the review order the proposals are listed in. */
 export declare function reviewOrder(keysJson: string): Array<number>

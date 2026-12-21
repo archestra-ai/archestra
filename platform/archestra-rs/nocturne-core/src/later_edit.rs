@@ -109,7 +109,7 @@ pub fn plan(routed: &Routed, ctx: &BatchContext) -> Result<Option<BlamePlan>, Fi
         let Destination::Repo { path, .. } = destination else {
             continue;
         };
-        let Some(base) = ctx.frozen.iter().find(|f| &f.destination == destination) else {
+        let Ok(Some(base)) = crate::sink::frozen_of(destination, ctx) else {
             continue;
         };
         let ranges = changed_line_ranges(&base.text, edits)?;

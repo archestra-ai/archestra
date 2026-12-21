@@ -223,11 +223,13 @@ function bodyOf(
       destination: destinationName(file.destination),
       edits: file.edits.map(bodyEdit),
       fit: file.fit,
+      admission: file.admission ?? null,
     })),
     grounding: routed.grounding,
     weight: routed.weight,
     budget_tokens: routed.budget_tokens,
     fit: routed.fit,
+    admission: routed.admission ?? null,
     handoff: routed.handoff,
     new_skill:
       routed.change === "new_skill"

@@ -816,6 +816,36 @@ export const NocturneProposalFitSchema = z.object({
 });
 export type NocturneProposalFit = z.infer<typeof NocturneProposalFitSchema>;
 
+/**
+ * What the sink knew of a file when it admitted the change: applying the
+ * change later checks that the file still holds it, its protected blocks
+ * above all. Absent from a proposal made before admissions were kept.
+ */
+export const NocturneProposalAdmissionSchema = z.object({
+  /** The protection rules it was admitted under. */
+  policy: z.number().int(),
+  budget_tokens: z.number().int(),
+  /** Set for a file an agent loads into its context, whose blocks are kept. */
+  context_cap_tokens: z.number().int().nullable(),
+  base: z.discriminatedUnion("state", [
+    z.object({
+      state: z.literal("new"),
+      allowed_growth_tokens: z.number().int(),
+    }),
+    z.object({
+      state: z.literal("existing"),
+      /** The digest of its protected blocks; null where they are not kept. */
+      blocks: z.string().nullable(),
+      allowed_growth_tokens: z.number().int(),
+    }),
+    /** A file the sink had no text of: its room is measured when applied. */
+    z.object({ state: z.literal("unread") }),
+  ]),
+});
+export type NocturneProposalAdmission = z.infer<
+  typeof NocturneProposalAdmissionSchema
+>;
+
 /** The change itself, as the Curator routed it. */
 export const NocturneProposalBodySchema = z.object({
   /** Why: the Curator's rationale. */
@@ -840,6 +870,7 @@ export const NocturneProposalBodySchema = z.object({
       edits: z.array(NocturneProposalEditSchema),
       /** Null for a proposal made before budgets were in tokens. */
       fit: NocturneProposalFitSchema.nullable(),
+      admission: NocturneProposalAdmissionSchema.nullable().optional(),
     }),
   ),
   grounding: z.array(NocturneGroundingSchema),
@@ -851,6 +882,8 @@ export const NocturneProposalBodySchema = z.object({
   budget_tokens: z.number().int().nullable(),
   /** Null for a handoff, which changes no file, or a proposal made before budgets were in tokens. */
   fit: NocturneProposalFitSchema.nullable(),
+  /** Null for a handoff, which changes no file. */
+  admission: NocturneProposalAdmissionSchema.nullable().optional(),
   /** Only for a handoff. */
   handoff: NocturneHandoffSchema.nullable(),
   /** Only for a new skill. */
@@ -922,6 +955,8 @@ export const NocturneDeviceProposalSchema = z.object({
   url: z.string(),
   /** Its last apply; null when it was never applied. */
   apply: NocturneApplySchema.nullable(),
+  /** What the file must still hold when the program writes it; null for a proposal made before admissions were kept. */
+  admission: NocturneProposalAdmissionSchema.nullable(),
 });
 export type NocturneDeviceProposal = z.infer<
   typeof NocturneDeviceProposalSchema

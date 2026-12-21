@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import type { NocturneCuratorHostResult } from "@archestra/shared/nocturne";
 import logger from "@/logging";
@@ -249,12 +250,14 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         result = {
           status: "resolved",
           destination: destinationName(outcome.resolved.destination),
+          base_state: base.state,
           base_text: baseText(base),
-          base_hash: base.state === "existing" ? base.hash : "",
+          base_hash: base.state === "existing" ? base.hash : null,
           base_tokens: outcome.resolved.base_tokens,
           context_cap_tokens: outcome.resolved.context_cap_tokens,
           remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
           remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
+          protected: protectedLines(outcome.resolved.protection),
           ...this.baseMtime(outcome.resolved.destination, base),
         };
       } else {
@@ -417,11 +420,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     if (result.status === "abstain" || result.status === "resolved_scope") {
       return result;
     }
-    if (resolved?.base.state !== "existing")
-      return {
-        ...result,
-        base_text: resolved?.base.state === "unread" ? null : "",
-      };
+    // A receipt kept before protected lines were shown says nothing of them:
+    // the agent resolves again rather than editing blind.
+    if (!("base_state" in result) || !resolved?.protection) {
+      return { status: "abstain", reason: RESOLVE_AGAIN };
+    }
+    if (resolved.base.state !== "existing")
+      return { ...result, base_text: baseText(resolved.base) };
     const text = this.bases.text(resolved.destination, resolved.base.hash);
     return text === undefined
       ? { status: "abstain", reason: BASE_CHANGED }
@@ -571,7 +576,11 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 const BASE_CHANGED =
   "base_changed: the target's file no longer has the text it was resolved with; call resolve_target again";
 
-/** A base's text as the agent reads it: none for a file whose text is not known. */
+/** Why a kept resolve is not replayed: it predates protected lines. */
+const RESOLVE_AGAIN =
+  "resolution_outdated: this resolve predates the file's protected lines; call resolve_target again";
+
+/** A base's text as the agent reads it: none for an unread file. */
 function baseText(base: Wire.Base): string | null {
   switch (base.state) {
     case "existing":
@@ -581,6 +590,15 @@ function baseText(base: Wire.Base): string | null {
     case "unread":
       return null;
   }
+}
+
+/** The lines the agent must keep, counted from 1; none while not known. */
+function protectedLines(
+  protection: Wire.Protection | null | undefined,
+): Wire.ProtectedLines | null {
+  return protection?.state === "known"
+    ? { ranges: protection.ranges, lines: protection.lines }
+    : null;
 }
 
 /**
@@ -663,12 +681,25 @@ function mergedLedger(ledgers: Wire.SinkLedger[]): Wire.SinkLedger {
               ...seen,
               accepted: [...seen.accepted, ...target.accepted],
               spent: spentOf(seen, target, 1),
+              // Edits fit under another base or protection share no ledger:
+              // without a binding the sink takes no more edits there.
+              binding: sameBinding(seen, target) ? seen.binding : null,
             }
           : target,
       );
     }
   }
   return { targets: [...byName.values()] };
+}
+
+/** Whether two scopes fit their edits of one file on the same base and protection. */
+function sameBinding(a: Wire.LedgerTarget, b: Wire.LedgerTarget): boolean {
+  return (
+    a.base_hash === b.base_hash &&
+    a.binding != null &&
+    // A binding read back from JSONB may list its keys in another order.
+    isDeepStrictEqual(a.binding, b.binding)
+  );
 }
 
 /**

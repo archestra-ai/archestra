@@ -160,6 +160,10 @@ fn read_bounded_line(
 fn feed_line(t: &mut Session, calls: &mut Calls, line: &[u8]) {
     let head = &line[..line.len().min(48)];
     if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
+        // Skipped unread, but only when whole: a truncated one is a gap like any other.
+        if serde_json::from_slice::<serde::de::IgnoredAny>(line).is_err() {
+            calls.cut();
+        }
         return;
     }
     if line.iter().all(u8::is_ascii_whitespace) {
@@ -227,7 +231,11 @@ impl Session {
         };
         let mut calls = Calls::default();
         for line in bytes.split_inclusive(|&b| b == b'\n') {
-            feed_line(&mut t, &mut calls, line);
+            // As the gzip reader: a line over the cap is skipped unread, and is a gap.
+            match line.len() > MAX_LINE_BYTES {
+                true => calls.cut(),
+                false => feed_line(&mut t, &mut calls, line),
+            }
         }
         t
     }
@@ -954,18 +962,17 @@ mod tests {
         ]
         .concat();
         assert_eq!(outcomes(&file), [err()]);
-        // An id answered twice is consumed by its first result.
+        // An id answered twice is consumed by its first result: the second, an error, is kept
+        // but fails nothing, so the same command succeeding next recovers nothing.
         let file = [
-            call("a", "cargo test"),
-            result("a", true),
             call("c", "cargo test"),
             result("c", false),
+            result("c", true),
             call("d", "cargo test"),
-            result("d", true),
-            result("c", false),
+            result("d", false),
         ]
         .concat();
-        assert_eq!(outcomes(&file), [err(), rec("cargo test"), err()]);
+        assert_eq!(outcomes(&file), [err()]);
     }
 
     #[test]
@@ -1003,6 +1010,26 @@ mod tests {
         ]
         .concat();
         assert_eq!(outcomes(&file), [err()]);
+        // Nor across a truncated record the reader would otherwise skip unread.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            "{\"type\":\"file-history-snapshot\",\"snap\n".to_owned(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // A whole one is no gap.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            "{\"type\":\"file-history-snapshot\",\"snapshot\":{}}\n".to_owned(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err(), rec("cargo test")]);
         // Blank lines are no gap.
         let file = [
             call("a", "cargo test"),
@@ -1031,6 +1058,33 @@ mod tests {
         assert_eq!(read(""), 1);
         let oversized = format!("{}\n", "x".repeat(MAX_LINE_BYTES + 1));
         assert_eq!(read(&oversized), 0);
+    }
+
+    #[test]
+    fn plain_and_gzip_cut_alike_at_an_oversized_valid_record() {
+        let head = [call("a", "cargo test"), result("a", true)].concat();
+        let tail = [call("c", "cargo test"), result("c", false)].concat();
+        let recovered = |s: Session| {
+            s.events
+                .iter()
+                .filter(|e| e.role == Role::Recovered)
+                .count()
+        };
+        // Whole and valid, so only its size can make it a gap.
+        let read = |size: usize| {
+            let snapshot = line(serde_json::json!({
+                "type": "file-history-snapshot",
+                "snapshot": "x".repeat(size),
+            }));
+            let raw = format!("{head}{snapshot}{tail}");
+            let gzip = gzip_bytes(raw.as_bytes());
+            (
+                recovered(Session::read_claude_code("abc", raw.as_bytes())),
+                recovered(Session::read_claude_code_gzip("abc", &gzip, u64::MAX).unwrap()),
+            )
+        };
+        assert_eq!(read(16), (1, 1));
+        assert_eq!(read(MAX_LINE_BYTES), (0, 0));
     }
 
     #[test]

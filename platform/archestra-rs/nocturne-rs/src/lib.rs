@@ -16,6 +16,7 @@ use nocturne_core::lanes::{LaneError, LanePlan};
 use nocturne_core::later_edit::{self, BlameCheck};
 use nocturne_core::partition::PartitionError;
 use nocturne_core::person::PersonAlias;
+use nocturne_core::protect::{Admitted, ApplyRefusal, apply_admitted};
 use nocturne_core::sink::{ContentHash, Grounding, PersonalPath, RepoPath, SinkLedger, TargetRef};
 use nocturne_core::weight::{WeightConfig, WeightError, WeightInputs};
 use nocturne_core::{
@@ -498,6 +499,12 @@ pub fn sink_path(raw: String, personal: bool) -> Option<String> {
     }
 }
 
+/// Whether a new skill's reference file may not be named `file`, as a rule file or a skill.
+#[napi]
+pub fn reserved_reference_name(file: String) -> bool {
+    nocturne_core::sink::reserved_reference_name(&file)
+}
+
 /// An empty `SinkLedger` JSON, for the first draft of a batch.
 #[napi]
 pub fn sink_ledger_new() -> napi::Result<String> {
@@ -661,19 +668,23 @@ pub fn canonical_repo(input_json: String) -> napi::Result<String> {
 }
 
 /// `ApplyEditsRequest` JSON to `ApplyEditsOutcome` JSON: the file with the edits applied as
-/// their fit counted them, or why they cannot all be.
+/// their fit counted them, once the file still holds what admission knew of it (its protected
+/// blocks above all), or why they cannot all be.
 #[napi]
 pub fn apply_edits(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: ApplyEditsRequest = parse(&input_json, "apply edits input")?;
-        let applied = match input.limit {
-            Some(limit) => nocturne_core::fit::apply_within(&input.file, &input.edits, limit),
-            None => nocturne_core::fit::apply(&input.file, &input.edits),
+        let admitted = match &input.admission {
+            Some(admission) => Admitted::Trusted(admission),
+            None => Admitted::Legacy { limit: input.limit },
         };
-        to_json(&match applied {
-            Ok(applied) => ApplyEditsOutcome::Applied(applied),
-            Err(rejection) => ApplyEditsOutcome::Rejected(rejection),
-        })
+        to_json(
+            &match apply_admitted(input.file.as_deref(), &input.edits, admitted) {
+                Ok(applied) => ApplyEditsOutcome::Applied(applied),
+                Err(ApplyRefusal::Fit { rejection }) => ApplyEditsOutcome::Rejected(rejection),
+                Err(ApplyRefusal::Readmit { reason }) => ApplyEditsOutcome::Readmit(reason),
+            },
+        )
     })
 }
 

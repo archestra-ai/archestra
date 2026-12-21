@@ -98,19 +98,6 @@
       "value": "helper-script"
     },
     {
-      "id": "claude-desktop.proxy.helper-ttl",
-      "part": "proxy",
-      "type": "jsonSet",
-      "file": {
-        "base": "claudeDesktopDir",
-        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
-      },
-      "at": [
-        "inferenceCredentialHelperTtlSec"
-      ],
-      "value": 300
-    },
-    {
       "id": "claude-desktop.proxy.headers",
       "part": "proxy",
       "type": "jsonSet",

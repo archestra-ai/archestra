@@ -439,12 +439,26 @@ pub async fn token_for(
     remote: &Remote,
     purpose: &Purpose,
 ) -> Result<Held, GrantError> {
+    token_lasting(home, remote, purpose, EARLY).await
+}
+
+/// [`token_for`], with a token that lasts `at_least` seconds more: for an
+/// app that keeps what it was given for a while (Claude Desktop keeps what
+/// its credential helper printed). A token that ends sooner is replaced.
+/// Only a sign-in that ends sooner itself gives one that does.
+pub async fn token_lasting(
+    home: &Path,
+    remote: &Remote,
+    purpose: &Purpose,
+    at_least: u64,
+) -> Result<Held, GrantError> {
+    let at_least = at_least.max(EARLY);
     let origin = remote.base_url().to_owned();
     let key = purpose.key();
     if let Some(held) = GrantFile::read_with_tokens(home, &origin)?
         .as_ref()
         .filter(|file| !file.tokens_in_file)
-        .and_then(|file| file.fresh_held(&key))
+        .and_then(|file| file.held_lasting(&key, at_least))
     {
         return Ok(held);
     }
@@ -454,8 +468,13 @@ pub async fn token_for(
     if file.tokens_in_file {
         file.write(home)?;
     }
-    if let Some(held) = file.fresh_held(&key) {
+    if let Some(held) = file.held_lasting(&key, at_least) {
         return Ok(held);
+    }
+    // A token of a sign-in with a fixed end lasts no longer than the token
+    // it is exchanged for: that one must last as long too.
+    if file.held_lasting(CONNECT, at_least).is_none() {
+        file.tokens.remove(CONNECT);
     }
     let mut retried = false;
     loop {
@@ -741,12 +760,17 @@ impl GrantFile {
     /// ([`Self::ends_at`]): the caller then asks [`connect_locked`], which
     /// ends it.
     fn fresh_held(&self, key: &str) -> Option<Held> {
+        self.held_lasting(key, EARLY)
+    }
+
+    /// A token that lasts `at_least` seconds more.
+    fn held_lasting(&self, key: &str, at_least: u64) -> Option<Held> {
         if self.ended() {
             return None;
         }
         self.tokens
             .get(key)
-            .filter(|held| held.expires_at > now() + EARLY)
+            .filter(|held| held.expires_at > now() + at_least)
             .cloned()
     }
 

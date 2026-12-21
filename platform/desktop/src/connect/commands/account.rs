@@ -304,7 +304,11 @@ fn claude_desktop_token(
     };
     let mut headers = std::collections::BTreeMap::new();
     if kept.subscription {
-        match crate::connect::desktop::identity_headers(home, &args.url) {
+        match crate::connect::desktop::identity_headers(
+            home,
+            &args.url,
+            crate::connect::desktop::credential::HELPER_TOKEN_LASTS,
+        ) {
             Ok(identity) => headers = identity,
             Err(error) => {
                 let _ = writeln!(err, "{error}");

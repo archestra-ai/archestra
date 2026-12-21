@@ -272,7 +272,8 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
      * with one request to `url` (with `headers` and `model`), keeps it in the
      * credential store of the system, and names itself as the profile's
      * credential helper (`inferenceCredentialHelper`,
-     * `inferenceCredentialHelperArgs`). With no `key` it is the person's
+     * `inferenceCredentialHelperArgs`, `inferenceCredentialHelperTtlSec`:
+     * the plan sets none of the three). With no `key` it is the person's
      * Claude subscription, which the program signs the person in to with the
      * browser when it has none the proxy takes. No credential is written to
      * a file. Program 0.5.13 and later.

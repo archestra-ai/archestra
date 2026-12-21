@@ -10,6 +10,13 @@
 //! profile holds the program's path and those arguments, never the
 //! credential.
 //!
+//! Claude Desktop keeps what the helper printed for
+//! [`HELPER_TTL_SECONDS`], which the step writes too. Beside a Claude
+//! subscription the helper prints a token of the program's sign-in, which
+//! lasts 15 minutes: it prints one that lasts longer than Claude Desktop
+//! keeps it ([`HELPER_TOKEN_LASTS`]), else the proxy would refuse the
+//! requests of the minutes between.
+//!
 //! A key of Archestra comes with the plan. The person's Claude subscription
 //! does not: the program keeps the one it has while the proxy takes it,
 //! else takes the one an installer of before wrote into the profile, else
@@ -33,6 +40,15 @@ use crate::connect::undo::{DesktopSecretEntry, Undo};
 /// What every failure of the step ends with: the check comes before the
 /// first change.
 const UNCHANGED: &str = "Claude Desktop's LLM proxy was not changed";
+
+/// How long Claude Desktop keeps what the helper printed, in seconds
+/// (`inferenceCredentialHelperTtlSec`).
+pub(crate) const HELPER_TTL_SECONDS: u64 = 300;
+
+/// How long the token of the sign-in that the helper prints must still
+/// last: as long as Claude Desktop keeps it, and two minutes more for a
+/// request that is on its way and for clocks that differ.
+pub(crate) const HELPER_TOKEN_LASTS: u64 = HELPER_TTL_SECONDS + 120;
 
 /// The arguments Claude Desktop runs the program with.
 pub(crate) fn helper_args(deployment: &str) -> Vec<String> {
@@ -94,6 +110,8 @@ pub(crate) fn apply(
             DesktopCredential::HELPER_ARGS,
             json!(helper_args(&credential.deployment)),
         ),
+        // The program's own promise: what the helper prints lasts longer.
+        (DesktopCredential::HELPER_TTL, json!(HELPER_TTL_SECONDS)),
     ] {
         let first = entries.clone();
         let outcome = set_key(
@@ -128,6 +146,8 @@ pub(crate) fn holds(credential: &DesktopCredential, cx: &StepCx<'_>) -> bool {
                 == Some(&Value::String(program.to_string_lossy().into_owned()))
                 && document.get(&[DesktopCredential::HELPER_ARGS.to_owned()])
                     == Some(&json!(helper_args(&credential.deployment)))
+                && document.get(&[DesktopCredential::HELPER_TTL.to_owned()])
+                    == Some(&json!(HELPER_TTL_SECONDS))
         })
 }
 

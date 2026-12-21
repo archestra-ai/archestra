@@ -137,7 +137,8 @@ impl Services for System {
     }
 
     fn identity(&self, home: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
-        identity_headers(home, deployment)
+        // The check is one request, now.
+        identity_headers(home, deployment, 0)
     }
 
     fn head_revision(&self, clone_url: &str) -> Result<String, String> {
@@ -166,8 +167,14 @@ impl Services for System {
 /// The header of the program's sign-in to `deployment` for the LLM proxy:
 /// the proxy takes a Claude subscription only with it, as it names the
 /// person. Claude Desktop's credential helper prints it beside the
-/// subscription, and the setup's check sends it the same way.
-pub fn identity_headers(home: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
+/// subscription, and the setup's check sends it the same way. Its token
+/// lasts `at_least` seconds more: Claude Desktop keeps what the helper
+/// printed for a while ([`credential::HELPER_TTL_SECONDS`]).
+pub fn identity_headers(
+    home: &Path,
+    deployment: &str,
+    at_least: u64,
+) -> Result<BTreeMap<String, String>, String> {
     let home = home.to_path_buf();
     let origin = super::remote::origin_of(deployment);
     let token = std::thread::spawn(move || -> Result<String, String> {
@@ -179,10 +186,11 @@ pub fn identity_headers(home: &Path, deployment: &str) -> Result<BTreeMap<String
             .map_err(|error| error.to_string())?
             .with_home(&home);
         runtime
-            .block_on(crate::grant::token_for(
+            .block_on(crate::grant::token_lasting(
                 &home,
                 &remote,
                 &crate::grant::Purpose::Llm,
+                at_least,
             ))
             .map(|held| held.token)
             .map_err(|error| error.to_string())

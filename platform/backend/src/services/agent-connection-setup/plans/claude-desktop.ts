@@ -92,9 +92,6 @@ export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
 /** The model of the program's connection check, when the setup names none. */
 const CHECK_MODEL = "claude-haiku-4-5-20251001";
 
-/** How long Desktop keeps what its credential helper printed, in seconds. */
-const HELPER_TTL_SECONDS = 300;
-
 /** The longest organization instructions Desktop takes. */
 const MAX_INSTRUCTIONS = 3000;
 
@@ -176,7 +173,6 @@ function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {
     set("base-url", "inferenceGatewayBaseUrl", proxy.url),
     set("auth-scheme", "inferenceGatewayAuthScheme", "bearer"),
     set("credential-kind", "inferenceCredentialKind", "helper-script"),
-    set("helper-ttl", "inferenceCredentialHelperTtlSec", HELPER_TTL_SECONDS),
     set("headers", "inferenceCustomHeaders", proxyHeaders(proxy)),
     // A list of models would replace what Desktop finds, with only the
     // model of the check.

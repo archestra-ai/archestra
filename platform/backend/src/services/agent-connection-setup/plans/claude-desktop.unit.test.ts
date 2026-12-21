@@ -66,7 +66,6 @@ describe("buildClaudeDesktopPlan", () => {
       ["claude-desktop.proxy.base-url", "jsonSet", "proxy"],
       ["claude-desktop.proxy.auth-scheme", "jsonSet", "proxy"],
       ["claude-desktop.proxy.credential-kind", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.helper-ttl", "jsonSet", "proxy"],
       ["claude-desktop.proxy.headers", "jsonSet", "proxy"],
       ["claude-desktop.proxy.model-discovery", "jsonSet", "proxy"],
       ["claude-desktop.proxy.egress", "jsonSet", "proxy"],

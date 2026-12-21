@@ -458,9 +458,10 @@ pub struct DesktopProfile {
 /// The credential Claude Desktop sends to the LLM proxy. The program checks
 /// it with one small request to the proxy, keeps it in the credential store
 /// of the system, and names itself as the profile's credential helper
-/// (`inferenceCredentialHelper` and `inferenceCredentialHelperArgs`): Claude
-/// Desktop runs `archestra token --for claude-desktop`, which prints the
-/// credential with the sign-in's own header. No credential is in a file.
+/// (`inferenceCredentialHelper`, `inferenceCredentialHelperArgs` and
+/// `inferenceCredentialHelperTtlSec`): Claude Desktop runs `archestra token
+/// --for claude-desktop`, which prints the credential with the sign-in's
+/// own header. No credential is in a file.
 ///
 /// With no `key` it is the person's Claude subscription: the program keeps
 /// the one it has while the proxy takes it, else the one an installer of
@@ -489,6 +490,7 @@ impl DesktopCredential {
     /// The keys of the profile the step writes.
     pub const HELPER: &str = "inferenceCredentialHelper";
     pub const HELPER_ARGS: &str = "inferenceCredentialHelperArgs";
+    pub const HELPER_TTL: &str = "inferenceCredentialHelperTtlSec";
     /// Where an installer of before kept the credential, in the clear.
     pub const API_KEY: &str = "inferenceGatewayApiKey";
 }
@@ -971,16 +973,18 @@ impl Place {
                     rel: super::desktop::META_REL.to_owned(),
                 }),
             ],
-            Action::ClaudeDesktopCredential(DesktopCredential { file, .. }) => {
-                [DesktopCredential::HELPER, DesktopCredential::HELPER_ARGS]
-                    .into_iter()
-                    .map(|name| Self::Json {
-                        file: file.clone(),
-                        at: key(&[name.to_owned()]),
-                        removal: false,
-                    })
-                    .collect()
-            }
+            Action::ClaudeDesktopCredential(DesktopCredential { file, .. }) => [
+                DesktopCredential::HELPER,
+                DesktopCredential::HELPER_ARGS,
+                DesktopCredential::HELPER_TTL,
+            ]
+            .into_iter()
+            .map(|name| Self::Json {
+                file: file.clone(),
+                at: key(&[name.to_owned()]),
+                removal: false,
+            })
+            .collect(),
             Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
                 vec![Self::Json {
                     file: file.clone(),

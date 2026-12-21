@@ -298,6 +298,13 @@ fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
         profile["inferenceCredentialHelperArgs"],
         json!(["token", "--url", BASE_URL, "--for", "claude-desktop"])
     );
+    // Desktop keeps what the helper printed for this long, and the helper
+    // prints a token of the sign-in that lasts longer.
+    assert_eq!(
+        profile["inferenceCredentialHelperTtlSec"],
+        json!(super::credential::HELPER_TTL_SECONDS)
+    );
+    assert!(super::credential::HELPER_TOKEN_LASTS > super::credential::HELPER_TTL_SECONDS);
     assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
     assert_eq!(
         profile["allowedPluginMarketplaces"],

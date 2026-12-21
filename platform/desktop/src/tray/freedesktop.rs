@@ -611,27 +611,6 @@ pub fn pixmaps(bytes: &[u8]) -> Option<Vec<Pixmap>> {
     (!images.is_empty()).then_some(images)
 }
 
-/// The images of an `.ico` file that are no PNG, as pixmaps, the smallest
-/// first: the icon of a deployment for a panel.
-pub fn ico_pixmaps(ico: &[u8]) -> Vec<Pixmap> {
-    let mut images: Vec<Pixmap> = super::ico_images(ico)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(_, image)| {
-            let (size, rgba) = super::badge::dib_rgba(image)?;
-            Some(Pixmap {
-                size: i32::try_from(size).ok()?,
-                argb: rgba
-                    .chunks_exact(4)
-                    .flat_map(|pixel| [pixel[3], pixel[0], pixel[1], pixel[2]])
-                    .collect(),
-            })
-        })
-        .collect();
-    images.sort_by_key(|image| image.size);
-    images
-}
-
 /// The dialog helper of a desktop: a program of its own, in the theme of
 /// the desktop, so that this program links no toolkit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -855,8 +834,7 @@ mod tests {
     use super::*;
     use crate::connect::apps::listed_ids;
     use crate::tray::model::{
-        self, Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State,
-        Step,
+        self, Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Sign, State, Step,
     };
 
     fn state() -> State {
@@ -867,7 +845,6 @@ mod tests {
             connected: current,
         };
         State {
-            product: PRODUCT.to_owned(),
             contexts: Contexts::Ready(vec![context("prod", true), context("my_staging", false)]),
             reach: model::Reach::Reachable,
             apps: vec![
@@ -899,7 +876,6 @@ mod tests {
                 },
             ],
             bridge: Bridge::Stopped,
-            updating: false,
             switching: false,
             busy: false,
             sessions: None,
@@ -1544,7 +1520,6 @@ mod tests {
 
         let mut changed = state();
         changed.apps.remove(0);
-        changed.updating = true;
         let after = layout(&model::menu(&changed), &mut ids);
         let find = |action: &Action| {
             fn walk<'n>(node: &'n Node, action: &Action) -> Option<&'n Node> {
@@ -1559,14 +1534,6 @@ mod tests {
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(8).is_none());
-        // The line of the update that runs is a new item with a new id.
-        assert!(
-            after
-                .children
-                .iter()
-                .find(|node| node.label == "Updating")
-                .is_some_and(|node| node.id > quit)
-        );
     }
 
     /// The items that stay get their new properties apart from the layout;
@@ -1705,21 +1672,6 @@ mod tests {
                 "Add from profile",
             ]
         );
-    }
-
-    #[test]
-    fn the_icon_of_a_deployment_gives_the_pixmaps_of_a_panel() {
-        let images = ico_pixmaps(crate::tray::ICON);
-        let sizes: Vec<i32> = images.iter().map(|image| image.size).collect();
-        assert_eq!(sizes, [16, 20, 24, 28, 32, 36, 40, 48, 56]);
-        for image in &images {
-            assert_eq!(image.argb.len(), (image.size * image.size * 4) as usize);
-        }
-        // The middle of the logo is opaque: alpha comes first.
-        let largest = images.last().expect("an image");
-        let middle = ((largest.size / 2) * largest.size + largest.size / 2) as usize * 4;
-        assert_eq!(largest.argb[middle], 0xff);
-        assert!(ico_pixmaps(b"not an icon").is_empty());
     }
 
     #[test]

@@ -269,7 +269,6 @@ function appManifest(
     setupRefresh: true,
     cliGrant: true,
     platformVersion: "1.6.0",
-    icon: null,
     apps: [app("claude-code"), app("cursor"), app("codex")],
     ...overrides,
   };

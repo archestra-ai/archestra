@@ -16,9 +16,8 @@
 //!   hour ([`crate::grant`]). The release (Developer ID) and a dev build
 //!   signed with an Apple Development certificate use the Keychain.
 //!
-//! `~/Applications/Archestra.app`, which the program writes and signs ad
-//! hoc, is the installed program's: its signature counts for it, and it
-//! follows a link through the installed program (`links::commands`).
+//! `~/Applications/Archestra.app` runs the installed program itself
+//! (`tray::launcher`): the Keychain knows it as that program.
 //! Tests always use the file.
 
 use thiserror::Error;
@@ -63,15 +62,7 @@ pub fn file_chosen() -> bool {
     std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
 }
 
-/// The code that runs is signed by a team itself (on macOS: the release, or
-/// a dev build signed with an Apple Development certificate; elsewhere every
-/// program). The app in `~/Applications`, signed ad hoc, is not.
-pub fn own_code_signed_by_a_team() -> bool {
-    os::own_code_signed_by_a_team()
-}
-
-/// A dev build: a macOS program that no team signed (the app in
-/// `~/Applications` goes by the installed program). It never calls the
+/// A dev build: a macOS program that no team signed. It never calls the
 /// Keychain and keeps a fixed, one-hour sign-in in a file of its own.
 pub fn dev_build() -> bool {
     #[cfg(test)]
@@ -82,10 +73,8 @@ pub fn dev_build() -> bool {
     }
 }
 
-/// The store this computer uses for a new sign-in. Only code that a team
-/// signed itself puts one in the system store: the ad-hoc app in
-/// `~/Applications` would put it in a Keychain partition of its own build,
-/// which the installed program then reads only with a password.
+/// The store this computer uses for a new sign-in: the system store for a
+/// program that a team signed, where the system has one.
 pub fn preferred() -> Store {
     #[cfg(test)]
     return if memory::system_store_in_this_thread() {
@@ -98,38 +87,16 @@ pub fn preferred() -> Store {
         return Store::File;
     }
     #[cfg(not(test))]
-    if os::own_code_signed_by_a_team() && os::available() {
+    if os::knows_this_program() && os::available() {
         Store::System
     } else {
         Store::File
     }
 }
 
-/// This process does not use the system store from now on: each read, write
-/// and delete fails. The tray icon calls it at its start: on macOS its app is
-/// another program than `archestra`, which made the items, and the Keychain
-/// would ask the person for their password. What needs a secret there runs
-/// `archestra`.
-pub fn forbid_in_this_process() {
-    FORBIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-static FORBIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The error of a use of the store in a process that does not use it.
-fn forbidden() -> Result<(), SecretError> {
-    if FORBIDDEN.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err(SecretError(
-            "the tray icon does not use it: `archestra` does".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 /// The secret of `account` in the system store. `None`: there is none, or
 /// this is a dev build, which never calls the store.
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
-    forbidden()?;
     if dev_build() {
         return Ok(None);
     }
@@ -142,7 +109,6 @@ pub fn read(account: &str) -> Result<Option<String>, SecretError> {
 /// Keeps `secret` for `account` in the system store, in place of the one
 /// before. A dev build keeps it in a file instead.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
-    forbidden()?;
     if dev_build() {
         return Err(SecretError(
             "a dev build keeps the sign-in in a file".to_owned(),
@@ -160,7 +126,6 @@ pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
 /// Removes the secret of `account` from the system store. One that is not
 /// there is removed already.
 pub fn delete(account: &str) -> Result<(), SecretError> {
-    forbidden()?;
     if dev_build() {
         return Ok(());
     }
@@ -249,13 +214,9 @@ mod os {
     /// read an item without asking only from the partition that the item
     /// was kept in: `teamid:<team>` for a program signed by a team, the same
     /// after each build and update; `cdhash:<hash>` for any other, the
-    /// bytes of that one build.
-    /// The code that runs is signed by a team. The Keychain lets a program
-    /// read an item without asking only from the partition that the item
-    /// was kept in: `teamid:<team>` for a program signed by a team, the same
-    /// after each build and update; `cdhash:<hash>` for any other, the
-    /// bytes of that one build.
-    pub fn own_code_signed_by_a_team() -> bool {
+    /// bytes of that one build. The app in `~/Applications` runs the
+    /// installed program itself, under its signature.
+    pub fn knows_this_program() -> bool {
         use std::sync::OnceLock;
 
         use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
@@ -274,38 +235,6 @@ mod os {
                     false
                 }
             }
-        })
-    }
-
-    /// This program is signed by a team, or is the app in `~/Applications`
-    /// of an installed program signed by a team: the program writes that app
-    /// from the installed program and signs it ad hoc (`tray::launcher`).
-    pub fn knows_this_program() -> bool {
-        use std::sync::OnceLock;
-
-        use core_foundation::url::CFURL;
-        use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
-
-        static KNOWN: OnceLock<bool> = OnceLock::new();
-        *KNOWN.get_or_init(|| {
-            if own_code_signed_by_a_team() {
-                return true;
-            }
-            if !crate::tray::opened_as_app() {
-                return false;
-            }
-            let Some(program) = std::env::home_dir()
-                .map(|home| crate::layout::program_path(&home))
-                .filter(|program| program.is_file())
-            else {
-                return false;
-            };
-            let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
-                return false;
-            };
-            CFURL::from_path(&program, false)
-                .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
-                .is_some_and(|code| code.check_validity(Flags::NONE, &requirement).is_ok())
         })
     }
 
@@ -353,10 +282,6 @@ mod os {
 
     /// The Credential Manager gives every program of the user its items.
     pub fn knows_this_program() -> bool {
-        true
-    }
-
-    pub fn own_code_signed_by_a_team() -> bool {
         true
     }
 
@@ -473,10 +398,6 @@ mod os {
 
     /// The Secret Service gives every program of the user its items.
     pub fn knows_this_program() -> bool {
-        true
-    }
-
-    pub fn own_code_signed_by_a_team() -> bool {
         true
     }
 
@@ -714,10 +635,6 @@ mod os {
     }
 
     pub fn knows_this_program() -> bool {
-        false
-    }
-
-    pub fn own_code_signed_by_a_team() -> bool {
         false
     }
 

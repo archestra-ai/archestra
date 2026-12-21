@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, load, same_address, save};
 
-use crate::bridge::autostart::{self, Status};
+use crate::agent::autostart::{self, Status};
 use crate::bridge::remove::{self, DeviceRemoval};
 use crate::connect::apps::{APPS, App};
 use crate::connect::commands::Exit;
@@ -188,13 +188,13 @@ impl BridgeControl for OsBridge {
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
         crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
-        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
-        if os.running {
+        // An older program's agent does not count: this start retires it.
+        if autostart::agent_runs_at(home).map_err(|error| error.to_string())? {
             return Ok(());
         }
-        // With the config file of before contexts, it follows the contexts.
-        autostart::start_at(home, &layout::bridge_config_path(home))
-            .map_err(|error| error.to_string())
+        // With no config file of its own, the MCP bridge follows the
+        // contexts.
+        autostart::start_at(home, None).map_err(|error| error.to_string())
     }
 }
 
@@ -781,23 +781,6 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
             .clone_from(&manifest.platform_version);
     }
     line::note(contexts, manifest);
-}
-
-/// Records the product name that the deployment of the context `id` says
-/// now. `true`: it was another one, and the contexts were written.
-pub fn note_product(home: &Path, id: &str, app_name: &str) -> io::Result<bool> {
-    let Ok(mut contexts) = load(home).ready() else {
-        return Ok(false);
-    };
-    let Some(context) = contexts.by_id_mut(id) else {
-        return Ok(false);
-    };
-    if context.app_name.as_deref() == Some(app_name) {
-        return Ok(false);
-    }
-    context.app_name = Some(app_name.to_owned());
-    save(home, &contexts)?;
-    Ok(true)
 }
 
 /// `name` can be the name of a context. `own`: the id of the context that

@@ -63,19 +63,22 @@ pub struct ResolveTargetArgs {
 pub enum ResolveTargetResult {
     Resolved {
         destination: String,
-        /// The target's text at the pinned commit; edits anchor on it. A receipt keeps none.
+        /// The target's text at the pinned commit; edits anchor on it. Empty for a new file;
+        /// `None` for a personal file whose text the host has not got, so only appends fit. A
+        /// receipt keeps none.
         #[serde(default)]
-        base_text: String,
+        base_text: Option<String>,
         base_hash: String,
-        /// `T`: estimated tokens of `base_text`.
-        base_tokens: u32,
+        /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
+        base_tokens: Option<u32>,
         /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
         /// config.
         context_cap_tokens: Option<u32>,
         /// How many tokens the change may insert or rewrite; deletions cost nothing.
         remaining_budget_tokens: u32,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
-        remaining_growth_tokens: u32,
+        /// `None` when it rests on the unknown size of an unread file.
+        remaining_growth_tokens: Option<u32>,
         /// A personal file's only, when its person's program sent it: when the file last
         /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
         /// after the evidence, never a reason to reject.
@@ -410,6 +413,11 @@ struct Tools<'a> {
     floor: TeamFloor,
 }
 
+/// A base's text as the agent reads it: none for a file whose text is not known.
+fn known_text(base: &Base) -> Option<String> {
+    (!matches!(base, Base::Unread)).then(|| base.text().to_owned())
+}
+
 impl Tools<'_> {
     fn receipts(&self) -> &[Receipt] {
         self.request
@@ -468,7 +476,7 @@ impl Tools<'_> {
         };
         let mut kept = result.clone();
         if let ResolveTargetResult::Resolved { base_text, .. } = &mut kept {
-            base_text.clear();
+            *base_text = None;
         }
         let (resolved, resolved_scope) = match found {
             Ok(Found::File(mut resolved)) => {
@@ -527,7 +535,7 @@ impl Tools<'_> {
         };
         ResolveTargetResult::Resolved {
             destination: resolved.destination.to_string(),
-            base_text: resolved.base.text().to_owned(),
+            base_text: known_text(&resolved.base),
             base_hash,
             base_tokens: resolved.base_tokens,
             context_cap_tokens: resolved.context_cap_tokens,
@@ -548,7 +556,7 @@ impl Tools<'_> {
             && let Some(resolved) = resolved
         {
             match self.with_text(resolved) {
-                Ok(resolved) => *base_text = resolved.base.text().to_owned(),
+                Ok(resolved) => *base_text = known_text(&resolved.base),
                 Err(Refusal { reason, .. }) => return ResolveTargetResult::Abstain { reason },
             }
         }

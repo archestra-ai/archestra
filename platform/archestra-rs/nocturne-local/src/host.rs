@@ -685,4 +685,31 @@ mod tests {
         let codes: Vec<&str> = host.log.rejected.iter().map(|t| t.code.as_str()).collect();
         assert_eq!(codes, ["duplicate_handoff"]);
     }
+
+    /// The answer kept for a replay says the same: the text is not known, not empty.
+    #[test]
+    fn a_file_of_the_person_that_was_not_read_is_unknown_not_empty() {
+        let mut scope = personal_scope();
+        let setup = json!({
+            "rule": "~/.claude/CLAUDE.md",
+            "settings": [],
+            "skills": {},
+            "skill_root": "~/.claude/skills",
+            "repo_skills": [],
+        });
+        let personal = BTreeMap::from([(crate::local::OWNER, setup)]);
+        scope.context.personal = serde_json::from_value(json!(personal)).unwrap();
+        let floor = TeamFloor::local(std::num::NonZeroU32::MIN);
+        let mut host = ScopeHost::new(scope, floor, None, None, Vec::new());
+        let args = json!({"target": {"kind": "personal_rule"}, "citations": ["sess-a", "sess-b"]});
+        let call: ToolCall = serde_json::from_value(json!({ "resolve_target": args })).unwrap();
+        for _ in 0..2 {
+            let resolved = json!(host.call("c", call.clone()).unwrap());
+            assert_eq!(resolved["status"], "resolved");
+            for unknown in ["base_text", "base_tokens", "remaining_growth_tokens"] {
+                assert_eq!(resolved[unknown], Value::Null);
+            }
+            host.request.turn = 0;
+        }
+    }
 }

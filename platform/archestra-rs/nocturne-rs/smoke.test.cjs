@@ -391,7 +391,7 @@ assert.deepEqual(toolStep(resolve), { need: { bases: [SKILL] } });
 toolFacts.bases.push({ path: SKILL, text: BASE, unfit: null });
 const { done: resolved } = toolStep(resolve);
 assert.equal(resolved.result.base_text, BASE);
-assert.equal(resolved.receipt.result.base_text, "");
+assert.equal(resolved.receipt.result.base_text, null);
 assert.equal(resolved.receipt.resolved.audience, "team");
 const submit = (grounding) => ({
   submit_proposal: {

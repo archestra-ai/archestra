@@ -481,7 +481,7 @@ pub fn warnings(
         if health.is_none_or(|health| health.is_down(resource)) {
             lines.push(format!(
                 "archestra: failed to connect to {} — {command} is configured to use it and may fail. Disconnect it from the {} /connection page, or run {command} interactively to be offered a disconnect.",
-                resource.fail_name, descriptor.app_name
+                resource.fail_name, screen::PRODUCT_NAME
             ));
         }
     }
@@ -491,7 +491,7 @@ pub fn warnings(
 /// Today's four lines when the deployment did not answer.
 pub fn unreachable_lines(descriptor: &Descriptor) -> [String; 4] {
     let (app, label, command) = (
-        &descriptor.app_name,
+        screen::PRODUCT_NAME,
         &descriptor.label,
         descriptor.command(),
     );

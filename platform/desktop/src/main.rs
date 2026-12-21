@@ -109,6 +109,7 @@ fn main() -> ExitCode {
     // disk. The hook of the rooms, which runs at each step of an agent,
     // checks only if it needs it.
     if !matches!(&command, Command::Rooms(_)) {
+        archestra_desktop::program::hold_own_file();
         archestra_desktop::grant::secrets::settle();
     }
 

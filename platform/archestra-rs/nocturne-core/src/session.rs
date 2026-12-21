@@ -164,8 +164,13 @@ fn feed_line(t: &mut Session, calls: &mut Calls, line: &[u8]) {
     if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
         return;
     }
-    if let Ok(Value::Object(rec)) = serde_json::from_slice::<Value>(line) {
-        read_line(t, calls, &rec);
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return;
+    }
+    match serde_json::from_slice::<Value>(line) {
+        Ok(Value::Object(rec)) => read_line(t, calls, &rec),
+        // The line may have held a result or a failure: what was pending is no longer known.
+        _ => calls.cut(),
     }
 }
 
@@ -306,6 +311,7 @@ impl Session {
             )? {
                 LineRead::Eof => break,
                 LineRead::Oversized => {
+                    calls.cut();
                     if line.capacity() > MAX_RETAINED_LINE_CAPACITY {
                         line = Vec::new();
                     }
@@ -387,13 +393,104 @@ const SUMMARY_KEYS: &[&str] = &[
     "path",
 ];
 
+/// A `tool_use` id as the file has it; only a non-empty id can match a result to its call.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ToolUseId(String);
+
+impl ToolUseId {
+    fn of(raw: Option<&Value>) -> Option<Self> {
+        raw.and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(|id| Self(id.to_owned()))
+    }
+}
+
+/// What makes two calls "the same call" for a recovery: the tool and its summary.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CallKey {
+    tool: String,
+    summary: String,
+}
+
+/// The position of a `tool_use` or `tool_result` block in the order the file has them. Issues
+/// and results share one counter, so "was this call issued after that failure came back" is a
+/// comparison of two positions, never of timestamps.
+type Seq = u64;
+
+#[derive(Debug)]
+struct Pending {
+    key: CallKey,
+    issued: Seq,
+}
+
 /// The tool calls of a session as its file is read, to tell a recovery from a plain success.
+///
+/// Invariants: a call is matched by a non-empty id, to at most one result; an id issued twice
+/// matches nothing (which of the calls a result belongs to is unknowable); a success recovers
+/// only failures that came back before it was issued, so a call issued in parallel with a
+/// failing one recovers nothing. Everything pending is dropped at a compaction and at any line
+/// the reader could not read, so a recovery never spans a cut or a gap.
 #[derive(Default)]
 struct Calls {
-    /// The tool and the summary of each call, by its `tool_use` id.
-    by_id: HashMap<String, (String, String)>,
-    /// The calls, by tool and summary, whose last result was an error.
-    failing: HashSet<(String, String)>,
+    next: Seq,
+    /// Every id issued so far, to tell a reused id from a new one across cuts and gaps too.
+    issued: HashSet<ToolUseId>,
+    pending: HashMap<ToolUseId, Pending>,
+    /// The positions of the failures not yet recovered, by call, in increasing order.
+    failures: HashMap<CallKey, Vec<Seq>>,
+}
+
+impl Calls {
+    fn tick(&mut self) -> Seq {
+        self.next += 1;
+        self.next
+    }
+
+    fn issue(&mut self, id: Option<ToolUseId>, key: CallKey) {
+        let issued = self.tick();
+        let Some(id) = id else {
+            return;
+        };
+        match self.issued.insert(id.clone()) {
+            true => {
+                self.pending.insert(id, Pending { key, issued });
+            }
+            // Quarantine: neither the old call nor the new one can be matched any more.
+            false => {
+                self.pending.remove(&id);
+            }
+        }
+    }
+
+    /// The call this result answers, when it recovers an earlier failure of the same call.
+    fn result(&mut self, id: Option<ToolUseId>, is_error: bool) -> Option<CallKey> {
+        let at = self.tick();
+        let call = self.pending.remove(&id?)?;
+        match is_error {
+            true => {
+                self.failures.entry(call.key).or_default().push(at);
+                None
+            }
+            false => {
+                let failed = self.failures.get_mut(&call.key)?;
+                let before = failed.partition_point(|&f| f < call.issued);
+                if before == 0 {
+                    return None;
+                }
+                failed.drain(..before);
+                if failed.is_empty() {
+                    self.failures.remove(&call.key);
+                }
+                Some(call.key)
+            }
+        }
+    }
+
+    /// A compaction or an unreadable line: what was pending or failing before it is unknown.
+    fn cut(&mut self) {
+        self.pending.clear();
+        self.failures.clear();
+    }
 }
 
 fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
@@ -452,12 +549,14 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
                     Some("tool_use") => {
                         let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
                         let summary = tool_summary(b.get("input"));
-                        if let Some(id) = b.get("id").and_then(Value::as_str) {
-                            calls
-                                .by_id
-                                .insert(id.to_owned(), (name.to_owned(), summary.clone()));
-                        }
                         t.events.push(event(Role::Tool, &summary, name));
+                        calls.issue(
+                            ToolUseId::of(b.get("id")),
+                            CallKey {
+                                tool: name.to_owned(),
+                                summary,
+                            },
+                        );
                     }
                     _ => {}
                 }
@@ -480,6 +579,7 @@ fn read_user(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if truthy(rec.get("isCompactSummary")) {
+        calls.cut();
         t.compactions.push(Compaction {
             at: t.events.len(),
             time: rec
@@ -492,24 +592,15 @@ fn read_user(
     for b in blocks {
         let kind = b.get("type").and_then(Value::as_str);
         if kind == Some("tool_result") {
-            let call = b
-                .get("tool_use_id")
-                .and_then(Value::as_str)
-                .and_then(|id| calls.by_id.get(id))
-                .cloned();
-            match (truthy(b.get("is_error")), call) {
-                (true, call) => {
-                    t.events
-                        .push(event(Role::Error, &block_text(b.get("content")), ""));
-                    if let Some(call) = call {
-                        calls.failing.insert(call);
-                    }
-                }
-                // The output of a success is dropped; only that it recovered a failure is kept.
-                (false, Some(call)) if calls.failing.remove(&call) => {
-                    t.events.push(event(Role::Recovered, &call.1, &call.0));
-                }
-                (false, _) => {}
+            let is_error = truthy(b.get("is_error"));
+            if is_error {
+                t.events
+                    .push(event(Role::Error, &block_text(b.get("content")), ""));
+            }
+            // The output of a success is dropped; only that it recovered a failure is kept.
+            if let Some(call) = calls.result(ToolUseId::of(b.get("tool_use_id")), is_error) {
+                t.events
+                    .push(event(Role::Recovered, &call.summary, &call.tool));
             }
             continue;
         }
@@ -809,6 +900,213 @@ mod tests {
                 .iter()
                 .all(|e| !(e.role == Role::Recovered && e.tool != "Bash"))
         );
+    }
+
+    fn calls(ids: &[(&str, &str)]) -> String {
+        let blocks: Vec<Value> = ids
+            .iter()
+            .map(|(id, command)| {
+                serde_json::json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}})
+            })
+            .collect();
+        line(serde_json::json!({"type": "assistant", "message": {"content": blocks}}))
+    }
+
+    fn results(ids: &[(&str, bool)]) -> String {
+        let blocks: Vec<Value> = ids
+            .iter()
+            .map(|(id, error)| {
+                serde_json::json!({"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "output"})
+            })
+            .collect();
+        line(serde_json::json!({"type": "user", "message": {"content": blocks}}))
+    }
+
+    fn compaction() -> String {
+        line(serde_json::json!({
+            "type": "user", "isCompactSummary": true,
+            "message": {"role": "user", "content": "This session is being continued..."},
+        }))
+    }
+
+    /// The errors and recoveries of a file, in order.
+    fn outcomes(file: &str) -> Vec<(Role, String)> {
+        Session::read_claude_code("abc", file.as_bytes())
+            .events
+            .into_iter()
+            .filter(|e| matches!(e.role, Role::Error | Role::Recovered))
+            .map(|e| (e.role, e.text))
+            .collect()
+    }
+
+    fn err() -> (Role, String) {
+        (Role::Error, "output".to_owned())
+    }
+
+    fn rec(summary: &str) -> (Role, String) {
+        (Role::Recovered, summary.to_owned())
+    }
+
+    #[test]
+    fn a_call_issued_before_the_failure_came_back_recovers_nothing() {
+        // A and B run in parallel; A fails, B succeeds: B is no retry of A.
+        let file = [
+            calls(&[("a", "cargo test"), ("b", "cargo test")]),
+            results(&[("a", true), ("b", false)]),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // Either order of the results.
+        let file = [
+            calls(&[("a", "cargo test"), ("b", "cargo test")]),
+            results(&[("b", false), ("a", true)]),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // The failure stays outstanding: a real retry after it still recovers it.
+        let file = [
+            calls(&[("a", "cargo test"), ("b", "cargo test")]),
+            results(&[("a", true)]),
+            results(&[("b", false)]),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err(), rec("cargo test")]);
+    }
+
+    #[test]
+    fn a_success_recovers_only_the_failures_before_it_was_issued() {
+        // A+B issue, A fails, C issues, B fails, C succeeds: C recovers A, and B stays failing.
+        let file = [
+            calls(&[("a", "cargo test"), ("b", "cargo test")]),
+            result("a", true),
+            call("c", "cargo test"),
+            result("b", true),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err(), err(), rec("cargo test")]);
+        let then = [file, call("d", "cargo test"), result("d", false)].concat();
+        assert_eq!(
+            outcomes(&then),
+            [err(), err(), rec("cargo test"), rec("cargo test")]
+        );
+    }
+
+    #[test]
+    fn results_whose_call_cannot_be_told_keep_the_error_and_recover_nothing() {
+        let no_id = line(serde_json::json!({
+            "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Bash", "input": {"command": "cargo test"}},
+            ]},
+        }));
+        // Missing and empty ids never match.
+        for issue in [no_id, call("", "cargo test")] {
+            let file = [
+                call("a", "cargo test"),
+                result("a", true),
+                issue,
+                result("", false),
+            ]
+            .concat();
+            assert_eq!(outcomes(&file), [err()]);
+        }
+        // An unknown id keeps its error but records no failure.
+        let file = [
+            result("ghost", true),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // A reused id is quarantined: neither of its calls matches.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            call("b", "cargo test"),
+            call("b", "cargo test"),
+            result("b", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // An id answered twice is consumed by its first result.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            call("c", "cargo test"),
+            result("c", false),
+            call("d", "cargo test"),
+            result("d", true),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err(), rec("cargo test"), err()]);
+    }
+
+    #[test]
+    fn no_recovery_spans_a_compaction() {
+        // A failure before the cut is not recovered after it.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            compaction(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // A late result of a call issued before the cut seeds no failure after it.
+        let file = [
+            call("a", "cargo test"),
+            compaction(),
+            result("a", true),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+    }
+
+    #[test]
+    fn no_recovery_spans_an_unreadable_line() {
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            "{\"type\": \"user\", truncated\n".to_owned(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // Blank lines are no gap.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            "\n  \n".to_owned(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err(), rec("cargo test")]);
+    }
+
+    #[test]
+    fn no_recovery_spans_a_skipped_oversized_gzip_line() {
+        let head = [call("a", "cargo test"), result("a", true)].concat();
+        let tail = [call("c", "cargo test"), result("c", false)].concat();
+        let read = |middle: &str| {
+            let raw = format!("{head}{middle}{tail}");
+            Session::read_claude_code_gzip("abc", &gzip_bytes(raw.as_bytes()), u64::MAX)
+                .unwrap()
+                .events
+                .into_iter()
+                .filter(|e| e.role == Role::Recovered)
+                .count()
+        };
+        assert_eq!(read(""), 1);
+        let oversized = format!("{}\n", "x".repeat(MAX_LINE_BYTES + 1));
+        assert_eq!(read(&oversized), 0);
     }
 
     #[test]

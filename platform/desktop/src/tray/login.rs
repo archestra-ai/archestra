@@ -8,13 +8,13 @@
 //!   A tray icon that launchd started runs on until it quits.
 //!
 //! The tray icon also takes the MCP bridge of an older program out of the
-//! start at login, with [`crate::bridge::autostart::remove_login`].
+//! start at login, with [`crate::agent::autostart::remove_login`].
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 use std::path::{Path, PathBuf};
 
 #[cfg(any(windows, test))]
-use crate::bridge::autostart::RunKey;
+use crate::agent::autostart::RunKey;
 
 /// The name of the value in the `Run` key.
 #[cfg(any(windows, test))]
@@ -52,7 +52,7 @@ fn remove_file(path: &Path) -> std::io::Result<bool> {
 /// was not there.
 #[cfg(windows)]
 pub(crate) fn remove(_home: &std::path::Path) -> std::io::Result<bool> {
-    remove_run_value(&mut crate::bridge::autostart::SystemRunKey)
+    remove_run_value(&mut crate::agent::autostart::SystemRunKey)
 }
 
 /// Takes the tray icon of this user out of the start at login. `false`: it
@@ -72,7 +72,7 @@ pub(crate) fn remove(home: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::autostart::MemoryRunKey;
+    use crate::agent::autostart::MemoryRunKey;
 
     #[test]
     fn the_run_value_of_an_older_tray_icon_goes() {

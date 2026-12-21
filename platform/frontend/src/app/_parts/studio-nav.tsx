@@ -8,6 +8,7 @@ import {
   DoorOpen,
   FolderKanban,
   Gauge,
+  Laptop,
   Layers,
   Library,
   type LucideIcon,
@@ -159,6 +160,12 @@ export const chatsNavItems: NavItem[] = [
     icon: ConnectNavIcon,
     customIsActive: (pathname: string) => pathname.startsWith("/connection"),
     dotKey: "nav:connect",
+  },
+  {
+    title: "My AI",
+    url: "/my-ai",
+    icon: Laptop,
+    customIsActive: (pathname: string) => pathname.startsWith("/my-ai"),
   },
 ];
 

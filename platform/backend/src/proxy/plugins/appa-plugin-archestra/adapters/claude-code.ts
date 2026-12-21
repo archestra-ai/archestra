@@ -15,6 +15,7 @@ import type { CommonToolResult } from "@/types/common-llm-format";
 import { asRecord } from "@/utils/as-record";
 import type {
   AppaClientAdapter,
+  AppaHostLaunchedSpawn,
   AppaMatchContext,
   AppaRelayArrival,
   AppaRelayMessage,
@@ -110,9 +111,21 @@ export function claudeAskUserQuestionSupportsOptionPreview(context?: {
   return true;
 }
 
-/** A skill runs in the spawner's trajectory. An agent opens a new child trajectory. */
+/**
+ * An agent opens a new child trajectory. A `Skill` call runs in the spawner's
+ * trajectory; a forked skill's subagent binds when it starts (see
+ * `hostLaunchedSpawn`).
+ */
 const CHILD_SPAWN_TOOLS = new Set(["Agent", "Task"]);
 const FAN_OUT_SPAWN_TOOLS = new Set(["Workflow"]);
+/** Runs a skill, in the caller's trajectory or a forked subagent of its own. */
+const SKILL_TOOL = "Skill";
+/** How Claude Code heads the history of a forked skill's subagent. */
+const SKILL_LAUNCH_HEADER = "Base directory for this skill: ";
+/** How Claude Code heads the reminder that lists the skills an agent can run. */
+const SKILL_LISTING_HEADER =
+  "The following skills are available for use with the Skill tool:";
+const SYSTEM_REMINDER_OPEN = "<system-reminder>";
 const STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
 const HANDBACK_TOOLS = new Set(["SubagentHandback", STRUCTURED_OUTPUT_TOOL]);
 const HANDBACK_VALUE_KEYS = ["message", "result", "content", "output"] as const;
@@ -303,6 +316,25 @@ export class AppaClaudeCodeAdapter implements AppaClientAdapter {
       return false;
     }
     return FAN_OUT_SPAWN_TOOLS.has(localToolName(name));
+  }
+
+  hostLaunchedSpawn(
+    context: AppaMatchContext,
+  ): AppaHostLaunchedSpawn | undefined {
+    const skill = forkedSkillName(context.requestBody);
+    if (!skill) return undefined;
+    // A skill forked inside a subagent names that subagent; one the lead
+    // forked names none.
+    const header = readHeader(context.headers, "x-claude-code-parent-agent-id");
+    const spawnerNativeId =
+      header === undefined
+        ? undefined
+        : nativeId(header, "Claude Code parent agent id");
+    return {
+      tool: SKILL_TOOL,
+      arguments: { skill },
+      ...(spawnerNativeId ? { spawnerNativeId } : {}),
+    };
   }
 
   isForegroundSpawn(call: { name: string; arguments: unknown }): boolean {
@@ -1029,6 +1061,91 @@ function spawnResultTexts(requestBody: unknown): SpawnResultText[] {
     }
   }
   return results;
+}
+
+/**
+ * The skill a forked-skill subagent runs. Claude Code opens such a subagent's
+ * history with the skill's body, headed by the folder it was loaded from,
+ * after only its context reminders. The folder's name is the skill's; a
+ * plugin's skill is listed to the subagent under its plugin's name too
+ * (`plugin:skill`), which is the name its `Skill` calls give.
+ */
+function forkedSkillName(requestBody: unknown): string | undefined {
+  const messages = asRecord(requestBody)?.messages;
+  if (!Array.isArray(messages)) return undefined;
+  const first = asRecord(messages[0]);
+  if (first?.role !== "user") return undefined;
+  const opening = messageTexts(first.content).find(
+    (text) => !text.trimStart().startsWith(SYSTEM_REMINDER_OPEN),
+  );
+  if (!opening?.startsWith(SKILL_LAUNCH_HEADER)) return undefined;
+  const lineEnd = opening.indexOf("\n");
+  const folder = opening
+    .slice(SKILL_LAUNCH_HEADER.length, lineEnd === -1 ? undefined : lineEnd)
+    .trim()
+    .replace(/[\\/]+$/u, "");
+  const segments = folder.split(/[\\/]/u);
+  const name = segments.at(-1) ?? "";
+  if (name.length === 0 || name.length > MAX_CHILD_ID_LENGTH) return undefined;
+  const listed = listedSkills(messages).filter(
+    (skill) => skill === name || skill.endsWith(`:${name}`),
+  );
+  if (listed.length <= 1) return listed[0] ?? name;
+  // Several skills share the folder's name: the one whose plugin's folder
+  // holds it, or the unprefixed one of a `.claude/skills` folder.
+  const inPlugin = listed.filter(
+    (skill) =>
+      skill !== name &&
+      segments.includes(skill.slice(0, skill.length - name.length - 1)),
+  );
+  if (inPlugin.length === 1) return inPlugin[0];
+  if (listed.includes(name) && segments.at(-2) === "skills") {
+    const home = segments.at(-3);
+    if (home === ".claude") return name;
+  }
+  const error = new ApiError(
+    409,
+    `Guardrails cannot tell which skill this subagent runs: ${listed.join(", ")} all load from a folder named "${name}". Rename one of them.`,
+  );
+  error.shouldRetry = false;
+  throw error;
+}
+
+/** The text parts of a message's content, in order. */
+function messageTexts(content: unknown): string[] {
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part) => {
+    const record = asRecord(part);
+    return record?.type === "text" && typeof record.text === "string"
+      ? [record.text]
+      : [];
+  });
+}
+
+/**
+ * The skill names Claude Code lists to the agent. It lists them in a system
+ * message after the opening one; a user reminder is read as well.
+ */
+function listedSkills(messages: readonly unknown[]): string[] {
+  for (const message of messages) {
+    const record = asRecord(message);
+    if (record?.role !== "system" && record?.role !== "user") continue;
+    for (const text of messageTexts(record.content)) {
+      const at = text.indexOf(SKILL_LISTING_HEADER);
+      if (at === -1) continue;
+      const names: string[] = [];
+      for (const line of text
+        .slice(at + SKILL_LISTING_HEADER.length)
+        .split("\n")) {
+        const match = /^- ([^\s:][^\s]*?): /u.exec(line);
+        if (match) names.push(match[1]);
+        else if (names.length > 0 && line.trim().length > 0) break;
+      }
+      return names;
+    }
+  }
+  return [];
 }
 
 /** A conversation that declares no tools: an agent's own turns always do. */

@@ -272,6 +272,9 @@ describe("sizeLabel", () => {
       sizeLabel({ ...FIT, base_tokens: 120, context_cap_tokens: 2000 }),
     ).toBe("120 / 2000");
     expect(sizeLabel({ ...FIT, context_cap_tokens: null })).toBe("unbounded");
+    expect(
+      sizeLabel({ ...FIT, base_tokens: null, context_cap_tokens: 2000 }),
+    ).toBe("? / 2000");
   });
 });
 

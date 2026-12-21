@@ -10,13 +10,12 @@ import { cn } from "@/lib/utils/tailwind";
 /**
  * The app sidebar's lists: `NavList` of `NavRow`s, set apart by `NavLabel`s.
  *
- * Every row is 32px, 14px text with a 16px outline icon, 4px apart. The
- * current page has the grey fill and medium weight; nothing else has a fill,
- * a border or a box, so the sidebar shows exactly one filled row. An area row
- * (`variant="area"`: New chat, Studio, Settings) switches lists rather than
- * opening a page: the current area is strong and medium without a fill, the
- * others muted. Space separates groups, never a line: 16px above a
- * label, 4px below it. "Beta" and a status are muted 12px text after the
+ * Every row is 32px, 14px text with a 16px outline icon, 4px apart. Area rows
+ * (`variant="area"`: New chat, Studio, Settings) sit in `NavAreaSwitch` and
+ * switch the list in the `NavPanel` under them. The current area lies on one
+ * grey selection, strong and semibold; the others are muted. Inside the panel the current page has the grey fill and medium
+ * weight, the only grey row in the sidebar. Space separates groups, never a
+ * line: 16px above a label, 4px below it. "Beta" and a status are muted 12px text after the
  * name, never a pill; a count is a muted number with a tooltip saying what it
  * counts.
  *
@@ -92,9 +91,12 @@ const ROW_CLASS =
 const PAGE_ROW_CLASS =
   "text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground";
 
-/** An area row: the current one is strong and medium, never filled. */
+/**
+ * An area row: the current one is strong and semibold on `NavAreaSwitch`'s
+ * grey selection, so it keeps no hover fill of its own.
+ */
 const AREA_ROW_CLASS =
-  "text-muted-foreground data-[active=true]:font-medium data-[active=true]:text-strong";
+  "text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-strong data-[active=true]:hover:bg-transparent data-[active=true]:hover:text-strong";
 
 type NavRowProps = {
   icon: LucideIcon | React.ComponentType<{ className?: string }>;
@@ -233,4 +235,168 @@ function NavNote({ label, tooltip }: { label: string; tooltip?: string }) {
   return tooltip ? <Tooltip content={tooltip}>{note}</Tooltip> : note;
 }
 
-export { NavLabel, NavList, NavNote, NavProvider, NavRow };
+/**
+ * The area rows, as a nav. One grey selection lies under the current area
+ * row and slides to the next one when the area
+ * changes (instantly with reduced motion). The rows never move.
+ */
+function NavAreaSwitch({
+  label = "Areas",
+  className,
+  onKeyDown,
+  children,
+}: {
+  label?: string;
+  className?: string;
+  onKeyDown?: React.KeyboardEventHandler<HTMLUListElement>;
+  children: React.ReactNode;
+}) {
+  const frame = React.useRef<HTMLDivElement>(null);
+  const selection = useAreaSelection(frame);
+  return (
+    <nav aria-label={label} className={className}>
+      <div ref={frame} className="relative">
+        {selection && (
+          <div
+            aria-hidden
+            data-slot="nav-area-selection"
+            className={cn(
+              "pointer-events-none absolute top-0 left-0 rounded-md bg-sidebar-accent",
+              selection.slide &&
+                "transition-transform duration-150 ease-enter motion-reduce:transition-none",
+            )}
+            style={{
+              width: selection.width,
+              height: selection.height,
+              transform: `translate(${selection.left}px, ${selection.top}px)`,
+            }}
+          />
+        )}
+        <NavList onKeyDown={onKeyDown}>{children}</NavList>
+      </div>
+    </nav>
+  );
+}
+
+/**
+ * The current area's list, in a panel the colour of the page (no border: the fill sets it apart) that fills
+ * the height left. Only its content scrolls. When `step` (the area's place in
+ * the switch) changes, the content fades in, moving 8px the way the selection
+ * went; the panel itself never changes size.
+ */
+function NavPanel({
+  label,
+  step,
+  className,
+  children,
+}: {
+  /** The area's name, for screen readers: "Studio", "Workspace settings". */
+  label: string;
+  step: number;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const [shown, setShown] = React.useState(step);
+  const [direction, setDirection] = React.useState<"down" | "up" | null>(null);
+  if (step !== shown) {
+    setShown(step);
+    setDirection(step > shown ? "down" : "up");
+  }
+  return (
+    <nav
+      aria-label={label}
+      data-kit
+      data-slot="nav-panel"
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-background p-1",
+        // The rail is too narrow for a box around its icons.
+        "group-data-[collapsible=icon]:rounded-none group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0",
+        className,
+      )}
+    >
+      <div
+        // A new key replays the fade; the first list shows without one.
+        key={shown}
+        className={cn(
+          "flex min-h-0 flex-1 flex-col motion-reduce:animate-none",
+          direction === "down" && "animate-nav-panel-down",
+          direction === "up" && "animate-nav-panel-up",
+        )}
+      >
+        {children}
+      </div>
+    </nav>
+  );
+}
+
+export {
+  NavAreaSwitch,
+  NavLabel,
+  NavList,
+  NavNote,
+  NavPanel,
+  NavProvider,
+  NavRow,
+};
+
+// === Internal helpers
+
+type AreaSelection = {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  /** Moving from one row to another, rather than first shown or resized. */
+  slide: boolean;
+};
+
+/**
+ * Where the current area row is inside `frame`, measured after every render
+ * and whenever the frame resizes (the rail collapsing, say).
+ */
+function useAreaSelection(frame: React.RefObject<HTMLDivElement | null>) {
+  const [selection, setSelection] = React.useState<AreaSelection | null>(null);
+  const currentRow = React.useRef<HTMLElement | null>(null);
+  const measure = React.useCallback(() => {
+    const node = frame.current;
+    if (!node) return;
+    const row = node.querySelector<HTMLElement>(
+      '[data-variant="area"][data-active="true"]',
+    );
+    if (!row) {
+      currentRow.current = null;
+      setSelection(null);
+      return;
+    }
+    const outer = node.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    const slide = currentRow.current !== null && currentRow.current !== row;
+    currentRow.current = row;
+    const next = {
+      top: box.top - outer.top,
+      left: box.left - outer.left,
+      width: box.width,
+      height: box.height,
+      slide,
+    };
+    setSelection((previous) =>
+      previous &&
+      previous.top === next.top &&
+      previous.left === next.left &&
+      previous.width === next.width &&
+      previous.height === next.height
+        ? previous
+        : next,
+    );
+  }, [frame]);
+  // Every render: the current row is read from the DOM.
+  React.useLayoutEffect(measure);
+  React.useLayoutEffect(() => {
+    const node = frame.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [frame, measure]);
+  return selection;
+}

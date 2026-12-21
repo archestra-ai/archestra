@@ -475,5 +475,4 @@ const PUBLIC_UNAUTHENTICATED_ROUTE_IDS = new Set<RouteId>([
   RouteId.GetArchestraCliConnectManifest,
   RouteId.CheckArchestraCliKnownOrigins,
   RouteId.GetArchestraCliContext,
-  RouteId.GetArchestraCliIcon,
 ]);

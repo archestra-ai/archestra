@@ -3,6 +3,7 @@ export { default as a2aRoutes } from "./a2a/v1";
 export { default as a2aV2Routes } from "./a2a/v2";
 export { default as a2aRemoteAgentRoutes } from "./a2a-remote-agent/a2a-remote-agent.routes";
 export { default as agentRoutes } from "./agent";
+export { default as agentBridgeRoutes } from "./agent-bridge/agent-bridge.routes";
 export { default as agentCatalogRoutes } from "./agent-catalog/agent-catalog.routes";
 export { default as agentRuntimeRoutes } from "./agent-runtime/agent-runtime.routes";
 export { default as agentRuntimeTemplateRoutes } from "./agent-runtime-template/agent-runtime-template.routes";
@@ -33,6 +34,7 @@ export { default as desktopTunnelRoutes } from "./desktop-tunnel/desktop-tunnel.
 export { default as devFeedbackRoutes } from "./dev-feedback/dev-feedback.routes";
 export { default as nocturneRoutes } from "./nocturne/nocturne.routes";
 export { default as nocturneDeviceRoutes } from "./nocturne-device/nocturne-device.routes";
+export { default as myAiRoutes } from "./my-ai/my-ai.routes";
 export { default as environmentRoutes } from "./environment";
 export { default as gitCredentialRoutes } from "./git-credential/git-credential.routes";
 export { default as githubActionsRoutes } from "./github-actions/github-actions.routes";

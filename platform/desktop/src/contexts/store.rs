@@ -736,6 +736,27 @@ mod tests {
         assert!(tree(home.path()).is_empty());
     }
 
+    /// A check of the tray icon, and `archestra status`, on a computer from
+    /// before contexts: its contexts have another id at each read, so what
+    /// the deployment says has no folder to stay in, and no file is written.
+    /// The commands that add or connect a context write the contexts.
+    #[test]
+    fn an_answer_of_a_deployment_writes_nothing_on_a_computer_from_before_contexts() {
+        let a = "https://a.example.com";
+        let home = tempfile::tempdir().expect("home");
+        bridge_linked_to(home.path(), a);
+        let before = tree(home.path());
+        let offer = Offer {
+            sign_in: true,
+            ..Offer::before_the_program()
+        };
+        assert!(!crate::contexts::note_answer(home.path(), a, "Acme AI", &offer).expect("noted"));
+        assert!(!crate::contexts::note_no_manifest(home.path(), a, 1_000).expect("noted"));
+        crate::contexts::note_no_answer(home.path(), a).expect("noted");
+        assert_eq!(tree(home.path()), before, "an answer wrote a file");
+        assert!(!ready(home.path()).is_stored());
+    }
+
     #[test]
     fn the_files_of_before_are_read_as_contexts() {
         let a = "https://a.example.com";

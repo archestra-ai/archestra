@@ -788,16 +788,24 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
     line::note(contexts, manifest);
 }
 
+/// The context of the deployment at `base_url`, with the contexts, for
+/// what a check keeps of it. `None` on a computer from before contexts
+/// too: its contexts are worked out from the files of before, with another
+/// id at each read. They have no folder to keep a file in, and a check does
+/// not write them: the commands that add or connect a context do.
+fn stored_context(home: &Path, base_url: &str) -> Option<(Contexts, Context)> {
+    let contexts = load(home).ready().ok().filter(Contexts::is_stored)?;
+    let context = contexts.by_address(base_url).cloned()?;
+    Some((contexts, context))
+}
+
 /// Records what the deployment at `base_url` says now, for the menu of the
 /// tray icon: its product name, and what it offers this computer. `true`:
 /// one of them was another, and was written. The contexts are written for
 /// another name only: what it offers has a file of its own. An address that
-/// is no context records nothing.
+/// is no stored context records nothing ([`stored_context`]).
 pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -> io::Result<bool> {
-    let Ok(mut contexts) = load(home).ready() else {
-        return Ok(false);
-    };
-    let Some(context) = contexts.by_address(base_url).cloned() else {
+    let Some((mut contexts, context)) = stored_context(home, base_url) else {
         return Ok(false);
     };
     let kept = context.keep_offer(home, offer)?;
@@ -813,24 +821,18 @@ pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -
 
 /// Records that the deployment at `base_url` answered with no manifest at
 /// `now`, in seconds since 1970. `true`: what it offered before still
-/// stands ([`Context::note_no_manifest`]). An address that is no context
-/// has nothing that stands.
+/// stands ([`Context::note_no_manifest`]). An address that is no stored
+/// context has nothing that stands.
 pub fn note_no_manifest(home: &Path, base_url: &str, now: u64) -> io::Result<bool> {
-    load(home).ready().map_or(Ok(false), |contexts| {
-        contexts
-            .by_address(base_url)
-            .map_or(Ok(false), |context| context.note_no_manifest(home, now))
+    stored_context(home, base_url).map_or(Ok(false), |(_, context)| {
+        context.note_no_manifest(home, now)
     })
 }
 
 /// Records that the deployment at `base_url` did not answer, or not in a
 /// format that this program reads ([`Context::note_no_answer`]).
 pub fn note_no_answer(home: &Path, base_url: &str) -> io::Result<()> {
-    load(home).ready().map_or(Ok(()), |contexts| {
-        contexts
-            .by_address(base_url)
-            .map_or(Ok(()), |context| context.note_no_answer(home))
-    })
+    stored_context(home, base_url).map_or(Ok(()), |(_, context)| context.note_no_answer(home))
 }
 
 /// `name` can be the name of a context. `own`: the id of the context that

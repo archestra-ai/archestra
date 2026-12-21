@@ -419,6 +419,12 @@ export const ConnectManifestSchema = z.object({
    */
   startFields: z.array(z.enum(["exclude"])),
   /**
+   * The optional fields that `POST /api/client-connections/grant` takes. A
+   * program sends `lifetimeSeconds` only when it is listed: a deployment of
+   * before has no such field and gives every grant the same lifetime.
+   */
+  grantFields: z.array(z.enum(["lifetimeSeconds"])).optional(),
+  /**
    * This deployment gives a redeemed setup's fresh plan for the setup's
    * token (`POST /api/client-connections/refresh`) and takes the outcome
    * `disconnected` in a result. A deployment of before has no such field:

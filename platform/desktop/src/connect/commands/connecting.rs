@@ -645,6 +645,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                         &home,
                         &remote,
                         &approved.device_code,
+                        manifest.takes_grant_lifetime(),
                     )) {
                         Ok(who) => terminal.say(&format!("Signed in as {}.", who.describe())),
                         Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
@@ -1051,7 +1052,12 @@ fn sign_in_alone(
     });
     terminal.say("Approved.");
     let who = runtime
-        .block_on(crate::grant::redeem(home, remote, &approved.device_code))
+        .block_on(crate::grant::redeem(
+            home,
+            remote,
+            &approved.device_code,
+            manifest.takes_grant_lifetime(),
+        ))
         .map_err(|error| failed(format!("{error}. {NOTHING_CHANGED}")))?;
     terminal.say(&format!("Signed in as {}.", who.describe()));
     // As at the end of a login that connected apps: this deployment is the

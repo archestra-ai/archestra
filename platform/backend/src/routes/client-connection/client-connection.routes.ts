@@ -25,6 +25,8 @@ import {
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
 import {
+  ARCHESTRA_CLI_GRANT_LIFETIME_MAX_SECONDS,
+  ARCHESTRA_CLI_GRANT_LIFETIME_MIN_SECONDS,
   archestraCliAccount,
   authenticateArchestraCliConnectToken,
   revokeArchestraCliGrant,
@@ -193,10 +195,19 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         operationId: RouteId.RedeemClientConnectionGrant,
         tags: ["Connection Setups"],
         description:
-          "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token.",
+          "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token. With `lifetimeSeconds`, a new grant is a fixed one: it ends after that many seconds whatever its refreshes, and has no `offline_access` scope.",
         body: z.object({
           deviceCode: DeviceCodeSchema,
           token: RevokeTokenSchema.optional(),
+          lifetimeSeconds: z
+            .number()
+            .int()
+            .min(ARCHESTRA_CLI_GRANT_LIFETIME_MIN_SECONDS)
+            .max(ARCHESTRA_CLI_GRANT_LIFETIME_MAX_SECONDS)
+            .optional()
+            .describe(
+              "End a new grant after this many seconds, whatever its refreshes. A dev build of the program asks for one hour.",
+            ),
         }),
         response: constructResponseSchema(
           z.object({
@@ -216,6 +227,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       const grant = await clientConnectionService.redeemGrant(
         request.body.deviceCode,
         request.body.token,
+        request.body.lifetimeSeconds,
       );
       const account = await archestraCliAccount(
         (await authenticateArchestraCliConnectToken(grant.access_token))

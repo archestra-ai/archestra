@@ -7,21 +7,19 @@
 //! ([`Store::File`]):
 //!
 //! - On a Linux with no Secret Service (WSL, SSH, a server with no desktop).
-//! - From a macOS program that no team signed: a plain `cargo build`, a test,
-//!   a CI runner. The Keychain knows such a program by the bytes of one
-//!   build, so it would ask the person again after each build, or find no
-//!   keychain under the home folder of a test. The release (Developer ID)
-//!   and a dev build signed with an Apple Development certificate use the
-//!   Keychain.
-//!   `~/Applications/Archestra.app`, which the program writes and signs ad
-//!   hoc, follows a link through the installed program for that
-//!   (`links::commands`).
 //! - On a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
+//! - From a dev build ([`dev_build`]): a macOS program that no team signed,
+//!   such as a plain `cargo build`. The Keychain knows such a program by the
+//!   bytes of one build, so it would ask the person again after each build.
+//!   A dev build never calls the Keychain, keeps its sign-ins apart from the
+//!   release's (`grants/<key>.dev.json`), and asks for a fixed grant of one
+//!   hour ([`crate::grant`]). The release (Developer ID) and a dev build
+//!   signed with an Apple Development certificate use the Keychain.
 //!
-//! A sign-in is read where its file says it is, by every build: a program
-//! that no team signed and meets a sign-in that the release kept in the
-//! Keychain reads it there, and macOS may ask for the password. Tests always
-//! use the file.
+//! `~/Applications/Archestra.app`, which the program writes and signs ad
+//! hoc, is the installed program's: its signature counts for it, and it
+//! follows a link through the installed program (`links::commands`).
+//! Tests always use the file.
 
 use thiserror::Error;
 
@@ -65,13 +63,29 @@ pub fn file_chosen() -> bool {
     std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
 }
 
-/// This program is signed by a team (on macOS: the release, or a dev build
-/// signed with an Apple Development certificate; elsewhere every program).
-pub fn signed_by_a_team() -> bool {
-    os::knows_this_program()
+/// The code that runs is signed by a team itself (on macOS: the release, or
+/// a dev build signed with an Apple Development certificate; elsewhere every
+/// program). The app in `~/Applications`, signed ad hoc, is not.
+pub fn own_code_signed_by_a_team() -> bool {
+    os::own_code_signed_by_a_team()
 }
 
-/// The store this computer uses for a new sign-in.
+/// A dev build: a macOS program that no team signed (the app in
+/// `~/Applications` goes by the installed program). It never calls the
+/// Keychain and keeps a fixed, one-hour sign-in in a file of its own.
+pub fn dev_build() -> bool {
+    #[cfg(test)]
+    return memory::dev_build_in_this_thread();
+    #[cfg(not(test))]
+    {
+        cfg!(target_os = "macos") && !os::knows_this_program()
+    }
+}
+
+/// The store this computer uses for a new sign-in. Only code that a team
+/// signed itself puts one in the system store: the ad-hoc app in
+/// `~/Applications` would put it in a Keychain partition of its own build,
+/// which the installed program then reads only with a password.
 pub fn preferred() -> Store {
     #[cfg(test)]
     return if memory::system_store_in_this_thread() {
@@ -84,7 +98,7 @@ pub fn preferred() -> Store {
         return Store::File;
     }
     #[cfg(not(test))]
-    if os::knows_this_program() && os::available() {
+    if os::own_code_signed_by_a_team() && os::available() {
         Store::System
     } else {
         Store::File
@@ -112,9 +126,13 @@ fn forbidden() -> Result<(), SecretError> {
     Ok(())
 }
 
-/// The secret of `account` in the system store. `None`: there is none.
+/// The secret of `account` in the system store. `None`: there is none, or
+/// this is a dev build, which never calls the store.
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
     forbidden()?;
+    if dev_build() {
+        return Ok(None);
+    }
     #[cfg(test)]
     return Ok(memory::items().get(account).cloned());
     #[cfg(not(test))]
@@ -122,9 +140,14 @@ pub fn read(account: &str) -> Result<Option<String>, SecretError> {
 }
 
 /// Keeps `secret` for `account` in the system store, in place of the one
-/// before.
+/// before. A dev build keeps it in a file instead.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
     forbidden()?;
+    if dev_build() {
+        return Err(SecretError(
+            "a dev build keeps the sign-in in a file".to_owned(),
+        ));
+    }
     #[cfg(test)]
     {
         memory::items().insert(account.to_owned(), secret.to_owned());
@@ -138,6 +161,9 @@ pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
 /// there is removed already.
 pub fn delete(account: &str) -> Result<(), SecretError> {
     forbidden()?;
+    if dev_build() {
+        return Ok(());
+    }
     #[cfg(test)]
     {
         memory::items().remove(account);
@@ -167,6 +193,19 @@ pub(crate) mod memory {
 
     pub(super) fn system_store_in_this_thread() -> bool {
         SYSTEM.with(std::cell::Cell::get)
+    }
+
+    thread_local! {
+        static DEV_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The test of this thread runs as a dev build ([`super::dev_build`]).
+    pub(crate) fn be_a_dev_build_in_this_thread() {
+        DEV_BUILD.with(|dev| dev.set(true));
+    }
+
+    pub(super) fn dev_build_in_this_thread() -> bool {
+        DEV_BUILD.with(std::cell::Cell::get)
     }
 
     pub(crate) fn items() -> MutexGuard<'static, HashMap<String, String>> {
@@ -211,7 +250,12 @@ mod os {
     /// was kept in: `teamid:<team>` for a program signed by a team, the same
     /// after each build and update; `cdhash:<hash>` for any other, the
     /// bytes of that one build.
-    pub fn knows_this_program() -> bool {
+    /// The code that runs is signed by a team. The Keychain lets a program
+    /// read an item without asking only from the partition that the item
+    /// was kept in: `teamid:<team>` for a program signed by a team, the same
+    /// after each build and update; `cdhash:<hash>` for any other, the
+    /// bytes of that one build.
+    pub fn own_code_signed_by_a_team() -> bool {
         use std::sync::OnceLock;
 
         use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
@@ -226,10 +270,42 @@ mod os {
             {
                 Ok(()) => true,
                 Err(error) => {
-                    tracing::info!(%error, "this program is not signed by a team: new sign-ins go to a file");
+                    tracing::info!(%error, "this program is not signed by a team");
                     false
                 }
             }
+        })
+    }
+
+    /// This program is signed by a team, or is the app in `~/Applications`
+    /// of an installed program signed by a team: the program writes that app
+    /// from the installed program and signs it ad hoc (`tray::launcher`).
+    pub fn knows_this_program() -> bool {
+        use std::sync::OnceLock;
+
+        use core_foundation::url::CFURL;
+        use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
+
+        static KNOWN: OnceLock<bool> = OnceLock::new();
+        *KNOWN.get_or_init(|| {
+            if own_code_signed_by_a_team() {
+                return true;
+            }
+            if !crate::tray::opened_as_app() {
+                return false;
+            }
+            let Some(program) = std::env::home_dir()
+                .map(|home| crate::layout::program_path(&home))
+                .filter(|program| program.is_file())
+            else {
+                return false;
+            };
+            let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
+                return false;
+            };
+            CFURL::from_path(&program, false)
+                .and_then(|url| SecStaticCode::from_path(&url, Flags::NONE).ok())
+                .is_some_and(|code| code.check_validity(Flags::NONE, &requirement).is_ok())
         })
     }
 
@@ -277,6 +353,10 @@ mod os {
 
     /// The Credential Manager gives every program of the user its items.
     pub fn knows_this_program() -> bool {
+        true
+    }
+
+    pub fn own_code_signed_by_a_team() -> bool {
         true
     }
 
@@ -393,6 +473,10 @@ mod os {
 
     /// The Secret Service gives every program of the user its items.
     pub fn knows_this_program() -> bool {
+        true
+    }
+
+    pub fn own_code_signed_by_a_team() -> bool {
         true
     }
 
@@ -630,6 +714,10 @@ mod os {
     }
 
     pub fn knows_this_program() -> bool {
+        false
+    }
+
+    pub fn own_code_signed_by_a_team() -> bool {
         false
     }
 

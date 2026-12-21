@@ -34997,6 +34997,7 @@ export type GetArchestraCliConnectManifestResponses = {
         mcpToolPrefix: string;
         resultFields: Array<'parts' | 'signIn'>;
         startFields: Array<'exclude'>;
+        grantFields?: Array<'lifetimeSeconds'>;
         setupRefresh: boolean;
         cliGrant?: boolean;
         grantDevice?: boolean;
@@ -58122,6 +58123,10 @@ export type RedeemClientConnectionGrantData = {
     body: {
         deviceCode: string;
         token?: string;
+        /**
+         * End a new grant after this many seconds, whatever its refreshes. A dev build of the program asks for one hour.
+         */
+        lifetimeSeconds?: number;
     };
     path?: never;
     query?: never;

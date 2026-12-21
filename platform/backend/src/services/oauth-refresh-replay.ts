@@ -106,6 +106,7 @@ export async function shieldRefreshTokenGrant(params: {
       userId: row.userId,
       scopes: row.scopes ?? [],
       rotate: true,
+      expiresAt: row.expiresAt,
     });
     if (body) return { action: "respond", statusCode: 200, body };
     // Revoked by a logout (gone) or by another refresh meanwhile.
@@ -139,6 +140,7 @@ export async function shieldRefreshTokenGrant(params: {
           userId: row.userId,
           scopes: row.scopes ?? [],
           rotate: false,
+          expiresAt: row.expiresAt,
         })
       : await reissueTokenPair(row);
     if (!body) {

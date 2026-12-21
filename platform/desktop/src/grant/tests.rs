@@ -24,6 +24,8 @@ pub(crate) struct Fake {
     pub(crate) devices: Vec<Value>,
     /// Every refresh is refused, as after a revoke.
     revoked_grant: bool,
+    /// The revoke route answers 503, and revokes nothing.
+    revoke_down: bool,
     /// The manifest says that the device takes the grant's tokens
     /// (`grantDevice`). Else the deployment has no manifest.
     grant_device: bool,
@@ -178,6 +180,9 @@ async fn token(State(fake): State<Shared>, body: String) -> (StatusCode, Json<Va
 async fn revoke(State(fake): State<Shared>, body: String) -> StatusCode {
     let fields = form(&body);
     let mut fake = fake.lock().unwrap();
+    if fake.revoke_down {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
     fake.revoked
         .push(fields.get("token").cloned().unwrap_or_default());
     fake.revoked_grant = true;
@@ -206,9 +211,119 @@ pub(crate) fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
     let (origin, fake) = serve();
     let home = tempfile::tempdir().unwrap();
     let remote = Remote::new(&origin).unwrap().with_home(home.path());
-    let account = run(redeem(home.path(), &remote, "device")).unwrap();
+    let account = run(redeem(home.path(), &remote, "device", false)).unwrap();
     assert_eq!(account.describe(), "ada@example.com (Example)");
     (home, remote, fake)
+}
+
+/// A dev build keeps its sign-in apart from the release's, in a file, and
+/// asks for a fixed grant of one hour where the deployment takes it.
+#[test]
+fn a_dev_build_signs_in_apart_from_the_release_for_one_hour() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    // The release's sign-in, which the dev build leaves alone.
+    sign_in_for_tests(home.path(), &origin, "release@example.com");
+    let release_file = grant_path(home.path(), &origin);
+    let release_text = fs::read_to_string(&release_file).unwrap();
+
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(signed_in(home.path(), &origin).is_none());
+    let started = now();
+    run(redeem(home.path(), &remote, "device", true)).unwrap();
+
+    let sent = fake.lock().unwrap().grants.last().cloned().unwrap();
+    assert_eq!(sent["lifetimeSeconds"], json!(DEV_GRANT_LIFETIME_SECONDS));
+    let dev_file = grant_path(home.path(), &origin);
+    assert_ne!(dev_file, release_file);
+    assert!(dev_file.to_string_lossy().ends_with(".dev.json"));
+    let file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    assert_eq!(file.store, Store::File);
+    let ends_at = file.ends_at.expect("a dev sign-in ends");
+    assert!(ends_at >= started + DEV_GRANT_LIFETIME_SECONDS);
+    assert!(ends_at <= now() + DEV_GRANT_LIFETIME_SECONDS);
+    assert_eq!(
+        every_sign_in(home.path())
+            .iter()
+            .map(|signed| signed.account.email.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ada@example.com"]
+    );
+    assert_eq!(fs::read_to_string(&release_file).unwrap(), release_text);
+}
+
+/// A deployment of before takes no lifetime: the dev build asks for none,
+/// and ends its sign-in after the hour itself, revoking it there.
+#[test]
+fn a_dev_build_ends_its_sign_in_after_the_hour_also_where_the_deployment_gives_no_end() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    secrets::memory::be_a_dev_build_in_this_thread();
+    run(redeem(home.path(), &remote, "device", false)).unwrap();
+    let sent = fake.lock().unwrap().grants.last().cloned().unwrap();
+    assert!(sent.get("lifetimeSeconds").is_none());
+
+    let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    file.ends_at = Some(now() - 1);
+    fs::write(
+        grant_path(home.path(), &origin),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(!grant_path(home.path(), &origin).exists());
+    assert_eq!(fake.lock().unwrap().revoked.len(), 1);
+}
+
+/// A dev build that gets this program as an update stops using the store at
+/// once: what an earlier build kept there (its sign-in, a setup's token) is
+/// neither read, written over nor removed, and nothing asks the person.
+#[test]
+fn an_updated_dev_build_never_calls_the_store_for_what_an_earlier_build_kept() {
+    let (origin, _fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    // What an earlier build kept: a sign-in in the store, and a setup's token.
+    secrets::memory::use_system_store_in_this_thread();
+    sign_in_for_tests(home.path(), &origin, "earlier@example.com");
+    let mut earlier = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    earlier.store = Store::System;
+    earlier.refresh_token = None;
+    fs::write(
+        grant_path(home.path(), &origin),
+        serde_json::to_vec(&earlier).unwrap(),
+    )
+    .unwrap();
+    secrets::write(&origin, "cli_rt_earlier").unwrap();
+    let kept = keep_token("s-earlier", "archestra_cst_earlier");
+    assert!(kept.starts_with(KEPT));
+
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(signed_in(home.path(), &origin).is_none());
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert_eq!(secrets::read(&origin).unwrap(), None);
+    assert!(secrets::write(&origin, "cli_rt_dev").is_err());
+    secrets::delete(&origin).unwrap();
+    assert_eq!(kept_token(&kept).unwrap(), None);
+    forget_kept(&kept);
+    // The store still holds what the earlier build kept, untouched.
+    let items = secrets::memory::items();
+    assert_eq!(
+        items.get(&origin).map(String::as_str),
+        Some("cli_rt_earlier")
+    );
+    assert_eq!(
+        items.get(&kept_account("s-earlier")).map(String::as_str),
+        Some("archestra_cst_earlier")
+    );
 }
 
 #[test]
@@ -406,7 +521,7 @@ fn a_refused_refresh_signs_this_computer_out() {
 #[test]
 fn a_later_approval_joins_the_grant_this_computer_holds() {
     let (home, remote, fake) = signed_in_home();
-    run(redeem(home.path(), &remote, "second")).unwrap();
+    run(redeem(home.path(), &remote, "second", false)).unwrap();
     let fake = fake.lock().unwrap();
     assert_eq!(fake.grants[1]["token"], json!("cli_at_grant_1"));
     // The refresh token stays the one of the first approval.
@@ -873,4 +988,67 @@ fn with_no_sign_in_the_bridge_waits_for_its_set_up() {
     assert!(!contexts.connected().unwrap().is_linked(other.path()));
     assert!(started.0.lock().unwrap().is_empty());
     assert!(fake.lock().unwrap().devices.is_empty());
+}
+
+/// A dev sign-in past its hour, of a deployment that gave it no end, holds
+/// a grant that lasts 30 days: its file goes only once the deployment
+/// revoked it, and a run while the deployment is down tries again later.
+#[test]
+fn an_ended_dev_sign_in_stays_until_the_deployment_revoked_it() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    secrets::memory::be_a_dev_build_in_this_thread();
+    run(redeem(home.path(), &remote, "device", false)).unwrap();
+    let mut file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    file.ends_at = Some(now() - 1);
+    let path = grant_path(home.path(), &origin);
+    fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    fake.lock().unwrap().revoke_down = true;
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(path.exists());
+    assert!(fake.lock().unwrap().revoked.is_empty());
+    // Over, though its file waits; a sign-out still finds it.
+    assert!(signed_in(home.path(), &origin).is_none());
+    assert!(every_sign_in(home.path()).is_empty());
+    assert!(holds_sign_in(home.path(), &origin));
+    // No new sign-in in its place while the revoke waits: the file keeps
+    // the only token that revokes it.
+    let before = fs::read_to_string(&path).unwrap();
+    assert!(matches!(
+        run(redeem(home.path(), &remote, "device", false)),
+        Err(GrantError::NotRevoked(_))
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+    fake.lock().unwrap().revoke_down = false;
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(!path.exists());
+    assert_eq!(fake.lock().unwrap().revoked.len(), 1);
+}
+
+/// A setup token that an earlier build kept in the Keychain is out of a
+/// dev build's reach: its revoke fails, so it waits for the release, and
+/// the setup stays revocable. The release reads it and revokes it.
+#[test]
+fn a_dev_build_leaves_the_revoke_of_a_kept_setup_token_to_the_release() {
+    let (origin, _fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    secrets::memory::use_system_store_in_this_thread();
+    let kept = keep_token("s-kept", "archestra_cst_kept");
+    assert!(kept.starts_with(KEPT));
+    assert!(!kept_out_of_reach(&kept));
+
+    secrets::memory::be_a_dev_build_in_this_thread();
+    assert!(kept_out_of_reach(&kept));
+    assert!(run(remote.revoke(&kept)).is_err());
+    assert!(!kept_out_of_reach("archestra_cst_plain"));
 }

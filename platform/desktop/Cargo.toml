@@ -112,6 +112,8 @@ zbus = { version = "6.6", default-features = false, features = [
 # The refresh token of `archestra login` in the Keychain. rustls has this
 # crate already (its verifier asks the system's trust store).
 security-framework = { version = "3", default-features = false }
+# A path as a URL, for the check of the installed program's signature.
+core-foundation = { version = "0.10", default-features = false }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [

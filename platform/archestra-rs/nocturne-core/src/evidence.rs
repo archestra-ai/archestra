@@ -138,6 +138,7 @@ pub struct EvidenceOutput {
 
 /// An insight as the Curator's first message and `INDEX.md` list it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BriefInsight {
     #[serde(flatten)]
     pub facts: InsightIndexFacts,

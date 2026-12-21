@@ -33,12 +33,7 @@ import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
 import { type ScopeCheckout, shallowCommits, trackedFiles } from "./checkout";
-import {
-  scopeEvidence,
-  windowInsights,
-  windowStart,
-  writeEvidence,
-} from "./evidence";
+import { runFacts, windowStart, writeEvidence } from "./evidence";
 import { revalidateScopes } from "./feedback";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { planScopes } from "./plan";
@@ -365,21 +360,20 @@ async function startScopeAgent(
   contextWindow: number | null,
 ): Promise<{ host: ScopeHost; result: CuratorRunResult }> {
   const { run, state, scope, chat } = params;
+  // Rebuilt on every attempt from the run's state: the brief names only
+  // `/evidence`, never this directory, so a resumed scope replays its turns.
+  const { files, texts } = nocturneCore.scopeEvidence({
+    run: runFacts(state),
+    since: windowStart(run),
+    insights: scope.input.insights,
+  });
   const host = new ScopeHost({
     ...params,
     repo,
+    texts,
     trajectoryId: await openTrajectory(run, state, scope),
   });
-  // Rebuilt on every attempt from the run's state: the brief names only
-  // `/evidence`, never this directory, so a resumed scope replays its turns.
-  const scoped = new Set(scope.insights);
-  const evidenceDir = await writeEvidence(
-    scopeEvidence(
-      state,
-      windowInsights(run, state).filter((insight) => scoped.has(insight.id)),
-    ),
-    nocturneCore.curatorBrief(scope.input.insights).index,
-  );
+  const evidenceDir = await writeEvidence(files);
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
     isolation: config.nocturne.curatorIsolation,

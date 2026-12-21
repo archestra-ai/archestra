@@ -134,16 +134,6 @@ pub struct PieceKey(pub String);
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UserId(pub String);
 
-/// The host's classification of a recurring error signature in a piece.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
-pub enum FailureClass {
-    Environment,
-    Ci,
-    Sandbox,
-}
-
 /// What the host knows about one piece of the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -154,13 +144,7 @@ pub struct PieceFacts {
     pub canonical_repo: Option<CanonicalRepo>,
     /// Skipped by privacy or by the Miner's thresholds: not part of any denominator.
     pub skipped: bool,
-    /// Mined with tasks but no problems. Still eligible: it is part of the work done.
-    pub task_only: bool,
     pub friction: PieceFriction,
-    /// One per recurring failure the host found in the piece; repeats count once per piece.
-    pub failures: Vec<FailureClass>,
-    /// Tool errors the agent recovered from in the piece.
-    pub recovered: u32,
 }
 
 /// The population an insight's support is measured against.
@@ -178,14 +162,10 @@ pub enum Scope {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScopeStats {
-    /// `M`: eligible pieces, task-only ones included.
+    /// `M`: eligible pieces, those with tasks and no problems included.
     pub eligible_pieces: u64,
     /// `U_repo`: distinct users with at least one eligible piece.
     pub users: u32,
-    /// Eligible pieces with each kind of recurring failure.
-    pub failures: BTreeMap<FailureClass, u64>,
-    /// Eligible pieces with at least one recovered error: the recovery examples available.
-    pub recovery_pieces: u64,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -232,14 +212,9 @@ impl Corpus {
             ];
             // A piece without a repository is in the cross-repo scope once, not twice.
             let distinct: BTreeSet<&Scope> = scopes.iter().collect();
-            let classes: BTreeSet<FailureClass> = piece.failures.iter().copied().collect();
             for scope in distinct {
                 let s = stats.entry(scope.clone()).or_default();
                 s.eligible_pieces += 1;
-                for class in &classes {
-                    *s.failures.entry(*class).or_default() += 1;
-                }
-                s.recovery_pieces += u64::from(piece.recovered > 0);
                 users
                     .entry(scope.clone())
                     .or_default()
@@ -315,13 +290,10 @@ mod tests {
             day: day(d),
             canonical_repo: repo,
             skipped: false,
-            task_only: false,
             friction: PieceFriction {
                 tool_errors: 0,
                 user_interruptions: 0,
             },
-            failures: Vec::new(),
-            recovered: 0,
         }
     }
 
@@ -349,15 +321,13 @@ mod tests {
     }
 
     #[test]
-    fn m_counts_task_only_and_excludes_skipped_and_out_of_window() {
+    fn m_excludes_skipped_and_out_of_window() {
         let api = repo("api");
-        let mut task_only = piece("p2", "ann", "2026-12-01", api.clone());
-        task_only.task_only = true;
         let mut skipped = piece("p3", "bob", "2026-12-01", api.clone());
         skipped.skipped = true;
         let pieces = vec![
             piece("p1", "ann", "2026-12-01", api.clone()),
-            task_only,
+            piece("p2", "ann", "2026-12-01", api.clone()),
             skipped,
             piece("p4", "cat", "2026-09-16", api.clone()),
             piece("p5", "cat", "2026-09-17", api.clone()),
@@ -439,23 +409,6 @@ mod tests {
             }
         );
         assert_eq!(corpus.frictions(&scope, &cited).len(), 2);
-    }
-
-    #[test]
-    fn failures_and_recoveries_count_pieces() {
-        let api = repo("api");
-        let mut a = piece("p1", "ann", "2026-12-01", api.clone());
-        a.failures = vec![FailureClass::Ci, FailureClass::Ci, FailureClass::Sandbox];
-        a.recovered = 4;
-        let mut b = piece("p2", "bob", "2026-12-01", api.clone());
-        b.failures = vec![FailureClass::Ci];
-        let corpus = Corpus::build(vec![a, b], day(NOW), Window::default()).unwrap();
-        let stats = corpus.stats(&Scope::Repo(api.unwrap()));
-        assert_eq!(
-            stats.failures,
-            BTreeMap::from([(FailureClass::Ci, 2), (FailureClass::Sandbox, 1)])
-        );
-        assert_eq!(stats.recovery_pieces, 1);
     }
 
     #[test]

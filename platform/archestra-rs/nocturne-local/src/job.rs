@@ -443,7 +443,6 @@ mod tests {
             insights: Vec::new(),
             failure: failure.map(str::to_owned),
             skipped: Vec::new(),
-            carried: Vec::new(),
             log: Default::default(),
             receipts: Vec::new(),
         }

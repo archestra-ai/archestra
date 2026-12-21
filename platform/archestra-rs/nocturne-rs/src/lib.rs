@@ -7,17 +7,17 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use napi::bindgen_prelude::{Buffer, Float32Array};
 use napi_derive::napi;
-use nocturne_core::corpus::{Corpus, CorpusError};
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
-use nocturne_core::evidence::EvidenceInput;
+use nocturne_core::feedback::{self, Label};
 use nocturne_core::host_tools::{self, ToolRequest};
 use nocturne_core::lanes::LaneError;
+use nocturne_core::outcome;
 use nocturne_core::partition::PartitionError;
 use nocturne_core::person::PersonAlias;
+use nocturne_core::plan::{PlanRequest, plan};
 use nocturne_core::run::{self, RunError};
 use nocturne_core::sink::{ContentHash, PersonalPath, RepoPath};
-use nocturne_core::weight::{WeightConfig, WeightError, WeightInputs};
 use nocturne_core::{
     AgentScope, CanonicalRepo, MinerCheckpoint, NextIds, NocturneError, Part, PromptLabels, Record,
     Session, Thresholds, TriagePolicy,
@@ -29,8 +29,8 @@ mod wire;
 
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
-    CheckoutIndexRequest, CorpusAnswer, CorpusRequest, EligibilityRequest, ErrorCode,
-    ScoreAskRequest, WeighAnswer, WireError,
+    CheckoutIndexRequest, DecisionsRequest, ErrorCode, ScopeEvidenceRequest, ScoreAskRequest,
+    WireError,
 };
 
 impl WireError {
@@ -91,18 +91,6 @@ impl From<RunError> for WireError {
             RunError::Core(error) => error.into(),
             RunError::Invalid(message) => Self::invalid_input(message),
         }
-    }
-}
-
-impl From<CorpusError> for WireError {
-    fn from(error: CorpusError) -> Self {
-        Self::invalid_input(error.to_string())
-    }
-}
-
-impl From<WeightError> for WireError {
-    fn from(error: WeightError) -> Self {
-        Self::invalid_input(error.to_string())
     }
 }
 
@@ -300,58 +288,50 @@ pub fn run_advance(
     })
 }
 
-/// `CorpusRequest` JSON to `CorpusAnswer[]` JSON: the corpus of the window, one answer per
-/// query, in order.
+/// The `Plan` JSON of a `PlanRequest` JSON: the scopes the Curator goes through, pinned.
+/// `team_people` is `Thresholds::team_people`: the hosted team floor.
 #[napi]
-pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
+pub fn curator_plan(request_json: String, team_people: u32) -> napi::Result<String> {
     guarded(|| {
-        let input: CorpusRequest = parse(&input_json, "corpus input")?;
-        let corpus = Corpus::build(input.pieces, input.now, input.window)?;
-        let answers: Vec<CorpusAnswer> = input
-            .queries
-            .into_iter()
-            .map(|q| CorpusAnswer {
-                stats: corpus.stats(&q.scope),
-                support: corpus.support(&q.scope, &q.citations),
-                frictions: corpus.frictions(&q.scope, &q.citations),
-            })
-            .collect();
-        to_json(&answers)
+        let request: PlanRequest = parse(&request_json, "plan request")?;
+        let plan = plan(request, TeamFloor::hosted(team_people))
+            .map_err(|e| WireError::invalid_input(e.to_string()))?;
+        to_json(&plan)
     })
 }
 
-/// `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`.
+/// What still stands of a restored scope's `ScopeFeedback` JSON, given every `Label` JSON.
 #[napi]
-pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<String> {
+pub fn standing_feedback(labels_json: String, held_json: String) -> napi::Result<String> {
     guarded(|| {
-        let inputs: WeightInputs = parse(&inputs_json, "weight inputs")?;
-        let config = weight_config(config_json.as_deref())?;
-        let weight = nocturne_core::weight::weight(&inputs, &config)?;
-        to_json(&WeighAnswer {
-            weight,
-            budget_tokens: config.budget(weight),
-        })
-    })
-}
-
-/// The `Eligibility` JSON of an `EligibilityRequest` JSON.
-#[napi]
-pub fn eligibility(input_json: String, config_json: Option<String>) -> napi::Result<String> {
-    guarded(|| {
-        let input: EligibilityRequest = parse(&input_json, "eligibility input")?;
-        let config = weight_config(config_json.as_deref())?;
-        to_json(&nocturne_core::eligibility::eligibility(
-            &input.into(),
-            &config,
+        let labels: Vec<Label> = parse(&labels_json, "labels")?;
+        to_json(&feedback::standing(
+            &labels,
+            parse(&held_json, "scope feedback")?,
         ))
     })
 }
 
-/// A `WeightConfig` JSON, checked; left out: the pipeline's own.
-fn weight_config(json: Option<&str>) -> Result<WeightConfig, WireError> {
-    let config: WeightConfig = parse_optional(json, "weight config")?.unwrap_or_default();
-    config.validate()?;
-    Ok(config)
+/// The `ScopeEvidence` JSON of a `ScopeEvidenceRequest` JSON: the files the scope's agent reads.
+#[napi]
+pub fn scope_evidence(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: ScopeEvidenceRequest = parse(&request_json, "evidence request")?;
+        to_json(&request.run.scope_evidence(request.since, request.insights))
+    })
+}
+
+/// The `Decision[]` JSON of a `DecisionsRequest` JSON: what the run publishes.
+#[napi]
+pub fn curator_decisions(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: DecisionsRequest = parse(&request_json, "decisions request")?;
+        to_json(&outcome::decisions(
+            &request.run,
+            &request.scopes,
+            &request.scores,
+        ))
+    })
 }
 
 /// The `DecisionSpec` JSON: the numbers of the Nocturne's decisions a host reads.
@@ -456,28 +436,6 @@ pub fn checkout_index(input_json: String) -> napi::Result<String> {
     guarded(|| {
         let input: CheckoutIndexRequest = parse(&input_json, "checkout index input")?;
         to_json(&nocturne_core::checkout::index(input.repo, &input.files))
-    })
-}
-
-/// The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
-/// `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
-/// evidence root. Deterministic: the same input renders the same bytes.
-#[napi]
-pub fn evidence_files(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: EvidenceInput = parse(&input_json, "evidence input")?;
-        to_json(&nocturne_core::evidence::evidence(input))
-    })
-}
-
-/// `{ insights, index }` of a scope's brief insights (`InsightIndexFacts` with `weight` and
-/// `budget_tokens`): the insights in the agent's order, and the text of `INDEX.md`.
-#[napi]
-pub fn curator_brief(insights_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let (insights, index) =
-            nocturne_core::evidence::brief(parse(&insights_json, "brief insights")?);
-        to_json(&serde_json::json!({ "insights": insights, "index": index }))
     })
 }
 

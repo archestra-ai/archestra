@@ -36,6 +36,7 @@ const jsonOnly = new Set(["runAdvance"]);
 const customFail = {
   readClaudeCodeGzipPieces: ["s1", Buffer.from("not gzip")],
   curatorTool: ["not json", 2],
+  curatorPlan: ["not json", 2],
 };
 for (const name of esmKeys) {
   const fn = mod[name];

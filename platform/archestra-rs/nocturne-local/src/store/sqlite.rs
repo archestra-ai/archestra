@@ -11,21 +11,25 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use super::types::{
-    Apply, ApplyState, BadLabel, Citation, DecisionChoice, Discoveries, Entry, EntryInsight,
-    FoundInsight, FoundProblem, FoundProposal, GrouperHistory, InsightDetail, InsightQuote,
-    InsightSummary, Label, LabelTarget, LabelValue, LabelWithTarget, LabeledPiece, LandedApply,
-    NewInsight, NewProposal, NewRecord, NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter,
-    PERSONAL_SINK, Page, Paged, Pagination, Person, Proposal, ProposalDetail, ProposalInsight,
-    Record, RecordProblem, RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus,
-    SettingsFields, StoredProblem, StoredSettings, StoredTask, Trajectory, TrajectorySummary,
-    TrajectoryTurn,
+    Apply, ApplyState, Citation, DecisionChoice, Discoveries, Entry, EntryInsight, FoundInsight,
+    FoundProblem, FoundProposal, GrouperHistory, InsightDetail, InsightQuote, InsightSummary,
+    Label, LabelTarget, LabelValue, LabelWithTarget, LandedApply, NewInsight, NewRecord, NewRun,
+    NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged, Pagination, Person,
+    Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem, RecordSummary, RecordTask,
+    Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem, StoredSettings, StoredTask,
+    Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
+use crate::writer::name_of;
+use nocturne_core::corpus::Day;
 use nocturne_core::decisions::{self, ReviewKey, Triage};
+use nocturne_core::feedback::{self, LabeledPiece};
+use nocturne_core::outcome::Change;
 use nocturne_core::partition::InsightId;
+use nocturne_core::plan::CorpusPiece;
 use nocturne_core::run::{self, STATE_VERSION};
-use nocturne_core::{InsightKind, canonical_repo};
+use nocturne_core::{CanonicalRepo, InsightKind, canonical_repo};
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
 const MIGRATIONS: &[&str] = &[
@@ -53,6 +57,12 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, StoreError> {
 
 fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, StoreError> {
     serde_json::from_str(text).map_err(corrupt)
+}
+
+/// The repository of a record's `repo` column, which keeps it canonical, or as its remote when it
+/// had no canonical form.
+fn repo_of(kept: &str) -> Option<CanonicalRepo> {
+    canonical_repo(kept).or_else(|| CanonicalRepo::try_from(kept.to_owned()).ok())
 }
 
 /// A JSON text column read as `T`; a null column as `None` when `T` is an `Option`.
@@ -298,8 +308,7 @@ fn entry_prompt_hashes<'a>(record: &'a RecordRow, entry_id: &str) -> &'a [String
     }
 }
 
-/// The prompts behind the entries of `insight_ids`, by piece, each `<user>:<hash>` as the
-/// cloud's `nocturneIntentPrompt`: none for a piece with an entry that names no prompt.
+/// The hashes of the prompts behind the entries of `insight_ids`, by piece: none for a piece with an entry that names no prompt.
 fn intent_prompts_by_piece(
     conn: &Connection,
     insight_ids: &[String],
@@ -329,7 +338,7 @@ fn intent_prompts_by_piece(
                 .or_insert_with(|| Some(BTreeSet::new()));
             match (slot.as_mut(), hashes.is_empty()) {
                 (Some(known), false) => {
-                    known.extend(hashes.iter().map(|h| format!("{}:{h}", s.user_id)));
+                    known.extend(hashes.iter().cloned());
                 }
                 _ => *slot = None,
             }
@@ -1014,7 +1023,7 @@ impl Store for SqliteStore {
             .query_map([], |r| {
                 Ok(run::Place {
                     id: r.get(0)?,
-                    canonical_repo: canonical_repo(&r.get::<_, String>(1)?),
+                    canonical_repo: repo_of(&r.get::<_, String>(1)?),
                     day: r.get(2)?,
                 })
             })
@@ -1049,11 +1058,16 @@ impl Store for SqliteStore {
         for id in ids {
             let found = read
                 .query_row([id], |r| {
+                    let repo: String = r.get(2)?;
                     Ok(run::RecordRow {
                         id: r.get(0)?,
                         user_id: OWNER.to_owned(),
                         session_id: r.get(1)?,
-                        repo: r.get(2)?,
+                        // The core reads a remote, never a canonical name.
+                        repo: match repo_of(&repo) {
+                            Some(repo) => format!("https://{}", repo.as_str()),
+                            None => repo,
+                        },
                         day: r.get(3)?,
                         tasks: json_col(r, 4)?,
                         problems: json_col(r, 5)?,
@@ -1185,11 +1199,7 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    fn put_proposals(
-        &self,
-        run_id: &str,
-        proposals: &[NewProposal],
-    ) -> Result<Vec<String>, StoreError> {
+    fn put_proposals(&self, run_id: &str, proposals: &[Change]) -> Result<Vec<String>, StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
@@ -1201,16 +1211,16 @@ impl Store for SqliteStore {
                 params![
                     id,
                     run_id,
-                    p.change_kind,
-                    p.scope,
-                    p.repo,
+                    name_of(&p.change_kind),
+                    name_of(&p.scope),
+                    p.repo.as_ref().map(CanonicalRepo::as_str),
                     p.target,
                     to_json(&p.body)?,
-                    p.sessions_n,
-                    p.sessions_m,
+                    p.sessions_n as i64,
+                    p.sessions_m as i64,
                     to_json(&p.citations)?,
-                    p.fingerprint,
-                    p.intent_key,
+                    p.fingerprint.0,
+                    p.intent_key.0,
                     now
                 ],
             )
@@ -1218,7 +1228,7 @@ impl Store for SqliteStore {
             for insight in &p.insight_ids {
                 tx.execute(
                     "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
-                    params![id, insight, now],
+                    params![id, insight.0, now],
                 )
                 .map_err(db)?;
             }
@@ -1625,13 +1635,10 @@ impl Store for SqliteStore {
             LabelTarget::Insight => {
                 insight_summary(&conn, target_id)?.ok_or(StoreError::NotFound)?;
                 let entries = insight_entries(&conn, target_id)?;
-                // The one repository every entry's record is of, as the cloud's `insightRepo`:
-                // a record keeps it canonical, or as its remote when it had none.
+                // The one repository every entry's record is of, as the cloud's `insightRepo`.
                 let repos: BTreeSet<&str> = entries.iter().map(|e| e.repo.as_str()).collect();
                 let repo = match repos.into_iter().collect::<Vec<_>>().as_slice() {
-                    [one] => nocturne_core::canonical_repo(one)
-                        .or_else(|| nocturne_core::canonical_repo(&format!("https://{one}")))
-                        .map(|r| r.as_str().to_owned()),
+                    [one] => repo_of(one).map(|r| r.as_str().to_owned()),
                     _ => None,
                 };
                 let pieces: BTreeSet<String> = entries.into_iter().map(|e| e.session_id).collect();
@@ -1710,11 +1717,32 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    fn bad_labels(&self) -> Result<Vec<BadLabel>, StoreError> {
+    fn corpus_window(&self, since: Day) -> Result<Vec<CorpusPiece>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT user_id, session_id, day, repo, friction FROM nocturne_records WHERE day >= ?1")
+            .map_err(db)?;
+        let rows = stmt
+            .query_map([since.to_string()], |r| {
+                Ok(json!({
+                    "userId": r.get::<_, String>(0)?,
+                    "pieceKey": r.get::<_, String>(1)?,
+                    "day": r.get::<_, String>(2)?,
+                    "canonicalRepo": repo_of(&r.get::<_, String>(3)?),
+                    "skipped": false,
+                    "friction": r.get::<_, i64>(4)?,
+                }))
+            })
+            .map_err(db)?;
+        rows.map(|row| serde_json::from_value(row.map_err(db)?).map_err(corrupt))
+            .collect()
+    }
+
+    fn bad_labels(&self) -> Result<Vec<feedback::Label>, StoreError> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT l.target_type, l.target_id, l.feedback, l.canonical_repo, l.pieces, l.updated_at,
+                "SELECT l.target_type, l.target_id, l.feedback, l.canonical_repo, l.pieces,
                         p.change_kind, p.target, p.scope, p.intent_key, p.fingerprint,
                         (SELECT json_group_array(json_extract(f.value, '$.path'))
                            FROM json_each(coalesce(json_extract(p.body, '$.additional_files'), '[]')) f),
@@ -1726,68 +1754,42 @@ impl Store for SqliteStore {
                  ORDER BY l.updated_at DESC, l.id DESC",
             )
             .map_err(db)?;
+        let text = |r: &rusqlite::Row<'_>, k: usize| r.get::<_, Option<String>>(k);
         let rows = stmt
             .query_map([], |r| {
-                let target_type: String = r.get(0)?;
-                Ok((
-                    target_type,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    json_col::<Vec<LabeledPiece>>(r, 4)?,
-                    r.get::<_, String>(5)?,
-                    (
-                        r.get::<_, Option<String>>(6)?,
-                        r.get::<_, Option<String>>(7)?,
-                        r.get::<_, Option<String>>(8)?,
-                        r.get::<_, Option<String>>(9)?,
-                        r.get::<_, Option<String>>(10)?,
-                    ),
-                    json_col::<Option<Vec<Option<String>>>>(r, 11)?,
-                    r.get::<_, Option<String>>(12)?,
-                ))
+                Ok(json!({
+                    "targetType": text(r, 0)?,
+                    "targetId": text(r, 1)?,
+                    "feedback": text(r, 2)?,
+                    "canonicalRepo": text(r, 3)?,
+                    "pieces": json_col::<Value>(r, 4)?,
+                    "changeKind": text(r, 5)?,
+                    "target": text(r, 6)?,
+                    "scope": text(r, 7)?,
+                    "intentKey": text(r, 8)?,
+                    "fingerprint": text(r, 9)?,
+                    "additionalTargets": json_col::<Value>(r, 10)?,
+                    "insightWhat": text(r, 11)?,
+                    // A local run is never resumed, so nothing rechecks them.
+                    "recordIds": [],
+                }))
             })
-            .map_err(db)?
-            .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(
-                |(
-                    kind,
-                    target_id,
-                    feedback,
-                    canonical_repo,
-                    pieces,
-                    labeled_at,
-                    proposal,
-                    more,
-                    what,
-                )| {
-                    let target_type = match kind.as_str() {
-                        "insight" => LabelTarget::Insight,
-                        "proposal" => LabelTarget::Proposal,
-                        _ => return None,
-                    };
-                    let (change_kind, target, scope, intent_key, fingerprint) = proposal;
-                    Some(BadLabel {
-                        target_type,
-                        target_id,
-                        feedback,
-                        canonical_repo,
-                        pieces,
-                        labeled_at,
-                        change_kind,
-                        target,
-                        scope,
-                        intent_key,
-                        fingerprint,
-                        additional_targets: more.into_iter().flatten().flatten().collect(),
-                        insight_what: what,
-                    })
-                },
-            )
-            .collect())
+        rows.map(|row| {
+            let mut label: feedback::Label =
+                serde_json::from_value(row.map_err(db)?).map_err(corrupt)?;
+            for piece in &mut label.pieces {
+                // Older labels kept each hash as `<user>:<hash>`.
+                let own = format!("{}:", piece.user_id);
+                for hash in piece.intent_prompts.iter_mut().flatten() {
+                    if let Some(bare) = hash.strip_prefix(&own) {
+                        *hash = bare.to_owned();
+                    }
+                }
+            }
+            Ok(label)
+        })
+        .collect()
     }
 
     fn landed(&self) -> Result<Vec<LandedApply>, StoreError> {

@@ -3,11 +3,14 @@
 
 use std::path::Path;
 
+use nocturne_core::feedback::LabeledPiece;
+use nocturne_core::outcome::{Change, Citation};
+use nocturne_core::partition::InsightId;
+use nocturne_core::sink::{ChangeKind, Fingerprint, IntentKey};
 use nocturne_local::local::OWNER;
 use nocturne_local::store::types::{
-    ApplyState, Citation, EntryRef, InsightQuote, LabelTarget, LabelValue, LabeledPiece,
-    NewInsight, NewProposal, NewRecord, NewRun, OwnerFilter, Page, RunEnd, RunStatus,
-    StoredProblem,
+    ApplyState, EntryRef, InsightQuote, LabelTarget, LabelValue, NewInsight, NewRecord, NewRun,
+    OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
 };
 use nocturne_local::store::{SqliteStore, Store, StoreError};
 use serde_json::json;
@@ -77,10 +80,10 @@ fn done(store: &SqliteStore, run: &str) {
     store.end_run(run, &end).unwrap();
 }
 
-fn proposal(scope: &str, intent: &str, insight: &str) -> NewProposal {
-    NewProposal {
-        change_kind: "rule".into(),
-        scope: scope.into(),
+fn proposal(scope: &str, intent: &str, insight: &str) -> Change {
+    Change {
+        change_kind: ChangeKind::Rule,
+        scope: serde_json::from_value(json!(scope)).unwrap(),
         repo: None,
         target: "~/.claude/CLAUDE.md".into(),
         body: json!({}),
@@ -90,25 +93,26 @@ fn proposal(scope: &str, intent: &str, insight: &str) -> NewProposal {
             piece_key: "sess-a".into(),
             user_id: OWNER.into(),
             canonical_repo: None,
-            day: "2026-12-01".into(),
-            record_id: None,
+            day: serde_json::from_value(json!("2026-12-01")).unwrap(),
+            intent_prompts: None,
+            record_id: String::new(),
         }],
-        fingerprint: format!("fp-{intent}"),
-        intent_key: intent.into(),
-        insight_ids: vec![insight.into()],
+        fingerprint: Fingerprint(format!("fp-{intent}")),
+        intent_key: IntentKey(intent.into()),
+        insight_ids: vec![InsightId(insight.into())],
     }
 }
 
-fn weighted(proposal: NewProposal, weight: f64) -> NewProposal {
-    NewProposal {
+fn weighted(proposal: Change, weight: f64) -> Change {
+    Change {
         body: json!({ "weight": weight }),
         ..proposal
     }
 }
 
 /// Weighted, with a review score its decision call gave.
-fn scored(proposal: NewProposal, weight: f64, review_score: f64) -> NewProposal {
-    NewProposal {
+fn scored(proposal: Change, weight: f64, review_score: f64) -> Change {
+    Change {
         body: json!({ "weight": weight, "decision_score": { "review_score": review_score } }),
         ..proposal
     }
@@ -297,7 +301,7 @@ fn proposals_are_listed_heaviest_first_then_by_support_then_by_id() {
         .unwrap();
     let run_id = run(&store);
     let i = insight(&store, &run_id, &records);
-    let supported = NewProposal {
+    let supported = Change {
         sessions_n: 3,
         ..weighted(proposal("personal", "supported", &i), 0.5)
     };
@@ -461,7 +465,7 @@ fn a_bad_label_keeps_the_prompts_behind_it_and_an_apply_lands_until_undone() {
         .unwrap();
     let insight = insight(&store, &run, &records);
     let id = store
-        .put_proposals(&run, &[NewProposal {
+        .put_proposals(&run, &[Change {
             body: json!({"to": {"path": "~/.claude/CLAUDE.md"}, "rationale": "keeps forgetting"}),
             ..proposal("personal", "k", &insight)
         }])
@@ -474,13 +478,13 @@ fn a_bad_label_keeps_the_prompts_behind_it_and_an_apply_lands_until_undone() {
 
     let [label] = store.bad_labels().unwrap().try_into().unwrap();
     assert_eq!(label.feedback, "too generic");
-    assert_eq!(label.change_kind.as_deref(), Some("rule"));
+    assert_eq!(label.change_kind, Some(ChangeKind::Rule));
     assert_eq!(
         label.pieces,
         [LabeledPiece {
             user_id: OWNER.into(),
             piece_key: "sess-a".into(),
-            intent_prompts: Some(vec![format!("{OWNER}:sess-a-prompt")]),
+            intent_prompts: Some(vec!["sess-a-prompt".into()]),
         }]
     );
     let [landed] = store.landed().unwrap().try_into().unwrap();
@@ -489,4 +493,32 @@ fn a_bad_label_keeps_the_prompts_behind_it_and_an_apply_lands_until_undone() {
 
     store.clear_apply(&id).unwrap();
     assert!(store.landed().unwrap().is_empty());
+}
+
+#[test]
+fn a_stored_record_is_of_its_repository_when_a_later_run_reads_it() {
+    let store = SqliteStore::in_memory().unwrap();
+    let stored = |session: &str, repo: &str| NewRecord {
+        repo: repo.into(),
+        ..record(session, "2026-12-01")
+    };
+    let ids = store
+        .put_records(&[
+            stored("sess-a", "github.com/acme/demo"),
+            stored("sess-b", "/tmp/demo"),
+        ])
+        .unwrap();
+    let day = |day: &str| serde_json::from_value(json!(day)).unwrap();
+    let window = store.corpus_window(day("2026-12-01")).unwrap();
+    let repos: Vec<Option<&str>> = window
+        .iter()
+        .map(|p| p.canonical_repo.as_ref().map(|r| r.as_str()))
+        .collect();
+    assert_eq!(repos, [Some("github.com/acme/demo"), None]);
+    assert!(store.corpus_window(day("2026-12-02")).unwrap().is_empty());
+    let remotes: Vec<String> = (store.run_records(&ids).unwrap())
+        .into_iter()
+        .map(|r| r.repo)
+        .collect();
+    assert_eq!(remotes, ["https://github.com/acme/demo", "/tmp/demo"]);
 }

@@ -16,6 +16,7 @@ pub use nocturne_core::host_tools::{
     AgentFileEdits as FileEdits, AgentTarget as TargetRef, EditPart, ResolveTargetArgs,
     ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
 };
+pub use nocturne_core::outcome::{SkipReason, Skipped};
 pub use nocturne_core::partition::InsightId;
 pub use nocturne_core::sink::{
     ChangeKind as Change, Grounding, GroundingKind, HandoffBrief, HandoffOwner, SkillReference,
@@ -147,45 +148,6 @@ pub struct InsightBrief {
 #[serde(deny_unknown_fields)]
 pub struct CuratorOutput {
     pub skipped: Vec<Skipped>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
-pub struct Skipped {
-    pub insight_id: InsightId,
-    pub category: SkipReason,
-    pub detail: String,
-}
-
-/// Why an insight got no accepted proposal. Typed so a strong pattern with no sink yet
-/// (`no_matching_sink`) stays apart from one the setup already states and from noise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorSkipReason"))]
-#[serde(rename_all = "snake_case")]
-pub enum SkipReason {
-    /// The setup already states it.
-    AlreadyCovered,
-    /// A real pattern, but no target can carry a change for it.
-    NoMatchingSink,
-    /// No concrete, grounded change would help.
-    NotActionable,
-    /// Too few people back it for the target it needs.
-    InsufficientAudience,
-    /// A person dismissed it.
-    Dismissed,
-}
-
-impl SkipReason {
-    /// Every reason, advertised to the model through serde, so the schema spells each value
-    /// the way the decoder reads it.
-    pub const ALL: [Self; 5] = [
-        Self::AlreadyCovered,
-        Self::NoMatchingSink,
-        Self::NotActionable,
-        Self::InsufficientAudience,
-        Self::Dismissed,
-    ];
 }
 
 // ---------------------------------------------------------------------------------------------

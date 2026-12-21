@@ -851,7 +851,7 @@ fn write_run_details(out: &mut String, report: &Value) -> fmt::Result {
         out.push_str(
             "<table><thead><tr><th>Scope</th><th class=\"n\">Insights</th><th class=\"n\">Routed</th>\
              <th class=\"n\">Skipped</th><th class=\"n\">Rejected</th><th class=\"n\">Abstained</th>\
-             <th class=\"n\">Carried</th></tr></thead><tbody>",
+             </tr></thead><tbody>",
         );
         for sc in scopes {
             write!(
@@ -859,23 +859,12 @@ fn write_run_details(out: &mut String, report: &Value) -> fmt::Result {
                 "<tr><td class=\"mono\">{}</td>",
                 esc(text(sc, "scope"))
             )?;
-            for key in [
-                "insights",
-                "routed",
-                "skipped",
-                "rejected",
-                "abstained",
-                "carried",
-            ] {
+            for key in ["insights", "routed", "skipped", "rejected", "abstained"] {
                 write!(out, "<td class=\"n\">{}</td>", list(sc, key).len())?;
             }
             out.push_str("</tr>");
         }
         out.push_str("</tbody></table>");
-    }
-    let rule = text(report, "leftover_rule");
-    if !rule.is_empty() {
-        write!(out, "<p class=\"muted\">{}</p>", esc(rule))?;
     }
     for r in list(report, "repos") {
         write!(
@@ -996,7 +985,6 @@ mod tests {
                 {"id": "i2", "kind": EVIL, "what": EVIL, "weight": 0.2}
             ],
             "repos": [{"repo": EVIL, "ref": EVIL, "commit": EVIL}],
-            "leftover_rule": EVIL,
             "counts": {EVIL: 1},
             "scopes": [{
                 "scope": EVIL,

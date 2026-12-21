@@ -7,9 +7,9 @@
 //! 2. Grouper: `lanes::plan_lanes` splits the run into lanes that each fit one call; a
 //!    `GrouperState` per lane puts its unseen `Entry`s into insights; `grouper::merge`
 //!    reconciles the lanes.
-//! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose tools `host_tools`
-//!    answers through `sink`; `checkout` indexes the scope's repository for it, and `evidence` renders the
-//!    insights' evidence files it reads.
+//! 3. Curator: `plan` weighs the insights and pins a scope for each repository and person; an
+//!    agent per scope (`curator_agent_system_prompt`) reads the files `evidence` renders, and
+//!    `host_tools` answers its tools through `sink`; `outcome` is what the run then publishes.
 //!
 //! The states serialize to JSON, so the host can keep them between calls.
 
@@ -28,13 +28,16 @@ pub mod corpus;
 pub mod decisions;
 pub mod eligibility;
 pub mod evidence;
+pub mod feedback;
 pub mod fit;
 pub mod grouper;
 pub mod host_tools;
 pub mod lanes;
 pub mod later_edit;
+pub mod outcome;
 pub mod partition;
 pub mod person;
+pub mod plan;
 pub mod run;
 pub mod sink;
 pub mod weight;

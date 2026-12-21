@@ -17,7 +17,6 @@ import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
 import { baseOf, runGit, type ScopeCheckout } from "./checkout";
-import { withEvidence } from "./evidence";
 import { standingLanded } from "./landed";
 import {
   type CuratorProgress,
@@ -53,11 +52,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       /** The scope's trajectory, null when none is kept. */
       trajectoryId: string | null;
       repo: ScopeCheckout | null;
+      /** The text the scope's evidence files show of each piece. */
+      texts: Record<string, string>;
       save: () => Promise<void>;
       ledgerWrites: LedgerWrites;
     },
   ) {
-    const { state, progress, scope, repo } = params;
+    const { progress, scope, repo, texts } = params;
     // Planning pinned a setup for every owner of the scope.
     const setups = scope.owners.map(
       (owner) => [owner, progress.setups[owner]] as const,
@@ -65,8 +66,12 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     this.tools = {
       context: {
         ...scope.context,
-        // The cited pieces, each with the text its evidence files show.
-        citations: withEvidence(scope.context.citations, state),
+        citations: Object.fromEntries(
+          Object.entries(scope.context.citations).map(([piece, cited]) => [
+            piece,
+            { ...cited, evidence: texts[piece] ?? "" },
+          ]),
+        ),
         personal: Object.fromEntries(
           setups.map(([owner, setup]) => [owner, setup.inventory]),
         ),

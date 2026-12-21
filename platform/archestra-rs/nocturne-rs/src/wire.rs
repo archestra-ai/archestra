@@ -2,14 +2,17 @@
 //! core values, outcomes that join a core `Result`, and the error body. Every other input and
 //! output is a core type as it is. `wire.d.ts` declares those the backend names.
 
+use std::collections::BTreeMap;
+
 use nocturne_core::CanonicalRepo;
 use nocturne_core::checkout::TrackedFile;
-use nocturne_core::corpus::{Day, PieceFacts, PieceKey, Scope, ScopeStats, Window};
-use nocturne_core::decisions::{Answers, CitedInsight, Questions};
-use nocturne_core::eligibility::{Dismissal, EligibilityInput, RepoEvidence, TeamFloor, Workflow};
+use nocturne_core::corpus::Day;
+use nocturne_core::decisions::{Answers, CitedInsight, DecisionScore, Questions};
+use nocturne_core::evidence::BriefInsight;
 use nocturne_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
+use nocturne_core::outcome::CuratedScope;
+use nocturne_core::plan::RunFacts;
 use nocturne_core::sink::Routed;
-use nocturne_core::weight::{PieceFriction, Support, TokenBudget, Weight};
 use serde::{Deserialize, Serialize};
 
 /// What every failed call throws: an `Error` whose message is this JSON.
@@ -42,71 +45,24 @@ pub enum ErrorCode {
     LaneTooLarge,
 }
 
-/// `corpusEvaluate`'s input: the corpus of the window, queried per scope.
+/// `scopeEvidence`'s input: a planned scope's insights, as its input keeps them.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct CorpusRequest {
-    pub pieces: Vec<PieceFacts>,
-    pub now: Day,
-    /// Left out: the default window.
-    #[serde(default)]
-    #[cfg_attr(test, ts(optional = nullable))]
-    pub window: Window,
-    pub queries: Vec<CorpusQuery>,
+pub struct ScopeEvidenceRequest {
+    pub run: RunFacts,
+    /// The first day of the run's window.
+    pub since: Day,
+    pub insights: Vec<BriefInsight>,
 }
 
+/// `curatorDecisions`' input: the run's scopes and the review scores of their proposals, by
+/// `<scope key>:<call id>`.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct CorpusQuery {
-    pub scope: Scope,
-    /// Left out: none.
-    #[serde(default)]
-    #[cfg_attr(test, ts(optional = nullable))]
-    pub citations: Vec<PieceKey>,
-}
-
-/// One per `CorpusQuery`, in order.
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct CorpusAnswer {
-    pub stats: ScopeStats,
-    pub support: Support,
-    pub frictions: Vec<PieceFriction>,
-}
-
-/// `weigh`'s output: `w(I)` and its token budget `B`.
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct WeighAnswer {
-    pub weight: Weight,
-    pub budget_tokens: TokenBudget,
-}
-
-/// `eligibility`'s input. `team_people` is `Thresholds::team_people`: the hosted team floor.
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct EligibilityRequest {
-    pub repo: RepoEvidence,
-    pub workflow: Workflow,
-    pub distinct_users: u32,
-    pub distinct_days: u32,
-    pub weight: Weight,
-    pub dismissal: Dismissal,
-    pub team_people: u32,
-}
-
-impl From<EligibilityRequest> for EligibilityInput {
-    fn from(r: EligibilityRequest) -> Self {
-        Self {
-            repo: r.repo,
-            workflow: r.workflow,
-            distinct_users: r.distinct_users,
-            distinct_days: r.distinct_days,
-            weight: r.weight,
-            dismissal: r.dismissal,
-            team_floor: TeamFloor::hosted(r.team_people),
-        }
-    }
+pub struct DecisionsRequest {
+    pub run: RunFacts,
+    pub scopes: Vec<CuratedScope>,
+    pub scores: BTreeMap<String, DecisionScore>,
 }
 
 /// `checkoutIndex`'s input: the `git ls-files -s` listing of the scope's checkout.
@@ -144,7 +100,7 @@ pub enum ApplyEditsOutcome {
     Rejected(FitRejection),
 }
 
-/// `scoreAsk`'s input: a routed proposal and the insights it cites.
+/// `scoreAsk`'s input: a routed proposal and the run's insights, those it cites among them.
 #[derive(Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ScoreAskRequest {

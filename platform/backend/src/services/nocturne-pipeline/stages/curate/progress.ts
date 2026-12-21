@@ -1,16 +1,10 @@
 import type * as Wire from "@archestra/nocturne-rs/wire";
-import type { NocturneChangeKind } from "@archestra/shared/nocturne";
-import {
-  type NocturnePieceId,
-  nocturnePieceId,
-} from "@/models/nocturne-evidence";
-import type { NocturneDismissedIntent } from "@/models/nocturne-feedback";
+import type { NocturnePieceId } from "@/models/nocturne-evidence";
 import type { NocturneCuratorKeptOutcome } from "@/types/nocturne";
 import type {
   CompactionFailure,
   CuratorTurnRecord,
 } from "../../../nocturne-curator-ipc";
-import type { RunEntry } from "../../run/state";
 
 /** The curator's progress in the run's state; scrubbed with it. */
 export type CuratorProgress = {
@@ -22,24 +16,12 @@ export type CuratorProgress = {
   setups: Record<string, PersonalSetup>;
 };
 
-export type ScopeProgress = {
-  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
-  key: string;
-  repo: string | null;
-  owner: string | null;
-  insights: string[];
+/** A scope as the core planned it, and how far its agent came. */
+export type ScopeProgress = Omit<Wire.ScopePlan, "input"> & {
   /** The commit the scope reads, pinned on its first attempt. */
   checkout: { commitSha: string } | null;
-  /** The sink's `BatchContext` without the checkout and the setups, pinned at planning. */
-  context: PinnedContext;
-  /** The team floor the sink checks, pinned with the context. */
-  teamPeople: number;
-  /** Whose own setups (in `CuratorProgress.setups`) the sink sees. */
-  owners: string[];
   /** What the agent is told, pinned at planning, but its rejected feedback and landed proposals. */
   input: PinnedInput;
-  /** The rejected feedback the agent is told, each with what it rests on. */
-  rejected: RejectedFeedback[];
   /** The landed proposals the agent is told, each with what it rests on. */
   landed: LandedProposal[];
   /** By ordinal: the model turns the agent asked for, in order. */
@@ -67,30 +49,8 @@ type ScopeOutcome =
  * change applies from the next run; a scope planned before steering existed
  * has none.
  */
-type PinnedInput = Pick<
-  Wire.CuratorInput,
-  "org_instructions" | "personal_instructions"
-> & {
-  corpus_stats: Wire.CorpusStats;
-  insights: InsightBrief[];
-  budgets: { batch_budget_tokens: number };
-  dismissed_insight_keys: string[];
-};
-
-/** A rejected edit a scope's agent reads, and what it rests on. */
-export type RejectedFeedback = {
-  wire: {
-    change: NocturneChangeKind | null;
-    target: string | null;
-    feedback: string;
-  };
-  from: {
-    repo: string | null;
-    targetType: NocturneDismissedIntent["targetType"];
-    targetId: string;
-    recordIds: string[];
-  };
-};
+type PinnedInput = Wire.ScopeInput &
+  Pick<Wire.CuratorInput, "org_instructions" | "personal_instructions">;
 
 /**
  * A landed proposal the agent reads, and what it rests on: its rationale may
@@ -104,18 +64,6 @@ export type LandedProposal = {
   recordIds: string[];
   pieces: NocturnePieceId[];
 };
-
-/**
- * An insight as the agent's first message lists it: the core's index item,
- * with its weight and budget. Its entries are only in its evidence file.
- */
-export type InsightBrief = Wire.InsightIndexFacts & {
-  weight: number;
-  budget_tokens: number;
-};
-
-/** A scope's pinned sink context: the owners' setups come from the progress. */
-type PinnedContext = Required<Omit<Wire.BatchContext, "personal" | "frozen">>;
 
 /** A person's own files, as the sink sees them, with their texts as frozen bases. */
 export type PersonalSetup = {
@@ -144,24 +92,6 @@ export function curatorDependencies(
       ...scope.landed.flatMap((item) => item.recordIds),
     ]),
   );
-}
-
-/** The entry's piece: its session's, of its person. */
-export function pieceOf(entry: RunEntry): NocturnePieceId {
-  return nocturnePieceId({ userId: entry.person, pieceKey: entry.session });
-}
-
-export function destinationName(destination: Wire.Destination): string {
-  switch (destination.kind) {
-    case "repo":
-      return `repo:${destination.repo}:${destination.path}`;
-    case "personal":
-      return `personal:${destination.owner}:${destination.path}`;
-    case "repo_scope":
-      return `repo:${destination.repo}`;
-    case "personal_scope":
-      return `personal:${destination.owner}`;
-  }
 }
 
 /**

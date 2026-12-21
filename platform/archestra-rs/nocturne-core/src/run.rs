@@ -35,6 +35,7 @@ pub const LANE_TOO_LARGE_MESSAGE: &str = "Nocturne could not group this run: one
 
 /// A record entry the run read: its record, its id there, and its content hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct EntryRef {
     pub record_id: String,
@@ -59,6 +60,7 @@ fn link_key(record: &str, entry: &str) -> String {
 
 /// An entry of the run, with the prompts it comes from: the host's, the core never reads them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RunEntry {
     #[serde(flatten)]
     pub entry: Entry,

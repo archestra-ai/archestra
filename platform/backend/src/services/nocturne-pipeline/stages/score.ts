@@ -11,8 +11,7 @@ import { errorName } from "../../nocturne-run-support";
 import { nocturneDecisionSpec, nocturneCore } from "../core";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
-import type { CuratorStage, RunInsight } from "../run/state";
-import { routedProposals } from "./publish";
+import type { CuratorStage } from "../run/state";
 
 /**
  * Score each proposal the Curator routed, before it is published, with the
@@ -39,7 +38,6 @@ export async function score(params: {
   const { client } = decisions;
   const pending = routed.filter(({ key }) => scores[key] === undefined);
   if (pending.length === 0) return;
-  const insights = new Map(state.insights.map((i) => [i.id, i]));
   // One save at a time, each of every score so far.
   let saved = Promise.resolve();
   await pool({
@@ -50,7 +48,7 @@ export async function score(params: {
       const answer = await scoreOne({
         client,
         routed,
-        insights,
+        insights: state.insights,
         run,
         signal: itemSignal,
       });
@@ -65,28 +63,30 @@ export async function score(params: {
 
 // === internal ===
 
+/**
+ * The proposals the Curator's scopes routed, keyed by the scope and the call
+ * that submitted it: the key the core publishes its score by.
+ */
+function routedProposals(
+  state: CuratorStage,
+): Array<{ key: string; routed: Wire.Routed }> {
+  return (state.curator?.scopes ?? []).flatMap((scope) =>
+    scope.receipts.flatMap((receipt) =>
+      receipt.tool === "submit_proposal" && receipt.routed
+        ? [{ key: `${scope.key}:${receipt.callId}`, routed: receipt.routed }]
+        : [],
+    ),
+  );
+}
+
 async function scoreOne(params: {
   client: NocturneDecisionClient;
   routed: Wire.Routed;
-  insights: ReadonlyMap<string, RunInsight>;
+  insights: Wire.CitedInsight[];
   run: RunContext;
   signal: AbortSignal;
 }): Promise<NocturneDecisionScore | null> {
-  const { client, routed } = params;
-  // Only the insights it cites, and only what a score reads of them.
-  const insights = routed.insight_ids.flatMap((id) => {
-    const insight = params.insights.get(id);
-    return insight
-      ? [
-          {
-            id,
-            kind: insight.kind,
-            what: insight.what,
-            description: insight.description,
-          },
-        ]
-      : [];
-  });
+  const { client, routed, insights } = params;
   let ask: Wire.ScoreAsk;
   try {
     ask = nocturneCore.scoreAsk({ routed, insights });

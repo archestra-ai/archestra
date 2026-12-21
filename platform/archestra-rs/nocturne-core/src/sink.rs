@@ -229,6 +229,16 @@ pub enum ChangeKind {
     Handoff,
 }
 
+impl ChangeKind {
+    pub const ALL: [Self; 5] = [
+        Self::Rule,
+        Self::SkillEdit,
+        Self::NewSkill,
+        Self::Setup,
+        Self::Handoff,
+    ];
+}
+
 /// Where a change would land, as the agent names it; the host fills `repo` from the scope's
 /// checkout and `owner` from the scope's person. Paths are untrusted text until `resolve`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +448,14 @@ pub struct DismissedHandoff {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PromptHash(pub String);
+
+impl PromptHash {
+    /// A prompt of `user_id`: two people may both upload a session, so their equal prompts hash
+    /// alike, and are not the same evidence.
+    pub fn of(user_id: &str, hash: &str) -> Self {
+        Self(format!("{user_id}:{hash}"))
+    }
+}
 
 /// The scope's checkout at the pinned commit, as the host indexed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1514,7 +1532,7 @@ fn cited_prompts(
 
 /// D25: the Jaccard index of the cited and the dismissed evidence is at least 1/2. The host's
 /// `sameIntent` is the same rule.
-fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
+pub(crate) fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
     let inter = dismissed.intersection(cited).count();
     let union = cited.len() + dismissed.len() - inter;
     union > 0 && 2 * inter >= union

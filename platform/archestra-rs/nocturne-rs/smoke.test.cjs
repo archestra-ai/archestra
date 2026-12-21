@@ -181,63 +181,122 @@ const huge = nocturne.runAdvance(
 const failed = nocturne.runAdvance(JSON.stringify({ embedded: { items: [] } }), null, huge.memo);
 assert.match(JSON.parse(failed.commands)[0].fail.message, /too long to fit in a single grouping request/);
 
-// --- Corpus, weight, eligibility
+// --- The Curator's plan, its evidence files and what the run publishes
 const REPO = "github.com/archestra-ai/archestra";
 const friction = { tool_errors: 1, user_interruptions: 1 };
-const facts = (key, owner, day) => ({
-  key,
-  owner,
-  day,
-  canonical_repo: REPO,
-  skipped: false,
-  task_only: false,
-  friction,
-  failures: [],
-  recovered: 0,
+const people = [["alice", "2026-12-10"], ["bob", "2026-12-14"]];
+const planned = {
+  evidence: { "r-alice": "v1", "r-bob": "v1" },
+  refs: Object.fromEntries(
+    people.map(([person]) => [
+      `${person}:p0`,
+      { recordId: `r-${person}`, entryId: "p0", contentHash: "h" },
+    ]),
+  ),
+  entries: people.map(([person, day]) => ({
+    id: `${person}:p0`,
+    kind: "problem",
+    session: `s-${person}`,
+    day,
+    repo: "git@github.com:archestra-ai/archestra.git",
+    canonical_repo: REPO,
+    project: "archestra",
+    person,
+    text: "The queue was skipped",
+    quote: "use the queue",
+    needed: "",
+    skill: "",
+    content_hash: "h",
+  })),
+  insights: [
+    {
+      id: "i-1",
+      kind: "problem",
+      what: "The merge queue is skipped",
+      description: "",
+      quotes: [],
+      entries: ["alice:p0", "bob:p0"],
+      existing: false,
+      added: [],
+      revised: false,
+    },
+  ],
+};
+const badLabel = {
+  targetType: "proposal",
+  targetId: "p-1",
+  feedback: "not this",
+  canonicalRepo: REPO,
+  pieces: [{ userId: "alice", pieceKey: "other", promptHashes: null }],
+  changeKind: "rule",
+  target: "AGENTS.md",
+  scope: "team",
+  additionalTargets: [],
+  intentKey: null,
+  fingerprint: null,
+  insightWhat: null,
+  recordIds: [],
+};
+const planOf = (request) =>
+  JSON.parse(nocturne.curatorPlan(JSON.stringify({ org: "org-1", run_day: "2026-12-16", ...request }), 2));
+const curatorPlan = planOf({
+  run: planned,
+  corpus: people.map(([userId, day]) => ({
+    userId,
+    pieceKey: `s-${userId}`,
+    day,
+    canonicalRepo: REPO,
+    skipped: false,
+    friction: 3,
+  })),
+  labels: [badLabel],
 });
-const [answer] = JSON.parse(
-  nocturne.corpusEvaluate(
-    JSON.stringify({
-      pieces: [facts("a1", "alice", "2026-12-10"), facts("b1", "bob", "2026-12-14")],
-      now: "2026-12-16",
-      queries: [{ scope: { repo: REPO }, citations: ["a1", "zz"] }],
-    }),
-  ),
-);
-assert.deepEqual(answer.support, { supporting: 1, eligible: 2 });
-assert.equal(answer.stats.users, 2);
-assert.deepEqual(answer.frictions, [friction]);
+const [scopePlan] = curatorPlan.scopes;
+assert.deepEqual([scopePlan.key, scopePlan.insights], [`repo:${REPO}`, ["i-1"]]);
+assert.deepEqual(curatorPlan.worked, { alice: [REPO], bob: [REPO] });
+const heldFeedback = {
+  dismissals: scopePlan.context.dismissals,
+  rejected: scopePlan.rejected,
+  dismissed_insight_keys: [],
+};
+assert.equal(heldFeedback.rejected[0].wire.feedback, "not this");
+const standing = (labels) =>
+  JSON.parse(nocturne.standingFeedback(JSON.stringify(labels), JSON.stringify(heldFeedback)));
+assert.deepEqual(standing([badLabel]), heldFeedback);
+assert.deepEqual(standing([]).dismissals, []);
+assert.throws(() => nocturne.curatorPlan("{}", 2), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 
-const weighed = JSON.parse(
-  nocturne.weigh(
-    JSON.stringify({
-      support: { supporting: 3, eligible: 20 },
-      distinct_users: 2,
-      distinct_days: 3,
-      age_days: 2,
-      frictions: [friction],
-    }),
-  ),
+const evidenceRequest = JSON.stringify({
+  run: planned,
+  since: "2026-09-17",
+  insights: scopePlan.input.insights,
+});
+const evidenceJson = nocturne.scopeEvidence(evidenceRequest);
+const { files, texts } = JSON.parse(evidenceJson);
+assert.deepEqual(
+  files.map(({ path }) => path),
+  ["i-1.md", ...Object.keys(texts).map((piece) => `pieces/${piece}.md`), "INDEX.md"],
 );
-assert.ok(weighed.weight > 0 && weighed.weight <= 1);
-assert.ok(Number.isInteger(weighed.budget_tokens));
+assert.equal(nocturne.scopeEvidence(evidenceRequest), evidenceJson);
 assert.deepEqual(
   JSON.parse(
-    nocturne.eligibility(
+    nocturne.curatorDecisions(
       JSON.stringify({
-        repo: { bound: { uploaders: 2 } },
-        workflow: "repo_scoped",
-        distinct_users: 2,
-        distinct_days: 3,
-        weight: weighed.weight,
-        dismissal: "active",
-        team_people: 2,
+        run: planned,
+        scopes: [{ ...scopePlan, receipts: [], outcome: { kind: "failed", reason: "timed_out" } }],
+        scores: {},
       }),
     ),
   ),
-  { eligible: "team" },
+  [
+    {
+      kind: "no_change",
+      insightId: "i-1",
+      reason: "The curator stopped before proposing a change (timed out)",
+      category: null,
+    },
+  ],
 );
-assert.throws(() => nocturne.weigh("{}"), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 
 // --- Sink: resolve, then submit against the returned base
 const SKILL = ".agents/skills/archestra-merge-queue/SKILL.md";
@@ -366,56 +425,6 @@ const { insight_problems: _, ...unknownProblems } = pinned;
 assert.throws(() => toolStep(resolve, { context: { ...unknownProblems, checkout: null } }), {
   code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
 });
-
-// --- Curator evidence files
-const evidenceInput = JSON.stringify({
-  insights: [
-    {
-      id: "i-1",
-      kind: "chore",
-      what: "releases",
-      description: "how a release goes",
-      quotes: [{ entry: "aaaa1111:t3", piece: "a1", text: "fixed the build" }],
-      entries: [
-        {
-          id: "aaaa1111:t3",
-          piece: "a1",
-          session: "aaaa1111-2222-c1",
-          owner: "dev",
-          kind: "task",
-          text: "fixed the build",
-          quote: "",
-          needed: "",
-          skill: "",
-          day: "2026-01-02",
-        },
-      ],
-    },
-  ],
-  pieces: [{ piece: "a1", day: "2026-01-02", owner: "dev", record: outcome.record }],
-});
-const evidenceJson = nocturne.evidenceFiles(evidenceInput);
-const rendered = JSON.parse(evidenceJson);
-assert.deepEqual(
-  rendered.files.map(({ path }) => path),
-  ["i-1.md", "pieces/a1.md"],
-);
-assert.equal(rendered.index[0].evidence_file, "/evidence/i-1.md");
-assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
-assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
-assert.equal(nocturne.evidenceFiles(evidenceInput), evidenceJson);
-
-const indexed = JSON.parse(evidenceJson).index[0];
-const brief = JSON.parse(
-  nocturne.curatorBrief(
-    JSON.stringify([
-      { ...indexed, insight_id: "light", weight: 1, budget_tokens: 5 },
-      { ...indexed, insight_id: "heavy", weight: 2, budget_tokens: 5 },
-    ]),
-  ),
-);
-assert.deepEqual(brief.insights.map((insight) => insight.insight_id), ["heavy", "light"]);
-assert.match(brief.index, /^# Evidence Index \(2 insights/);
 
 // --- Applying edits: each anchor on the file as it is, not on another edit's text
 const applyEdits = (file, edits) => JSON.parse(nocturne.applyEdits(JSON.stringify({ file, edits })));

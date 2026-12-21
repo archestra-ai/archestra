@@ -1,0 +1,388 @@
+//! What a run publishes of its Curator's scopes: a change for each proposal the sink routed, with
+//! its citations and insights, then why each other insight a scope curated got none.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::corpus::{Day, PieceKey};
+use crate::decisions::DecisionScore;
+use crate::fit::Edit;
+use crate::host_tools::Receipt;
+use crate::partition::InsightId;
+use crate::plan::{RunFacts, prompts_by_piece};
+use crate::run::RunEntry;
+use crate::sink::{ChangeKind, Destination, Fingerprint, IntentKey, Routed};
+use crate::{Audience, CanonicalRepo};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct Skipped {
+    pub insight_id: InsightId,
+    pub category: SkipReason,
+    pub detail: String,
+}
+
+/// Why an insight got no accepted proposal. Typed so a strong pattern with no sink yet
+/// (`no_matching_sink`) stays apart from one the setup already states and from noise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorSkipReason"))]
+#[serde(rename_all = "snake_case")]
+pub enum SkipReason {
+    /// The setup already states it.
+    AlreadyCovered,
+    /// A real pattern, but no target can carry a change for it.
+    NoMatchingSink,
+    /// No concrete, grounded change would help.
+    NotActionable,
+    /// Too few people back it for the target it needs.
+    InsufficientAudience,
+    /// A person dismissed it.
+    Dismissed,
+}
+
+impl SkipReason {
+    /// Every reason, advertised to the model through serde, so the schema spells each value
+    /// the way the decoder reads it.
+    pub const ALL: [Self; 5] = [
+        Self::AlreadyCovered,
+        Self::NoMatchingSink,
+        Self::NotActionable,
+        Self::InsufficientAudience,
+        Self::Dismissed,
+    ];
+}
+
+/// A scope the Curator went through, as the run keeps it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CuratedScope {
+    pub key: String,
+    pub insights: Vec<InsightId>,
+    pub receipts: Vec<Receipt>,
+    /// None while it is not finished.
+    pub outcome: Option<ScopeOutcome>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratedScopeOutcome"))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScopeOutcome {
+    Done {
+        skipped: Vec<Skipped>,
+    },
+    Failed {
+        reason: String,
+    },
+    /// Its repository could not be read.
+    Abstained {
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Decision {
+    Change(Box<Change>),
+    #[serde(rename_all = "camelCase")]
+    NoChange {
+        insight_id: InsightId,
+        reason: String,
+        /// The curator's category; null when it gave none.
+        category: Option<SkipReason>,
+    },
+}
+
+/// A routed proposal as a host stores it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    pub change_kind: ChangeKind,
+    pub scope: Audience,
+    pub repo: Option<CanonicalRepo>,
+    /// Its file, or a handoff's repository or `personal`.
+    pub target: String,
+    /// `NocturneProposalBodySchema`.
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
+    pub body: Value,
+    pub sessions_n: u64,
+    pub sessions_m: u64,
+    pub fingerprint: Fingerprint,
+    pub intent_key: IntentKey,
+    pub citations: Vec<Citation>,
+    pub insight_ids: Vec<InsightId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Citation {
+    /// The session of the piece, as the host stores it.
+    pub piece_key: String,
+    pub user_id: String,
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub day: Day,
+    /// The prompts behind the insights' entries of the piece; null when unknown.
+    pub intent_prompts: Option<Vec<String>>,
+    pub record_id: String,
+}
+
+/// The decisions of the run's scopes: `scores` by the key of `CuratedScope::routed`.
+pub fn decisions(
+    run: &RunFacts,
+    scopes: &[CuratedScope],
+    scores: &BTreeMap<String, DecisionScore>,
+) -> Vec<Decision> {
+    let changes: Vec<Change> = scopes.iter().flat_map(|s| s.changes(run, scores)).collect();
+    let proposed: BTreeSet<InsightId> = changes
+        .iter()
+        .flat_map(|c| c.insight_ids.iter().cloned())
+        .collect();
+    let why = run
+        .insights
+        .iter()
+        .filter(|i| !proposed.contains(&i.id))
+        .filter_map(|insight| {
+            let scope = scopes
+                .iter()
+                .rev()
+                .find(|s| s.insights.contains(&insight.id))?;
+            let (reason, category) = scope.outcome.as_ref()?.why_no_change(&insight.id);
+            Some(Decision::NoChange {
+                insight_id: insight.id.clone(),
+                reason,
+                category,
+            })
+        });
+    let changes = changes
+        .into_iter()
+        .map(|change| Decision::Change(Box::new(change)));
+    // The changes come first, then the reasons in the insights' order.
+    let why: Vec<Decision> = why.collect();
+    changes.chain(why).collect()
+}
+
+impl CuratedScope {
+    /// The proposals the scope routed, by the scope and the call that submitted it: the key a
+    /// review score is kept under.
+    pub fn routed(&self) -> impl Iterator<Item = (String, &Routed)> {
+        self.receipts.iter().filter_map(|receipt| match receipt {
+            Receipt::SubmitProposal {
+                call_id,
+                routed: Some(routed),
+                ..
+            } => Some((format!("{}:{call_id}", self.key), routed)),
+            _ => None,
+        })
+    }
+
+    pub fn changes(&self, run: &RunFacts, scores: &BTreeMap<String, DecisionScore>) -> Vec<Change> {
+        self.routed()
+            .map(|(key, routed)| change(run, routed, scores.get(&key)))
+            .collect()
+    }
+}
+
+// === internal ===
+
+impl ScopeOutcome {
+    fn why_no_change(&self, insight: &InsightId) -> (String, Option<SkipReason>) {
+        let words = |reason: &str| reason.replace('_', " ");
+        let reason = match self {
+            Self::Abstained { reason } => format!(
+                "The repository could not be read ({}), so no change was proposed",
+                words(reason)
+            ),
+            Self::Failed { reason } => {
+                format!(
+                    "The curator stopped before proposing a change ({})",
+                    words(reason)
+                )
+            }
+            Self::Done { skipped } => match skipped.iter().find(|s| s.insight_id == *insight) {
+                Some(s) => return (s.detail.clone(), Some(s.category)),
+                None => "The curator proposed no change for it".to_owned(),
+            },
+        };
+        (reason, None)
+    }
+}
+
+fn change(run: &RunFacts, r: &Routed, score: Option<&DecisionScore>) -> Change {
+    // The sink accepted only insights of the scope, each with its own cited pieces.
+    let insights: Vec<_> = run
+        .insights
+        .iter()
+        .filter(|i| r.insight_ids.contains(&i.id))
+        .collect();
+    let cited: BTreeSet<&PieceKey> = r.citations.iter().map(|c| &c.piece_key).collect();
+    let evidence: BTreeSet<&String> = insights.iter().flat_map(|i| &i.entries).collect();
+    let mut records: BTreeMap<PieceKey, (&str, &RunEntry)> = BTreeMap::new();
+    let mut behind = Vec::new();
+    for e in &run.entries {
+        let (piece, Some(at)) = (e.piece(), run.refs.get(&e.entry.id)) else {
+            continue;
+        };
+        if cited.contains(&piece) && evidence.contains(&e.entry.id) {
+            behind.push(e);
+        }
+        records.entry(piece).or_insert((&at.record_id, e));
+    }
+    let prompts = prompts_by_piece(behind);
+    Change {
+        change_kind: r.change,
+        scope: r.audience,
+        repo: r.canonical_repo.clone(),
+        target: r.destination.target(),
+        body: body(r, score),
+        sessions_n: r.support.supporting,
+        sessions_m: r.support.eligible,
+        fingerprint: r.fingerprint.clone(),
+        intent_key: r.intent_key.clone(),
+        citations: (r.citations.iter())
+            .filter_map(|c| {
+                let (record_id, e) = records.get(&c.piece_key)?;
+                let known = prompts.get(&c.piece_key).and_then(Option::as_ref);
+                Some(Citation {
+                    piece_key: e.entry.session.clone(),
+                    user_id: c.owner.0.clone(),
+                    canonical_repo: c.canonical_repo.clone(),
+                    day: c.day,
+                    intent_prompts: known.map(|p| p.iter().map(|h| (*h).to_owned()).collect()),
+                    record_id: (*record_id).to_owned(),
+                })
+            })
+            .collect(),
+        insight_ids: (r.insight_ids.iter())
+            .filter(|id| insights.iter().any(|i| i.id == **id))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// `NocturneProposalBodySchema`.
+fn body(r: &Routed, score: Option<&DecisionScore>) -> Value {
+    let edits = |edits: &[Edit]| -> Vec<Value> {
+        let part = |edit: &Edit| match edit {
+            Edit::Append { text } => json!({"old": "", "new": text}),
+            Edit::Replace { anchor, with } => json!({"old": anchor, "new": with}),
+        };
+        edits.iter().map(part).collect()
+    };
+    // The file it is; none for a handoff's scope.
+    let path = match &r.destination {
+        Destination::Repo { .. } | Destination::Personal { .. } => Some(r.destination.target()),
+        Destination::RepoScope { .. } | Destination::PersonalScope { .. } => None,
+    };
+    let mut body = json!({
+        "rationale": r.rationale,
+        "to": {
+            "scope": r.audience,
+            "path": path,
+            "destination": r.destination.to_string(),
+        },
+        "edits": edits(&r.edits),
+        "additional_files": r.additional_files.iter().map(|f| json!({
+            "path": f.destination.target(),
+            "destination": f.destination.to_string(),
+            "edits": edits(&f.edits),
+            "fit": f.fit,
+        })).collect::<Vec<_>>(),
+        "grounding": r.grounding,
+        "weight": r.weight.value(),
+        "budget_tokens": r.budget_tokens.0,
+        "fit": r.fit,
+        "handoff": r.handoff,
+        "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
+            "name": r.skill,
+            "references": r.references,
+        })),
+    });
+    if let Some(score) = score {
+        body["decision_score"] = json!(score);
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::tests::{entry, facts, insight};
+
+    #[test]
+    fn each_insight_without_a_change_says_why() {
+        let entries = vec![entry("a1", "alice", "2026-12-10", None)];
+        let insights = ["skipped", "silent", "failed", "unread", "never"];
+        let run = facts(
+            entries,
+            insights.iter().map(|id| insight(id, &["a1"])).collect(),
+        );
+        let id = |id: &str| InsightId(id.into());
+        let scope = |insights: &[&str], outcome| CuratedScope {
+            key: "k".into(),
+            insights: insights.iter().map(|i| id(i)).collect(),
+            receipts: Vec::new(),
+            outcome: Some(outcome),
+        };
+        let skipped = Skipped {
+            insight_id: id("skipped"),
+            category: SkipReason::AlreadyCovered,
+            detail: "AGENTS.md states it".into(),
+        };
+        let scopes = [
+            scope(
+                &["skipped", "silent"],
+                ScopeOutcome::Done {
+                    skipped: vec![skipped],
+                },
+            ),
+            scope(
+                &["failed"],
+                ScopeOutcome::Failed {
+                    reason: "timed_out".into(),
+                },
+            ),
+            scope(
+                &["unread"],
+                ScopeOutcome::Abstained {
+                    reason: "no_access".into(),
+                },
+            ),
+        ];
+        let said: Vec<_> = decisions(&run, &scopes, &BTreeMap::new())
+            .into_iter()
+            .map(|d| match d {
+                Decision::NoChange {
+                    insight_id,
+                    reason,
+                    category,
+                } => (insight_id.0, reason, category),
+                Decision::Change(change) => panic!("{change:?}"),
+            })
+            .collect();
+        let none = |id: &str, reason: &str| (id.to_owned(), reason.to_owned(), None);
+        assert_eq!(
+            said,
+            [
+                (
+                    "skipped".into(),
+                    "AGENTS.md states it".into(),
+                    Some(SkipReason::AlreadyCovered)
+                ),
+                none("silent", "The curator proposed no change for it"),
+                none(
+                    "failed",
+                    "The curator stopped before proposing a change (timed out)"
+                ),
+                none(
+                    "unread",
+                    "The repository could not be read (no access), so no change was proposed"
+                ),
+            ]
+        );
+    }
+}

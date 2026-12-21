@@ -90,19 +90,17 @@ export const nocturneCore = {
       commands: parsed<Wire.RunCommand[]>(step.commands),
     };
   },
-  corpusEvaluate: (input: Wire.CorpusRequest) =>
-    parsed<Wire.CorpusAnswer[]>(napi.corpusEvaluate(JSON.stringify(input))),
-  weigh: (input: Wire.WeightInputs) =>
-    parsed<Wire.WeighAnswer>(napi.weigh(JSON.stringify(input))),
-  eligibility: (input: Wire.EligibilityRequest) =>
-    parsed<Wire.Eligibility>(napi.eligibility(JSON.stringify(input))),
-  evidenceFiles: (input: Wire.EvidenceInput) =>
-    parsed<Wire.EvidenceOutput>(napi.evidenceFiles(JSON.stringify(input))),
-  /** A scope's brief insights in the agent's order, and the text of `INDEX.md`. */
-  curatorBrief: <T extends Wire.InsightIndexFacts>(insights: T[]) =>
-    parsed<{ insights: T[]; index: string }>(
-      napi.curatorBrief(JSON.stringify(insights)),
+  curatorPlan: (request: Wire.PlanRequest, teamPeople: number) =>
+    parsed<Wire.Plan>(napi.curatorPlan(JSON.stringify(request), teamPeople)),
+  /** What still stands of a restored scope's feedback, given every label. */
+  standingFeedback: (labels: Wire.Label[], held: Wire.ScopeFeedback) =>
+    parsed<Wire.ScopeFeedback>(
+      napi.standingFeedback(JSON.stringify(labels), JSON.stringify(held)),
     ),
+  scopeEvidence: (request: Wire.ScopeEvidenceRequest) =>
+    parsed<Wire.ScopeEvidence>(napi.scopeEvidence(JSON.stringify(request))),
+  curatorDecisions: (request: Wire.DecisionsRequest) =>
+    parsed<Wire.Decision[]>(napi.curatorDecisions(JSON.stringify(request))),
   checkoutIndex: (input: Wire.CheckoutIndexRequest) =>
     parsed<Wire.CheckoutIndex>(napi.checkoutIndex(JSON.stringify(input))),
   /** One step of a Curator tool call: its answer, or the facts it needs first. */

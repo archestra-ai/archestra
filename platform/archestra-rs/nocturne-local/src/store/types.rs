@@ -1,6 +1,7 @@
 //! What the store reads and writes, as the page reads it: the shapes of `shared/nocturne.ts`,
 //! with dates as ISO 8601 strings. Nothing here is specific to one database.
 
+pub use nocturne_core::feedback::LabelTarget;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -410,22 +411,6 @@ pub enum LabelValue {
     Bad,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LabelTarget {
-    Insight,
-    Proposal,
-}
-
-impl LabelTarget {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Insight => "insight",
-            Self::Proposal => "proposal",
-        }
-    }
-}
-
 /// `NocturneLabelWithTargetSchema`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -434,42 +419,6 @@ pub struct LabelWithTarget {
     pub label: Label,
     pub target_type: LabelTarget,
     pub target_id: String,
-}
-
-/// A piece an item cited when it was labeled, as the label keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LabeledPiece {
-    pub user_id: String,
-    pub piece_key: String,
-    /// The prompts behind the item's entries of the piece, each `<user>:<prompt hash>`; none
-    /// when an entry of it names no prompt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent_prompts: Option<Vec<String>>,
-}
-
-/// What the person said `bad` to, for the Curator: the cloud's `forCuratorScope` row.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BadLabel {
-    pub target_type: LabelTarget,
-    pub target_id: String,
-    pub feedback: String,
-    /// The repository the item was of when labeled; none for none or several.
-    pub canonical_repo: Option<String>,
-    /// The pieces it cited when labeled.
-    pub pieces: Vec<LabeledPiece>,
-    pub labeled_at: String,
-    /// The proposal's kind, path or handoff target, scope, intent key and fingerprint; none for
-    /// an insight or a proposal since gone.
-    pub change_kind: Option<String>,
-    pub target: Option<String>,
-    pub scope: Option<String>,
-    pub intent_key: Option<String>,
-    pub fingerprint: Option<String>,
-    /// The other files of a multi-file setup.
-    pub additional_targets: Vec<String>,
-    /// The insight's text; none for a proposal or an insight since gone.
-    pub insight_what: Option<String>,
 }
 
 /// A proposal the person applied and has not undone: the local `merged_proposals`.
@@ -559,25 +508,6 @@ pub struct Citation {
     pub canonical_repo: Option<String>,
     pub day: String,
     pub record_id: Option<String>,
-}
-
-/// What a run writes for one routed proposal.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NewProposal {
-    pub change_kind: String,
-    /// `personal` or `team`.
-    pub scope: String,
-    pub repo: Option<String>,
-    pub target: String,
-    /// `NocturneProposalBodySchema`.
-    pub body: Value,
-    pub sessions_n: i64,
-    pub sessions_m: i64,
-    pub citations: Vec<Citation>,
-    pub fingerprint: String,
-    pub intent_key: String,
-    /// The stored ids of the insights it was made from.
-    pub insight_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

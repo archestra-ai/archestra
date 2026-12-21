@@ -5,17 +5,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nocturne_core::Audience;
-use nocturne_core::fit::Edit;
-use nocturne_core::sink::{ChangeKind, Destination};
-use serde_json::{Value, json};
-
-use crate::host::Proposal;
-use crate::local::OWNER;
-use crate::pipeline::kind_name;
 use crate::store::types::{
-    Citation, EntryRef, InsightQuote, NewInsight, NewProposal, NewRecord, NoChange, StoredProblem,
-    StoredTask,
+    EntryRef, InsightQuote, NewInsight, NewRecord, StoredProblem, StoredTask,
 };
 use crate::store::{Store, StoreError};
 use nocturne_core::decisions::Triage;
@@ -33,8 +24,6 @@ pub(crate) struct Writer {
     target: RunStore,
     /// A mined piece's record, by the piece's index in the run.
     records: BTreeMap<usize, String>,
-    /// A cited piece's record, by its key (the session id).
-    pieces: BTreeMap<String, String>,
 }
 
 /// One mined piece as the writer stores it.
@@ -62,7 +51,6 @@ impl Writer {
         Self {
             target,
             records: BTreeMap::new(),
-            pieces: BTreeMap::new(),
         }
     }
 
@@ -116,8 +104,7 @@ impl Writer {
             .collect();
         let ids = self.target.store.put_records(&rows)?;
         for (m, id) in mined.iter().zip(ids) {
-            self.records.insert(m.index, id.clone());
-            self.pieces.insert(m.key.to_owned(), id);
+            self.records.insert(m.index, id);
         }
         Ok(())
     }
@@ -133,13 +120,7 @@ impl Writer {
 
     /// Stores the insights the Grouper left, by the record entries `base` names: an earlier
     /// insight gets only the entries this run added to it.
-    pub fn insights(&mut self, base: &Base, insights: &[RunInsight]) -> Result<(), StoreError> {
-        for entry in &base.entries {
-            if let Some(at) = base.refs.get(&entry.entry.id) {
-                self.pieces
-                    .insert(entry.entry.session.clone(), at.record_id.clone());
-            }
-        }
+    pub fn insights(&self, base: &Base, insights: &[RunInsight]) -> Result<(), StoreError> {
         let rows: Vec<NewInsight> = insights
             .iter()
             .map(|i| NewInsight {
@@ -147,7 +128,7 @@ impl Writer {
                 existing: i.existing,
                 revised: i.revised,
                 what: i.what.clone(),
-                kind: kind_name(i.kind).to_owned(),
+                kind: name_of(&i.kind),
                 description: i.description.clone(),
                 quotes: i
                     .quotes
@@ -173,119 +154,14 @@ impl Writer {
             .collect();
         self.target.store.put_insights(&self.target.run_id, &rows)
     }
-
-    pub fn proposals(&self, proposals: &[Proposal]) -> Result<(), StoreError> {
-        let rows: Vec<NewProposal> = proposals.iter().map(|p| self.proposal(p)).collect();
-        self.target
-            .store
-            .put_proposals(&self.target.run_id, &rows)
-            .map(drop)
-    }
-
-    fn proposal(&self, p: &Proposal) -> NewProposal {
-        let r = &p.routed;
-        NewProposal {
-            change_kind: change_name(r.change).to_owned(),
-            scope: audience_name(r.audience).to_owned(),
-            repo: r.canonical_repo.as_ref().map(|c| c.as_str().to_owned()),
-            target: r.destination.target(),
-            body: body_of(p),
-            sessions_n: i64::try_from(r.support.supporting).unwrap_or(i64::MAX),
-            sessions_m: i64::try_from(r.support.eligible).unwrap_or(i64::MAX),
-            citations: r
-                .citations
-                .iter()
-                .map(|c| Citation {
-                    piece_key: c.piece_key.0.clone(),
-                    user_id: c.owner.0.clone(),
-                    canonical_repo: c.canonical_repo.as_ref().map(|r| r.as_str().to_owned()),
-                    day: c.day.to_string(),
-                    record_id: self.pieces.get(&c.piece_key.0).cloned(),
-                })
-                .collect(),
-            fingerprint: r.fingerprint.0.clone(),
-            intent_key: r.intent_key.0.clone(),
-            insight_ids: r.insight_ids.iter().map(|i| i.0.clone()).collect(),
-        }
-    }
-
-    pub fn no_change(&self, run_insight: &str, why: &NoChange) -> Result<(), StoreError> {
-        self.target.store.set_no_change(run_insight, why)
-    }
 }
 
-/// The scope key a trajectory is stored under: `repo:<host/owner/repo>` or `personal:<owner>`.
-pub(crate) fn scope_key(repo: Option<&nocturne_core::CanonicalRepo>) -> String {
-    repo.map_or_else(
-        || format!("personal:{OWNER}"),
-        |r| format!("repo:{}", r.as_str()),
-    )
-}
-
-pub(crate) fn change_name(change: ChangeKind) -> &'static str {
-    match change {
-        ChangeKind::Rule => "rule",
-        ChangeKind::SkillEdit => "skill_edit",
-        ChangeKind::NewSkill => "new_skill",
-        ChangeKind::Setup => "setup",
-        ChangeKind::Handoff => "handoff",
+/// How serde names a unit variant: a stored column's value.
+pub(crate) fn name_of(value: &impl serde::Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        other => unreachable!("only a unit variant has a name: {other:?}"),
     }
-}
-
-fn audience_name(audience: Audience) -> &'static str {
-    match audience {
-        Audience::Personal => "personal",
-        Audience::Team => "team",
-    }
-}
-
-/// The file a destination is; none for a handoff's scope.
-fn path_of(destination: &Destination) -> Option<String> {
-    match destination {
-        Destination::Repo { path, .. } => Some(path.as_str().to_owned()),
-        Destination::Personal { path, .. } => Some(path.as_str().to_owned()),
-        Destination::RepoScope { .. } | Destination::PersonalScope { .. } => None,
-    }
-}
-
-fn edit_of(edit: &Edit) -> Value {
-    match edit {
-        Edit::Append { text } => json!({"old": "", "new": text}),
-        Edit::Replace { anchor, with } => json!({"old": anchor, "new": with}),
-    }
-}
-
-/// `NocturneProposalBodySchema`, as the cloud's publish step writes it.
-fn body_of(p: &Proposal) -> Value {
-    let r = &p.routed;
-    let mut body = json!({
-        "rationale": r.rationale,
-        "to": {
-            "scope": audience_name(r.audience),
-            "path": path_of(&r.destination),
-            "destination": r.destination.to_string(),
-        },
-        "edits": r.edits.iter().map(edit_of).collect::<Vec<_>>(),
-        "additional_files": r.additional_files.iter().map(|f| json!({
-            "path": f.destination.target(),
-            "destination": f.destination.to_string(),
-            "edits": f.edits.iter().map(edit_of).collect::<Vec<_>>(),
-            "fit": f.fit,
-        })).collect::<Vec<_>>(),
-        "grounding": r.grounding,
-        "weight": r.weight.value(),
-        "budget_tokens": r.budget_tokens.0,
-        "fit": r.fit,
-        "handoff": r.handoff,
-        "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
-            "name": r.skill,
-            "references": r.references,
-        })),
-    });
-    if let (Some(score), Value::Object(body)) = (&p.decision_score, &mut body) {
-        body.insert("decision_score".into(), json!(score));
-    }
-    body
 }
 
 /// The hashes of the prompts at `positions`, sorted; empty unless each is known, so an entry

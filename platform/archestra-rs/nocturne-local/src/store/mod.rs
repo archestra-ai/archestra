@@ -11,13 +11,16 @@ pub mod types;
 
 use std::collections::BTreeSet;
 
+use nocturne_core::corpus::Day;
+use nocturne_core::feedback;
+use nocturne_core::outcome::Change;
+use nocturne_core::plan::CorpusPiece;
 pub use sqlite::SqliteStore;
 use types::{
-    Apply, ApplyState, BadLabel, Discoveries, GrouperHistory, InsightDetail, InsightSummary,
-    LabelTarget, LabelValue, LabelWithTarget, LandedApply, NewInsight, NewProposal, NewRecord,
-    NewRun, NewTurn, NoChange, OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record,
-    RecordSummary, Run, RunEnd, RunProgress, SettingsFields, StoredSettings, Trajectory,
-    TrajectorySummary,
+    Apply, ApplyState, Discoveries, GrouperHistory, InsightDetail, InsightSummary, LabelTarget,
+    LabelValue, LabelWithTarget, LandedApply, NewInsight, NewRecord, NewRun, NewTurn, NoChange,
+    OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record, RecordSummary, Run, RunEnd,
+    RunProgress, SettingsFields, StoredSettings, Trajectory, TrajectorySummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -85,11 +88,7 @@ pub trait Store: Send + Sync {
         outcome: &serde_json::Value,
     ) -> Result<(), StoreError>;
     /// Writes the routed proposals of a run; returns their ids in order.
-    fn put_proposals(
-        &self,
-        run_id: &str,
-        proposals: &[NewProposal],
-    ) -> Result<Vec<String>, StoreError>;
+    fn put_proposals(&self, run_id: &str, proposals: &[Change]) -> Result<Vec<String>, StoreError>;
     fn set_no_change(&self, insight_id: &str, no_change: &NoChange) -> Result<(), StoreError>;
 
     /// Whether the person's handoff of this issue from an earlier run is still pending.
@@ -150,10 +149,12 @@ pub trait Store: Send + Sync {
     fn clear_apply(&self, proposal_id: &str) -> Result<(), StoreError>;
     fn settings(&self) -> Result<StoredSettings, StoreError>;
 
-    // --- What the Curator is told of the person's feedback ----------------------------------
+    // --- What the Curator's plan reads ------------------------------------------------------
 
+    /// The recorded pieces from `since` on.
+    fn corpus_window(&self, since: Day) -> Result<Vec<CorpusPiece>, StoreError>;
     /// Every `bad` label, the newest first.
-    fn bad_labels(&self) -> Result<Vec<BadLabel>, StoreError>;
+    fn bad_labels(&self) -> Result<Vec<feedback::Label>, StoreError>;
     /// Every proposal applied and not undone, the newest first.
     fn landed(&self) -> Result<Vec<LandedApply>, StoreError>;
     fn put_settings(&self, fields: &SettingsFields) -> Result<StoredSettings, StoreError>;

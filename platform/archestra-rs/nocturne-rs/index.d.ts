@@ -18,20 +18,17 @@ export declare function canonicalRepo(inputJson: string): string
  */
 export declare function checkoutIndex(inputJson: string): string
 
-/**
- * `CorpusRequest` JSON to `CorpusAnswer[]` JSON: the corpus of the window, one answer per
- * query, in order.
- */
-export declare function corpusEvaluate(inputJson: string): string
-
 /** The system prompt `nocturne-curator-agent` gets for a scope: `"repo"` or `"personal"`. */
 export declare function curatorAgentSystemPrompt(scope: string): string
 
+/** The `Decision[]` JSON of a `DecisionsRequest` JSON: what the run publishes. */
+export declare function curatorDecisions(requestJson: string): string
+
 /**
- * `{ insights, index }` of a scope's brief insights (`InsightIndexFacts` with `weight` and
- * `budget_tokens`): the insights in the agent's order, and the text of `INDEX.md`.
+ * The `Plan` JSON of a `PlanRequest` JSON: the scopes the Curator goes through, pinned.
+ * `team_people` is `Thresholds::team_people`: the hosted team floor.
  */
-export declare function curatorBrief(insightsJson: string): string
+export declare function curatorPlan(requestJson: string, teamPeople: number): string
 
 /**
  * One step of a Curator tool call: `ToolRequest` JSON to `ToolStep` JSON, the answer with the
@@ -45,16 +42,6 @@ export declare function decisionSpec(): string
 
 /** The `Thresholds` JSON of the pipeline's own numbers. */
 export declare function defaultThresholds(): string
-
-/** The `Eligibility` JSON of an `EligibilityRequest` JSON. */
-export declare function eligibility(inputJson: string, configJson?: string | undefined | null): string
-
-/**
- * The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
- * `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
- * evidence root. Deterministic: the same input renders the same bytes.
- */
-export declare function evidenceFiles(inputJson: string): string
 
 /** A frozen target's hash: the SHA-256 of `text`, lowercase hex (not JSON). */
 export declare function frozenTargetHash(text: string): string
@@ -130,6 +117,9 @@ export interface RunStep {
   commands: string
 }
 
+/** The `ScopeEvidence` JSON of a `ScopeEvidenceRequest` JSON: the files the scope's agent reads. */
+export declare function scopeEvidence(requestJson: string): string
+
 /** `ScoreAskRequest` JSON to `ScoreAsk` JSON: the call that scores a routed proposal. */
 export declare function scoreAsk(requestJson: string): string
 
@@ -148,6 +138,9 @@ export declare function sessionPieces(sessionJson: string): string
  */
 export declare function sinkPath(raw: string, personal: boolean): string | null
 
+/** What still stands of a restored scope's `ScopeFeedback` JSON, given every `Label` JSON. */
+export declare function standingFeedback(labelsJson: string, heldJson: string): string
+
 /**
  * `TriageRequest` JSON to `TriagePlan` JSON: the piece's triage when it needs no call, else
  * the call to make.
@@ -156,6 +149,3 @@ export declare function triagePlan(requestJson: string): string
 
 /** `TriageSettle` JSON to `PieceTriage` JSON: what a planned triage call decides. */
 export declare function triageSettle(settleJson: string): string
-
-/** `WeighAnswer` JSON of a `WeightInputs` JSON: `w(I)` and its token budget `B`. */
-export declare function weigh(inputsJson: string, configJson?: string | undefined | null): string

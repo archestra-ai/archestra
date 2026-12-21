@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use archestra_desktop::connect::desktop::{Check, Checked, Desktop, Location, Services, SignInAsk};
+use archestra_desktop::connect::desktop::{
+    Check, Checked, Desktop, Location, Services, SignInAsk, has_credential,
+};
 
 use super::*;
 
@@ -155,9 +157,37 @@ fn the_claude_sign_in_is_asked_once_and_kept_until_the_setup_is_forgotten() {
     connect(&world, &claude);
     assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
 
+    // The deployment no longer gives the setup it kept (the person signed
+    // the program out and in again): the connect makes a new setup and
+    // forgets the remembered one. The sign-in is the new setup's now, so
+    // it stays, and Claude Desktop's helper still finds it.
+    disconnect(&world, &claude, false);
+    world
+        .mock
+        .answer_refresh_with(StatusCode::GONE, "This setup has ended.");
+    let mut next = world.mock.plan("claude-desktop").expect("a plan is served");
+    next["setupId"] = json!(SECOND_SETUP);
+    next["revokeToken"] = json!(SECOND_TOKEN);
+    world.mock.set_plan("claude-desktop", next);
+    connect(&world, &claude);
+    assert_eq!(
+        receipt::load(&world.computer.home(), "claude-desktop")
+            .expect("a readable receipt")
+            .map(|receipt| receipt.setup_id)
+            .as_deref(),
+        Some(SECOND_SETUP)
+    );
+    assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
+    assert!(has_credential(&world.computer.home(), &world.mock.base_url));
+
     // The setup ends for good: its Claude sign-in goes with it, and the
     // next connect asks again.
     disconnect(&world, &claude, true);
+    assert!(!has_credential(
+        &world.computer.home(),
+        &world.mock.base_url
+    ));
     connect(&world, &claude);
     assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 2);
+    assert!(has_credential(&world.computer.home(), &world.mock.base_url));
 }

@@ -285,8 +285,17 @@ pub fn forget_remembered(
         tracing::warn!(%error, "what a context remembers of a client could not be deleted");
     }
     // The Claude subscription that Claude Desktop's setup kept for a
-    // connect again, unless the client is connected with this setup now.
-    if !connected {
+    // connect again goes with it, unless the client is connected to the
+    // same deployment now: a new setup took the place of the remembered
+    // one, and uses that sign-in.
+    let in_use = receipt::load(home, client_id)
+        .ok()
+        .flatten()
+        .is_some_and(|receipt| {
+            super::remote::origin_of(&receipt.base_url)
+                == super::remote::origin_of(&remembered.base_url)
+        });
+    if !in_use {
         super::desktop::secret::forget(home, client_id, &remembered.base_url);
     }
     Some(revoke)

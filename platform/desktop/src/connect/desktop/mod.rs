@@ -169,6 +169,12 @@ impl Services for System {
     }
 }
 
+/// This computer keeps the credential of Claude Desktop's LLM proxy for
+/// `deployment`: what its credential helper prints.
+pub fn has_credential(home: &Path, deployment: &str) -> bool {
+    secret::read(home, &secret::account(deployment)).is_ok_and(|kept| kept.is_some())
+}
+
 /// Opens Claude Desktop for the person, before the other windows: a click
 /// on its line in the menu of the tray icon. One that runs already shows
 /// its window.

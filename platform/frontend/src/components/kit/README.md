@@ -68,7 +68,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Menu` and parts | `menu.tsx` | A dropdown of actions; `MenuItem` `reason` keeps a refused action listed and says why |
 | `Popover` and parts | `popover.tsx` | A floating panel anchored to a trigger |
 | `Tooltip` | `tooltip.tsx` | Secondary facts on hover or focus |
-| `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps), header and footer set apart by space, no rules; the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
+| `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps, `dismissible={false}` while it follows work under way: only its buttons close it), header and footer set apart by space, no rules; the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
 | `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips; without `search` for lists the server can't search (a record's runs). Choice options take a grey `description` and a `hint` (match counts) |
 
 ## Lists
@@ -158,6 +158,12 @@ cross it off here. Most used first.
   embedding notice (`knowledge/_parts/embedding-model-image-support-notice`)
 - Environments: delete with reassign
   (`app/mcp/registry/_parts/delete-environment-dialog`)
+- Git sync pull request progress: the notices and dialogs are kit
+  (`variant="kit"` on `EnvironmentFoldersDialog`, `EnvironmentFoldersProgress`
+  and `GuardrailsDeletionsProgress`); still old inside them: the error notice
+  in `MoveProgress` and the policy diffs in `MovedDocuments`
+  (`app/mcp/registry/_parts/guardrails-move-dialog`): Environments, MCP
+  Registry, Guardrails, Git sync settings
 - MCP settings: create and edit runtime tier
   (`app/settings/mcp/_parts/mcp-runtime-tier-dialog`)
 - Identity providers: each section's body on a sign-in provider's page

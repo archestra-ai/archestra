@@ -13,9 +13,11 @@ import {
   vi,
 } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
+import { useFeature } from "@/lib/config/config.query";
 import { GitSyncSection } from "./git-sync-section";
 
 vi.mock("@/lib/auth/auth.query");
+vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/hooks/use-app-name", () => ({ useAppName: () => "Acme AI" }));
 vi.mock("sonner");
 // The setup flow is the Git sync wizard's own; here only that it opens.
@@ -72,6 +74,9 @@ beforeEach(() => {
   vi.mocked(useHasPermissions).mockReturnValue({ data: true } as ReturnType<
     typeof useHasPermissions
   >);
+  vi.mocked(useFeature).mockImplementation(
+    ((flag: string) => flag === "openappaEnabled") as never,
+  );
   navigation.search = new URLSearchParams();
   navigation.replace = vi.fn(() => {
     navigation.search = new URLSearchParams();
@@ -214,4 +219,57 @@ test("a server without APPA says whom to ask", async () => {
     await screen.findByText(/Ask your administrator to enable APPA/),
   ).toBeVisible();
   expect(screen.getByText("Disabled")).toBeVisible();
+});
+
+test("the environments' folders pull request shows while it is open, with its progress", async () => {
+  state = {
+    ...state,
+    environmentFolders: {
+      state: "pull_open",
+      changes: ["Creates environments/review for the Review environment."],
+      pull: { number: 18, url: "https://github.com/example/policies/pull/18" },
+      autoMerge: false,
+      checkedAt: "2026-12-15T10:00:00.000Z",
+    },
+  };
+  show();
+  expect(
+    await screen.findByText("Environments' guardrails are updating"),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Pull request #18 on the policy repository waits for someone to review and merge it.",
+    ),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Environments' folders on the policy repository",
+  });
+  expect(dialog).toHaveTextContent("#18");
+  expect(dialog).toHaveTextContent(
+    "It waits for someone to review and merge it",
+  );
+});
+
+test("environment folders that could not be updated say why", async () => {
+  state = {
+    ...state,
+    environmentFolders: {
+      state: "unavailable",
+      changes: [],
+      detail: "The App can't write to environments/.",
+      autoMerge: true,
+      checkedAt: "2026-12-15T10:00:00.000Z",
+    },
+  };
+  show();
+  expect(
+    await screen.findByText("Environment folders could not be updated"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("The App can't write to environments/."),
+  ).toBeVisible();
+  expect(
+    screen.queryByText("Environments' guardrails are updating"),
+  ).toBeNull();
 });

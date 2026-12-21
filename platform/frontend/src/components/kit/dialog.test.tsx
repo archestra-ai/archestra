@@ -18,6 +18,30 @@ describe("Dialog", () => {
     const dialog = screen.getByRole("dialog", { name: "Rename key" });
     expect(dialog).toHaveAccessibleDescription("Apps keep working.");
   });
+
+  it("closes on Esc, unless it is not dismissible", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const { rerender } = render(
+      <Dialog
+        open
+        onOpenChange={onOpenChange}
+        title="Saving"
+        dismissible={false}
+      >
+        Body
+      </Dialog>,
+    );
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    rerender(
+      <Dialog open onOpenChange={onOpenChange} title="Saving">
+        Body
+      </Dialog>,
+    );
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });
 
 describe("ConfirmDialog", () => {

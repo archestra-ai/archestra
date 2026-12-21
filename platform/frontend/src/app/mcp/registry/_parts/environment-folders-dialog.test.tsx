@@ -109,3 +109,84 @@ describe("EnvironmentFoldersProgress", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe("kit variant, for the next pages", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useFeature).mockReturnValue(true);
+  });
+
+  it("asks before a rename, with the kit's dialog and buttons", async () => {
+    folders(OPEN);
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <EnvironmentFoldersDialog
+        open
+        variant="kit"
+        from="Public"
+        name="Public tools"
+        preview={{
+          delivery: "pull_request",
+          outcome: "moves",
+          changes: [
+            "Renames environments/public to environments/public-tools.",
+          ],
+          documents: [],
+        }}
+        run={{ state: "idle" }}
+        onCancel={onCancel}
+        onConfirm={onConfirm}
+        onDone={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Rename Public to Public tools?",
+    });
+    expect(dialog).toHaveAttribute("data-kit");
+    expect(dialog).toHaveTextContent(
+      "Renames environments/public to environments/public-tools.",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Rename environment" }),
+    );
+    expect(onConfirm).toHaveBeenCalledOnce();
+    // Before it is confirmed, Escape cancels it.
+    await user.keyboard("{Escape}");
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  it("follows the pull request once saved, and Escape leaves it open", async () => {
+    folders(OPEN);
+    const onDone = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <EnvironmentFoldersDialog
+        open
+        variant="kit"
+        name="Review"
+        preview={undefined}
+        run={{ state: "saved", before: "2026-12-15T09:00:00.000Z" }}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        onDone={onDone}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Creating Review" });
+    expect(dialog).toHaveTextContent("Review created");
+    expect(dialog).toHaveTextContent("#18");
+    await user.keyboard("{Escape}");
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("draws the notice above the environments with the kit", () => {
+    folders(OPEN);
+    render(<EnvironmentFoldersProgress variant="kit" />);
+    expect(
+      screen
+        .getByText("Environments' guardrails are updating")
+        .closest("[data-slot=notice]"),
+    ).toHaveAttribute("data-kit");
+  });
+});

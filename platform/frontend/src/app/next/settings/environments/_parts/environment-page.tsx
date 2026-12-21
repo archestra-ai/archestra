@@ -4,6 +4,10 @@ import { MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { DeleteEnvironmentDialog } from "@/app/mcp/registry/_parts/delete-environment-dialog";
 import {
+  EnvironmentFoldersDialog,
+  type EnvironmentFoldersRun,
+} from "@/app/mcp/registry/_parts/environment-folders-dialog";
+import {
   buildEditorNetworkPolicy,
   resolveEditorDraftPolicy,
   resolveNetworkPolicyUpdate,
@@ -49,6 +53,11 @@ import {
 } from "@/lib/environment.query";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter, useSearchParams } from "@/lib/navigation";
+import {
+  type EnvironmentFoldersPreview,
+  useAppaGithubSync,
+  useCheckEnvironmentFolders,
+} from "@/lib/openappa-github-sync.query";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -161,6 +170,30 @@ export function EnvironmentPage({
   );
   const [saving, setSaving] = useState(false);
 
+  // Under Git sync, a new environment or a new name changes the
+  // environments' folders on the policy repository: the save waits for the
+  // dialog that shows that pull request, and follows it once confirmed.
+  const guardrails = useFeature("openappaEnabled") === true;
+  const sync = useAppaGithubSync({ enabled: guardrails });
+  const syncing = guardrails && !!sync.data?.enabled && !!sync.data.source;
+  const checkFolders = useCheckEnvironmentFolders();
+  const [checkingFolders, setCheckingFolders] = useState(false);
+  const [folders, setFolders] = useState<FoldersFlow | null>(null);
+  // The folders being read: an answer for a save cancelled since is dropped.
+  const asking = useRef(0);
+  // What the restart confirmation saves once it is confirmed.
+  const afterSave = useRef<SaveFollowUp | undefined>(undefined);
+  const ranFolders = (run: EnvironmentFoldersRun) =>
+    setFolders((current) => (current ? { ...current, run } : current));
+  /** Once saved: the folders are looked at a moment after, so what the status says now is from before it. */
+  const followFolders = async () => {
+    const known = await sync.refetch();
+    ranFolders({
+      state: "saved",
+      before: known.data?.environmentFolders?.checkedAt ?? null,
+    });
+  };
+
   const enforcementUnavailable =
     capabilities?.networkPolicy.enforcementStatus === "verified-not-enforced";
   const baselineLoaded =
@@ -211,12 +244,29 @@ export function EnvironmentPage({
 
   const handleCreate = async () => {
     setTried(true);
-    if (problem || create.isPending) return;
+    if (problem || create.isPending || folders) return;
+    // A new environment's folder is the same starter files for every one:
+    // under Git sync its save starts at once, and the dialog follows it.
+    if (syncing) {
+      setFolders({ name: trimmedName, preview: undefined, run: SAVING });
+      try {
+        // The dialog says how it went: no toast says it over it.
+        const created = await create.mutateAsync({ ...body(), quiet: true });
+        if (!created) throw new Error(SAVE_FAILED);
+        setFolders((current) =>
+          current ? { ...current, created: created.id } : current,
+        );
+        await followFolders();
+      } catch (error) {
+        ranFolders({ state: "failed", reason: reasonOf(error) });
+      }
+      return;
+    }
     const created = await create.mutateAsync(body());
     if (created) router.push(environmentHref(created.id));
   };
 
-  const doSave = async () => {
+  const doSave = async (after?: SaveFollowUp) => {
     if (saving) return;
     setSaving(true);
     try {
@@ -233,26 +283,82 @@ export function EnvironmentPage({
               ? await update.mutateAsync({
                   id: environment.id,
                   body: { ...rest, labels },
+                  // Followed in the folders' dialog, which says how it went.
+                  ...(after ? { quiet: true } : {}),
                 })
               : null;
-        if (!result) return;
+        if (!result) {
+          after?.onFailed(SAVE_FAILED);
+          return;
+        }
       }
       setEdits({});
       setRevision((current) => current + 1);
       setPermissionsDirty(false);
       setTried(false);
       setConfirmRestart(false);
-    } catch {
-      // The request's own toast says what failed; the edits stay.
+      await after?.onSaved();
+    } catch (error) {
+      // The request's own toast says what failed, or the folders' dialog
+      // does; the edits stay.
+      after?.onFailed(reasonOf(error));
+      if (after) setConfirmRestart(false);
     } finally {
       setSaving(false);
     }
   };
+  const proceed = (after?: SaveFollowUp) => {
+    if (willRestart) {
+      afterSave.current = after;
+      setConfirmRestart(true);
+    } else void doSave(after);
+  };
+  /** Saves, with the folders' dialog following the save. */
+  const saveFollowed = () => {
+    ranFolders(SAVING);
+    proceed({
+      onSaved: followFolders,
+      onFailed: (reason) => ranFolders({ state: "failed", reason }),
+    });
+  };
   const handleSave = () => {
     setTried(true);
-    if (problem || saving || changes.length === 0) return;
-    if (willRestart) setConfirmRestart(true);
-    else void doSave();
+    if (problem || saving || checkingFolders || changes.length === 0) return;
+    if (
+      !guardrails ||
+      mode !== "edit" ||
+      !environment ||
+      trimmedName === environment.name
+    ) {
+      proceed();
+      return;
+    }
+    // What a rename writes on the policy repository is shown before it.
+    // Under Git sync the dialog opens at once and says it once it is read;
+    // where it is not known to be on, the save is held until it is read,
+    // and one that writes nothing there is saved straight away.
+    const turn = ++asking.current;
+    const flow = { from: environment.name, name: trimmedName };
+    if (syncing) setFolders({ ...flow, preview: undefined, run: IDLE });
+    else setCheckingFolders(true);
+    checkFolders({ environmentId: environment.id, name: trimmedName })
+      .then(
+        (preview) => {
+          if (asking.current !== turn) return;
+          if (preview && (syncing || preview.outcome === "moves"))
+            setFolders({ ...flow, preview, run: IDLE });
+          else {
+            setFolders(null);
+            proceed();
+          }
+        },
+        () => {
+          if (asking.current !== turn) return;
+          setFolders(null);
+          proceed();
+        },
+      )
+      .finally(() => setCheckingFolders(false));
   };
   const discard = () => {
     setEdits({});
@@ -604,7 +710,7 @@ export function EnvironmentPage({
           <SaveBar
             create={{ label: "Add environment", cancelHref: ENVIRONMENTS_HREF }}
             problem={tried ? problem : null}
-            saving={create.isPending}
+            saving={create.isPending || folders !== null}
             onSave={() => void handleCreate()}
           />
         ) : (
@@ -612,7 +718,7 @@ export function EnvironmentPage({
             <SaveBar
               changes={changes}
               problem={tried ? problem : null}
-              saving={saving}
+              saving={saving || checkingFolders}
               onDiscard={discard}
               onSave={handleSave}
             />
@@ -623,14 +729,45 @@ export function EnvironmentPage({
       {environment && (
         <ConfirmDialog
           open={confirmRestart}
-          onOpenChange={setConfirmRestart}
+          onOpenChange={(open) => {
+            setConfirmRestart(open);
+            if (open || !afterSave.current) return;
+            // The folders' dialog waits again for its own confirmation.
+            afterSave.current = undefined;
+            ranFolders(IDLE);
+          }}
           variant="primary"
           title={`Restart ${serverCount(environment.assignedCatalogCount)} now?`}
           description="They move to the new namespace, so each one restarts as the change saves."
           confirmLabel="Save and restart"
           pendingLabel="Saving…"
           isPending={saving}
-          onConfirm={() => void doSave()}
+          onConfirm={() => {
+            const after = afterSave.current;
+            afterSave.current = undefined;
+            void doSave(after);
+          }}
+        />
+      )}
+      {folders && (
+        <EnvironmentFoldersDialog
+          open
+          variant="kit"
+          {...(folders.from !== undefined ? { from: folders.from } : {})}
+          name={folders.name}
+          preview={folders.preview}
+          run={folders.run}
+          onCancel={() => {
+            asking.current += 1;
+            setFolders(null);
+          }}
+          onConfirm={saveFollowed}
+          onDone={() => {
+            setFolders(null);
+            // A new environment opens on its own page once it is made.
+            if (folders.created && folders.run.state !== "failed")
+              router.push(environmentHref(folders.created));
+          }}
         />
       )}
       {environment && confirmDelete && (
@@ -647,6 +784,33 @@ export function EnvironmentPage({
 }
 
 // === Internal helpers
+
+/** The folders' dialog, for a new environment or a rename under Git sync. */
+type FoldersFlow = {
+  /** The name before a rename; absent for a new environment. */
+  from?: string;
+  /** The name it is saved under. */
+  name: string;
+  /** What the save writes there; absent while it is read, or for a new one. */
+  preview: EnvironmentFoldersPreview | undefined;
+  run: EnvironmentFoldersRun;
+  /** The new environment, once it is made. */
+  created?: string;
+};
+
+/** What a save the folders' dialog follows reports to it. */
+type SaveFollowUp = {
+  onSaved: () => void | Promise<void>;
+  onFailed: (reason: string) => void;
+};
+
+const IDLE: EnvironmentFoldersRun = { state: "idle" };
+const SAVING: EnvironmentFoldersRun = { state: "saving" };
+const SAVE_FAILED = "The environment could not be saved";
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : SAVE_FAILED;
+}
 
 type Draft = EgressDraft & {
   name: string;

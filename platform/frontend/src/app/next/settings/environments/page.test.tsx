@@ -11,6 +11,7 @@ import {
   useUpdateEnvironmentResourceDefaults,
 } from "@/lib/environment.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -28,15 +29,24 @@ vi.mock("@/lib/environment.query", () => ({
   useK8sCapabilities: vi.fn(),
   useUpdateEnvironmentResourceDefaults: vi.fn(),
 }));
+vi.mock("@/lib/openappa-github-sync.query", () => ({
+  useAppaGithubSync: vi.fn(),
+}));
 vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 // The reassign flow has tests of its own; here only that Delete opens it.
-vi.mock("@/app/mcp/registry/_parts/delete-environment-dialog", () => ({
-  DeleteEnvironmentDialog: ({ target }: { target: { name: string } }) => (
-    <div role="dialog">{`Delete ${target.name}`}</div>
-  ),
-}));
+vi.mock(
+  "@/app/mcp/registry/_parts/delete-environment-dialog",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/app/mcp/registry/_parts/delete-environment-dialog")
+    >()),
+    DeleteEnvironmentDialog: ({ target }: { target: { name: string } }) => (
+      <div role="dialog">{`Delete ${target.name}`}</div>
+    ),
+  }),
+);
 
 const replace = vi.fn();
 const push = vi.fn();
@@ -129,6 +139,9 @@ beforeEach(() => {
   vi.mocked(useK8sCapabilities).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useK8sCapabilities>);
+  vi.mocked(useAppaGithubSync).mockReturnValue({
+    data: undefined,
+  } as unknown as ReturnType<typeof useAppaGithubSync>);
   vi.mocked(useBulkDeleteEnvironments).mockReturnValue({
     mutate: vi.fn(),
     isPending: false,
@@ -241,5 +254,78 @@ describe("Settings → Environments", () => {
     );
     await user.click(screen.getByRole("menuitem", { name: /Delete/ }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Delete Production");
+  });
+
+  test("under Git sync, the environments' folders pull request shows above the list while it is open", async () => {
+    const user = userEvent.setup();
+    setEnvironments([environment({})]);
+    vi.mocked(useFeature).mockImplementation(
+      ((flag: string) => flag === "openappaEnabled") as never,
+    );
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: {
+        environmentFolders: {
+          state: "pull_open",
+          changes: [],
+          pull: { number: 18, url: "https://github.com/acme/policies/pull/18" },
+          autoMerge: true,
+          mergeHeld: "a required review is missing",
+          checkedAt: "2026-12-15T10:00:00.000Z",
+        },
+      },
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+    render(<NextEnvironmentsPage />);
+    expect(
+      screen.getByText("Environments' guardrails are updating"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Pull request #18 did not merge by itself: a required review is missing.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Show progress" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Environments' folders on the policy repository",
+    });
+    expect(dialog).toHaveTextContent("#18");
+    expect(dialog).toHaveTextContent(
+      "The pull request did not merge by itself: a required review is missing.",
+    );
+  });
+
+  test("without an open pull request, or without Guardrails, there is no folders notice", () => {
+    setEnvironments([environment({})]);
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: {
+        environmentFolders: {
+          state: "pull_open",
+          changes: [],
+          pull: { number: 18, url: "https://github.com/acme/policies/pull/18" },
+          autoMerge: true,
+          checkedAt: "2026-12-15T10:00:00.000Z",
+        },
+      },
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+    const { rerender } = render(<NextEnvironmentsPage />);
+    expect(
+      screen.queryByText("Environments' guardrails are updating"),
+    ).toBeNull();
+    vi.mocked(useFeature).mockImplementation(
+      ((flag: string) => flag === "openappaEnabled") as never,
+    );
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: {
+        environmentFolders: {
+          state: "current",
+          changes: [],
+          autoMerge: true,
+          checkedAt: "2026-12-15T10:00:00.000Z",
+        },
+      },
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+    rerender(<NextEnvironmentsPage />);
+    expect(
+      screen.queryByText("Environments' guardrails are updating"),
+    ).toBeNull();
   });
 });

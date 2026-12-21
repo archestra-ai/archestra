@@ -18,6 +18,7 @@ import {
   ENVIRONMENT_EDIT_PARAM,
   ENVIRONMENT_SECTION_PARAM,
 } from "@/app/mcp/registry/_parts/environment-edit-link";
+import { EnvironmentFoldersProgress } from "@/app/mcp/registry/_parts/environment-folders-dialog";
 import { formatPolicySummary } from "@/app/mcp/registry/_parts/environment-policy-summary";
 import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
@@ -326,6 +327,9 @@ export default function NextEnvironmentsPage() {
         }
       />
       <div className={cn(PAGE_COLUMN_CLASS, "space-y-3")}>
+        {/* Under Git sync, the pull request that brings the environments'
+            folders in line, while it is open. */}
+        <EnvironmentFoldersProgress variant="kit" />
         {capabilities?.networkPolicy?.enforcementStatus ===
           "verified-not-enforced" && (
           <Notice tone="warning" title="Network rules aren't enforced">

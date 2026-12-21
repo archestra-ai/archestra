@@ -40,6 +40,11 @@ type DialogProps = {
   onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void;
   /** Leave out the corner close button; Esc, outside click and the footer still close. */
   hideClose?: boolean;
+  /**
+   * `false` keeps Esc and a click outside from closing it, for a dialog that
+   * follows work under way: only its own buttons close it.
+   */
+  dismissible?: boolean;
 };
 
 /**
@@ -63,6 +68,7 @@ function Dialog({
   fixedHeight = false,
   onSubmit,
   hideClose = false,
+  dismissible = true,
 }: DialogProps) {
   // Dialogs here open from state, not a Radix trigger, so Radix has nothing
   // to return focus to on close and focus drops to <body>. Capture the opener
@@ -118,6 +124,13 @@ function Dialog({
             event.preventDefault();
             if (openerRef.current?.isConnected) openerRef.current.focus();
           }}
+          {...(dismissible
+            ? {}
+            : {
+                onEscapeKeyDown: (event: KeyboardEvent) =>
+                  event.preventDefault(),
+                onInteractOutside: (event: Event) => event.preventDefault(),
+              })}
           className={cn(
             "fixed top-[50%] left-[50%] z-50 flex max-h-[85dvh] w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col overflow-hidden rounded-lg border bg-background shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
             sizeClass[size],

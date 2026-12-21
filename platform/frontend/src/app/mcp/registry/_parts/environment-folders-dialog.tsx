@@ -1,9 +1,12 @@
 "use client";
 
 import { FolderGit2, LoaderCircle } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { ActionNotice } from "@/app/openappa/_parts/action-notice";
 import { GitSourceNotice } from "@/components/git/git-source-card";
+import { Button as KitButton } from "@/components/kit/button";
+import { Dialog as KitDialog } from "@/components/kit/dialog";
+import { Notice } from "@/components/kit/notice";
 import { ProgressRow } from "@/components/progress-row";
 import {
   StandardDialog,
@@ -45,6 +48,7 @@ export function EnvironmentFoldersDialog({
   onCancel,
   onConfirm,
   onDone,
+  variant = "default",
 }: {
   open: boolean;
   /** The environment's name now, for a rename; absent for a new one. */
@@ -63,6 +67,8 @@ export function EnvironmentFoldersDialog({
   onConfirm: () => void;
   /** Closed once the environment is saved, or its save failed. */
   onDone: () => void;
+  /** `kit` draws the dialog and its buttons with the kit, for `/next` pages. */
+  variant?: "default" | "kit";
 }) {
   const started = run.state !== "idle";
   const saved = run.state === "saved";
@@ -94,14 +100,130 @@ export function EnvironmentFoldersDialog({
   // new environment's, saved at once without a preview, opens one.
   const writes = preview ? preview.outcome === "moves" : started;
 
+  const onOpenChange = (next: boolean) => {
+    if (next || run.state === "saving") return;
+    if (started) onDone();
+    else onCancel();
+  };
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!started && preview) onConfirm();
+  };
+  const doneLabel = finished && run.state !== "failed" ? "Done" : "Close";
+  const confirmLabel = deleting
+    ? "Delete environment"
+    : renaming
+      ? "Rename environment"
+      : "Create environment";
+  const body = (
+    <div className="space-y-4">
+      {started ? (
+        <ul className="space-y-2.5" aria-live="polite">
+          <ProgressRow
+            state={
+              run.state === "failed"
+                ? "failed"
+                : run.state === "saving"
+                  ? "running"
+                  : "done"
+            }
+          >
+            <span>
+              {deleting
+                ? run.state === "failed"
+                  ? `${name} was not deleted: ${run.reason}`
+                  : run.state === "saving"
+                    ? `Deleting ${name}…`
+                    : `${name} deleted`
+                : run.state === "failed"
+                  ? renaming
+                    ? `${from} keeps its name: ${run.reason}`
+                    : `${name} was not created: ${run.reason}`
+                  : run.state === "saving"
+                    ? renaming
+                      ? `Renaming ${from} to ${name}…`
+                      : `Creating ${name}…`
+                    : renaming
+                      ? `${from} renamed to ${name}`
+                      : `${name} created`}
+            </span>
+          </ProgressRow>
+          {!writes ? null : saved ? (
+            <FolderRows folders={looked ? (folders ?? null) : null} />
+          ) : run.state === "saving" ? (
+            <ProgressRow state="waiting">
+              <span>Opening the pull request on the policy repository</span>
+            </ProgressRow>
+          ) : null}
+        </ul>
+      ) : null}
+      {started && writes && saved && !finished ? (
+        <ClosesSafelyHint what="Environment guardrails" />
+      ) : null}
+      {started ? null : (
+        <>
+          {deleting?.details}
+          <FoldersAsked
+            preview={preview}
+            writes={writes}
+            name={name}
+            intro={
+              deleting
+                ? `${name}'s folder on the policy repository goes with it. Deleting it opens a pull request that removes the folder.`
+                : "Each environment has a folder on the policy repository. Saving opens a pull request that brings the folders in line."
+            }
+            autoMerge={autoMerge}
+          />
+        </>
+      )}
+    </div>
+  );
+
+  if (variant === "kit")
+    return (
+      <KitDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title={title}
+        size="lg"
+        // Once confirmed, only its own buttons end it: a click beside it or
+        // Escape would lose the progress by accident.
+        dismissible={!started}
+        onSubmit={onSubmit}
+        footer={
+          started ? (
+            <KitButton
+              type="button"
+              variant="primary"
+              onClick={onDone}
+              disabled={run.state === "saving"}
+            >
+              {doneLabel}
+            </KitButton>
+          ) : (
+            <>
+              <KitButton type="button" onClick={onCancel}>
+                Cancel
+              </KitButton>
+              <KitButton
+                type="submit"
+                variant={deleting ? "destructive" : "primary"}
+                disabled={!preview}
+              >
+                {confirmLabel}
+              </KitButton>
+            </>
+          )
+        }
+      >
+        {body}
+      </KitDialog>
+    );
+
   return (
     <StandardFormDialog
       open={open}
-      onOpenChange={(next) => {
-        if (next || run.state === "saving") return;
-        if (started) onDone();
-        else onCancel();
-      }}
+      onOpenChange={onOpenChange}
       title={title}
       size="medium"
       // Once confirmed, only its own buttons end it: a click beside it or
@@ -109,10 +231,7 @@ export function EnvironmentFoldersDialog({
       preventCloseOnInteractOutside={started}
       preventCloseOnEscape={started}
       headerClassName="pr-10"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!started && preview) onConfirm();
-      }}
+      onSubmit={onSubmit}
       footer={
         started ? (
           <Button
@@ -120,7 +239,7 @@ export function EnvironmentFoldersDialog({
             onClick={onDone}
             disabled={run.state === "saving"}
           >
-            {finished && run.state !== "failed" ? "Done" : "Close"}
+            {doneLabel}
           </Button>
         ) : (
           <>
@@ -132,77 +251,13 @@ export function EnvironmentFoldersDialog({
               variant={deleting ? "destructive" : "default"}
               disabled={!preview}
             >
-              {deleting
-                ? "Delete environment"
-                : renaming
-                  ? "Rename environment"
-                  : "Create environment"}
+              {confirmLabel}
             </Button>
           </>
         )
       }
     >
-      <div className="space-y-4">
-        {started ? (
-          <ul className="space-y-2.5" aria-live="polite">
-            <ProgressRow
-              state={
-                run.state === "failed"
-                  ? "failed"
-                  : run.state === "saving"
-                    ? "running"
-                    : "done"
-              }
-            >
-              <span>
-                {deleting
-                  ? run.state === "failed"
-                    ? `${name} was not deleted: ${run.reason}`
-                    : run.state === "saving"
-                      ? `Deleting ${name}…`
-                      : `${name} deleted`
-                  : run.state === "failed"
-                    ? renaming
-                      ? `${from} keeps its name: ${run.reason}`
-                      : `${name} was not created: ${run.reason}`
-                    : run.state === "saving"
-                      ? renaming
-                        ? `Renaming ${from} to ${name}…`
-                        : `Creating ${name}…`
-                      : renaming
-                        ? `${from} renamed to ${name}`
-                        : `${name} created`}
-              </span>
-            </ProgressRow>
-            {!writes ? null : saved ? (
-              <FolderRows folders={looked ? (folders ?? null) : null} />
-            ) : run.state === "saving" ? (
-              <ProgressRow state="waiting">
-                <span>Opening the pull request on the policy repository</span>
-              </ProgressRow>
-            ) : null}
-          </ul>
-        ) : null}
-        {started && writes && saved && !finished ? (
-          <ClosesSafelyHint what="Environment guardrails" />
-        ) : null}
-        {started ? null : (
-          <>
-            {deleting?.details}
-            <FoldersAsked
-              preview={preview}
-              writes={writes}
-              name={name}
-              intro={
-                deleting
-                  ? `${name}'s folder on the policy repository goes with it. Deleting it opens a pull request that removes the folder.`
-                  : "Each environment has a folder on the policy repository. Saving opens a pull request that brings the folders in line."
-              }
-              autoMerge={autoMerge}
-            />
-          </>
-        )}
-      </div>
+      {body}
     </StandardFormDialog>
   );
 }
@@ -271,9 +326,12 @@ export function useEnvironmentFoldersPending(): boolean {
  */
 export function EnvironmentFoldersProgress({
   inCard = false,
+  variant = "default",
 }: {
   /** Inside the Git sync settings card, lined up with its text. */
   inCard?: boolean;
+  /** `kit` draws the notice and its dialog with the kit, for `/next` pages. */
+  variant?: "default" | "kit";
 } = {}) {
   const guardrails = useFeature("openappaEnabled") === true;
   const [open, setOpen] = useState(false);
@@ -284,18 +342,65 @@ export function EnvironmentFoldersProgress({
   const folders = guardrails ? sync.data?.environmentFolders : undefined;
   const pending = folders?.state === "pull_open" && !!folders.pull;
   if (!folders || (!pending && !open)) return null;
+  const title = "Environments' guardrails are updating";
+  const text =
+    pending && folders.pull
+      ? folders.mergeHeld
+        ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
+        : folders.autoMerge
+          ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
+          : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`
+      : null;
+  const dialogTitle = "Environments' folders on the policy repository";
+  const rows = (
+    <ul className="space-y-2.5" aria-live="polite">
+      <FolderRows folders={folders} />
+    </ul>
+  );
+
+  if (variant === "kit")
+    return (
+      <>
+        {text !== null && (
+          <Notice
+            tone="info"
+            icon={<FolderGit2 aria-hidden />}
+            title={title}
+            action={
+              <KitButton type="button" onClick={() => setOpen(true)}>
+                Show progress
+              </KitButton>
+            }
+          >
+            {text}
+          </Notice>
+        )}
+        <KitDialog
+          open={open}
+          onOpenChange={setOpen}
+          title={dialogTitle}
+          size="lg"
+          footer={
+            <KitButton
+              type="button"
+              variant="primary"
+              onClick={() => setOpen(false)}
+            >
+              {pending ? "Close" : "Done"}
+            </KitButton>
+          }
+        >
+          {rows}
+        </KitDialog>
+      </>
+    );
+
   const notice =
-    pending && folders.pull ? (
+    text !== null ? (
       <ActionNotice
         icon={<FolderGit2 aria-hidden />}
-        title="Environments' guardrails are updating"
-        text={
-          folders.mergeHeld
-            ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
-            : folders.autoMerge
-              ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
-              : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`
-        }
+        title={title}
+        text={text}
         action={{ label: "Show progress", onClick: () => setOpen(true) }}
       />
     ) : null;
@@ -305,7 +410,7 @@ export function EnvironmentFoldersProgress({
       <StandardDialog
         open={open}
         onOpenChange={setOpen}
-        title="Environments' folders on the policy repository"
+        title={dialogTitle}
         size="medium"
         headerClassName="pr-10"
         footer={
@@ -314,9 +419,7 @@ export function EnvironmentFoldersProgress({
           </Button>
         }
       >
-        <ul className="space-y-2.5" aria-live="polite">
-          <FolderRows folders={folders} />
-        </ul>
+        {rows}
       </StandardDialog>
     </>
   );

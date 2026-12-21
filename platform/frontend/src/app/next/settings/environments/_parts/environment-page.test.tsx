@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -10,6 +10,10 @@ import {
   useUpdateEnvironment,
 } from "@/lib/environment.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import {
+  useAppaGithubSync,
+  useCheckEnvironmentFolders,
+} from "@/lib/openappa-github-sync.query";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -36,14 +40,25 @@ vi.mock("@/components/resource-access-section", () => ({
   ResourceAccessSection: () => null,
 }));
 vi.mock("@/components/agent-labels", () => ({ ProfileLabels: () => null }));
-vi.mock("@/app/mcp/registry/_parts/delete-environment-dialog", () => ({
-  DeleteEnvironmentDialog: () => null,
+vi.mock(
+  "@/app/mcp/registry/_parts/delete-environment-dialog",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/app/mcp/registry/_parts/delete-environment-dialog")
+    >()),
+    DeleteEnvironmentDialog: () => null,
+  }),
+);
+vi.mock("@/lib/openappa-github-sync.query", () => ({
+  useAppaGithubSync: vi.fn(),
+  useCheckEnvironmentFolders: vi.fn(),
 }));
 
 const push = vi.fn();
 const create = vi.fn();
 const update = vi.fn();
 const updateDefault = vi.fn();
+const check = vi.fn();
 
 const environment: EnvironmentWithAssignedCount = {
   id: "env-1",
@@ -97,6 +112,12 @@ beforeEach(() => {
   vi.mocked(useK8sCapabilities).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useK8sCapabilities>);
+  vi.mocked(useAppaGithubSync).mockReturnValue({
+    data: undefined,
+    refetch: vi.fn(),
+  } as unknown as ReturnType<typeof useAppaGithubSync>);
+  vi.mocked(useCheckEnvironmentFolders).mockReturnValue(check);
+  check.mockResolvedValue(null);
   create.mockResolvedValue({ id: "new-id", name: "QA" });
   update.mockResolvedValue({ id: "env-1" });
   updateDefault.mockResolvedValue({});
@@ -199,5 +220,210 @@ describe("Environment page", () => {
       allowedDomains: [],
       allowedCidrs: [],
     });
+  });
+});
+
+describe("Environment folders under Git sync", () => {
+  const PULL = { number: 18, url: "https://github.com/acme/policies/pull/18" };
+  const OPEN = {
+    state: "pull_open" as const,
+    changes: [],
+    pull: PULL,
+    autoMerge: true,
+    checkedAt: "2026-12-15T10:00:00.000Z",
+  };
+
+  /** Guardrails on, Git sync on; the folders were last looked at before the save. */
+  function gitSync() {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "environmentNamespaces"
+        ? ["prod", "staging"]
+        : name === "openappaEnabled") as never);
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: {
+        enabled: true,
+        source: { repo: "acme/policies" },
+        environmentFolders: OPEN,
+      },
+      refetch: vi.fn().mockResolvedValue({
+        data: {
+          environmentFolders: {
+            ...OPEN,
+            checkedAt: "2026-12-15T09:00:00.000Z",
+          },
+        },
+      }),
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+  }
+
+  test("New: creates at once with no preview, follows its folder's pull request, then opens the environment", async () => {
+    gitSync();
+    const user = userEvent.setup();
+    render(<EnvironmentPage />);
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "QA");
+    await user.click(screen.getByRole("button", { name: "Add environment" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Creating QA" });
+    expect(check).not.toHaveBeenCalled();
+    // The dialog says it was created: no toast says it over it.
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "QA", quiet: true }),
+    );
+    await waitFor(() => expect(dialog).toHaveTextContent("QA created"));
+    expect(dialog).toHaveTextContent("#18");
+    expect(dialog).toHaveTextContent(
+      "Waiting for its checks, then it merges by itself",
+    );
+    expect(dialog).toHaveTextContent(
+      "You can close this window. Environment guardrails keep updating in the background.",
+    );
+    // Only its own buttons close it while the pull request is open.
+    await user.keyboard("{Escape}");
+    expect(push).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog)
+        .getAllByRole("button", { name: "Close" })
+        .find((button) => button.textContent === "Close") as HTMLElement,
+    );
+    expect(push).toHaveBeenCalledWith("/next/settings/environments/new-id");
+  });
+
+  test("New: a failed create says why, and closing keeps the page", async () => {
+    gitSync();
+    create.mockRejectedValue(new Error("An environment named QA exists"));
+    const user = userEvent.setup();
+    render(<EnvironmentPage />);
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "QA");
+    await user.click(screen.getByRole("button", { name: "Add environment" }));
+    const dialog = await screen.findByRole("dialog", { name: "Creating QA" });
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent(
+        "QA was not created: An environment named QA exists",
+      ),
+    );
+    await user.click(
+      within(dialog)
+        .getAllByRole("button", { name: "Close" })
+        .find((button) => button.textContent === "Close") as HTMLElement,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("QA");
+  });
+
+  test("a rename shows the folders' pull request before it saves, then follows it", async () => {
+    gitSync();
+    check.mockResolvedValue({
+      delivery: "pull_request",
+      outcome: "moves",
+      changes: [
+        "Renames environments/production to environments/production-eu: the environment is named Production EU now.",
+      ],
+      documents: [],
+    });
+    const user = userEvent.setup();
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, assignedCatalogCount: 0 }}
+      />,
+    );
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Production EU");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const asked = await screen.findByRole("dialog", {
+      name: "Rename Production to Production EU?",
+    });
+    expect(check).toHaveBeenCalledWith({
+      environmentId: "env-1",
+      name: "Production EU",
+    });
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(
+        "Renames environments/production to environments/production-eu",
+      ),
+    );
+    expect(asked).toHaveTextContent(
+      "Each environment has a folder on the policy repository. Saving opens a pull request that brings the folders in line. It merges by itself once its checks pass.",
+    );
+    // Nothing is saved until it is confirmed.
+    expect(update).not.toHaveBeenCalled();
+
+    await user.click(
+      within(asked).getByRole("button", { name: "Rename environment" }),
+    );
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "env-1",
+          body: expect.objectContaining({ name: "Production EU" }),
+          quiet: true,
+        }),
+      ),
+    );
+    const running = await screen.findByRole("dialog", {
+      name: "Renaming Production to Production EU",
+    });
+    await waitFor(() =>
+      expect(running).toHaveTextContent("Production renamed to Production EU"),
+    );
+    expect(running).toHaveTextContent("#18");
+  });
+
+  test("a rename cancelled in the folders' dialog saves nothing", async () => {
+    gitSync();
+    check.mockResolvedValue({
+      delivery: "pull_request",
+      outcome: "moves",
+      changes: [],
+      documents: [],
+    });
+    const user = userEvent.setup();
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, assignedCatalogCount: 0 }}
+      />,
+    );
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Staging");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const asked = await screen.findByRole("dialog", {
+      name: "Rename Production to Staging?",
+    });
+    await user.click(within(asked).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test("where Git sync is off, a rename that changes no folder saves straight away", async () => {
+    vi.mocked(useFeature).mockImplementation(((name: string) =>
+      name === "environmentNamespaces"
+        ? []
+        : name === "openappaEnabled") as never);
+    check.mockResolvedValue({
+      delivery: "policy",
+      outcome: "none",
+      changes: [],
+      documents: [],
+    });
+    const user = userEvent.setup();
+    render(
+      <EnvironmentPage
+        environment={{ ...environment, assignedCatalogCount: 0 }}
+      />,
+    );
+    const name = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Staging");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        id: "env-1",
+        body: expect.objectContaining({ name: "Staging" }),
+      }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

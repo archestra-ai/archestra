@@ -21,6 +21,7 @@ import {
   bulkRemoveCopy,
   bulkRemoveKindOf,
 } from "@/app/mcp/registry/_parts/desktop-mcp-install";
+import { GuardrailsDeletionsProgress } from "@/app/mcp/registry/_parts/guardrails-change-progress";
 import { McpCapabilityBadges } from "@/app/mcp/registry/_parts/mcp-capability-badges";
 import { mcpRegistryInstallPriority } from "@/app/mcp/registry/_parts/mcp-registry-visibility";
 import { McpServerAttentionList } from "@/app/mcp/registry/_parts/mcp-server-attention-list";
@@ -806,6 +807,9 @@ function McpRegistry() {
           "flex min-h-0 flex-1 flex-col gap-8 pt-8",
         )}
       >
+        {/* A deleted server's rules leave the policy repository in a pull
+            request; the server has no page left to follow it on. */}
+        <GuardrailsDeletionsProgress variant="kit" />
         <FilterBar
           search={{
             value: search,

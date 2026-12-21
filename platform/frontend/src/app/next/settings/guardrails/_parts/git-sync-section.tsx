@@ -8,6 +8,7 @@ import {
 } from "@archestra/shared";
 import { Clock, ExternalLink, GitBranch, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { EnvironmentFoldersProgress } from "@/app/mcp/registry/_parts/environment-folders-dialog";
 import { FinishSetupNotice } from "@/app/next/openappa/_parts/sync-notice";
 import {
   appaGitHost,
@@ -281,6 +282,7 @@ function SourceCard({
   return (
     <div className="flex flex-col gap-3">
       {connected && pieces && <FinishSetupNotice pieces={pieces} />}
+      {connected && <EnvironmentFoldersProgress variant="kit" />}
       {syncError && (
         <Notice tone="error" title="Could not sync policy">
           {syncError}
@@ -297,6 +299,11 @@ function SourceCard({
         >
           {(filesRefused ? UNEXPLAINED_REFUSAL : data.templateFiles?.detail) ??
             "Try again at the next sync."}
+        </Notice>
+      )}
+      {connected && data.environmentFolders?.state === "unavailable" && (
+        <Notice tone="warning" title="Environment folders could not be updated">
+          {data.environmentFolders.detail ?? "Try again at the next sync."}
         </Notice>
       )}
       <Card className="space-y-4 @container">

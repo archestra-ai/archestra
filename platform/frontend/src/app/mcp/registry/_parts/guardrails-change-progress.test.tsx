@@ -157,6 +157,52 @@ describe("GuardrailsDeletionsProgress", () => {
     expect(dialog).toHaveTextContent("Pull request #21");
   });
 
+  it("on the next registry, draws the same notice and progress with the kit", async () => {
+    const deleting = {
+      state: "opened" as const,
+      pullRequest: PULL,
+      held: "a required review is missing",
+      change: { kind: "delete" as const, from: "notes", to: "Launch" },
+    };
+    vi.mocked(useServerRulesDeletions).mockReturnValue({
+      data: [{ catalogId: "gone-1", progress: deleting }],
+    } as ReturnType<typeof useServerRulesDeletions>);
+    progress(deleting);
+    render(<GuardrailsDeletionsProgress variant="kit" />);
+
+    const notice = screen
+      .getByText("notes's Guardrails rules are being deleted")
+      .closest("[data-slot=notice]");
+    expect(notice).toHaveAttribute("data-kit");
+    expect(notice).toHaveTextContent(
+      "Pull request #21 did not merge by itself: a required review is missing.",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show progress" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Deleting notes" });
+    expect(dialog).toHaveAttribute("data-kit");
+    expect(dialog).toHaveTextContent("notes deleted");
+    expect(dialog).toHaveTextContent(
+      "The pull request did not merge by itself: a required review is missing.",
+    );
+  });
+
+  it("on the next registry, leaves no row for a deletion that is no longer on its way", () => {
+    const applied = {
+      state: "applied" as const,
+      pullRequest: PULL,
+      change: { kind: "delete" as const, from: "notes", to: "Launch" },
+    };
+    vi.mocked(useServerRulesDeletions).mockReturnValue({
+      data: [{ catalogId: "gone-1", progress: applied }],
+    } as ReturnType<typeof useServerRulesDeletions>);
+    progress(applied);
+    const { container } = render(<GuardrailsDeletionsProgress variant="kit" />);
+    expect(container.firstElementChild).toBeEmptyDOMElement();
+    expect(container.firstElementChild).toHaveClass("empty:hidden");
+  });
+
   it("shows nothing when no deletion's pull request is on its way", () => {
     vi.mocked(useServerRulesDeletions).mockReturnValue({
       data: [],

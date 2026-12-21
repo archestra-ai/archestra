@@ -1,6 +1,7 @@
 "use client";
 
 import { ExternalLink, ListChecks, LockKeyhole } from "lucide-react";
+import { EnvironmentFoldersProgress } from "@/app/mcp/registry/_parts/environment-folders-dialog";
 import { appaGitHost } from "@/app/openappa/_parts/appa-git-host";
 import {
   type FinishSetupPieces,
@@ -23,9 +24,20 @@ import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
  * Where the Git sync that owns the policy stands, when it asks for
  * something: a setup that still waits (Finish setup), or a failed sync.
  * `healthy` also shows a sync that is fine, as a quiet notice that the
- * repository owns the policy.
+ * repository owns the policy. Under it, while it is open, the pull request
+ * that brings the environments' folders in line, with its progress.
  */
 export function SyncNotice({ healthy = false }: { healthy?: boolean }) {
+  return (
+    // Nothing to say leaves nothing on the page, not an empty row.
+    <div className="flex flex-col gap-2 empty:hidden">
+      <SyncStateNotice healthy={healthy} />
+      <EnvironmentFoldersProgress variant="kit" />
+    </div>
+  );
+}
+
+function SyncStateNotice({ healthy }: { healthy: boolean }) {
   const { data } = useAppaGithubSync();
   const pieces = useFinishSetupPieces();
   const failed = useSyncFailureShown();

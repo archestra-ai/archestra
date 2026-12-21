@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Checkbox } from "@/components/kit/checkbox";
 import { Chip } from "@/components/kit/chip";
@@ -58,7 +59,6 @@ import { isProviderApiKeyId } from "@/components/provider-key-filter-select";
 import { formatProviderKeySummary } from "@/components/provider-key-mappings-field";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
 import { serializeAccess } from "@/components/resource-access-params";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import {
   useHasPermissions,

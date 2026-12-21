@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentIcon } from "@/components/agent-icon";
 import { AssignedRoles } from "@/components/assigned-roles";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -49,7 +50,6 @@ import { Tooltip } from "@/components/kit/tooltip";
 import { Truncate } from "@/components/kit/truncate";
 import Link from "@/components/link";
 import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   useHasPermissions,
   useScopedCapabilities,

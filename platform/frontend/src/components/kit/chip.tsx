@@ -101,6 +101,7 @@ function Chip({
       {dot && (
         <span
           aria-hidden
+          data-kit
           data-slot="chip-dot"
           className={cn(
             "size-1.5 shrink-0 rounded-full",
@@ -115,6 +116,7 @@ function Chip({
 
   return (
     <span
+      data-kit
       data-slot="chip"
       data-tone={tone}
       data-size={resolvedSize}

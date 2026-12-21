@@ -28,7 +28,7 @@ vi.mock("@/lib/environment.query", () => ({
   useK8sCapabilities: vi.fn(),
   useUpdateEnvironmentResourceDefaults: vi.fn(),
 }));
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 // The reassign flow has tests of its own; here only that Delete opens it.

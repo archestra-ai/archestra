@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils/tailwind";
 function Steps({ className, ...props }: React.ComponentProps<"ol">) {
   return (
     <ol
+      data-kit
       data-slot="steps"
       className={cn("flex flex-col", className)}
       {...props}
@@ -34,6 +35,7 @@ function Step({
   const spoken = done ? `Step ${number}, done: ` : `Step ${number}: `;
   return (
     <li
+      data-kit
       data-slot="step"
       data-done={done || undefined}
       className={cn("group/step relative flex gap-3 pb-6 last:pb-0", className)}
@@ -82,6 +84,7 @@ function Stepper({
 }) {
   return (
     <ol
+      data-kit
       data-slot="stepper"
       aria-label="Steps"
       className={cn("@container flex min-w-0 items-center gap-2", className)}

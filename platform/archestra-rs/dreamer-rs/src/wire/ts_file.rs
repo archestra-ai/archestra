@@ -5,13 +5,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use dreamer_core::checkout::{CheckoutIndex, Lookup};
+use dreamer_core::decisions::{
+    DecisionScore, DecisionSpec, PieceTriage, ReviewKey, ScoreAsk, ScoreSettle, TriagePlan,
+    TriageRequest, TriageSettle,
+};
 use dreamer_core::eligibility::Eligibility;
 use dreamer_core::evidence::{EvidenceInput, EvidenceOutput};
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{LanesInput, LanesOutcome};
+use dreamer_core::later_edit::BlameCheck;
 use dreamer_core::person::PersonAlias;
 use dreamer_core::weight::WeightInputs;
-use dreamer_core::{Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session};
+use dreamer_core::{
+    Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session, TriagePolicy,
+};
 use dreamer_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
     ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
@@ -80,6 +87,7 @@ fn generate() -> String {
     // those another one declares.
     d.visit::<Session>();
     d.visit::<MinerPlan>();
+    d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();
     d.visit::<EntryOrigin>();
     d.visit::<LanesRequest>();
@@ -97,6 +105,7 @@ fn generate() -> String {
     d.visit::<SinkResolveOutcome>();
     d.visit::<SinkSubmitRequest>();
     d.visit::<SinkSubmitAnswer>();
+    d.visit::<BlameCheck>();
     d.visit::<CheckoutIndexRequest>();
     d.visit::<CheckoutIndex>();
     d.visit::<CheckoutBasePathRequest>();
@@ -107,6 +116,18 @@ fn generate() -> String {
     d.visit::<ApplyEditsRequest>();
     d.visit::<ApplyEditsOutcome>();
     d.visit::<PersonAlias>();
+    d.visit::<DecisionSpec>();
+    d.visit::<AnswersRequest>();
+    d.visit::<AnswersOutcome>();
+    d.visit::<TriageRequest>();
+    d.visit::<TriagePlan>();
+    d.visit::<TriageSettle>();
+    d.visit::<PieceTriage>();
+    d.visit::<ScoreAskRequest>();
+    d.visit::<ScoreAsk>();
+    d.visit::<ScoreSettle>();
+    d.visit::<DecisionScore>();
+    d.visit::<ReviewKey<String>>();
     // The curator agent: stdin, stdout and the socket's frames the backend reads.
     d.visit::<CuratorInput>();
     d.visit::<CuratorOutput>();

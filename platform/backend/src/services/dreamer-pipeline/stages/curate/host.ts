@@ -1,11 +1,9 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type {
-  DreamerCuratorHostResult,
-  DreamerCuratorScopeOutcome,
-} from "@archestra/shared/dreamer";
+import type { DreamerCuratorHostResult } from "@archestra/shared/dreamer";
 import logger from "@/logging";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
 import DreamerTrajectoryModel from "@/models/dreamer-trajectory";
+import type { DreamerCuratorKeptOutcome } from "@/types/dreamer";
 import { replyOf } from "../../../dreamer-curator-agent";
 import type {
   AskedTurn,
@@ -19,7 +17,12 @@ import { errorName } from "../../../dreamer-run-support";
 import { dreamerCore, wireEdit } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage } from "../../run/state";
-import { FrozenBases, GroundingFacts, type ScopeCheckout } from "./checkout";
+import {
+  CheckoutBlame,
+  FrozenBases,
+  GroundingFacts,
+  type ScopeCheckout,
+} from "./checkout";
 import { withEvidence } from "./evidence";
 import { standingLanded } from "./landed";
 import {
@@ -46,6 +49,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   private readonly personal: Record<string, Wire.PersonalInventory>;
   private readonly bases: FrozenBases;
   private readonly grounding: GroundingFacts;
+  private readonly blame: CheckoutBlame | null;
   private citedWithEvidence: Record<string, Wire.LivePiece> | undefined;
   /** Null once the trajectory's logging stopped. */
   private trajectoryId: string | null;
@@ -73,6 +77,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       scope.owners.flatMap((owner) => progress.setups[owner].frozen),
     );
     this.grounding = new GroundingFacts(repo, run.runId);
+    this.blame = repo ? new CheckoutBlame(repo) : null;
     this.trajectoryId = params.trajectoryId;
   }
 
@@ -134,7 +139,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   /** Record how the scope's agent ended; failing, stop logging. */
-  async logOutcome(outcome: DreamerCuratorScopeOutcome): Promise<void> {
+  async logOutcome(outcome: DreamerCuratorKeptOutcome): Promise<void> {
     await this.logging((trajectoryId) =>
       DreamerTrajectoryModel.setOutcome({ trajectoryId, outcome }),
     );
@@ -250,6 +255,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           context_cap_tokens: outcome.resolved.context_cap_tokens,
           remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
           remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
+          ...this.baseMtime(outcome.resolved.destination, base),
         };
       } else {
         result = { status: "abstain", reason: describe(outcome.abstain) };
@@ -338,6 +344,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           team_people: this.params.scope.teamPeople,
         });
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
+        // `outcome.ledger` is the scratch ledger: the scope keeps it only with
+        // an accepted receipt, so a draft blame turns away leaves no edit.
+        const edited =
+          outcome.later_edit && this.blame
+            ? await this.blame.check(outcome.later_edit)
+            : null;
+        if (edited) return reject(describe(edited));
 
         const { routed } = outcome;
         // A handoff takes no ledger room, so only its issue keeps a run
@@ -345,6 +358,20 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         if (routed.change === "handoff" && this.handedOffInRun(routed)) {
           return reject(
             "this run already handed this problem off to the same owner: hand off a different problem or owner, or nothing",
+          );
+        }
+        // A person's issue is theirs in every repository, its fingerprint is
+        // not: a pending handoff of it from another one is the same handoff.
+        if (
+          routed.change === "handoff" &&
+          routed.audience === "personal" &&
+          (await dreamerFeedback.hasPendingPersonalHandoff({
+            organizationId: this.params.run.organizationId,
+            intentKey: routed.intent_key,
+          }))
+        ) {
+          return reject(
+            "this person's handoff of this problem from an earlier run is still pending: hand off a different problem, or nothing",
           );
         }
         if (await this.proposedBefore(routed)) {
@@ -396,6 +423,22 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     return text === undefined
       ? { status: "abstain", reason: BASE_CHANGED }
       : { ...result, base_text: text };
+  }
+
+  /**
+   * When a person's existing file last changed on their computer, pinned
+   * with its text: a hint for the agent, never a reason to turn a draft away.
+   */
+  private baseMtime(
+    destination: Wire.Destination,
+    base: Wire.Base,
+  ): { base_mtime?: string } {
+    if (base.state !== "existing" || destination.kind !== "personal") return {};
+    const at =
+      this.params.progress.setups[destination.owner]?.modified?.[
+        destination.path
+      ];
+    return at === undefined ? {} : { base_mtime: at };
   }
 
   private receipt(tool: Receipt["tool"], call: HostToolCall) {
@@ -560,6 +603,8 @@ function sinkTargetOf(
         : noOwner;
     case "personal_rule":
       return owner ? { kind: "personal_rule", owner } : noOwner;
+    case "personal_handoff":
+      return owner ? { kind: "personal_handoff", owner } : noOwner;
     case "repo_handoff":
       return inRepo
         ? { kind: "repo_handoff", repo: inRepo }

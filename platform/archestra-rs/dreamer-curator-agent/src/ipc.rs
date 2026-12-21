@@ -86,6 +86,16 @@ pub struct CuratorInput {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub repo_skill_names: Vec<String>,
+    /// The organization's steering, frozen when the run started. Untrusted text: focus and
+    /// preserve guidance, never a rule the sink checks.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub org_instructions: Option<String>,
+    /// A personal scope's only: its owner's own steering, frozen with the organization's.
+    /// Never set for a repository scope, whose brief is shared.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub personal_instructions: Option<String>,
     pub system_prompt: String,
     pub model: String,
     #[serde(default = "default_max_turns")]
@@ -339,6 +349,9 @@ pub enum TargetRef {
     PersonalRule,
     /// A handoff for the repository's team: no file.
     RepoHandoff,
+    /// A handoff for one person alone: no file. The host fills in the owner like a personal
+    /// target's.
+    PersonalHandoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +380,12 @@ pub enum ResolveTargetResult {
         remaining_budget_tokens: u32,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
         remaining_growth_tokens: u32,
+        /// A personal file's only, when its person's program sent it: when the file last
+        /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
+        /// after the evidence, never a reason to reject.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        base_mtime: Option<String>,
     },
     /// A handoff target: a scope, with no file to edit.
     ResolvedScope {

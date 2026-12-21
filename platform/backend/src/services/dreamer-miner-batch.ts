@@ -26,6 +26,7 @@ import {
 import { uuidv7 } from "@/utils/uuid";
 import { resolveModel } from "./dreamer-pipeline/run/calls";
 import { pool } from "./dreamer-pipeline/run/pool";
+import { MINER_CONCURRENCY } from "./dreamer-pipeline/stages/mine";
 import { errorName } from "./dreamer-run-support";
 
 /**
@@ -66,8 +67,10 @@ export async function startMinerBatch(params: {
   sessions: string[];
   /** The run's: planning a session may write its evidence. */
   lease: DreamerRunLease;
+  /** The worker shuts down: planning makes no further triage call. */
+  signal: AbortSignal;
 }): Promise<MinerBatchState | null> {
-  const { organizationId, sessions, lease } = params;
+  const { organizationId, sessions, lease, signal } = params;
   if (sessions.length === 0) return null;
   if (!(await getDreamerSettings(organizationId)).minerBatch) return null;
   const miner = await resolveModel(organizationId, "miner");
@@ -104,12 +107,26 @@ export async function startMinerBatch(params: {
     slots: [],
     deletes: [],
   };
+  // Sessions are planned a few at a time (each may wait on triage calls),
+  // and noted in the run's order.
+  const plans: Array<Awaited<ReturnType<typeof requestsOf>>> = [];
+  await pool({
+    items: sessions.map((codingSessionId, index) => ({
+      codingSessionId,
+      index,
+    })),
+    limit: PLAN_CONCURRENCY,
+    signal,
+    fn: async ({ codingSessionId, index }, itemSignal) => {
+      plans[index] = await requestsOf(codingSessionId, lease, itemSignal);
+    },
+  });
   const planned: PlannedRequest[] = [];
-  for (const codingSessionId of sessions) {
-    const plan = await requestsOf(codingSessionId, lease);
+  sessions.forEach((codingSessionId, index) => {
+    const plan = plans[index];
     if (plan?.finished) batch.finished[codingSessionId] = plan.finished;
     planned.push(...noteRequests(batch, codingSessionId, plan?.requests ?? []));
-  }
+  });
   // Sessions already reviewed in full are kept, so the Miner's own calls
   // do not read them again.
   if (planned.length === 0 && Object.keys(batch.finished).length === 0) {
@@ -320,6 +337,11 @@ export async function deleteOrphanMinerBatches(
 
 // === internal ===
 
+/**
+ * Sessions planned at once when a batch starts, as many as the Miner's own
+ * calls review: each may wait on its pieces' triage calls.
+ */
+const PLAN_CONCURRENCY = MINER_CONCURRENCY;
 /** Requests and prompt characters of one batch (the API takes up to 200 MB). */
 const MAX_BATCH_REQUESTS = 5_000;
 const MAX_BATCH_CHARS = 64 * 1024 * 1024;
@@ -779,7 +801,11 @@ class Step {
     }
     const planned: PlannedRequest[] = [];
     for (const [codingSessionId, pieces] of wanted) {
-      const plan = await requestsOf(codingSessionId, this.params.lease);
+      const plan = await requestsOf(
+        codingSessionId,
+        this.params.lease,
+        this.params.signal,
+      );
       const requests = (plan?.requests ?? []).filter((request) =>
         pieces.has(request.pieceKey),
       );
@@ -810,7 +836,13 @@ class Step {
     for (const [codingSessionId, ids] of bySession) {
       const now = new Map(
         (
-          (await requestsOf(codingSessionId, this.params.lease))?.requests ?? []
+          (
+            await requestsOf(
+              codingSessionId,
+              this.params.lease,
+              this.params.signal,
+            )
+          )?.requests ?? []
         ).map((request) => [request.pieceKey, request]),
       );
       for (const customId of ids) {
@@ -930,6 +962,7 @@ class Step {
         outcomes = await applyMinerAnswers({
           codingSessionId,
           lease: this.params.lease,
+          signal: this.params.signal,
           answers: given.map(({ customId, text }) => ({
             pieceKey: batch.requests[customId].pieceKey,
             inputHash: batch.requests[customId].inputHash,
@@ -938,7 +971,9 @@ class Step {
           })),
         });
       } catch (error) {
-        if (error instanceof DreamerLostClaim) throw error;
+        if (this.params.signal.aborted || error instanceof DreamerLostClaim) {
+          throw error;
+        }
         // As the Miner's own calls skip a session that fails: they review
         // it after the stage, and count it.
         logger.warn(
@@ -1191,11 +1226,12 @@ function ownershipOf(
 async function requestsOf(
   codingSessionId: string,
   lease: DreamerRunLease,
+  signal: AbortSignal,
 ): Promise<Awaited<ReturnType<typeof minerRequests>> | null> {
   try {
-    return await minerRequests(codingSessionId, lease);
+    return await minerRequests(codingSessionId, lease, signal);
   } catch (error) {
-    if (error instanceof DreamerLostClaim) throw error;
+    if (signal.aborted || error instanceof DreamerLostClaim) throw error;
     // The Miner's own calls go through it after the stage, and count it.
     logger.warn(
       { codingSessionId, errorName: errorName(error) },

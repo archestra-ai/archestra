@@ -54,6 +54,14 @@ assert.deepEqual(
   JSON.parse(dreamer.minerPlan(pieceJson, null, JSON.stringify(plan.checkpoint))),
   { plan: "up_to_date" },
 );
+// Under raised thresholds the piece is too short, unless a triage screens pieces first.
+const raised = JSON.stringify({ min_prompts: 3 });
+assert.equal(JSON.parse(dreamer.minerPlan(pieceJson, raised, null)).plan, "too_short");
+assert.equal(JSON.parse(dreamer.minerPlan(pieceJson, raised, null, "off")).plan, "too_short");
+assert.equal(JSON.parse(dreamer.minerPlan(pieceJson, raised, null, "active")).plan, "fresh");
+assert.throws(() => dreamer.minerPlan(pieceJson, raised, null, "on"), {
+  code: "ARCHESTRA_DREAMER_INVALID_INPUT",
+});
 
 // A piece whose one prompt is the session's third: only U2 is its label.
 const minedPiece = JSON.stringify({
@@ -295,6 +303,7 @@ const context = {
     b1: live("bob", "2026-12-14"),
   },
   insights: { "i-1": ["a1", "a2", "b1"] },
+  insight_problems: { "i-1": ["b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
   batch_budget_tokens: 600,
@@ -346,6 +355,27 @@ const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, rece
 assert.equal(ungrounded.rejected.code, "no_grounding");
 assert.deepEqual(ungrounded.ledger, ledger);
 assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
+
+// --- Later edits: blame's porcelain of a routed draft's lines
+const blamed = `${"a".repeat(40)} 1 1 1\ncommitter-time 1772411400\nfilename AGENTS.md\n\trule\n`;
+const laterEdit = (evidence_day, porcelain) =>
+  JSON.parse(
+    dreamer.laterEditCheck(
+      JSON.stringify({ evidence_day, shallow: [], blames: [{ path: "AGENTS.md", porcelain }] }),
+    ),
+  );
+assert.equal(laterEdit("2026-03-01", blamed).code, "touched_lines_edited_after_evidence");
+assert.equal(laterEdit("2026-03-02", blamed), null);
+assert.equal(laterEdit("2026-01-01", null), null);
+// A host that does not say which pieces hold problems is refused, not trusted.
+const { insight_problems: _, ...unknownProblems } = context;
+assert.throws(
+  () =>
+    dreamer.sinkResolve(
+      JSON.stringify({ ledger, context: unknownProblems, team_people: 2, target, citations }),
+    ),
+  { code: "ARCHESTRA_DREAMER_INVALID_INPUT" },
+);
 
 // --- Checkout index, base path and grounding lookups
 const index = JSON.parse(
@@ -505,6 +535,61 @@ assert.throws(
       ),
     ),
   { code: "ARCHESTRA_DREAMER_NOT_FINISHED" },
+);
+
+// --- Decisions
+const spec = JSON.parse(dreamer.decisionSpec());
+assert.equal(spec.default_jev_model, "jev-1.16.0");
+const triage = JSON.parse(
+  dreamer.triagePlan(
+    JSON.stringify({
+      provider: "jev",
+      model: spec.default_jev_model,
+      render_version: "r",
+      rendered: "user: hi",
+      kept: null,
+      may_leave_empty: true,
+    }),
+  ),
+);
+assert.equal(triage.kind, "ask");
+const answers = JSON.parse(
+  dreamer.parseDecisionAnswers(
+    JSON.stringify({
+      questions: triage.questions,
+      answers: Object.fromEntries(
+        Object.keys(triage.questions).map((name) => [name, { type: "noul", noul: 0.1 }]),
+      ),
+    }),
+  ),
+).answers;
+const cost = { latencyMs: 1, inputTokens: 1, outputTokens: 0, costUsd: null };
+const settled = JSON.parse(
+  dreamer.triageSettle(
+    JSON.stringify({
+      identity: triage.identity,
+      may_leave_empty: true,
+      answer: { answered: { answers, cost } },
+    }),
+  ),
+);
+assert.equal(settled.verdict, "low_signal");
+assert.throws(() => dreamer.scoreAsk("{}"), { code: "ARCHESTRA_DREAMER_INVALID_INPUT" });
+assert.throws(
+  () =>
+    dreamer.scoreSettle(
+      JSON.stringify({ provider: "jev", model: "m", weight: 1, answers: {}, cost }),
+    ),
+  { code: "ARCHESTRA_DREAMER_INVALID_INPUT" },
+);
+assert.deepEqual(
+  dreamer.reviewOrder(
+    JSON.stringify([
+      { id: "a", weight: 0.2, review_score: null, support_pieces: 1 },
+      { id: "b", weight: 0.1, review_score: 0.5, support_pieces: 1 },
+    ]),
+  ),
+  [1, 0],
 );
 
 assert.deepEqual([...called].sort(), Object.keys(native).sort(), "every export is invoked");

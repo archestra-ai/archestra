@@ -74,12 +74,14 @@ function RowList({
   return (
     <RowListMountedContext.Provider value={touched}>
       <div
+        data-kit
         data-slot="row-list"
         onPointerDownCapture={touch}
         onKeyDownCapture={touch}
         data-highlighted={highlighted || undefined}
         className={cn(
-          "group/list overflow-hidden rounded-lg border bg-card text-sm transition-shadow data-[highlighted]:border-ring data-[highlighted]:ring-[3px] data-[highlighted]:ring-ring/20 motion-reduce:transition-none",
+          "group/list overflow-hidden text-sm transition-shadow motion-reduce:transition-none",
+          "rounded-lg border bg-card data-[highlighted]:border-ring data-[highlighted]:ring-[3px] data-[highlighted]:ring-ring/20",
           className,
         )}
         {...props}
@@ -173,6 +175,7 @@ function RowListItem({
   );
   return (
     <div
+      data-kit
       data-slot="row-list-item"
       className={cn(
         "group/row",

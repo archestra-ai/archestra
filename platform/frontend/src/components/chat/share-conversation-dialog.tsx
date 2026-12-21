@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 "use client";
 
-import { Info } from "lucide-react";
 import { ShareLink } from "@/components/chat/share-link";
-import { ResourcePermissionsDialog } from "@/components/resource-permissions";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { ResourcePermissionsDialog } from "@/components/kit/access/resource-permissions";
+import { Notice } from "@/components/kit/notice";
 
 export function ShareConversationDialog({
   conversationId,
@@ -34,13 +33,10 @@ export function ShareConversationDialog({
       }
     >
       {appIds.length > 0 && (
-        <InlineNotice variant="info">
-          <Info />
-          <InlineNoticeText>
-            Apps in this chat have their own permissions. Sharing the chat does
-            not give access to those apps.
-          </InlineNoticeText>
-        </InlineNotice>
+        <Notice tone="info">
+          Apps in this chat have their own permissions. Sharing the chat does
+          not give access to those apps.
+        </Notice>
       )}
     </ResourcePermissionsDialog>
   );

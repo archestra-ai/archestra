@@ -6,6 +6,7 @@ import logger from "@/logging";
 import { isolatedGitEnv } from "../../../dreamer-repo-checkout";
 import { errorCode } from "../../../dreamer-run-support";
 import { dreamerCore } from "../../core";
+import { pool } from "../../run/pool";
 import { destinationName } from "./progress";
 
 /** A repository scope's checkout at its pinned commit, as the core indexed it. */
@@ -154,6 +155,91 @@ export class GroundingFacts {
 }
 
 /**
+ * Blame of a scope's checkout at its pinned commit, for the lines a routed
+ * draft rewrites; the core decides whether one changed after the evidence.
+ * Each range is blamed once.
+ */
+export class CheckoutBlame {
+  private readonly ranges = new Map<string, Promise<string | null>>();
+  private shallow: Promise<string[] | null> | undefined;
+
+  constructor(private readonly repo: ScopeCheckout) {}
+
+  /** The rejection of a line edited after the plan's evidence, or null. */
+  async check(plan: Wire.BlamePlan): Promise<Wire.Rejected | null> {
+    const shallow = await (this.shallow ??= shallowCommits(this.repo.root));
+    // Without the boundary, a boundary commit's date would pass as known.
+    if (shallow === null) return null;
+    const ranges = plan.files.flatMap((file) =>
+      file.ranges.map((range) => ({ path: file.path, range })),
+    );
+    const blames: Wire.RangeBlame[] = [];
+    await pool({
+      items: ranges.map((item, index) => ({ ...item, index })),
+      limit: BLAME_CONCURRENCY,
+      signal: NEVER,
+      fn: async ({ path: file, range, index }) => {
+        blames[index] = {
+          path: file,
+          porcelain: await this.range(file, range),
+        };
+      },
+    });
+    return dreamerCore.laterEditCheck({
+      evidence_day: plan.evidence_day,
+      shallow,
+      blames,
+    });
+  }
+
+  /**
+   * The porcelain of one range; null when git cannot say (a missing object,
+   * a timeout, output past its bound), which leaves its lines unknown.
+   */
+  private range(file: string, range: Wire.LineRange): Promise<string | null> {
+    const { root, commitSha } = this.repo;
+    const lines = `${range.start},${range.end}`;
+    const key = JSON.stringify([commitSha, file, lines]);
+    let blamed = this.ranges.get(key);
+    if (!blamed) {
+      // `--root`: a root commit is no boundary; the shallow list says which are.
+      blamed = git(
+        root,
+        [
+          "blame",
+          "--line-porcelain",
+          "--root",
+          "-L",
+          lines,
+          commitSha,
+          "--",
+          file,
+        ],
+        BLAME_LIMITS,
+      ).catch(() => null);
+      this.ranges.set(key, blamed);
+    }
+    return blamed;
+  }
+}
+
+/**
+ * The commits at the checkout's shallow boundary: none for a full history
+ * (no shallow file), null when they cannot be read.
+ */
+async function shallowCommits(root: string): Promise<string[] | null> {
+  try {
+    const file = await git(root, ["rev-parse", "--git-path", "shallow"]);
+    const listed = await readFile(path.resolve(root, file.trim()), "utf8");
+    return listed
+      .split("\n")
+      .filter((line) => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(line));
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? [] : null;
+  }
+}
+
+/**
  * Where a grounding value's `pattern` occurs: in a tracked file that states
  * facts, and in a doc. Doc paths go literally: a `[id].mdx` is no glob.
  */
@@ -181,8 +267,18 @@ async function occurrences(
 /** The largest file a target's base may be; `checkout::MAX_BASE_BYTES` in the core. */
 const MAX_BASE_BYTES = 256 * 1024;
 
-const GIT_TIMEOUT_MS = 60_000;
-const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+const GIT_LIMITS: GitLimits = { timeoutMs: 60_000, maxBuffer: 64 << 20 };
+/** A blamed range of a base no larger than a base may be prints far less. */
+const BLAME_LIMITS: GitLimits = { timeoutMs: 20_000, maxBuffer: 8 << 20 };
+/**
+ * Git processes one draft's blame runs at once: a model-written replacement
+ * may split into many disjoint ranges, and the limits above are per process.
+ */
+const BLAME_CONCURRENCY = 4;
+/** Blame has nothing to cancel: each process ends by its own timeout. */
+const NEVER = new AbortController().signal;
+
+type GitLimits = { timeoutMs: number; maxBuffer: number };
 /** Pathspecs per `git grep`, so a long doc list stays within argv. */
 const PATHSPEC_CHUNK = 500;
 
@@ -259,7 +355,11 @@ async function grepFound(
 }
 
 /** Local git in a read-only checkout, with none of the host's git setup. */
-async function git(root: string, args: string[]): Promise<string> {
+async function git(
+  root: string,
+  args: string[],
+  limits: GitLimits = GIT_LIMITS,
+): Promise<string> {
   const env = await isolatedGitEnv({});
   return new Promise((resolve, reject) => {
     execFile(
@@ -267,8 +367,8 @@ async function git(root: string, args: string[]): Promise<string> {
       ["-C", root, ...args],
       {
         env,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: GIT_MAX_BUFFER,
+        timeout: limits.timeoutMs,
+        maxBuffer: limits.maxBuffer,
         encoding: "utf8",
       },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),

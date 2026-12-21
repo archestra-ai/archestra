@@ -1,6 +1,5 @@
 import type {
   DreamerCuratorHostResult,
-  DreamerCuratorScopeOutcome,
   DreamerCuratorTurnInput,
   DreamerCuratorTurnOutput,
   DreamerCuratorTurnPurpose,
@@ -15,7 +14,10 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerPieceSnapshot } from "@/types/dreamer";
+import type {
+  DreamerCuratorKeptOutcome,
+  DreamerPieceSnapshot,
+} from "@/types/dreamer";
 import dreamerRunsTable from "./dreamer-run";
 import organizationsTable from "./organization";
 
@@ -42,8 +44,11 @@ export const dreamerCuratorTrajectoriesTable = pgTable(
      * withdrawal finds them after their records are gone.
      */
     sources: jsonb("sources").$type<DreamerPieceSnapshot[]>().notNull(),
-    /** How the scope's agent ended; null while it runs, or if it never ended. */
-    outcome: jsonb("outcome").$type<DreamerCuratorScopeOutcome>(),
+    /**
+     * How the scope's agent ended, a failure with where and why; null while
+     * it runs, or if it never ended.
+     */
+    outcome: jsonb("outcome").$type<DreamerCuratorKeptOutcome>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [

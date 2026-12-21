@@ -58,7 +58,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | --- | --- | --- |
 | `Button` | `button.tsx` | The one button: primary, secondary, ghost, destructive |
 | `Field`, `Input`, `Textarea`, `Label` | `field.tsx` | Form fields with their label, error and `help` tip; `Input` `prefix` / `suffix` ("$", "/ day"); `secret` for app secrets (masked, no password managers; `Textarea` too, unmasked) |
-| `Select` | `select.tsx` | Single or multiple choice, with search past seven options; `allowCustom` for typed values, option `badge` |
+| `Select` | `select.tsx` | Single or multiple choice, with search past seven options; `allowCustom` for typed values, option `badge`; `action` for one command under the options ("Make owner"); `wide` for a narrow row trigger whose options need room |
 | `SegmentedControl` | `segmented-control.tsx` | One of a few short choices, as a radio group |
 | `ChoiceCards` | `choice-card.tsx` | One of a few choices that each need a sentence (All or Manual), as a radio group; `multiple` for any number of them (an OAuth client's APIs), as checkboxes |
 | `ChoiceCard`, `ChoiceGrid` | `choice-card.tsx` | A big card that starts something ("Git repository") |
@@ -68,7 +68,7 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Menu` and parts | `menu.tsx` | A dropdown of actions; `MenuItem` `reason` keeps a refused action listed and says why |
 | `Popover` and parts | `popover.tsx` | A floating panel anchored to a trigger |
 | `Tooltip` | `tooltip.tsx` | Secondary facts on hover or focus |
-| `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps); the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
+| `Dialog`, `ConfirmDialog` | `dialog.tsx` | A modal (sm to xl, `fixedHeight` for steps), header and footer set apart by space, no rules; the one confirm shape, with `confirmDelayMs` and `confirmDisabled` |
 | `FilterBar` and parts | `filter-bar.tsx` | Search, one Filter button, removable chips; without `search` for lists the server can't search (a record's runs). Choice options take a grey `description` and a `hint` (match counts) |
 
 ## Lists
@@ -81,7 +81,8 @@ Colours come from `palette.css` (active under `html.kit-palette`).
 | `Pagination` | `pagination.tsx` | The card's foot row; "Rows per page" leaves on a narrow card |
 | `SelectionBar`, `SelectionAction` | `selection-bar.tsx` | "3 selected", Select all N, Clear and actions, in a `FilterBar`'s `trailing` |
 
-Shared app components (the access list, the models picker, budget fields)
+Some shared app
+components (the create form's access list, the models picker, budget fields)
 take `variant="kit"` or `variant="card"` to draw with these parts on `/next`:
 `LlmProviderApiKeyDropdown` (`triggerVariant="kit"`), `LlmModelSearchableSelect`
 (`variant="kit"`), and the agent quick-edit views inside
@@ -92,6 +93,26 @@ Shared list helpers for `/next` lists: `components/list-filters/`
 `useStatusFilterCategory`, `useAccessFilterCategories` for the access,
 shared-with and owner filters) and `lib/hooks/use-list-order.ts`
 (`useRememberListOrder`, `useListNeighbours` for `RecordStepper`).
+
+## Access
+
+The one Access editor, in `access/`. It is kit everywhere, old pages too.
+
+| Component | File | Use |
+| --- | --- | --- |
+| `ResourcePermissions` | `access/resource-permissions.tsx` | Who can reach one object, or every object of a kind (`scope="*"`), and at what level; saves through its host, a dialog's footer or its own `SaveBar` |
+| `ResourcePermissionsDialog` | `access/resource-permissions.tsx` | The editor as a short-edit `Dialog`: page-wide permissions, or one shared object |
+| `InheritedAccessNote` | `access/resource-permissions.tsx` | The access every object of the kind gives anyway, as one muted line |
+| `ResourceListActions` | `access/resource-list-actions.tsx` | A list page's Permissions button (one per kind) and its ⋯ menu |
+| `AccessLevelSelect` | `access/access-level-select.tsx` | A grant row's level: plain text until the section is pointed at; "Make owner" under the levels |
+| `EnvironmentAccessSelect` | `access/environment-access-select.tsx` | An environment grant's level, with the kinds "Can use" deploys beneath it |
+| `ResourceAccessAddField` | `access/resource-access-add-field.tsx` | "Add access": the add row of a grant list, with a recipient search |
+| `AudienceChip`, `AccessAudienceAside` | `access/audience-chip.tsx` | Who an object reaches (Personal, Team-wide, Org-wide), with its owner; the chip and lock beside "Who can use it" |
+| `SettingsLink` | `settings-link.tsx` | A link into Settings that is plain text for readers who can't open Settings |
+
+Levels and their icons (`access/permission-levels.ts`) and the recipient
+search (`access/use-recipient-picker.ts`) render nothing; old pickers share
+them.
 
 ## Still drawn with the old UI
 

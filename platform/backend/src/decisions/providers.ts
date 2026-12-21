@@ -3,25 +3,25 @@
  * asked. A decision model answers typed questions about a piece of state with
  * probabilities instead of generating text. Three wire formats exist:
  *
- * - System One (TypeSafe's format): Jev at TypeSafe, Jev at OpenRouter, and
- *   Microsoft-Decision on Azure Foundry take `{model, state, questions}` and
+ * - System One (TypeSafe's format): Jev at TypeSafe, any decision model at
+ *   OpenRouter's `/api/v1/decisions`, and Microsoft-Decision on Azure Foundry take `{model, state, questions}` and
  *   answer `{answers: {<name>: ...}}` unchanged.
  * - Gemini: the same questions and answers, but the state goes in `input`.
  * - OpenAI: questions and answers are arrays of named items, yes/no questions
  *   are `predicate`s and score levels are `{label, description}` objects.
  *
- * The scorer's spec stays in the System One format; requests and answers are
+ * Questions stay in the System One format; requests and answers are
  * translated at this edge, so a reading means the same thing on every
  * provider.
  */
-import type { SupportedProvider } from "@archestra/shared";
+import type { JevModelId, SupportedProvider } from "@archestra/shared";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import {
   buildAzureDecisionsUrl,
   normalizeAzureApiKey,
 } from "@/clients/azure-url";
 import config from "@/config";
-import type { ScorerSpec } from "./spec";
+import type { DecisionQuestions, DecisionState } from "./questions";
 
 export const DECISION_PROVIDERS = [
   "jev",
@@ -49,7 +49,7 @@ export function isKeylessDecisionProvider(provider: DecisionProvider): boolean {
   return provider === "azure" && isAzureOpenAiEntraIdEnabled();
 }
 
-type DecisionWire = "system-one" | "gemini" | "openai";
+export type DecisionWire = "system-one" | "gemini" | "openai";
 
 export interface DecisionEndpoint {
   url: string;
@@ -84,13 +84,16 @@ export function decisionEndpoint(params: {
         headers: bearer,
         // https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost
         inputPricePerMillion:
-          url === TYPESAFE_ENDPOINT && model === "jev-1.13.0" ? 0.042 : null,
+          url === TYPESAFE_ENDPOINT && isListPricedJevModel(model)
+            ? 0.042
+            : null,
       };
     }
     case "openrouter":
       return {
-        // https://openrouter.ai/api/v1 -> https://openrouter.ai/api/alpha/decisions
-        url: `${trimSlash(params.baseUrl ?? config.llm.openrouter.baseUrl).replace(/\/v1$/, "")}/alpha/decisions`,
+        // https://openrouter.ai/api and https://openrouter.ai/api/v1 (a key's
+        // base) both -> https://openrouter.ai/api/v1/decisions
+        url: `${trimSlash(params.baseUrl ?? config.llm.openrouter.baseUrl).replace(/\/v1$/, "")}/v1/decisions`,
         wire: "system-one",
         headers: bearer,
         // OpenRouter reports the cost of each answer.
@@ -137,8 +140,8 @@ export function decisionEndpoint(params: {
 export function decisionRequestBody(params: {
   wire: DecisionWire;
   model: string;
-  state: Record<string, string>;
-  questions: ScorerSpec["questions"];
+  state: DecisionState;
+  questions: DecisionQuestions;
 }): Record<string, unknown> {
   const { wire, model, state, questions } = params;
   switch (wire) {
@@ -199,6 +202,9 @@ export function normalizeDecisionResponse(
       const answers: Record<string, unknown> = {};
       for (const answer of body.answers) {
         if (!isRecord(answer) || typeof answer.name !== "string") continue;
+        // Two answers to one question contradict each other: the list is
+        // passed through as it came, for the scorer's schema to reject.
+        if (Object.hasOwn(answers, answer.name)) return body;
         answers[answer.name] = openAiAnswer(answer);
       }
       return { ...body, answers };
@@ -220,12 +226,24 @@ function openAiAnswer(answer: Record<string, unknown>): unknown {
     const probabilities: Record<string, unknown> = {};
     for (const level of answer.probabilities) {
       if (isRecord(level) && typeof level.label === "string") {
+        // As a repeated question: left as a list, which no score parses.
+        if (Object.hasOwn(probabilities, level.label)) return answer;
         probabilities[level.label] = level.probability;
       }
     }
     return { ...answer, probabilities };
   }
   return answer;
+}
+
+/** Jev models TypeSafe bills at its standard input rate; a new version is added once its rate is checked. */
+const LIST_PRICED_JEV_MODELS: ReadonlySet<string> = new Set<JevModelId>([
+  "jev-1.13.0",
+  "jev-1.16.0",
+]);
+
+function isListPricedJevModel(model: string): boolean {
+  return LIST_PRICED_JEV_MODELS.has(model);
 }
 
 function trimSlash(url: string): string {

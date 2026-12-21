@@ -1,19 +1,27 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
 import {
+  type DreamerAdminSettings,
   type DreamerRepoAccess,
   type DreamerSettings,
   type DreamerThresholds,
+  type DreamerUserSettings,
   MIN_TEAM_PEOPLE,
+  type PutDreamerAdminSettingsBody,
   type PutDreamerSettingsBody,
+  type PutDreamerUserSettingsBody,
 } from "@archestra/shared/dreamer";
 import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
-import DreamerSettingsModel from "@/models/dreamer-settings";
+import DreamerSettingsModel, {
+  adminSettingsOf,
+} from "@/models/dreamer-settings";
+import DreamerUserSettingsModel from "@/models/dreamer-user-settings";
 import GithubAppConfigModel from "@/models/github-app-config";
 import GithubPatModel from "@/models/github-pat";
 import { CredentialAccess } from "@/services/credential-access";
 import { dreamerCore } from "@/services/dreamer-pipeline/core";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
+import { decisionTarget, offersDecisionModel } from "./dreamer-decisions";
 
 /**
  * The organization's settings of the dreamer: the LLM key and the model of
@@ -34,6 +42,7 @@ export async function getDreamerSettings(
     grouperLlmApiKeyId: row?.grouperLlmApiKeyId ?? null,
     grouperModelId: row?.grouperModelId ?? null,
     minerBatch: row?.minerBatch ?? false,
+    ...adminSettingsOf(row),
     thresholds: storedThresholds(row?.thresholds, defaults),
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
@@ -188,6 +197,59 @@ export async function putDreamerRepoAccess(params: {
   return getDreamerRepoAccess(organizationId);
 }
 
+/**
+ * The decision key and model must be ones a run can use (`decisionTarget`),
+ * and the model one the key serves as a decision model.
+ */
+export async function putDreamerAdminSettings(params: {
+  organizationId: string;
+  body: PutDreamerAdminSettingsBody;
+}): Promise<DreamerAdminSettings> {
+  const { organizationId, body } = params;
+  if (body.decision) {
+    const target = await decisionTarget({
+      organizationId,
+      llmApiKeyId: body.decision.llmApiKeyId,
+      modelId: body.decision.modelId,
+    });
+    if (!target.ok) throw decisionRefusal(target.problem);
+    if (!(await offersDecisionModel(target.key, target.model))) {
+      throw decisionRefusal("model");
+    }
+  }
+  await DreamerSettingsModel.putAdminSettings({
+    organizationId,
+    instructions: storedInstructions(body.instructions),
+    decisionLlmApiKeyId: body.decision?.llmApiKeyId ?? null,
+    decisionModelId: body.decision?.modelId ?? null,
+  });
+  return DreamerSettingsModel.findAdminSettingsForAudit(organizationId);
+}
+
+export async function getDreamerUserSettings(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<DreamerUserSettings> {
+  const row = await DreamerUserSettingsModel.find(params);
+  return {
+    instructions: row?.instructions ?? null,
+    updatedAt: row?.updatedAt ?? null,
+  };
+}
+
+export async function putDreamerUserSettings(params: {
+  organizationId: string;
+  userId: string;
+  body: PutDreamerUserSettingsBody;
+}): Promise<DreamerUserSettings> {
+  const row = await DreamerUserSettingsModel.put({
+    organizationId: params.organizationId,
+    userId: params.userId,
+    instructions: storedInstructions(params.body.instructions),
+  });
+  return { instructions: row.instructions, updatedAt: row.updatedAt };
+}
+
 /** The organization's thresholds, as `dreamer_core::Thresholds` reads them. */
 export async function coreThresholds(
   organizationId: string,
@@ -220,6 +282,26 @@ function storedThresholds(
     insightSessions: t.insightSessions,
     teamPeople: Math.max(MIN_TEAM_PEOPLE, t.teamPeople),
   };
+}
+
+function decisionRefusal(problem: "key" | "model"): ApiError {
+  switch (problem) {
+    case "key":
+      return new ApiError(
+        400,
+        "Choose a Jev, OpenRouter or OpenAI key of this organization that is shared with the whole organization.",
+      );
+    case "model":
+      return new ApiError(
+        400,
+        "Choose a decision model the key serves. Only a Jev key may leave the model unset.",
+      );
+  }
+}
+
+/** Trimmed by the body schema; nothing left is no steering. */
+function storedInstructions(instructions: string | null): string | null {
+  return instructions || null;
 }
 
 function pipelineThresholds(): DreamerThresholds {

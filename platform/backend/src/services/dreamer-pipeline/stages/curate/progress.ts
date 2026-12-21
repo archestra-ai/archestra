@@ -1,10 +1,8 @@
 import type * as Wire from "@archestra/dreamer-rs/wire";
-import type {
-  DreamerChangeKind,
-  DreamerCuratorScopeOutcome,
-} from "@archestra/shared/dreamer";
+import type { DreamerChangeKind } from "@archestra/shared/dreamer";
 import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import type { DreamerDismissedIntent } from "@/models/dreamer-feedback";
+import type { DreamerCuratorKeptOutcome } from "@/types/dreamer";
 import type {
   CompactionFailure,
   CuratorTurnRecord,
@@ -57,7 +55,7 @@ export type ScopeProgress = {
 };
 
 type ScopeOutcome =
-  | DreamerCuratorScopeOutcome
+  | DreamerCuratorKeptOutcome
   | { kind: "abstained"; reason: string };
 
 export type Receipt =
@@ -81,7 +79,15 @@ export type Receipt =
       ledger: Wire.SinkLedger | null;
     };
 
-type PinnedInput = {
+/**
+ * The steering is frozen with the rest when the run plans its scopes, so a
+ * change applies from the next run; a scope planned before steering existed
+ * has none.
+ */
+type PinnedInput = Pick<
+  Wire.CuratorInput,
+  "org_instructions" | "personal_instructions"
+> & {
   corpus_stats: Wire.CorpusStats;
   insights: InsightBrief[];
   budgets: { batch_budget_tokens: number };
@@ -132,6 +138,12 @@ type PinnedContext = Required<Omit<Wire.BatchContext, "personal" | "frozen">>;
 export type PersonalSetup = {
   inventory: Wire.PersonalInventory;
   frozen: Wire.FrozenTarget[];
+  /**
+   * When each frozen file last changed on the person's computer, by path, as
+   * their program read it with that text. A file sent without one, and a
+   * setup pinned before these were kept, have none.
+   */
+  modified?: Record<string, string>;
 };
 
 /**

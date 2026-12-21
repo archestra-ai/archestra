@@ -27,7 +27,7 @@ vi.mock("@/lib/hooks/use-iac-managed-lock", async (importOriginal) => ({
   >()),
   useIacManagedLabel: vi.fn(),
 }));
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 vi.mock("@archestra/shared/api-sdk", async (importOriginal) => ({

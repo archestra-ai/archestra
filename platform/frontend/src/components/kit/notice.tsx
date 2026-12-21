@@ -77,6 +77,7 @@ function Notice({
     <div
       // Problems interrupt; information waits its turn.
       role={tone === "error" || tone === "warning" ? "alert" : "status"}
+      data-kit
       data-slot="notice"
       data-tone={tone}
       className={cn(noticeVariants({ tone }), className)}
@@ -91,6 +92,7 @@ function Notice({
         )}
       >
         <span
+          data-kit
           data-slot="notice-icon"
           // A 16px column for a 14px icon, so text and actions that wrap
           // under it line up on the scale (16 + 8 = 24px in). On a phone the
@@ -103,7 +105,7 @@ function Notice({
         <div className="flex min-w-0 flex-1 flex-col">
           {title && <div className="font-medium">{title}</div>}
           {children && (
-            <div data-slot="notice-body" className="min-w-0">
+            <div data-kit data-slot="notice-body" className="min-w-0">
               {children}
             </div>
           )}
@@ -111,6 +113,7 @@ function Notice({
       </div>
       {hasAction && (
         <div
+          data-kit
           data-slot="notice-action"
           // An action that renders nothing leaves no gap.
           className="flex min-w-0 flex-[0_1_auto] flex-wrap items-center gap-2 empty:hidden sm:pl-6"

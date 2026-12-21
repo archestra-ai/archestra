@@ -19,6 +19,7 @@ const infallible = {
   sinkLedgerNew: [],
   pipelineVersion: [],
   minerVersion: [],
+  decisionSpec: [],
   curatorAgentSystemPrompt: ["repo"],
   frozenTargetHash: ["text"],
   sinkPath: ["a", false],

@@ -7,9 +7,9 @@ import {
   FieldScopeSelect,
   type FieldScopeValue,
 } from "@/components/field-scope-select";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
 import Link from "@/components/link";
 import { RuntimeCredentialIcon } from "@/components/runtime-credential-icon";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

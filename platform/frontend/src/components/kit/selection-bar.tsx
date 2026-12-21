@@ -37,6 +37,7 @@ function SelectionBar({
   const all = selectAllMatching;
   return (
     <div
+      data-kit
       data-slot="selection-bar"
       className="flex flex-wrap items-center gap-2"
     >

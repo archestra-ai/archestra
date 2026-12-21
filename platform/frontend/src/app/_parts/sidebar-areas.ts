@@ -83,6 +83,7 @@ const SETTINGS_PREFIXES = ["/settings"];
 const CHAT_PREFIXES = ["/chat", "/projects", "/apps", "/rooms"];
 
 const STUDIO_PREFIXES = [
+  "/studio",
   "/agents",
   "/a2a",
   "/skills",

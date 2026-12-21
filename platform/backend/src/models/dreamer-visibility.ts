@@ -37,7 +37,8 @@ export type DreamerViewer = {
  *   names for the admin.
  * - Every insight and proposal of the organization, with all its entries,
  *   is visible to everyone in it, but for a personal handoff: a brief about
- *   one person's own work (their reviews, their permissions) is theirs alone.
+ *   one person's own work (their reviews, their permissions) is theirs alone,
+ *   and a handoff citing anyone else's sessions is shown to no one.
  * - A proposal's citations are read as written (the snapshot), less the
  *   pieces withdrawn since.
  */
@@ -105,9 +106,7 @@ export const dreamerVisibility = {
     const proposals = schema.dreamerProposalsTable;
     return sql`(${eq(proposals.organizationId, viewer.organizationId)} and (
       ${proposals.changeKind} <> 'handoff' or ${proposals.scope} <> 'personal'
-      or exists (
-        select 1 from (${proposalCitations()}) pc where pc.user_id = ${viewer.userId}
-      )
+      or ${proposalCitesOnly(viewer.userId)}
     ))`;
   },
 };

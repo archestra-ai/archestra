@@ -106,6 +106,39 @@ describe("GET /api/dreamer/runs/:id/trajectories and /api/dreamer/trajectories/:
     ]);
   });
 
+  test("a dreamer admin sees where and why a scope failed", async () => {
+    const runId = await ctx.makeRun();
+    const outcome = {
+      kind: "failed" as const,
+      reason: "model_failed",
+      failure: {
+        scope: { kind: "personal" as const, userId: ctx.admin.id },
+        turn: 47,
+        purpose: "compaction" as const,
+        beforeAnsweredTurn: false,
+        reason: "model_failed" as const,
+        detail: "HTTP 529",
+      },
+    };
+    await db.insert(schema.dreamerCuratorTrajectoriesTable).values({
+      runId,
+      organizationId: ctx.organizationId,
+      scopeKey: `personal:${ctx.admin.id}`,
+      sources: [],
+      outcome,
+    });
+
+    const listed = await ctx.app.inject({
+      method: "GET",
+      url: `/api/dreamer/runs/${runId}/trajectories`,
+      headers: ctx.as(ctx.admin),
+    });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json().map((t: { outcome: unknown }) => t.outcome)).toEqual([
+      outcome,
+    ]);
+  });
+
   test("a member who is no dreamer admin reads no trajectory", async () => {
     const runId = await ctx.makeRun();
     const id = await makeTrajectory(ctx.organizationId, runId);

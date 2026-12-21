@@ -16,8 +16,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DeploymentEnvironmentVariablesEditor } from "@/components/deployment-environment-variables-editor";
 import type { EnvVarDraft } from "@/components/environment-variable-dialog";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
 import Link from "@/components/link";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import {
   SettingsSection,
   SettingsSectionGroup,

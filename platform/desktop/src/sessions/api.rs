@@ -130,6 +130,10 @@ struct SetupItemBody<'a> {
     sha256: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    /// When the file last changed, read with its text; an Archestra that
+    /// does not know it ignores it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mtime: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -544,6 +548,7 @@ fn setup_body<'a>(item: &'a SetupItem, sha256: &'a str, with_text: bool) -> Setu
         description: &item.description,
         sha256,
         text: with_text.then_some(item.text.as_str()),
+        mtime: item.modified.as_deref(),
     }
 }
 

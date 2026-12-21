@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Transaction } from "@/database";
 import {
+  DECISION_PROVIDERS,
+  DEFAULT_DECISION_PROVIDER,
+  isDecisionProvider,
+} from "@/decisions/providers";
+import {
   AgentModel,
   LlmProviderApiKeyModel,
   LlmProviderApiKeyModelLinkModel,
@@ -41,11 +46,6 @@ import {
   readsPastSessions,
 } from "./fit";
 import { activeSourceVersion, DEFAULT_SCORER_MODEL } from "./signals";
-import {
-  DECISION_PROVIDERS,
-  DEFAULT_DECISION_PROVIDER,
-  isDecisionProvider,
-} from "./signals/decision-providers";
 import { scorerState } from "./signals/jev-session";
 import { sharedLongContextThreshold, TIER_NAMES } from "./tiers";
 

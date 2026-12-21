@@ -22,6 +22,7 @@ import { group } from "./dreamer-pipeline/stages/group";
 import { mine } from "./dreamer-pipeline/stages/mine";
 import { prepare } from "./dreamer-pipeline/stages/prepare";
 import { publish } from "./dreamer-pipeline/stages/publish";
+import { score } from "./dreamer-pipeline/stages/score";
 import {
   DreamerRunError,
   errorName,
@@ -187,6 +188,7 @@ async function attempt(params: {
       organizationId: run.organizationId,
       sessions: codingSessionIds,
       lease,
+      signal,
     });
     if (batch) {
       await DreamerRunModel.startMining({
@@ -241,6 +243,7 @@ async function attempt(params: {
       signal,
     }));
   }
+  await score({ run, state: curating, signal });
   await publish({
     run,
     state: curating,

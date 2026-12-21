@@ -1,6 +1,8 @@
 import db, { schema } from "@/database";
 import { dreamerPieceId } from "@/models/dreamer-evidence";
+import DreamerRunModel from "@/models/dreamer-run";
 import { describe, expect, test } from "@/test";
+import { dreamerProposalBody } from "@/test/dreamer-proposal-body";
 import type { DreamerPieceRef } from "@/types/dreamer";
 import type { RunEntry } from "../../run/state";
 import { FeedbackCache, scopeFeedback } from "./feedback";
@@ -103,5 +105,81 @@ describe("scopeFeedback", () => {
     });
 
     expect(fed.dismissals).toEqual([]);
+  });
+
+  test("a person's own handoff dismissed on one repository holds for that person in a scope of another; nobody else's does", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const alice = (await makeUser()).id;
+    const bob = (await makeUser()).id;
+    const run = await DreamerRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const dismissHandoff = async (userId: string, issue: string) => {
+      const [proposal] = await db
+        .insert(schema.dreamerProposalsTable)
+        .values({
+          organizationId,
+          runId: run.id,
+          changeKind: "handoff",
+          scope: "personal",
+          repo: null,
+          target: "personal",
+          intentKey: issue,
+          fingerprint: `fp-${issue}`,
+          body: dreamerProposalBody(),
+          sessionsN: 1,
+          sessionsM: 1,
+          citations: [],
+        })
+        .returning({ id: schema.dreamerProposalsTable.id });
+      await db.insert(schema.dreamerLabelsTable).values({
+        organizationId,
+        targetType: "proposal",
+        targetId: proposal.id,
+        label: "bad",
+        feedback: "not this",
+        canonicalRepo: "github.com/acme/app",
+        pieces: [{ userId, pieceKey: `s-${issue}`, promptHashes: null }],
+      });
+    };
+    await dismissHandoff(alice, "alice-issue");
+    await dismissHandoff(bob, "bob-issue");
+    const insight = {
+      id: "i1",
+      what: "The deploy login expires",
+      kind: "problem" as const,
+      description: "",
+      quotes: [],
+      entries: [],
+      pieces: [],
+      prompts: new Map(),
+      owners: [alice],
+      days: ["2026-12-10"],
+      repo: "github.com/acme/api",
+    };
+
+    for (const scope of [
+      { repo: null, owner: alice },
+      { repo: "github.com/acme/api", owner: null },
+    ]) {
+      const fed = await scopeFeedback({
+        feedback: new FeedbackCache(organizationId),
+        ...scope,
+        insights: [insight],
+      });
+
+      expect(fed.dismissals).toEqual([
+        expect.objectContaining({
+          kind: "handoff",
+          destination: { kind: "personal_scope", owner: alice },
+          handoff: { issue_key: "alice-issue", fingerprint: "fp-alice-issue" },
+        }),
+      ]);
+    }
   });
 });

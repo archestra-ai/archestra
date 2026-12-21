@@ -20,9 +20,10 @@ import {
 } from "@/components/agent-pages/agent-actions-model";
 import { useAgentAccess } from "@/components/agent-pages/use-agent-access";
 import { AgentVersionHistoryDialog } from "@/components/agent-version-history-dialog";
-import { AudienceChip } from "@/components/audience-chip";
 import { CloneAgentDialog } from "@/components/clone-agent-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import { AudienceChip } from "@/components/kit/access/audience-chip";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
 import { Chip } from "@/components/kit/chip";
@@ -49,7 +50,6 @@ import { CardRow, RowCard } from "@/components/kit/row-card";
 import { SaveBar } from "@/components/kit/save-bar";
 import { Section, SectionStack } from "@/components/kit/section";
 import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import {
   useDeleteProfile,
   type useProfile,
@@ -510,7 +510,6 @@ export function GatewayPage({
                       ? "A personal MCP gateway is only for its owner."
                       : lockedReason && `${lockedReason}.`
                   }
-                  variant="kit"
                 />
               </div>
             )}

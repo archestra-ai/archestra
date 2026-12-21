@@ -94,7 +94,7 @@ vi.mock("@/components/page-layout", () => ({
     <main>{children}</main>
   ),
 }));
-vi.mock("@/components/resource-list-actions", () => ({
+vi.mock("@/components/kit/access/resource-list-actions", () => ({
   ResourceListActions: () => null,
 }));
 vi.mock("@/components/resource-access-filter", () => ({

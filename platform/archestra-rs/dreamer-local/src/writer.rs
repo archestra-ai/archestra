@@ -7,15 +7,17 @@ use std::sync::Arc;
 
 use dreamer_core::Audience;
 use dreamer_core::fit::Edit;
-use dreamer_core::sink::{ChangeKind, Destination, Routed};
+use dreamer_core::sink::{ChangeKind, Destination};
 use serde_json::{Value, json};
 
+use crate::host::Proposal;
 use crate::local::OWNER;
 use crate::store::types::{
     Citation, EntryRef, InsightQuote, NewInsight, NewProposal, NewRecord, NoChange, StoredProblem,
     StoredTask,
 };
 use crate::store::{Store, StoreError};
+use dreamer_core::decisions::Triage;
 
 /// The store a run writes to, and the run's row in it.
 #[derive(Clone)]
@@ -46,6 +48,7 @@ pub(crate) struct MinedRecord<'a> {
     pub title: &'a str,
     pub prompts_reviewed: u32,
     pub friction: u32,
+    pub triage: Option<&'a Triage>,
 }
 
 /// One insight of the run as the writer stores it: its entries by the run's entry ids.
@@ -122,6 +125,7 @@ impl Writer {
                     })
                     .collect(),
                 friction: i64::from(m.friction),
+                triage: m.triage.cloned(),
             })
             .collect();
         let ids = self.target.store.put_records(&rows)?;
@@ -181,21 +185,22 @@ impl Writer {
             .unwrap_or_else(|| run_id.to_owned())
     }
 
-    pub fn proposals(&self, routed: &[Routed]) -> Result<(), StoreError> {
-        let rows: Vec<NewProposal> = routed.iter().map(|r| self.proposal(r)).collect();
+    pub fn proposals(&self, proposals: &[Proposal]) -> Result<(), StoreError> {
+        let rows: Vec<NewProposal> = proposals.iter().map(|p| self.proposal(p)).collect();
         self.target
             .store
             .put_proposals(&self.target.run_id, &rows)
             .map(drop)
     }
 
-    fn proposal(&self, r: &Routed) -> NewProposal {
+    fn proposal(&self, p: &Proposal) -> NewProposal {
+        let r = &p.routed;
         NewProposal {
             change_kind: change_name(r.change).to_owned(),
             scope: audience_name(r.audience).to_owned(),
             repo: r.canonical_repo.as_ref().map(|c| c.as_str().to_owned()),
-            target: target_of(&r.destination),
-            body: body_of(r),
+            target: r.destination.target(),
+            body: body_of(p),
             sessions_n: i64::try_from(r.support.supporting).unwrap_or(i64::MAX),
             sessions_m: i64::try_from(r.support.eligible).unwrap_or(i64::MAX),
             citations: r
@@ -235,7 +240,7 @@ pub(crate) fn scope_key(repo: Option<&dreamer_core::CanonicalRepo>) -> String {
     )
 }
 
-fn change_name(change: ChangeKind) -> &'static str {
+pub(crate) fn change_name(change: ChangeKind) -> &'static str {
     match change {
         ChangeKind::Rule => "rule",
         ChangeKind::SkillEdit => "skill_edit",
@@ -249,16 +254,6 @@ fn audience_name(audience: Audience) -> &'static str {
     match audience {
         Audience::Personal => "personal",
         Audience::Team => "team",
-    }
-}
-
-/// What a proposal names as its target: its file, or a handoff's repo or `personal`.
-fn target_of(destination: &Destination) -> String {
-    match destination {
-        Destination::Repo { path, .. } => path.as_str().to_owned(),
-        Destination::Personal { path, .. } => path.as_str().to_owned(),
-        Destination::RepoScope { repo } => repo.as_str().to_owned(),
-        Destination::PersonalScope { .. } => "personal".to_owned(),
     }
 }
 
@@ -279,8 +274,9 @@ fn edit_of(edit: &Edit) -> Value {
 }
 
 /// `DreamerProposalBodySchema`, as the cloud's publish step writes it.
-fn body_of(r: &Routed) -> Value {
-    json!({
+fn body_of(p: &Proposal) -> Value {
+    let r = &p.routed;
+    let mut body = json!({
         "rationale": r.rationale,
         "to": {
             "scope": audience_name(r.audience),
@@ -289,7 +285,7 @@ fn body_of(r: &Routed) -> Value {
         },
         "edits": r.edits.iter().map(edit_of).collect::<Vec<_>>(),
         "additional_files": r.additional_files.iter().map(|f| json!({
-            "path": target_of(&f.destination),
+            "path": f.destination.target(),
             "destination": f.destination.to_string(),
             "edits": f.edits.iter().map(edit_of).collect::<Vec<_>>(),
             "fit": f.fit,
@@ -303,7 +299,11 @@ fn body_of(r: &Routed) -> Value {
             "name": r.skill,
             "references": r.references,
         })),
-    })
+    });
+    if let (Some(score), Value::Object(body)) = (&p.decision_score, &mut body) {
+        body.insert("decision_score".into(), json!(score));
+    }
+    body
 }
 
 #[cfg(test)]

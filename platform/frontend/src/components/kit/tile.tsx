@@ -23,6 +23,7 @@ function TileGrid({
 }) {
   return (
     <section
+      data-kit
       data-slot="tile-grid"
       className={cn("flex flex-col gap-3", className)}
       {...props}
@@ -65,6 +66,7 @@ function Tile({
 }) {
   return (
     <div
+      data-kit
       data-slot="tile"
       className={cn(
         "group/tile relative flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-3 text-sm",

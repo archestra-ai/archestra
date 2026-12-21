@@ -315,7 +315,7 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
     context.app_name = Some("Acme AI".to_owned());
     // Its manifest last said that it connects Claude Code: the menu lists
     // the apps by that while it does not answer.
-    context.offer = Some(crate::contexts::Offer {
+    context.hear_offer(crate::contexts::Offer {
         apps: vec!["claude-code".to_owned()],
         page_only: Vec::new(),
         sign_in: false,

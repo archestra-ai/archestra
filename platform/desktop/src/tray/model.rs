@@ -1551,12 +1551,19 @@ fn clients_entries(state: &State) -> Vec<Entry> {
     entries
 }
 
-/// A run connects or disconnects a host: the current one, or another one
-/// that becomes the current one. Its clients and its MCP bridge follow
-/// within the run, so what the menu says of them in between is not what
-/// stays.
+/// A run connects a host, which is or becomes the current one, or takes
+/// the current one off. Its clients and its MCP bridge follow within the
+/// run, so what the menu says of them in between is not what stays. A run
+/// that revokes or removes another host leaves them as they are.
 fn host_moves(state: &State) -> bool {
-    state.host_run.is_some() || matches!(state.account, Account::LoggingIn { .. })
+    let run = match &state.host_run {
+        Some((_, HostRun::Connecting)) => true,
+        Some((base_url, HostRun::Disconnecting)) => {
+            current(state).is_some_and(|current| current.base_url == *base_url)
+        }
+        None => false,
+    };
+    run || matches!(state.account, Account::LoggingIn { .. })
 }
 
 /// A separator after the lines so far, unless one ends them already: a
@@ -2744,9 +2751,18 @@ mod tests {
                     "https://staging.example.com".to_owned(),
                     HostRun::Connecting,
                 )),
-                ..rests
+                ..rests.clone()
             };
             assert!(!asks(&other), "{bridge:?}");
+            // One that takes another host off changes nothing here.
+            let revoked = State {
+                host_run: Some((
+                    "https://staging.example.com".to_owned(),
+                    HostRun::Disconnecting,
+                )),
+                ..rests
+            };
+            assert!(asks(&revoked), "{bridge:?}");
         }
         let none_here = |state: &State| drawn(&menu(state)).iter().any(|line| line == NO_CLIENTS);
         let rests = State {

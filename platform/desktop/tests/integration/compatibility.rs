@@ -119,12 +119,12 @@ fn the_offer_that_an_older_program_kept_is_read() {
     contexts_file(home.path(), &fixture("cli-0.2.7-contexts.json"));
     let loaded = contexts::load(home.path()).ready().expect("read");
     let context = &loaded.contexts[0];
-    assert_eq!(context.offer, None, "0.2.7 kept none");
+    assert_eq!(context.offer(), None, "0.2.7 kept none");
     let path = context.offer_path(home.path());
     std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
     std::fs::write(&path, fixture("desktop-0.5-context-offer.json")).expect("write");
     let loaded = contexts::load(home.path()).ready().expect("read");
-    let offer = loaded.contexts[0].offer.as_ref().expect("the offer");
+    let offer = loaded.contexts[0].offer().expect("the offer");
     assert_eq!(offer.apps, ["claude-code", "codex"]);
     assert_eq!(offer.page_only, ["cursor"]);
     assert!(offer.sign_in);

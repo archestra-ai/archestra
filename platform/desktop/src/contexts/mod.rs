@@ -253,7 +253,7 @@ pub fn list(home: &Path) -> Result<Vec<Listed>, ContextError> {
                 .collect(),
             bridge: context.is_linked(home),
             keeps_setups: context.setup_refresh,
-            offer: context.offer.clone(),
+            offer: context.offer().cloned(),
         })
         .collect())
 }
@@ -783,7 +783,7 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
         context
             .platform_version
             .clone_from(&manifest.platform_version);
-        context.offer = Some(Offer::of(manifest));
+        context.hear_offer(Offer::of(manifest));
     }
     line::note(contexts, manifest);
 }
@@ -806,7 +806,6 @@ pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -
     }
     if let Some(context) = contexts.by_id_mut(&context.id) {
         context.app_name = Some(app_name.to_owned());
-        context.offer = Some(offer.clone());
     }
     save(home, &contexts)?;
     Ok(true)
@@ -1151,13 +1150,10 @@ mod tests {
         contexts.add("https://staging.example.com", Some("staging"));
         contexts.current = Some(acme.clone());
         // A context that no manifest filled yet: nothing is known.
-        assert_eq!(contexts.by_id(&acme).expect("acme").offer, None);
+        assert_eq!(contexts.by_id(&acme).expect("acme").offer(), None);
         fill_from(&mut contexts, &acme, &manifest(false));
         let filled = Offer::of(&manifest(false));
-        assert_eq!(
-            contexts.by_id(&acme).expect("acme").offer.as_ref(),
-            Some(&filled)
-        );
+        assert_eq!(contexts.by_id(&acme).expect("acme").offer(), Some(&filled));
         save(home.path(), &contexts).expect("contexts");
         let offer_of = |name: &str| {
             list(home.path())
@@ -1179,8 +1175,12 @@ mod tests {
         // process makes meanwhile stays.
         let path = layout::contexts_path(home.path());
         let before = fs::read(&path).expect("contexts");
+        // A run that loaded the contexts before, and saves them after.
+        let held = load(home.path()).ready().expect("contexts");
         assert!(note_answer(home.path(), url, "Acme AI", &now).expect("noted"));
         assert_eq!(fs::read(&path).expect("contexts"), before);
+        save(home.path(), &held).expect("saved");
+        assert_eq!(offer_of("acme"), Some(now.clone()), "the newer one stays");
         assert_eq!(offer_of("acme"), Some(now.clone()));
         assert!(note_answer(home.path(), url, "Acme", &now).expect("noted"));
         let stored = load(home.path()).ready().expect("contexts");

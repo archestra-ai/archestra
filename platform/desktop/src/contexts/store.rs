@@ -75,7 +75,12 @@ pub struct Context {
     /// icon may write it, and never writes the contexts for it, which a
     /// switch in another process may be changing.
     #[serde(skip)]
-    pub offer: Option<Offer>,
+    offer: Option<Offer>,
+    /// `offer` comes from a manifest that this process read, not from the
+    /// file: [`save`] writes it. A run may hold the contexts for long, and
+    /// an offer that it only loaded may be older than the one in the file.
+    #[serde(skip)]
+    heard_offer: bool,
     /// The fields of a newer program, kept as they are.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -154,6 +159,18 @@ impl Context {
     /// relative to `~/.archestra`.
     pub fn new_bridge_config(&self) -> String {
         format!("contexts/{}/mcp-bridge.yaml", self.id)
+    }
+
+    /// What the manifest of the deployment last said that it offers.
+    /// `None`: no program that keeps it has read a manifest of it.
+    pub fn offer(&self) -> Option<&Offer> {
+        self.offer.as_ref()
+    }
+
+    /// The deployment says `offer` now: [`save`] writes it.
+    pub fn hear_offer(&mut self, offer: Offer) {
+        self.offer = Some(offer);
+        self.heard_offer = true;
     }
 
     /// The file of [`Context::offer`].
@@ -308,7 +325,7 @@ pub fn save(home: &Path, contexts: &Contexts) -> io::Result<()> {
     let mut text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
     text.push('\n');
     files::write_private(&path, text.as_bytes())?;
-    for context in &contexts.contexts {
+    for context in contexts.contexts.iter().filter(|c| c.heard_offer) {
         if let Some(offer) = &context.offer
             && let Err(error) = context.keep_offer(home, offer)
         {
@@ -439,6 +456,7 @@ impl Contexts {
             platform_version: None,
             unanswered: false,
             offer: None,
+            heard_offer: false,
             other: Map::new(),
         });
         id

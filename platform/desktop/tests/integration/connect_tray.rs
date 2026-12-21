@@ -294,7 +294,10 @@ impl World {
         };
         for (name, address) in contexts {
             let id = stored.add(address, Some(name));
-            stored.by_id_mut(&id).expect("the context").offer = Some(every.clone());
+            stored
+                .by_id_mut(&id)
+                .expect("the context")
+                .hear_offer(every.clone());
         }
         stored.current = stored.contexts.first().map(|context| context.id.clone());
         contexts::save(&self.computer.home(), &stored).expect("save");

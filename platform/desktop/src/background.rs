@@ -2,9 +2,10 @@
 //! the background from `~/.archestra/bin/`, now and at each login
 //! ([`crate::agent`]). The user does not run it: `archestra install`,
 //! `archestra bridge start` and a switch of the context make the OS start
-//! it ([`crate::agent::autostart`]), and the tray icon starts it again
-//! whenever it does not run. It is the one updater of the program, and it
-//! does not depend on the MCP bridge.
+//! it ([`crate::agent::autostart`]), and the tray icon starts it at its own
+//! start when none runs. launchd and systemd start it again when it fails.
+//! It is the one updater of the program, and it does not depend on the MCP
+//! bridge.
 //!
 //! It runs two parts side by side, until the OS stops it:
 //!

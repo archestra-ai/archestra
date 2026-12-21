@@ -271,7 +271,6 @@ pub async fn redeem(
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
     let mut held = GrantFile::read_with_tokens(home, &origin)?;
-    let held_store = held.as_ref().map(|file| file.store);
     let current = match held.as_mut() {
         Some(file) => match connect_locked(home, remote, file).await {
             Ok(token) => Some(token),
@@ -308,6 +307,9 @@ pub async fn redeem(
         token: granted.access_token,
         expires_at: now + granted.expires_in,
     };
+    // The store of a sign-in that is still held: one that ended, or that
+    // the deployment refused, says nothing of where a new one goes.
+    let held_store = held.as_ref().map(|file| file.store);
     let mut file = match (granted.refresh_token, held) {
         // A new grant: whatever this computer held before is replaced.
         (Some(refresh_token), _) => {

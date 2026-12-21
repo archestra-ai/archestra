@@ -1,11 +1,12 @@
 name: Nightly Releases
 run-name: Nightly releases
 
-# Every night, hands each pending platform release PR to the Release Fixer
-# agent, so nobody has to merge releases by hand: the release candidate on
-# main (chore(main): release platform X.Y.0-rc.N) and the stable patch of each
-# maintained line in .github/backport-targets.json (chore(release/X.Y):
-# release platform X.Y.Z). The agent (archestra-ai/infra, archestra/agents.tf,
+# Every night, hands main's pending release candidate PR (chore(main): release
+# platform X.Y.0-rc.N) to the Release Fixer agent, so nobody has to merge
+# release candidates by hand. A dispatch can name a maintained stable line in
+# .github/backport-targets.json instead (chore(release/X.Y): release platform
+# X.Y.Z); people usually ask for those in Slack ("@archestra_release_fixer
+# release 1.5"), where the agent finds the PR itself. The agent (archestra-ai/infra, archestra/agents.tf,
 # Release Fixer) puts the PR in the merge queue, where a version change runs the
 # full release suite (queue-job-inputs.py). When that suite evicts it and the
 # flaky-test and lost-runner retries do not bring it back, the agent fixes the
@@ -15,9 +16,9 @@ run-name: Nightly releases
 # release PR. Merging a release PR publishes nothing by itself:
 # release-publisher still waits for a second Engineering member's approval.
 #
-# .github/scripts/release-fixer.py picks the PRs and skips them during a
-# release freeze, while a PR is a draft, queued or set to auto-merge, or while
-# an earlier night's fix waits for review.
+# .github/scripts/release-fixer.py picks the PR and skips it during a release
+# freeze, while it is a draft, queued or set to auto-merge, or while an earlier
+# fix waits for review.
 #
 # The start jobs hold no Archestra API key and no GitHub credential beyond
 # reading pull requests and commenting on the release PR. Each trades its
@@ -33,6 +34,11 @@ on:
     # before the working day in Europe and America.
     - cron: "0 5 * * *"
   workflow_dispatch:
+    inputs:
+      branch:
+        description: "Release branch: main, or a maintained line such as release/1.5"
+        type: string
+        default: main
 
 permissions: {}
 
@@ -42,7 +48,7 @@ concurrency:
 
 jobs:
   find:
-    name: Find the pending releases
+    name: Find the pending release
     if: github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -58,13 +64,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Fails when a release-please branch holds a PR that is not the
-      # releaser's, after writing the other branches' targets.
-      - name: Find the release PRs
+      # Fails when the branch is not maintained, or its release-please branch
+      # holds a PR that is not the releaser's.
+      - name: Find the release PR
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_FREEZE: ${{ vars.RELEASE_FREEZE }}
+          REQUESTED_BRANCH: ${{ inputs.branch }}
         run: python3 .github/scripts/release-fixer.py find
 
   start:

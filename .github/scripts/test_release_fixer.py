@@ -134,6 +134,14 @@ class FindTests(unittest.TestCase):
         # The repository's own file parses.
         self.assertEqual(fixer.release_branches()[0], "main")
 
+    def test_the_schedule_checks_main_and_a_dispatch_one_maintained_line(self):
+        maintained = ["main", "release/1.4", "release/1.5"]
+        self.assertEqual(fixer.requested_branches("", maintained), ["main"])
+        self.assertEqual(fixer.requested_branches("release/1.5", maintained), ["release/1.5"])
+        for requested in ("release/1.3", "1.5", "release/1.5; rm"):
+            with self.subTest(requested=requested), self.assertRaises(fixer.Failure):
+                fixer.requested_branches(requested, maintained)
+
 
 class StartTests(unittest.TestCase):
     def setUp(self):

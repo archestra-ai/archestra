@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""Find the pending platform release PRs, and start the Release Fixer agent
-on staging to merge each.
+"""Find a pending platform release PR, and start the Release Fixer agent on
+staging to merge it.
 
-nightly-releases.yml runs this every night. `find` checks `main` (release
-candidates, X.Y.0-rc.N) and each maintained stable line in
-.github/backport-targets.json (patches, X.Y.Z on release/X.Y). For each it
-picks the open release-please PR for the platform package and writes them to
-GITHUB_OUTPUT as a JSON list `targets` of {branch, pull_request, head_sha,
-version}. A branch is skipped while the release freeze is on, while its PR is a
-draft, already in the merge queue or set to auto-merge, or while a fix from an
-earlier night waits on its fix branch. A PR on a release-please branch that is
-not the releaser's is refused: it is reported and the other branches go on.
+nightly-releases.yml runs this every night for `main` (release candidates,
+X.Y.0-rc.N). A dispatch can name a maintained stable line in
+.github/backport-targets.json instead (patches, X.Y.Z on release/X.Y); people
+usually ask for those in Slack (@archestra_release_fixer release 1.5), where
+the agent finds the PR itself. `find` picks the branch's open release-please PR
+for the platform package and writes it to GITHUB_OUTPUT as a JSON list
+`targets` of {branch, pull_request, head_sha, version}. The branch is skipped
+while the release freeze is on, while its PR is a draft, already in the merge
+queue or set to auto-merge, or while an earlier fix waits on its fix branch. A
+PR on a release-please branch that is not the releaser's is refused.
 
 `start` (the default) starts the agent (archestra-ai/infra, archestra/agents.tf,
 Release Fixer) for one target and comments on its release PR with the run's
@@ -24,7 +25,7 @@ for a second Engineering member's approval.
 The job holds no Archestra API key (archestra_agent_run.py). It does not wait.
 
 Environment: GH_TOKEN, RUN_URL (this workflow run), RELEASE_FREEZE; for
-`find` GITHUB_OUTPUT; for `start` BRANCH, PULL_REQUEST, HEAD_SHA, VERSION,
+`find` GITHUB_OUTPUT and REQUESTED_BRANCH (empty for main); for `start` BRANCH, PULL_REQUEST, HEAD_SHA, VERSION,
 BASE_URL, PUBLIC_URL, SERVICE_ACCOUNT_ID, AGENT_ID, and the runner's
 ACTIONS_ID_TOKEN_REQUEST_URL and ACTIONS_ID_TOKEN_REQUEST_TOKEN
 (`id-token: write`).
@@ -84,6 +85,14 @@ def release_branches(path=TARGETS_FILE):
     return ["main", *lines]
 
 
+def requested_branches(requested, maintained):
+    """The branch a run checks: `main` unless a dispatch names a maintained line."""
+    branch = requested.strip() or "main"
+    if branch not in maintained:
+        raise Failure(f"{branch!r} is not main or a maintained line ({', '.join(maintained)}).")
+    return [branch]
+
+
 def find_one(branch, api, graphql):
     """The release PR of `branch` to take, as {branch, pull_request, head_sha, version}, or None with the reason printed."""
     head = f"release-please--branches--{branch}--components--platform"
@@ -124,7 +133,7 @@ def find_one(branch, api, graphql):
 
 
 def find(env, api, graphql, branches):
-    """Every release PR to take, and the refusals. A refused branch does not stop the others."""
+    """The release PRs to take, and the refusals. A refused branch does not stop the others."""
     if env.get("RELEASE_FREEZE", "") == "true":
         print("The release freeze is on: no releases tonight.")
         return [], []
@@ -167,7 +176,7 @@ def start(env, api):
 
 
 def message(branch, number, head_sha, version, run_url):
-    # The agent runs the Lobster image, whose bootstrap reads a first line of
+    # The agent runs the Coding Agents image, whose bootstrap reads a first line of
     # `Repository: <repo>` as a request for a managed checkout. The agent
     # clones the public repository itself, so the first line must not be that.
     kind = "release candidate" if branch == "main" else "stable patch"
@@ -206,9 +215,8 @@ def gh_graphql(query, **variables):
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["find"]:
-            targets, refusals = find(os.environ, gh_api, gh_graphql, release_branches())
-            # Written before the refusals fail the step, so the other branches
-            # still start.
+            branches = requested_branches(os.environ.get("REQUESTED_BRANCH", ""), release_branches())
+            targets, refusals = find(os.environ, gh_api, gh_graphql, branches)
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 output.write(f"targets={json.dumps(targets, separators=(',', ':'))}\n")
             for refusal in refusals:

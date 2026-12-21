@@ -876,7 +876,6 @@ mod tests {
                 },
             ],
             bridge: Bridge::Stopped,
-            updating: false,
             switching: false,
             busy: false,
             sessions: None,
@@ -1521,7 +1520,6 @@ mod tests {
 
         let mut changed = state();
         changed.apps.remove(0);
-        changed.updating = true;
         let after = layout(&model::menu(&changed), &mut ids);
         let find = |action: &Action| {
             fn walk<'n>(node: &'n Node, action: &Action) -> Option<&'n Node> {
@@ -1536,14 +1534,6 @@ mod tests {
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(8).is_none());
-        // The line of the update that runs is a new item with a new id.
-        assert!(
-            after
-                .children
-                .iter()
-                .find(|node| node.label == "Updating")
-                .is_some_and(|node| node.id > quit)
-        );
     }
 
     /// The items that stay get their new properties apart from the layout;

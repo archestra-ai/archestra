@@ -17,9 +17,6 @@ pub struct State {
     /// list.
     pub apps: Vec<AppLine>,
     pub bridge: Bridge,
-    /// The update that the tray icon started by itself is in work: a run of
-    /// `archestra update`. The menu has no line that updates.
-    pub updating: bool,
     /// A switch of the context is in work.
     pub switching: bool,
     /// A run is in work (a connect, a sign-in, a disconnect, the MCP
@@ -780,12 +777,8 @@ fn lines(state: &State) -> Vec<Entry> {
         entries.extend(local_mcp_entries(&state.bridge, current, state.signs));
         entries.push(Entry::Separator);
     }
-    // The program updates itself: no line asks for it. While the update
-    // that the tray icon started runs, a line with no action says why the
-    // other lines wait.
-    if state.updating {
-        entries.push(Entry::Note("Updating".to_owned()));
-    }
+    // `archestra` in the background updates the program: no line asks
+    // for it.
     entries.push(version_note());
     entries.push(quit());
     // Only the lines of the hosts say that a connection is in work, fails
@@ -2121,7 +2114,6 @@ mod tests {
             bridge: Bridge::Running {
                 servers: Some(vec![server("files", "running")]),
             },
-            updating: false,
             switching: false,
             busy: false,
             sessions: None,
@@ -4334,8 +4326,7 @@ mod tests {
     }
 
     /// The program updates itself: no line of the menu checks for an
-    /// update or installs one. While the update that the tray icon started
-    /// runs, one line with no action says so.
+    /// update or installs one.
     #[test]
     fn the_menu_has_no_line_that_updates() {
         let update_lines = |state: &State| -> Vec<String> {
@@ -4350,11 +4341,6 @@ mod tests {
             ..state()
         };
         assert_eq!(update_lines(&none), Vec::<String>::new());
-        let updating = State {
-            updating: true,
-            ..state()
-        };
-        assert_eq!(update_lines(&updating), ["Updating"]);
     }
 
     #[test]

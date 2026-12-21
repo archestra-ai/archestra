@@ -73,14 +73,10 @@ impl TrayLock {
 /// The program that this tray icon runs, as it was at its start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunningProgram {
-    /// Its SHA-256, as the programs of `~/.archestra/bin` have it. On macOS
-    /// the tray icon runs the copy in its app, which is signed again for
-    /// this computer: that changes the bytes of the copy, so the stamp of
-    /// the app names the program ([`super::launcher::program_stamp`]).
-    /// `None`: not known.
+    /// The SHA-256 of its file. `None`: not known.
     pub sha256: Option<String>,
     /// It is the installed program: the one in `~/.archestra/bin`, or the
-    /// copy in the app of this user. Only that one starts again from a new
+    /// program of the app of this user, which is that file. Only that one starts again from a new
     /// program by itself. A build of a developer never does, as
     /// `archestra` in the background does not ([`crate::background`]).
     pub installed: bool,
@@ -108,17 +104,14 @@ pub fn started() -> Option<&'static RunningProgram> {
 /// the SHA-256 of its file.
 fn running_of(program: Option<&Path>, home: &Path, own: Option<&str>) -> RunningProgram {
     let resolved = |path: &Path| fs::canonicalize(path).ok();
+    // The program of the macOS app of this user is the installed one.
     #[cfg(any(target_os = "macos", test))]
     if let Some(app) = program.and_then(super::launcher::app_of_program) {
-        let stamp = fs::read_to_string(super::launcher::program_stamp(app))
-            .ok()
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if stamp.is_some() {
-            let app = resolved(app);
+        let app = resolved(app);
+        if app.is_some() && app == resolved(&super::launcher::app_path(home)) {
             return RunningProgram {
-                installed: app.is_some() && app == resolved(&super::launcher::app_path(home)),
-                sha256: stamp,
+                installed: true,
+                sha256: own.map(str::to_owned),
             };
         }
     }
@@ -444,24 +437,20 @@ mod tests {
         assert!(is_outdated(home, &installed));
     }
 
-    /// On macOS the tray icon runs the copy in its app, which its new
-    /// signature changed: the stamp of the app names the program. A build
-    /// of a developer is not the installed program.
+    /// On macOS the tray icon runs the program of its app, which is the
+    /// installed one. A build of a developer is not the installed program.
     #[test]
-    fn the_running_program_is_the_one_the_app_copies_or_the_installed_one() {
+    fn the_running_program_is_the_one_of_the_app_or_the_installed_one() {
         let home = tempfile::tempdir().expect("home");
         let home = home.path();
         let app = super::super::launcher::app_path(home);
         let in_app = super::super::launcher::app_program(&app);
         fs::create_dir_all(in_app.parent().expect("MacOS")).expect("app");
-        fs::write(&in_app, b"the copy, signed again").expect("program");
-        let stamp = super::super::launcher::program_stamp(&app);
-        fs::create_dir_all(stamp.parent().expect("Resources")).expect("app");
-        fs::write(&stamp, "aa\n").expect("stamp");
+        fs::write(&in_app, b"the program").expect("program");
         assert_eq!(
             running_of(Some(&in_app), home, Some("bb")),
             RunningProgram {
-                sha256: Some("aa".to_owned()),
+                sha256: Some("bb".to_owned()),
                 installed: true,
             }
         );

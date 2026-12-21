@@ -224,15 +224,6 @@ pub(crate) fn app_served_program(app: &Path) -> PathBuf {
     app.join("Contents").join("Helpers").join("archestra")
 }
 
-/// The stamp of an app: the SHA-256 of the program that its program is a
-/// copy of. The signature of the app changes the bytes of the copy.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn program_stamp(app: &Path) -> PathBuf {
-    app.join("Contents")
-        .join("Resources")
-        .join("program.sha256")
-}
-
 /// The app whose program `program` is: the folder `<name>.app` of
 /// `<name>.app/Contents/MacOS/<program>`. `None`: a program of no app.
 #[cfg(any(target_os = "macos", test))]
@@ -260,10 +251,6 @@ pub(crate) fn xml_text(text: &str) -> String {
 /// `lsregister`; a test gives a recorder.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) trait LaunchServices {
-    /// Signs the app at `app` for this computer (an ad-hoc signature), so
-    /// that its signature covers its `Info.plist`, its icon and its
-    /// program as they are now. It may change the program inside.
-    fn sign(&self, app: &Path) -> io::Result<()>;
     /// Registers the app at `app`, as the Finder does when it sees one.
     fn register(&self, app: &Path) -> io::Result<()>;
     /// Takes the app at `app` out of the register.
@@ -277,7 +264,6 @@ pub(crate) struct SystemLaunchServices;
 #[cfg(target_os = "macos")]
 impl SystemLaunchServices {
     const LSREGISTER: &'static str = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
-    const CODESIGN: &'static str = "/usr/bin/codesign";
 
     fn run(option: &str, app: &Path) -> io::Result<()> {
         // The database of LaunchServices is the person's, whatever `HOME`
@@ -320,18 +306,6 @@ impl SystemLaunchServices {
 
 #[cfg(target_os = "macos")]
 impl LaunchServices for SystemLaunchServices {
-    fn sign(&self, app: &Path) -> io::Result<()> {
-        Self::status(
-            Self::CODESIGN,
-            &[
-                "--force".as_ref(),
-                "--sign".as_ref(),
-                "-".as_ref(),
-                app.as_os_str(),
-            ],
-        )
-    }
-
     fn register(&self, app: &Path) -> io::Result<()> {
         Self::run("-f", app)
     }
@@ -344,19 +318,19 @@ impl LaunchServices for SystemLaunchServices {
 /// The app of the desktop app on macOS: `~/Applications/Archestra.app`,
 /// which the program writes itself, as the release's app is made
 /// (`scripts/make-macos-app.sh`): the `Info.plist` with the version of
-/// this program and the name of the current deployment's product, the icon
-/// of the deployment (else the logo), and a copy of the program of
-/// `~/.archestra/bin` as its program. The Finder, Launchpad and Spotlight
-/// list it; a click on it starts the tray icon, and macOS gives it the
-/// `archestra://` links (the `Info.plist` names the scheme).
+/// this program, the logo, and the program of `~/.archestra/bin` as its
+/// program. The Finder, Launchpad and Spotlight list it; a click on it
+/// starts the tray icon, and macOS gives it the `archestra://` links (the
+/// `Info.plist` names the scheme).
 ///
-/// The app is made on this computer, so it is not signed as the release's
-/// app is: each time a part changes, the program signs it again for this
-/// computer (ad hoc), and its signature covers what it holds then. The
-/// copy of the program is a new file, with none of the attributes of the
-/// download (its quarantine): macOS does not check a signature of a
-/// developer on it. `Contents/Resources/program.sha256` names the program
-/// that it is a copy of, since the signature changes the bytes of the copy.
+/// Its program is the installed program itself: a hard link to its file.
+/// The app runs the program as the release signed it, so the Keychain and
+/// the privacy settings of macOS know one program, and the app has no
+/// signature of its own. A program that carries the quarantine of a
+/// download, or that is on another volume, is copied byte for byte
+/// instead: the copy has the same signature and none of the attributes of
+/// the download. An install of the program links it again
+/// ([`refresh_app`]).
 #[cfg(any(target_os = "macos", test))]
 #[derive(Debug)]
 pub(crate) struct AppBundle<L> {
@@ -393,25 +367,36 @@ impl<L: LaunchServices> AppBundle<L> {
         wrote |= write_if_other(&contents.join("PkgInfo"), b"APPL????")?;
         wrote |= write_if_other(&contents.join("Resources").join("archestra.icns"), ICNS)?;
         wrote |= self.ensure_program()?;
+        wrote |= remove_leftovers(&self.app)?;
         if wrote {
-            // An app with no signature of its own still starts: the
-            // program has its own.
-            if let Err(error) = self.services.sign(&self.app) {
-                tracing::warn!(%error, "the app is not signed for this computer");
-            }
             self.services.register(&self.app)?;
         }
         Ok(wrote)
     }
 
-    /// The program of the app is a copy of the program, and the stamp
-    /// beside its icon names the program it copies.
+    /// The program of the app is the installed program: a hard link to it,
+    /// else a copy of its bytes. `true`: it was written.
     fn ensure_program(&self) -> io::Result<bool> {
         let inside = app_program(&self.app);
-        let stamp = program_stamp(&self.app);
-        let program = crate::program::file_sha256(&self.program)?;
-        let copied = std::fs::read_to_string(&stamp).ok();
-        if copied.as_deref() == Some(program.as_str()) && inside.is_file() {
+        if crate::connect::install::same_file(&inside, &self.program) {
+            return Ok(false);
+        }
+        if let Some(folder) = inside.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        if !quarantined(&self.program) {
+            // The link goes in place in one rename, as a copy would.
+            let temporary = inside.with_file_name(".archestra.link");
+            let _ = std::fs::remove_file(&temporary);
+            match std::fs::hard_link(&self.program, &temporary) {
+                Ok(()) => {
+                    std::fs::rename(&temporary, &inside)?;
+                    return Ok(true);
+                }
+                Err(error) => tracing::info!(%error, "the app gets a copy of the program"),
+            }
+        }
+        if crate::connect::install::same_bytes(&inside, &self.program) {
             return Ok(false);
         }
         crate::bridge::files::replace_file(&inside, |temporary| {
@@ -428,7 +413,6 @@ impl<L: LaunchServices> AppBundle<L> {
             }
             Ok(())
         })?;
-        write_if_other(&stamp, program.as_bytes())?;
         Ok(true)
     }
 
@@ -453,6 +437,57 @@ impl<L: LaunchServices> AppBundle<L> {
         }
         std::fs::remove_dir_all(&self.app)?;
         Ok(true)
+    }
+}
+
+/// What the app of an earlier version holds and this one does not: the
+/// record of the program that its copy was of, and its ad-hoc signature,
+/// which covered that copy. `true`: something went.
+#[cfg(any(target_os = "macos", test))]
+fn remove_leftovers(app: &Path) -> io::Result<bool> {
+    let contents = app.join("Contents");
+    let mut removed = false;
+    match std::fs::remove_file(contents.join("Resources").join("program.sha256")) {
+        Ok(()) => removed = true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match std::fs::remove_dir_all(contents.join("_CodeSignature")) {
+        Ok(()) => removed = true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(removed)
+}
+
+/// The file has the quarantine of a download. Linked into the app, it would
+/// make macOS check the app, which no developer signed, as a download.
+#[cfg(target_os = "macos")]
+fn quarantined(program: &Path) -> bool {
+    let mut value = [0u8; 256];
+    match rustix::fs::getxattr(program, "com.apple.quarantine", &mut value[..]) {
+        Ok(_) => true,
+        Err(error) => error == rustix::io::Errno::RANGE,
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+fn quarantined(_program: &Path) -> bool {
+    false
+}
+
+/// After an install of the program: the app of this user, where there is
+/// one, runs the new program. It makes no app.
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_app(home: &Path) {
+    if !app_path(home).is_dir() {
+        return;
+    }
+    let program = crate::layout::program_path(home);
+    match app_of_this_user(home, program).ensure() {
+        Ok(true) => tracing::info!("the app of this user runs the new program"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "the app of this user keeps the program before"),
     }
 }
 
@@ -1264,19 +1299,6 @@ mod tests {
     }
 
     impl LaunchServices for &Register {
-        /// As `codesign` does, it changes the program inside.
-        fn sign(&self, app: &Path) -> io::Result<()> {
-            use std::io::Write as _;
-            std::fs::OpenOptions::new()
-                .append(true)
-                .open(app_program(app))?
-                .write_all(b" signed")?;
-            self.calls
-                .borrow_mut()
-                .push(format!("sign {}", app.display()));
-            Ok(())
-        }
-
         fn register(&self, app: &Path) -> io::Result<()> {
             self.calls
                 .borrow_mut()
@@ -1341,42 +1363,35 @@ mod tests {
             std::fs::read(app.join("Contents/Resources/archestra.icns")).expect("icon"),
             ICNS
         );
+        // The program of the app is the installed file itself.
         let inside = app_program(&app);
-        assert_eq!(
-            std::fs::read(&inside).expect("the program"),
-            b"the program signed"
+        assert!(crate::connect::install::same_file(&inside, &program));
+        assert!(
+            !std::fs::symlink_metadata(&inside)
+                .expect("the program")
+                .is_symlink()
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&inside)
-                .expect("mode")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o755);
-        }
         assert_eq!(
             *register.calls.borrow(),
-            [
-                format!("sign {}", app.display()),
-                format!("register {}", app.display())
-            ]
+            [format!("register {}", app.display())]
         );
 
-        // A second start writes nothing, though the signature changed the
-        // copy, and signs and registers nothing.
+        // A second start writes and registers nothing.
         assert!(!bundle.ensure().expect("again"));
-        assert_eq!(register.calls.borrow().len(), 2);
+        assert_eq!(register.calls.borrow().len(), 1);
 
-        // An update of the program: the app runs the new one.
-        std::fs::remove_file(&program).expect("old program");
-        std::fs::write(&program, b"the new program").expect("new program");
+        // An update puts a new file in place, in one rename: the app runs
+        // the new one, and the old file is gone from it too.
+        let new = program.with_file_name("archestra.new");
+        std::fs::write(&new, b"the new program").expect("new program");
+        std::fs::rename(&new, &program).expect("install");
         assert!(bundle.ensure().expect("update"));
+        assert!(crate::connect::install::same_file(&inside, &program));
         assert_eq!(
             std::fs::read(&inside).expect("the program"),
-            b"the new program signed"
+            b"the new program"
         );
-        assert_eq!(register.calls.borrow().len(), 4);
+        assert_eq!(register.calls.borrow().len(), 2);
 
         assert!(bundle.unregister().expect("unregister"));
         assert!(app.is_dir(), "unregister leaves the app");
@@ -1385,12 +1400,75 @@ mod tests {
         assert!(!bundle.remove().expect("again"));
         assert!(!bundle.unregister().expect("again"));
         assert_eq!(
-            register.calls.borrow()[4..],
+            register.calls.borrow()[2..],
             [
                 format!("unregister {}", app.display()),
                 format!("unregister {}", app.display())
             ]
         );
+    }
+
+    /// An app that an earlier version wrote: a copy of the program that its
+    /// ad-hoc signature changed, the record of the program it copied, and
+    /// that signature. The app runs the installed program again, and
+    /// neither the record nor the signature stays.
+    #[test]
+    fn an_app_with_a_signed_copy_runs_the_installed_program() {
+        let home = tempfile::tempdir().expect("home");
+        let program = home.path().join(".archestra/bin/archestra");
+        std::fs::create_dir_all(program.parent().expect("bin")).expect("bin");
+        std::fs::write(&program, b"the program").expect("program");
+        let app = app_path(home.path());
+        let contents = app.join("Contents");
+        for (path, bytes) in [
+            ("MacOS/archestra", &b"the program, signed ad hoc"[..]),
+            ("Resources/program.sha256", b"aa\n"),
+            ("_CodeSignature/CodeResources", b"<plist/>"),
+        ] {
+            let path = contents.join(path);
+            std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+            std::fs::write(&path, bytes).expect("a file of the earlier app");
+        }
+        let register = Register::default();
+        let bundle = AppBundle::new(app.clone(), program.clone(), &register);
+        assert!(bundle.ensure().expect("ensure"));
+        assert!(crate::connect::install::same_file(
+            &app_program(&app),
+            &program
+        ));
+        assert!(!contents.join("Resources/program.sha256").exists());
+        assert!(!contents.join("_CodeSignature").exists());
+        assert!(!bundle.ensure().expect("again"));
+    }
+
+    /// A program with the quarantine of a download is copied into the app,
+    /// not linked: the copy has its bytes, so its signature, and not the
+    /// quarantine, which would make macOS check the app as a download.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_program_in_quarantine_is_copied_without_it() {
+        let home = tempfile::tempdir().expect("home");
+        let program = home.path().join(".archestra/bin/archestra");
+        std::fs::create_dir_all(program.parent().expect("bin")).expect("bin");
+        std::fs::write(&program, b"the program").expect("program");
+        rustix::fs::setxattr(
+            &program,
+            "com.apple.quarantine",
+            b"0083;00000000;Safari;",
+            rustix::fs::XattrFlags::empty(),
+        )
+        .expect("the quarantine");
+        assert!(quarantined(&program));
+        let app = app_path(home.path());
+        let register = Register::default();
+        let bundle = AppBundle::new(app.clone(), program.clone(), &register);
+        assert!(bundle.ensure().expect("ensure"));
+        let inside = app_program(&app);
+        assert!(!crate::connect::install::same_file(&inside, &program));
+        assert_eq!(std::fs::read(&inside).expect("the copy"), b"the program");
+        assert!(!quarantined(&inside));
+        // The same bytes: a second start copies nothing.
+        assert!(!bundle.ensure().expect("again"));
     }
 
     /// An app that an earlier version wrote with the name and the icon of

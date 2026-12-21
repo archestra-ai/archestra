@@ -132,6 +132,23 @@ pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
     os::start(&options(home, &current_program, config_path))
 }
 
+/// The tray icon: `archestra` in the background, which updates the program,
+/// runs while the tray icon does. It starts from the installed program when
+/// it does not run; one that runs stays as it is, as a start again could
+/// stop it in the middle of a tool call. `true`: it was started.
+pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
+    let program = crate::layout::program_path(home);
+    if !program.is_file() || os::status(home)?.running {
+        return Ok(false);
+    }
+    os::start(&options(
+        home,
+        &program,
+        &crate::layout::bridge_config_path(home),
+    ))?;
+    Ok(true)
+}
+
 /// Stops `archestra` in the background, with the MCP bridge. The config file
 /// and the device key stay. `false`: none ran.
 pub fn stop() -> Result<bool, AutostartError> {
@@ -546,9 +563,9 @@ fn keeps_newer_program(installed: &Path, current_program: &Path, own_version: &s
 }
 
 pub(crate) fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
-    if let (Ok(from), Ok(to)) = (fs::canonicalize(from), fs::canonicalize(to))
-        && from == to
-    {
+    // The program of the macOS app of this user is a hard link to the
+    // installed one: that is no other program to copy.
+    if crate::connect::install::same_file(from, to) {
         return Ok(());
     }
     files::replace_file(to, |temporary| {

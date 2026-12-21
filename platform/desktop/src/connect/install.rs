@@ -281,16 +281,28 @@ fn remove_programs_put_aside(program: &Path) {
     }
 }
 
+/// The two paths name one file: the same path, or a hard link to the same
+/// file (the program in the macOS app of this user).
 pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    matches!(
+    if matches!(
         (std::fs::canonicalize(a), std::fs::canonicalize(b)),
         (Ok(a), Ok(b)) if a == b
-    )
+    ) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    false
 }
 
 /// Whether two files hold the same bytes. A file that cannot be read is
 /// not the same.
-fn same_bytes(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_bytes(a: &Path, b: &Path) -> bool {
     let length = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.len()).ok();
     length(a).is_some()
         && length(a) == length(b)

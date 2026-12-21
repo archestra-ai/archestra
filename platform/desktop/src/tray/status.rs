@@ -58,8 +58,6 @@ pub enum Kind {
     /// disconnects, or all of its clients do. Each client says which way
     /// it goes when it starts.
     Operation,
-    /// `archestra update`, or its check alone.
-    Update,
 }
 
 /// Which step a row is: the word of a step that went well depends on it.
@@ -71,29 +69,6 @@ pub enum Step {
     Part,
     /// The sign-in to the MCP gateway.
     SignIn,
-    /// A step of an update.
-    Update(UpdateStep),
-}
-
-/// A step of an update: the three of `archestra update --events`, then the
-/// start of the tray icon from the new program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateStep {
-    Check,
-    Download,
-    Install,
-    Restart,
-}
-
-impl UpdateStep {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Check => "Check for updates",
-            Self::Download => "Download",
-            Self::Install => "Installation",
-            Self::Restart => "Restart",
-        }
-    }
 }
 
 /// The state of one step of a run.
@@ -142,10 +117,6 @@ impl StepState {
                 (Step::Part, Kind::Disconnect) => "Disconnected",
                 (Step::Part, _) => "Connected",
                 (Step::SignIn, _) => "Connected",
-                (Step::Update(UpdateStep::Check), _) => "Checked",
-                (Step::Update(UpdateStep::Download), _) => "Downloaded",
-                (Step::Update(UpdateStep::Install), _) => "Installed",
-                (Step::Update(UpdateStep::Restart), _) => "Restarted",
             },
         }
     }
@@ -202,30 +173,6 @@ impl Approval {
             .filter(|_| self.by_hand)
             .map(|url| format!("Open {url} in the browser."))
     }
-}
-
-/// The steps of an update.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct UpdateSteps {
-    check: StepState,
-    /// What the check found. `None`: it did not end.
-    found: Option<Found>,
-    /// The SHA-256 of the program that the check found, when the program
-    /// names it.
-    found_sha256: Option<String>,
-    download: StepState,
-    install: StepState,
-    /// The tray icon starts again from the new program.
-    restart: StepState,
-}
-
-/// What the check of an update found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Found {
-    /// This computer has the program that Archestra serves.
-    Nothing,
-    /// Archestra serves another program: its version, when it names one.
-    Newer(Option<String>),
 }
 
 /// The steps of one app.
@@ -528,77 +475,6 @@ impl End {
             title,
         }
     }
-
-    /// The check of an update found nothing newer. `version`: the version
-    /// of the program on this computer.
-    pub fn up_to_date(version: &str) -> Self {
-        let title = format!("{PRODUCT} is up to date");
-        let body = format!("This is version {version}.");
-        Self {
-            text: format!("{title}. {body}"),
-            failed: false,
-            title,
-            body: Some(body),
-        }
-    }
-
-    /// An update that installed its program, with no start of the tray
-    /// icon from it: this tray icon runs it already.
-    pub fn updated(version: Option<&str>) -> Self {
-        let title = match version {
-            Some(version) => format!("{PRODUCT} is updated to version {version}"),
-            None => format!("{PRODUCT} is updated"),
-        };
-        Self {
-            text: format!("{title}."),
-            failed: false,
-            title,
-            body: None,
-        }
-    }
-
-    /// An update that installed its program and failed after that, at the
-    /// start of `archestra` in the background: `reason`, as the run said it.
-    /// The program is updated, so the text does not say that the update did
-    /// not finish.
-    pub fn updated_with_failure(version: Option<&str>, reason: Option<String>) -> Self {
-        let Self { title, .. } = Self::updated(version);
-        Self {
-            text: match &reason {
-                Some(reason) => format!("{title}. {reason}"),
-                None => format!("{title}."),
-            },
-            failed: true,
-            body: reason,
-            title,
-        }
-    }
-
-    /// Another update was in work, and installs the program: the tray icon
-    /// starts again from it at its next check.
-    pub fn updating_elsewhere() -> Self {
-        let title = format!("{PRODUCT} is updating");
-        Self {
-            text: format!("{title}."),
-            failed: false,
-            title,
-            body: None,
-        }
-    }
-
-    /// An update that did not finish: `reason`, as the run said it.
-    pub fn update_failed(reason: Option<String>) -> Self {
-        let title = "The update did not finish".to_owned();
-        Self {
-            text: match &reason {
-                Some(reason) => format!("{title}. {reason}"),
-                None => format!("{title}."),
-            },
-            failed: true,
-            body: reason,
-            title,
-        }
-    }
 }
 
 /// The clients of a sentence of an operation: their names, up to three;
@@ -697,8 +573,6 @@ pub struct RunStatus {
     /// The last paragraph that the run printed: its lines since the last
     /// empty one, and since the last step of a client.
     closing: Vec<String>,
-    /// The steps of an update. `None`: the run is no update.
-    update: Option<UpdateSteps>,
     /// When the run ended. `None`: it runs.
     ended_at: Option<std::time::SystemTime>,
 }
@@ -815,23 +689,6 @@ impl RunStatus {
         }
     }
 
-    /// An update. The status shows the check first, and the other steps
-    /// once the check found a program to install. "Check for updates" has
-    /// no status of its own, and reads what its run found from this status.
-    pub fn update() -> Self {
-        Self {
-            update: Some(UpdateSteps {
-                check: StepState::Waiting,
-                found: None,
-                found_sha256: None,
-                download: StepState::Waiting,
-                install: StepState::Waiting,
-                restart: StepState::Waiting,
-            }),
-            ..Self::new(Kind::Update, None)
-        }
-    }
-
     /// The setup of `app` as `connect::status` says it, with no run: where
     /// a sign-in of the app starts from.
     pub fn setup(app: (&str, &str), setup: &Setup) -> Self {
@@ -892,48 +749,7 @@ impl RunStatus {
             progress: None,
             cancelling: false,
             closing: Vec::new(),
-            update: None,
             ended_at: None,
-        }
-    }
-
-    /// What the check of an update found. `None`: the check did not end,
-    /// or the run is no update.
-    pub fn found(&self) -> Option<Found> {
-        self.update.as_ref()?.found.clone()
-    }
-
-    /// The SHA-256 of the program that the update found, when it named it.
-    pub fn found_sha256(&self) -> Option<String> {
-        self.update.as_ref()?.found_sha256.clone()
-    }
-
-    /// The update got to its install: its download was right, and its
-    /// install step began. Only such a
-    /// run is a try of the program; a failed download, or one that never
-    /// started, is not.
-    pub fn reached_install(&self) -> bool {
-        self.update
-            .as_ref()
-            .is_some_and(|update| update.install != StepState::Waiting)
-    }
-
-    /// Why a step of the update failed, as the run said it.
-    pub fn update_failure(&self) -> Option<String> {
-        let update = self.update.as_ref()?;
-        [&update.check, &update.download, &update.install]
-            .into_iter()
-            .find_map(|state| match state {
-                StepState::Failed(reason) if !reason.trim().is_empty() => Some(reason.clone()),
-                _ => None,
-            })
-    }
-
-    /// The program of the update is installed: the tray icon starts again
-    /// from it, and the status says so until then.
-    pub fn restarting(&mut self) {
-        if let Some(update) = &mut self.update {
-            update.restart = StepState::Working;
         }
     }
 
@@ -1178,32 +994,6 @@ impl RunStatus {
                 let app = field("app").unwrap_or_default();
                 self.steps_of(&app, None).sign_in = Some(state);
             }
-            "step" => {
-                let detail = field("detail");
-                let state = match state {
-                    "working" => StepState::Working,
-                    "done" => StepState::Done,
-                    _ => StepState::Failed(detail.unwrap_or_default()),
-                };
-                if let Some(update) = &mut self.update {
-                    match event["step"].as_str().and_then(crate::update::Step::of) {
-                        Some(crate::update::Step::Check) => update.check = state,
-                        Some(crate::update::Step::Download) => update.download = state,
-                        Some(crate::update::Step::Install) => update.install = state,
-                        // A step of a later program.
-                        None => {}
-                    }
-                }
-            }
-            "update" => {
-                if let Some(update) = &mut self.update {
-                    update.found = Some(match state {
-                        "available" => Found::Newer(field("version")),
-                        _ => Found::Nothing,
-                    });
-                    update.found_sha256 = field("sha256");
-                }
-            }
             "line" => {
                 let text = event["text"].as_str().unwrap_or_default();
                 if event["level"] == "warn" && self.warning.is_none() && !text.trim().is_empty() {
@@ -1318,11 +1108,7 @@ impl RunStatus {
                         steps.sign_in_announced = announced == Some(true);
                         steps.parts = parts;
                     }
-                    Kind::Connect
-                    | Kind::Operation
-                    | Kind::Disconnect
-                    | Kind::Setup
-                    | Kind::Update => {
+                    Kind::Connect | Kind::Operation | Kind::Disconnect | Kind::Setup => {
                         if announced == Some(true) {
                             steps.sign_in_announced = true;
                             if steps.sign_in.is_none() {
@@ -1444,18 +1230,6 @@ impl RunStatus {
                 _ => {}
             }
         }
-        if let Some(update) = &mut self.update {
-            for state in [
-                &mut update.check,
-                &mut update.download,
-                &mut update.install,
-                &mut update.restart,
-            ] {
-                if *state == StepState::Working {
-                    *state = stopped();
-                }
-            }
-        }
         self.cancelled = cancelled;
         self.end = Some(end);
     }
@@ -1550,27 +1324,6 @@ impl RunStatus {
             indent,
         };
         let mut rows = Vec::new();
-        if let Some(update) = &self.update {
-            let step = |step: UpdateStep, state: &StepState| {
-                row(Step::Update(step), step.label(), state, self.kind, false)
-            };
-            // The check says what it found, in the place of "Checked".
-            let mut check = step(UpdateStep::Check, &update.check);
-            if update.check == StepState::Done {
-                check.state = match &update.found {
-                    Some(Found::Newer(Some(version))) => format!("Version {version} found"),
-                    Some(Found::Newer(None)) => "Newer version found".to_owned(),
-                    _ => "Up to date".to_owned(),
-                };
-            }
-            rows.push(check);
-            // The other steps are there once there is a program to install.
-            if matches!(update.found, Some(Found::Newer(_))) {
-                rows.push(step(UpdateStep::Download, &update.download));
-                rows.push(step(UpdateStep::Install, &update.install));
-                rows.push(step(UpdateStep::Restart, &update.restart));
-            }
-        }
         if let Some(approval) = &self.approval {
             rows.push(row(
                 Step::Approval,
@@ -1714,17 +1467,6 @@ impl RunStatus {
             (Kind::SignIn, ..) => Words::title(format!("Signing in {name}")),
             (Kind::Disconnect, ..) => Words::title(format!("Disconnecting {name}")),
             (Kind::Setup, ..) => Words::title(name),
-            (Kind::Update, ..) => {
-                let checking = self
-                    .update
-                    .as_ref()
-                    .is_none_or(|update| !matches!(update.found, Some(Found::Newer(_))));
-                Words::title(if checking {
-                    "Checking for updates".to_owned()
-                } else {
-                    format!("Updating {PRODUCT}")
-                })
-            }
         }
     }
 

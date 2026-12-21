@@ -13,8 +13,6 @@ use super::model::{
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
-use crate::bridge::Update;
-use crate::bridge::control_plane::ServedProgram;
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
@@ -62,10 +60,6 @@ pub struct Check {
     pub base_url: String,
     /// It answered.
     pub reachable: bool,
-    /// The program that it serves is an update of the one in
-    /// `~/.archestra/bin` ([`update::update_of`]): the tray icon installs it
-    /// by itself ([`super::actions::update_due`]).
-    pub update: Option<Update>,
     /// The apps that it lets this program connect. `None`: not known.
     pub offered: Option<Vec<String>>,
     /// The apps that it shows on its Connect page and has no plan for.
@@ -85,7 +79,6 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     let unreachable = Check {
         base_url: base_url.to_owned(),
         reachable: false,
-        update: None,
         offered: None,
         page_only: Vec::new(),
         sign_in: false,
@@ -102,49 +95,41 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         return unreachable;
     };
     match runtime.block_on(manifest::fetch(&remote)) {
-        Ok(manifest) => {
-            let served = manifest.program_sha256.map(|sha256| ServedProgram {
-                version: manifest.program_version,
-                sha256,
-                auto_update: false,
-            });
-            Check {
-                base_url: base_url.to_owned(),
-                reachable: true,
-                update: update::update_of(served, update::Own::installed(home).as_ref()),
-                offered: Some(
-                    manifest
-                        .apps
-                        .iter()
-                        .filter(|app| app.enabled && app.has_plan)
-                        .map(|app| app.id.clone())
-                        .collect(),
-                ),
-                page_only: manifest
+        Ok(manifest) => Check {
+            base_url: base_url.to_owned(),
+            reachable: true,
+            offered: Some(
+                manifest
                     .apps
                     .iter()
-                    .filter(|app| app.enabled && !app.has_plan)
+                    .filter(|app| app.enabled && app.has_plan)
                     .map(|app| app.id.clone())
                     .collect(),
-                sign_in: manifest.cli_grant,
-                outdated: manifest
-                    .apps
-                    .iter()
-                    .filter(|app| {
-                        receipt::load(home, &app.id)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|receipt| {
-                                crate::connect::remote::origin_of(&receipt.base_url)
-                                    == crate::connect::remote::origin_of(base_url)
-                                    && receipt.revision < app.revision
-                            })
-                    })
-                    .map(|app| app.id.clone())
-                    .collect(),
-                proposals: proposals(home, base_url),
-            }
-        }
+            ),
+            page_only: manifest
+                .apps
+                .iter()
+                .filter(|app| app.enabled && !app.has_plan)
+                .map(|app| app.id.clone())
+                .collect(),
+            sign_in: manifest.cli_grant,
+            outdated: manifest
+                .apps
+                .iter()
+                .filter(|app| {
+                    receipt::load(home, &app.id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|receipt| {
+                            crate::connect::remote::origin_of(&receipt.base_url)
+                                == crate::connect::remote::origin_of(base_url)
+                                && receipt.revision < app.revision
+                        })
+                })
+                .map(|app| app.id.clone())
+                .collect(),
+            proposals: proposals(home, base_url),
+        },
         Err(ManifestError::Remote(_)) => unreachable,
         // It answered, as an Archestra from before the command: it is
         // there, and each app is set up on its Connect page.
@@ -156,22 +141,11 @@ pub fn check(home: &Path, base_url: &str) -> Check {
             ..unreachable
         },
         // It answered, and needs a newer program: what it offers is not
-        // known until the update. The program it serves comes from its own
-        // route, which every Archestra from 1.6.0 on has, so the tray icon
-        // gets the update that reads the new format.
-        Err(ManifestError::NewerFormat { .. }) => {
-            let served = crate::bridge::http_client().ok().and_then(|http| {
-                runtime
-                    .block_on(update::served_program(&http, base_url))
-                    .ok()
-                    .flatten()
-            });
-            Check {
-                reachable: true,
-                update: update::update_of(served, update::Own::installed(home).as_ref()),
-                ..unreachable
-            }
-        }
+        // known until `archestra` in the background updates the program.
+        Err(ManifestError::NewerFormat { .. }) => Check {
+            reachable: true,
+            ..unreachable
+        },
     }
 }
 
@@ -336,7 +310,6 @@ pub fn read(sources: &Sources<'_>) -> State {
                 reach: Reach::Unknown,
                 apps: Vec::new(),
                 bridge: Bridge::NotLinked,
-                updating: runs.updating(),
                 switching: runs.switching(),
                 busy: runs.busy(),
                 sessions: None,
@@ -376,7 +349,6 @@ pub fn read(sources: &Sources<'_>) -> State {
             sources.runs,
         ),
         bridge,
-        updating: runs.updating(),
         switching: runs.switching(),
         busy: runs.busy(),
         sessions: sessions(home, runs),
@@ -633,7 +605,6 @@ fn blank(reach: Reach, contexts: Vec<ContextLine>) -> State {
         contexts: Contexts::Ready(contexts),
         apps: Vec::new(),
         bridge: Bridge::NotLinked,
-        updating: false,
         switching: false,
         busy: false,
         sessions: None,
@@ -984,7 +955,7 @@ mod tests {
         );
         failed.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -994,7 +965,7 @@ mod tests {
         let all = runs.statuses().put(NO_APP, RunStatus::connect(None));
         all.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -1006,7 +977,7 @@ mod tests {
         let again = runs.statuses().put(NO_APP, RunStatus::connect(None));
         again.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -1020,7 +991,7 @@ mod tests {
             .put("codex", RunStatus::connect(Some(("codex", "Codex"))));
         failed.update(|status| {
             status.finish(
-                End::update_failed(Some("it did not answer".to_owned())),
+                End::not_connected(&[], false, Some("it did not answer".to_owned())),
                 false,
             );
         });
@@ -1077,18 +1048,22 @@ mod tests {
         );
         tracked.update(|status| {
             status.finish(
-                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                super::super::status::End::not_connected(
+                    &[],
+                    false,
+                    Some("it did not answer".to_owned()),
+                ),
                 false,
             );
         });
         let steps = run_steps(Path::new("/nowhere"), &runs, "claude-code");
         assert_eq!(steps.len(), 1, "{steps:?}");
         assert_eq!(steps[0].sign, Sign::Failed);
-        assert_eq!(steps[0].label, "The update did not finish");
+        assert_eq!(steps[0].label, "Your apps are not connected");
         // A run that went well leaves nothing: the line of the client says
         // its state.
         tracked.update(|status| {
-            status.finish(super::super::status::End::up_to_date("1.0.0"), false);
+            status.finish(super::super::status::End::signed_in("Claude Code"), false);
         });
         assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
 
@@ -1099,7 +1074,11 @@ mod tests {
             .put(NO_APP, super::super::status::RunStatus::connect(None));
         all.update(|status| {
             status.finish(
-                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                super::super::status::End::not_connected(
+                    &[],
+                    false,
+                    Some("it did not answer".to_owned()),
+                ),
                 false,
             );
         });
@@ -1387,7 +1366,6 @@ mod tests {
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: None,
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: false,
@@ -1446,7 +1424,6 @@ mod tests {
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in,
@@ -1495,7 +1472,6 @@ mod tests {
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
@@ -1667,7 +1643,6 @@ mod tests {
         let answered = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            update: None,
             offered: None,
             page_only: Vec::new(),
             sign_in: false,

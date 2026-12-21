@@ -547,9 +547,9 @@ fn take_message(message: Message) {
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
-/// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]), or installs the update
-/// that the check found ([`actions::update_due`]). The badge
+/// after each check keeps `archestra` in the background, the updater,
+/// running and starts again from a program that an update installed
+/// meanwhile ([`super::follow_updates`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
@@ -592,27 +592,13 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
-            // An update installed another program while the tray icon ran:
-            // it starts again from it once the tray icon is ready (no run,
-            // window or open menu holds it).
-            let ready = shared.runs.quiet();
-            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
-            // Else the program that the check found is installed now, by
-            // itself: the menu has no line that updates.
-            let update = !restarting
-                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
-            shared.runs.note_pending(
-                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
-            );
+            let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
             *lock(&shared.check) = check;
             if restarting {
                 DispatchQueue::main().exec_async(restart);
-            } else if update {
-                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();

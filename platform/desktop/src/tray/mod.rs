@@ -3,7 +3,10 @@
 //! menu that connects the apps, switches the context, and starts and stops
 //! the MCP bridge. It holds no tunnel: the MCP bridge stays its own process
 //! in the background, and quitting the tray icon leaves it and every app as
-//! they are.
+//! they are. It does not update the program either: `archestra` in the
+//! background does ([`crate::background`]), and the tray icon keeps it
+//! running and starts again from each program it installs
+//! ([`follow_updates`]).
 //!
 //! - [`model`]: what the menu shows, built from plain data.
 //! - [`snapshot`]: that data, read from this computer.
@@ -129,10 +132,6 @@ pub fn run(args: TrayArgs) -> ExitCode {
             return ExitCode::FAILURE;
         };
         if args.foreground {
-            // The tray icon is another program than `archestra` for the
-            // Keychain of macOS, which would ask the person for their
-            // password: it reads no secret. What needs one runs `archestra`.
-            crate::grant::secrets::forbid_in_this_process();
             #[cfg(windows)]
             return windows::run(&home, args);
             #[cfg(target_os = "linux")]
@@ -480,6 +479,27 @@ fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
 fn list_among_the_apps(home: &Path) {
     let home = home.to_owned();
     std::thread::spawn(move || write_the_entries(&home));
+}
+
+/// After each check of the tray icon. `archestra` in the background is the
+/// one updater of the program: the installed tray icon keeps it running
+/// ([`crate::bridge::autostart::ensure_running`]). When an update installed
+/// another program meanwhile, the tray icon starts again from it, as soon as
+/// it is `quiet` (no run, window, question or open menu): `true`, it starts
+/// again now ([`instance::restart_for_installed`]).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn follow_updates(home: &Path, quiet: bool) -> bool {
+    let running = instance::at_start(home);
+    if running.installed {
+        match crate::bridge::autostart::ensure_running(home) {
+            Ok(true) => {
+                tracing::info!("archestra in the background started: it updates the program")
+            }
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%error, "archestra in the background did not start"),
+        }
+    }
+    instance::restart_for_installed(home, running, quiet)
 }
 
 /// Writes the entries of the desktop app in the system again: the entry

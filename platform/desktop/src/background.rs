@@ -1,8 +1,9 @@
 //! `archestra background`: the process that the OS runs in the background,
 //! from `~/.archestra/bin/`, from a start until the user logs out. The user
 //! does not run it: `archestra install`, `archestra bridge start` and the
-//! tray icon make the OS start it ([`crate::bridge::autostart`]). Nothing
-//! starts it at login.
+//! tray icon make the OS start it ([`crate::bridge::autostart`]); the tray
+//! icon starts it again whenever it does not run. Nothing starts it at
+//! login. It is the one updater of the program.
 //!
 //! It runs two parts side by side, until the OS stops it:
 //!

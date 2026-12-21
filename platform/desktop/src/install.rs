@@ -92,6 +92,9 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
         })?;
     }
     autostart::start_at(&home, &layout::bridge_config_path(&home))?;
+    // The app of this user runs the program it installed.
+    #[cfg(target_os = "macos")]
+    crate::tray::launcher::refresh_app(&home);
     shell_path::put_the_program_on_the_path(&home);
     println!("{}", installed_message());
     if named {

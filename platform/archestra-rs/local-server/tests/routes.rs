@@ -17,10 +17,10 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::{Local, request, send};
+use local_server::ModelAccess;
 use nocturne_local::fake::FakeOptions;
 use nocturne_local::fake::{PERSONAL_LINE, REPO_LINE};
 use nocturne_local::job::{INTERRUPTED, STOPPED};
-use local_server::ModelAccess;
 use serde_json::{Value, json};
 
 const UPDATE: &str = "ARCHESTRA_UPDATE_FIXTURES";
@@ -361,7 +361,7 @@ async fn the_key_is_written_for_its_owner_alone_and_never_sent_back() {
     assert!(!saved.to_string().contains("sk-example"));
     let mode = std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
-    let db = std::fs::read(local.data_dir.join("archestra.db")).unwrap();
+    let db = std::fs::read(local.data_dir.join("nocturne.db")).unwrap();
     assert!(
         !db.windows(10).any(|w| w == b"sk-example"),
         "the key is in the database"

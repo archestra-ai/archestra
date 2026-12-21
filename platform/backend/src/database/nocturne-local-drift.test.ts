@@ -5,11 +5,12 @@ import * as schemas from "./schemas";
 
 /**
  * The local app (`archestra-rs/nocturne-local`) keeps Nocturne in SQLite with
- * the cloud's table and column names, so a shared storage interface later has
- * two close implementations. Its tables are checked in as JSON by a Rust test;
- * this compares them with the `nocturne_*` tables here. A change on either side
- * fails until the other follows or the difference is in the allowlist, with
- * why.
+ * the cloud's table and column names, but for the prefix (`nocturne_` there,
+ * `dreamer_` in Postgres, which keeps its first names), so a shared storage
+ * interface later has two close implementations. Its tables are checked in as
+ * JSON by a Rust test; this compares them with the `dreamer_*` tables here.
+ * A change on either side fails until the other follows or the difference is
+ * in the allowlist, with why.
  */
 describe("the local app's SQLite tables", () => {
   test("match the cloud's nocturne tables, but for the listed differences", () => {
@@ -56,17 +57,21 @@ const SQLITE_TYPE: Record<string, string> = {
   PgDoublePrecision: "real",
 };
 
+const CLOUD_PREFIX = "dreamer_";
+const LOCAL_PREFIX = "nocturne_";
+
 function cloudTables(): Record<string, Column[]> {
   const tables: Record<string, Column[]> = {};
   for (const value of Object.values(schemas)) {
     if (!(value instanceof PgTable)) continue;
     const config = getTableConfig(value);
-    if (!config.name.startsWith("nocturne_")) continue;
-    tables[config.name] = config.columns.map((column) => ({
-      name: column.name,
-      type: SQLITE_TYPE[column.columnType] ?? column.columnType,
-      notNull: column.notNull,
-    }));
+    if (!config.name.startsWith(CLOUD_PREFIX)) continue;
+    tables[LOCAL_PREFIX + config.name.slice(CLOUD_PREFIX.length)] =
+      config.columns.map((column) => ({
+        name: column.name,
+        type: SQLITE_TYPE[column.columnType] ?? column.columnType,
+        notNull: column.notNull,
+      }));
   }
   return tables;
 }

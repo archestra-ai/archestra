@@ -30,7 +30,7 @@
 //! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
 //! ~/.archestra/tray/tray.sock              where it takes links (other systems)
 //! ~/.archestra/tray/tray.log               the log file of the tray icon
-//! ~/.archestra/local/archestra.db          the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
+//! ~/.archestra/local/nocturne.db           the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
 //! ~/.archestra/local/nocturne/openrouter.key  its model key; mode 0600, never in the database
 //! ~/.archestra/local/nocturne/runs/run-<UTC>-<id>/  the debug output of one local run
 //! ~/.archestra/local/server.json           the port of the running local server and what makes its launch links; mode 0600, removed when it stops

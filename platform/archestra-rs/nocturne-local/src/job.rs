@@ -46,7 +46,9 @@ impl LocalPaths {
     pub fn under(dir: &Path) -> Self {
         let nocturne = dir.join("nocturne");
         Self {
-            db: dir.join("archestra.db"),
+            // Not `archestra.db`: the tables of that one have other names under the same
+            // `user_version`, so an install of before the rename starts a database afresh.
+            db: dir.join("nocturne.db"),
             key_file: nocturne.join(crate::llm::KEY_FILE),
             decision_key: DecisionKeyFile(nocturne.join(DECISION_KEY_FILE)),
             runs_dir: nocturne.join("runs"),

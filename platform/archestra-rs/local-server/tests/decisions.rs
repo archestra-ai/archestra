@@ -99,7 +99,7 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
     assert_eq!(saved["decisions"]["provider"], "jev");
     assert_eq!(saved["personalInstructions"], STEERING);
     assert!(!saved.to_string().contains(DECISION_KEY));
-    let db = std::fs::read(local.data_dir.join("archestra.db")).unwrap();
+    let db = std::fs::read(local.data_dir.join("nocturne.db")).unwrap();
     assert!(
         !db.windows(DECISION_KEY.len())
             .any(|w| w == DECISION_KEY.as_bytes()),

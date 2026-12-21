@@ -134,42 +134,34 @@ fn the_server_file_of_the_first_local_app_is_read() {
     assert_eq!(info.mint.len(), 64);
 }
 
-/// The database of the first local app, as it was after a run: a newer
-/// program opens it (its migrations only add) and shows what it holds. A
-/// migration that drops or renames a column fails here.
+/// The database of the first local app, as it was after a run, where it was
+/// (`~/.archestra/local/archestra.db`). Its tables were renamed from
+/// `dreamer_*` to `nocturne_*` in place, under the same `user_version`, so a
+/// newer program keeps its own database (`nocturne.db`) and starts it afresh:
+/// it neither reads nor touches the old file.
 #[cfg(unix)]
 #[test]
-fn the_database_of_the_first_local_app_opens_and_reads() {
-    use nocturne_local::store::types::{OwnerFilter, RunStatus};
+fn the_database_of_the_first_local_app_is_left_and_a_new_one_starts() {
+    use nocturne_local::store::types::OwnerFilter;
     use nocturne_local::store::{SqliteStore, Store};
 
     let home = tempfile::tempdir().expect("temp home");
     let data_dir = layout::local_dir(home.path());
     let paths = nocturne_local::job::LocalPaths::under(&data_dir);
     std::fs::create_dir_all(&data_dir).expect("the folder");
-    rusqlite::Connection::open(&paths.db)
+    let old = data_dir.join("archestra.db");
+    rusqlite::Connection::open(&old)
         .and_then(|db| db.execute_batch(&fixture("local-0.6-archestra-db.sql")))
         .expect("the database of 0.6");
-    let store = SqliteStore::open(&paths.db).expect("a newer program opens it");
-    let runs = store.runs().expect("its runs");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].status, RunStatus::Done);
-    assert_eq!(runs[0].calls_done, 9);
-    let proposals = store
-        .proposals(None, OwnerFilter::All)
-        .expect("its proposals");
-    let personal = proposals
-        .iter()
-        .find(|proposal| proposal.scope == "personal")
-        .expect("the personal proposal");
-    assert_eq!(personal.target, "~/.claude/CLAUDE.md");
-    assert!(personal.apply.is_some(), "it stays applied");
-    let detail = store
-        .proposal(&personal.id)
-        .expect("a proposal")
-        .expect("the personal proposal");
-    assert!(!detail.insights.is_empty());
-    let settings = store.settings().expect("its settings").fields;
-    assert_eq!(settings.miner_model.as_deref(), Some("example/miner-model"));
-    assert_eq!(settings.repos, ["/home/someone/code/nocturne-demo"]);
+    let before = std::fs::read(&old).expect("the old file");
+    assert_ne!(paths.db, old, "the newer program has a database of its own");
+    let store = SqliteStore::open(&paths.db).expect("a newer program opens its own");
+    assert!(store.runs().expect("its runs").is_empty());
+    assert!(
+        store
+            .proposals(None, OwnerFilter::All)
+            .expect("its proposals")
+            .is_empty()
+    );
+    assert_eq!(std::fs::read(&old).expect("the old file"), before);
 }

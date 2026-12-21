@@ -261,7 +261,7 @@ fn spawn_tray(
             return Ok((child, true));
         }
     }
-    let child = crate::bridge::autostart::spawn_detached(&program_to_start(home), arguments)?;
+    let child = crate::agent::autostart::spawn_detached(&program_to_start(home), arguments)?;
     Ok((child, false))
 }
 
@@ -469,7 +469,7 @@ fn start_the_bridge(home: &Path) {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
     let tray = login::remove(home);
-    let bridge = crate::bridge::autostart::remove_login(home).map_err(io::Error::other);
+    let bridge = crate::agent::autostart::remove_login(home).map_err(io::Error::other);
     Ok(tray? | bridge?)
 }
 
@@ -483,7 +483,7 @@ fn list_among_the_apps(home: &Path) {
 
 /// After each check of the tray icon. `archestra` in the background is the
 /// one updater of the program: the installed tray icon keeps it running
-/// ([`crate::bridge::autostart::ensure_running`]). When an update installed
+/// ([`crate::agent::autostart::ensure_running`]). When an update installed
 /// another program meanwhile, the tray icon starts again from it, as soon as
 /// it is `quiet` (no run, window, question or open menu): `true`, it starts
 /// again now ([`instance::restart_for_installed`]).
@@ -491,7 +491,7 @@ fn list_among_the_apps(home: &Path) {
 fn follow_updates(home: &Path, quiet: bool) -> bool {
     let running = instance::at_start(home);
     if running.installed {
-        match crate::bridge::autostart::ensure_running(home) {
+        match crate::agent::autostart::ensure_running(home) {
             Ok(true) => {
                 tracing::info!("archestra in the background started: it updates the program")
             }

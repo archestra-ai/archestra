@@ -64,7 +64,7 @@ pub(super) fn remove_login(_home: &Path) -> Result<bool, AutostartError> {
 /// `archestra bridge status` on Windows.
 #[cfg(windows)]
 pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
-    let running = crate::bridge::instance::is_running(home).unwrap_or(false);
+    let running = crate::agent::instance::is_running(home).unwrap_or(false);
     Ok(super::Status { running })
 }
 

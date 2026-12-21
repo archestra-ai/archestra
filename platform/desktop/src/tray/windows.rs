@@ -1066,7 +1066,7 @@ fn restart() {
         return;
     };
     let arguments = ["tray", "--foreground", "--after-update"].map(std::ffi::OsString::from);
-    match crate::bridge::autostart::spawn_detached(&super::program_to_start(&home), &arguments) {
+    match crate::agent::autostart::spawn_detached(&super::program_to_start(&home), &arguments) {
         Ok(_) => quit(),
         Err(error) => {
             warn!(%error, "the tray icon did not start again: it goes on with the program it runs");

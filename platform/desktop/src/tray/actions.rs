@@ -4705,8 +4705,8 @@ mod tests {
     struct StoppedBridge;
 
     impl crate::contexts::BridgeControl for StoppedBridge {
-        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
-            Ok(crate::bridge::autostart::Status { running: false })
+        fn status(&self, _: &Path) -> Result<crate::agent::autostart::Status, String> {
+            Ok(crate::agent::autostart::Status { running: false })
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
             unreachable!("the tests start no MCP bridge")

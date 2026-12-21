@@ -12,7 +12,7 @@
 //! | OS | Runs in the background | Start at login of an older program |
 //! | --- | --- | --- |
 //! | macOS | the launchd job `ai.archestra.mcp-bridge` ([`launchd`]), from `~/.archestra/mcp-bridge/` | its LaunchAgent file in `~/Library/LaunchAgents` |
-//! | Windows | a process of its own ([`crate::bridge::instance`]) | the value `Archestra MCP bridge` in the `Run` key of the user ([`windows`]) |
+//! | Windows | a process of its own ([`crate::agent::instance`]) | the value `Archestra MCP bridge` in the `Run` key of the user ([`windows`]) |
 //! | Linux | the systemd user unit `archestra-mcp-bridge.service`, or a process of its own with no systemd user session ([`linux`]) | the unit enabled, or the XDG autostart entry |
 //!
 //! Each command does one thing:
@@ -330,7 +330,7 @@ trait Background {
 }
 
 /// The real MCP bridge in the background, through
-/// [`crate::bridge::instance`].
+/// [`crate::agent::instance`].
 #[cfg(any(target_os = "linux", windows))]
 struct SystemBackground<'a> {
     home: &'a Path,
@@ -347,11 +347,11 @@ impl SystemBackground<'_> {
 #[cfg(any(target_os = "linux", windows))]
 impl Background for SystemBackground<'_> {
     fn stop(&mut self) -> io::Result<bool> {
-        crate::bridge::instance::stop_running(self.home, Self::WAIT)
+        crate::agent::instance::stop_running(self.home, Self::WAIT)
     }
 
     fn start(&mut self, program: &Path, arguments: &[OsString]) -> io::Result<()> {
-        use crate::bridge::instance::is_running;
+        use crate::agent::instance::is_running;
         use crate::bridge::wait::wait_until;
 
         let mut child = spawn_detached(program, arguments)?;

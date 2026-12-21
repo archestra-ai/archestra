@@ -20,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::bridge::autostart::{self, AutostartError};
+use crate::agent::autostart::{self, AutostartError};
 use crate::bridge::config;
 use crate::contexts::{self, Added, ContextError};
 use crate::{layout, shell_path, update};

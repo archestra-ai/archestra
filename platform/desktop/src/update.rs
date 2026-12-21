@@ -56,7 +56,7 @@
 //! ([`crate::background`]), with or without the MCP bridge, when Archestra
 //! allows it (every Archestra does) and no tool call is in work. How it
 //! starts the downloaded program is the part of each OS:
-//! [`crate::bridge::autostart::start_downloaded_program`].
+//! [`crate::agent::autostart::start_downloaded_program`].
 //!
 //! - macOS: a release is signed, so each build is the same application to
 //!   the privacy settings of macOS, and an update keeps the permissions that
@@ -414,12 +414,12 @@ pub fn background_runs(home: &Path) -> bool {
     // Where the MCP bridge holds a lock of its own (Linux, Windows), a lock
     // that cannot be read counts too: the status reads it as not running.
     #[cfg(any(target_os = "linux", windows))]
-    let lock_held = crate::bridge::instance::is_running(home).unwrap_or(true);
+    let lock_held = crate::agent::instance::is_running(home).unwrap_or(true);
     #[cfg(not(any(target_os = "linux", windows)))]
     let lock_held = false;
     archestra_url(home).is_some()
         && (lock_held
-            || crate::bridge::autostart::status_at(home).map_or(true, |status| status.running))
+            || crate::agent::autostart::status_at(home).map_or(true, |status| status.running))
 }
 
 /// The downloaded program goes only forward: it says its own version, and

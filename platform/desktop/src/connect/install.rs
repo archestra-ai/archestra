@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use super::plan::PROGRAM_VERSION;
-use crate::bridge::autostart;
+use crate::agent::autostart;
 use crate::{layout, shell_path, update};
 
 /// How long the installed program may take to say its version.

@@ -8,7 +8,7 @@
 //! copies the program to `~/.archestra/bin/` and puts it on the `PATH` of
 //! the user ([`crate::shell_path`]) at each start. Nothing starts at login:
 //! `archestra` runs in the background until the user logs out, and the start
-//! at login of an older program goes. See [`super::autostart`] for each OS.
+//! at login of an older program goes. See [`crate::agent::autostart`] for each OS.
 //!
 //! With `--foreground` the MCP bridge runs in this terminal instead. With
 //! `--background` (the start at login of an older program) this process
@@ -208,10 +208,10 @@ fn in_the_background(
     } else {
         config_path
     };
-    match super::autostart::start_at(home, entry_config) {
+    match crate::agent::autostart::start_at(home, entry_config) {
         Ok(()) => {
             crate::shell_path::put_the_program_on_the_path(home);
-            println!("{}", super::autostart::started_message());
+            println!("{}", crate::agent::autostart::started_message());
             true
         }
         Err(error) => {
@@ -246,7 +246,7 @@ async fn run_bridge(mut bridge: Bridge, shutdown: Shutdown) -> ExitCode {
 ///
 /// A log file that grew large is put aside first (`mcp-bridge.log.1`), and
 /// this start begins a new file. On macOS launchd opens the file, so
-/// [`super::autostart::start`] puts it aside before launchd starts the job.
+/// [`crate::agent::autostart::start`] puts it aside before launchd starts the job.
 #[cfg(any(target_os = "linux", windows))]
 pub fn write_output_to_log_file() -> std::io::Result<()> {
     use super::files;
@@ -260,7 +260,7 @@ pub fn write_output_to_log_file() -> std::io::Result<()> {
     // Not while `archestra` in the background runs: it writes to this
     // file, and this process ends at once. Best effort: a file that cannot
     // be put aside is written on.
-    if !matches!(super::instance::is_running(&home), Ok(true)) {
+    if !matches!(crate::agent::instance::is_running(&home), Ok(true)) {
         let _ = files::rotate_log_file(&path, files::MAX_LOG_FILE_LEN);
     }
     let file = std::fs::OpenOptions::new()

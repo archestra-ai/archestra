@@ -26,7 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::bridge::autostart::{self, AutostartError, Removal};
+use crate::agent::autostart::{self, AutostartError, Removal};
 use crate::bridge::remove::DeviceRemoval;
 use crate::connect::apps::APPS;
 use crate::connect::commands::{self, Host, ThisComputer};

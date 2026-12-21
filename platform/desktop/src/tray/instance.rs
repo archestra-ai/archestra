@@ -293,7 +293,7 @@ pub fn stop(home: &Path, timeout: Duration) -> io::Result<bool> {
         && is_running(home)?
     {
         tracing::warn!(pid, "the tray icon did not end in time; terminating it");
-        crate::bridge::instance::terminate(pid)?;
+        crate::agent::instance::terminate(pid)?;
         if wait_until_stopped(home, timeout)? {
             return Ok(true);
         }

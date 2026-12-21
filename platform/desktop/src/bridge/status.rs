@@ -2,7 +2,7 @@
 //! now. It changes nothing.
 //!
 //! - Whether the MCP bridge runs in the background: `archestra` runs there
-//!   ([`super::autostart::status`]) and the bridge is on ([`super::is_on`]).
+//!   ([`crate::agent::autostart::status`]) and the bridge is on ([`super::is_on`]).
 //! - Which Archestra this device is linked to: from the config file.
 //! - The version of this program, and where the log file is.
 //! - While the MCP bridge runs: the update that waits and the state of each
@@ -11,9 +11,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::autostart::{self, AutostartError, Status};
 use super::config::Config;
 use super::state_file::{self, StateFile};
+use crate::agent::autostart::{self, AutostartError, Status};
 use crate::layout;
 
 /// Runs `archestra bridge status`.

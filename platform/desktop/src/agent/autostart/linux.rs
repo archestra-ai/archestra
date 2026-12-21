@@ -87,7 +87,7 @@ pub(super) fn remove_login(home: &Path) -> Result<bool, AutostartError> {
 /// `archestra bridge status` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
-    let process_runs = crate::bridge::instance::is_running(home).unwrap_or(false);
+    let process_runs = crate::agent::instance::is_running(home).unwrap_or(false);
     bridge_status(home, &mut SystemSystemctl, process_runs)
 }
 
@@ -686,7 +686,7 @@ mod tests {
         let mut systemctl = SystemctlRecorder::default();
         assert_eq!(
             bridge_status(home, &mut systemctl, false).expect("status"),
-            crate::bridge::autostart::Status { running: false }
+            crate::agent::autostart::Status { running: false }
         );
         assert!(systemctl.calls.is_empty());
 
@@ -695,7 +695,7 @@ mod tests {
         let mut systemctl = SystemctlRecorder::answering(&[true]);
         assert_eq!(
             bridge_status(home, &mut systemctl, false).expect("status"),
-            crate::bridge::autostart::Status { running: true }
+            crate::agent::autostart::Status { running: true }
         );
         assert_eq!(
             systemctl.calls,
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(
             bridge_status(fixture.home.path(), &mut SystemctlRecorder::default(), true)
                 .expect("status"),
-            crate::bridge::autostart::Status { running: true }
+            crate::agent::autostart::Status { running: true }
         );
     }
 

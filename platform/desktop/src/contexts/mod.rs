@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, load, same_address, save};
 
-use crate::bridge::autostart::{self, Status};
+use crate::agent::autostart::{self, Status};
 use crate::bridge::remove::{self, DeviceRemoval};
 use crate::connect::apps::{APPS, App};
 use crate::connect::commands::Exit;

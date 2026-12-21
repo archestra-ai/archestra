@@ -929,3 +929,23 @@ fn a_checked_session_counts_for_the_menu_until_it_changes() {
 
     assert!(checked(home.path(), &home.store(), &["nope".to_owned()]).is_err());
 }
+
+/// The menu of an older program on this computer asks for the first upload
+/// until the state file says that a session went: this program writes that,
+/// and reads it nowhere.
+#[tokio::test]
+async fn the_state_file_tells_an_older_program_that_a_session_went() {
+    let (url, _mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    home.session("s1", "Fix the build");
+    let uploaded_any = || {
+        refresh_waiting(home.path()).unwrap();
+        let state = fs::read(home.store().dir().join("state.json")).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&state).unwrap()["uploadedAny"].clone()
+    };
+    assert_eq!(uploaded_any(), false);
+
+    let after = home.upload().await;
+    assert_eq!(after.outcome, Some(Outcome::Done), "{after:?}");
+    assert_eq!(uploaded_any(), true);
+}

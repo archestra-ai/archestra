@@ -2208,14 +2208,20 @@ fn connect_host(context: &Context, said: Option<Said>, seams: &Seams<'_>) -> boo
     let home = seams.env.home();
     let origin = crate::connect::remote::origin_of(&context.base_url);
     let has_credential = crate::grant::signed_in(home, &origin).is_some();
-    // One that gives no manifest now (a proxy in its place, no answer) may
-    // have said before that it signs this computer in: the sign-in then says
-    // what is wrong. A switch would end well with no sign-in.
+    // One that gives no manifest now (a proxy in its place, no answer, a
+    // version from before) connects as it is: it is the connected host
+    // then, and the checks of the tray icon find what it offers. Not the
+    // host that is connected already. A switch to it does nothing and ends
+    // well, so when it said before that it signs this computer in, the
+    // sign-in runs and says what is wrong.
     let signs_in = || {
         seams
             .program
             .offers_credential(&context.base_url)
-            .unwrap_or_else(|| context.offer().is_some_and(|offer| offer.sign_in))
+            .unwrap_or_else(|| {
+                is_connected(home, &context.name)
+                    && context.offer().is_some_and(|offer| offer.sign_in)
+            })
     };
     if !has_credential && signs_in() {
         operate(&Operation::SignIn(context), said, seams)
@@ -4872,45 +4878,61 @@ mod tests {
     /// does not answer connect as they are.
     #[test]
     fn a_host_click_gets_a_credential_only_when_one_is_missing_and_offered() {
-        let use_staging = Action::UseContext {
-            name: "staging".to_owned(),
-        };
-        let login = format!("login --context staging --events {CANCEL_OPTION}");
-        let switch = format!("context use staging --events {CANCEL_OPTION}");
         // `said_before`: what the host said before of its sign-in.
-        for (offers, said_before, has_credential, ran) in [
-            (Some(true), false, false, &login),
-            (Some(true), false, true, &switch),
-            (Some(false), true, false, &switch),
-            (None, false, false, &switch),
-            (None, true, false, &login),
-            (None, true, true, &switch),
+        // `connected`: it is the connected host, and not another one.
+        for (offers, said_before, has_credential, connected, signs_in) in [
+            (Some(true), false, false, false, true),
+            (Some(true), false, true, false, false),
+            (Some(false), true, false, false, false),
+            (None, false, false, false, false),
+            // It gives no manifest now, and said before that it signs this
+            // computer in: it may be a version from before now. The switch
+            // goes on, and the tray icon then checks it.
+            (None, true, false, false, false),
+            // The connected host: a switch does nothing and ends well, so
+            // the sign-in runs and says what is wrong.
+            (None, true, false, true, true),
+            (None, false, false, true, false),
+            (None, true, true, true, false),
+            (Some(true), false, false, true, true),
+            (Some(false), true, false, true, false),
         ] {
+            let name = if connected { "acme" } else { "staging" };
+            let url = format!("https://{name}.example.com");
+            let click = if connected {
+                Action::ConnectContext {
+                    name: name.to_owned(),
+                }
+            } else {
+                Action::UseContext {
+                    name: name.to_owned(),
+                }
+            };
+            let ran = if signs_in {
+                format!("login --context {name} --events {CANCEL_OPTION}")
+            } else {
+                format!("context use {name} --events {CANCEL_OPTION}")
+            };
             let home = home();
             let offer = crate::contexts::Offer {
                 sign_in: said_before,
                 ..crate::contexts::Offer::before_the_program()
             };
-            contexts::note_answer(home.path(), "https://staging.example.com", &offer)
-                .expect("kept");
+            contexts::note_answer(home.path(), &url, &offer).expect("kept");
             if has_credential {
-                crate::grant::sign_in_for_tests(
-                    home.path(),
-                    "https://staging.example.com",
-                    "ada@example.com",
-                );
+                crate::grant::sign_in_for_tests(home.path(), &url, "ada@example.com");
             }
             let test = Test::new(home.path());
             let mut program = Scripted::new(home.path()).then(|_, _| said(0, &[]));
             program.credential = offers;
             let person = Person::default();
-            perform(&use_staging, &test.seams(&program, &person));
+            perform(&click, &test.seams(&program, &person));
             assert_eq!(
                 program.runs(),
-                std::slice::from_ref(ran),
-                "{offers:?} {said_before} {has_credential}"
+                std::slice::from_ref(&ran),
+                "{offers:?} {said_before} {has_credential} {connected}"
             );
-            if ran == &login {
+            if signs_in {
                 let view = test
                     .runs
                     .statuses()
@@ -4918,7 +4940,7 @@ mod tests {
                     .expect("kept")
                     .status()
                     .view();
-                assert_eq!(view.title, "Connected to staging");
+                assert_eq!(view.title, format!("Connected to {name}"));
             }
         }
     }

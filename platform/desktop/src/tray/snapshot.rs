@@ -296,7 +296,7 @@ pub fn answers(base_url: &str) -> bool {
 
 /// Whether the Archestra at `base_url` gives this computer a credential
 /// (`archestra login`), as its manifest says. `None`: it gave no manifest
-/// that this program reads, so what it said before goes.
+/// that this program reads.
 pub fn offers_credential(base_url: &str) -> Option<bool> {
     let remote = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT).ok()?;
     let runtime = tokio::runtime::Builder::new_current_thread()

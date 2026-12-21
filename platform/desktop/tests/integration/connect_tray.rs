@@ -283,8 +283,21 @@ impl World {
     /// current.
     fn with_tray_contexts(&self, contexts: &[(&str, &str)]) {
         let mut stored = Contexts::empty();
+        // The manifest of each last said that it connects every app: the
+        // menu lists the apps by that.
+        let every = contexts::Offer {
+            apps: archestra_desktop::connect::apps::listed_ids()
+                .map(str::to_owned)
+                .collect(),
+            page_only: Vec::new(),
+            sign_in: false,
+        };
         for (name, address) in contexts {
-            stored.add(address, Some(name));
+            let id = stored.add(address, Some(name));
+            stored
+                .by_id_mut(&id)
+                .expect("the context")
+                .hear_offer(every.clone());
         }
         stored.current = stored.contexts.first().map(|context| context.id.clone());
         contexts::save(&self.computer.home(), &stored).expect("save");

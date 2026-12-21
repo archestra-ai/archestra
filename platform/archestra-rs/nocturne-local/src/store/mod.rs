@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 
 pub use sqlite::SqliteStore;
 use types::{
-    Apply, ApplyState, InsightDetail, InsightSummary, LabelTarget, LabelValue, LabelWithTarget,
-    NewInsight, NewProposal, NewRecord, NewRun, NewTurn, NoChange, OwnerFilter, Page, Paged,
-    Proposal, ProposalDetail, Record, RecordSummary, Run, RunEnd, RunProgress, SettingsFields,
-    StoredSettings, Trajectory, TrajectorySummary,
+    Apply, ApplyState, BadLabel, Discoveries, InsightDetail, InsightSummary, LabelTarget,
+    LabelValue, LabelWithTarget, LandedApply, NewInsight, NewProposal, NewRecord, NewRun, NewTurn,
+    NoChange, OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record, RecordSummary, Run,
+    RunEnd, RunProgress, SettingsFields, StoredSettings, Trajectory, TrajectorySummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -112,6 +112,9 @@ pub trait Store: Send + Sync {
         owner: OwnerFilter,
     ) -> Result<Vec<Proposal>, StoreError>;
     fn proposal(&self, id: &str) -> Result<Option<ProposalDetail>, StoreError>;
+    /// What the run found so far; none when there is no such run. Its problems are those of the
+    /// records written while it ran, as records keep no run of their own.
+    fn discoveries(&self, run_id: &str) -> Result<Option<Discoveries>, StoreError>;
     fn trajectories(&self, run_id: &str) -> Result<Vec<TrajectorySummary>, StoreError>;
     fn trajectory(&self, id: &str) -> Result<Option<Trajectory>, StoreError>;
 
@@ -138,6 +141,13 @@ pub trait Store: Send + Sync {
     /// Removes the apply of an undone proposal: it can be applied again.
     fn clear_apply(&self, proposal_id: &str) -> Result<(), StoreError>;
     fn settings(&self) -> Result<StoredSettings, StoreError>;
+
+    // --- What the Curator is told of the person's feedback ----------------------------------
+
+    /// Every `bad` label, the newest first.
+    fn bad_labels(&self) -> Result<Vec<BadLabel>, StoreError>;
+    /// Every proposal applied and not undone, the newest first.
+    fn landed(&self) -> Result<Vec<LandedApply>, StoreError>;
     fn put_settings(&self, fields: &SettingsFields) -> Result<StoredSettings, StoreError>;
 }
 

@@ -42,7 +42,7 @@
   "peopleCount": 1,
   "fromViewer": true,
   "label": null,
-  "sink": null,
+  "sink": "archestra_cli",
   "apply": null,
   "insights": [
     {

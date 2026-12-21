@@ -26,6 +26,9 @@ use crate::model_args::{ModelResolveTargetArgs, ModelSubmitProposalArgs};
 use crate::relay::{HostLink, lock};
 
 pub const FINISH_TOOL: &str = "finish_curation";
+/// The tools the host answers over the socket, keyed by the id of the model's call.
+#[cfg_attr(not(feature = "claude"), allow(dead_code))]
+pub(crate) const HOST_TOOLS: [&str; 2] = ["resolve_target", "submit_proposal"];
 pub const SKIP_TOOL: &str = "skip_insights";
 pub const STATUS_TOOL: &str = "curation_status";
 const STATUS_DEFAULT_LIMIT: usize = 50;
@@ -376,7 +379,7 @@ pub fn build_tools(
     tools.into_iter().map(|tool| (tool.name(), tool)).collect()
 }
 
-fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
+pub(crate) fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
     ToolDefinition {
         name: ToolName::new(name).expect("tool names are non-empty literals"),
         annotations: Default::default(),

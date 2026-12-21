@@ -25,7 +25,7 @@ pub(crate) async fn bind(start: &Start<'_>) -> Result<Server, LocalError> {
     let data_dir = super::sessions::data_dir(start.home);
     let sessions = super::sessions::filter(start.home, start.project).map_err(LocalError::Start)?;
     let options = Options {
-        model: super::model_access(&data_dir, start.dev)?,
+        model: super::model_access(start.home, &data_dir, start.dev)?,
         data_dir,
         home: start.home.to_path_buf(),
         applier: Arc::new(HomeApplier {

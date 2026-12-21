@@ -28,6 +28,8 @@ const MODELS = [
   { id: "example/miner", name: "Miner" },
 ];
 
+let settings: NocturneLocalSettings = SETTINGS;
+
 function renderTab() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -48,6 +50,7 @@ describe("SettingsTab in the local app", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     gets = [];
+    settings = SETTINGS;
     vi.spyOn(archestraApiClient, "get").mockImplementation((async ({
       url,
     }: {
@@ -60,7 +63,7 @@ describe("SettingsTab in the local app", () => {
       if (url !== "/api/nocturne/settings") {
         throw new Error(`Unexpected GET ${url}`);
       }
-      return { data: SETTINGS, error: undefined };
+      return { data: settings, error: undefined };
     }) as never);
     put = vi.spyOn(archestraApiClient, "put").mockImplementation((async ({
       body,
@@ -139,6 +142,31 @@ describe("SettingsTab in the local app", () => {
       body: { key: "new-key", repos: ["/a", "/b"] },
     });
     await waitFor(() => expect(key).toHaveValue(""));
+  });
+
+  it("asks for no key with a subscription, and saves models left empty", async () => {
+    settings = {
+      ...SETTINGS,
+      modelSource: "claude_subscription",
+      hasKey: false,
+      minerModel: null,
+      curatorModel: null,
+    };
+    renderTab();
+    await screen.findByText(
+      "Runs use your Claude subscription through Claude Code on this computer. No key is needed.",
+    );
+    expect(screen.queryByLabelText("OpenRouter key")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    const { body } = put.mock.calls[0][0] as { body: Record<string, unknown> };
+    expect(body).not.toHaveProperty("key");
+    expect(body).toMatchObject({
+      minerModel: null,
+      grouperModel: null,
+      curatorModel: null,
+    });
   });
 
   it("cannot save a session window under one day", async () => {

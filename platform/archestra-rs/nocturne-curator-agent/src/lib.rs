@@ -3,7 +3,11 @@
 //! proposals go through the host tools `resolve_target`/`submit_proposal`; stdout carries only the
 //! insights it skipped.
 
+#[cfg(feature = "claude")]
+pub mod claude;
 pub mod ipc;
+#[cfg(feature = "claude")]
+mod mcp;
 mod model_args;
 mod relay;
 mod tools;
@@ -199,13 +203,26 @@ fn validate(input: &CuratorInput) -> Result<Validated, CuratorError> {
     })
 }
 
-pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
+/// What a run of the agent starts from, whoever runs its turns: its tools, its first message and
+/// the folder its tools are given.
+struct Prepared {
+    link: Arc<HostLink>,
+    result: Arc<Mutex<Option<CuratorOutput>>>,
+    tools: tools::ToolMap,
+    message: String,
+    work_dir: PathBuf,
+}
+
+fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
     let Validated {
         checkout,
         evidence_dir,
         insights,
-    } = validate(&input)?;
-    let link = Arc::new(HostLink::new(input.socket_path, input.token));
+    } = validate(input)?;
+    let link = Arc::new(HostLink::new(
+        input.socket_path.clone(),
+        input.token.clone(),
+    ));
     let result = Arc::new(Mutex::new(None));
     let tools = build_tools(
         checkout.as_ref(),
@@ -241,6 +258,23 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     let work_dir: PathBuf = checkout
         .as_ref()
         .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());
+    Ok(Prepared {
+        link,
+        result,
+        tools,
+        message,
+        work_dir,
+    })
+}
+
+pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
+    let Prepared {
+        link,
+        result,
+        tools,
+        message,
+        work_dir,
+    } = prepare(&input)?;
     let mut config = AgentBuilder::new(
         "nocturne-curator",
         input.model,

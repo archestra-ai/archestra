@@ -19,7 +19,7 @@ pub(crate) fn run(options: &RunOptions) -> Result<ExitCode, LocalError> {
     super::seed(&home, &options.dev)?;
     let data_dir = super::sessions::data_dir(&home);
     let paths = LocalPaths::under(&data_dir);
-    let access = super::model_access(&data_dir, &options.dev)?;
+    let access = super::model_access(&home, &data_dir, &options.dev)?;
     let sessions =
         super::sessions::filter(&home, options.project.as_deref()).map_err(LocalError::Run)?;
     let store: Arc<dyn Store> =
@@ -43,6 +43,7 @@ pub(crate) fn run(options: &RunOptions) -> Result<ExitCode, LocalError> {
         sessions_limit: limit,
         home,
         runs_dir: paths.runs_dir,
+        checkouts: paths.checkouts,
         sessions,
         decision_key: paths.decision_key,
     };

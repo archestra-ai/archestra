@@ -37,6 +37,7 @@ async fn every_route_answers_from_a_fake_run() {
 
     let settings = local.configure(&client).await;
     assert_eq!(settings["hasKey"], true);
+    assert_eq!(settings["modelSource"], "openrouter");
     assert!(settings.get("key").is_none());
     kept.add("settings", settings);
 
@@ -120,7 +121,8 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(mine.as_array().unwrap().len(), 1);
     kept.add("proposals", proposals.clone());
     let team_detail = client.ok(&format!("/api/nocturne/proposals/{team}")).await;
-    assert_eq!(team_detail["sink"], Value::Null);
+    // Written to the person's checkout of the repository.
+    assert_eq!(team_detail["sink"], "archestra_cli");
     assert_eq!(team_detail["target"], "AGENTS.md");
     assert!(
         team_detail["body"]["edits"][0]["new"]
@@ -142,16 +144,30 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(personal_detail["insights"].as_array().unwrap().len(), 1);
     kept.add("proposal-personal", personal_detail);
 
-    // Apply: the personal one through the program's Applier; the repository one is refused.
+    // Apply: the repository one to the checkout the settings name, the personal one to the
+    // home folder, both through the program's Applier.
     let (status, body) = client
         .post(&format!("/api/nocturne/proposals/{team}/apply"), json!({}))
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(
-        body["error"]["message"]
-            .as_str()
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "done");
+    let (status, body) = client
+        .post(&format!("/api/nocturne/proposals/{team}/undo"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let checkout = local.repo.canonicalize().unwrap();
+    assert_eq!(
+        local
+            .applier
+            .calls
+            .lock()
             .unwrap()
-            .contains("repository")
+            .drain(..)
+            .collect::<Vec<_>>(),
+        [
+            format!("apply in {} AGENTS.md", checkout.display()),
+            "undo AGENTS.md".to_owned()
+        ]
     );
     let (status, applied) = client
         .post(
@@ -252,6 +268,27 @@ async fn every_route_answers_from_a_fake_run() {
         .unwrap()
         .to_owned();
     kept.add("run-trajectories", trajectories);
+    // What the run found, as the page shows it while a run goes: the problems of both
+    // records, both insights, both proposals.
+    let found = client
+        .ok(&format!("/api/nocturne/runs/{run_id}/discoveries"))
+        .await;
+    assert_eq!(found["problems"].as_array().unwrap().len(), 4, "{found}");
+    assert_eq!(found["insights"].as_array().unwrap().len(), 2, "{found}");
+    assert_eq!(found["proposals"].as_array().unwrap().len(), 2, "{found}");
+    assert!(
+        found["insights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["entries"].as_i64().unwrap() > 0),
+        "{found}"
+    );
+    kept.add("run-discoveries", found);
+    let (status, _) = client
+        .get("/api/nocturne/runs/00000000-0000-0000-0000-000000000000/discoveries")
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let trajectory = client
         .ok(&format!("/api/nocturne/trajectories/{trajectory_id}"))
         .await;

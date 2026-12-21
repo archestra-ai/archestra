@@ -6,8 +6,9 @@
 //! The store's calls are short statements on one local file, so handlers make them in place.
 
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
 
 use axum::Json;
 use axum::Router;
@@ -19,26 +20,28 @@ use nocturne_local::llm::{ListedModel, ModelAccess};
 use nocturne_local::pipeline::{self, INSTRUCTIONS_MAX, SessionFilter};
 use nocturne_local::store::Store;
 use nocturne_local::store::types::{
-    Apply, ApplyState, DecisionChoice, InsightDetail, InsightSummary, LabelTarget, LabelValue,
-    LabelWithTarget, NewRun, OwnerFilter, Page, Paged, People, Proposal, ProposalDetail, Record,
-    RecordSummary, Run, RunEnd, RunStatus, Settings, SettingsFields, Thresholds, Trajectory,
-    TrajectorySummary,
+    Apply, ApplyState, DecisionChoice, Discoveries, InsightDetail, InsightSummary, LabelTarget,
+    LabelValue, LabelWithTarget, NewRun, OwnerFilter, Page, Paged, People, Proposal,
+    ProposalDetail, Record, RecordSummary, Run, RunEnd, RunStatus, Settings, SettingsFields,
+    Thresholds, Trajectory, TrajectorySummary,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{ApiError, ApiResult};
 
-/// Writes a personal proposal to the person's own files, and takes it back out. The embedding
-/// program implements it: the files and their history are its own (the `archestra` binary
-/// keeps them in `~/.archestra/nocturne/history`). Both are called on a blocking thread, only
-/// on the person's click in the page.
+/// Writes a proposal to the person's own files, or a repository's to their checkout of it, and
+/// takes it back out. The embedding program implements it: the files and their history are
+/// its own (the `archestra` binary keeps them in `~/.archestra/nocturne/history`). Both are
+/// called on a blocking thread, only on the person's click in the page.
 ///
 /// A trait object, not a generic: the program's type cannot be named here, and the router's
 /// state would otherwise carry a type parameter through every route.
 pub trait Applier: Send + Sync {
-    /// Writes `proposal`'s edits. An error is shown with the proposal.
-    fn apply(&self, proposal: &ProposalDetail) -> Result<(), String>;
+    /// Writes `proposal`'s edits: a personal one's to the home folder, a repository's to
+    /// `checkout`, the person's working copy of it, as changes they have not committed. An
+    /// error is shown with the proposal.
+    fn apply(&self, proposal: &ProposalDetail, checkout: Option<&FsPath>) -> Result<(), String>;
     /// Takes back what `apply` wrote.
     fn undo(&self, proposal: &ProposalDetail) -> Result<(), String>;
 }
@@ -58,6 +61,7 @@ pub(crate) fn routes(nocturne: Arc<Nocturne>) -> Router {
         .route("/runs/{id}", get(run))
         .route("/runs/{id}/stop", post(stop_run))
         .route("/runs/{id}/trajectories", get(trajectories))
+        .route("/runs/{id}/discoveries", get(discoveries))
         .route("/trajectories/{id}", get(trajectory))
         .route("/people", get(people))
         .route("/insights", get(insights))
@@ -85,10 +89,14 @@ pub(crate) struct Runner {
     store: Arc<dyn Store>,
     home: PathBuf,
     runs_dir: PathBuf,
+    /// The checkouts runs read (`LocalPaths::checkouts`): where Apply writes a repository's change.
+    pub(crate) checkouts: PathBuf,
     sessions: Option<SessionFilter>,
     /// The run in flight and its stop switch. Locked for a check or a swap, never across an
     /// await; the background task clears it when its run ends.
     current: Arc<Mutex<Option<(String, CancellationToken)>>>,
+    /// When the last run of this program began, or the program did: new sessions count from it.
+    last_start: Mutex<SystemTime>,
 }
 
 impl Runner {
@@ -96,26 +104,55 @@ impl Runner {
         store: Arc<dyn Store>,
         home: PathBuf,
         runs_dir: PathBuf,
+        checkouts: PathBuf,
         sessions: Option<SessionFilter>,
     ) -> Self {
         Self {
             store,
             home,
             runs_dir,
+            checkouts,
             sessions,
             current: Arc::default(),
+            last_start: Mutex::new(SystemTime::now()),
         }
     }
 
-    /// Starts a run over the newest `sessions` session files (all when none) in a background
-    /// task, and returns its row.
+    /// Whether a run should start by itself: none runs, and there is no run yet or
+    /// `NEW_SESSIONS_PER_RUN` sessions were written since the last began. Reads the session
+    /// folder: call it on a blocking thread.
+    fn due(&self) -> Result<bool, String> {
+        if lock(&self.current).is_some() {
+            return Ok(false);
+        }
+        if self.store.runs().map_err(|e| e.to_string())?.is_empty() {
+            return Ok(true);
+        }
+        let settings = self.store.settings().map_err(|e| e.to_string())?.fields;
+        let dir = settings
+            .sessions_dir
+            .map_or_else(|| self.home.join(".claude/projects"), PathBuf::from);
+        let since = *lock(&self.last_start);
+        let keep = |path: &FsPath| self.sessions.as_ref().is_none_or(|keep| keep(path));
+        let written = nocturne_local::local::sessions_written_since(&dir, since, &keep)
+            .map_err(|e| e.to_string())?;
+        Ok(written >= NEW_SESSIONS_PER_RUN)
+    }
+
+    /// Starts a run over the newest `sessions` session files (all when none) of the last
+    /// `within_days` days at most (the settings' window when none) in a background task, and
+    /// returns its row.
     fn start(
         &self,
         model: &ModelAccess,
         decision_key: &DecisionKeyFile,
         sessions: Option<NonZeroUsize>,
+        within_days: Option<u32>,
     ) -> Result<Run, ApiError> {
-        let settings = self.store.settings()?.fields;
+        let mut settings = self.store.settings()?.fields;
+        if let Some(days) = within_days {
+            settings.window_days = settings.window_days.min(days);
+        }
         job::ready(&settings, model, decision_key)
             .map_err(|e| ApiError::bad_request(e.to_string()))?;
         let mut current = lock(&self.current);
@@ -125,11 +162,13 @@ impl Runner {
         })?;
         let cancel = CancellationToken::new();
         *current = Some((run.id.clone(), cancel.clone()));
+        *lock(&self.last_start) = SystemTime::now();
         let job = Job {
             settings,
             sessions_limit: sessions,
             home: self.home.clone(),
             runs_dir: self.runs_dir.clone(),
+            checkouts: self.checkouts.clone(),
             sessions: self.sessions.clone(),
             decision_key: decision_key.clone(),
         };
@@ -168,6 +207,43 @@ impl Runner {
     }
 }
 
+/// A run that starts by itself reads the sessions of this many last days at most. The ones an
+/// earlier run mined are not mined again, so a later run pays only for the new ones.
+const AUTO_RUN_DAYS: u32 = 30;
+/// A run starts by itself once this many sessions were written since the last one began.
+const NEW_SESSIONS_PER_RUN: usize = 30;
+/// How often the app looks.
+const AUTO_RUN_EVERY: Duration = Duration::from_secs(60);
+
+/// Starts runs by themselves on a subscription, which is not billed per call: the first at once
+/// when there is none yet, then one per `NEW_SESSIONS_PER_RUN` new sessions. With a key nothing
+/// starts unasked: each of those calls is paid for.
+pub(crate) async fn auto_runs(n: Arc<Nocturne>) {
+    if !n.model.source().is_subscription() {
+        return;
+    }
+    let mut every = tokio::time::interval(AUTO_RUN_EVERY);
+    loop {
+        every.tick().await;
+        let shared = Arc::clone(&n);
+        let due = tokio::task::spawn_blocking(move || shared.runner.due()).await;
+        match due {
+            Ok(Ok(true)) => {
+                match n
+                    .runner
+                    .start(&n.model, &n.decision_key, None, Some(AUTO_RUN_DAYS))
+                {
+                    Ok(run) => tracing::info!(run = %run.id, "a run started by itself"),
+                    Err(e) => tracing::warn!(error = ?e, "a run could not start by itself"),
+                }
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(e)) => tracing::warn!(error = %e, "cannot tell whether a run is due"),
+            Err(e) => tracing::warn!(error = %e, "the check for a due run stopped"),
+        }
+    }
+}
+
 // A poisoned lock means a panic while holding it: the slot is still whole.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -175,6 +251,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---------------------------------------------------------------------------------------------
 // Runs
+
+/// What the run found so far: the page that shows a run as it goes polls it.
+async fn discoveries(State(n): Shared, Path(id): Path<String>) -> ApiResult<Discoveries> {
+    Ok(Json(
+        n.store.discoveries(&id)?.ok_or_else(ApiError::not_found)?,
+    ))
+}
 
 async fn runs(State(n): Shared) -> ApiResult<Vec<Run>> {
     Ok(Json(n.store.runs()?))
@@ -196,7 +279,12 @@ async fn start_run(State(n): Shared, body: Option<Json<Option<StartBody>>>) -> A
         Some(n @ 1..=100_000) => NonZeroUsize::new(n as usize),
         Some(_) => return Err(ApiError::bad_request("sessions: 1 to 100000")),
     };
-    Ok(Json(n.runner.start(&n.model, &n.decision_key, sessions)?))
+    Ok(Json(n.runner.start(
+        &n.model,
+        &n.decision_key,
+        sessions,
+        None,
+    )?))
 }
 
 async fn stop_run(State(n): Shared, Path(id): Path<String>) -> ApiResult<Run> {
@@ -259,14 +347,10 @@ async fn proposal(State(n): Shared, Path(id): Path<String>) -> ApiResult<Proposa
     ))
 }
 
-/// The proposal, if the local app may write it to the person's files.
-fn personal(n: &Nocturne, id: &str) -> Result<ProposalDetail, ApiError> {
+/// The proposal, if the local app may write it: to the person's files, or a repository's to
+/// their checkout of it.
+fn appliable(n: &Nocturne, id: &str) -> Result<ProposalDetail, ApiError> {
     let detail = n.store.proposal(id)?.ok_or_else(ApiError::not_found)?;
-    if detail.proposal.scope != "personal" {
-        return Err(ApiError::conflict(
-            "This change is for a repository: the local app shows it, and you make it in the repository yourself.",
-        ));
-    }
     if detail.proposal.sink.is_none() {
         return Err(ApiError::conflict(
             "This change is labeled bad or a newer one replaces it, so it is not applied.",
@@ -276,7 +360,7 @@ fn personal(n: &Nocturne, id: &str) -> Result<ProposalDetail, ApiError> {
 }
 
 async fn apply(State(n): Shared, Path(id): Path<String>) -> ApiResult<Apply> {
-    let detail = personal(&n, &id)?;
+    let detail = appliable(&n, &id)?;
     if let Some(apply) = &detail.proposal.apply
         && matches!(apply.state, ApplyState::Done | ApplyState::Running)
     {
@@ -284,15 +368,34 @@ async fn apply(State(n): Shared, Path(id): Path<String>) -> ApiResult<Apply> {
             "This change is applied already: undo it first.",
         ));
     }
-    let written = blocking(Arc::clone(&n.applier), detail, |a, d| a.apply(d)).await;
+    let checkout = match detail.proposal.scope.as_str() {
+        "personal" => None,
+        _ => Some(checkout(&n, &detail)?),
+    };
+    let written = blocking(Arc::clone(&n.applier), detail, move |a, d| {
+        a.apply(d, checkout.as_deref())
+    })
+    .await;
     Ok(Json(match written {
         Ok(()) => n.store.set_apply(&id, ApplyState::Done, None)?,
         Err(e) => n.store.set_apply(&id, ApplyState::Failed, Some(&e))?,
     }))
 }
 
+/// The person's checkout of a repository proposal's repository: one named in the settings,
+/// else the one the last run that read the repository found.
+fn checkout(n: &Nocturne, detail: &ProposalDetail) -> Result<PathBuf, ApiError> {
+    let repo = detail.proposal.repo.as_deref().unwrap_or_default();
+    let named = n.store.settings()?.fields.repos;
+    nocturne_local::job::checkout_of(&n.runner.checkouts, &named, repo).ok_or_else(|| {
+        ApiError::conflict(format!(
+            "There is no checkout of {repo} on this computer: add it in Settings, under repositories."
+        ))
+    })
+}
+
 async fn undo(State(n): Shared, Path(id): Path<String>) -> ApiResult<Apply> {
-    let detail = personal(&n, &id)?;
+    let detail = appliable(&n, &id)?;
     let Some(applied) = detail.proposal.apply.clone() else {
         return Err(ApiError::conflict("This change is not applied."));
     };
@@ -320,7 +423,7 @@ async fn undo(State(n): Shared, Path(id): Path<String>) -> ApiResult<Apply> {
 async fn blocking(
     applier: Arc<dyn Applier>,
     detail: ProposalDetail,
-    call: fn(&dyn Applier, &ProposalDetail) -> Result<(), String>,
+    call: impl FnOnce(&dyn Applier, &ProposalDetail) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || call(applier.as_ref(), &detail))
         .await
@@ -387,6 +490,7 @@ fn view(n: &Nocturne, fields: SettingsFields, updated_at: Option<String>) -> Set
         fields,
         default_thresholds: SettingsFields::default().thresholds,
         default_window_days: SettingsFields::default().window_days,
+        model_source: Some(n.model.source()),
         has_key: n.model.has_key(),
         has_decision_key: n.decision_key.read().is_some(),
         updated_at,

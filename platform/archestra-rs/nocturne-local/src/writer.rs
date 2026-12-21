@@ -49,6 +49,8 @@ pub(crate) struct MinedRecord<'a> {
     pub prompts_reviewed: u32,
     pub friction: u32,
     pub triage: Option<&'a Triage>,
+    /// The hash of each prompt of the piece, by its position in the session.
+    pub prompt_hashes: &'a BTreeMap<u32, String>,
 }
 
 /// One insight of the run as the writer stores it: its entries by the run's entry ids.
@@ -110,6 +112,7 @@ impl Writer {
                         did: t.did.clone(),
                         skill: optional(&t.skill),
                         steps: t.steps.clone(),
+                        prompt_hashes: hashes_of(m.prompt_hashes, &t.prompts),
                     })
                     .collect(),
                 problems: m
@@ -122,6 +125,7 @@ impl Writer {
                         quote: optional(&p.quote),
                         skill: optional(&p.skill),
                         needed: optional(&p.needed),
+                        prompt_hashes: hashes_of(m.prompt_hashes, &p.prompts),
                     })
                     .collect(),
                 friction: i64::from(m.friction),
@@ -304,6 +308,16 @@ fn body_of(p: &Proposal) -> Value {
         body.insert("decision_score".into(), json!(score));
     }
     body
+}
+
+/// The hashes of the prompts at `positions`, sorted; empty unless each is known, so an entry
+/// is never compared on part of what it comes from.
+pub(crate) fn hashes_of(hashes: &BTreeMap<u32, String>, positions: &[u32]) -> Vec<String> {
+    let found: Option<std::collections::BTreeSet<&String>> =
+        positions.iter().map(|p| hashes.get(p)).collect();
+    found
+        .map(|f| f.into_iter().cloned().collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

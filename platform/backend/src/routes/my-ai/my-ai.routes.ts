@@ -28,7 +28,7 @@ const myAiRoutes: FastifyPluginAsyncZod = async (fastify) => {
         hide: true,
         description:
           "Replace the MCP servers and skills the caller's computer reported. The caller's own skills are added to the skill marketplace; a skill that cannot be added is reported with its reason.",
-        tags: ["My AI"],
+        tags: ["Desktop Devices"],
         body: PutMyAiInventoryBodySchema,
         response: constructResponseSchema(PutMyAiInventoryResponseSchema),
       },
@@ -53,7 +53,7 @@ const myAiRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetMyAi,
         description:
           "The MCP servers and skills the caller's computer last reported, merged across harnesses, with notes on each server and what became of each skill in the marketplace",
-        tags: ["My AI"],
+        tags: ["Desktop Devices"],
         response: constructResponseSchema(MyAiViewSchema),
       },
     },

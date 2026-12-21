@@ -17206,6 +17206,697 @@ export type PostV2A2aByAgentIdResponses = {
 
 export type PostV2A2aByAgentIdResponse = PostV2A2aByAgentIdResponses[keyof PostV2A2aByAgentIdResponses];
 
+export type CreateAgentBridgeHostTokenData = {
+    body: {
+        name: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/agent-bridge/host-tokens';
+};
+
+export type CreateAgentBridgeHostTokenErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type CreateAgentBridgeHostTokenError = CreateAgentBridgeHostTokenErrors[keyof CreateAgentBridgeHostTokenErrors];
+
+export type CreateAgentBridgeHostTokenResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        hostId: string;
+        token: string;
+    };
+};
+
+export type CreateAgentBridgeHostTokenResponse = CreateAgentBridgeHostTokenResponses[keyof CreateAgentBridgeHostTokenResponses];
+
+export type GetAgentBridgeHostsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/agent-bridge/hosts';
+};
+
+export type GetAgentBridgeHostsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetAgentBridgeHostsError = GetAgentBridgeHostsErrors[keyof GetAgentBridgeHostsErrors];
+
+export type GetAgentBridgeHostsResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        id: string;
+        name: string;
+        version: string;
+        platform: string;
+        harnesses: Array<{
+            name: string;
+            available: boolean;
+        }>;
+        workspaces: Array<string>;
+        connectedAt: string;
+    }>;
+};
+
+export type GetAgentBridgeHostsResponse = GetAgentBridgeHostsResponses[keyof GetAgentBridgeHostsResponses];
+
+export type GetAgentBridgeRunsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/agent-bridge/runs';
+};
+
+export type GetAgentBridgeRunsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetAgentBridgeRunsError = GetAgentBridgeRunsErrors[keyof GetAgentBridgeRunsErrors];
+
+export type GetAgentBridgeRunsResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        id: string;
+        hostId: string;
+        harness: string;
+        workspace: string;
+        status: 'launching' | 'working' | 'idle' | 'exited' | 'failed' | 'stopped';
+        createdAt: string;
+        endedAt: string | null;
+        exitCode: number | null;
+        error: string | null;
+        result: string | null;
+        sessionId: string | null;
+        lastSeq: number;
+    }>;
+};
+
+export type GetAgentBridgeRunsResponse = GetAgentBridgeRunsResponses[keyof GetAgentBridgeRunsResponses];
+
+export type CreateAgentBridgeRunData = {
+    body: {
+        hostId: string;
+        harness: string;
+        /**
+         * Absolute folder on the computer. It must be inside a folder the computer's owner allowed.
+         */
+        workspace: string;
+        prompt: string;
+        permissionMode?: 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+        model?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/agent-bridge/runs';
+};
+
+export type CreateAgentBridgeRunErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type CreateAgentBridgeRunError = CreateAgentBridgeRunErrors[keyof CreateAgentBridgeRunErrors];
+
+export type CreateAgentBridgeRunResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        hostId: string;
+        harness: string;
+        workspace: string;
+        status: 'launching' | 'working' | 'idle' | 'exited' | 'failed' | 'stopped';
+        createdAt: string;
+        endedAt: string | null;
+        exitCode: number | null;
+        error: string | null;
+        result: string | null;
+        sessionId: string | null;
+        lastSeq: number;
+    };
+};
+
+export type CreateAgentBridgeRunResponse = CreateAgentBridgeRunResponses[keyof CreateAgentBridgeRunResponses];
+
+export type GetAgentBridgeRunData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: {
+        after?: number;
+    };
+    url: '/api/agent-bridge/runs/{id}';
+};
+
+export type GetAgentBridgeRunErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetAgentBridgeRunError = GetAgentBridgeRunErrors[keyof GetAgentBridgeRunErrors];
+
+export type GetAgentBridgeRunResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        hostId: string;
+        harness: string;
+        workspace: string;
+        status: 'launching' | 'working' | 'idle' | 'exited' | 'failed' | 'stopped';
+        createdAt: string;
+        endedAt: string | null;
+        exitCode: number | null;
+        error: string | null;
+        result: string | null;
+        sessionId: string | null;
+        lastSeq: number;
+        events: Array<{
+            seq: number;
+            at: string;
+            kind: 'stdout' | 'stderr';
+            data: string;
+        } | {
+            seq: number;
+            at: string;
+            kind: 'turn';
+            state: 'working' | 'idle';
+            result?: string;
+            isError?: boolean;
+        }>;
+    };
+};
+
+export type GetAgentBridgeRunResponse = GetAgentBridgeRunResponses[keyof GetAgentBridgeRunResponses];
+
+export type SendAgentBridgeRunInputData = {
+    body: {
+        text: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/agent-bridge/runs/{id}/input';
+};
+
+export type SendAgentBridgeRunInputErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type SendAgentBridgeRunInputError = SendAgentBridgeRunInputErrors[keyof SendAgentBridgeRunInputErrors];
+
+export type SendAgentBridgeRunInputResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        success: boolean;
+    };
+};
+
+export type SendAgentBridgeRunInputResponse = SendAgentBridgeRunInputResponses[keyof SendAgentBridgeRunInputResponses];
+
+export type StopAgentBridgeRunData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/agent-bridge/runs/{id}/stop';
+};
+
+export type StopAgentBridgeRunErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type StopAgentBridgeRunError = StopAgentBridgeRunErrors[keyof StopAgentBridgeRunErrors];
+
+export type StopAgentBridgeRunResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        hostId: string;
+        harness: string;
+        workspace: string;
+        status: 'launching' | 'working' | 'idle' | 'exited' | 'failed' | 'stopped';
+        createdAt: string;
+        endedAt: string | null;
+        exitCode: number | null;
+        error: string | null;
+        result: string | null;
+        sessionId: string | null;
+        lastSeq: number;
+    };
+};
+
+export type StopAgentBridgeRunResponse = StopAgentBridgeRunResponses[keyof StopAgentBridgeRunResponses];
+
 export type GetAgentCatalogData = {
     body?: never;
     path?: never;

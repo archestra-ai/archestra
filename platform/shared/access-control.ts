@@ -715,6 +715,15 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.RestartDesktopDeviceServer]: {},
   [RouteId.TestDesktopDeviceServer]: {},
   [RouteId.GetDesktopDeviceServerLog]: {},
+  // Any signed-in user may connect their own computer and run harnesses on
+  // it. The service limits each host and run to the person who owns it.
+  [RouteId.CreateAgentBridgeHostToken]: {},
+  [RouteId.GetAgentBridgeHosts]: {},
+  [RouteId.GetAgentBridgeRuns]: {},
+  [RouteId.CreateAgentBridgeRun]: {},
+  [RouteId.GetAgentBridgeRun]: {},
+  [RouteId.SendAgentBridgeRunInput]: {},
+  [RouteId.StopAgentBridgeRun]: {},
   [RouteId.CreateConnectionSetup]: {},
   // A signed-in member may start a short connection window for their own user.
   // Reports whether a pre-built VAF Add On package exists for this

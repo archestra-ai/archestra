@@ -174,13 +174,19 @@ fn claude_code_reports_every_scope_without_secret_values_or_archestra_plugins() 
     );
 
     let body = serde_json::to_string(&inventory).unwrap();
-    for secret in [
+    for (index, planted) in [
         "secretHEADERvalue1",
         "secretARGvalue2",
         "secretENVvalue3",
         "secretQUERYvalue4",
-    ] {
-        assert!(!body.contains(secret), "{secret} in {body}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            !body.contains(planted),
+            "planted value {index} is in the report"
+        );
     }
     let sent: Value = serde_json::from_str(&body).unwrap();
     let github = &sent["mcpServers"][2];
@@ -334,13 +340,19 @@ command = "local-mcp"
     );
 
     let body = serde_json::to_string(&inventory).unwrap();
-    for secret in [
+    for (index, planted) in [
         "secretARGvalue5",
         "secretENVvalue6",
         "secretPASSvalue7",
         "secretHEADERvalue8",
-    ] {
-        assert!(!body.contains(secret), "{secret} in {body}");
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            !body.contains(planted),
+            "planted value {index} is in the report"
+        );
     }
     let sent: Value = serde_json::from_str(&body).unwrap();
     let docs = &sent["mcpServers"][0];

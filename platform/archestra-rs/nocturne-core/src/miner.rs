@@ -22,7 +22,7 @@ use crate::{MINER_VERSION, NocturneError, Thresholds};
 pub(crate) const MIN_PROMPTS: usize = 2; // a session gets a record from this many typed prompts,
 pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
 /// What a checkpoint's hash covers; 2 added the piece's `first_prompt`.
-pub(crate) const CHECKPOINT_FORMAT: usize = 3;
+pub(crate) const CHECKPOINT_FORMAT: usize = 2;
 
 /// Whether a model triage screens pieces before the Miner reviews them. With one, the Miner's
 /// length floor would second-guess it: any piece with a prompt and a sane clock goes on to the

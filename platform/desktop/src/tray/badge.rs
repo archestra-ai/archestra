@@ -257,12 +257,14 @@ pub fn badged_argb(argb: &[u8], size: usize, health: Health, faded: bool) -> Vec
 }
 
 /// The length of the header of an image in an `.ico` that is no PNG.
+#[cfg(any(windows, test))]
 const DIB_HEADER: usize = 40;
 
 /// The pixels of an image of an `.ico` file (a 32-bit image of the
 /// resource format: the header, the pixels as BGRA from the bottom row up,
 /// then the mask) as RGBA from the top row down, with the width of the
 /// image. `None`: not such an image (a PNG, or fewer colours).
+#[cfg(any(windows, test))]
 pub fn dib_rgba(image: &[u8]) -> Option<(usize, Vec<u8>)> {
     let long =
         |at: usize| Some(u32::from_le_bytes(image.get(at..at + 4)?.try_into().ok()?) as usize);

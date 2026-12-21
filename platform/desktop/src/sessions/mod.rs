@@ -172,7 +172,8 @@ impl Pending {
 
 /// The line that says what an upload sends, the same in the terminal and
 /// in the tray icon.
-pub fn count_line(count: &Count, target: &str) -> String {
+pub fn count_line(count: &Count) -> String {
+    let target = crate::tray::model::PRODUCT;
     let skipped = match count.skipped {
         0 => String::new(),
         n if count.to_upload == 0 => format!(" The skip list leaves out {}.", plural(n, "session")),
@@ -243,18 +244,11 @@ pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
             leave_out(&home, &store, ids, why.as_deref(), *undo)
         }
         SessionsCommand::Checked { ids } => checked(&home, &store, ids),
-        SessionsCommand::Filter => {
-            claude::filter(&home, context.app_name.as_deref().unwrap_or("Archestra"))
-        }
+        SessionsCommand::Filter => claude::filter(&home),
         SessionsCommand::Prompt => {
             println!(
                 "{}",
-                privacy::prompt(
-                    "archestra",
-                    context.app_name.as_deref().unwrap_or("Archestra"),
-                    privacy::Run::Filter,
-                    &privacy::list(&home),
-                )
+                privacy::prompt("archestra", privacy::Run::Filter, &privacy::list(&home))
             );
             println!(
                 "\nWhat counts as private comes from {}: change it there.",
@@ -651,10 +645,8 @@ fn upload_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, Sessio
     eprintln!("Looking for new Claude Code sessions…");
     let pending = pending(home)?;
     let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
-    // The product name, as the tray icon says it.
-    let product = context.app_name.as_deref().unwrap_or("Archestra");
     let count = pending.count(home, &skip);
-    println!("{}", count_line(&count, product));
+    println!("{}", count_line(&count));
     if count.to_upload == 0 {
         return Ok(ExitCode::SUCCESS);
     }

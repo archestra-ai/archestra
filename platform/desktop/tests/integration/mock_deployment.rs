@@ -70,10 +70,8 @@ struct Inner {
     own_origins: Vec<String>,
     /// The file of the program this deployment serves.
     program: Option<Vec<u8>>,
-    /// The icon files this deployment serves: the one for every surface,
-    /// and the one for dark surfaces.
-    icons: [Option<Vec<u8>>; 2],
-    /// The query of each request for an icon.
+    /// The query of each request for an icon, which a program of before
+    /// asked for: this one asks for none.
     icon_requests: Vec<String>,
     /// The connect runs of the Connect page: what the take of each answers
     /// (the app, or a refusal). A run given once answers 409 after.
@@ -131,7 +129,6 @@ impl Default for Inner {
             refuses_result_details: false,
             own_origins: Vec::new(),
             program: None,
-            icons: [None, None],
             icon_requests: Vec::new(),
             runs: BTreeMap::new(),
             takes: Vec::new(),
@@ -322,12 +319,6 @@ impl MockDeployment {
         self.lock().program = Some(file.to_vec());
     }
 
-    /// The deployment serves these files as its icon: the one for every
-    /// surface, and the one for dark surfaces. `None`: 404.
-    pub fn serve_icons(&self, icon: Option<&[u8]>, dark: Option<&[u8]>) {
-        self.lock().icons = [icon.map(<[u8]>::to_vec), dark.map(<[u8]>::to_vec)];
-    }
-
     /// The query of each request for an icon, in order.
     pub fn icon_requests(&self) -> Vec<String> {
         self.lock().icon_requests.clone()
@@ -489,13 +480,8 @@ async fn manifest(State(inner): State<Shared>) -> Response {
 
 async fn icon(State(inner): State<Shared>, RawQuery(query): RawQuery) -> Response {
     let mut inner = inner.lock().expect("the mock state");
-    let query = query.unwrap_or_default();
-    inner.icon_requests.push(query.clone());
-    let dark = query == "theme=dark";
-    match &inner.icons[usize::from(dark)] {
-        Some(file) => ([(header::CONTENT_TYPE, "image/x-icon")], file.clone()).into_response(),
-        None => error(StatusCode::NOT_FOUND, "No icon"),
-    }
+    inner.icon_requests.push(query.unwrap_or_default());
+    error(StatusCode::NOT_FOUND, "No icon")
 }
 
 async fn program(State(inner): State<Shared>) -> Response {

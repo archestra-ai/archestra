@@ -36,7 +36,8 @@ pub struct Manifest {
     /// addresses, so a receipt is matched by this id.
     #[serde(default)]
     pub deployment_id: Option<String>,
-    /// The product name: "Archestra", or a white-label name.
+    /// The deployment's product name: "Archestra", or a white-label name.
+    /// The context keeps it; the program shows "Archestra" everywhere.
     pub app_name: String,
     /// The program the deployment serves, and the SHA-256 of its file for
     /// this computer.
@@ -86,31 +87,6 @@ pub struct Manifest {
     /// deployment of before has no such field: there the device has a key.
     #[serde(default)]
     pub grant_device: bool,
-    /// The icon of the deployment, for the tray icon. `None`: it has none,
-    /// or it is a deployment from before the field.
-    #[serde(default, deserialize_with = "icon_or_none")]
-    pub icon: Option<ManifestIcon>,
-}
-
-/// The icon file that the deployment serves at `/api/archestra-cli/icon`,
-/// by the SHA-256 of its bytes in hex.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ManifestIcon {
-    pub sha256: String,
-    /// The one for dark surfaces (`?theme=dark`). `None`: one icon for all.
-    #[serde(default)]
-    pub dark_sha256: Option<String>,
-}
-
-/// An icon that this program cannot read is no icon: the manifest is still
-/// one.
-fn icon_or_none<'de, D>(deserializer: D) -> Result<Option<ManifestIcon>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -333,37 +309,20 @@ mod tests {
         assert_eq!(version("1.2.3.4"), None);
     }
 
+    /// A deployment that still names its icon is read as any other: the
+    /// program shows no icon of a deployment.
     #[test]
-    fn the_icon_of_a_manifest_is_read_and_one_that_is_not_understood_is_none() {
-        let with = |icon: serde_json::Value| -> Manifest {
-            serde_json::from_value(serde_json::json!({
+    fn a_manifest_that_names_an_icon_is_read() {
+        for icon in [
+            serde_json::json!({ "sha256": "ab", "darkSha256": "cd" }),
+            serde_json::Value::Null,
+            serde_json::json!("later"),
+        ] {
+            let manifest: Result<Manifest, _> = serde_json::from_value(serde_json::json!({
                 "format": 1, "appName": "Acme AI", "minProgramVersion": "0.2.0", "icon": icon,
-            }))
-            .expect("manifest")
-        };
-        assert_eq!(
-            with(serde_json::json!({ "sha256": "ab", "darkSha256": "cd" })).icon,
-            Some(ManifestIcon {
-                sha256: "ab".to_owned(),
-                dark_sha256: Some("cd".to_owned()),
-            })
-        );
-        assert_eq!(
-            with(serde_json::json!({ "sha256": "ab", "darkSha256": null })).icon,
-            Some(ManifestIcon {
-                sha256: "ab".to_owned(),
-                dark_sha256: None,
-            })
-        );
-        assert_eq!(with(serde_json::Value::Null).icon, None);
-        assert_eq!(with(serde_json::json!({ "darkSha256": "cd" })).icon, None);
-        assert_eq!(with(serde_json::json!("later")).icon, None);
-        // A deployment from before the field.
-        let before: Manifest = serde_json::from_value(serde_json::json!({
-            "format": 1, "appName": "Acme AI", "minProgramVersion": "0.2.0",
-        }))
-        .expect("manifest");
-        assert_eq!(before.icon, None);
+            }));
+            assert!(manifest.is_ok(), "{manifest:?}");
+        }
     }
 
     #[test]

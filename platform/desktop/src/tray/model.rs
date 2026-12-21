@@ -3,39 +3,13 @@
 //! turns the [`Entry`]s into its own menu, and a click gives back the
 //! [`Action`] of the entry.
 
-/// The product name when a context does not name its own.
+/// The name of the product, everywhere the program shows one.
 pub const PRODUCT: &str = "Archestra";
-
-/// A text that a command printed, as the tray icon of `product` shows it.
-/// The commands call the product by the name of [`PRODUCT`]; a deployment
-/// with a name of its own reads that name in every line of a run, in its
-/// menu, its dialogs and its notifications. Only the word itself
-/// changes: `ArchestraTray`, a path or the command `archestra` stay.
-pub fn branded(text: &str, product: &str) -> String {
-    if product == PRODUCT || !text.contains(PRODUCT) {
-        return text.to_owned();
-    }
-    let word = |character: Option<char>| character.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(PRODUCT) {
-        let (before, from) = rest.split_at(at);
-        let after = &from[PRODUCT.len()..];
-        out.push_str(before);
-        let inside = word(before.chars().next_back()) || word(after.chars().next());
-        out.push_str(if inside { PRODUCT } else { product });
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
 
 /// What the menu is built from. [`super::snapshot`] reads it again each
 /// time the menu opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
-    /// The product name: the `appName` of the current context.
-    pub product: String,
     pub contexts: Contexts,
     /// Whether the current context's Archestra answered the last check.
     pub reach: Reach,
@@ -869,7 +843,8 @@ fn version_note() -> Entry {
 /// prints it. Each line has the sign and the words of its line in the menu.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Overview {
-    pub product: String,
+    /// Always [`PRODUCT`]: `archestra status --json` keeps the key.
+    pub product: &'static str,
     /// The current deployment. `None`: no context, or the contexts cannot
     /// be read ([`Overview::problem`]).
     pub deployment: Option<Line>,
@@ -915,7 +890,7 @@ impl Line {
 /// The [`Overview`] of the state: what [`menu`] shows, in the same words.
 pub fn overview(state: &State) -> Overview {
     let none = Overview {
-        product: state.product.clone(),
+        product: PRODUCT,
         deployment: None,
         clients: None,
         bridge: None,
@@ -1023,7 +998,7 @@ fn bridge_line(bridge: &Bridge, current: &ContextLine) -> Line {
 /// The tooltip of the icon: the product, and what the first line of the
 /// menu says.
 pub fn tooltip(state: &State) -> String {
-    let product = &state.product;
+    let product = PRODUCT;
     match (&state.contexts, health(state)) {
         (Contexts::Unreadable(reason), _) => format!("{product}\n{reason}"),
         (Contexts::Ready(_), Health::NotConnected) if current(state).is_none() => {
@@ -2137,7 +2112,6 @@ mod tests {
     /// running with one MCP server.
     fn state() -> State {
         State {
-            product: PRODUCT.to_owned(),
             contexts: Contexts::Ready(vec![context("acme.example.com", true)]),
             reach: Reach::Reachable,
             apps: vec![
@@ -2876,7 +2850,6 @@ mod tests {
     #[test]
     fn each_host_is_a_line_that_connects_or_disconnects_it() {
         let state = State {
-            product: "Acme AI".to_owned(),
             contexts: Contexts::Ready(vec![
                 context("acme.example.com", true),
                 context("staging", false),
@@ -2963,110 +2936,6 @@ mod tests {
         );
         assert_eq!(tooltip(&state), "Archestra\nNot connected");
         assert_eq!(health(&state), Health::NotConnected);
-    }
-
-    /// Every line of the menu and the tooltip, in every state of a
-    /// deployment whose product has a name of its own, has that name and
-    /// never "Archestra".
-    #[test]
-    fn no_line_of_the_menu_of_a_named_product_says_archestra() {
-        let acme = || State {
-            product: "Acme AI".to_owned(),
-            ..state()
-        };
-        let statuses = [
-            AppStatus::NotConnected,
-            AppStatus::Remembered,
-            AppStatus::NotInstalled,
-            AppStatus::Disabled,
-            AppStatus::PageOnly,
-            AppStatus::Connected,
-            AppStatus::ConnectedElsewhere("staging".to_owned()),
-            AppStatus::EarlierVersion,
-            AppStatus::Connecting,
-            AppStatus::Cancelling,
-            AppStatus::SigningIn,
-            AppStatus::Disconnecting,
-        ];
-        let mut states = vec![acme()];
-        states.extend(statuses.into_iter().map(|status| State {
-            apps: vec![app("claude-code", "Claude Code", status)],
-            ..acme()
-        }));
-        states.extend(
-            [
-                Bridge::NotLinked,
-                Bridge::Stopped,
-                Bridge::Running { servers: None },
-                Bridge::Busy,
-            ]
-            .into_iter()
-            .map(|bridge| State { bridge, ..acme() }),
-        );
-        states.extend(
-            [Reach::Unknown, Reach::Unreachable]
-                .into_iter()
-                .map(|reach| State { reach, ..acme() }),
-        );
-        states.extend([
-            State {
-                updating: true,
-                ..acme()
-            },
-            State {
-                contexts: Contexts::Ready(vec![
-                    context("acme.example.com", true),
-                    context("staging.example.com", false),
-                ]),
-                ..acme()
-            },
-            State {
-                contexts: Contexts::Ready(vec![
-                    context("acme.example.com", true),
-                    context("staging.example.com", false),
-                ]),
-                switching: true,
-                busy: true,
-                ..acme()
-            },
-            State {
-                busy: true,
-                ..acme()
-            },
-        ]);
-        for state in &states {
-            // The text of a line ends before the name of its action.
-            for line in drawn(&menu(state)) {
-                let text = line.split(" -> ").next().unwrap_or_default();
-                assert!(!text.contains(PRODUCT), "{text}\n{state:?}");
-            }
-            let tooltip = tooltip(state);
-            assert!(tooltip.starts_with("Acme AI\n"), "{tooltip}");
-            assert!(!tooltip.contains(PRODUCT), "{tooltip}");
-        }
-    }
-
-    #[test]
-    fn a_line_of_a_command_names_the_product_of_the_deployment() {
-        assert_eq!(
-            branded("Not approved in Archestra.", "Acme AI"),
-            "Not approved in Acme AI."
-        );
-        assert_eq!(
-            branded(
-                "Archestra serves no program; ask Archestra's admin.",
-                "Acme AI"
-            ),
-            "Acme AI serves no program; ask Acme AI's admin."
-        );
-        // Only the word: a name with it inside, a path and the command stay.
-        let kept = "ArchestraTray in ~/.archestra, run `archestra update`";
-        assert_eq!(branded(kept, "Acme AI"), kept);
-        assert_eq!(branded("To Archestra.", PRODUCT), "To Archestra.");
-        assert_eq!(
-            branded("To Archestra.", "Archestra Pro"),
-            "To Archestra Pro."
-        );
     }
 
     /// A deployment that was disconnected stays the current one: the
@@ -4281,7 +4150,6 @@ mod tests {
     #[test]
     fn a_client_that_the_program_cannot_connect_here_has_no_line() {
         let state = State {
-            product: "Acme AI".to_owned(),
             apps: vec![
                 app("claude-code", "Claude Code", AppStatus::NotConnected),
                 app("opencode", "OpenCode", AppStatus::NotInstalled),
@@ -4297,7 +4165,6 @@ mod tests {
 
         // No client that the program connects here: a line that says so.
         let none = State {
-            product: PRODUCT.to_owned(),
             apps: vec![
                 app("chatgpt", "ChatGPT", AppStatus::PageOnly),
                 app("kilo", "Kilo Code", AppStatus::Disabled),

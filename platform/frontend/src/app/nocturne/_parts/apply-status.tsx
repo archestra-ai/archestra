@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { cn } from "@/lib/utils/tailwind";
 import {
@@ -286,14 +285,15 @@ function WaitingText({
 }: {
   view: Extract<ApplyView, { kind: "waiting" }>;
 }) {
-  const appName = useAppName();
   return (
     <span>
       {view.sink === "pull_request"
         ? "Opening pull request…"
         : view.undoing
-          ? `Undoing. Waiting for the ${appName} tray icon on ${view.whose} computer.`
-          : `Waiting for the ${appName} tray icon on ${view.whose} computer.`}
+          ? // white-label-ok: names the `archestra` program's tray icon, which keeps its name in every deployment
+            `Undoing. Waiting for the Archestra tray icon on ${view.whose} computer.`
+          : // white-label-ok: names the `archestra` program's tray icon, which keeps its name in every deployment
+            `Waiting for the Archestra tray icon on ${view.whose} computer.`}
     </span>
   );
 }

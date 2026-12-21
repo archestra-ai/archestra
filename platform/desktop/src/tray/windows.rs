@@ -88,7 +88,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::badge;
-use super::brand;
 use super::child::ChildProgram;
 use super::handover::{Listener, Message};
 use super::look::{self, Look, Paint};
@@ -193,10 +192,6 @@ impl Shared {
             .send(());
     }
 
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     fn icons(&self) -> MutexGuard<'_, TrayIcons> {
         self.icons.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -221,28 +216,20 @@ impl Shared {
 /// area. The handles are numbers, so the icons can move between threads.
 struct TrayIcons {
     dpi: u32,
-    /// The brand they are of ([`brand::follow`]), and whether they are the
-    /// ones for a dark taskbar.
-    revision: u64,
-    dark: bool,
     /// The one in the notification area, with the badge of each state of
     /// the connection, in the order of [`FACES`].
     tray: [usize; FACES.len()],
 }
 
 impl TrayIcons {
-    /// The icons of the current deployment at `dpi`: from its stored icon
-    /// (the one for dark surfaces on a dark taskbar), else from the logo of
-    /// the program.
-    fn at(dpi: u32, revision: u64, dark: bool) -> Self {
-        let ico = brand::current().ico(dark);
+    /// The icons at `dpi`, from the logo of the program.
+    fn at(dpi: u32) -> Self {
         // SAFETY: plain call.
         let small = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
         Self {
             dpi,
-            revision,
-            dark,
-            tray: FACES.map(|(health, faded)| badged_icon(&ico, small, health, faded) as usize),
+            tray: FACES
+                .map(|(health, faded)| badged_icon(super::ICON, small, health, faded) as usize),
         }
     }
 
@@ -354,11 +341,7 @@ fn show(home: &Path) -> io::Result<()> {
     let shared = Arc::new(Shared {
         home: home.to_owned(),
         window: Window::of(window),
-        icons: Mutex::new(TrayIcons::at(
-            tray_dpi(window),
-            brand::follow(home),
-            theme::taskbar_is_dark(),
-        )),
+        icons: Mutex::new(TrayIcons::at(tray_dpi(window))),
         runs: Runs::default(),
         check: Mutex::new(None),
         program: std::env::current_exe()?,
@@ -677,23 +660,8 @@ fn refresh() {
     // The scale of the screen changed: the icons of the old one go once
     // the taskbar has the new one.
     let dpi = tray_dpi(shared.window.handle());
-    // Another deployment, another name or icon of this one, or a taskbar
-    // that went dark or light: the icons are made again too, and the
-    // entries of the desktop app in Windows follow the name and the icon.
-    let revision = brand::follow(&shared.home);
-    let dark = theme::taskbar_is_dark();
-    let (rescaled, rebranded) = {
-        let icons = shared.icons();
-        (
-            icons.dpi != dpi || icons.dark != dark,
-            icons.revision != revision,
-        )
-    };
-    let before = (rescaled || rebranded)
-        .then(|| std::mem::replace(&mut *shared.icons(), TrayIcons::at(dpi, revision, dark)));
-    if rebranded {
-        super::list_among_the_apps(&shared.home);
-    }
+    let rescaled = shared.icons().dpi != dpi;
+    let before = rescaled.then(|| std::mem::replace(&mut *shared.icons(), TrayIcons::at(dpi)));
     let change = TRAY.with_borrow_mut(|tray| {
         let tray = tray.as_mut()?;
         if tray.base_url != base_url {
@@ -1179,7 +1147,7 @@ struct WinDesktop {
 impl Desktop for WinDesktop {
     fn tell(&self, text: &str) {
         dialog(&Dialog {
-            title: self.shared.product(),
+            title: PRODUCT.to_owned(),
             text: text.to_owned(),
             field: None,
             note: None,
@@ -1243,9 +1211,9 @@ impl Desktop for WinDesktop {
 }
 
 /// A dialog of a run that has no tray icon: its end, with OK.
-pub(super) fn tell(title: &str, text: &str) {
+pub(super) fn tell(text: &str) {
     dialog(&Dialog {
-        title: title.to_owned(),
+        title: PRODUCT.to_owned(),
         text: text.to_owned(),
         field: None,
         note: None,
@@ -2221,11 +2189,10 @@ fn text_width(text: &[u16], font: HFONT) -> i32 {
     measure_with(text, 0, font, DT_SINGLELINE).0
 }
 
-/// The icon of the current deployment for a window, at `size` pixels: its
-/// stored icon (the one for dark surfaces when the windows of apps are
-/// dark), else the logo of the program. Null: it could not be made.
+/// The logo of the program for a window, at `size` pixels. Null: it could
+/// not be made.
 fn logo_icon(size: i32) -> HICON {
-    icon_of(&brand::current().ico(theme::current().is_dark()), size)
+    icon_of(super::ICON, size)
 }
 
 /// The icon of the file `ico` at `size` pixels, from its image of that

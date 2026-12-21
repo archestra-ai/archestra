@@ -128885,24 +128885,6 @@
                     "grantDevice": {
                       "type": "boolean"
                     },
-                    "icon": {
-                      "nullable": true,
-                      "type": "object",
-                      "properties": {
-                        "sha256": {
-                          "type": "string"
-                        },
-                        "darkSha256": {
-                          "nullable": true,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "sha256",
-                        "darkSha256"
-                      ],
-                      "additionalProperties": false
-                    },
                     "apps": {
                       "type": "array",
                       "items": {
@@ -129122,7 +129104,6 @@
                     "resultFields",
                     "startFields",
                     "setupRefresh",
-                    "icon",
                     "apps"
                   ],
                   "additionalProperties": false
@@ -129947,39 +129928,6 @@
                 }
               }
             }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "none",
-          "note": "None (no additional RBAC permission required)",
-          "permissions": []
-        }
-      }
-    },
-    "/api/archestra-cli/icon": {
-      "get": {
-        "operationId": "getArchestraCliIcon",
-        "tags": [
-          "Archestra CLI"
-        ],
-        "description": "The brand icon of this deployment as an .ico file, which the tray icon of the archestra program shows in place of its own: the organization's icon logo, else its favicon. With theme=dark, the icon logo for dark mode when the organization has one. 404 when the organization has neither an icon logo nor a favicon. The connect manifest has the SHA-256 of each file.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "light",
-                "dark"
-              ]
-            },
-            "in": "query",
-            "name": "theme",
-            "required": false
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response"
           }
         },
         "x-required-permissions": {

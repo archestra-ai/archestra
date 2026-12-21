@@ -59,7 +59,7 @@ use super::model::{self, Action, Entry, Icon, Mark};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
-use super::{Launched, START_WAIT, TrayArgs, app_icons, brand, launcher, menu_bar};
+use super::{Launched, START_WAIT, TrayArgs, app_icons, launcher, menu_bar, model::PRODUCT};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::contexts::{self, OsBridge};
@@ -122,10 +122,6 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     /// The current Archestra is asked again now.
     fn ask_again(&self) {
         let _ = lock(&self.wake).send(());
@@ -149,9 +145,9 @@ struct Tray {
     actions: Vec<Action>,
     /// The address of the current context, the last time the timer looked.
     base_url: Option<String>,
-    /// What the item shows: the face, the menu bar it is for (dark or not),
-    /// and the brand.
-    shown: Option<(Face, bool, u64)>,
+    /// What the item shows: the face, and the menu bar it is for (dark or
+    /// not).
+    shown: Option<(Face, bool)>,
     /// The menu is open: it follows the state while the person looks at it.
     open: bool,
     /// The lines that the menu shows.
@@ -645,8 +641,8 @@ fn pulse(mtm: MainThreadMarker) {
 
 /// Brings the picture and the tooltip of the item up to date, and wakes
 /// the check when the current context changed (a switch in a terminal, or
-/// from the menu). The picture is made again for another face, another
-/// brand, or a menu bar that went dark or light.
+/// from the menu). The picture is made again for another face, or a menu
+/// bar that went dark or light.
 fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -665,7 +661,6 @@ fn refresh(mtm: MainThreadMarker) {
             .map(|(base_url, run)| (base_url.as_str(), *run)),
     );
     let base_url = current_base_url(&shared.home);
-    let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
         let Some(tray) = tray else {
             return;
@@ -678,15 +673,11 @@ fn refresh(mtm: MainThreadMarker) {
             return;
         };
         let dark = is_dark(&button.effectiveAppearance());
-        let rebranded = tray
-            .shown
-            .as_ref()
-            .is_some_and(|(_, _, shown)| *shown != revision);
-        let wanted = (face, dark, revision);
+        let wanted = (face, dark);
         if tray.shown.as_ref() == Some(&wanted) {
             return;
         }
-        let (face, _, _) = &wanted;
+        let (face, _) = &wanted;
         let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark, face.faded)
             .into_iter()
             .map(|image| (image.size, image.rgba))
@@ -696,9 +687,6 @@ fn refresh(mtm: MainThreadMarker) {
         }
         button.setToolTip(Some(&NSString::from_str(&face.tooltip)));
         tray.shown = Some(wanted);
-        if rebranded {
-            super::list_among_the_apps(&shared.home);
-        }
     });
 }
 
@@ -1355,10 +1343,9 @@ struct MacDesktop {
 
 impl Desktop for MacDesktop {
     fn tell(&self, text: &str) {
-        let title = self.shared.product();
         let text = text.to_owned();
         run_on_main(move |mtm| {
-            alert(mtm, &title, &text, &["OK"], None, false);
+            alert(mtm, PRODUCT, &text, &["OK"], None, false);
         });
     }
 
@@ -1447,11 +1434,11 @@ impl Desktop for MacDesktop {
 
 /// An alert of a run that has no tray icon: its end. On the main thread of
 /// this run, as the app it is.
-pub(super) fn tell(title: &str, text: &str) {
+pub(super) fn tell(text: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         warn!(%text, "the end of the run is not shown: not on the main thread");
         return;
     };
     application(mtm);
-    alert(mtm, title, text, &["OK"], None, false);
+    alert(mtm, PRODUCT, text, &["OK"], None, false);
 }

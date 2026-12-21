@@ -426,8 +426,8 @@ async fn every_new_session_goes_and_a_second_upload_sends_nothing() {
         .count(home.path(), &SkipList::default());
     assert_eq!((count.to_upload, count.projects, count.skipped), (1, 1, 0));
     assert_eq!(
-        count_line(&count, "Acme"),
-        "Upload 1 new Claude Code session from all projects to Acme."
+        count_line(&count),
+        "Upload 1 new Claude Code session from all projects to Archestra."
     );
 
     let after = home.upload().await;

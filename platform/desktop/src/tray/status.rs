@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
-use super::model::{Sign, Step as MenuStep, branded};
+use super::model::{PRODUCT, Sign, Step as MenuStep};
 use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, PART_OFF, SIGN_IN_FAILED};
 use crate::connect::status::{AppStatus as Setup, SIGN_IN_LABEL};
 use crate::contexts::sentence;
@@ -298,10 +298,10 @@ impl End {
     /// The end of a connect, from the receipts after it: the apps that are
     /// connected, and those that are set up and wait for their sign-in. One
     /// of them has an app.
-    pub fn connect(product: &str, connected: &[&str], sign_in_needed: &[&str]) -> Self {
+    pub fn connect(connected: &[&str], sign_in_needed: &[&str]) -> Self {
         let (title, body) = match (connected, sign_in_needed) {
             (apps, []) => (
-                format!("{} {} connected to {product}", sentence(apps), is(apps)),
+                format!("{} {} connected to {PRODUCT}", sentence(apps), is(apps)),
                 None,
             ),
             ([], needing) => (
@@ -319,7 +319,7 @@ impl End {
                     needs(needing)
                 ),
                 Some(format!(
-                    "{} {} connected to {product}. {} {} set up, and {} connecting when you first use {}.",
+                    "{} {} connected to {PRODUCT}. {} {} set up, and {} connecting when you first use {}.",
                     sentence(apps),
                     is(apps),
                     sentence(needing),
@@ -330,7 +330,7 @@ impl End {
             ),
         };
         Self {
-            text: connect_end(product, connected, sign_in_needed),
+            text: connect_end(connected, sign_in_needed),
             failed: !sign_in_needed.is_empty(),
             title,
             body,
@@ -371,11 +371,11 @@ impl End {
 
     /// The sign-in of an app that is set up went well: its connect is
     /// finished.
-    pub fn signed_in(app: &str, product: &str) -> Self {
+    pub fn signed_in(app: &str) -> Self {
         Self {
             text: format!("{app} is connected to the MCP gateway."),
             failed: false,
-            title: format!("{app} is connected to {product}"),
+            title: format!("{app} is connected to {PRODUCT}"),
             body: None,
         }
     }
@@ -397,11 +397,11 @@ impl End {
         }
     }
 
-    pub fn disconnected(app: &str, product: &str) -> Self {
+    pub fn disconnected(app: &str) -> Self {
         Self {
-            text: format!("{app} is disconnected from {product}."),
+            text: format!("{app} is disconnected from {PRODUCT}."),
             failed: false,
-            title: format!("{app} is disconnected from {product}"),
+            title: format!("{app} is disconnected from {PRODUCT}"),
             body: None,
         }
     }
@@ -531,8 +531,8 @@ impl End {
 
     /// The check of an update found nothing newer. `version`: the version
     /// of the program on this computer.
-    pub fn up_to_date(product: &str, version: &str) -> Self {
-        let title = format!("{product} is up to date");
+    pub fn up_to_date(version: &str) -> Self {
+        let title = format!("{PRODUCT} is up to date");
         let body = format!("This is version {version}.");
         Self {
             text: format!("{title}. {body}"),
@@ -544,10 +544,10 @@ impl End {
 
     /// An update that installed its program, with no start of the tray
     /// icon from it: this tray icon runs it already.
-    pub fn updated(product: &str, version: Option<&str>) -> Self {
+    pub fn updated(version: Option<&str>) -> Self {
         let title = match version {
-            Some(version) => format!("{product} is updated to version {version}"),
-            None => format!("{product} is updated"),
+            Some(version) => format!("{PRODUCT} is updated to version {version}"),
+            None => format!("{PRODUCT} is updated"),
         };
         Self {
             text: format!("{title}."),
@@ -561,12 +561,8 @@ impl End {
     /// start of `archestra` in the background: `reason`, as the run said it.
     /// The program is updated, so the text does not say that the update did
     /// not finish.
-    pub fn updated_with_failure(
-        product: &str,
-        version: Option<&str>,
-        reason: Option<String>,
-    ) -> Self {
-        let Self { title, .. } = Self::updated(product, version);
+    pub fn updated_with_failure(version: Option<&str>, reason: Option<String>) -> Self {
+        let Self { title, .. } = Self::updated(version);
         Self {
             text: match &reason {
                 Some(reason) => format!("{title}. {reason}"),
@@ -580,8 +576,8 @@ impl End {
 
     /// Another update was in work, and installs the program: the tray icon
     /// starts again from it at its next check.
-    pub fn updating_elsewhere(product: &str) -> Self {
-        let title = format!("{product} is updating");
+    pub fn updating_elsewhere() -> Self {
+        let title = format!("{PRODUCT} is updating");
         Self {
             text: format!("{title}."),
             failed: false,
@@ -678,8 +674,6 @@ fn without(reason: &str, title: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunStatus {
     kind: Kind,
-    /// The product name of the Archestra of the run.
-    product: String,
     /// The app of the run: its id and its name. `None`: the run picks the
     /// apps (a link that names none).
     app: Option<(String, String)>,
@@ -788,43 +782,43 @@ impl Words {
 impl RunStatus {
     /// A connect. Before the plan is known the status shows the approval
     /// only.
-    pub fn connect(app: Option<(&str, &str)>, product: &str) -> Self {
+    pub fn connect(app: Option<(&str, &str)>) -> Self {
         Self {
             approval: Some(Approval {
                 state: StepState::Waiting,
                 url: None,
                 by_hand: false,
             }),
-            ..Self::new(Kind::Connect, app, product)
+            ..Self::new(Kind::Connect, app)
         }
     }
 
     /// A connect of a client that the deployment keeps the setup of: no
     /// approval is expected. One that the deployment asks for after all
     /// shows when it comes.
-    pub fn connect_again(app: (&str, &str), product: &str) -> Self {
-        Self::new(Kind::Connect, Some(app), product)
+    pub fn connect_again(app: (&str, &str)) -> Self {
+        Self::new(Kind::Connect, Some(app))
     }
 
     /// A disconnect of `app` (its id and its name).
-    pub fn disconnect(app: (&str, &str), product: &str) -> Self {
-        Self::new(Kind::Disconnect, Some(app), product)
+    pub fn disconnect(app: (&str, &str)) -> Self {
+        Self::new(Kind::Disconnect, Some(app))
     }
 
     /// A run over the clients of a deployment. `doing`: what it does, the
     /// title of its status while it runs. The approval shows only when the
     /// run asks for one.
-    pub fn operation(doing: &str, product: &str) -> Self {
+    pub fn operation(doing: &str) -> Self {
         Self {
             doing: Some(doing.to_owned()),
-            ..Self::new(Kind::Operation, None, product)
+            ..Self::new(Kind::Operation, None)
         }
     }
 
     /// An update. The status shows the check first, and the other steps
     /// once the check found a program to install. "Check for updates" has
     /// no status of its own, and reads what its run found from this status.
-    pub fn update(product: &str) -> Self {
+    pub fn update() -> Self {
         Self {
             update: Some(UpdateSteps {
                 check: StepState::Waiting,
@@ -834,13 +828,13 @@ impl RunStatus {
                 install: StepState::Waiting,
                 restart: StepState::Waiting,
             }),
-            ..Self::new(Kind::Update, None, product)
+            ..Self::new(Kind::Update, None)
         }
     }
 
     /// The setup of `app` as `connect::status` says it, with no run: where
     /// a sign-in of the app starts from.
-    pub fn setup(app: (&str, &str), product: &str, setup: &Setup) -> Self {
+    pub fn setup(app: (&str, &str), setup: &Setup) -> Self {
         let parts = setup
             .parts
             .iter()
@@ -868,9 +862,9 @@ impl RunStatus {
             }
         });
         let end = if setup.signed_in() {
-            End::connect(product, &[app.1], &[])
+            End::connect(&[app.1], &[])
         } else {
-            End::connect(product, &[], &[app.1])
+            End::connect(&[], &[app.1])
         };
         Self {
             apps: vec![AppSteps {
@@ -879,14 +873,13 @@ impl RunStatus {
                 ..AppSteps::new(app.0, app.1, false)
             }],
             end: Some(end),
-            ..Self::new(Kind::Setup, Some(app), product)
+            ..Self::new(Kind::Setup, Some(app))
         }
     }
 
-    fn new(kind: Kind, app: Option<(&str, &str)>, product: &str) -> Self {
+    fn new(kind: Kind, app: Option<(&str, &str)>) -> Self {
         Self {
             kind,
-            product: product.to_owned(),
             app: app.map(|(id, label)| (id.to_owned(), label.to_owned())),
             approval: None,
             apps: Vec::new(),
@@ -975,7 +968,7 @@ impl RunStatus {
     /// How far an operation is: its window says it under its title while
     /// it runs.
     pub fn set_progress(&mut self, text: &str) {
-        self.progress = Some(branded(text, &self.product));
+        self.progress = Some(text.to_owned());
     }
 
     pub fn kind(&self) -> Kind {
@@ -1005,11 +998,6 @@ impl RunStatus {
     /// The lines that the run printed.
     pub fn lines(&self) -> &[String] {
         &self.lines
-    }
-
-    /// The product name of the Archestra of the run.
-    pub fn product(&self) -> &str {
-        &self.product
     }
 
     /// Why the run failed, as it said it: the text of an app that failed,
@@ -1132,14 +1120,11 @@ impl RunStatus {
         let event = serde_json::from_str::<Value>(text)
             .ok()
             .filter(|event| event["event"].is_string());
-        let Some(mut event) = event else {
-            let text = branded(text, &self.product);
-            self.close_with(&text);
-            self.add_lines(&text);
+        let Some(event) = event else {
+            self.close_with(text);
+            self.add_lines(text);
             return;
         };
-        // The texts of the event name the product of this run.
-        brand_texts(&mut event, &self.product);
         let field = |name: &str| event[name].as_str().map(str::to_owned);
         let state = event["state"].as_str().unwrap_or_default();
         if !matches!(event["event"].as_str(), Some("line" | "end")) {
@@ -1737,7 +1722,7 @@ impl RunStatus {
                 Words::title(if checking {
                     "Checking for updates".to_owned()
                 } else {
-                    format!("Updating {}", self.product)
+                    format!("Updating {PRODUCT}")
                 })
             }
         }
@@ -1756,7 +1741,7 @@ impl RunStatus {
                 ),
             ),
             None => {
-                let text = format!("{} opens your browser to connect {name}.", self.product);
+                let text = format!("{PRODUCT} opens your browser to connect {name}.");
                 (text.clone(), text)
             }
         };
@@ -1772,7 +1757,7 @@ impl RunStatus {
 /// The steps of a setup and their states, in the words of its status: the
 /// lines of the app's menu.
 pub fn setup_steps(setup: &Setup) -> Vec<MenuStep> {
-    RunStatus::setup(("", ""), "", setup)
+    RunStatus::setup(("", ""), setup)
         .view()
         .rows
         .into_iter()
@@ -1789,45 +1774,21 @@ pub fn setup_steps(setup: &Setup) -> Vec<MenuStep> {
 /// A step of the setup needs the person, or failed: its status says what
 /// to do under the step.
 pub fn setup_needs_person(setup: &Setup) -> bool {
-    RunStatus::setup(("", ""), "", setup)
+    RunStatus::setup(("", ""), setup)
         .view()
         .rows
         .iter()
         .any(|row| row.attention)
 }
 
-/// The keys of an event whose values are no text for a person: what kind
-/// of event it is, its state, ids, an address, the exit code.
-const EVENT_IDS: [&str; 7] = ["event", "state", "level", "app", "part", "url", "code"];
-
-/// Names `product` in every text of an event ([`branded`]).
-fn brand_texts(event: &mut Value, product: &str) {
-    match event {
-        Value::String(text) => *text = branded(text, product),
-        Value::Array(values) => {
-            for value in values {
-                brand_texts(value, product);
-            }
-        }
-        Value::Object(fields) => {
-            for (name, value) in fields {
-                if !EVENT_IDS.contains(&name.as_str()) {
-                    brand_texts(value, product);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 /// The text of the notification at the end of a connect, from the receipts
 /// after it: the apps that are connected, and those that are set up and
 /// wait for their sign-in.
-pub fn connect_end(product: &str, connected: &[&str], sign_in_needed: &[&str]) -> String {
+pub fn connect_end(connected: &[&str], sign_in_needed: &[&str]) -> String {
     let mut parts = Vec::new();
     if !connected.is_empty() {
         parts.push(format!(
-            "{} {} connected to {product}.",
+            "{} {} connected to {PRODUCT}.",
             sentence(connected),
             is(connected)
         ));
@@ -2095,13 +2056,13 @@ mod tests {
     /// sign-in, and the title and the body say each fact once.
     #[test]
     fn the_rows_of_a_connect_follow_its_events() {
-        let status = RunStatus::connect(Some(CLAUDE), "Acme AI");
+        let status = RunStatus::connect(Some(CLAUDE));
         let view = status.view();
         assert_eq!(
             words(&view),
             owned(
                 "Approve in your browser",
-                Some("Acme AI opens your browser to connect Claude Code."),
+                Some("Archestra opens your browser to connect Claude Code."),
                 None
             )
         );
@@ -2121,7 +2082,7 @@ mod tests {
             words(&view),
             owned(
                 "Approve in your browser",
-                Some("Acme AI opens your browser to connect Claude Code."),
+                Some("Archestra opens your browser to connect Claude Code."),
                 None
             )
         );
@@ -2202,11 +2163,11 @@ mod tests {
                 r#"{"event":"end","code":0}"#,
             ],
         );
-        status.finish(End::connect("Acme AI", &["Claude Code"], &[]), false);
+        status.finish(End::connect(&["Claude Code"], &[]), false);
         let view = status.view();
         assert_eq!(
             words(&view),
-            owned("Claude Code is connected to Acme AI", None, None)
+            owned("Claude Code is connected to Archestra", None, None)
         );
         assert_eq!(rows(&view)[6], "Connection to the MCP gateway | Connected");
         assert!(!view.running);
@@ -2228,7 +2189,7 @@ mod tests {
     /// the contract.
     #[test]
     fn the_titles_and_the_bodies() {
-        let connect = || RunStatus::connect(Some(CLAUDE), "Acme AI");
+        let connect = || RunStatus::connect(Some(CLAUDE));
         let finished = |mut status: RunStatus, end: End, cancelled: bool| {
             status.finish(end, cancelled);
             words(&status.view())
@@ -2250,9 +2211,8 @@ mod tests {
                 r#"{"event":"line","level":"say","text":"archestra could not open the browser. Open the address by hand."}"#,
             ],
         );
-        let sign_in_run =
-            RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_NEEDED))).signing_in();
-        let disconnect = || RunStatus::disconnect(CLAUDE, "Acme AI");
+        let sign_in_run = RunStatus::setup(CLAUDE, &setup(Some(SIGN_IN_NEEDED))).signing_in();
+        let disconnect = || RunStatus::disconnect(CLAUDE);
         let setup_body = "It is set up, and finishes connecting when you first use it.";
         let table: Vec<(Shown, Wanted)> = vec![
             // Connect, approval waits, the page is known.
@@ -2260,7 +2220,7 @@ mod tests {
                 words(&applied(connect(), &[WAITING]).view()),
                 (
                     "Approve in your browser",
-                    Some("Acme AI opens your browser to connect Claude Code."),
+                    Some("Archestra opens your browser to connect Claude Code."),
                     None,
                 ),
             ),
@@ -2269,7 +2229,7 @@ mod tests {
                 words(&connect().view()),
                 (
                     "Approve in your browser",
-                    Some("Acme AI opens your browser to connect Claude Code."),
+                    Some("Archestra opens your browser to connect Claude Code."),
                     None,
                 ),
             ),
@@ -2330,24 +2290,16 @@ mod tests {
             ),
             // Connect ended well; the setup window, signed in.
             (
-                finished(
-                    approved(),
-                    End::connect("Acme AI", &["Claude Code"], &[]),
-                    false,
-                ),
-                ("Claude Code is connected to Acme AI", None, None),
+                finished(approved(), End::connect(&["Claude Code"], &[]), false),
+                ("Claude Code is connected to Archestra", None, None),
             ),
             (
-                words(&RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGNED_IN))).view()),
-                ("Claude Code is connected to Acme AI", None, None),
+                words(&RunStatus::setup(CLAUDE, &setup(Some(SIGNED_IN))).view()),
+                ("Claude Code is connected to Archestra", None, None),
             ),
             // Set up, the sign-in needed: the end of a connect, the setup window.
             (
-                finished(
-                    approved(),
-                    End::connect("Acme AI", &[], &["Claude Code"]),
-                    false,
-                ),
+                finished(approved(), End::connect(&[], &["Claude Code"]), false),
                 (
                     "Claude Code needs to finish connecting",
                     Some(setup_body),
@@ -2355,7 +2307,7 @@ mod tests {
                 ),
             ),
             (
-                words(&RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_NEEDED))).view()),
+                words(&RunStatus::setup(CLAUDE, &setup(Some(SIGN_IN_NEEDED))).view()),
                 (
                     "Claude Code needs to finish connecting",
                     Some(setup_body),
@@ -2393,14 +2345,15 @@ mod tests {
                         &["Claude Code"],
                         false,
                         Some(
-                            "The connection was denied in Acme AI. Nothing was changed.".to_owned(),
+                            "The connection was denied in Archestra. Nothing was changed."
+                                .to_owned(),
                         ),
                     ),
                     false,
                 ),
                 (
                     "Claude Code is not connected",
-                    Some("The connection was denied in Acme AI. Nothing was changed."),
+                    Some("The connection was denied in Archestra. Nothing was changed."),
                     None,
                 ),
             ),
@@ -2433,12 +2386,8 @@ mod tests {
             ),
             // Disconnect ended well, and failed.
             (
-                finished(
-                    disconnect(),
-                    End::disconnected("Claude Code", "Acme AI"),
-                    false,
-                ),
-                ("Claude Code is disconnected from Acme AI", None, None),
+                finished(disconnect(), End::disconnected("Claude Code"), false),
+                ("Claude Code is disconnected from Archestra", None, None),
             ),
             (
                 finished(
@@ -2464,11 +2413,11 @@ mod tests {
                             r#"{"event":"line","level":"warn","text":"Restart `claude` to load the new setup."}"#,
                         ],
                     ),
-                    End::connect("Acme AI", &["Claude Code"], &[]),
+                    End::connect(&["Claude Code"], &[]),
                     false,
                 ),
                 (
-                    "Claude Code is connected to Acme AI",
+                    "Claude Code is connected to Archestra",
                     Some("Restart claude to load the new setup."),
                     None,
                 ),
@@ -2488,12 +2437,12 @@ mod tests {
     #[test]
     fn the_titles_and_the_bodies_of_the_other_cases() {
         // A run that picks its apps: "your apps" before they are known.
-        let several = RunStatus::connect(None, "Acme AI");
+        let several = RunStatus::connect(None);
         assert_eq!(
             words(&applied(several.clone(), &[WAITING]).view())
                 .1
                 .as_deref(),
-            Some("Acme AI opens your browser to connect your apps.")
+            Some("Archestra opens your browser to connect your apps.")
         );
         let started = applied(
             several,
@@ -2504,19 +2453,19 @@ mod tests {
             ],
         );
         assert_eq!(started.view().title, "Connecting Codex and Cursor");
-        let end = End::connect("Acme AI", &["Codex"], &["Claude Code", "Cursor"]);
+        let end = End::connect(&["Codex"], &["Claude Code", "Cursor"]);
         assert_eq!(
             (end.title.as_str(), end.body.as_deref()),
             (
                 "Claude Code and Cursor need to finish connecting",
                 Some(
-                    "Codex is connected to Acme AI. Claude Code and Cursor are set up, and finish connecting when you first use them."
+                    "Codex is connected to Archestra. Claude Code and Cursor are set up, and finish connecting when you first use them."
                 )
             )
         );
         assert_eq!(
-            End::connect("Acme AI", &["Codex", "Cursor"], &[]).title,
-            "Codex and Cursor are connected to Acme AI"
+            End::connect(&["Codex", "Cursor"], &[]).title,
+            "Codex and Cursor are connected to Archestra"
         );
         assert_eq!(
             End::not_connected(&[], false, None).title,
@@ -2557,7 +2506,7 @@ mod tests {
                 false
             )
         );
-        let left = "archestra could not put everything back. Codex is connected to Acme AI: its setup could not be ended.";
+        let left = "archestra could not put everything back. Codex is connected to Archestra: its setup could not be ended.";
         assert_eq!(
             of(End::connect_cancelled(&["Codex"], false, Some(owned(left)))),
             (
@@ -2587,7 +2536,7 @@ mod tests {
             )
         );
         // The end of a sign-in run.
-        let signed_in = End::signed_in("Claude Code", "Acme AI");
+        let signed_in = End::signed_in("Claude Code");
         assert_eq!(
             (
                 signed_in.title.as_str(),
@@ -2595,7 +2544,7 @@ mod tests {
                 signed_in.text.as_str()
             ),
             (
-                "Claude Code is connected to Acme AI",
+                "Claude Code is connected to Archestra",
                 None,
                 "Claude Code is connected to the MCP gateway."
             )
@@ -2630,7 +2579,7 @@ mod tests {
         );
         // The browser did not open.
         let by_hand = applied(
-            RunStatus::connect(Some(CLAUDE), "Acme AI"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1"}"#,
                 r#"{"event":"line","level":"say","text":"archestra could not open the browser. Open the address by hand."}"#,
@@ -2669,7 +2618,7 @@ mod tests {
     #[test]
     fn a_browser_that_did_not_open_shows_the_address_and_a_copy_button() {
         let status = applied(
-            RunStatus::connect(Some(CLAUDE), "Acme AI"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 WAITING,
                 r#"{"event":"line","level":"say","text":"archestra could not open the browser. Open the address by hand."}"#,
@@ -2703,7 +2652,7 @@ mod tests {
     /// the body.
     #[test]
     fn the_prompt_names_what_the_person_must_do_now() {
-        let status = RunStatus::connect(Some(CLAUDE), "Acme AI");
+        let status = RunStatus::connect(Some(CLAUDE));
         assert_eq!(status.prompt(), None, "the browser is not asked yet");
         let status = applied(
             status,
@@ -2715,7 +2664,7 @@ mod tests {
             status.prompt(),
             Some(Prompt {
                 title: "Approve in your browser".to_owned(),
-                body: "Acme AI opens your browser to connect Claude Code.".to_owned(),
+                body: "Archestra opens your browser to connect Claude Code.".to_owned(),
             })
         );
         let status = applied(status, &[WAITING]);
@@ -2762,7 +2711,7 @@ mod tests {
     #[test]
     fn a_failed_approval_has_its_reason_once() {
         let mut status = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1"}"#,
                 r#"{"event":"approval","state":"declined"}"#,
@@ -2789,7 +2738,7 @@ mod tests {
         assert!(view.rows[0].attention);
         // With no reason in the body, the row says its own.
         let mut expired = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[r#"{"event":"approval","state":"expired"}"#],
         );
         expired.finish(End::not_connected(&["Claude Code"], false, None), false);
@@ -2804,7 +2753,7 @@ mod tests {
     #[test]
     fn a_part_that_fails_and_a_cancel_say_why() {
         let mut status = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"waiting","url":"https://a.example.com/x"}"#,
                 r#"{"event":"approval","state":"approved"}"#,
@@ -2847,7 +2796,7 @@ mod tests {
         // A cancel in the middle: the step in work did not finish, the ones
         // after it did not start.
         let mut status = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"},{"part":"proxy","label":"LLM proxy"}]}"#,
@@ -2867,7 +2816,7 @@ mod tests {
         assert_eq!(view.body.as_deref(), Some("Nothing was changed."));
         // A cancel that no row shows: the body says it.
         let mut idle = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -2879,7 +2828,7 @@ mod tests {
             Some("Cancelled. Nothing was changed.")
         );
         // A run that ended before the approval has no approval row.
-        let mut early = RunStatus::connect(Some(CLAUDE), "Archestra");
+        let mut early = RunStatus::connect(Some(CLAUDE));
         early.finish(
             End::not_connected(
                 &["Claude Code"],
@@ -2894,7 +2843,7 @@ mod tests {
     #[test]
     fn a_sign_in_that_does_not_finish_and_one_run_again_in_the_same_window() {
         let mut status = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -2908,7 +2857,7 @@ mod tests {
             status.sign_in_failure("claude-code").as_deref(),
             Some("The browser was closed.")
         );
-        status.finish(End::connect("Archestra", &[], &["Claude Code"]), false);
+        status.finish(End::connect(&[], &["Claude Code"]), false);
         let view = status.view();
         assert_eq!(view.title, "Claude Code needs to finish connecting");
         assert_eq!(
@@ -2962,7 +2911,7 @@ mod tests {
     #[test]
     fn the_sign_out_of_a_connect_and_of_a_disconnect() {
         let status = applied(
-            RunStatus::connect(Some(CLAUDE), "Acme AI"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","signIn":true,"parts":[{"part":"skills","label":"Skills"}]}"#,
@@ -3005,7 +2954,7 @@ mod tests {
 
         // A disconnect clears the sign-in first: its row comes first.
         let mut status = applied(
-            RunStatus::disconnect(("codex", "Codex"), "Acme AI"),
+            RunStatus::disconnect(("codex", "Codex")),
             &[
                 r#"{"event":"signIn","app":"codex","state":"signing_out"}"#,
                 r#"{"event":"app","app":"codex","label":"Codex","state":"started","signIn":true,"parts":[{"part":"tools","label":"Tools"},{"part":"proxy","label":"LLM proxy"}]}"#,
@@ -3034,11 +2983,11 @@ mod tests {
                 r#"{"event":"app","app":"codex","state":"disconnected"}"#,
             ],
         );
-        status.finish(End::disconnected("Codex", "Acme AI"), false);
+        status.finish(End::disconnected("Codex"), false);
         let view = status.view();
         assert_eq!(
             words(&view),
-            owned("Codex is disconnected from Acme AI", None, None)
+            owned("Codex is disconnected from Archestra", None, None)
         );
         assert_eq!(
             rows(&view),
@@ -3052,7 +3001,7 @@ mod tests {
 
         // A sign-out that failed says why; one with no reason has no note.
         let failed = applied(
-            RunStatus::disconnect(("codex", "Codex"), "Acme AI"),
+            RunStatus::disconnect(("codex", "Codex")),
             &[
                 r#"{"event":"signIn","app":"codex","state":"sign_out_failed","detail":"The sign-in of Codex could not be cleared."}"#,
             ],
@@ -3062,7 +3011,7 @@ mod tests {
             ["Connection to the MCP gateway | Failed | The sign-in of Codex could not be cleared."]
         );
         let bare = applied(
-            RunStatus::disconnect(("codex", "Codex"), "Acme AI"),
+            RunStatus::disconnect(("codex", "Codex")),
             &[r#"{"event":"signIn","app":"codex","state":"sign_out_failed"}"#],
         );
         assert_eq!(
@@ -3072,7 +3021,7 @@ mod tests {
         // In the order of the program: the app, then its sign-out. The note
         // at the end of the disconnect is no warning: the row says why.
         let mut real = applied(
-            RunStatus::disconnect(CLAUDE, "Acme AI"),
+            RunStatus::disconnect(CLAUDE),
             &[
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","signIn":true,"parts":[{"part":"tools","label":"Tools"}]}"#,
                 r#"{"event":"signIn","app":"claude-code","state":"signing_out"}"#,
@@ -3082,11 +3031,11 @@ mod tests {
                 r#"{"event":"line","level":"say","text":"Claude Code may still hold its sign-in to the MCP gateway. archestra did not find claude."}"#,
             ],
         );
-        real.finish(End::disconnected("Claude Code", "Acme AI"), false);
+        real.finish(End::disconnected("Claude Code"), false);
         let view = real.view();
         assert_eq!(
             words(&view),
-            owned("Claude Code is disconnected from Acme AI", None, None)
+            owned("Claude Code is disconnected from Archestra", None, None)
         );
         assert_eq!(
             rows(&view),
@@ -3098,7 +3047,7 @@ mod tests {
         // A connect whose sign-out failed warns, and signs in all the same:
         // the warning is the body of its good end.
         let mut warned = applied(
-            RunStatus::connect(Some(CLAUDE), "Acme AI"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","signIn":true,"parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -3111,12 +3060,12 @@ mod tests {
                 r#"{"event":"app","app":"claude-code","state":"connected"}"#,
             ],
         );
-        warned.finish(End::connect("Acme AI", &["Claude Code"], &[]), false);
+        warned.finish(End::connect(&["Claude Code"], &[]), false);
         let view = warned.view();
         assert_eq!(
             words(&view),
             owned(
-                "Claude Code is connected to Acme AI",
+                "Claude Code is connected to Archestra",
                 Some(
                     "Claude Code was not signed out of its earlier sign-in to the MCP gateway. No MCP server found with name: gw."
                 ),
@@ -3133,7 +3082,7 @@ mod tests {
         );
         // A state of a later program is a failure.
         let later = applied(
-            RunStatus::disconnect(("codex", "Codex"), "Acme AI"),
+            RunStatus::disconnect(("codex", "Codex")),
             &[r#"{"event":"signIn","app":"codex","state":"teleported"}"#],
         );
         assert_eq!(
@@ -3144,7 +3093,7 @@ mod tests {
         );
         // An announced sign-in that never started did not start.
         let mut stopped = applied(
-            RunStatus::connect(Some(CLAUDE), "Acme AI"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","signIn":true,"parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -3161,7 +3110,7 @@ mod tests {
     #[test]
     fn a_connect_with_no_sign_in_has_no_sign_in_row_at_its_end() {
         let status = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -3179,7 +3128,7 @@ mod tests {
         assert_eq!(status.view().rows.len(), 2);
         // A setup with no tools has no sign-in, unless the program says so.
         let skills = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"skills","label":"Skills"}]}"#,
             ],
@@ -3188,7 +3137,7 @@ mod tests {
         // app, and the window has no row for one.
         assert_eq!(rows(&skills.view()), ["Skills | Waiting"]);
         let said = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","signIn":false,"parts":[{"part":"tools","label":"Tools"}]}"#,
             ],
@@ -3202,7 +3151,7 @@ mod tests {
     /// row only when the run asks for one.
     #[test]
     fn an_operation_has_a_row_for_each_client_and_an_approval_only_when_asked() {
-        let start = RunStatus::operation("Connecting to staging", "Acme AI");
+        let start = RunStatus::operation("Connecting to staging");
         let view = start.view();
         assert_eq!(words(&view), owned("Connecting to staging", None, None));
         // Every operation stops by Cancel, once.
@@ -3264,13 +3213,13 @@ mod tests {
             words(&asked.view()),
             owned(
                 "Approve in your browser",
-                Some("Acme AI opens your browser to connect your clients."),
+                Some("Archestra opens your browser to connect your clients."),
                 None
             )
         );
         assert_eq!(
             asked.prompt().map(|prompt| prompt.body),
-            Some("Acme AI opens your browser to connect your clients.".to_owned())
+            Some("Archestra opens your browser to connect your clients.".to_owned())
         );
         assert_eq!(
             rows(&asked.view())[..2],
@@ -3329,7 +3278,7 @@ mod tests {
     #[test]
     fn the_end_of_an_operation_names_the_clients_that_need_the_person() {
         let status = applied(
-            RunStatus::operation("Connecting your clients to Acme AI", "Acme AI"),
+            RunStatus::operation("Connecting your clients to Archestra"),
             &[
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[]}"#,
                 r#"{"event":"signIn","app":"claude-code","state":"skipped","detail":"Sign in when you first use it."}"#,
@@ -3340,21 +3289,24 @@ mod tests {
         assert!(status.view().can_cancel);
         let end = End::operation(
             "Added staging".to_owned(),
-            Some("Acme AI now uses it.".to_owned()),
+            Some("Archestra now uses it.".to_owned()),
             &status,
         );
         assert!(!end.failed);
         assert_eq!(
             end.body.as_deref(),
             Some(
-                "Acme AI now uses it. Cursor needs your approval again: connect it on the Connect page. Claude Code finishes connecting when you first use it."
+                "Archestra now uses it. Cursor needs your approval again: connect it on the Connect page. Claude Code finishes connecting when you first use it."
             )
         );
-        assert!(end.text.starts_with("Added staging. Acme AI now uses it. "));
+        assert!(
+            end.text
+                .starts_with("Added staging. Archestra now uses it. ")
+        );
         let plain = End::operation(
             "Connected to staging".to_owned(),
             None,
-            &RunStatus::operation("", "Acme AI"),
+            &RunStatus::operation(""),
         );
         assert_eq!(
             (plain.text.as_str(), plain.body),
@@ -3365,7 +3317,7 @@ mod tests {
     #[test]
     fn a_run_of_several_apps_has_a_line_for_each_app() {
         let status = applied(
-            RunStatus::connect(None, "Archestra"),
+            RunStatus::connect(None),
             &[
                 r#"{"event":"approval","state":"approved"}"#,
                 r#"{"event":"app","app":"codex","label":"Codex","state":"started","parts":[{"part":"proxy","label":"LLM proxy"}]}"#,
@@ -3389,7 +3341,7 @@ mod tests {
         );
         assert_eq!(status.app_labels(), ["Codex", "Cursor"]);
         assert_eq!(
-            RunStatus::connect(None, "Acme AI").view().title,
+            RunStatus::connect(None).view().title,
             "Approve in your browser"
         );
     }
@@ -3397,7 +3349,7 @@ mod tests {
     #[test]
     fn lines_that_are_not_events_and_events_of_a_later_program() {
         let status = applied(
-            RunStatus::connect(Some(CLAUDE), "Archestra"),
+            RunStatus::connect(Some(CLAUDE)),
             &[
                 "WARN the address of the deployment could not be saved",
                 r#"{"event":"room","state":"open"}"#,
@@ -3445,7 +3397,7 @@ mod tests {
 
     #[test]
     fn the_setup_of_an_app_as_the_status_function_says_it() {
-        let view = RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_NEEDED))).view();
+        let view = RunStatus::setup(CLAUDE, &setup(Some(SIGN_IN_NEEDED))).view();
         assert_eq!(
             words(&view),
             owned(
@@ -3474,53 +3426,53 @@ mod tests {
             ]
         );
 
-        let done = RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGNED_IN)))
+        let done = RunStatus::setup(CLAUDE, &setup(Some(SIGNED_IN)))
             .with_lines(vec!["Approved.".to_owned()]);
         let view = done.view();
         assert_eq!(
             words(&view),
-            owned("Claude Code is connected to Acme AI", None, None)
+            owned("Claude Code is connected to Archestra", None, None)
         );
         assert_eq!(rows(&view)[2], "Connection to the MCP gateway | Connected");
-        let failed = RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_FAILED)));
+        let failed = RunStatus::setup(CLAUDE, &setup(Some(SIGN_IN_FAILED)));
         assert_eq!(
             rows(&failed.view())[2],
             "Connection to the MCP gateway | Failed | The connection to the MCP gateway did not finish."
         );
         // No sign-in: connected.
-        let none = RunStatus::setup(CLAUDE, "Acme AI", &setup(None)).view();
+        let none = RunStatus::setup(CLAUDE, &setup(None)).view();
         assert_eq!(none.rows.len(), 2);
-        assert_eq!(none.title, "Claude Code is connected to Acme AI");
+        assert_eq!(none.title, "Claude Code is connected to Archestra");
     }
 
     #[test]
     fn the_end_names_the_apps_that_are_connected_and_those_that_wait_for_a_sign_in() {
         assert_eq!(
-            connect_end("Acme AI", &["Codex", "Cursor"], &["Claude Code"]),
-            "Codex and Cursor are connected to Acme AI. Claude Code is set up, and finishes connecting when first used."
+            connect_end(&["Codex", "Cursor"], &["Claude Code"]),
+            "Codex and Cursor are connected to Archestra. Claude Code is set up, and finishes connecting when first used."
         );
-        let end = End::connect("Acme AI", &["Codex", "Cursor"], &["Claude Code"]);
+        let end = End::connect(&["Codex", "Cursor"], &["Claude Code"]);
         assert!(end.failed);
         assert_eq!(
             end.text,
-            connect_end("Acme AI", &["Codex", "Cursor"], &["Claude Code"])
+            connect_end(&["Codex", "Cursor"], &["Claude Code"])
         );
     }
 
     #[test]
     fn cancel_while_it_runs_and_only_once() {
-        let mut status = RunStatus::connect(Some(CLAUDE), "Archestra");
+        let mut status = RunStatus::connect(Some(CLAUDE));
         assert!(status.view().can_cancel);
-        let mut disconnect = RunStatus::disconnect(CLAUDE, "Archestra");
+        let mut disconnect = RunStatus::disconnect(CLAUDE);
         assert!(disconnect.view().can_cancel);
         // After Cancel the run puts back what it did: no second Cancel.
         disconnect.cancel_requested();
         assert!(!disconnect.view().can_cancel);
         status.apply("a line");
-        status.finish(End::connect("Archestra", &["Claude Code"], &[]), false);
+        status.finish(End::connect(&["Claude Code"], &[]), false);
         let view = status.view();
         assert!(!view.running);
-        let setup = RunStatus::setup(CLAUDE, "Archestra", &setup(None));
+        let setup = RunStatus::setup(CLAUDE, &setup(None));
         assert!(!setup.view().running);
     }
 
@@ -3528,14 +3480,14 @@ mod tests {
     fn one_status_for_each_app_and_its_window() {
         let board = Board::default();
         assert!(board.get("claude-code").is_none());
-        let first = board.put("claude-code", RunStatus::connect(Some(CLAUDE), "Archestra"));
+        let first = board.put("claude-code", RunStatus::connect(Some(CLAUDE)));
         assert!(board.running("claude-code").is_some());
         first.update(|status| {
-            status.finish(End::connect("Archestra", &["Claude Code"], &[]), false);
+            status.finish(End::connect(&["Claude Code"], &[]), false);
         });
         assert!(board.running("claude-code").is_none());
         // The next run of the app takes its place.
-        let second = board.put("claude-code", RunStatus::disconnect(CLAUDE, "Archestra"));
+        let second = board.put("claude-code", RunStatus::disconnect(CLAUDE));
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(second.status().kind(), Kind::Disconnect);
         assert!(board.get(NO_APP).is_none());

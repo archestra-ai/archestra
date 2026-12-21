@@ -8,7 +8,7 @@
 use std::io;
 use std::time::Duration;
 
-use super::render::{Palette, Renderer, header};
+use super::render::{PRODUCT_NAME, Palette, Renderer, header};
 use crate::startup_check::descriptor::{Descriptor, Resource};
 use crate::startup_check::health::Health;
 use crate::startup_check::{Connection, ScreenEnd};
@@ -185,7 +185,7 @@ impl<'a> Flow<'a> {
             canvas: Canvas {
                 terminal,
                 renderer: Renderer::default(),
-                header: header(&descriptor.app_name, &palette),
+                header: header(&palette),
                 rows: Vec::new(),
                 below: Vec::new(),
             },
@@ -280,7 +280,7 @@ impl<'a> Flow<'a> {
             self.spin = None;
             self.canvas.rows = vec![format!(
                 "{}✗ Failed to connect to {}{}",
-                p.error, self.descriptor.app_name, p.reset
+                p.error, PRODUCT_NAME, p.reset
             )];
             down = (0..self.resources.len()).collect();
             self.canvas.draw();
@@ -447,7 +447,7 @@ impl<'a> Flow<'a> {
             format!("  {}[Space]{}  Skip this check", p.accent, p.reset),
             format!(
                 "  {}[D]{}      Disconnect {} from {}",
-                p.accent, p.reset, self.descriptor.label, self.descriptor.app_name
+                p.accent, p.reset, self.descriptor.label, PRODUCT_NAME
             ),
         ];
         self.canvas.draw();
@@ -476,7 +476,7 @@ impl<'a> Flow<'a> {
         }
         let p = self.palette;
         let room = self.panel_room();
-        let (label, app) = (&self.descriptor.label, &self.descriptor.app_name);
+        let (label, app) = (&self.descriptor.label, PRODUCT_NAME);
         let mut lines = Vec::new();
         if room >= 2 {
             lines.push(format!(
@@ -660,7 +660,7 @@ impl<'a> Flow<'a> {
         self.canvas.rows = vec![String::new()];
         self.canvas.below.clear();
         let label = self.descriptor.label.clone();
-        let app = self.descriptor.app_name.clone();
+        let app = PRODUCT_NAME;
         let result = self.animate(
             Line::Row(0),
             &format!("Disconnecting {label} from {app}"),
@@ -761,7 +761,7 @@ impl<'a> Flow<'a> {
 /// app's own errors that follow have their context, and what the person
 /// still does by hand stays readable.
 pub fn closing_lines(descriptor: &Descriptor, end: &ScreenEnd) -> Vec<String> {
-    let app = &descriptor.app_name;
+    let app = PRODUCT_NAME;
     let mut lines = Vec::new();
     if end.app_disconnected {
         if end.health.is_none() {

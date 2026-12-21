@@ -37,20 +37,17 @@ pub enum Registered {
 /// window of its own stays open at the end. The help does not show it.
 pub const LINK_ARGUMENTS: [&str; 2] = ["link", "--from-os"];
 
-/// Makes the OS open `archestra://` links with `program`. The entry has
-/// the name of the product of the current context: what a browser shows
-/// when it asks whether to open a link.
+/// Makes the OS open `archestra://` links with `program`. The entry is
+/// called "Archestra": what a browser shows when it asks whether to open a
+/// link.
 pub fn register(home: &Path, program: &Path) -> io::Result<Registered> {
-    let name = one_line(&crate::tray::product(home));
     #[cfg(windows)]
     {
-        windows::register(&windows::SystemRegistry, program, &name)
+        let _ = home;
+        windows::register(&windows::SystemRegistry, program)
     }
     #[cfg(target_os = "macos")]
     {
-        // The app has the name of the product of the current deployment
-        // by itself.
-        let _ = name;
         let written = crate::tray::launcher::app_of_this_user(home, program.to_owned()).ensure()?;
         Ok(if written {
             Registered::Written
@@ -63,15 +60,15 @@ pub fn register(home: &Path, program: &Path) -> io::Result<Registered> {
         desktop::register(
             &desktop::data_home(home, std::env::var_os("XDG_DATA_HOME")),
             program,
-            &name,
             std::env::var_os("PATH"),
         )
     }
 }
 
-/// Gives the entry the name of the product of the current context, when
-/// the OS has the entry: the name changed. It does not make an entry.
-pub fn rename(home: &Path, program: &Path) -> io::Result<()> {
+/// Writes the entry again when the OS has it: it follows the program, and
+/// an earlier version may have given it the name of a deployment. It does
+/// not make an entry.
+pub fn refresh(home: &Path, program: &Path) -> io::Result<()> {
     #[cfg(windows)]
     let registered = {
         use windows::Registry as _;
@@ -88,25 +85,6 @@ pub fn rename(home: &Path, program: &Path) -> io::Result<()> {
         register(home, program)?;
     }
     Ok(())
-}
-
-/// A name in one line, as an entry holds it. "Archestra" for one that
-/// leaves nothing.
-fn one_line(name: &str) -> String {
-    let name: String = name
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    match name.trim() {
-        "" => crate::tray::model::PRODUCT.to_owned(),
-        name => name.to_owned(),
-    }
 }
 
 /// Removes the entry. `false`: there was none.
@@ -199,14 +177,12 @@ pub(crate) mod desktop {
     /// link to the tray icon, or asks in the dialogs of the desktop
     /// ([`crate::tray::follow_without_terminal`]). It is not shown in the
     /// menus.
-    pub(crate) fn text(program: &Path, name: &str) -> io::Result<String> {
-        // A `\` is written twice in a value of an entry.
-        let name = name.replace('\\', "\\\\");
+    pub(crate) fn text(program: &Path) -> io::Result<String> {
         Ok(format!(
             "[Desktop Entry]\n\
              Type=Application\n\
-             Name={name}\n\
-             Comment=Opens archestra:// links of {name} pages\n\
+             Name=Archestra\n\
+             Comment=Opens archestra:// links of Archestra pages\n\
              Exec={} {} %u\n\
              Terminal=false\n\
              NoDisplay=true\n\
@@ -222,11 +198,10 @@ pub(crate) mod desktop {
     pub(crate) fn register(
         data_home: &Path,
         program: &Path,
-        name: &str,
         path: Option<OsString>,
     ) -> io::Result<Registered> {
         let file = self::path(data_home);
-        let text = text(program, name)?;
+        let text = text(program)?;
         if fs::read_to_string(&file).is_ok_and(|before| before == text) {
             return Ok(Registered::Unchanged);
         }
@@ -289,7 +264,7 @@ pub(crate) mod desktop {
             let program = Path::new("/home/someone/.archestra/bin/archestra");
 
             assert_eq!(
-                register(&data_home, program, "Archestra", Some(path.clone())).expect("register"),
+                register(&data_home, program, Some(path.clone())).expect("register"),
                 Registered::Written
             );
             assert_eq!(
@@ -305,7 +280,7 @@ pub(crate) mod desktop {
             );
             // A second run changes nothing, and calls nothing.
             assert_eq!(
-                register(&data_home, program, "Archestra", Some(path.clone())).expect("again"),
+                register(&data_home, program, Some(path.clone())).expect("again"),
                 Registered::Unchanged
             );
             assert_eq!(
@@ -315,7 +290,7 @@ pub(crate) mod desktop {
             // Another program: the entry follows it.
             let other = Path::new("/home/someone/Downloads/archestra");
             assert_eq!(
-                register(&data_home, other, "Archestra", Some(path)).expect("other"),
+                register(&data_home, other, Some(path)).expect("other"),
                 Registered::Written
             );
             assert!(
@@ -348,24 +323,12 @@ pub(crate) mod desktop {
                 register(
                     &data,
                     Path::new("/opt/archestra"),
-                    "Archestra",
                     Some(empty.into_os_string())
                 )
                 .expect("register"),
                 Registered::Written
             );
             assert!(self::path(&data).is_file());
-        }
-
-        #[test]
-        fn the_desktop_file_has_the_name_of_the_product() {
-            let text = text(Path::new("/opt/archestra"), "Acme AI").expect("text");
-            assert!(text.contains("\nName=Acme AI\n"), "{text}");
-            assert!(
-                text.contains("\nComment=Opens archestra:// links of Acme AI pages\n"),
-                "{text}"
-            );
-            assert!(!text.contains("Archestra"), "{text}");
         }
 
         #[test]
@@ -376,7 +339,7 @@ pub(crate) mod desktop {
                 "\"/home/a b/My \\\\$tuff/50%%/archestra\""
             );
             assert_eq!(exec_word(r"/a\b"), "\"/a\\\\\\\\b\"");
-            assert!(text(Path::new("/a\nb"), "Archestra").is_err());
+            assert!(text(Path::new("/a\nb")).is_err());
         }
     }
 }
@@ -420,7 +383,8 @@ pub(crate) mod windows {
     /// The values of the entry. `DefaultIcon` is the first icon of the
     /// program, so the link type shows the logo. `NoOpenWith` keeps the
     /// program out of the "Open with" lists of files: it opens none.
-    fn values(program: &Path, name: &str) -> io::Result<[(&'static str, &'static str, String); 8]> {
+    fn values(program: &Path) -> io::Result<[(&'static str, &'static str, String); 8]> {
+        let name = crate::tray::model::PRODUCT;
         let program = program_text(program)?;
         let command = format!("\"{program}\" {} \"%1\"", LINK_ARGUMENTS.join(" "));
         Ok([
@@ -436,12 +400,8 @@ pub(crate) mod windows {
     }
 
     /// Writes the values when one of them is not as it should be.
-    pub(crate) fn register(
-        registry: &dyn Registry,
-        program: &Path,
-        name: &str,
-    ) -> io::Result<Registered> {
-        let values = values(program, name)?;
+    pub(crate) fn register(registry: &dyn Registry, program: &Path) -> io::Result<Registered> {
+        let values = values(program)?;
         let mut same = true;
         for (key, name, value) in &values {
             if registry.get(key, name)?.as_deref() != Some(value.as_str()) {
@@ -535,7 +495,7 @@ pub(crate) mod windows {
             let registry = Recorder::default();
             let program = Path::new(r"C:\Users\Some One\.archestra\bin\archestra.exe");
             assert_eq!(
-                register(&registry, program, "Archestra").expect("register"),
+                register(&registry, program).expect("register"),
                 Registered::Written
             );
             let values: Vec<(String, String, String)> = registry
@@ -580,14 +540,14 @@ pub(crate) mod windows {
             );
             // A second run changes nothing.
             assert_eq!(
-                register(&registry, program, "Archestra").expect("again"),
+                register(&registry, program).expect("again"),
                 Registered::Unchanged
             );
             assert_eq!(*registry.writes.borrow(), 8);
             // Another program: the entry follows it.
             let other = Path::new(r"C:\Users\Some One\Downloads\archestra.exe");
             assert_eq!(
-                register(&registry, other, "Archestra").expect("other"),
+                register(&registry, other).expect("other"),
                 Registered::Written
             );
 
@@ -604,13 +564,13 @@ pub(crate) mod windows {
         fn an_entry_from_before_the_name_gets_it() {
             let registry = Recorder::default();
             let program = Path::new(r"C:\Users\Some One\.archestra\bin\archestra.exe");
-            for (key, name, value) in values(program, "Archestra").expect("values") {
+            for (key, name, value) in values(program).expect("values") {
                 if name != NAME {
                     registry.set(key, name, &value).expect("before");
                 }
             }
             assert_eq!(
-                register(&registry, program, "Archestra").expect("register"),
+                register(&registry, program).expect("register"),
                 Registered::Written
             );
             for key in [OPEN_KEY, APP_OPEN_KEY] {
@@ -622,32 +582,41 @@ pub(crate) mod windows {
         }
 
         /// The name that Windows shows when a browser asks to open a link
-        /// is the name of the product, and follows it.
+        /// is Archestra, also where an earlier version wrote the name of a
+        /// deployment.
         #[test]
-        fn the_entry_has_the_name_of_the_product() {
+        fn the_entry_is_called_archestra() {
             let registry = Recorder::default();
             let program = Path::new(r"C:\Users\Some One\.archestra\bin\archestra.exe");
             assert_eq!(
-                register(&registry, program, "Archestra").expect("register"),
+                register(&registry, program).expect("register"),
                 Registered::Written
             );
+            for key in [OPEN_KEY, APP_KEY, APP_OPEN_KEY] {
+                registry
+                    .set(key, NAME, "Acme AI")
+                    .expect("an earlier version");
+            }
+            registry
+                .set(KEY, "", "URL:Acme AI")
+                .expect("an earlier version");
             assert_eq!(
-                register(&registry, program, "Acme AI").expect("the name changed"),
+                register(&registry, program).expect("again"),
                 Registered::Written
             );
             for key in [OPEN_KEY, APP_KEY, APP_OPEN_KEY] {
                 assert_eq!(
                     registry.get(key, NAME).expect("name").as_deref(),
-                    Some("Acme AI"),
+                    Some("Archestra"),
                     "{key}"
                 );
             }
             assert_eq!(
                 registry.get(KEY, "").expect("the type").as_deref(),
-                Some("URL:Acme AI")
+                Some("URL:Archestra")
             );
             assert_eq!(
-                register(&registry, program, "Acme AI").expect("again"),
+                register(&registry, program).expect("again"),
                 Registered::Unchanged
             );
         }
@@ -656,13 +625,13 @@ pub(crate) mod windows {
         fn an_entry_from_before_the_icon_gets_it() {
             let registry = Recorder::default();
             let program = Path::new(r"C:\Users\Some One\.archestra\bin\archestra.exe");
-            for (key, name, value) in values(program, "Archestra").expect("values") {
+            for (key, name, value) in values(program).expect("values") {
                 if key != ICON_KEY {
                     registry.set(key, name, &value).expect("before");
                 }
             }
             assert_eq!(
-                register(&registry, program, "Archestra").expect("register"),
+                register(&registry, program).expect("register"),
                 Registered::Written
             );
             assert_eq!(

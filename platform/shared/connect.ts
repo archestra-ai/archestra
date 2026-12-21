@@ -446,16 +446,6 @@ export const ConnectManifestSchema = z.object({
    * before has no such field, and its program keeps a device key.
    */
   grantDevice: z.boolean().optional(),
-  /**
-   * The brand icon of this deployment, which the tray icon shows in place
-   * of the program's own: the SHA-256, in hex, of the file that
-   * `GET /api/archestra-cli/icon` serves, and of the file for a dark
-   * surface (`?theme=dark`) when the deployment has one of its own. Null:
-   * no brand icon. A program of before ignores it.
-   */
-  icon: z
-    .object({ sha256: z.string(), darkSha256: z.string().nullable() })
-    .nullable(),
   apps: z.array(
     z.object({
       id: z.enum(INSTALLER_CLIENT_IDS),

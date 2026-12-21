@@ -37,7 +37,6 @@ pub(super) use self::desktop::{follow_here, open_terminal, tell};
 use self::menu::{ITEM_PATH, Item, MENU_PATH, Menu, MenuState, Update};
 use super::actions::{self, After, Runs, Seams};
 use super::badge;
-use super::brand;
 use super::child::ChildProgram;
 use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
@@ -237,9 +236,8 @@ struct Shared {
     base_url: Mutex<Option<String>>,
     /// Wakes the check, at a switch of the context.
     wake: Mutex<mpsc::Sender<()>>,
-    /// The images of the icon, and the brand they are of
-    /// ([`brand::follow`]).
-    pixmaps: Mutex<(u64, Vec<Pixmap>)>,
+    /// The images of the icon, in each size that a panel asks for.
+    pixmaps: Vec<Pixmap>,
     /// The menu of this desktop shows the logos of the apps
     /// ([`freedesktop::shows_logos`]).
     logos: bool,
@@ -251,10 +249,6 @@ struct Shared {
 }
 
 impl Shared {
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     fn tooltip(&self) -> String {
         lock(&self.tooltip).clone()
     }
@@ -316,8 +310,7 @@ impl Shared {
     /// The pixmaps of the icon with the badge of the connection.
     fn icon(&self) -> Vec<Pixmap> {
         let (health, faded) = *lock(&self.health);
-        lock(&self.pixmaps)
-            .1
+        self.pixmaps
             .iter()
             .map(|image| Pixmap {
                 size: image.size,
@@ -352,15 +345,6 @@ impl Shared {
             }
         }
         let badge = std::mem::replace(&mut *lock(&self.health), (health, faded)) != (health, faded);
-        // Another deployment, or another name or icon of this one: the
-        // icon and the entries of the desktop app follow.
-        let revision = brand::follow(&self.home);
-        let rebranded = lock(&self.pixmaps).0 != revision;
-        if rebranded {
-            *lock(&self.pixmaps) = (revision, desktop::icon_pixmaps(&self.home));
-            super::list_among_the_apps(&self.home);
-        }
-        let badge = badge || rebranded;
         let mut shown = lock(&self.tooltip);
         if *shown == tooltip {
             return (false, badge);
@@ -438,7 +422,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
         health: Mutex::new((Health::NotConnected, false)),
         base_url: Mutex::new(current_base_url(home)),
         wake: Mutex::new(wake),
-        pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
+        pixmaps: freedesktop::pixmaps(PIXMAPS).unwrap_or_default(),
         logos,
         sessions,
         auto: actions::AutoConnect::default(),

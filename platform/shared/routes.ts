@@ -1329,7 +1329,6 @@ export const RouteId = {
   // white-label-ok: wire identifier of the `archestra` program's context file, not copy
   GetArchestraCliContext: "getArchestraCliContext",
   // white-label-ok: wire identifier of the `archestra` program's brand icon, not copy
-  GetArchestraCliIcon: "getArchestraCliIcon",
   RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
   CreateDesktopDeviceSetupCode: "createDesktopDeviceSetupCode",
   RetiredDesktopDeviceSignIn: "retiredDesktopDeviceSignIn",

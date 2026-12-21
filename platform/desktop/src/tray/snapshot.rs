@@ -103,8 +103,6 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     };
     match runtime.block_on(manifest::fetch(&remote)) {
         Ok(manifest) => {
-            #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-            runtime.block_on(follow_brand(home, &remote, &manifest));
             let served = manifest.program_sha256.map(|sha256| ServedProgram {
                 version: manifest.program_version,
                 sha256,
@@ -257,24 +255,6 @@ pub fn offers_credential(base_url: &str) -> Option<bool> {
     }
 }
 
-/// Takes the brand of the deployment from its manifest: the product name
-/// into its context, and its icon into the folder of the context
-/// ([`super::brand`]). The tray icon reads both again by itself.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-async fn follow_brand(home: &Path, remote: &Remote, manifest: &manifest::Manifest) {
-    let context = contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.by_address(remote.base_url()).cloned());
-    let Some(context) = context else {
-        return;
-    };
-    if let Err(error) = contexts::note_product(home, &context.id, &manifest.app_name) {
-        tracing::warn!(%error, "the name of the product was not recorded");
-    }
-    super::brand::follow_manifest(home, &context, remote, manifest.icon.as_ref()).await;
-}
-
 /// What an app said of its setup ([`ask`]). Asking may take seconds, so
 /// the tray icon asks off the thread of the menu and keeps the answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,7 +332,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         Ok(listed) => listed,
         Err(error) => {
             return State {
-                product: PRODUCT.to_owned(),
                 contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
                 reach: Reach::Unknown,
                 apps: Vec::new(),
@@ -380,9 +359,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
     let bridge = bridge(home, current, sources);
     let mut state = State {
-        product: current
-            .and_then(|current| current.app_name.clone())
-            .unwrap_or_else(|| PRODUCT.to_owned()),
         contexts: Contexts::Ready(
             listed
                 .iter()
@@ -523,7 +499,7 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
         Err(error) => {
             let state = State {
                 contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
-                ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+                ..blank(Reach::Unknown, Vec::new())
             };
             return Face {
                 tooltip: super::model::tooltip(&state),
@@ -565,10 +541,6 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
                 .is_none()
         });
     let state = blank(
-        current
-            .as_ref()
-            .and_then(|current| current.app_name.clone())
-            .unwrap_or_else(|| PRODUCT.to_owned()),
         reach(check),
         current
             .into_iter()
@@ -583,7 +555,7 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
     if signed_out && let Contexts::Ready(lines) = &state.contexts {
         let shown = lines.first().map(ContextLine::shown).unwrap_or_default();
         return Face {
-            tooltip: format!("{}\nNot connected to {shown}", state.product),
+            tooltip: format!("{PRODUCT}\nNot connected to {shown}"),
             health: Health::NotConnected,
             faded: false,
         };
@@ -618,7 +590,6 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
                 host_run: runs.host(),
                 host_failure: runs.host_failure(),
                 ..blank(
-                    PRODUCT.to_owned(),
                     reach(check),
                     listed
                         .iter()
@@ -635,7 +606,7 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
         Err(error) => State {
             contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
             busy: !runs.idle(),
-            ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+            ..blank(Reach::Unknown, Vec::new())
         },
     };
     super::model::hosts_view(&state, &sign_ins(home))
@@ -656,9 +627,8 @@ fn sign_ins(home: &Path) -> super::model::SignIns {
 }
 
 /// A state with the connection only: what [`face`] needs.
-fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
+fn blank(reach: Reach, contexts: Vec<ContextLine>) -> State {
     State {
-        product,
         reach,
         contexts: Contexts::Ready(contexts),
         apps: Vec::new(),
@@ -1010,7 +980,7 @@ mod tests {
         let runs = Runs::default();
         let failed = runs.statuses().put(
             "claude-code",
-            RunStatus::connect(Some(("claude-code", "Claude Code")), "Acme AI"),
+            RunStatus::connect(Some(("claude-code", "Claude Code"))),
         );
         failed.update(|status| {
             status.finish(
@@ -1021,9 +991,7 @@ mod tests {
         assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
         std::thread::sleep(Duration::from_millis(20));
         // A run of all clients that failed after it says nothing of it.
-        let all = runs
-            .statuses()
-            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        let all = runs.statuses().put(NO_APP, RunStatus::connect(None));
         all.update(|status| {
             status.finish(
                 End::update_failed(Some("it did not answer".to_owned())),
@@ -1035,9 +1003,7 @@ mod tests {
         runs.note_shared_success(std::time::SystemTime::now());
         assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
         // A later run of all clients that fails does not bring it back.
-        let again = runs
-            .statuses()
-            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        let again = runs.statuses().put(NO_APP, RunStatus::connect(None));
         again.update(|status| {
             status.finish(
                 End::update_failed(Some("it did not answer".to_owned())),
@@ -1049,10 +1015,9 @@ mod tests {
         // The setup of the client was written after its failure.
         let other = tempfile::tempdir().expect("home");
         let runs = Runs::default();
-        let failed = runs.statuses().put(
-            "codex",
-            RunStatus::connect(Some(("codex", "Codex")), "Acme AI"),
-        );
+        let failed = runs
+            .statuses()
+            .put("codex", RunStatus::connect(Some(("codex", "Codex"))));
         failed.update(|status| {
             status.finish(
                 End::update_failed(Some("it did not answer".to_owned())),
@@ -1070,10 +1035,8 @@ mod tests {
     #[test]
     fn a_shared_approval_shows_once() {
         let runs = Runs::default();
-        runs.statuses().put(
-            NO_APP,
-            super::super::status::RunStatus::connect(None, "Acme AI"),
-        );
+        runs.statuses()
+            .put(NO_APP, super::super::status::RunStatus::connect(None));
         let approval = |steps: &[Step]| {
             steps
                 .iter()
@@ -1110,10 +1073,7 @@ mod tests {
         assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
         let tracked = runs.statuses().put(
             "claude-code",
-            super::super::status::RunStatus::connect(
-                Some(("claude-code", "Claude Code")),
-                "Acme AI",
-            ),
+            super::super::status::RunStatus::connect(Some(("claude-code", "Claude Code"))),
         );
         tracked.update(|status| {
             status.finish(
@@ -1128,19 +1088,15 @@ mod tests {
         // A run that went well leaves nothing: the line of the client says
         // its state.
         tracked.update(|status| {
-            status.finish(
-                super::super::status::End::up_to_date("Acme AI", "1.0.0"),
-                false,
-            );
+            status.finish(super::super::status::End::up_to_date("1.0.0"), false);
         });
         assert!(run_steps(Path::new("/nowhere"), &runs, "claude-code").is_empty());
 
         // A run of no single app that failed shows once, under the first
         // client the menu lists.
-        let all = runs.statuses().put(
-            NO_APP,
-            super::super::status::RunStatus::connect(None, "Acme AI"),
-        );
+        let all = runs
+            .statuses()
+            .put(NO_APP, super::super::status::RunStatus::connect(None));
         all.update(|status| {
             status.finish(
                 super::super::status::End::update_failed(Some("it did not answer".to_owned())),
@@ -1226,7 +1182,7 @@ mod tests {
         .expect("a receipt");
     }
 
-    /// `acme` (current, linked, "Acme AI") and `staging`.
+    /// `acme` (current, linked, "Archestra") and `staging`.
     fn home() -> tempfile::TempDir {
         let home = tempfile::tempdir().expect("home");
         let mut store = Store::empty();
@@ -1312,7 +1268,6 @@ mod tests {
         write_receipt(home.path(), "pi", "https://other.example.com");
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
 
-        assert_eq!(state.product, "Acme AI");
         // Every app of the program, in their order: this computer has
         // Cursor (its folder) and none of the others without a setup.
         let line = |id: &str| {
@@ -1532,7 +1487,7 @@ mod tests {
     fn the_face_says_the_connection_to_the_current_context() {
         let home = home();
         let connecting = Face {
-            tooltip: "Acme AI\nConnecting to acme".to_owned(),
+            tooltip: "Archestra\nConnecting to acme".to_owned(),
             health: Health::Connecting,
             faded: false,
         };
@@ -1550,7 +1505,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&check), None),
             Face {
-                tooltip: "Acme AI\nCan't reach acme".to_owned(),
+                tooltip: "Archestra\nCan't reach acme".to_owned(),
                 health: Health::Failed,
                 faded: false,
             }
@@ -1562,7 +1517,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&answered), None),
             Face {
-                tooltip: "Acme AI\nConnected to acme".to_owned(),
+                tooltip: "Archestra\nConnected to acme".to_owned(),
                 health: Health::Connected,
                 faded: false,
             }
@@ -1605,7 +1560,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&offers), None),
             Face {
-                tooltip: "Acme AI\nNot connected to acme".to_owned(),
+                tooltip: "Archestra\nNot connected to acme".to_owned(),
                 health: Health::NotConnected,
                 faded: false,
             }
@@ -1722,7 +1677,7 @@ mod tests {
         assert_eq!(
             face(home.path(), Some(&answered), None),
             Face {
-                tooltip: "Acme AI\nDisconnected from acme".to_owned(),
+                tooltip: "Archestra\nDisconnected from acme".to_owned(),
                 health: Health::NotConnected,
                 faded: false,
             }
@@ -1738,10 +1693,9 @@ mod tests {
 
         // A run over the clients of the deployment: the client that it
         // works on says so, the others say what they are.
-        let tracked = runs.statuses().put(
-            NO_APP,
-            RunStatus::operation("Connecting to acme", "Acme AI"),
-        );
+        let tracked = runs
+            .statuses()
+            .put(NO_APP, RunStatus::operation("Connecting to acme"));
         tracked.update(|status| {
             status.apply(
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -1754,7 +1708,7 @@ mod tests {
         tracked.update(RunStatus::cancel_requested);
         let state = read_with(home.path(), RUNNING, None, &runs);
         assert_eq!(status(&state, "claude-code"), AppStatus::Cancelling);
-        tracked.update(|status| *status = RunStatus::operation("Connecting to acme", "Acme AI"));
+        tracked.update(|status| *status = RunStatus::operation("Connecting to acme"));
         tracked.update(|status| {
             status.apply(
                 r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,

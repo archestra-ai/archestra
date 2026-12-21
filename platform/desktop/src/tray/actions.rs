@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun, branded};
+use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun};
 use super::snapshot::Check;
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
@@ -1299,12 +1299,11 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
         })
         .filter_map(|id| apps::find(id).map(|app| app.label))
         .collect();
-    let product = product_of(&context);
     if ran.succeeded() {
         *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) = None;
         if !connected.is_empty() {
             seams.desktop.notify(Notice::plain(format!(
-                "Connected {} to {product}.",
+                "Connected {} to {PRODUCT}.",
                 names_of(&connected)
             )));
         }
@@ -1313,7 +1312,7 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             Some((waiting, Instant::now()));
         seams.desktop.notify(Notice::failed(
             &ran,
-            &format!("A new client did not connect to {product}."),
+            &format!("A new client did not connect to {PRODUCT}."),
         ));
     }
     true
@@ -1447,10 +1446,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
     let intent = match links::intent(seams.env, &link) {
         Ok(intent) => intent,
         Err(error) => {
-            return link_failed(
-                seams,
-                Notice::warning(of_a_command(&error.to_string(), home)),
-            );
+            return link_failed(seams, Notice::warning(plain(&error.to_string())));
         }
     };
     match intent {
@@ -1463,10 +1459,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .and_then(|contexts| contexts.by_name(&context).cloned())
             {
                 Some(context) => connect_run(app, &context, run.as_deref(), false, seams),
-                None => link_failed(
-                    seams,
-                    Notice::warning(of_a_command(contexts::NO_CONTEXT, home)),
-                ),
+                None => link_failed(seams, Notice::warning(plain(contexts::NO_CONTEXT))),
             }
         }
         Intent::Add {
@@ -1515,7 +1508,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
         } => {
             if let Some(context) = self::known(home, &known.name) {
                 let said = Said {
-                    title: format!("{} now uses {}", product_of(&context), known.shown),
+                    title: format!("{PRODUCT} now uses {}", known.shown),
                     body: None,
                 };
                 connect_host(&context, Some(said), seams);
@@ -1562,7 +1555,6 @@ fn connect_run(
     seams: &Seams<'_>,
 ) {
     let home = seams.env.home();
-    let product = product_of(context);
     let key = app.map_or(NO_APP, |app| app.id);
     // Cancel asks the run to take itself back, and waits for it.
     let cancel = Cancel::asking();
@@ -1582,9 +1574,9 @@ fn connect_run(
     // approval: its status shows none.
     let start = match app {
         Some(app) if keeps_setup(home, context, app) => {
-            RunStatus::connect_again((app.id, app.label), &product)
+            RunStatus::connect_again((app.id, app.label))
         }
-        _ => RunStatus::connect(app.map(|app| (app.id, app.label)), &product),
+        _ => RunStatus::connect(app.map(|app| (app.id, app.label))),
     };
     let tracked = seams.runs.statuses().put(key, start);
     seams.desktop.run_started(&tracked);
@@ -1639,7 +1631,7 @@ fn connect_run(
     let outcome = if ran.cancelled {
         End::connect_cancelled(&labels, again, not_put_back(&tracked.status()))
     } else if !connected.is_empty() || !sign_in_needed.is_empty() {
-        End::connect(&product, &connected, &sign_in_needed)
+        End::connect(&connected, &sign_in_needed)
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
@@ -1673,14 +1665,12 @@ fn sign_in(app: &'static App, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::SignIn(app.id), cancel.clone()) else {
         return busy(seams);
     };
-    let product = product_of_app(home, app);
     let recorded = receipt::load(home, app.id)
         .ok()
         .flatten()
         .map(|receipt| setup::recorded(&receipt));
     let start = RunStatus::setup(
         (app.id, app.label),
-        &product,
         recorded.as_ref().unwrap_or(&Setup {
             parts: Vec::new(),
             sign_in: None,
@@ -1697,7 +1687,7 @@ fn sign_in(app: &'static App, seams: &Seams<'_>) {
     let set_up = receipt::load(home, app.id).ok().flatten();
     let outcome = match set_up {
         Some(receipt) if ran.succeeded() && setup::recorded(&receipt).signed_in() => {
-            End::signed_in(app.label, &product)
+            End::signed_in(app.label)
         }
         Some(_) if ran.cancelled => End::sign_in_not_finished(app.label, None),
         Some(_) => {
@@ -1803,7 +1793,6 @@ enum Disconnected {
 /// setup of the app ends.
 fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnected {
     let home = seams.env.home();
-    let product = product_of_app(home, app);
     // Cancel asks the run to take itself back, and waits for it.
     let cancel = Cancel::asking();
     let Some(_running) = seams.runs.begin(Job::Disconnect(app.id), cancel.clone()) else {
@@ -1813,7 +1802,7 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
     let tracked = seams
         .runs
         .statuses()
-        .put(app.id, RunStatus::disconnect((app.id, app.label), &product));
+        .put(app.id, RunStatus::disconnect((app.id, app.label)));
     seams.desktop.run_started(&tracked);
     let mut arguments = vec!["disconnect", app.id];
     arguments.extend(for_good.then_some("--forget"));
@@ -1827,7 +1816,7 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
             Disconnected::Cancelled,
         )
     } else if ran.succeeded() && gone {
-        (End::disconnected(app.label, &product), Disconnected::Yes)
+        (End::disconnected(app.label), Disconnected::Yes)
     } else {
         let reason = failure(&tracked);
         (
@@ -1847,7 +1836,6 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     let Some(context) = current(home) else {
         return seams.desktop.notify(no_current(home));
     };
-    let product = product_of(&context);
     let cancel = Cancel::asking();
     // A job of its own: the menu keeps the other parts of the app as they
     // are, and shows only this one in work.
@@ -1860,9 +1848,9 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
         return busy(seams);
     };
     let start = if on {
-        RunStatus::connect_again((app.id, app.label), &product)
+        RunStatus::connect_again((app.id, app.label))
     } else {
-        RunStatus::disconnect((app.id, app.label), &product)
+        RunStatus::disconnect((app.id, app.label))
     };
     let tracked = seams.runs.statuses().put(app.id, start);
     seams.desktop.run_started(&tracked);
@@ -1886,7 +1874,7 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     let outcome = if ran.cancelled {
         End::part_cancelled(app.label, part.label(), on)
     } else if ran.succeeded() && took_app_off {
-        End::disconnected(app.label, &product)
+        End::disconnected(app.label)
     } else if ran.succeeded() && switched {
         End::part_switched(app.label, part.label(), on)
     } else {
@@ -1944,23 +1932,23 @@ impl Operation<'_> {
     }
 
     /// The title of its status while it runs.
-    fn doing(&self, name: &str, product: &str) -> String {
+    fn doing(&self, name: &str) -> String {
         match self {
             Self::Connect(_) => format!("Connecting to {name}"),
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
-            Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
+            Self::ConnectAll(_) => format!("Connecting your clients to {PRODUCT}"),
             Self::SignIn(_) => format!("Connecting to {name}"),
         }
     }
 
     /// The title of a run that went well. `None`: it found nothing to do,
     /// and its last lines say why.
-    fn done(&self, name: &str, product: &str, status: &RunStatus) -> Option<String> {
+    fn done(&self, name: &str, status: &RunStatus) -> Option<String> {
         let of = |labels: Vec<String>, what: &str| {
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             let verb = if labels.len() == 1 { "is" } else { "are" };
             (!labels.is_empty())
-                .then(|| format!("{} {verb} {what} {product}", status::clients(&labels)))
+                .then(|| format!("{} {verb} {what} {PRODUCT}", status::clients(&labels)))
         };
         match self {
             Self::Connect(_) => Some(format!("Connected to {name}")),
@@ -1972,12 +1960,12 @@ impl Operation<'_> {
 
     /// The title of a run that found nothing to do. `connected`: the
     /// clients that are connected to the deployment of the run.
-    fn nothing(&self, product: &str, connected: &[&str]) -> String {
+    fn nothing(&self, connected: &[&str]) -> String {
         match (self, connected) {
             (Self::Disconnect(_), _) => "Nothing to disconnect".to_owned(),
             (_, []) => "Nothing to connect".to_owned(),
             (_, connected) => format!(
-                "{} {} already connected to {product}",
+                "{} {} already connected to {PRODUCT}",
                 status::clients(connected),
                 if connected.len() == 1 { "is" } else { "are" },
             ),
@@ -2009,7 +1997,7 @@ struct Said {
 fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> bool {
     let home = seams.env.home();
     let context = operation.context();
-    let (name, product) = (shown(context), product_of(context));
+    let name = shown(context);
     // Cancel asks the run to take itself back, and waits for it.
     let cancel = Cancel::asking();
     let Some(_running) = seams.runs.begin(operation.job(), cancel.clone()) else {
@@ -2027,10 +2015,10 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             connects_host(context, seams).then(|| seams.runs.join(&context.base_url))
         }
     };
-    let tracked = seams.runs.statuses().put(
-        NO_APP,
-        RunStatus::operation(&operation.doing(&name, &product), &product),
-    );
+    let tracked = seams
+        .runs
+        .statuses()
+        .put(NO_APP, RunStatus::operation(&operation.doing(&name)));
     seams.desktop.run_started(&tracked);
     let before = setups(home);
     let ran = watched(seams, &operation.arguments(), &cancel, &tracked);
@@ -2060,7 +2048,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             )),
         )
     } else if ran.succeeded() {
-        match operation.done(&name, &product, &status) {
+        match operation.done(&name, &status) {
             Some(title) => {
                 let (title, body) = match said {
                     Some(said) => (said.title, said.body),
@@ -2080,7 +2068,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
                 } else {
                     (!left_out.is_empty()).then(|| left_out.join(" "))
                 };
-                End::operation(operation.nothing(&product, &connected), body, &status)
+                End::operation(operation.nothing(&connected), body, &status)
             }
         }
     } else if ran.cancelled {
@@ -2260,11 +2248,7 @@ pub fn update_by_itself(seams: &Seams<'_>) -> After {
     let Some(_running) = seams.runs.begin(Job::Update, Cancel::default()) else {
         return After::Nothing;
     };
-    let product = product(seams.env.home());
-    let tracked = seams
-        .runs
-        .statuses()
-        .put(UPDATE_KEY, RunStatus::update(&product));
+    let tracked = seams.runs.statuses().put(UPDATE_KEY, RunStatus::update());
     seams.desktop.run_started(&tracked);
     install_update(&tracked, seams)
 }
@@ -2272,7 +2256,6 @@ pub fn update_by_itself(seams: &Seams<'_>) -> After {
 /// Runs the update in its status.
 fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     let home = seams.env.home();
-    let product = product(home);
     // The program in place before this run: only a run after which another
     // one is there installed one. A program that differs from the one that
     // runs from before (a start again that waits for its retry) is not this
@@ -2342,7 +2325,7 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     // `archestra` in the background took the update first: it installs the
     // program, and the next check starts the tray icon again from it.
     if ran.code == Some(i32::from(crate::update::BUSY_EXIT_CODE)) {
-        end(seams, tracked, End::updating_elsewhere(&product), false);
+        end(seams, tracked, End::updating_elsewhere(), false);
         // The next check, at its time, starts the tray icon again from the
         // program it installs.
         return After::Nothing;
@@ -2357,7 +2340,7 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
                 Some(Found::Newer(version)) => version,
                 _ => None,
             };
-            let outcome = End::updated_with_failure(&product, version.as_deref(), reason);
+            let outcome = End::updated_with_failure(version.as_deref(), reason);
             end(seams, tracked, outcome, false);
             return After::AskAgain;
         }
@@ -2377,8 +2360,8 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         return After::AskAgain;
     }
     let outcome = match tracked.status().found() {
-        Some(Found::Newer(version)) => End::updated(&product, version.as_deref()),
-        _ => End::up_to_date(&product, PROGRAM_VERSION),
+        Some(Found::Newer(version)) => End::updated(version.as_deref()),
+        _ => End::up_to_date(PROGRAM_VERSION),
     };
     end(seams, tracked, outcome, false);
     // Nothing was installed (it is up to date, or Archestra allows no
@@ -2406,41 +2389,22 @@ fn update_failure(status: &RunStatus, ran: &Ran) -> Option<String> {
         .map(|reason| plain(&reason))
 }
 
-/// Runs `archestra <arguments>`. What it printed names the product of the
-/// current deployment, as every text of the tray icon does: a dialog and the
-/// log show these lines.
+/// Runs `archestra <arguments>`: a dialog and the log show the lines it
+/// printed.
 fn run(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel) -> Ran {
-    run_of(seams, arguments, cancel, None)
-}
-
-/// [`run`] of a command about another deployment than the current one:
-/// its lines name `product`, the product of that deployment, when the
-/// program knows it.
-fn run_of(
-    seams: &Seams<'_>,
-    arguments: &[&str],
-    cancel: &Cancel,
-    product_of_it: Option<String>,
-) -> Ran {
     let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
-    let mut ran = seams.program.run(&arguments, cancel);
-    let product = product_of_it.unwrap_or_else(|| product(seams.env.home()));
-    for line in &mut ran.lines {
-        line.text = branded(&line.text, &product);
-    }
-    ran
+    seams.program.run(&arguments, cancel)
 }
 
 /// "Add from profile": the person chooses the profile that a Connect page
 /// downloaded, and its deployment is added ([`add_host`]). The title of the
 /// dialog says where a profile comes from, for a person who has none yet.
 fn add_from_file(seams: &Seams<'_>) {
-    let product = product(seams.env.home());
     let question = FileQuestion {
         title: profile_title(),
         filters: vec![
             (
-                format!("{product} profile ({PROFILE_PATTERN})"),
+                format!("{PRODUCT} profile ({PROFILE_PATTERN})"),
                 PROFILE_PATTERN.to_owned(),
             ),
             ("All files".to_owned(), "*".to_owned()),
@@ -2548,14 +2512,14 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
     if is_connected(home, &context.name) {
         return;
     }
-    let (name, product) = (shown(&context), product_of(&context));
+    let name = shown(&context);
     let said = Said {
         title: if was_known {
             format!("{name} is on this computer already")
         } else {
             format!("Added {name}")
         },
-        body: Some(format!("{product} now uses it.")),
+        body: Some(format!("{PRODUCT} now uses it.")),
     };
     connect_host(&context, Some(said), seams);
 }
@@ -2796,7 +2760,7 @@ fn renamed(context: &Context, typed: &str, seams: &Seams<'_>) -> Renamed {
         Err(error) => {
             seams
                 .desktop
-                .notify(Notice::warning(of_a_command(&error.to_string(), home)));
+                .notify(Notice::warning(plain(&error.to_string())));
             Renamed::Done
         }
     }
@@ -2824,12 +2788,7 @@ fn revoke(context: &Context, seams: &Seams<'_>) {
     .filter_map(|id| apps::find(id))
     .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
     .collect();
-    let ran = run_of(
-        seams,
-        &["logout", "--context", &context.name],
-        &cancel,
-        context.app_name.clone(),
-    );
+    let ran = run(seams, &["logout", "--context", &context.name], &cancel);
     if ran.succeeded() {
         seams.desktop.notify(Notice::plain(format!(
             "This computer is signed out of {shown}."
@@ -2860,7 +2819,7 @@ fn remove(name: &str, seams: &Seams<'_>) {
         Err(error) => {
             return seams
                 .desktop
-                .notify(Notice::warning(of_a_command(&error.to_string(), home)));
+                .notify(Notice::warning(plain(&error.to_string())));
         }
     };
     let Some(target) = listed.iter().find(|context| context.name == name) else {
@@ -2891,14 +2850,10 @@ fn remove(name: &str, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
         return busy(seams);
     };
-    // The lines of the removal are about the deployment that goes: they
-    // name its product, which this computer forgets with it.
-    let its_product = known(home, &target.name).and_then(|context| context.app_name);
-    let ran = run_of(
+    let ran = run(
         seams,
         &["context", "remove", &target.name],
         &Cancel::default(),
-        its_product,
     );
     if !ran.succeeded() {
         return seams
@@ -2991,7 +2946,7 @@ fn no_current(home: &Path) -> Notice {
         Err(error) => error.to_string(),
         Ok(_) => contexts::NO_CONTEXT.to_owned(),
     };
-    Notice::warning(of_a_command(&why, home))
+    Notice::warning(plain(&why))
 }
 
 /// The context with exactly this name, as the menu passes it.
@@ -3007,39 +2962,6 @@ fn known(home: &Path, name: &str) -> Option<Context> {
 /// default name the host as an address has it.
 fn shown(context: &Context) -> String {
     names::shown(&context.name, &context.base_url)
-}
-
-/// The product name of the current context: what the desktop app is
-/// called.
-fn product(home: &Path) -> String {
-    current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context))
-}
-
-/// The product name of a context: its `appName`.
-pub(crate) fn product_of(context: &Context) -> String {
-    context
-        .app_name
-        .clone()
-        .unwrap_or_else(|| PRODUCT.to_owned())
-}
-
-/// The product name of the context an app is connected to, else of the
-/// current one.
-fn product_of_app(home: &Path, app: &App) -> String {
-    let Ok(contexts) = contexts::load(home).ready() else {
-        return PRODUCT.to_owned();
-    };
-    let receipt = receipt::load(home, app.id).ok().flatten();
-    receipt
-        .and_then(|receipt| contexts.by_address(&receipt.base_url))
-        .or_else(|| contexts.current())
-        .map_or_else(|| PRODUCT.to_owned(), product_of)
-}
-
-/// A text that the commands also print, for a dialog or a notice:
-/// [`plain`], and with the name of the product of the current deployment.
-fn of_a_command(text: &str, home: &Path) -> String {
-    branded(&plain(text), &product(home))
 }
 
 /// A text of the commands for a dialog or a notice: without the
@@ -3438,7 +3360,7 @@ mod tests {
                 0,
                 &[
                     "",
-                    "Claude Code is already connected to Acme AI.",
+                    "Claude Code is already connected to Archestra.",
                     "Connect Cursor on the Connect page.",
                 ],
             )
@@ -3456,7 +3378,7 @@ mod tests {
         assert_eq!(
             (last.title.as_str(), last.body.as_deref()),
             (
-                "Claude Code is already connected to Acme AI",
+                "Claude Code is already connected to Archestra",
                 Some("Connect Cursor on the Connect page.")
             )
         );
@@ -3728,7 +3650,7 @@ mod tests {
         );
         assert_eq!(
             person.notices().last().map(|notice| notice.text.clone()),
-            Some("Connected Claude Code to Acme AI.".to_owned())
+            Some("Connected Claude Code to Archestra.".to_owned())
         );
         // Connected: nothing waits any more.
         assert!(!auto_connect(
@@ -3871,7 +3793,7 @@ mod tests {
         );
     }
 
-    /// A home folder with the contexts `acme` (current, named "Acme AI")
+    /// A home folder with the contexts `acme` (current, named "Archestra")
     /// and `staging`.
     fn home() -> tempfile::TempDir {
         let home = tempfile::tempdir().expect("home");
@@ -4041,7 +3963,7 @@ mod tests {
         );
         // The menu shows the end; a connect that went well is no
         // notification.
-        assert_eq!(person.ends(), ["Claude Code is connected to Acme AI"]);
+        assert_eq!(person.ends(), ["Claude Code is connected to Archestra"]);
         assert!(person.notices().is_empty());
         assert!(test.runs.idle());
 
@@ -4742,7 +4664,10 @@ mod tests {
             program.runs(),
             ["disconnect claude-code --part tools --yes --events --cancel-on-stdin"]
         );
-        assert_eq!(person.ends(), ["Claude Code is disconnected from Acme AI"]);
+        assert_eq!(
+            person.ends(),
+            ["Claude Code is disconnected from Archestra"]
+        );
         assert!(person.notices().is_empty());
     }
 
@@ -5386,11 +5311,14 @@ mod tests {
         assert_eq!(drawn[0].title, "Approve in your browser");
         assert_eq!(
             drawn[0].body.as_deref(),
-            Some("Acme AI opens your browser to connect your clients.")
+            Some("Archestra opens your browser to connect your clients.")
         );
         assert!(drawn[0].can_cancel);
         let last = drawn.last().expect("the end");
-        assert_eq!(last.title, "Claude Code and Codex are connected to Acme AI");
+        assert_eq!(
+            last.title,
+            "Claude Code and Codex are connected to Archestra"
+        );
         // Cursor, left out, gets one sentence: where to connect it.
         let body = "Connect Cursor on the Connect page. Claude Code and Codex finish connecting when you first use them.";
         assert_eq!(last.body.as_deref(), Some(body));
@@ -5627,7 +5555,7 @@ mod tests {
                 title: profile_title(),
                 filters: vec![
                     (
-                        "Acme AI profile (archestra-context*.json)".to_owned(),
+                        "Archestra profile (archestra-context*.json)".to_owned(),
                         "archestra-context*.json".to_owned()
                     ),
                     ("All files".to_owned(), "*".to_owned()),
@@ -5751,7 +5679,7 @@ mod tests {
         assert_eq!(
             person.told(),
             [
-                "The deployment was not added: the Acme AI at new.example.com is not the one that the file names."
+                "The deployment was not added: the Archestra at new.example.com is not the one that the file names."
             ]
         );
         assert!(person.notices().is_empty());
@@ -5924,7 +5852,7 @@ mod tests {
         assert_eq!(
             person.texts(),
             [
-                "Acme AI did not unlink this device (it did not answer). Unlink it by hand: https://staging.example.com/account/devices",
+                "Archestra did not unlink this device (it did not answer). Unlink it by hand: https://staging.example.com/account/devices",
             ]
         );
         assert!(person.notices()[0].failed);
@@ -5986,8 +5914,8 @@ mod tests {
         assert_eq!(
             person.ends(),
             [
-                "Claude Code is disconnected from Acme AI",
-                "Codex is disconnected from Acme AI",
+                "Claude Code is disconnected from Archestra",
+                "Codex is disconnected from Archestra",
             ]
         );
         assert!(person.notices().is_empty());
@@ -6163,12 +6091,13 @@ mod tests {
         assert!(person.notices().is_empty());
     }
 
-    /// Every text that the tray icon of a deployment with a product name
-    /// of its own draws has that name: its windows that ask for a text or a
-    /// file, its messages, its notifications, and the steps of its runs,
-    /// whose lines the commands print with "Archestra".
+    /// A deployment whose context keeps a product name of its own, which an
+    /// earlier version showed: every text that the tray icon draws says
+    /// Archestra, as the commands print it. Its windows that ask for a text
+    /// or a file, its messages, its notifications, and the steps of its
+    /// runs.
     #[test]
-    fn nothing_drawn_for_a_named_product_says_archestra() {
+    fn nothing_drawn_for_a_named_deployment_says_its_name() {
         let home = home();
         // The Archestra of the tests is the one this program came from.
         crate::update::save_archestra_url(home.path(), "https://acme.example.com")
@@ -6286,20 +6215,19 @@ mod tests {
                 drawn.extend(tracked.status().lines().iter().cloned());
             }
         }
-        // Each kind of text was drawn, and the name of the product is in
-        // them.
+        // Each kind of text was drawn, as the commands printed it.
         assert_eq!(program.runs().len(), 7, "{:?}", program.runs());
         assert_eq!(person.text_questions.lock().unwrap().len(), 1);
         assert_eq!(person.file_questions.lock().unwrap().len(), 2);
         assert!(!person.told.lock().unwrap().is_empty(), "{drawn:#?}");
         assert!(!person.drawn.lock().unwrap().is_empty(), "{drawn:#?}");
         for text in [
-            "Acme AI did not answer the disconnect.",
-            "The program on this device is the one that Acme AI serves: nothing to update.",
-            "Using the Acme AI at staging.example.com.",
-            "Acme AI did not unlink this device (it did not answer).",
-            "Acme AI profile (archestra-context*.json)",
-            "The connection was denied in Acme AI. Nothing was changed.",
+            "Archestra did not answer the disconnect.",
+            "The program on this device is the one that Archestra serves: nothing to update.",
+            "Using the Archestra at staging.example.com.",
+            "Archestra did not unlink this device (it did not answer).",
+            "Archestra profile (archestra-context*.json)",
+            "The connection was denied in Archestra. Nothing was changed.",
         ] {
             assert!(
                 drawn.iter().any(|drawn| drawn.contains(text)),
@@ -6307,7 +6235,7 @@ mod tests {
             );
         }
         for text in &drawn {
-            assert!(!text.contains("Archestra"), "{text}");
+            assert!(!text.contains("Acme AI"), "{text}");
         }
     }
 
@@ -6380,7 +6308,7 @@ mod tests {
         assert_eq!(
             last_window(&person),
             (
-                "Acme AI is up to date".to_owned(),
+                "Archestra is up to date".to_owned(),
                 Some(format!("This is version {PROGRAM_VERSION}.")),
                 vec!["Check for updates: Up to date".to_owned()],
             )
@@ -6395,7 +6323,7 @@ mod tests {
         assert_eq!(
             last_window(&person),
             (
-                "Updating Acme AI".to_owned(),
+                "Updating Archestra".to_owned(),
                 None,
                 vec![
                     "Check for updates: Version 9.9.9 found".to_owned(),
@@ -6465,7 +6393,7 @@ mod tests {
         // The next check at its time: a check now would start it again at once.
         assert_eq!(update_by_itself(&seams), After::Nothing);
         assert!(person.notices().is_empty());
-        assert_eq!(last_window(&person).0, "Acme AI is updating");
+        assert_eq!(last_window(&person).0, "Archestra is updating");
     }
 
     /// A program in `~/.archestra/bin` that differs from the one that runs
@@ -6528,7 +6456,7 @@ mod tests {
             last_window(&person),
             (
                 "The update did not finish".to_owned(),
-                Some("the download from Acme AI stopped".to_owned()),
+                Some("the download from Archestra stopped".to_owned()),
                 vec![
                     "Check for updates: Version 9.9.9 found".to_owned(),
                     "Download: Failed".to_owned(),
@@ -6540,7 +6468,7 @@ mod tests {
         // The person closed the window: a notification says the same.
         assert_eq!(
             person.texts(),
-            ["The update did not finish. the download from Acme AI stopped"]
+            ["The update did not finish. the download from Archestra stopped"]
         );
         assert!(person.notices()[0].failed);
     }
@@ -6634,7 +6562,7 @@ mod tests {
         assert_eq!(
             person.texts(),
             [
-                "Acme AI is updated to version 9.9.9. the new program is installed, but it did not start archestra in the background again (exit status: 1); run archestra install to start it"
+                "Archestra is updated to version 9.9.9. the new program is installed, but it did not start archestra in the background again (exit status: 1); run archestra install to start it"
             ]
         );
         assert!(person.notices()[0].failed);
@@ -7569,7 +7497,7 @@ mod tests {
         let last = drawn.last().expect("the end");
         assert_eq!(
             (last.title.as_str(), last.body.as_deref()),
-            ("Claude Code is connected to Acme AI", None)
+            ("Claude Code is connected to Archestra", None)
         );
         assert!(person.notices().is_empty());
 

@@ -18,12 +18,7 @@ import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
 import { OneOf, ScriptBlock, useCopy } from "../connect-page-parts";
-import {
-  CONTEXT_FILE_DOWNLOAD_PATH,
-  contextFileName,
-  PROGRAM_NAME,
-  programTargetOs,
-} from "../connect-program.utils";
+import { PROGRAM_NAME, programTargetOs } from "../connect-program.utils";
 import { ConnectionPlatformToggle } from "../platform-select";
 import { HEADLINE, HeadlineSlot } from "./headline-slot";
 import { TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
@@ -77,8 +72,8 @@ export function AppHero({
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
   const windows = commandWindows ?? programTargetOs(target) === "windows";
-  // The button signs in once the download is taken and the app takes links.
-  const toSignIn = downloaded && signInLink !== null;
+  // The button signs in once the download is taken.
+  const toSignIn = downloaded;
 
   const headline = `Bring the agents on your computer into ${appName}`;
 
@@ -169,11 +164,7 @@ export function AppHero({
                     <span>.</span>
                   </p>
                 ) : (
-                  <AlreadyHaveApp
-                    signInLink={signInLink}
-                    onSignIn={signIn}
-                    onOpen={overview.watchForApp}
-                  />
+                  <AlreadyHaveApp signInLink={signInLink} onSignIn={signIn} />
                 )}
               </div>
             ) : (
@@ -235,42 +226,28 @@ function CliPrompt({
 /**
  * For a computer that has the app: the `archestra://` link has it add this
  * deployment, sign in with one approval in the browser, and connect the
- * agents it finds. Where the served app takes no links (`signInLink` is
- * null), the reader adds the deployment with its profile.
+ * agents it finds.
  */
 function AlreadyHaveApp({
   signInLink,
   onSignIn,
-  onOpen,
 }: {
-  signInLink: string | null;
+  signInLink: string;
   onSignIn: () => void;
-  onOpen: () => void;
 }) {
   return (
     <p className="mt-3 text-sm text-muted-foreground">
       <span>Already have the app? </span>
-      {signInLink ? (
-        <a
-          href={signInLink}
-          className={TEXT_LINK}
-          onClick={(event) => {
-            event.preventDefault();
-            onSignIn();
-          }}
-        >
-          Connect this computer
-        </a>
-      ) : (
-        <a
-          href={CONTEXT_FILE_DOWNLOAD_PATH}
-          download={contextFileName()}
-          className={TEXT_LINK}
-          onClick={onOpen}
-        >
-          Download the profile of this deployment
-        </a>
-      )}
+      <a
+        href={signInLink}
+        className={TEXT_LINK}
+        onClick={(event) => {
+          event.preventDefault();
+          onSignIn();
+        }}
+      >
+        Connect this computer
+      </a>
       <span>.</span>
     </p>
   );

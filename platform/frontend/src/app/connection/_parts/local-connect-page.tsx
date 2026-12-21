@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useConnectedClients } from "@/lib/connected-client.query";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { AgentsTable } from "./agents-table";
-import { clientOf } from "./use-connect-overview";
+import { connectedAgents } from "./use-connect-overview";
 
 /**
  * The Connect page of the local app: the agents this computer connected,
@@ -18,10 +18,7 @@ export function LocalConnectPage() {
   usePageTitle("Connect");
   const connected = useConnectedClients();
   const agents = useMemo(
-    () =>
-      (connected.data?.clients ?? [])
-        .filter((record) => !record.disconnectedAt)
-        .map((record) => ({ ...record, client: clientOf(record) })),
+    () => connectedAgents(connected.data?.clients),
     [connected.data?.clients],
   );
   return (

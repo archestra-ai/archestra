@@ -340,6 +340,24 @@ describe("Connect under /next (no sign-in request)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("connects this computer also where the deployment serves only the program, as a local stack does", () => {
+    mockApp({ manifest: appManifest({ appTargets: [] }) });
+    openConnectPage();
+
+    const setup = screen.getByRole("region", {
+      name: /^Bring the agents on your computer into/,
+    });
+    expect(
+      within(setup).getByRole("link", { name: "Connect this computer" }),
+    ).toHaveAttribute(
+      "href",
+      `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
+    );
+    expect(
+      within(setup).queryByRole("link", { name: "Download the profile" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("says when the deployment does not offer the app", () => {
     mockApp({ manifest: null });
     openConnectPage();
@@ -510,6 +528,56 @@ describe("Connect under /next (no sign-in request)", () => {
     ).toHaveTextContent("Needs a step");
   });
 
+  it("lists the agents in the order of the app's menu, not by when each connected", () => {
+    mockApp({ manifest: appManifest() });
+    mockDevices(["work-laptop"]);
+    mockConnected({
+      appSignedIn: true,
+      // Newest connect first, as the server answers.
+      clients: [
+        {
+          ...CLAUDE_CODE,
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:01.000Z",
+        },
+        CLAUDE_CODE,
+      ],
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    render(<ConnectionPage />);
+
+    const agents = screen.getByRole("region", {
+      name: "Agents on work-laptop",
+    });
+    const text = agents.textContent ?? "";
+    expect(text.indexOf("Claude Code")).toBeGreaterThan(-1);
+    expect(text.indexOf("Claude Code")).toBeLessThan(text.indexOf("Codex"));
+  });
+
+  it("keeps reading the agents after the app sends the browser back, as they arrive one by one", async () => {
+    mockApp({ manifest: appManifest() });
+    mockDevices(["work-laptop"]);
+    // The page loaded between the first agent and the next.
+    const signedIn = { appSignedIn: true, clients: [CLAUDE_CODE] };
+    mockConnected(signedIn);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("signIn=approved") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    const polling = () =>
+      vi
+        .mocked(useConnectedClients)
+        .mock.lastCall?.[0]?.refetchInterval?.(signedIn as never);
+    await vi.waitFor(() => expect(polling()).toBe(1000));
+    expect(routerReplace).toHaveBeenCalledWith("/next/connection");
+  });
+
   it("connects a new device: this computer by its link, another with the app or the CLI", async () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });
@@ -559,6 +627,36 @@ describe("Connect under /next (no sign-in request)", () => {
     ).toHaveTextContent("Claude Code");
     expect(useConnectedDevices).toHaveBeenCalledWith({ enabled: false });
     expect(screen.queryByText("Online")).not.toBeInTheDocument();
+  });
+
+  it("lists the local app's agents in the order of the app's menu too", () => {
+    vi.mocked(useConnectedDevices).mockReturnValue({
+      data: undefined,
+    } as unknown as ReturnType<typeof useConnectedDevices>);
+    mockConnected({
+      appSignedIn: true,
+      // Newest connect first, as the server answers.
+      clients: [
+        {
+          ...CLAUDE_CODE,
+          clientId: "codex",
+          name: "Codex",
+          lastConnectedAt: "2026-01-02T00:00:01.000Z",
+        },
+        CLAUDE_CODE,
+      ],
+    });
+    render(
+      <LocalModeProvider>
+        <ConnectionPage />
+      </LocalModeProvider>,
+    );
+
+    const text =
+      screen.getByRole("region", { name: "Agents on work-laptop" })
+        .textContent ?? "";
+    expect(text.indexOf("Claude Code")).toBeGreaterThan(-1);
+    expect(text.indexOf("Claude Code")).toBeLessThan(text.indexOf("Codex"));
   });
 
   it("reads the connected agents again when another tab approves the sign-in", async () => {

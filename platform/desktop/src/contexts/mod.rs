@@ -188,6 +188,7 @@ impl BridgeControl for OsBridge {
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
         crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
+        autostart::forget_config(home);
         let os = autostart::status_at(home).map_err(|error| error.to_string())?;
         if os.running {
             return Ok(());

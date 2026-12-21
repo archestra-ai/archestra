@@ -128,7 +128,12 @@ pub fn start(config_path: &Path) -> Result<(), AutostartError> {
 
 /// [`start`] for the home folder `home`.
 pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
-    let current_program = std::env::current_exe().map_err(AutostartError::NoProgram)?;
+    // The release's app of macOS gives the served copy that it carries: its
+    // own executable has the signature of the app, and stops at launch
+    // away from it.
+    let current_program = crate::connect::install::program_to_install(
+        std::env::current_exe().map_err(AutostartError::NoProgram)?,
+    );
     let _start = STARTING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -141,11 +146,11 @@ pub fn start_at(home: &Path, config_path: &Path) -> Result<(), AutostartError> {
     Ok(())
 }
 
-/// [`start_at`] with the config file of the last start
-/// ([`started_config`]): an install starts the MCP bridge of that file
-/// again.
-pub fn start_again_at(home: &Path) -> Result<(), AutostartError> {
-    start_at(home, &started_config(home))
+/// A connect or a switch of the context: the MCP bridge follows the
+/// contexts again, so the config file that an earlier start named is
+/// forgotten.
+pub fn forget_config(home: &Path) {
+    remember_config(home, &crate::layout::bridge_config_path(home));
 }
 
 /// The config file that the last start named
@@ -203,10 +208,16 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
         Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
     };
-    if !program.is_file() || os::status(home)?.running {
+    if !program.is_file() {
+        return Ok(false);
+    }
+    if os::status(home)?.running {
         *DOWN_SINCE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *FAILED_STARTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = (0, None);
         return Ok(false);
     }
     // An install that replaces it leaves it stopped for a moment, and may
@@ -221,8 +232,9 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
             return Ok(false);
         }
     }
-    // A start that failed is tried again on the schedule of the updates,
-    // not at each look.
+    // A start counts as tried until a look finds it running: one that
+    // failed, or that ended at once, is tried again on the schedule of the
+    // updates, not at each look.
     {
         let failed = FAILED_STARTS
             .lock()
@@ -254,22 +266,21 @@ pub fn ensure_running(home: &Path) -> Result<bool, AutostartError> {
         return Ok(false);
     }
     let started = os::start(&options(home, &program, &started_config(home)));
-    let mut failed = FAILED_STARTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Err(error) = started {
-        *failed = (failed.0.saturating_add(1), Some(std::time::Instant::now()));
-        return Err(error);
+    {
+        let mut tried = FAILED_STARTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *tried = (tried.0.saturating_add(1), Some(std::time::Instant::now()));
     }
-    *failed = (0, None);
+    started?;
     *DOWN_SINCE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     Ok(true)
 }
 
-/// The starts by [`ensure_running`] that failed one after another, and the
-/// time of the last.
+/// The starts by [`ensure_running`] since a look last found `archestra` in
+/// the background running, and the time of the last.
 static FAILED_STARTS: std::sync::Mutex<(u32, Option<std::time::Instant>)> =
     std::sync::Mutex::new((0, None));
 
@@ -667,6 +678,10 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
     // One update at a time: the version that is looked at here is still the
     // one in place at the copy (an automatic update waits).
     let _lock = lock_for_copy(home)?;
+    // The installed program itself (the app of this user links it).
+    if crate::connect::install::same_file(current_program, &program) {
+        return Ok(program);
+    }
     if keeps_newer_program(
         &program,
         current_program,

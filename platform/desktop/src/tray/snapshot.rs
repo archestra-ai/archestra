@@ -103,7 +103,7 @@ impl Check {
     /// no proposals: [`check`] asks for them.
     fn answered(home: &Path, base_url: &str, manifest: &manifest::Manifest) -> Self {
         let offer = Offer::of(manifest);
-        note_answer(home, base_url, Some(&manifest.app_name), &offer);
+        note_answer(home, base_url, &manifest.app_name, &offer);
         Self {
             reachable: true,
             offered: Some(offer.apps),
@@ -128,18 +128,29 @@ impl Check {
         }
     }
 
-    /// The Archestra at `base_url` answered as one from before
-    /// `archestra connect`: it is there, and each app is set up on its
-    /// Connect page. Kept in its context as well.
-    fn answered_before_the_program(home: &Path, base_url: &str) -> Self {
-        let offer = Offer::before_the_program();
-        note_answer(home, base_url, None, &offer);
-        Self {
+    /// The Archestra at `base_url` answered that it has no manifest, as one
+    /// from before `archestra connect`: it is there, and each app is set up
+    /// on its Connect page. One whose manifest was read before is no such
+    /// Archestra: a proxy answered in its place, or it is starting. What it
+    /// offers is then not in this answer, and its context keeps what it
+    /// last said.
+    fn answered_no_manifest(home: &Path, base_url: &str) -> Self {
+        let there = Self {
             reachable: true,
-            offered: Some(offer.apps),
-            page_only: offer.page_only,
-            sign_in: offer.sign_in,
             ..Self::unanswered(base_url)
+        };
+        let known = contexts::load(home).ready().is_ok_and(|contexts| {
+            contexts
+                .by_address(base_url)
+                .is_some_and(|context| context.offer.is_some())
+        });
+        if known {
+            return there;
+        }
+        Self {
+            offered: Some(Vec::new()),
+            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            ..there
         }
     }
 
@@ -155,15 +166,22 @@ impl Check {
     }
 }
 
-/// What the Archestra of the context `current` offers this computer: as
-/// the last check of it says, else as its manifest last said
-/// ([`contexts::Listed::offer`]). So the menu lists the same apps before
+/// What the current Archestra offers this computer: as the last check of it
+/// says, else as its manifest last said (`kept`, from its context). So the menu lists the same apps before
 /// the first check answers, and while the Archestra does not answer.
 /// `None`: no manifest of it was read yet.
-fn offer_of(current: Option<&Listed>, check: Option<&Check>) -> Option<Offer> {
-    check
-        .and_then(Check::offer)
-        .or_else(|| current.and_then(|current| current.offer.clone()))
+fn offer_of(kept: Option<&Offer>, check: Option<&Check>) -> Option<Offer> {
+    check.and_then(Check::offer).or_else(|| kept.cloned())
+}
+
+/// The last check got an answer that offers the sign-in.
+fn can_sign_in(check: Option<&Check>) -> bool {
+    check.is_some_and(|check| check.reachable && check.sign_in)
+}
+
+/// This computer has a credential for the Archestra at `base_url`.
+fn has_credential(home: &Path, base_url: &str) -> bool {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
@@ -196,7 +214,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
-        Err(ManifestError::NotOffered { .. }) => Check::answered_before_the_program(home, base_url),
+        Err(ManifestError::NotOffered { .. }) => Check::answered_no_manifest(home, base_url),
         // It answered, and needs a newer program: what it offers is not
         // known until the update. The program it serves comes from its own
         // route, which every Archestra from 1.6.0 on has, so the tray icon
@@ -301,7 +319,7 @@ pub fn offers_credential(base_url: &str) -> Option<bool> {
 /// product name, and what it offers this computer. The menu reads both
 /// from there, so it has them at the next start of the tray icon, after a
 /// switch back to this Archestra, and while this Archestra does not answer.
-fn note_answer(home: &Path, base_url: &str, app_name: Option<&str>, offer: &Offer) {
+fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) {
     if let Err(error) = contexts::note_answer(home, base_url, app_name, offer) {
         tracing::warn!(%error, "what the deployment answered was not recorded");
     }
@@ -409,6 +427,8 @@ pub fn read(sources: &Sources<'_>) -> State {
                 sessions: None,
                 account: Account::NotOffered,
                 knows_offer: false,
+                can_sign_in: false,
+                has_credential: false,
                 chosen_off: Vec::new(),
                 proposals: Vec::new(),
                 signs: sources.signs,
@@ -425,7 +445,7 @@ pub fn read(sources: &Sources<'_>) -> State {
     let check = sources
         .check
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
-    let offer = offer_of(current, check);
+    let offer = offer_of(current.and_then(|current| current.offer.as_ref()), check);
     let bridge = bridge(home, current, sources);
     let mut state = State {
         product: current
@@ -459,6 +479,8 @@ pub fn read(sources: &Sources<'_>) -> State {
             runs,
         ),
         knows_offer: offer.is_some(),
+        can_sign_in: can_sign_in(check),
+        has_credential: current.is_some_and(|current| has_credential(home, &current.base_url)),
         chosen_off: crate::connect::choice::off(home),
         proposals: check
             .map(|check| check.proposals.clone())
@@ -604,14 +626,14 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
                 .as_ref()
                 .is_some_and(|current| current.base_url == check.base_url)
     });
-    // It answers and signs this computer in, and this computer has no
-    // credential for it (the person revoked it): not connected, as the
-    // line of the host says.
+    // It answers and signs this computer in, as it says now or said last,
+    // and this computer has no credential for it (the person revoked it):
+    // not connected, as the line of the host says.
     let signed_out = connected
-        && check.is_some_and(|check| check.reachable && check.sign_in)
+        && check.is_some_and(|check| check.reachable)
         && current.as_ref().is_some_and(|current| {
-            crate::grant::signed_in(home, &crate::connect::remote::origin_of(&current.base_url))
-                .is_none()
+            offer_of(current.offer.as_ref(), check).is_some_and(|offer| offer.sign_in)
+                && !has_credential(home, &current.base_url)
         });
     let state = blank(
         current
@@ -661,9 +683,10 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
                 account: account(
                     home,
                     current.map(|current| current.base_url.as_str()),
-                    offer_of(current, check).as_ref(),
+                    offer_of(current.and_then(|current| current.offer.as_ref()), check).as_ref(),
                     runs,
                 ),
+                can_sign_in: can_sign_in(check),
                 host_run: runs.host(),
                 host_failure: runs.host_failure(),
                 ..blank(
@@ -718,6 +741,8 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         sessions: None,
         account: Account::NotOffered,
         knows_offer: false,
+        can_sign_in: false,
+        has_credential: false,
         chosen_off: Vec::new(),
         proposals: Vec::new(),
         signs: false,
@@ -1582,7 +1607,7 @@ mod tests {
         contexts::note_answer(
             home.path(),
             &answered.base_url,
-            None,
+            "Acme AI",
             &answered.offer().expect("it answered"),
         )
         .expect("kept");
@@ -1620,7 +1645,26 @@ mod tests {
             let state = read(check);
             assert_eq!(statuses(&state), statuses(&with_the_answer), "{case}");
             assert_eq!(state.account, Account::SignedOut, "{case}");
+            assert!(!state.can_sign_in, "{case}");
         }
+        assert!(with_the_answer.can_sign_in);
+
+        // An answer with no manifest, from a deployment that gave one: a
+        // proxy in its place. It is there, and what it offers stays, in the
+        // menu and in the context.
+        let stray = Check::answered_no_manifest(home.path(), &answered.base_url);
+        assert!(stray.reachable);
+        assert_eq!(statuses(&read(Some(&stray))), statuses(&with_the_answer));
+        assert_eq!(statuses(&read(None)), statuses(&with_the_answer));
+
+        // The icon says of a deployment that is there what the line of the
+        // host says: this computer is signed out of it.
+        for check in [&answered, &newer_format, &stray] {
+            let face = face(home.path(), Some(check), None);
+            assert_eq!(face.health, Health::NotConnected, "{check:?}");
+        }
+        let failed = face(home.path(), Some(&no_answer), None);
+        assert_eq!(failed.health, Health::Failed);
     }
 
     /// The clients on this computer, by the commands that are found.
@@ -1651,8 +1695,9 @@ mod tests {
     ///   or it is on this computer and the last manifest of the current
     ///   deployment offers it. A deployment that never answered lists only
     ///   its connected clients.
-    /// - A start of the tray icon, a check with no answer and an answer in
-    ///   a newer format change no line of the menu: the menu learned
+    /// - A start of the tray icon, a check with no answer, an answer in a
+    ///   newer format and one with no manifest from a deployment that gave
+    ///   one before change no line of the menu: the menu learned
     ///   nothing from them. Before, each of them brought back the clients
     ///   that the deployment does not connect, and the next answer took
     ///   them away again.
@@ -1672,6 +1717,7 @@ mod tests {
             Answer,
             NoAnswer,
             NewerFormat,
+            NoManifest,
             Switch,
             Admin,
             Install(usize),
@@ -1776,7 +1822,7 @@ mod tests {
             let mut history: Vec<Event> = Vec::new();
             let mut before: Option<Vec<String>> = None;
             for _ in 0..40 {
-                let event = match rng.usize(..14) {
+                let event = match rng.usize(..15) {
                     0 | 1 => Event::Start,
                     2..=4 => Event::Answer,
                     5 | 6 => Event::NoAnswer,
@@ -1786,7 +1832,12 @@ mod tests {
                     10 => Event::Install(rng.usize(..clients.len())),
                     11 => Event::Remove(rng.usize(..clients.len())),
                     12 => Event::Connect(rng.usize(..clients.len())),
-                    _ => Event::Disconnect(rng.usize(..clients.len())),
+                    13 => Event::Disconnect(rng.usize(..clients.len())),
+                    // Of an Archestra that is known: what a proxy answers
+                    // in its place. The first answer of an unknown one
+                    // tells the menu something.
+                    _ if said[current].is_some() => Event::NoManifest,
+                    _ => Event::NoAnswer,
                 };
                 history.push(event);
                 let url = hosts[current].url;
@@ -1806,6 +1857,9 @@ mod tests {
                             reachable: true,
                             ..Check::unanswered(url)
                         });
+                    }
+                    Event::NoManifest => {
+                        check = Some(Check::answered_no_manifest(home.path(), url));
                     }
                     // A switch takes the clients off the deployment it
                     // leaves. The last check stays: it is of the other one.
@@ -1889,8 +1943,10 @@ mod tests {
                 // learned nothing.
                 let mut lines = Vec::new();
                 shape(&menu(&state), 0, &mut lines);
-                if matches!(event, Event::Start | Event::NoAnswer | Event::NewerFormat)
-                    && let Some(before) = &before
+                if matches!(
+                    event,
+                    Event::Start | Event::NoAnswer | Event::NewerFormat | Event::NoManifest
+                ) && let Some(before) = &before
                 {
                     assert_eq!(&lines, before, "{}", told());
                 }
@@ -2102,6 +2158,7 @@ mod tests {
         // It signs this computer in, and this computer has no credential
         // for it (revoked): not connected, as the line of the host says.
         let offers = Check {
+            offered: Some(Vec::new()),
             sign_in: true,
             ..answered.clone()
         };

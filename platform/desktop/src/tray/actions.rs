@@ -6802,7 +6802,8 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
         };
-        contexts::note_answer(home.path(), "https://acme.example.com", None, &every).expect("kept");
+        contexts::note_answer(home.path(), "https://acme.example.com", "Acme AI", &every)
+            .expect("kept");
         let state = read();
         assert_eq!(status(&state, "claude-code"), AppStatus::Connecting);
         assert_eq!(status(&state, "codex"), AppStatus::Connected);

@@ -110,16 +110,6 @@ impl Offer {
             sign_in: manifest.cli_grant,
         }
     }
-
-    /// What an Archestra from before `archestra connect` offers: it sets
-    /// every app up on its Connect page, and signs no computer in.
-    pub fn before_the_program() -> Self {
-        Self {
-            apps: Vec::new(),
-            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
-            sign_in: false,
-        }
-    }
 }
 
 fn is_false(value: &bool) -> bool {

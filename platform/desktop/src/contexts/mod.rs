@@ -789,15 +789,9 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
 }
 
 /// Records what the deployment at `base_url` says now, for the menu of the
-/// tray icon: its product name (`None`: it said none), and what it offers
-/// this computer. `true`: one of them was another, and the contexts were
+/// tray icon: its product name, and what it offers this computer. `true`: one of them was another, and the contexts were
 /// written. An address that is no context records nothing.
-pub fn note_answer(
-    home: &Path,
-    base_url: &str,
-    app_name: Option<&str>,
-    offer: &Offer,
-) -> io::Result<bool> {
+pub fn note_answer(home: &Path, base_url: &str, app_name: &str, offer: &Offer) -> io::Result<bool> {
     let Ok(mut contexts) = load(home).ready() else {
         return Ok(false);
     };
@@ -810,13 +804,10 @@ pub fn note_answer(
     let Some(context) = contexts.by_id_mut(&id) else {
         return Ok(false);
     };
-    let named = app_name.is_none_or(|app_name| context.app_name.as_deref() == Some(app_name));
-    if named && context.offer.as_ref() == Some(offer) {
+    if context.app_name.as_deref() == Some(app_name) && context.offer.as_ref() == Some(offer) {
         return Ok(false);
     }
-    if let Some(app_name) = app_name {
-        context.app_name = Some(app_name.to_owned());
-    }
+    context.app_name = Some(app_name.to_owned());
     context.offer = Some(offer.clone());
     save(home, &contexts)?;
     Ok(true)
@@ -1147,9 +1138,6 @@ mod tests {
                 sign_in: true,
             }
         );
-        let before = Offer::before_the_program();
-        assert!(before.apps.is_empty() && !before.sign_in);
-        assert_eq!(before.page_only.len(), crate::connect::apps::APPS.len());
     }
 
     /// The menu of the tray icon lists the apps by what the deployment last
@@ -1186,19 +1174,11 @@ mod tests {
         // The same answer again writes nothing; another one is kept, with
         // the name of the product.
         let url = "https://acme.example.com";
-        assert!(!note_answer(home.path(), url, Some("Acme AI"), &filled).expect("noted"));
+        assert!(!note_answer(home.path(), url, "Acme AI", &filled).expect("noted"));
         let now = Offer::of(&manifest(true));
-        assert!(note_answer(home.path(), url, Some("Acme AI"), &now).expect("noted"));
+        assert!(note_answer(home.path(), url, "Acme AI", &now).expect("noted"));
         assert_eq!(offer_of("acme"), Some(now.clone()));
-        assert!(note_answer(home.path(), url, Some("Acme"), &now).expect("noted"));
-        let stored = load(home.path()).ready().expect("contexts");
-        assert_eq!(
-            stored.by_id(&acme).expect("acme").app_name.as_deref(),
-            Some("Acme")
-        );
-        // An answer with no name (an Archestra from before the program)
-        // leaves the name.
-        assert!(note_answer(home.path(), url, None, &Offer::before_the_program()).expect("noted"));
+        assert!(note_answer(home.path(), url, "Acme", &now).expect("noted"));
         let stored = load(home.path()).ready().expect("contexts");
         assert_eq!(
             stored.by_id(&acme).expect("acme").app_name.as_deref(),
@@ -1208,6 +1188,8 @@ mod tests {
         // an address that is no context keeps nothing.
         assert_eq!(stored.current.as_deref(), Some(acme.as_str()));
         assert_eq!(offer_of("staging"), None);
-        assert!(!note_answer(home.path(), "https://other.example.com", None, &now).expect("noted"));
+        assert!(
+            !note_answer(home.path(), "https://other.example.com", "Acme", &now).expect("noted")
+        );
     }
 }

@@ -78,6 +78,13 @@ pub struct State {
     /// last check, or in a manifest of before, kept in its context. Not
     /// so: the menu shows no line that depends on it.
     pub knows_offer: bool,
+    /// The last check of the current deployment got an answer that offers
+    /// the sign-in, so a click on a host with no credential can sign in
+    /// now. `account` goes by what the deployment said before as well.
+    pub can_sign_in: bool,
+    /// This computer has a credential for the current deployment, also
+    /// while the run that got it goes on ([`Account::LoggingIn`]).
+    pub has_credential: bool,
     /// The parts chosen off for every app ("Choose what to connect").
     pub chosen_off: Vec<crate::connect::plan::Part>,
     /// The person's personal Nocturne proposals not applied yet.
@@ -864,18 +871,18 @@ fn switches(entries: &mut [Entry]) {
 /// This computer is connected to the current host, as far as the menu goes:
 /// the host is the connected one, and this computer is not signed out of a
 /// deployment that signs it in. Also while a run works on the clients, and
-/// from the first client that a run that signs this computer in connected:
-/// the run goes on after its last client, and the clients stay in the menu
-/// until its end, where they are.
+/// while a run that signs this computer in goes on once it has the
+/// credential: it ends after its last client, and the clients stay in the
+/// menu until then. Not while it waits for the approval, which the person
+/// may not give.
 fn connected_here(current: &ContextLine, state: &State) -> bool {
     let signed = !matches!(
         state.account,
         Account::SignedOut | Account::LoggingIn { .. }
     );
-    let signing_in = current.connected
-        && matches!(state.account, Account::LoggingIn { .. })
-        && state.apps.iter().any(|app| app.connected_here);
-    (current.connected && signed) || any_in_work(&state.apps) || signing_in
+    let signed =
+        signed || (matches!(state.account, Account::LoggingIn { .. }) && state.has_credential);
+    (current.connected && signed) || any_in_work(&state.apps)
 }
 
 /// The version of the program that the tray icon runs, above Quit: a line
@@ -1311,10 +1318,13 @@ fn host_cancel(context: &ContextLine, state: &State) -> Option<Action> {
 /// connects a host that is not connected, and one that is connected with no
 /// credential while its deployment offers one; it disconnects the connected
 /// host. A connect of a host with no credential gets one first, with one
-/// approval in the browser ([`super::actions`]).
+/// approval in the browser ([`super::actions`]). One that does not answer,
+/// or answers in a format that this program does not read, can give none
+/// now: the click disconnects it, the one thing that works.
 fn host_action(context: &ContextLine, state: &State) -> (&'static str, Action) {
     let name = context.name.clone();
-    let needs_credential = context.current && state.account == Account::SignedOut;
+    let needs_credential =
+        context.current && state.account == Account::SignedOut && state.can_sign_in;
     if context.connected && !needs_credential {
         ("Disconnect", Action::DisconnectContext { name })
     } else if context.current {
@@ -2193,6 +2203,8 @@ mod tests {
             sessions: None,
             account: Account::NotOffered,
             knows_offer: true,
+            can_sign_in: true,
+            has_credential: false,
             chosen_off: Vec::new(),
             proposals: Vec::new(),
             host_run: None,
@@ -2608,47 +2620,57 @@ mod tests {
     }
 
     /// A run that signs this computer in connects the clients, and goes on
-    /// after the last one. The clients and the uploads stay in the menu
-    /// from the first client that it connected to its end: they do not go
-    /// away for the last moments of the run and come back.
+    /// after the last one. The clients and the uploads are in the menu from
+    /// the credential to the end of the run: they do not go away for its
+    /// last moments and come back. Before the credential they are not, also
+    /// one that is still connected from before: a person who cancels the
+    /// approval would see it come and go.
     #[test]
     fn the_clients_stay_in_the_menu_to_the_end_of_a_run_that_signs_in() {
-        let shows = |state: &State| {
-            drawn(&menu(state))
+        let shows = |account: Account, has_credential: bool, status: AppStatus| {
+            let state = State {
+                account,
+                has_credential,
+                busy: true,
+                apps: vec![app("codex", "Codex", status)],
+                ..state()
+            };
+            drawn(&menu(&state))
                 .iter()
                 .any(|line| line.contains("Codex"))
         };
-        let logging_in = |apps: Vec<AppLine>| State {
-            account: Account::LoggingIn { waiting: false },
-            busy: true,
-            apps,
-            ..state()
+        for waiting in [false, true] {
+            let run = Account::LoggingIn { waiting };
+            assert!(!shows(run.clone(), false, AppStatus::NotConnected));
+            assert!(!shows(run, false, AppStatus::Connected));
+        }
+        let run = Account::LoggingIn { waiting: false };
+        assert!(shows(run.clone(), true, AppStatus::NotConnected));
+        assert!(shows(run.clone(), true, AppStatus::Connecting));
+        assert!(shows(run, true, AppStatus::Connected));
+        // Signed out, at rest: the hosts.
+        assert!(!shows(Account::SignedOut, false, AppStatus::Connected));
+    }
+
+    /// A host that this computer is signed out of: a click signs in when
+    /// the host can do that now. One that does not answer, or answers in a
+    /// format of a newer program, is disconnected by the click.
+    #[test]
+    fn a_click_on_a_signed_out_host_signs_in_only_when_the_host_offers_it_now() {
+        let click = |reach: Reach, can_sign_in: bool| {
+            let state = State {
+                account: Account::SignedOut,
+                reach,
+                can_sign_in,
+                ..state()
+            };
+            let host = current(&state).expect("a host").clone();
+            host_action(&host, &state).0
         };
-        // Before the run works on a client, the menu is the hosts.
-        assert!(!shows(&logging_in(vec![app(
-            "codex",
-            "Codex",
-            AppStatus::NotConnected
-        )])));
-        // The run works on the client, then it is connected, and the run
-        // has not ended.
-        assert!(shows(&logging_in(vec![app(
-            "codex",
-            "Codex",
-            AppStatus::Connecting
-        )])));
-        assert!(shows(&logging_in(vec![app(
-            "codex",
-            "Codex",
-            AppStatus::Connected
-        )])));
-        // A host that this computer is signed out of, at rest: the hosts.
-        let signed_out = State {
-            account: Account::SignedOut,
-            apps: vec![app("codex", "Codex", AppStatus::Connected)],
-            ..state()
-        };
-        assert!(!shows(&signed_out));
+        assert_eq!(click(Reach::Reachable, true), "Connect");
+        assert_eq!(click(Reach::Reachable, false), "Disconnect");
+        assert_eq!(click(Reach::Unreachable, false), "Disconnect");
+        assert_eq!(click(Reach::Unknown, false), "Disconnect");
     }
 
     /// While a run connects or disconnects a host, the MCP bridge follows
@@ -2741,11 +2763,6 @@ mod tests {
     #[test]
     fn the_credential_has_no_line_and_the_host_line_says_it() {
         let with = |account: Account| State { account, ..state() };
-        // A run that signs this computer in, before it connected a client.
-        let signing_in = State {
-            apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
-            ..with(Account::LoggingIn { waiting: false })
-        };
         // Nothing between the line of the hosts and the clients.
         for (case, state) in [
             ("no credential offered", with(Account::NotOffered)),
@@ -2754,14 +2771,17 @@ mod tests {
                 "a credential",
                 with(Account::SignedIn("ada@example.com".to_owned())),
             ),
-            ("a connect in work", signing_in),
+            (
+                "a connect in work",
+                with(Account::LoggingIn { waiting: false }),
+            ),
         ] {
             let lines = drawn(&menu(&state));
             let top = lines.iter().position(|line| line == "---").unwrap();
             let next = &lines[top + 1];
             // Signed out, or signing in: nothing but the way to connect
-            // until this computer is connected, or the run connected a
-            // client
+            // until this computer is connected, or the run has the
+            // credential
             // ([`the_clients_stay_in_the_menu_to_the_end_of_a_run_that_signs_in`]).
             let connected = !matches!(
                 state.account,

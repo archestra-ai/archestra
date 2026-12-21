@@ -23,7 +23,6 @@ const infallible = {
   frozenTargetHash: ["text"],
   sinkPath: ["a", false],
   personAlias: ["user"],
-  readClaudeCodeSession: ["s1", Buffer.from("")],
   parseMinerAnswer: [
     '{"tasks": []}',
     JSON.stringify({ id: "s1", cwd: "", title: "", start: null, end: null, prompts: 0, events: [] }),

@@ -1,7 +1,7 @@
 //! The Miner: reviews one session, a piece of a session between two compactions, whole, and keeps its record,
 //! the tasks and the problems of the session. The host calls the model for each part.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -342,6 +342,66 @@ fn prompts_of(labels: PromptLabels, entry: &Map<String, Value>, kept: Option<&[u
     prompts.into_iter().collect()
 }
 
+/// An entry of a record as `name_entries` compares it: its id and a hash of its content.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct HashedEntry {
+    pub id: String,
+    pub hash: String,
+}
+
+/// The entries of one kind of a record mined again, and those it had.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EntryNaming {
+    /// `t` for tasks, `p` for problems.
+    pub kind: char,
+    pub before: Vec<HashedEntry>,
+    pub after: Vec<HashedEntry>,
+    /// Past every number the record ever gave, which insights may still name.
+    pub floor: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EntryNames {
+    /// Of the entries after, in order.
+    pub ids: Vec<String>,
+    /// The next free number.
+    pub next: u32,
+}
+
+/// Names the entries so that no id ever stands for another text: content the record already has
+/// keeps its id, an id never given stays, and the rest get new numbers.
+pub fn name_entries(naming: &EntryNaming) -> EntryNames {
+    let EntryNaming {
+        kind,
+        before,
+        after,
+        floor,
+    } = naming;
+    let mut held: HashMap<&str, VecDeque<&str>> = HashMap::new();
+    for e in before {
+        held.entry(&e.hash).or_default().push_back(&e.id);
+    }
+    let mut ids: Vec<Option<&str>> = (after.iter())
+        .map(|e| held.get_mut(e.hash.as_str())?.pop_front())
+        .collect();
+    let number = |id: &str| id.strip_prefix(*kind)?.parse::<u32>().ok();
+    let mut taken: HashSet<&str> = ids.iter().flatten().copied().collect();
+    for (id, e) in ids.iter_mut().zip(after) {
+        if id.is_none() && number(&e.id).is_some_and(|n| n >= *floor) && taken.insert(&e.id) {
+            *id = Some(&e.id);
+        }
+    }
+    let past = taken.iter().filter_map(|id| number(id)).max();
+    let mut next = past.map_or(*floor, |last| (last + 1).max(*floor));
+    let ids = (ids.into_iter())
+        .map(|id| id.map_or_else(|| new_id(*kind, &mut next), str::to_owned))
+        .collect();
+    EntryNames { ids, next }
+}
+
 /// Reads the Miner's answer for one part. An entry that keeps an id of `prev` keeps it; an entry
 /// with an id that `prev` does not have, or with an id used twice, is a new entry and gets the
 /// next free id, never below `floor`: a fresh review of a piece passes the `next_ids` of the
@@ -408,6 +468,39 @@ pub fn parse_miner_answer(
 }
 
 impl Record {
+    /// This record in the place of `before`, whose ids are all below `floor` (`name_entries`).
+    pub fn replacing(mut self, before: Option<&Record>, floor: NextIds) -> Self {
+        let key = |id: &str, hash: ContentHash| HashedEntry {
+            id: id.to_owned(),
+            hash: hash.0,
+        };
+        let task = |t: &Task| key(&t.id, t.hash());
+        let problem = |p: &Problem| key(&p.id, p.hash());
+        let tasks = name_entries(&EntryNaming {
+            kind: 't',
+            before: before.map_or_else(Vec::new, |r| r.tasks.iter().map(task).collect()),
+            after: self.tasks.iter().map(task).collect(),
+            floor: floor.task,
+        });
+        let problems = name_entries(&EntryNaming {
+            kind: 'p',
+            before: before.map_or_else(Vec::new, |r| r.problems.iter().map(problem).collect()),
+            after: self.problems.iter().map(problem).collect(),
+            floor: floor.problem,
+        });
+        for (task, id) in self.tasks.iter_mut().zip(tasks.ids) {
+            task.id = id;
+        }
+        for (problem, id) in self.problems.iter_mut().zip(problems.ids) {
+            problem.id = id;
+        }
+        self.next_ids = NextIds {
+            task: tasks.next,
+            problem: problems.next,
+        };
+        self
+    }
+
     /// The tasks and the problems of the record as entries for the Grouper, tasks first.
     pub fn entries(&self, origin: &EntryOrigin) -> Vec<Entry> {
         let short = head(&origin.session, 8);
@@ -785,6 +878,35 @@ mod tests {
             assert!(continued.is_superset(&first), "{triage:?}: {continued:?}");
             assert!(continued.is_superset(&second), "{triage:?}: {continued:?}");
         }
+    }
+
+    #[test]
+    fn a_replaced_record_never_gives_an_id_to_another_text() {
+        let problem = |id: &str, what: &str| Problem {
+            id: id.into(),
+            what: what.into(),
+            ..Problem::default()
+        };
+        let before = Record {
+            problems: vec![problem("p0", "same"), problem("p1", "old text")],
+            next_ids: NextIds {
+                task: 0,
+                problem: 2,
+            },
+            ..Record::default()
+        };
+        let after = Record {
+            problems: vec![
+                problem("p1", "new text"),
+                problem("p4", "same"),
+                problem("p5", "never given"),
+            ],
+            ..Record::default()
+        }
+        .replacing(Some(&before), before.next_ids);
+        let ids: Vec<&str> = after.problems.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p6", "p0", "p5"]);
+        assert_eq!((after.next_ids.task, after.next_ids.problem), (0, 7));
     }
 
     #[test]

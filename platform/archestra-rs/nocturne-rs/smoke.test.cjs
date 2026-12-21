@@ -32,18 +32,20 @@ const file = Buffer.from(
     }),
 );
 
-const sessionJson = nocturne.readClaudeCodeSession("aaaa1111-2222", file);
-assert.equal(JSON.parse(sessionJson).prompts, 2);
-const pieces = JSON.parse(nocturne.sessionPieces(sessionJson));
-assert.equal(pieces.length, 1);
-const gzipPieces = JSON.parse(
+const pieces = JSON.parse(
   nocturne.readClaudeCodeGzipPieces("aaaa1111-2222", gzipSync(file)),
 );
-assert.deepEqual(gzipPieces, pieces);
+assert.deepEqual([pieces.length, pieces[0].prompts], [1, 2]);
 const pieceJson = JSON.stringify(pieces[0]);
 
-const meta = JSON.parse(nocturne.pieceMeta(pieceJson, "aaaa1111-2222"));
+const { meta } = pieces[0];
 assert.deepEqual([meta.day, meta.friction, meta.prompt_hashes.length], ["2026-01-02", 0, 2]);
+
+const seen = { prior: ["old"], own: [{ recordId: "r2", entryId: "t0", contentHash: "h" }] };
+assert.deepEqual(JSON.parse(nocturne.runSeen(JSON.stringify(seen))), ["old", "r2:t0:h"]);
+
+const naming = { kind: "p", before: [{ id: "p0", hash: "a" }], after: [{ id: "p0", hash: "b" }], floor: 1 };
+assert.deepEqual(JSON.parse(nocturne.nameEntries(JSON.stringify(naming))), { ids: ["p1"], next: 2 });
 
 const thresholds = nocturne.defaultThresholds();
 assert.equal(JSON.parse(thresholds).min_prompts, 2);

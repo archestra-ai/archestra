@@ -15,7 +15,6 @@ import type {
 import { errorName } from "../../../nocturne-run-support";
 import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
-import type { CuratorStage } from "../../run/state";
 import { baseOf, runGit, type ScopeCheckout } from "./checkout";
 import { standingLanded } from "./landed";
 import {
@@ -46,7 +45,6 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   constructor(
     private readonly params: {
       run: RunContext;
-      state: CuratorStage;
       progress: CuratorProgress;
       scope: ScopeProgress;
       /** The scope's trajectory, null when none is kept. */
@@ -214,8 +212,12 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     call: HostToolCall,
   ): Promise<Wire.ToolResult> {
     const { scope, progress } = this.params;
-    // A search that failed is tried again by the next call.
-    this.facts.git = this.facts.git.filter((run) => run.code !== null);
+    // What could not be searched or read is tried again by the next call.
+    const { bases, git } = this.facts;
+    this.facts.git = git.filter(({ code }) => code === 0 || code === 1);
+    this.facts.bases = bases.filter(
+      ({ text, unfit }) => text !== null || unfit !== null,
+    );
     const found = { pending_handoff: null, proposed_before: null };
     for (;;) {
       const step = nocturneCore.curatorTool(

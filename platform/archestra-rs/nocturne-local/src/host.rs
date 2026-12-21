@@ -119,7 +119,11 @@ impl ScopeHost {
         call_id.clone_into(&mut self.request.call_id);
         self.request.call = call;
         let facts = &mut self.request.facts;
-        facts.git.retain(|run| run.code.is_some());
+        // What could not be searched or read is tried again by the next call.
+        facts.git.retain(|run| matches!(run.code, Some(0 | 1)));
+        facts
+            .bases
+            .retain(|b| b.text.is_some() || b.unfit.is_some());
         (facts.pending_handoff, facts.proposed_before) = (None, None);
         let done = loop {
             match step(&self.request, self.floor) {

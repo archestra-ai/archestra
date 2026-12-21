@@ -58,9 +58,9 @@ pub trait Store: Send + Sync {
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError>;
     /// What the Miner has of each piece with a record, by its key.
     fn mined_pieces(&self) -> Result<BTreeMap<String, MinedPiece>, StoreError>;
-    /// Withdraws a piece found private, so no later run reads it again; a record an earlier run
-    /// mined of it goes as `delete_record` takes one, quotes included.
-    fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError>;
+    /// Takes a piece's record away as `delete_record` does, quotes included; with a `reason` the
+    /// piece is withdrawn, so no later run reads it again.
+    fn withdraw_piece(&self, piece_key: &str, reason: Option<&str>) -> Result<(), StoreError>;
     /// Writes the records, replacing those of the same sessions; returns their ids in order.
     fn put_records(&self, records: &[NewRecord]) -> Result<Vec<String>, StoreError>;
     /// Writes the run's insights with their entries; returns their ids in order.

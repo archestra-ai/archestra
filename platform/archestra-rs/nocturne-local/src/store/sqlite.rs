@@ -670,36 +670,33 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
     Ok(Some(summary))
 }
 
-fn quotes_without(quotes: &str, record_id: &str) -> Result<String, StoreError> {
-    let quotes: Vec<InsightQuote> = from_json(quotes)?;
-    to_json(
-        &quotes
-            .into_iter()
-            .filter(|q| q.record_id != record_id)
-            .collect::<Vec<_>>(),
-    )
-}
-
-/// Removes a record: its entries leave every insight (the schema cascades them), its quotes
-/// leave their insights, and insights left empty go. The caller writes the tombstone.
-fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+/// Takes the record's entries but `kept` out of every insight, with their quotes; an insight left
+/// with none goes.
+fn leave_insights(tx: &Transaction<'_>, record: &str, kept: &[&str]) -> Result<(), StoreError> {
+    let gone = "record_id = ?1 AND entry_id NOT IN (SELECT value FROM json_each(?2))";
+    let kept_json = to_json(&kept)?;
     let touched: Vec<(String, String)> = {
         let mut stmt = tx
-            .prepare(
-                "SELECT DISTINCT i.id, i.quotes FROM nocturne_insights i JOIN nocturne_insight_entries e ON e.insight_id = i.id WHERE e.record_id = ?1",
-            )
+            .prepare(&format!(
+                "SELECT id, quotes FROM nocturne_insights WHERE id IN (SELECT insight_id FROM nocturne_insight_entries WHERE {gone})"
+            ))
             .map_err(db)?;
-        stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+        stmt.query_map([record, &kept_json], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(db)?
             .collect::<Result<_, _>>()
             .map_err(db)?
     };
-    tx.execute("DELETE FROM nocturne_records WHERE id = ?1", [id])
-        .map_err(db)?;
+    tx.execute(
+        &format!("DELETE FROM nocturne_insight_entries WHERE {gone}"),
+        [record, &kept_json],
+    )
+    .map_err(db)?;
     for (insight, quotes) in touched {
+        let mut quotes: Vec<InsightQuote> = from_json(&quotes)?;
+        quotes.retain(|q| q.record_id != record || kept.contains(&q.entry_id.as_str()));
         tx.execute(
             "UPDATE nocturne_insights SET quotes = ?2, no_change = NULL, updated_at = ?3 WHERE id = ?1",
-            params![insight, quotes_without(&quotes, id)?, now_iso()],
+            params![insight, to_json(&quotes)?, now_iso()],
         )
         .map_err(db)?;
     }
@@ -708,6 +705,14 @@ fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
         [],
     )
     .map_err(db)?;
+    Ok(())
+}
+
+/// Removes a record and its entries. The caller writes the tombstone.
+fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    leave_insights(tx, id, &[])?;
+    tx.execute("DELETE FROM nocturne_records WHERE id = ?1", [id])
+        .map_err(db)?;
     Ok(())
 }
 
@@ -939,7 +944,7 @@ impl Store for SqliteStore {
         .map_err(db)
     }
 
-    fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError> {
+    fn withdraw_piece(&self, piece_key: &str, reason: Option<&str>) -> Result<(), StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let mined: Option<String> = tx
@@ -953,11 +958,13 @@ impl Store for SqliteStore {
         if let Some(id) = mined {
             remove_record(&tx, &id)?;
         }
-        tx.execute(
-            "INSERT OR IGNORE INTO nocturne_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
-            params![OWNER, piece_key, reason, now_iso()],
-        )
-        .map_err(db)?;
+        if let Some(reason) = reason {
+            tx.execute(
+                "INSERT OR IGNORE INTO nocturne_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
+                params![OWNER, piece_key, reason, now_iso()],
+            )
+            .map_err(db)?;
+        }
         tx.commit().map_err(db)?;
         Ok(())
     }
@@ -997,6 +1004,9 @@ impl Store for SqliteStore {
                     |row| row.get(0),
                 )
                 .map_err(db)?;
+            let entries = r.tasks.iter().map(|t| &t.id);
+            let entries = entries.chain(r.problems.iter().map(|p| &p.id));
+            leave_insights(&tx, &id, &entries.map(String::as_str).collect::<Vec<_>>())?;
             out.push(id);
         }
         tx.commit().map_err(db)?;

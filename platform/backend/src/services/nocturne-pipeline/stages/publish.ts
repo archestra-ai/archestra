@@ -3,12 +3,7 @@ import NocturneRunModel, {
 } from "@/models/nocturne-run";
 import { nocturneCore } from "../core";
 import type { RunContext } from "../run/context";
-import {
-  type CuratorStage,
-  type DoneState,
-  STATE_VERSION,
-  seenKey,
-} from "../run/state";
+import { type CuratorStage, type DoneState, STATE_VERSION } from "../run/state";
 import { runFacts } from "./curate/evidence";
 
 /** Store the output and mark the run done. */
@@ -23,7 +18,8 @@ export async function publish(params: {
       const ref = state.refs[id];
       return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
     });
-  const seen = (await run.lastDone())?.seen ?? [];
+  const prior = (await run.lastDone())?.seen ?? [];
+  const { sampled, refs } = state;
   await NocturneRunModel.saveOutput({
     lease: run.lease,
     organizationId: run.organizationId,
@@ -56,15 +52,12 @@ export async function publish(params: {
       ({
         version: STATE_VERSION,
         stage: "done",
-        seen: [
-          ...new Set([
-            ...seen,
-            ...state.sampled.flatMap((id) => {
-              const ref = state.refs[id];
-              return standing.has(ref.recordId) ? [seenKey(ref)] : [];
-            }),
-          ]),
-        ],
+        seen: nocturneCore.runSeen({
+          prior,
+          own: sampled
+            .map((id) => refs[id])
+            .filter(({ recordId }) => standing.has(recordId)),
+        }),
       }) satisfies DoneState,
   });
 }

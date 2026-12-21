@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { nameEntries } from "@archestra/nocturne-rs";
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import type {
   NocturneProblem,
   NocturneRecordFields,
@@ -168,8 +170,8 @@ export const nocturneEvidence = {
         title: record.title,
         promptsReviewed: record.promptsReviewed,
         minerVersion: record.minerVersion,
-        tasks: tasks.entries,
-        problems: problems.entries,
+        tasks,
+        problems,
         entryIdFloor: floor,
         promptHashes,
         friction: record.friction,
@@ -190,7 +192,9 @@ export const nocturneEvidence = {
         });
       await saveMinerState(tx, params.minerState);
       if (!before) return "created";
-      await leaveInsights(tx, before.id, [...tasks.kept, ...problems.kept]);
+      // No id stands for another text: an entry that changed has a new one.
+      const ids = [...tasks, ...problems].map(({ id }) => id);
+      await leaveInsights(tx, before.id, ids);
       return "updated";
     });
   },
@@ -881,68 +885,31 @@ async function findRecord(
   return row ?? null;
 }
 
-/**
- * The entries with their ids for the record: an entry whose content the
- * record already has keeps that entry's id; one with an id never given in
- * the record keeps its own; the rest get new numbers. `floor` moves past
- * every id given. `kept` are the ids whose content did not change.
- */
+/** The entries as the record keeps them, named by the core; `floor` moves past every id given. */
 function assignIds<E extends { id: string }>(params: {
   kind: "t" | "p";
   before: E[];
   after: E[];
   hash: (entry: E) => string;
   floor: NocturneEntryIdFloor;
-}): { entries: Array<E & { contentHash: string }>; kept: string[] } {
-  const { kind, floor } = params;
-  const byHash = new Map<string, string[]>();
-  for (const entry of params.before) {
-    const hash = params.hash(entry);
-    byHash.set(hash, [...(byHash.get(hash) ?? []), entry.id]);
-  }
-  const ids: Array<string | null> = [];
-  const kept: string[] = [];
-  const taken = new Set<string>();
-  for (const entry of params.after) {
-    const same = byHash.get(params.hash(entry))?.shift();
-    if (same !== undefined) {
-      kept.push(same);
-      taken.add(same);
-    }
-    ids.push(same ?? null);
-  }
-  params.after.forEach((entry, k) => {
-    if (ids[k] !== null) return;
-    const parsed = parseEntryId(entry.id);
-    if (
-      parsed?.kind === kind &&
-      parsed.n >= floor[kind] &&
-      !taken.has(entry.id)
-    ) {
-      ids[k] = entry.id;
-      taken.add(entry.id);
-    }
-  });
-  let next = floor[kind];
-  for (const id of taken) {
-    next = Math.max(next, (parseEntryId(id)?.n ?? -1) + 1);
-  }
-  const entries = params.after.map((entry, k) => {
-    let id = ids[k];
-    if (id === null) {
-      id = `${kind}${next}`;
-      next += 1;
-    }
-    return { ...entry, id, contentHash: params.hash(entry) };
-  });
-  floor[kind] = next;
-  return { entries, kept };
-}
-
-function parseEntryId(id: string): { kind: "t" | "p"; n: number } | null {
-  const match = /^([tp])(\d+)$/.exec(id);
-  if (!match) return null;
-  return { kind: match[1] as "t" | "p", n: Number(match[2]) };
+}): Array<E & { contentHash: string }> {
+  const { kind, after, hash, floor } = params;
+  const key = (entry: E) => ({ id: entry.id, hash: hash(entry) });
+  const naming: Wire.EntryNaming = {
+    kind,
+    before: params.before.map(key),
+    after: after.map(key),
+    floor: floor[kind],
+  };
+  const named: Wire.EntryNames = JSON.parse(
+    nameEntries(JSON.stringify(naming)),
+  );
+  floor[kind] = named.next;
+  return after.map((entry, k) => ({
+    ...entry,
+    id: named.ids[k],
+    contentHash: hash(entry),
+  }));
 }
 
 function taskHash(task: NocturneTask): string {

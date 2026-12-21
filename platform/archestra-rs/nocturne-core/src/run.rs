@@ -49,9 +49,21 @@ impl EntryRef {
     }
 
     /// The key a finished run keeps of an entry it went through.
-    pub fn seen_key(&self) -> String {
+    fn seen_key(&self) -> String {
         format!("{}:{}", self.link(), self.content_hash)
     }
+}
+
+/// What a finished run keeps of the entries runs went through so far: `prior`, and its own.
+pub fn seen_after<'a>(
+    prior: Vec<String>,
+    own: impl IntoIterator<Item = &'a EntryRef>,
+) -> Vec<String> {
+    let keys = prior
+        .into_iter()
+        .chain(own.into_iter().map(EntryRef::seen_key));
+    let mut known = BTreeSet::new();
+    keys.filter(|key| known.insert(key.clone())).collect()
 }
 
 fn link_key(record: &str, entry: &str) -> String {
@@ -526,19 +538,6 @@ impl Base {
                 });
             }
         }
-    }
-
-    /// What a finished run keeps of the entries runs went through so far: `prior`, and the
-    /// run's own whose record still `stands`.
-    pub fn seen(&self, prior: Vec<String>, stands: impl Fn(&str) -> bool) -> Vec<String> {
-        let mut seen = prior;
-        let mut known: BTreeSet<String> = seen.iter().cloned().collect();
-        for entry in self.sampled.iter().filter_map(|id| self.refs.get(id)) {
-            if stands(&entry.record_id) && known.insert(entry.seen_key()) {
-                seen.push(entry.seen_key());
-            }
-        }
-        seen
     }
 
     fn by_id(&self) -> HashMap<&str, &Entry> {

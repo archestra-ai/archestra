@@ -114,8 +114,9 @@ impl Writer {
         Ok(())
     }
 
-    pub fn withdraw_private(&self, piece_key: &str) -> Result<(), StoreError> {
-        self.target.store.withdraw_piece(piece_key, "skipped")
+    /// The piece's record goes; with a `reason`, for good.
+    pub fn withdraw(&self, piece_key: &str, reason: Option<&str>) -> Result<(), StoreError> {
+        self.target.store.withdraw_piece(piece_key, reason)
     }
 
     /// The stored id of the record of the piece at `index` in the run.

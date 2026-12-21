@@ -15,9 +15,6 @@ import type { CuratorProgress } from "../stages/curate/progress";
  */
 export const STATE_VERSION = 8;
 
-/** A record entry the run read: its record, its id there, and its content hash. */
-export type EntryRef = z.infer<typeof EntryRefSchema>;
-
 /** A core entry, with the prompts it comes from: the host's, the core never reads them. */
 export type RunEntry = Wire.Entry & { prompt_hashes?: NocturnePromptHash[] };
 
@@ -47,12 +44,9 @@ export function parseRunState(saved: unknown): RunState {
   return parsed.data;
 }
 
-export function seenKey(ref: EntryRef): string {
-  return `${ref.recordId}:${ref.entryId}:${ref.contentHash}`;
-}
-
 // === internal ===
 
+/** A record entry the run read: its record, its id there, and its content hash. */
 const EntryRefSchema = z.object({
   recordId: z.string(),
   entryId: z.string(),

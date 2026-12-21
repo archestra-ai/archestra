@@ -409,15 +409,14 @@ async fn run_stages<L: Llm>(
         let state = before.and_then(|b| b.state.as_ref());
         let last = state.map(|s| &s.checkpoint);
         let mut unchanged = None;
+        let floor = before.map(|b| b.floor).unwrap_or_default();
         let (outcome, review) = match plan_review(&piece.session, &thresholds, last, policy) {
             MinerPlan::Fresh { part, checkpoint } => {
-                let floor = before.map(|b| b.floor).unwrap_or_default();
-                (PieceOutcome::Failed, Some((part, checkpoint, None, floor)))
+                (PieceOutcome::Failed, Some((part, checkpoint, None)))
             }
             MinerPlan::Continue { part, checkpoint } => {
                 let prev = state.map(|s| s.record.clone());
-                let floor = NextIds::default();
-                (PieceOutcome::Failed, Some((part, checkpoint, prev, floor)))
+                (PieceOutcome::Failed, Some((part, checkpoint, prev)))
             }
             MinerPlan::TooShort => (PieceOutcome::TooShort, None),
             MinerPlan::UpToDate => {
@@ -426,13 +425,13 @@ async fn run_stages<L: Llm>(
                 (PieceOutcome::Record(state.record.clone()), None)
             }
         };
-        let checkpoint = review.map(|(part, checkpoint, prev, floor)| {
+        let checkpoint = review.map(|(part, checkpoint, prev)| {
             prompts.push(MinerJob {
                 index: mined.len(),
                 piece: piece.session.id.clone(),
                 prompt: miner_prompt(&piece.session, part, prev.as_ref()),
-                // What the Miner reads of the part, without the record it goes on from.
-                rendered: miner_prompt(&piece.session, part, None).user,
+                rendered: (prev.as_ref().filter(|_| config.decisions.is_some()))
+                    .map(|_| miner_prompt(&piece.session, part, None).user),
                 labels: PromptLabels::of(&piece.session, part),
                 prev,
                 floor,
@@ -494,7 +493,15 @@ async fn run_stages<L: Llm>(
             Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
             Err(_) => continue,
         };
-        mined[i].outcome = outcome;
+        mined[i].outcome = match outcome {
+            PieceOutcome::Record(record) => {
+                let before = kept.get(&mined[i].key.0);
+                let state = before.and_then(|b| b.state.as_ref());
+                let floor = before.map(|b| b.floor).unwrap_or_default();
+                PieceOutcome::Record(record.replacing(state.map(|s| &s.record), floor))
+            }
+            other => other,
+        };
         if let Some(w) = &mut writer {
             store_record(w, i, &mined[i])?;
         }
@@ -578,24 +585,25 @@ async fn run_stages<L: Llm>(
     }
 
     let since = now.minus(config.sessions.window_days);
-    let mut corpus = Vec::new();
-    let mut labels = Vec::new();
-    let mut landed = Vec::new();
-    if let Some(store) = &store {
-        corpus = store.corpus_window(since)?;
-        labels = store.bad_labels()?;
-        landed = store.landed()?;
-    }
-    // After the stored ones, of which the plan keeps the first: a piece that failed this time
-    // still counts by the record an earlier run made of it.
-    corpus.extend(mined.iter().map(|m| CorpusPiece {
+    let corpus = mined.iter().map(|m| CorpusPiece {
         user_id: OWNER.to_owned(),
         piece_key: m.key.0.clone(),
         day: m.day,
         canonical_repo: m.canonical.clone(),
         skipped: !matches!(m.outcome, PieceOutcome::Record(_)),
         friction: m.meta.friction,
-    }));
+    });
+    // The plan keeps the first of a piece: as this run read it, else, also when it failed this
+    // time, by the record an earlier run made of it.
+    let (mut corpus, failed): (Vec<_>, Vec<_>) = corpus.partition(|piece| !piece.skipped);
+    let mut labels = Vec::new();
+    let mut landed = Vec::new();
+    if let Some(store) = &store {
+        corpus.extend(store.corpus_window(since)?);
+        labels = store.bad_labels()?;
+        landed = store.landed()?;
+    }
+    corpus.extend(failed);
     let facts = RunFacts {
         evidence: base.evidence,
         refs: base.refs,
@@ -756,7 +764,9 @@ fn store_record(w: &mut Writer, index: usize, m: &Mined) -> Result<(), StoreErro
             triage: m.triage.as_ref(),
             prompt_hashes: &m.prompt_hashes,
         }]),
-        (PieceOutcome::Private, _) => w.withdraw_private(&m.key.0),
+        (PieceOutcome::Private, _) => w.withdraw(&m.key.0, Some("skipped")),
+        // A record the piece had no longer holds.
+        (PieceOutcome::TooShort, _) => w.withdraw(&m.key.0, None),
         _ => Ok(()),
     }
 }
@@ -848,7 +858,8 @@ async fn triage_all<L: Llm>(
                 .acquire_owned()
                 .await
                 .expect("the gate is never closed");
-            let triage = triage_piece(&client, &job.rendered, job.may_leave_empty).await;
+            let rendered = job.rendered.as_ref().unwrap_or(&job.prompt.user);
+            let triage = triage_piece(&client, rendered, job.may_leave_empty).await;
             (job, triage)
         });
     }
@@ -948,8 +959,8 @@ struct MinerJob {
     index: usize,
     piece: String,
     prompt: Prompt,
-    /// The text triage reads.
-    rendered: String,
+    /// What triage reads of a part the Miner goes on to: the prompt without its record.
+    rendered: Option<String>,
     labels: PromptLabels,
     /// The record a review of what was appended goes on from.
     prev: Option<Record>,
@@ -1153,7 +1164,10 @@ async fn group<L: Llm>(
     }
     match step.run {
         Some(Run::Curator { base, insights, .. }) => Ok(Grouped {
-            seen: base.seen(prior, |_| true),
+            seen: run::seen_after(
+                prior,
+                base.sampled.iter().filter_map(|id| base.refs.get(id)),
+            ),
             base,
             insights,
         }),

@@ -10,10 +10,9 @@ const nativeBinding = loadNativeBinding({
 
 // explicit per-name assignment so Node's cjs-module-lexer exposes each as a
 // named ESM export (consumers do `import { minerPrompt } from ...`)
-module.exports.readClaudeCodeSession = wrapSync(nativeBinding, "readClaudeCodeSession");
 module.exports.readClaudeCodeGzipPieces = wrapSync(nativeBinding, "readClaudeCodeGzipPieces");
-module.exports.sessionPieces = wrapSync(nativeBinding, "sessionPieces");
-module.exports.pieceMeta = wrapSync(nativeBinding, "pieceMeta");
+module.exports.runSeen = wrapSync(nativeBinding, "runSeen");
+module.exports.nameEntries = wrapSync(nativeBinding, "nameEntries");
 module.exports.minerPlan = wrapSync(nativeBinding, "minerPlan");
 module.exports.defaultThresholds = wrapSync(nativeBinding, "defaultThresholds");
 module.exports.minerPrompt = wrapSync(nativeBinding, "minerPrompt");

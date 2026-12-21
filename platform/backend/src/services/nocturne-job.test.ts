@@ -2611,14 +2611,18 @@ describe("handleNocturneRun", () => {
       makeLlmProviderApiKey,
     };
     const world = await setup(fixtures, { model: false });
+    // Also when there is nothing to ask a model of.
+    const empty = await world.run();
     await threeSessions(world);
 
     const id = await world.run();
 
-    expect(await runRow(id)).toMatchObject({
-      status: "failed",
-      error: expect.stringContaining("default LLM API key and default model"),
-    });
+    for (const run of [empty, id]) {
+      expect(await runRow(run)).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("default LLM API key and default model"),
+      });
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 //! The pre-Miner triage of a piece (`nocturne_core::decisions::plan_triage`): one decision call
-//! on the text the Miner would read. A local run reviews every piece afresh, so there is no
-//! earlier triage to reuse.
+//! on the text the Miner would read. Only a piece about to be mined is triaged, and a local run
+//! keeps no triage of one it then failed to mine, so there is none to reuse.
 
 use nocturne_core::decisions::{
     DecisionCost, PieceTriage, TriageAnswer, TriagePlan, TriageRequest, TriageSettle, plan_triage,

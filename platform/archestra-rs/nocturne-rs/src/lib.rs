@@ -13,7 +13,6 @@ use nocturne_core::feedback::{self, Label};
 use nocturne_core::host_tools::{self, ToolRequest};
 use nocturne_core::lanes::LaneError;
 use nocturne_core::outcome;
-use nocturne_core::partition::PartitionError;
 use nocturne_core::person::PersonAlias;
 use nocturne_core::plan::{PlanRequest, plan};
 use nocturne_core::run::{self, RunError};
@@ -30,7 +29,7 @@ mod wire;
 use wire::{
     AnswersOutcome, AnswersRequest, ApplyEditsOutcome, ApplyEditsRequest, CanonicalRepoRequest,
     CheckoutIndexRequest, DecisionsRequest, ErrorCode, ScopeEvidenceRequest, ScoreAskRequest,
-    WireError,
+    SeenRequest, SessionPiece, WireError,
 };
 
 impl WireError {
@@ -65,20 +64,8 @@ impl From<NocturneError> for WireError {
 
 impl From<LaneError> for WireError {
     fn from(error: LaneError) -> Self {
-        let code = match &error {
-            LaneError::Partition {
-                source: PartitionError::Oversized(_),
-                ..
-            } => ErrorCode::LaneTooLarge,
-            LaneError::DuplicateEntry(_)
-            | LaneError::DuplicateInsight(_)
-            | LaneError::Partition { .. }
-            | LaneError::UnknownLane(_)
-            | LaneError::MissingLane(_)
-            | LaneError::Reconcile(_) => ErrorCode::Lanes,
-        };
         Self {
-            code,
+            code: ErrorCode::Lanes,
             message: error.to_string(),
         }
     }
@@ -120,19 +107,14 @@ fn to_json(value: &impl Serialize) -> Result<String, WireError> {
 /// Maximum uncompressed transcript bytes streamed by `read_claude_code_gzip_pieces`
 /// when the caller omits a limit (matches `SESSION_FILE_SIZE_MAX` in the backend).
 const DEFAULT_MAX_UNCOMPRESSED_BYTES: u64 = 900 * 1024 * 1024;
-/// Maximum serialized `Session[]` JSON bytes returned across NAPI so a single
+/// Maximum serialized `SessionPiece[]` JSON bytes returned across NAPI so a single
 /// dense transcript cannot exhaust a 2 GiB Node worker heap.
 const MAX_EXTRACTED_PIECES_JSON_BYTES: usize = 128 * 1024 * 1024;
 
-/// The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
-/// are left out.
-#[napi]
-pub fn read_claude_code_session(id: String, file: Buffer) -> napi::Result<String> {
-    guarded(|| to_json(&Session::read_claude_code(&id, &file)))
-}
-
-/// The `Session[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
-/// line-by-line and cut at its compactions without materializing the uncompressed JSONL.
+/// The `SessionPiece[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
+/// line-by-line without materializing the uncompressed JSONL and cut at its compactions: each
+/// piece is a session of its own, the first with the session's id, piece `n` after it with
+/// `<id>-c<n>`.
 #[napi]
 pub fn read_claude_code_gzip_pieces(
     id: String,
@@ -153,7 +135,7 @@ pub fn read_claude_code_gzip_pieces(
         };
         let session = Session::read_claude_code_gzip(&id, &gzip, limit)
             .map_err(|e| WireError::invalid_input(e.to_string()))?;
-        let json = to_json(&session.pieces())?;
+        let json = to_json(&SessionPiece::all(&session))?;
         if json.len() > MAX_EXTRACTED_PIECES_JSON_BYTES {
             return Err(WireError::invalid_input(format!(
                 "extracted session pieces exceeded {MAX_EXTRACTED_PIECES_JSON_BYTES} bytes"
@@ -163,22 +145,14 @@ pub fn read_claude_code_gzip_pieces(
     })
 }
 
-/// The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
-/// its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.
+/// The `EntryNames` JSON of an `EntryNaming` JSON: the ids of a re-mined record's entries.
 #[napi]
-pub fn session_pieces(session_json: String) -> napi::Result<String> {
+pub fn name_entries(naming_json: String) -> napi::Result<String> {
     guarded(|| {
-        let session: Session = parse(&session_json, "session")?;
-        to_json(&session.pieces())
-    })
-}
-
-/// The `PieceMeta` JSON of a `Session` JSON (one piece) cut from the session `session_id`.
-#[napi]
-pub fn piece_meta(session_json: String, session_id: String) -> napi::Result<String> {
-    guarded(|| {
-        let piece: Session = parse(&session_json, "session")?;
-        to_json(&piece.meta(&session_id))
+        to_json(&nocturne_core::name_entries(&parse(
+            &naming_json,
+            "naming",
+        )?))
     })
 }
 
@@ -327,6 +301,15 @@ pub fn scope_evidence(request_json: String) -> napi::Result<String> {
     guarded(|| {
         let request: ScopeEvidenceRequest = parse(&request_json, "evidence request")?;
         to_json(&request.run.scope_evidence(request.since, request.insights))
+    })
+}
+
+/// The `string[]` JSON of a `SeenRequest` JSON: what a finished run keeps of the entries seen.
+#[napi]
+pub fn run_seen(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: SeenRequest = parse(&request_json, "seen request")?;
+        to_json(&run::seen_after(request.prior, &request.own))
     })
 }
 

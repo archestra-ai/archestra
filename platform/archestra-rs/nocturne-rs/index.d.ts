@@ -66,6 +66,9 @@ export declare function minerPrompt(sessionJson: string, partJson: string, prevR
  */
 export declare function minerVersion(): string
 
+/** The `EntryNames` JSON of an `EntryNaming` JSON: the ids of a re-mined record's entries. */
+export declare function nameEntries(namingJson: string): string
+
 /**
  * `AnswersRequest` JSON to `AnswersOutcome` JSON: a decision model's answers, read against
  * the questions asked into typed answers, or why they are malformed.
@@ -82,23 +85,16 @@ export declare function parseMinerAnswer(answer: string, sessionJson: string, pa
 /** The `PersonAlias` JSON of a user id: how others read the person. */
 export declare function personAlias(userId: string): string
 
-/** The `PieceMeta` JSON of a `Session` JSON (one piece) cut from the session `session_id`. */
-export declare function pieceMeta(sessionJson: string, sessionId: string): string
-
 /** A short hash of the prompts and the numbers of the pipeline. */
 export declare function pipelineVersion(): string
 
 /**
- * The `Session[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
- * line-by-line and cut at its compactions without materializing the uncompressed JSONL.
+ * The `SessionPiece[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
+ * line-by-line without materializing the uncompressed JSONL and cut at its compactions: each
+ * piece is a session of its own, the first with the session's id, piece `n` after it with
+ * `<id>-c<n>`.
  */
 export declare function readClaudeCodeGzipPieces(id: string, gzip: Buffer, maxUncompressedBytes?: number | undefined | null): string
-
-/**
- * The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
- * are left out.
- */
-export declare function readClaudeCodeSession(id: string, file: Buffer): string
 
 /** The positions of a `ReviewKey[]` JSON in the review order the proposals are listed in. */
 export declare function reviewOrder(keysJson: string): Array<number>
@@ -109,6 +105,9 @@ export declare function reviewOrder(keysJson: string): Array<number>
  * `vectors` holds the values of its items, end to end.
  */
 export declare function runAdvance(eventJson: string, runJson?: string | undefined | null, memoJson?: string | undefined | null, vectors?: Float32Array | undefined | null): RunStep
+
+/** The `string[]` JSON of a `SeenRequest` JSON: what a finished run keeps of the entries seen. */
+export declare function runSeen(requestJson: string): string
 
 /**
  * A run after one step, each part as JSON: the `Run` to save at a checkpoint (none before the
@@ -128,12 +127,6 @@ export declare function scoreAsk(requestJson: string): string
 
 /** `ScoreSettle` JSON to the `DecisionScore` JSON a proposal's body keeps. */
 export declare function scoreSettle(settleJson: string): string
-
-/**
- * The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
- * its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.
- */
-export declare function sessionPieces(sessionJson: string): string
 
 /**
  * `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a

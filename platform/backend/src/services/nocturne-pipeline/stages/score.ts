@@ -48,7 +48,9 @@ export async function score(params: {
       const answer = await scoreOne({
         client,
         routed,
-        insights: state.insights,
+        insights: state.insights.filter(({ id }) =>
+          routed.insight_ids.includes(id),
+        ),
         run,
         signal: itemSignal,
       });

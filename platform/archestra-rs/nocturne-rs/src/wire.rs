@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use nocturne_core::CanonicalRepo;
 use nocturne_core::checkout::TrackedFile;
 use nocturne_core::corpus::Day;
 use nocturne_core::decisions::{Answers, CitedInsight, DecisionScore, Questions};
@@ -12,7 +11,9 @@ use nocturne_core::evidence::BriefInsight;
 use nocturne_core::fit::{Applied, Edit, FitRejection, GrowthLimit};
 use nocturne_core::outcome::CuratedScope;
 use nocturne_core::plan::RunFacts;
+use nocturne_core::run::EntryRef;
 use nocturne_core::sink::Routed;
+use nocturne_core::{CanonicalRepo, PieceMeta, Session};
 use serde::{Deserialize, Serialize};
 
 /// What every failed call throws: an `Error` whose message is this JSON.
@@ -40,9 +41,35 @@ pub enum ErrorCode {
     /// The lanes' outputs are not those of the plan, or the plan's input repeats an item.
     #[serde(rename = "ARCHESTRA_NOCTURNE_LANES")]
     Lanes,
-    /// An insight or an entry is too large for one Grouper call on its own.
-    #[serde(rename = "ARCHESTRA_NOCTURNE_LANE_TOO_LARGE")]
-    LaneTooLarge,
+}
+
+/// One piece of a session with what the host keeps of it.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SessionPiece {
+    #[serde(flatten)]
+    session: Session,
+    meta: PieceMeta,
+}
+
+impl SessionPiece {
+    pub fn all(session: &Session) -> Vec<Self> {
+        let pieces = session.pieces().into_iter();
+        pieces
+            .map(|piece| Self {
+                meta: piece.meta(&session.id),
+                session: piece,
+            })
+            .collect()
+    }
+}
+
+/// `runSeen`'s input: what earlier runs saw, and the run's own entries.
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SeenRequest {
+    pub prior: Vec<String>,
+    pub own: Vec<EntryRef>,
 }
 
 /// `scopeEvidence`'s input: a planned scope's insights, as its input keeps them.

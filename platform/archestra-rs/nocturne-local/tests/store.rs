@@ -430,8 +430,10 @@ fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
         .unwrap();
     let only_a = insight(&store, &run_id, &ids[..1]);
 
-    store.withdraw_piece("sess-a", "skipped").unwrap();
-    store.withdraw_piece("sess-never-mined", "skipped").unwrap();
+    store.withdraw_piece("sess-a", Some("skipped")).unwrap();
+    store
+        .withdraw_piece("sess-never-mined", Some("skipped"))
+        .unwrap();
 
     assert!(store.record(&ids[0]).unwrap().is_none());
     assert!(store.insight(&only_a).unwrap().is_none());
@@ -444,6 +446,32 @@ fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
     let withdrawn = store.withdrawn_pieces().unwrap();
     assert!(withdrawn.contains("sess-a") && withdrawn.contains("sess-never-mined"));
     assert!(store.record(&ids[1]).unwrap().is_some());
+}
+
+#[test]
+fn a_record_mined_again_takes_what_changed_out_of_its_insights() {
+    let store = SqliteStore::in_memory().unwrap();
+    let run_id = run(&store);
+    let mined = record("sess-a", "2026-12-01");
+    let ids = store.put_records(std::slice::from_ref(&mined)).unwrap();
+    let grouped = insight(&store, &run_id, &ids);
+
+    let mut more = mined.clone();
+    more.problems.push(StoredProblem {
+        id: "p1".into(),
+        ..mined.problems[0].clone()
+    });
+    assert_eq!(store.put_records(&[more.clone()]).unwrap(), ids);
+    assert!(store.insight(&grouped).unwrap().is_some());
+
+    more.problems.remove(0);
+    store.put_records(&[more]).unwrap();
+    assert!(store.insight(&grouped).unwrap().is_none());
+
+    // Too short now: no record, but a later run may read the piece again.
+    store.withdraw_piece("sess-a", None).unwrap();
+    assert!(store.mined_pieces().unwrap().is_empty());
+    assert!(store.withdrawn_pieces().unwrap().is_empty());
 }
 
 #[test]

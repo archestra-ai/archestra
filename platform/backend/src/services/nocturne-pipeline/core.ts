@@ -9,6 +9,11 @@ import type { NocturnePromptHash } from "@/types/nocturne";
  */
 export type EncodedPiece = string & { readonly __brand: "EncodedPiece" };
 
+/** A piece of a session file with what the host keeps of it. */
+export type SessionPiece = Wire.SessionPiece & {
+  meta: { prompt_hashes: NocturnePromptHash[] };
+};
+
 /**
  * The nocturne core (`@archestra/nocturne-rs`) typed by its generated wire
  * types (`wire.d.ts`): each call stringifies its input and parses its output
@@ -19,14 +24,10 @@ export const nocturneCore = {
   readSessionGzip: (sessionId: string, gzip: Buffer) => {
     const json = napi.readClaudeCodeGzipPieces(sessionId, gzip);
     return {
-      pieces: parsed<Wire.Session[]>(json),
+      pieces: parsed<SessionPiece[]>(json),
       bytes: Buffer.byteLength(json, "utf8"),
     };
   },
-  pieceMeta: (piece: EncodedPiece, sessionId: string) =>
-    parsed<Wire.PieceMeta & { prompt_hashes: NocturnePromptHash[] }>(
-      napi.pieceMeta(piece, sessionId),
-    ),
   defaultThresholds: () => parsed<Wire.Thresholds>(napi.defaultThresholds()),
   minerVersion: napi.minerVersion,
   minerPlan: (
@@ -104,6 +105,8 @@ export const nocturneCore = {
     ),
   scopeEvidence: (request: Wire.ScopeEvidenceRequest) =>
     parsed<Wire.ScopeEvidence>(napi.scopeEvidence(JSON.stringify(request))),
+  runSeen: (request: Wire.SeenRequest) =>
+    parsed<string[]>(napi.runSeen(JSON.stringify(request))),
   curatorDecisions: (request: Wire.DecisionsRequest) =>
     parsed<Wire.Decision[]>(napi.curatorDecisions(JSON.stringify(request))),
   checkoutIndex: (input: Wire.CheckoutIndexRequest) =>

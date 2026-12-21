@@ -826,18 +826,21 @@ impl Tools<'_> {
                 literal.collect()
             })
             .collect();
-        let calls = facts.iter().flat_map(|lookup| {
-            docs.iter()
-                .map(|chunk| grep(&lookup.pattern, chunk.clone()))
-        });
-        let runs = self.git(calls.collect())?;
-        for (i, lookup) in facts.into_iter().enumerate() {
-            for run in &runs[i * docs.len()..(i + 1) * docs.len()] {
-                if found(run, &lookup.value)? {
-                    searched.documented.insert(lookup.value.clone());
+        searched.facts = facts.iter().map(|l| l.value.clone()).collect();
+        // The first chunk that has a value settles it.
+        for docs in docs {
+            let calls = facts.iter().map(|l| grep(&l.pattern, docs.clone()));
+            let runs = self.git(calls.collect())?;
+            let mut open = Vec::new();
+            for (run, lookup) in runs.into_iter().zip(facts) {
+                match found(run, &lookup.value)? {
+                    true => {
+                        searched.documented.insert(lookup.value.clone());
+                    }
+                    false => open.push(lookup),
                 }
             }
-            searched.facts.insert(lookup.value.clone());
+            facts = open;
         }
         Ok(searched)
     }

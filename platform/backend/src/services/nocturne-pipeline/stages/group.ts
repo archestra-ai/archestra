@@ -30,6 +30,11 @@ export async function group(params: {
   signal: AbortSignal;
 }): Promise<CuratorStage> {
   const { run, from } = params;
+  const ask = askOf(
+    await resolveModel(run.organizationId, "grouper"),
+    "dreamer:run",
+    { ...run.lease, stage: "grouper" },
+  );
   const session = {
     run_id: run.runId,
     now: run.now,
@@ -63,7 +68,6 @@ export async function group(params: {
     }
     return asks;
   };
-  let model: ReturnType<typeof grouperModel> | undefined;
   const answer = async ({ call, again }: Asked, signal: AbortSignal) => {
     if (again) {
       logger.info(
@@ -71,8 +75,6 @@ export async function group(params: {
         "Nocturne: the answer was cut or held no JSON object; asking again",
       );
     }
-    model ??= grouperModel(run);
-    const ask = await model;
     const started = Date.now();
     try {
       const turn = await ask({ prompt: call.prompt, signal });
@@ -144,14 +146,6 @@ export async function group(params: {
 const GROUPER_CONCURRENCY = 12;
 
 type Asked = Extract<Wire.RunCommand, { ask: unknown }>["ask"];
-
-async function grouperModel(run: RunContext) {
-  return askOf(
-    await resolveModel(run.organizationId, "grouper"),
-    "dreamer:run",
-    { ...run.lease, stage: "grouper" },
-  );
-}
 
 /**
  * What the run starts from: every insight with where and when its records

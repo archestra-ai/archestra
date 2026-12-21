@@ -47,8 +47,9 @@ pub use evidence::{InsightKind, InsightQuote};
 pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
-    MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Problem, PromptLabels, Record,
-    SkipReason, Task, TriagePolicy, miner_prompt, parse_miner_answer, plan_review,
+    EntryNames, EntryNaming, HashedEntry, MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part,
+    Problem, PromptLabels, Record, SkipReason, Task, TriagePolicy, miner_prompt, name_entries,
+    parse_miner_answer, plan_review,
 };
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;

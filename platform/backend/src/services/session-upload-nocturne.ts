@@ -23,7 +23,11 @@ import {
   NocturneDecisionsUnavailable,
   nocturneDecisions,
 } from "./nocturne-decisions";
-import { nocturneCore, type EncodedPiece } from "./nocturne-pipeline/core";
+import {
+  type EncodedPiece,
+  nocturneCore,
+  type SessionPiece,
+} from "./nocturne-pipeline/core";
 import type { Ask } from "./nocturne-pipeline/run/calls";
 import { triagePiece } from "./nocturne-triage";
 
@@ -223,7 +227,7 @@ type MiningRow = NonNullable<
 type LoadedSession = {
   /** Metadata only: `gzip` is dropped right after decompression to bound RSS. */
   row: Omit<MiningRow, "gzip">;
-  pieces: Wire.Session[];
+  pieces: SessionPiece[];
   /** All piece ids in the session, kept after `pieces` is drained. */
   pieceIds: string[];
   state: CodingSessionMinerState;
@@ -328,15 +332,14 @@ type PendingReview = {
  */
 async function planPiece(
   session: LoadedSession,
-  piece: Wire.Session,
+  piece: SessionPiece,
   signal: AbortSignal,
 ): Promise<PendingReview | null> {
   const { row, state } = session;
   const before = state.pieces[piece.id];
   // A piece the Miner found private is never reviewed again.
   if (before?.skipped) return null;
-  const encoded = nocturneCore.encodePiece(piece);
-  const meta = nocturneCore.pieceMeta(encoded, row.sessionId);
+  const { meta, ...transcript } = piece;
   // The record's day; checked before the model is paid for the piece.
   const { day, prompt_hashes: promptHashes } = meta;
   if (day === null) return null;
@@ -347,6 +350,7 @@ async function planPiece(
   };
   const read = await nocturneEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
+  const encoded = nocturneCore.encodePiece(transcript);
   const plan = nocturneCore.minerPlan(
     encoded,
     session.thresholds,

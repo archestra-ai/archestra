@@ -730,6 +730,11 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
             });
             // What the line says while no run works on the app.
             let resting = || match &loaded {
+                // Connected by the other build, under its own sign-in: not
+                // here, until it connects again with this build's.
+                Ok(Some(receipt)) if !receipt.of_this_build() => AppStatus::ConnectedElsewhere(
+                    format!("{} from {}", host_of(&receipt.base_url), receipt.made_by()),
+                ),
                 Ok(Some(receipt)) => {
                     let of = listed
                         .iter()
@@ -1218,6 +1223,7 @@ mod tests {
             paths: Paths::default(),
             undo: Vec::new(),
             revoke_token: "token".to_owned(),
+            dev_build: false,
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
@@ -1361,6 +1367,25 @@ mod tests {
         );
         // No check ended yet.
         assert_eq!(state.reach, Reach::Unknown);
+    }
+
+    /// An app that the other kind of build connected is of its sign-in:
+    /// here it is connected elsewhere, and named by that build.
+    #[test]
+    fn an_app_the_other_build_connected_is_connected_elsewhere() {
+        let home = home();
+        write_receipt(home.path(), "claude-code", "https://acme.example.com");
+        crate::grant::secrets::memory::be_a_dev_build_in_this_thread();
+        let state = read_with(home.path(), RUNNING, None, &Runs::default());
+        let claude = state
+            .apps
+            .iter()
+            .find(|app| app.id == "claude-code")
+            .expect("app");
+        assert_eq!(
+            claude.status,
+            AppStatus::ConnectedElsewhere("acme.example.com from the release".to_owned())
+        );
     }
 
     /// The steps of a setup come from `connect::status`: what the app said

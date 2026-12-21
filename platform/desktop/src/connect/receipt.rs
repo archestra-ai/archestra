@@ -51,6 +51,17 @@ pub struct Receipt {
     /// ways, as `parts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<Part>,
+    /// A dev build made the setup, under its own sign-in
+    /// ([`crate::grant::secrets::dev_build`]): only a dev build gets its
+    /// credentials, and the release gets those of a setup without it. The
+    /// other kind of build takes the app for connected elsewhere
+    /// ([`Receipt::of_this_build`]). Optional both ways, as `parts`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dev_build: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// A part of a setup as it was left. The names and states are texts, so
@@ -250,6 +261,22 @@ pub fn load(home: &Path, client_id: &str) -> Result<Option<Receipt>, ReceiptErro
 }
 
 impl Receipt {
+    /// Made by this kind of build: a dev build, or not
+    /// ([`Receipt::dev_build`]). Its setup is of this build's sign-in.
+    pub fn of_this_build(&self) -> bool {
+        self.dev_build == crate::grant::secrets::dev_build()
+    }
+
+    /// The build that made the setup, as a person reads it, for one of the
+    /// other kind ([`Receipt::of_this_build`]).
+    pub fn made_by(&self) -> &'static str {
+        if self.dev_build {
+            "a dev build"
+        } else {
+            "the release"
+        }
+    }
+
     /// Writes the receipt in one rename, with mode 0600.
     pub(crate) fn save(&self, home: &Path) -> Result<(), ReceiptError> {
         let path = receipt_path(home, &self.client_id);
@@ -293,6 +320,7 @@ mod tests {
             paths: Paths::default(),
             undo: Vec::new(),
             revoke_token: "t".to_owned(),
+            dev_build: false,
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
@@ -479,5 +507,31 @@ mod tests {
         assert!(matches!(error, ReceiptError::Newer { found: 2, .. }));
         assert!(error.to_string().contains("archestra update"), "{error}");
         assert!(path.exists());
+    }
+
+    /// A receipt says which kind of build made its setup; one of before is
+    /// the release's, and the file of a release receipt has no such field.
+    #[test]
+    fn a_receipt_names_the_kind_of_build_that_made_it() {
+        let release = receipt();
+        assert!(!release.to_text().contains("devBuild"));
+        assert!(release.of_this_build());
+        let dev = Receipt {
+            dev_build: true,
+            ..receipt()
+        };
+        assert!(dev.to_text().contains("\"devBuild\": true"));
+        let home = tempfile::tempdir().expect("home");
+        dev.save(home.path()).expect("save");
+        let loaded = load(home.path(), "claude-code")
+            .expect("load")
+            .expect("receipt");
+        assert!(loaded.dev_build);
+        assert!(!loaded.of_this_build());
+        assert_eq!(loaded.made_by(), "a dev build");
+        crate::grant::secrets::memory::be_a_dev_build_in_this_thread();
+        assert!(loaded.of_this_build());
+        assert!(!release.of_this_build());
+        assert_eq!(release.made_by(), "the release");
     }
 }

@@ -76,14 +76,15 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl Context {
-    /// The config file of the MCP bridge for this context, when it has one.
+    /// The config file of the MCP bridge for this context, when it has one:
+    /// in a dev build, its own beside it ([`layout::of_this_build`]).
     pub fn bridge_config_path(&self, home: &Path) -> Option<PathBuf> {
         let relative = self.bridge_config.as_deref()?;
-        Some(
+        Some(layout::of_this_build(
             relative
                 .split('/')
                 .fold(layout::archestra_dir(home), |path, part| path.join(part)),
-        )
+        ))
     }
 
     /// This computer is linked to the context: its config file is there.
@@ -476,6 +477,7 @@ mod tests {
             paths: Paths::default(),
             undo: Vec::new(),
             revoke_token: "t".to_owned(),
+            dev_build: false,
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),

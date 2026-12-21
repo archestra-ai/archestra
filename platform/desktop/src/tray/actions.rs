@@ -1220,7 +1220,11 @@ pub fn waiting_apps(
         .iter()
         .filter(|app| offered.iter().any(|id| id == app.id))
         .filter(|app| match receipt::load(home, app.id) {
-            Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
+            // One that the other build connected, under its own sign-in,
+            // connects again with this build's.
+            Ok(Some(receipt)) => {
+                !receipt.of_this_build() || check.outdated.iter().any(|id| id == app.id)
+            }
             Ok(None) => {
                 remembered::load(home, context, app.id).is_none()
                     && crate::connect::legacy::find(app.id, env).is_none()
@@ -3403,6 +3407,7 @@ mod tests {
             paths: Paths::default(),
             undo: Vec::new(),
             revoke_token: "token".to_owned(),
+            dev_build: false,
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
@@ -3778,6 +3783,28 @@ mod tests {
         };
         assert_eq!(
             waiting_apps(&test.env, &NoCommands, &outdated),
+            ["claude-code"]
+        );
+    }
+
+    /// An app that the other kind of build connected, under its own
+    /// sign-in, gets no credentials from this one: it connects again with
+    /// this build's sign-in, as a new app does.
+    #[test]
+    fn an_app_the_other_build_connected_connects_again_with_this_one() {
+        let home = home();
+        with_claude_code(home.path());
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        crate::grant::secrets::memory::be_a_dev_build_in_this_thread();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &signing_in_check()),
             ["claude-code"]
         );
     }

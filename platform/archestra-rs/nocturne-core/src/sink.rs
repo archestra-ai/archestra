@@ -726,13 +726,15 @@ pub struct Resolved {
     pub budget_tokens: TokenBudget,
     /// `min(B, batch cap - tokens this batch already changed here)`.
     pub remaining_budget_tokens: u32,
-    /// `T`: estimated tokens of the frozen base.
-    pub base_tokens: u32,
+    /// `T`: estimated tokens of the frozen base; `None` for an unread base, whose size is not
+    /// known.
+    pub base_tokens: Option<u32>,
     /// `E`, or `None` for a file no agent loads.
     pub context_cap_tokens: Option<u32>,
     /// How many tokens the file may still grow by: the proposal's own allowance, or what the
-    /// batch's allowance has left, whichever is less.
-    pub remaining_growth_tokens: u32,
+    /// batch's allowance has left, whichever is less. `None` where it rests on an unknown `T`: a
+    /// capped, unread base.
+    pub remaining_growth_tokens: Option<u32>,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
     /// The skill a skill destination belongs to: its folder's name.
@@ -1084,7 +1086,6 @@ fn resolve_for(
     let spent = ledger
         .get(&place.destination)
         .map_or_else(Spent::default, |t| t.spent);
-    let base_tokens = estimate_tokens(base.text());
     let left = remaining(
         budget,
         ctx.batch_budget_tokens,
@@ -1092,6 +1093,13 @@ fn resolve_for(
         cap,
         spent,
     );
+    let (base_tokens, remaining_growth_tokens) = match (&base, cap.0) {
+        (Base::Unread, Some(_)) => (None, None),
+        (Base::Unread, None) => (None, Some(left.growth_tokens)),
+        (Base::New | Base::Existing { .. }, _) => {
+            (Some(estimate_tokens(base.text())), Some(left.growth_tokens))
+        }
+    };
     Ok(Resolved {
         target: target.clone(),
         destination: place.destination,
@@ -1105,7 +1113,7 @@ fn resolve_for(
         remaining_budget_tokens: left.budget_tokens,
         base_tokens,
         context_cap_tokens: cap.0,
-        remaining_growth_tokens: left.growth_tokens,
+        remaining_growth_tokens,
         support: weighed.support,
         citations: weighed.citations,
         skill: place.skill,
@@ -1867,6 +1875,14 @@ fn fit_file(
     }
     let before = target.spent().changed_chars;
     let outcome = target.fit(fresh.budget_tokens, edits).map_err(rejected)?;
+    // An unread base was fit as empty: its size is not known, not nothing.
+    let outcome = match fresh.base {
+        Base::Unread => FitOutcome {
+            base_tokens: None,
+            ..outcome
+        },
+        Base::New | Base::Existing { .. } => outcome,
+    };
     let changed_chars = target.spent().changed_chars.saturating_sub(before);
     let accepted = AcceptedFit {
         weight: fresh.weight,
@@ -4079,7 +4095,7 @@ mod tests {
         let whole = r.budget_tokens.0.min(ctx.batch_budget_tokens.0);
         assert_eq!(r.context_cap_tokens, None);
         assert_eq!(r.remaining_budget_tokens, whole);
-        assert_eq!(r.remaining_growth_tokens, whole);
+        assert_eq!(r.remaining_growth_tokens, Some(whole));
         // A rule file answers to `E`.
         let r = resolve(
             &repo_file("AGENTS.md"),
@@ -4115,15 +4131,47 @@ mod tests {
         assert_eq!(reference.role, TargetRole::SkillReference);
         assert_eq!(reference.context_cap_tokens, None);
         let e = ContextCap(Some(ctx.weight.context_cap_tokens));
-        assert_eq!(r.base_tokens, 9);
+        assert_eq!(r.base_tokens, Some(9));
         assert_eq!(
             r.remaining_growth_tokens,
-            crate::fit::allowed_growth(r.budget_tokens.0, 9, e).min(crate::fit::allowed_growth(
-                ctx.batch_budget_tokens.0,
-                9,
-                e
-            ))
+            Some(
+                crate::fit::allowed_growth(r.budget_tokens.0, 9, e)
+                    .min(crate::fit::allowed_growth(ctx.batch_budget_tokens.0, 9, e))
+            )
         );
+    }
+
+    #[test]
+    fn an_unread_base_reports_nothing_that_rests_on_its_text() {
+        let mut ctx = ctx();
+        if let Some(p) = ctx.citations.get_mut(&key("a1")) {
+            p.evidence = "ran make deploy-login again".into();
+        }
+        let cited = keys(&["a1", "a2"]);
+        let rule = TargetRef::PersonalRule {
+            owner: owner("alice"),
+        };
+        let r = resolve(&rule, &cited, &SinkLedger::default(), &ctx, hosted()).unwrap();
+        assert_eq!((r.base_tokens, r.remaining_growth_tokens), (None, None));
+        // A settings file has no ceiling: its growth does not rest on its size.
+        let settings = TargetRef::PersonalSettings {
+            owner: owner("alice"),
+            path: "~/.claude/settings.json".into(),
+        };
+        let s = resolve(&settings, &cited, &SinkLedger::default(), &ctx, hosted()).unwrap();
+        assert_eq!(s.base_tokens, None);
+        assert_eq!(s.remaining_growth_tokens, Some(s.remaining_budget_tokens));
+        let d = ProposalDraft {
+            citations: cited.clone(),
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..draft(
+                ChangeKind::Rule,
+                rule,
+                append("Run `make deploy-login` before a release.\n"),
+            )
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(routed.fit.map(|f| f.base_tokens), Some(None));
     }
 
     #[test]

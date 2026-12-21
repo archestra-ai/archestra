@@ -313,11 +313,11 @@ export function changeLabel(
   return `${fit.changed_tokens}/${budget ?? "—"} · ${net} tok`;
 }
 
-/** The file's tokens against its context cap: "120 / 2000", or "unbounded". */
+/** The file's tokens against its context cap: "120 / 2000", "? / 2000" when not read, or "unbounded". */
 export function sizeLabel(fit: NocturneProposalFit): string {
   return fit.context_cap_tokens === null
     ? "unbounded"
-    : `${fit.base_tokens} / ${fit.context_cap_tokens}`;
+    : `${fit.base_tokens ?? "?"} / ${fit.context_cap_tokens}`;
 }
 
 /** A handoff as a plain-text prompt to paste into a coding agent. */

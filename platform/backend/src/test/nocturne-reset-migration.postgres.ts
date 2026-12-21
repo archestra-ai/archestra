@@ -269,7 +269,7 @@ async function seed() {
       ('${unrestricted}', '{}', NULL);
     INSERT INTO dreamer_tombstones (organization_id, user_id, piece_key, reason, direct)
       VALUES ('${org}', '${alice}', '${piece.tombstoned}', 'deleted', true);
-    INSERT INTO tasks (task_type, payload) VALUES ('nocturne_run', '{"seeded": true}'), ('nocturne_run_v2', '{"seeded": true}'), ('batch_embedding', '{"seeded": true}');
+    INSERT INTO tasks (task_type, payload) VALUES ('dreamer_run', '{"seeded": true}'), ('dreamer_run_v2', '{"seeded": true}'), ('batch_embedding', '{"seeded": true}');
     WITH run AS (
       INSERT INTO dreamer_runs (organization_id, seq, status, pipeline_version) VALUES ('${org}', 1, 'done', 'v') RETURNING id
     ), llm_key AS (

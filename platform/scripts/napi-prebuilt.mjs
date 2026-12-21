@@ -36,8 +36,8 @@ import { fileURLToPath } from "node:url";
 
 const PACKAGES = [
   "app-runtime-rs",
-  "nocturne-rs",
   "image-rs",
+  "nocturne-rs",
   "openappa-rs",
   "router-rs",
 ];

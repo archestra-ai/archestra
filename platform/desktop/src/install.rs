@@ -91,7 +91,7 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
             source,
         })?;
     }
-    autostart::start_again_at(&home)?;
+    autostart::start_at(&home, None)?;
     // The app of this user runs the program it installed.
     #[cfg(target_os = "macos")]
     crate::tray::launcher::refresh_app(&home);

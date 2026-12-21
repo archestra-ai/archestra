@@ -204,7 +204,9 @@ pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) 
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|at| std::time::SystemTime::now().duration_since(at).ok());
-    if !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS) {
+    if !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS)
+        && !app_runs_the_installed(home)
+    {
         return false;
     }
     // With no record, a start that keeps the old program would come again
@@ -221,6 +223,36 @@ pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) 
     }
     tracing::info!("another program is installed: the tray icon starts again from it");
     true
+}
+
+/// The tray icon runs from the app of this user, and that app's program is
+/// now the installed file ([`super::launcher`] linked it again): a start
+/// again brings the installed program for sure, so it waits for no
+/// schedule. An older program's start of the tray icon after an update
+/// copied the program into the app and signed it ad hoc: until this start,
+/// the tray icon is not signed by the team and cannot read the Keychain.
+fn app_runs_the_installed(home: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let app = super::launcher::app_path(home);
+        let from_the_app = std::env::current_exe()
+            .ok()
+            .and_then(|program| {
+                super::launcher::app_of_program(&program).map(|app| fs::canonicalize(app).ok())
+            })
+            .flatten();
+        from_the_app.is_some()
+            && from_the_app == fs::canonicalize(&app).ok()
+            && crate::connect::install::same_file(
+                &super::launcher::app_program(&app),
+                &layout::program_path(home),
+            )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = home;
+        false
+    }
 }
 
 /// The tray icon that runs is of another program than `to_start`, the one

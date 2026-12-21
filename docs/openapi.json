@@ -63073,7 +63073,7 @@
       "post": {
         "operationId": "createAgentBridgeHostToken",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "Create a token that connects one of the caller's computers as an agent bridge host.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
@@ -63364,7 +63364,7 @@
       "get": {
         "operationId": "getAgentBridgeHosts",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "The caller's computers that are connected right now.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
@@ -63677,7 +63677,7 @@
       "get": {
         "operationId": "getAgentBridgeRuns",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "The caller's runs on their computers.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
@@ -64002,7 +64002,7 @@
       "post": {
         "operationId": "createAgentBridgeRun",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "Start a harness on one of the caller's connected computers.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
@@ -64380,7 +64380,7 @@
       "get": {
         "operationId": "getAgentBridgeRun",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "A run with its output events after the `after` sequence number.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
@@ -64799,7 +64799,7 @@
       "post": {
         "operationId": "sendAgentBridgeRunInput",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "Send a follow-up message to a live run.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
@@ -65098,7 +65098,7 @@
       "post": {
         "operationId": "stopAgentBridgeRun",
         "tags": [
-          "Agent Bridge"
+          "Desktop Devices"
         ],
         "description": "Stop a run's harness on the computer.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [

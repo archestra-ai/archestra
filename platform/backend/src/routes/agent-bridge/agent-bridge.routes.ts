@@ -73,7 +73,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateAgentBridgeHostToken,
         description:
           "Create a token that connects one of the caller's computers as an agent bridge host.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         body: z.object({ name: z.string().trim().min(1).max(128) }),
         response: constructResponseSchema(
           z.object({ hostId: z.string(), token: z.string() }),
@@ -96,7 +96,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetAgentBridgeHosts,
         description: "The caller's computers that are connected right now.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         response: constructResponseSchema(z.array(HostSchema)),
       },
     },
@@ -109,7 +109,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetAgentBridgeRuns,
         description: "The caller's runs on their computers.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         response: constructResponseSchema(z.array(RunSchema)),
       },
     },
@@ -123,7 +123,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.CreateAgentBridgeRun,
         description:
           "Start a harness on one of the caller's connected computers.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         body: z.object({
           hostId: z.string().uuid(),
           harness: z.string().min(1).max(64),
@@ -154,7 +154,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetAgentBridgeRun,
         description:
           "A run with its output events after the `after` sequence number.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         params: z.object({ id: z.string().uuid() }),
         querystring: z.object({
           after: z.coerce.number().int().min(0).optional(),
@@ -180,7 +180,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.SendAgentBridgeRunInput,
         description: "Send a follow-up message to a live run.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         params: z.object({ id: z.string().uuid() }),
         body: z.object({ text: z.string().min(1).max(100_000) }),
         response: constructResponseSchema(z.object({ success: z.boolean() })),
@@ -203,7 +203,7 @@ const agentBridgeRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.StopAgentBridgeRun,
         description: "Stop a run's harness on the computer.",
-        tags: ["Agent Bridge"],
+        tags: ["Desktop Devices"],
         params: z.object({ id: z.string().uuid() }),
         response: constructResponseSchema(RunSchema),
       },

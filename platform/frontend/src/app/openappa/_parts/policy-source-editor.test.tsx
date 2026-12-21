@@ -797,6 +797,86 @@ test("another environment that includes no file still has the file picker, on it
   expect(mockRouterPush).toHaveBeenCalledWith("/openappa/policy");
 });
 
+test("a battery only another environment includes is that environment's: the built-in picker leaves it out and the footer does not count it, and the environment lists it and opens it by name", async () => {
+  severalEnvironments();
+  environmentRules = {
+    [STAGING]: 'include = ["batteries/linear/appa.toml"]\n',
+  };
+  server.use(
+    http.get(declarationsUrl, () =>
+      HttpResponse.json({
+        ...declarations,
+        batteries: [
+          {
+            ...battery("archestra", "active", 1),
+            organization: true,
+            connections: [],
+          },
+          {
+            ...battery("linear", "missing_credentials", 2),
+            entry: "batteries/linear/appa.toml",
+            organization: false,
+            connections: [
+              {
+                environment: STAGING,
+                status: "missing_credentials",
+                ready: false,
+                credentials: [],
+                servers: [],
+              },
+            ],
+          },
+        ],
+      }),
+    ),
+    http.get(`${origin}/api/openappa/batteries/:name/source`, ({ params }) =>
+      HttpResponse.json({
+        entry: `batteries/${params.name}/appa.toml`,
+        name: String(params.name),
+        kind: "battery",
+        content: `# ${params.name} battery\n`,
+      }),
+    ),
+  );
+  mount();
+  await screen.findByRole("textbox", { name: "Guardrails policy" });
+  await waitFor(() =>
+    expect(screen.getByTestId("composition-summary")).toHaveAttribute(
+      "data-batteries",
+      "1",
+    ),
+  );
+  await userEvent.click(
+    screen.getByRole("combobox", { name: "Policy source file" }),
+  );
+  const builtInOptions = (await screen.findAllByRole("option")).map(
+    (option) => option.textContent,
+  );
+  expect(builtInOptions.some((text) => text?.startsWith("archestra"))).toBe(
+    true,
+  );
+  expect(builtInOptions.some((text) => text?.startsWith("linear"))).toBe(false);
+  cleanup();
+
+  mount(undefined, STAGING);
+  await screen.findByRole("textbox", { name: "Staging environment rules" });
+  await waitFor(() => expect(fileSelect()).not.toBeNull());
+  await userEvent.click(fileSelect() as HTMLElement);
+  await waitFor(async () =>
+    expect(
+      (await screen.findAllByRole("option")).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual(["Environment rules", "linearNeeds a credential"]),
+  );
+  cleanup();
+
+  mount("batteries/linear/appa.toml", STAGING);
+  expect(
+    await screen.findByRole("textbox", { name: "linear battery policy TOML" }),
+  ).toHaveValue("# linear battery\n");
+});
+
 test("another environment whose rules include files from its folder offers them beside its own rules, and a file opens read-only with its edit link", async () => {
   severalEnvironments();
   const rules = 'include = ["mcp/*.toml"]\n';

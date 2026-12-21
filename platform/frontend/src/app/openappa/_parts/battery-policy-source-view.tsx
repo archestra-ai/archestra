@@ -192,3 +192,21 @@ function PolicyFileSource({
     </section>
   );
 }
+
+/**
+ * A battery another environment's own rules include. One the policy itself
+ * includes too reads as its include there; any other by its name.
+ */
+export function EnvironmentBatterySourceView({
+  battery,
+  focusLine,
+}: {
+  battery: { entry: string; name: string; organization: boolean };
+  focusLine?: number;
+}) {
+  return battery.organization ? (
+    <BatteryPolicySourceView entry={battery.entry} focusLine={focusLine} />
+  ) : (
+    <NamedBatterySourceView name={battery.name} focusLine={focusLine} />
+  );
+}

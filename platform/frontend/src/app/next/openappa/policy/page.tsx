@@ -8,7 +8,7 @@ import { batteryDisplayName } from "@/app/openappa/_parts/battery-display-name";
 import {
   BatteryPolicySourceView,
   EnvironmentFileSourceView,
-  NamedBatterySourceView,
+  EnvironmentBatterySourceView,
 } from "@/app/openappa/_parts/battery-policy-source-view";
 import { BATTERY_STATUS } from "@/app/openappa/_parts/battery-status";
 import {
@@ -50,7 +50,6 @@ import {
 } from "@/lib/guardrails-policy.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import {
-  type PolicyBattery,
   type PolicyDeclarations,
   useEffectivePolicy,
   usePolicyDeclarations,
@@ -188,18 +187,22 @@ function PolicyView({
           label: "Organization policy",
           ...(several ? { description: FOLLOWED_BY_EVERY_ENVIRONMENT } : {}),
         },
-        ...(declarations.data?.batteries ?? []).map((battery) => ({
-          value: battery.entry,
-          label: batteryDisplayName(battery.name),
-          group: "Batteries",
-          badge:
-            BATTERY_STATUS[
-              declarations.data
-                ? enforcedStatus(declarations.data, battery)
-                : battery.status
-            ].label,
-          disabled: battery.status === "unavailable",
-        })),
+        // The batteries the policy itself includes: one only named
+        // environments include is theirs.
+        ...(declarations.data?.batteries ?? [])
+          .filter((battery) => battery.organization !== false)
+          .map((battery) => ({
+            value: battery.entry,
+            label: batteryDisplayName(battery.name),
+            group: "Batteries",
+            badge:
+              BATTERY_STATUS[
+                declarations.data
+                  ? enforcedStatus(declarations.data, battery)
+                  : battery.status
+              ].label,
+            disabled: battery.status === "unavailable",
+          })),
         // The repository's files the root folds in, in include order.
         ...(declarations.data?.repositoryFiles ?? []).map((file) => ({
           value: file.path,
@@ -319,7 +322,7 @@ function PolicyView({
           </div>
         ) : named && ownBattery ? (
           <div className="overflow-hidden rounded-lg border bg-card">
-            <OwnBatterySource
+            <EnvironmentBatterySourceView
               key={`${named.id}:${ownBattery.entry}:${focusLine ?? ""}`}
               battery={ownBattery}
               focusLine={focusLine}
@@ -503,24 +506,6 @@ function EnvironmentSource({
   );
 }
 
-/**
- * A battery another environment's own rules include. One the policy itself
- * includes too reads as its include there; any other by its name.
- */
-function OwnBatterySource({
-  battery,
-  focusLine,
-}: {
-  battery: PolicyBattery;
-  focusLine?: number;
-}) {
-  return battery.organization ? (
-    <BatteryPolicySourceView entry={battery.entry} focusLine={focusLine} />
-  ) : (
-    <NamedBatterySourceView name={battery.name} focusLine={focusLine} />
-  );
-}
-
 /** The policy text with a glyph beside each line the declarations speak for. */
 function AnnotatedEditor({
   content,
@@ -580,9 +565,13 @@ function CompositionSummary({
         Composition failed: nothing is enforced
       </output>
     );
-  const total = declarations.batteries.length;
+  // The batteries the policy itself includes compose into it.
+  const own = declarations.batteries.filter(
+    (battery) => battery.organization !== false,
+  );
+  const total = own.length;
   const files = declarations.repositoryFiles.length;
-  const notEnforced = declarations.batteries.filter(
+  const notEnforced = own.filter(
     (battery) => !batteryWorks(declarations, battery),
   ).length;
   const stale = served.kind === "previous";

@@ -30,6 +30,7 @@ import { useAppaGithubSync } from "@/lib/openappa-github-sync.query";
 import { batteryDisplayName } from "./battery-display-name";
 import {
   BatteryPolicySourceView,
+  EnvironmentBatterySourceView,
   EnvironmentFileSourceView,
 } from "./battery-policy-source-view";
 import { BATTERY_STATUS, batteriesHref } from "./battery-status";
@@ -104,8 +105,22 @@ export function PolicySourceEditor({
   // entry that is none of that environment's opens its own rules. A link to
   // "the environment's own rules" opens the policy when the environment is
   // the built-in one.
+  // The batteries the environment's own rules include: each one's own
+  // connection there.
+  const ownBatteries =
+    ownRules && environment
+      ? (declarations.data?.batteries ?? []).flatMap((battery) => {
+          const connection = battery.connections.find(
+            (candidate) => candidate.environment === environment.id,
+          );
+          return connection ? [{ battery, status: connection.status }] : [];
+        })
+      : [];
+  const ownBattery = ownBatteries.find(
+    ({ battery }) => battery.entry === sourceEntry,
+  )?.battery;
   const fileEntry = ownRules
-    ? ownFile?.path
+    ? (ownFile?.path ?? ownBattery?.entry)
     : sourceEntry === ENVIRONMENT_RULES_ENTRY
       ? undefined
       : sourceEntry;
@@ -185,18 +200,22 @@ export function PolicySourceEditor({
                 },
               ]}
               items={[
-                ...(declarations.data?.batteries ?? []).map((battery) => ({
-                  value: battery.entry,
-                  label: batteryDisplayName(battery.name),
-                  description:
-                    BATTERY_STATUS[
-                      declarations.data
-                        ? enforcedStatus(declarations.data, battery)
-                        : battery.status
-                    ].label,
-                  disabled: battery.status === "unavailable",
-                  group: POLICY_FILE_KIND.battery.section,
-                })),
+                // The batteries the policy itself includes: one only named
+                // environments include is theirs.
+                ...(declarations.data?.batteries ?? [])
+                  .filter((battery) => battery.organization !== false)
+                  .map((battery) => ({
+                    value: battery.entry,
+                    label: batteryDisplayName(battery.name),
+                    description:
+                      BATTERY_STATUS[
+                        declarations.data
+                          ? enforcedStatus(declarations.data, battery)
+                          : battery.status
+                      ].label,
+                    disabled: battery.status === "unavailable",
+                    group: POLICY_FILE_KIND.battery.section,
+                  })),
                 // The repository's files the policy folds in, in include
                 // order: the MCP servers' own, then every other.
                 ...fileOptions(repositoryFiles),
@@ -220,20 +239,33 @@ export function PolicySourceEditor({
               searchPlaceholder="Search files"
               // Its own rules alone are the whole list: nothing to search,
               // and no "no results" under them.
-              showSearch={(ownFiles?.length ?? 0) > 0}
-              emptyMessage={ownFiles?.length ? undefined : ""}
+              showSearch={(ownFiles?.length ?? 0) + ownBatteries.length > 0}
+              emptyMessage={
+                (ownFiles?.length ?? 0) + ownBatteries.length > 0
+                  ? undefined
+                  : ""
+              }
               className="order-last h-8 w-full sm:order-none sm:w-64"
               headingForOneGroup
               pinnedItems={[
                 { value: "root", label: POLICY_FILE_KIND.environment.label },
               ]}
-              items={fileOptions(
-                (ownFiles ?? []).map((file) => ({
-                  value: file.path,
-                  label: file.name,
-                  mcpServerRules: file.mcpServerRules,
+              items={[
+                ...ownBatteries.map(({ battery, status }) => ({
+                  value: battery.entry,
+                  label: batteryDisplayName(battery.name),
+                  description: BATTERY_STATUS[status].label,
+                  disabled: status === "unavailable",
+                  group: POLICY_FILE_KIND.battery.section,
                 })),
-              )}
+                ...fileOptions(
+                  (ownFiles ?? []).map((file) => ({
+                    value: file.path,
+                    label: file.name,
+                    mcpServerRules: file.mcpServerRules,
+                  })),
+                ),
+              ]}
             />
           )}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 sm:gap-x-3">
@@ -295,6 +327,12 @@ export function PolicySourceEditor({
             <EnvironmentFileSourceView
               key={`${ownFile.path}:${focusLine ?? ""}`}
               file={ownFile}
+              focusLine={focusLine}
+            />
+          ) : ownRules && ownBattery ? (
+            <EnvironmentBatterySourceView
+              key={`${environment?.id}:${ownBattery.entry}:${focusLine ?? ""}`}
+              battery={ownBattery}
               focusLine={focusLine}
             />
           ) : ownRules ? (
@@ -567,9 +605,13 @@ function CompositionSummary({
         Composition failed: nothing is enforced
       </output>
     );
-  const total = declarations.batteries.length;
+  // The batteries the policy itself includes compose into it.
+  const own = declarations.batteries.filter(
+    (battery) => battery.organization !== false,
+  );
+  const total = own.length;
   const files = declarations.repositoryFiles.length;
-  const notEnforced = declarations.batteries.filter(
+  const notEnforced = own.filter(
     (battery) => !batteryWorks(declarations, battery),
   ).length;
   const stale = served.kind === "previous";

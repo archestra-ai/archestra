@@ -389,6 +389,36 @@ test("an environment with no rules of its own says whose policy it follows, one 
   expect(push).toHaveBeenCalledWith(POLICY);
 });
 
+test("the built-in environment lists and counts the batteries the policy itself includes, not one only another environment includes", async () => {
+  server.use(
+    http.get(declarationsUrl, () =>
+      HttpResponse.json({
+        ...declarations,
+        batteries: [
+          battery("archestra"),
+          battery("linear", {
+            organization: false,
+            connections: [connection(STAGING, "missing_credentials")],
+          }),
+        ],
+      }),
+    ),
+  );
+  mount();
+  await screen.findByRole("textbox", {
+    name: "Organization guardrails policy",
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByText(/1 battery composes into this policy/),
+    ).toBeVisible(),
+  );
+  await userEvent.click(await fileSelect());
+  const options = await optionTexts();
+  expect(options.some((text) => text?.startsWith("archestra"))).toBe(true);
+  expect(options.some((text) => text?.startsWith("linear"))).toBe(false);
+});
+
 test("an environment lists the batteries its own rules include and the files from its folder, and each opens read-only", async () => {
   environmentRules = {
     [STAGING]: 'include = ["batteries/linear/appa.toml"]\n',

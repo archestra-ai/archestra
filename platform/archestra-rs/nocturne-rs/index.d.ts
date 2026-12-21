@@ -33,6 +33,12 @@ export declare function corpusEvaluate(inputJson: string): string
 /** The system prompt `nocturne-curator-agent` gets for a scope: `"repo"` or `"personal"`. */
 export declare function curatorAgentSystemPrompt(scope: string): string
 
+/**
+ * `{ insights, index }` of a scope's brief insights (`InsightIndexFacts` with `weight` and
+ * `budget_tokens`): the insights in the agent's order, and the text of `INDEX.md`.
+ */
+export declare function curatorBrief(insightsJson: string): string
+
 /** The `DecisionSpec` JSON: the numbers of the Nocturne's decisions a host reads. */
 export declare function decisionSpec(): string
 

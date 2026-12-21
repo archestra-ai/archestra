@@ -36,6 +36,7 @@ module.exports.checkoutIndex = wrapSync(nativeBinding, "checkoutIndex");
 module.exports.checkoutBasePath = wrapSync(nativeBinding, "checkoutBasePath");
 module.exports.groundingLookups = wrapSync(nativeBinding, "groundingLookups");
 module.exports.evidenceFiles = wrapSync(nativeBinding, "evidenceFiles");
+module.exports.curatorBrief = wrapSync(nativeBinding, "curatorBrief");
 module.exports.curatorAgentSystemPrompt = wrapSync(nativeBinding, "curatorAgentSystemPrompt");
 module.exports.canonicalRepo = wrapSync(nativeBinding, "canonicalRepo");
 module.exports.applyEdits = wrapSync(nativeBinding, "applyEdits");

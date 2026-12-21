@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use nocturne_core::corpus::{Corpus, Day, PieceFacts, PieceKey, Scope, UserId, Window};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::evidence::{
-    EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts, InsightQuote,
-    PieceEvidence, base_session, evidence,
+    BriefInsight, EvidenceEntry, EvidenceFile, EvidenceInput, InsightEvidence, InsightIndexFacts,
+    InsightQuote, PieceEvidence, base_session, brief, evidence,
 };
 use nocturne_core::partition::InsightId;
 use nocturne_core::run::{
@@ -1132,27 +1132,32 @@ impl<L: Llm> Curation<'_, L> {
                 .filter_map(|k| self.records.get(*k).cloned())
                 .collect(),
         });
-        let briefs: Vec<InsightBrief> = rendered
-            .index
+        let (briefs, index) = brief(
+            rendered
+                .index
+                .into_iter()
+                .map(|facts| {
+                    let (weight, budget) = budgets
+                        .get(&facts.insight_id)
+                        .copied()
+                        .unwrap_or((0.0, TokenBudget(0)));
+                    BriefInsight {
+                        facts,
+                        weight,
+                        budget_tokens: budget.0,
+                    }
+                })
+                .collect(),
+        );
+        let mut files = rendered.files;
+        files.push(EvidenceFile {
+            path: "INDEX.md".into(),
+            lines: index.lines().count(),
+            text: index,
+        });
+        let briefs: Vec<InsightBrief> = briefs
             .iter()
-            .map(|facts| {
-                let (w, budget) = budgets
-                    .get(&facts.insight_id)
-                    .copied()
-                    .unwrap_or((0.0, TokenBudget(0)));
-                let mut detail = match serde_json::to_value(facts) {
-                    Ok(serde_json::Value::Object(detail)) => detail,
-                    _ => JsonObject::new(),
-                };
-                // The brief carries the id itself.
-                detail.remove("insight_id");
-                detail.insert("weight".into(), json!(w));
-                detail.insert("budget_tokens".into(), json!(budget.0));
-                InsightBrief {
-                    insight_id: nocturne_curator_agent::ipc::InsightId(facts.insight_id.0.clone()),
-                    detail,
-                }
-            })
+            .filter_map(|b| serde_json::from_value(json!(b)).ok())
             .collect();
         let stats = self.corpus.stats(&scope);
         let snapshot = repo.and_then(|r| self.snapshots.get(r)).cloned();
@@ -1260,7 +1265,7 @@ impl<L: Llm> Curation<'_, L> {
             snapshot,
             ScopeWork {
                 insights: briefs,
-                evidence: rendered.files,
+                evidence: files,
                 carried,
                 floor: self.floor,
                 modified: self.personal.modified.clone(),

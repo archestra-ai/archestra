@@ -382,16 +382,13 @@ async function pin(params: {
     owners,
     input: {
       corpus_stats: corpus,
-      insights: index
-        .map((item): InsightBrief => ({
+      insights: nocturneCore.curatorBrief(
+        index.map((item): InsightBrief => ({
           ...item,
           weight: plans[item.insight_id].weight,
           budget_tokens: plans[item.insight_id].budgetTokens,
-        }))
-        .sort(
-          (a, b) =>
-            b.weight - a.weight || a.insight_id.localeCompare(b.insight_id),
-        ),
+        })),
+      ).insights,
       budgets: { batch_budget_tokens: budget },
       dismissed_insight_keys: fed.dismissedInsights,
       org_instructions: params.steering.organization,

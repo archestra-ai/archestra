@@ -410,6 +410,18 @@ assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
 assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
 assert.equal(nocturne.evidenceFiles(evidenceInput), evidenceJson);
 
+const indexed = JSON.parse(evidenceJson).index[0];
+const brief = JSON.parse(
+  nocturne.curatorBrief(
+    JSON.stringify([
+      { ...indexed, insight_id: "light", weight: 1, budget_tokens: 5 },
+      { ...indexed, insight_id: "heavy", weight: 2, budget_tokens: 5 },
+    ]),
+  ),
+);
+assert.deepEqual(brief.insights.map((insight) => insight.insight_id), ["heavy", "light"]);
+assert.match(brief.index, /^# Evidence Index \(2 insights/);
+
 // --- Applying edits: each anchor on the file as it is, not on another edit's text
 const applyEdits = (file, edits) => JSON.parse(nocturne.applyEdits(JSON.stringify({ file, edits })));
 const alphaBeta = [

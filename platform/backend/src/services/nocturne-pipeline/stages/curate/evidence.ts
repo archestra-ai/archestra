@@ -12,7 +12,7 @@ import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import type { CuratorStage, RunEntry } from "../../run/state";
-import { type InsightBrief, pieceOf, unique } from "./progress";
+import { pieceOf, unique } from "./progress";
 
 /** Days of evidence the curator weighs, up to the run's day. */
 export const WINDOW_DAYS = 90;
@@ -134,32 +134,6 @@ export function scopeEvidence(
     })),
     pieces: [...records.values()],
   });
-}
-
-/**
- * Renders the scope's read-only `/evidence/INDEX.md` from the planned brief's
- * insights (already weight-sorted). Deterministic across restarts so request
- * hashes match on replay.
- */
-export function renderEvidenceIndex(insights: InsightBrief[]): string {
-  const lines: string[] = [
-    `# Evidence Index (${insights.length} insights, sorted by weight desc)`,
-    "",
-  ];
-  for (const item of insights) {
-    lines.push(
-      `## ${item.insight_id} | weight=${item.weight.toFixed(2)} | budget=${item.budget_tokens} | kind=${item.kind} | sessions=${item.sessions} pieces=${item.pieces} days=${item.days}`,
-    );
-    lines.push(`file: ${item.evidence_file} (${item.evidence_lines} lines)`);
-    lines.push(`what: ${item.what.replace(/\s+/g, " ").trim()}`);
-    if (item.description.trim().length > 0) {
-      lines.push(
-        `description: ${item.description.replace(/\s+/g, " ").trim()}`,
-      );
-    }
-    lines.push("");
-  }
-  return lines.join("\n");
 }
 
 /**

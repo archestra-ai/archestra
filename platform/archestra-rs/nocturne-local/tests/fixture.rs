@@ -582,6 +582,9 @@ async fn min_people_one_sends_what_the_repository_could_not_place_to_the_persona
     assert_eq!(report["counts"]["insights_skipped_by_curator"], json!(0));
     let evidence = out.join(format!("curator/{}/evidence", slug("personal")));
     assert!(evidence.join(format!("{id}.md")).is_file());
+    // The index the system prompt points the agent at lists the scope's insights.
+    let index = std::fs::read_to_string(evidence.join("INDEX.md")).unwrap();
+    assert!(index.contains(&format!("## {id} | weight=")), "{index}");
     for piece in ["sess-a", "sess-b"] {
         assert!(
             evidence.join(format!("pieces/{piece}.md")).is_file(),

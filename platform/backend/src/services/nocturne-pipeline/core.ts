@@ -98,6 +98,11 @@ export const nocturneCore = {
     parsed<Wire.Eligibility>(napi.eligibility(JSON.stringify(input))),
   evidenceFiles: (input: Wire.EvidenceInput) =>
     parsed<Wire.EvidenceOutput>(napi.evidenceFiles(JSON.stringify(input))),
+  /** A scope's brief insights in the agent's order, and the text of `INDEX.md`. */
+  curatorBrief: <T extends Wire.InsightIndexFacts>(insights: T[]) =>
+    parsed<{ insights: T[]; index: string }>(
+      napi.curatorBrief(JSON.stringify(insights)),
+    ),
   checkoutIndex: (input: Wire.CheckoutIndexRequest) =>
     parsed<Wire.CheckoutIndex>(napi.checkoutIndex(JSON.stringify(input))),
   checkoutBasePath: (input: Wire.CheckoutBasePathRequest) =>

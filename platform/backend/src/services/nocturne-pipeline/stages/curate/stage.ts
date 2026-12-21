@@ -34,7 +34,6 @@ import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
 import { type ScopeCheckout, trackedFiles } from "./checkout";
 import {
-  renderEvidenceIndex,
   scopeEvidence,
   windowInsights,
   windowStart,
@@ -378,7 +377,7 @@ async function startScopeAgent(
       state,
       windowInsights(run, state).filter((insight) => scoped.has(insight.id)),
     ),
-    renderEvidenceIndex(scope.input.insights),
+    nocturneCore.curatorBrief(scope.input.insights).index,
   );
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),

@@ -578,6 +578,17 @@ pub fn evidence_files(input_json: String) -> napi::Result<String> {
     })
 }
 
+/// `{ insights, index }` of a scope's brief insights (`InsightIndexFacts` with `weight` and
+/// `budget_tokens`): the insights in the agent's order, and the text of `INDEX.md`.
+#[napi]
+pub fn curator_brief(insights_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let (insights, index) =
+            nocturne_core::evidence::brief(parse(&insights_json, "brief insights")?);
+        to_json(&serde_json::json!({ "insights": insights, "index": index }))
+    })
+}
+
 /// The system prompt `nocturne-curator-agent` gets for a scope: `"repo"` or `"personal"`.
 #[napi]
 pub fn curator_agent_system_prompt(scope: String) -> napi::Result<String> {

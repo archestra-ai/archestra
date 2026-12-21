@@ -198,7 +198,9 @@ impl WatchLock {
 /// an agent with the local API reaches Archestra: that agent waits for the
 /// proposals itself, after this watch let go of the lock. An agent that
 /// cannot reach Archestra (as behind a proxy that only the session of the
-/// tray icon knows) leaves them to this watch.
+/// tray icon knows) leaves them to this watch, and so does every agent
+/// while a tray icon from before the local API runs: the watch of that
+/// tray icon, which is this one after an update, does not end for it.
 fn watch(home: &Path) -> ! {
     std::thread::spawn(|| {
         let mut sink = Vec::new();
@@ -214,7 +216,11 @@ fn watch(home: &Path) -> ! {
     };
     let mut watching: Option<(WatchLock, Handled)> = None;
     loop {
-        if crate::agent::api::reaches_archestra(home) {
+        // Not next to a tray icon from before the local API: the agent
+        // leaves the proposals to the watch of that one, and it starts
+        // this watch from the program that is installed now.
+        if crate::agent::api::reaches_archestra(home) && !crate::tray::watches_nocturne_itself(home)
+        {
             tracing::info!("the agent waits for Nocturne proposals: this watch ends");
             std::process::exit(0);
         }

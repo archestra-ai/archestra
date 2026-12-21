@@ -667,9 +667,12 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
             let base_url = current_base_url(&shared.home);
-            let (check, wait) = super::look(&shared.home, base_url.as_deref());
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
@@ -706,7 +709,7 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
             let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
-            *lock(&shared.check) = check.clone();
+            *lock(&shared.check) = check;
             if restarting {
                 let _ = shared.events.send(Event::Restart);
             }
@@ -716,15 +719,13 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             }
             shared.changed();
             // Until the next check the menu follows what the agent finds.
-            match super::wait_for_the_next_check(
-                &shared.home,
-                &woken,
-                wait,
-                base_url.as_deref(),
-                check.as_ref(),
-            ) {
-                super::Waited::Woken => asked_apps = None,
-                super::Waited::Due => {}
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
+                    asked_apps = None;
+                    woke = true;
+                }
+                super::Waited::Due => woke = false,
                 super::Waited::Ended => return,
             }
         }

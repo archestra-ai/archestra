@@ -160,6 +160,10 @@ fn read_bounded_line(
 fn feed_line(t: &mut Session, calls: &mut Calls, line: &[u8]) {
     let head = &line[..line.len().min(48)];
     if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
+        // Skipped unread, but only when whole: a truncated one is a gap like any other.
+        if serde_json::from_slice::<serde::de::IgnoredAny>(line).is_err() {
+            calls.cut();
+        }
         return;
     }
     if line.iter().all(u8::is_ascii_whitespace) {
@@ -1003,6 +1007,26 @@ mod tests {
         ]
         .concat();
         assert_eq!(outcomes(&file), [err()]);
+        // Nor across a truncated record the reader would otherwise skip unread.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            "{\"type\":\"file-history-snapshot\",\"snap\n".to_owned(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err()]);
+        // A whole one is no gap.
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            "{\"type\":\"file-history-snapshot\",\"snapshot\":{}}\n".to_owned(),
+            call("c", "cargo test"),
+            result("c", false),
+        ]
+        .concat();
+        assert_eq!(outcomes(&file), [err(), rec("cargo test")]);
         // Blank lines are no gap.
         let file = [
             call("a", "cargo test"),

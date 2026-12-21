@@ -364,6 +364,11 @@ pub(crate) fn write_with_history(
         .and_then(|history| history.keep_edits(writes).map(|()| history))
         .inspect_err(|error| tracing::warn!(%error, "the Nocturne history did not keep the files"))
         .ok();
+    // The files may have changed since the plan read them: admit the change again on them as
+    // they are now, and write only what that admits.
+    if change::plan(home, proposal)? != writes {
+        return Err(ChangeError::ChangedMeanwhile(proposal.target.clone()));
+    }
     change::write(writes).map_err(|error| ChangeError::Read {
         path: proposal.target.clone(),
         reason: error.to_string(),

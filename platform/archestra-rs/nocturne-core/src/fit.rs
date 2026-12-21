@@ -357,6 +357,8 @@ impl TargetLedger {
         let Some(blocks) = &self.blocks else {
             return Ok(());
         };
+        // Where each line before a block went: the lines the replaces before it add or drop.
+        let mut moved: Vec<(usize, isize)> = Vec::new();
         for (index, edit) in edits.iter().enumerate() {
             let Edit::Replace { anchor, with } = edit else {
                 continue;
@@ -364,11 +366,29 @@ impl TargetLedger {
             let Ok(start) = locate(&self.base, anchor, index) else {
                 continue;
             };
-            if self.touches_block(&self.rewrite(start, anchor, with).0) {
+            let (span, old, new) = self.rewrite(start, anchor, with);
+            if self.touches_block(&span) {
                 return Err(FitRejection::TouchesProtectedBlock { edit: index });
             }
+            let delta = line_starts(&new).len() as isize - line_starts(&old).len() as isize;
+            moved.push((*span.end(), delta));
         }
-        match keeps_blocks(&self.base, blocks, post) {
+        // Each block stands where the edits before it put it, so a copy of a block added above
+        // it with a fence that swallows the original is no block kept.
+        let at: Vec<RangeInclusive<usize>> = blocks
+            .spans()
+            .iter()
+            .map(|block| {
+                let shift: isize = moved
+                    .iter()
+                    .filter(|(end, _)| end < block.start())
+                    .map(|(_, delta)| delta)
+                    .sum();
+                let start = block.start().saturating_add_signed(shift);
+                start..=start + (block.end() - block.start())
+            })
+            .collect();
+        match keeps_blocks(&self.base, blocks, post, &at) {
             true => Ok(()),
             false => Err(FitRejection::ProtectedBlocksChanged),
         }

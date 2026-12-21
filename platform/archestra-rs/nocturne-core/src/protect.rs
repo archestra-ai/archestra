@@ -173,11 +173,16 @@ fn strip_indent(line: &str) -> Option<&str> {
 }
 
 /// Whether `post` keeps the blocks `base` has, as the module says: it parses, and has the same
-/// blocks with the same text in the same order. `false` for a block added (no proposal mints
-/// protection), dropped, changed, moved past another, or swallowed by a fence.
-pub fn keeps_blocks(base: &str, blocks: &ProtectedBlocks, post: &str) -> bool {
+/// blocks with the same text in the same order, each at its line of `at`. `false` for a block
+/// added (no proposal mints protection), dropped, changed, moved, or swallowed by a fence.
+pub fn keeps_blocks(
+    base: &str,
+    blocks: &ProtectedBlocks,
+    post: &str,
+    at: &[RangeInclusive<usize>],
+) -> bool {
     match ProtectedBlocks::parse(post) {
-        Ok(after) => after.texts(post) == blocks.texts(base),
+        Ok(after) => after.0 == at && after.texts(post) == blocks.texts(base),
         Err(_) => false,
     }
 }
@@ -354,7 +359,7 @@ fn apply_legacy(
         Some(limit) => apply_within(live, edits, limit)?,
         None => apply(live, edits)?,
     };
-    match keeps_blocks(live, &ProtectedBlocks::default(), &applied.text) {
+    match keeps_blocks(live, &ProtectedBlocks::default(), &applied.text, &[]) {
         true => Ok(applied),
         false => Err(FitRejection::ProtectedBlocksChanged.into()),
     }
@@ -472,18 +477,20 @@ mod tests {
     fn a_postimage_keeps_the_blocks_verbatim_in_order() {
         let base = format!("a\n{START_MARKER}\nkeep\n{END_MARKER}\nb\n");
         let blocks = ProtectedBlocks::parse(&base).unwrap();
-        let keeps = |post: &str| keeps_blocks(&base, &blocks, post);
-        // Lines added around a block, or a copy of its text without markers, keep it.
-        assert!(keeps(&format!(
-            "new\na\n{START_MARKER}\nkeep\n{END_MARKER}\nkeep\nb\nmore\n"
-        )));
+        let keeps = |post: &str, at| keeps_blocks(&base, &blocks, post, &[at]);
+        // Lines added around a block, or a copy of its text without markers, keep it where
+        // the lines above it moved it.
+        let around = format!("new\na\n{START_MARKER}\nkeep\n{END_MARKER}\nkeep\nb\nmore\n");
+        assert!(keeps(&around, 2..=4));
+        assert!(!keeps(&around, 1..=3));
         // The end marker that ended the file gains a newline when an append follows.
         let at_end = format!("{START_MARKER}\nkeep\n{END_MARKER}");
         let blocks_at_end = ProtectedBlocks::parse(&at_end).unwrap();
         assert!(keeps_blocks(
             &at_end,
             &blocks_at_end,
-            &format!("{at_end}\nmore\n")
+            &format!("{at_end}\nmore\n"),
+            &[0..=2]
         ));
         // Changed, dropped, minted, or swallowed by an unclosed fence: not kept.
         for post in [
@@ -494,19 +501,21 @@ mod tests {
             format!("```\na\n{START_MARKER}\nkeep\n{END_MARKER}\nb\n"),
             format!("a\n{START_MARKER}\nkeep\n{END_MARKER}\n{START_MARKER}\n"),
         ] {
-            assert!(!keeps(&post), "{post:?}");
+            assert!(!keeps(&post, 1..=3), "{post:?}");
         }
         // A new file mints none; an example in a fence is fine.
         let none = ProtectedBlocks::default();
         assert!(!keeps_blocks(
             "",
             &none,
-            &format!("{START_MARKER}\nx\n{END_MARKER}\n")
+            &format!("{START_MARKER}\nx\n{END_MARKER}\n"),
+            &[]
         ));
         assert!(keeps_blocks(
             "",
             &none,
-            &format!("```\n{START_MARKER}\nx\n{END_MARKER}\n```\n")
+            &format!("```\n{START_MARKER}\nx\n{END_MARKER}\n```\n"),
+            &[]
         ));
     }
 
@@ -574,6 +583,32 @@ mod tests {
             changed
         );
         assert!(fit(&[append(&format!("```\n{START_MARKER}\n```"))]).is_ok());
+    }
+
+    #[test]
+    fn a_copy_of_a_block_above_a_fence_that_swallows_the_original_is_refused() {
+        let base = rules();
+        let block = format!("{START_MARKER}\nNever push to main.\n{END_MARKER}\n");
+        let edit = replace("Run `make`.\n", &format!("Run `make`.\n{block}~~~\n"));
+        assert_eq!(
+            guarded(&base).fit(TokenBudget(1_500), std::slice::from_ref(&edit)),
+            Err(FitRejection::ProtectedBlocksChanged)
+        );
+        let admission = existing(&base);
+        assert_eq!(
+            apply_admitted(Some(&base), &[edit], Admitted::Trusted(&admission)),
+            Err(ApplyRefusal::Fit {
+                rejection: FitRejection::ProtectedBlocksChanged
+            })
+        );
+        // Lines added above a block move it, and it stays kept.
+        let above = replace(
+            "Run `make`.\n",
+            "Run `make`.\nRun `make lint`.\nThen push.\n",
+        );
+        assert!(guarded(&base).fit(TokenBudget(1_500), &[above]).is_ok());
+        let dropped = replace("# Rules\nRun `make`.\n", "");
+        assert!(guarded(&base).fit(TokenBudget(1_500), &[dropped]).is_ok());
     }
 
     #[test]

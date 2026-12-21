@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import type { NocturneCuratorHostResult } from "@archestra/shared/nocturne";
 import logger from "@/logging";
@@ -696,7 +697,8 @@ function sameBinding(a: Wire.LedgerTarget, b: Wire.LedgerTarget): boolean {
   return (
     a.base_hash === b.base_hash &&
     a.binding != null &&
-    JSON.stringify(a.binding) === JSON.stringify(b.binding)
+    // A binding read back from JSONB may list its keys in another order.
+    isDeepStrictEqual(a.binding, b.binding)
   );
 }
 

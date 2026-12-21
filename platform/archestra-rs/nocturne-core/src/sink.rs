@@ -1546,11 +1546,18 @@ fn repo_file(checkout: &Checkout, rel_path: &str) -> Result<Place, Abstain> {
     }
     // A skill's markdown, its references included, is edited as the skill (D42).
     let in_skill = path.file_name().ends_with(".md") && skill_folder(checkout, &path).is_some();
-    let role = match (checkout.rule_files.contains(&path), in_skill) {
-        (true, _) => TargetRole::RepoRuleFile,
-        (false, true) if path.file_name() == "SKILL.md" => TargetRole::ExistingSkill,
-        (false, true) => TargetRole::SkillReference,
-        (false, false) => TargetRole::RepoFile,
+    // A `SKILL.md` that links to a file elsewhere loads that file as the skill: whatever its
+    // own name, it is the skill's, capped and protected as one.
+    let linked_skill = checkout
+        .symlinks
+        .keys()
+        .any(|alias| alias.file_name() == "SKILL.md" && physical(checkout, alias.clone()) == path);
+    let role = match (checkout.rule_files.contains(&path), in_skill, linked_skill) {
+        (true, _, _) => TargetRole::RepoRuleFile,
+        (false, true, _) if path.file_name() == "SKILL.md" => TargetRole::ExistingSkill,
+        (false, _, true) => TargetRole::ExistingSkill,
+        (false, true, false) => TargetRole::SkillReference,
+        (false, false, false) => TargetRole::RepoFile,
     };
     Ok(Place::repo(checkout, path, role))
 }
@@ -3651,6 +3658,39 @@ mod tests {
             ),
             Err(Rejected::StaleBase)
         );
+    }
+
+    #[test]
+    fn a_file_a_skill_md_links_to_is_the_skill() {
+        let mut ctx = ctx();
+        let checkout = ctx.checkout.as_mut().unwrap();
+        checkout.files.insert(rp("docs/deploy.md"));
+        checkout
+            .symlinks
+            .insert(rp(".agents/skills/deploy/SKILL.md"), rp("docs/deploy.md"));
+        ctx.frozen.push(frozen("docs/deploy.md", &guarded_agents()));
+        let cited = keys(&["a1", "a2", "b1"]);
+        for name in ["docs/deploy.md", ".agents/skills/deploy/SKILL.md"] {
+            let r = resolve(
+                &repo_file(name),
+                &cited,
+                &SinkLedger::default(),
+                &ctx,
+                hosted(),
+            )
+            .unwrap();
+            assert_eq!(r.role, TargetRole::ExistingSkill, "{name}");
+            assert!(
+                matches!(
+                    r.protection,
+                    Some(Protection::Known {
+                        blocks: Some(_),
+                        ..
+                    })
+                ),
+                "{name}"
+            );
+        }
     }
 
     #[test]

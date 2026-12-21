@@ -8,7 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use nocturne_core::fit::{self, FitRejection};
-use nocturne_core::protect::{Admission, Admitted, ApplyRefusal, Readmit, apply_admitted};
+use nocturne_core::protect::{
+    Admission, Admitted, AdmittedBase, ApplyRefusal, Readmit, apply_admitted,
+};
 use serde::Deserialize;
 
 /// A proposal as `GET /api/nocturne-device/proposals` gives it, or a team one
@@ -130,6 +132,8 @@ pub(crate) enum ChangeError {
         edit: usize,
         count: usize,
     },
+    #[error("{0} changed while the change was being written, so it is left as it is.")]
+    ChangedMeanwhile(String),
     #[error("the change to {target} does not fit the file as it is now: {rejection}")]
     Rejected {
         target: String,
@@ -206,6 +210,17 @@ fn plan_at(path: &Path, proposal: &Proposal, strict: bool) -> Result<Vec<Write>,
         Some(text) => text,
         // A rule file a person does not have starts empty. A skill does not:
         // a few changed lines of one are no skill.
+        // A file admitted as there and gone since is not made again from nothing.
+        None if matches!(
+            proposal.admission.as_ref().map(|a| &a.base),
+            Some(AdmittedBase::Existing { .. })
+        ) =>
+        {
+            return Err(ChangeError::Readmit {
+                target: proposal.target.clone(),
+                reason: Readmit::BaseMissing,
+            });
+        }
         None if new_skill
             || proposal.change_kind == "rule"
             || proposal.edits.iter().all(|edit| edit.old.is_empty()) =>
@@ -444,6 +459,41 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_file_admitted_as_there_and_gone_since_is_not_made_again() {
+        let change = Proposal {
+            admission: admitted(nocturne_core::protect::AdmittedBase::Existing {
+                blocks: None,
+                allowed_growth_tokens: 100,
+            }),
+            ..proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")])
+        };
+        let empty = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            plan(empty.path(), &change),
+            Err(ChangeError::Readmit {
+                reason: Readmit::BaseMissing,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_file_changed_after_the_plan_is_left_as_it_is() {
+        let home = home_with("- Be brief.\n");
+        let change = proposal("rule", "~/.claude/CLAUDE.md", &[("", "- Ask first.")]);
+        let writes = plan(home.path(), &change).unwrap();
+        let file = home.path().join(".claude/CLAUDE.md");
+        let edited = format!(
+            "- Be brief.\n{}\n- Mine.\n{}\n",
+            nocturne_core::protect::START_MARKER,
+            nocturne_core::protect::END_MARKER
+        );
+        fs::write(&file, &edited).unwrap();
+        assert!(crate::nocturne::write_with_history(home.path(), &change, &writes).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
     }
 
     #[test]

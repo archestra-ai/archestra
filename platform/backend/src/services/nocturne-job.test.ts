@@ -2269,6 +2269,136 @@ describe("handleNocturneRun", () => {
     expect(model.grouper()).toHaveLength(2);
   });
 
+  test("two lanes of one repository that each made an insight of the same problem end as one insight, with the entries and quotes of both and the merged description", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, 121);
+    await embeddingTopics(world, { makeSecret, makeLlmProviderApiKey });
+    const consolidations: string[] = [];
+    serveModel(
+      (prompt, model) => {
+        if (model !== GROUPER_MODEL) return undefined;
+        if (prompt.startsWith("INSIGHTS:\n")) {
+          consolidations.push(prompt);
+          return JSON.stringify({
+            merges: [
+              { keep: "C1", drop: "C2", description: "Both steps flake." },
+            ],
+          });
+        }
+        const shown = prompt.slice(prompt.indexOf("\n\nNEW:\n"));
+        const ids = [...shown.matchAll(/m\d{7}:p0/g)].map(([id]) => id);
+        return JSON.stringify({
+          new: [
+            {
+              kind: "problem",
+              what: `A step is flaky (${ids.length})`,
+              description: `Seen ${ids.length} times.`,
+              ids,
+              quotes: ids.slice(0, 2),
+            },
+          ],
+        });
+      },
+      () => [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(consolidations).toHaveLength(1);
+    // The two insights are listed in the order of their ids, which the run made.
+    expect(
+      consolidations[0]
+        .split("\n")
+        .map((line) => line.replace(/^- C\d/, "- C#"))
+        .sort(),
+    ).toEqual(
+      [
+        "INSIGHTS:",
+        `- C# [new] (problem, repo=${CANONICAL}, 61 entries): A step is flaky (61)`,
+        `- C# [new] (problem, repo=${CANONICAL}, 60 entries): A step is flaky (60)`,
+        "  description: Seen 61 times.",
+        "  description: Seen 60 times.",
+      ].sort(),
+    );
+    const insights = await db.select().from(schema.nocturneInsightsTable);
+    expect(insights).toHaveLength(1);
+    expect(insights[0].description).toBe("Both steps flake.");
+    // The kept insight's two quotes, then the dropped one's up to three.
+    expect(insights[0].quotes).toHaveLength(3);
+    expect(
+      await db.select().from(schema.nocturneInsightEntriesTable),
+    ).toHaveLength(121);
+  });
+
+  test("an entry an earlier run went through and left in no insight is shown to the next run as earlier, not as new", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+    await world.run();
+    await fourthSession(world);
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    const second = await world.run();
+
+    expect(await runRow(second)).toMatchObject({ status: "done" });
+    const [prompt] = model.grouper();
+    const [earlier, unseen] = prompt
+      .slice(prompt.indexOf("EARLIER, IN NONE:\n"))
+      .split("\n\nNEW:\n");
+    expect(earlier.match(/\w{8}:p0/g)).toEqual(ENTRIES.slice(0, 3));
+    expect(unseen.match(/\w{8}:p0/g)).toEqual(["dddd4444:p0"]);
+  });
+
+  test.for([
+    {
+      first: "length",
+      error:
+        /^The model answer to grouper:\S+ failed twice \(first hitting the output token limit, then with no JSON object\)$/,
+    },
+    {
+      first: "no_json",
+      error:
+        /^The model answer to grouper:\S+ failed twice \(first with no JSON object, then hitting the output token limit\)$/,
+    },
+    {
+      first: "length_twice",
+      error:
+        /^The model answered grouper:\S+ twice hitting the output token limit$/,
+    },
+  ] as const)(
+    "a Grouper answer is asked once more after a cut or JSON-less one, and a second bad answer fails the run saying both ($first)",
+    async ({ first, error }, { world }) => {
+      await threeSessions(world);
+      let asked = 0;
+      server.use(
+        http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+          if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+          const cut =
+            first === "length_twice" || (first === "length") === (asked === 0);
+          asked++;
+          const answer = (await completion(
+            cut ? GROUPED : "I would rather not.",
+          ).json()) as { choices: Array<{ finish_reason: string }> };
+          if (cut) answer.choices[0].finish_reason = "length";
+          return HttpResponse.json(answer);
+        }),
+      );
+
+      const id = await world.run();
+
+      expect(await runRow(id)).toMatchObject({ status: "failed", error });
+      expect(asked).toBe(2);
+      expect(await db.select().from(schema.nocturneInsightsTable)).toEqual([]);
+    },
+  );
+
   test("an entry whose record is taken back while an earlier batch is embedded is not sent to embed", async ({
     world,
     makeSecret,

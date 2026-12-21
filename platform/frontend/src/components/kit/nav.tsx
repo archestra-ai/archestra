@@ -11,8 +11,11 @@ import { cn } from "@/lib/utils/tailwind";
  * The app sidebar's lists: `NavList` of `NavRow`s, set apart by `NavLabel`s.
  *
  * Every row is 32px, 14px text with a 16px outline icon, 4px apart. The
- * current one has the grey fill and medium weight; nothing else has a fill,
- * a border or a box. Space separates groups, never a line: 16px above a
+ * current page has the grey fill and medium weight; nothing else has a fill,
+ * a border or a box, so the sidebar shows exactly one filled row. An area row
+ * (`variant="area"`: New chat, Studio, Settings) switches lists rather than
+ * opening a page: the current area is strong and medium without a fill, the
+ * others muted. Space separates groups, never a line: 16px above a
  * label, 4px below it. "Beta" and a status are muted 12px text after the
  * name, never a pill; a count is a muted number with a tooltip saying what it
  * counts.
@@ -50,6 +53,7 @@ function NavProvider({
 function NavList({ className, ...props }: React.ComponentProps<"ul">) {
   return (
     <ul
+      data-kit
       data-slot="nav-list"
       className={cn("flex w-full min-w-0 flex-col gap-1", className)}
       {...props}
@@ -82,7 +86,15 @@ function NavLabel({
 
 /** The row's look, shared by links and buttons. */
 const ROW_CLASS =
-  "peer/menu-button relative flex h-8 w-full min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm text-sidebar-foreground outline-hidden ring-sidebar-ring transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>svg]:size-4 [&>svg]:shrink-0";
+  "peer/menu-button relative flex h-8 w-full min-w-0 items-center gap-2 overflow-hidden rounded-md px-2 text-left text-sm outline-hidden ring-sidebar-ring transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-inset group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! [&>svg]:size-4 [&>svg]:shrink-0";
+
+/** A page row: the current one gets the fill. */
+const PAGE_ROW_CLASS =
+  "text-sidebar-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground";
+
+/** An area row: the current one is strong and medium, never filled. */
+const AREA_ROW_CLASS =
+  "text-muted-foreground data-[active=true]:font-medium data-[active=true]:text-strong";
 
 type NavRowProps = {
   icon: LucideIcon | React.ComponentType<{ className?: string }>;
@@ -90,8 +102,17 @@ type NavRowProps = {
   /** A link when set; otherwise a button that runs `onClick`. */
   href?: string;
   onClick?: (event: React.MouseEvent<HTMLElement>) => void;
-  /** Where the reader is: the grey fill and medium weight. */
+  /**
+   * Where the reader is: a page row gets the grey fill and medium weight, an
+   * area row strong text and medium weight.
+   */
   active?: boolean;
+  /**
+   * "area" for a row that switches the list below (New chat, Studio,
+   * Settings): muted at rest, strong without a fill when current. Keeps the
+   * fill for the one current page.
+   */
+  variant?: "page" | "area";
   /** `aria-current` when active: "page" for a page, "true" for an area. */
   current?: "page" | "true";
   /** Muted 12px text after the name: "Beta", a channel's status. */
@@ -122,6 +143,7 @@ function NavRow({
   href,
   onClick,
   active = false,
+  variant = "page",
   current = "page",
   note,
   noteTooltip,
@@ -158,8 +180,12 @@ function NavRow({
     ...rest,
     "data-sidebar": "menu-button",
     "data-active": active,
+    "data-variant": variant,
     "aria-current": active ? current : undefined,
-    className: ROW_CLASS,
+    className: cn(
+      ROW_CLASS,
+      variant === "area" ? AREA_ROW_CLASS : PAGE_ROW_CLASS,
+    ),
     onClick: (event: React.MouseEvent<HTMLElement>) => {
       onClick?.(event);
       if (!event.defaultPrevented && !keepOpen) onNavigate?.();
@@ -178,6 +204,7 @@ function NavRow({
   );
   return (
     <li
+      data-kit
       data-slot="nav-row"
       className={cn(
         "group/menu-item relative",

@@ -335,6 +335,11 @@ export function FinishSetupHost() {
   ) : null;
 }
 
+/** Opens the Finish setup wizard on `pieces`, in the page's `FinishSetupHost`. */
+export function openFinishSetup(pieces: FinishSetupPieces) {
+  openWizard.set(pieces);
+}
+
 /** The open wizard's pieces as they were when it opened; null while closed. */
 const openWizard = (() => {
   let pieces: FinishSetupPieces | null = null;

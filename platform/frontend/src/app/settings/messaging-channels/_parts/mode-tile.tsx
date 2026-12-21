@@ -1,6 +1,9 @@
 import { CheckCircle2, type LucideIcon } from "lucide-react";
+import { PlainButton } from "@/components/kit/button";
+import { Chip } from "@/components/kit/chip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { cn } from "@/lib/utils/tailwind";
+import { useChannelVariant } from "./channel-variant.context";
 
 /**
  * Selectable tile for choosing a connection/reachability mode in trigger
@@ -21,6 +24,27 @@ export function ModeTile({
   badge?: string;
   description: React.ReactNode;
 }) {
+  if (useChannelVariant() === "kit") {
+    // The kit's choice card: the chosen one has the selected border.
+    return (
+      <PlainButton
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        className={cn(
+          "flex flex-col items-start gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted motion-reduce:transition-none",
+          selected && "border-selected ring-1 ring-selected hover:bg-card",
+        )}
+      >
+        <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium text-strong">
+          <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          {title}
+          {badge && <Chip tone="muted">{badge}</Chip>}
+        </span>
+        <span className="text-xs text-muted-foreground">{description}</span>
+      </PlainButton>
+    );
+  }
   return (
     <UnstyledButton
       type="button"

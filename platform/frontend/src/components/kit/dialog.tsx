@@ -44,9 +44,10 @@ type DialogProps = {
 
 /**
  * The kit's modal dialog: title, optional description, body, footer.
- * Always controlled (`open` / `onOpenChange`). With a body, the header and
- * footer are ruled off from it; without one, title, description and actions
- * sit together as one block, as a confirmation does.
+ * Always controlled (`open` / `onOpenChange`). Space, not rules, sets the
+ * header and footer apart from the body: 16px each side. Without a body,
+ * title, description and actions sit together as one block, as a
+ * confirmation does.
  *
  * The look is the app's current dialog, title at the type scale's 18px; the
  * surface (border, shadow, motion) changes here and nowhere else.
@@ -71,20 +72,22 @@ function Dialog({
 
   const body = hasBody && (
     <div
+      data-kit
       data-slot="dialog-body"
-      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4"
+      // 4px top and bottom keep a first or last control's focus ring inside
+      // the scroll box; the header and footer bring the other 12px.
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-1"
     >
       {children}
     </div>
   );
   const actions = footer && (
     <div
+      data-kit
       data-slot="dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 px-4 sm:flex-row sm:justify-end",
-        hasBody
-          ? "border-t py-3 shadow-[0_-12px_24px_-24px] shadow-black/20"
-          : "py-4",
+        "flex flex-col-reverse gap-2 px-4 pb-4 sm:flex-row sm:justify-end",
+        hasBody ? "pt-3" : "pt-4",
       )}
     >
       {footer}
@@ -95,10 +98,12 @@ function Dialog({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
+          data-kit
           data-slot="dialog-overlay"
           className="fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
         />
         <DialogPrimitive.Content
+          data-kit
           data-slot="dialog"
           // Without a description Radix warns unless this is explicitly unset.
           {...(description ? {} : { "aria-describedby": undefined })}
@@ -120,10 +125,11 @@ function Dialog({
           )}
         >
           <div
+            data-kit
             data-slot="dialog-header"
             className={cn(
               "flex flex-col gap-2 p-4",
-              hasBody && "border-b",
+              hasBody && "pb-3",
               !hasBody && footer && "pb-0",
               !hideClose && "pr-12",
             )}
@@ -160,6 +166,7 @@ function Dialog({
           )}
           {!hideClose && (
             <DialogPrimitive.Close
+              data-kit
               data-slot="dialog-close"
               className="absolute top-3 right-3 rounded-xs p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden [&_svg]:size-4"
             >

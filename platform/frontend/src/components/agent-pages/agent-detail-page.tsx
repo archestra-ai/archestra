@@ -28,7 +28,6 @@ import { AgentRuntimeAccountRow } from "@/components/agent-runtime-account-row";
 import { AgentRuntimeCredentialsDeepLink } from "@/components/agent-runtime-credentials-dialog";
 import { AgentSavedSetupBanner } from "@/components/agent-saved-setup-banner";
 import { AgentVersionHistoryDialog } from "@/components/agent-version-history-dialog";
-import { AudienceChip } from "@/components/audience-chip";
 import { BuiltInAgentBadge } from "@/components/built-in-agent-badge";
 import { ButtonWithTooltip } from "@/components/button-with-tooltip";
 import { AgentRuntimeBadge } from "@/components/chat/runtime-capable-indicator";
@@ -36,11 +35,12 @@ import { CloneAgentDialog } from "@/components/clone-agent-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { KebabItem } from "@/components/kebab-item";
+import { AudienceChip } from "@/components/kit/access/audience-chip";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import { AgentSchedulesSection } from "@/components/scheduled-tasks/agent-schedules-section";
 import { StandardDialog } from "@/components/standard-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -564,8 +564,6 @@ function AgentDetails({
     showPermissions && kind === "mcp_gateway" && activeFormGroups.length > 0;
   const permissionsBlock = (
     <ResourcePermissions
-      embedded
-      standalone
       resource={permissionResource}
       scope={agent.id}
       onDirtyChange={setPermissionsDirty}

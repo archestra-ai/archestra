@@ -40,10 +40,14 @@ import {
 import { RecordStepper } from "@/components/kit/record-stepper";
 import { SaveBar } from "@/components/kit/save-bar";
 import { SectionStack } from "@/components/kit/section";
+import { SetupSteps } from "@/components/kit/setup-steps";
 import { Tooltip } from "@/components/kit/tooltip";
 import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import Link from "@/components/link";
-import { AUTO_ROUTER_NAME } from "@/lib/auto-router-name";
+import {
+  AUTO_ROUTER_NAME,
+  AUTO_ROUTER_NAME_PREFIX,
+} from "@/lib/auto-router-name";
 import {
   type AutoRouter,
   type AutoRoutingState,
@@ -79,6 +83,7 @@ import {
   MODELS_SECTION_ID,
   ModelsSection,
 } from "./router-sections";
+import { routerSetupSteps } from "./router-setup";
 import { STATUS_CHIP, usageChip, usageSentence } from "./router-words";
 import { StateNotices } from "./state-notices";
 import { useTierOptions } from "./use-router-options";
@@ -391,11 +396,17 @@ export function RouterPage({
             canUpdate ? (
               <TitleInput
                 ref={nameInput}
-                prefix="auto:"
+                // A saved router left without a suffix is named `auto`: the
+                // title reads that, not an example name.
+                prefix={
+                  isNew || draft.nameSuffix
+                    ? AUTO_ROUTER_NAME_PREFIX
+                    : AUTO_ROUTER_NAME
+                }
                 mono
                 value={draft.nameSuffix}
                 onChange={(nameSuffix) => update({ nameSuffix })}
-                placeholder="support"
+                placeholder={isNew ? "support" : ""}
                 invalid={!!shownNameError}
               />
             ) : (
@@ -414,7 +425,7 @@ export function RouterPage({
                 : "The model name clients request: lowercase letters, numbers, dots, dashes and underscores."
               : undefined
           }
-          chips={router && <RouterChips router={router} draft={draft} />}
+          chips={router && <RouterChips router={router} />}
         />
 
         {router ? (
@@ -495,12 +506,13 @@ function SavedRouterBody({
   const pastSessionsUnused = !showPastSessions && router.learnFromPastSessions;
   // Owned here, so the dialog outlives the notice action that opened it.
   const [scoring, setScoring] = useState(false);
+  const setupSteps = routerSetupSteps({ router, canUpdate, onChooseModels });
   const routerTab = (
     <SectionStack>
+      <SetupSteps steps={setupSteps} />
       <StateNotices
         settings={router}
         canUpdate={canUpdate}
-        onChooseModels={onChooseModels}
         onScore={() => setScoring(true)}
       />
       {isAutoRoutingSetUp(router) && <PlanSection settings={router} />}
@@ -530,13 +542,7 @@ function SavedRouterBody({
 }
 
 /** The router's facts under its name: status, who uses it, its plan's date. */
-function RouterChips({
-  router,
-  draft,
-}: {
-  router: AutoRouter;
-  draft: RouterDraft;
-}) {
+function RouterChips({ router }: { router: AutoRouter }) {
   const status = routerStatus(router);
   const { data: plan } = useActivePlan(router);
   const history = plan ? parseFittedHistory(plan.diagnostics) : null;
@@ -563,11 +569,6 @@ function RouterChips({
         ) : (
           <Chip icon={<CalendarClock aria-hidden />}>{planUpdated}</Chip>
         ))}
-      {!draft.nameSuffix.trim() && (
-        <Chip>
-          Requested as <span className="font-mono">{AUTO_ROUTER_NAME}</span>
-        </Chip>
-      )}
     </>
   );
 }

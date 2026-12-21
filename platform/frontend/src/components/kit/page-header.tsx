@@ -64,8 +64,10 @@ export function PageBar({
       {/* The site announcement, on the bar's 16px edges: 24px above it,
           16px to the title (4px here plus the row's 12px above the title). */}
       <SiteAnnouncementSlot className="px-4 pt-6 pb-1" />
-      <div className="flex h-14 items-center gap-4 px-4">
-        <div className="flex min-w-0 flex-1 items-center gap-4">
+      {/* 56px tall; on a screen too narrow for the title and the actions
+          together, the actions wrap onto a row of their own. */}
+      <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+        <div className="flex min-w-0 flex-[1_1_auto] items-center gap-4">
           {title && (
             <h1 className="shrink-0 truncate text-2xl leading-8 font-medium text-strong">
               {title}
@@ -85,7 +87,7 @@ export function PageBar({
           {tabs && tabs.items.length > 1 && <PageTabs {...tabs} />}
         </div>
         {(actions || oldPage) && (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
             {oldPage && (
               <Button variant="ghost" size="sm" asChild>
                 <Link href={`${oldPage}?${OLD_PAGE_PARAM}`}>Old page</Link>
@@ -197,7 +199,9 @@ export function PageTitle({
  *
  * `prefix` is fixed muted text before the name that can't be typed over,
  * such as "auto:" before an auto router's name; `mono` sets the name in code
- * type, for names that are identifiers.
+ * type, for names that are identifiers. With nothing typed and no
+ * placeholder, the prefix is the whole name ("auto"), so it reads as the
+ * title in strong text instead of muted.
  */
 export function TitleInput({
   id,
@@ -234,7 +238,8 @@ export function TitleInput({
           <span
             aria-hidden
             className={cn(
-              "shrink-0 text-2xl leading-8 font-medium whitespace-pre text-muted-foreground",
+              "shrink-0 text-2xl leading-8 font-medium whitespace-pre",
+              !value && !placeholder ? "text-strong" : "text-muted-foreground",
               mono && "font-mono",
             )}
           >

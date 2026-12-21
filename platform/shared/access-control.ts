@@ -652,13 +652,14 @@ export const requiredEndpointPermissionsMap: Partial<
   // skill admin) are conditional on what the setup includes and enforced in
   // the route handler.
   [RouteId.StartClientConnection]: {},
-  [RouteId.PollClientConnection]: {},
+  [RouteId.ExchangeClientConnectionCode]: {},
+  [RouteId.RetiredClientConnectionPoll]: {},
   // Any signed-in user may review a request and approve their own setup.
   // The decision service verifies setup ownership and revalidates its scope.
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
-  // Public calls of the `archestra` program, authenticated by a ticket, the
-  // device code, a setup's legacy token or the CLI grant's connect token.
+  // Public calls of the `archestra` program, authenticated by an authorization
+  // code with its PKCE verifier, a ticket, the device code, a setup's legacy token or the CLI grant's connect token.
   [RouteId.RedeemClientConnectionGrant]: {},
   [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
@@ -681,12 +682,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
   [RouteId.PutDreamerDeviceUndo]: {},
-  // Desktop devices. The tunnel client's own calls are public: sign-in start and
-  // poll carry a polling proof, the program download and its install scripts
-  // are not secret, and the tunnel endpoints authenticate with the device key.
-  [RouteId.StartDesktopDeviceSignIn]: {},
+  // Desktop devices. The program's own calls are public: registering the
+  // device carries a connect token of its CLI grant, the program download and
+  // its install scripts are not secret, and the tunnel endpoints authenticate
+  // with the device key or a connect token of the grant.
   [RouteId.RegisterDesktopDeviceWithGrant]: {},
-  [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},
   [RouteId.GetArchestraCliInfo]: {},
@@ -702,11 +702,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},
   [RouteId.DeleteDesktopTunnel]: {},
-  // Any signed-in user may approve a sign-in for, see, and remove their own device.
-  [RouteId.GetDesktopDeviceSignIn]: {},
-  [RouteId.DecideDesktopDeviceSignIn]: {},
+  // Any signed-in user may get a setup code for, see, and remove their own device.
   [RouteId.CreateDesktopDeviceSetupCode]: {},
-  [RouteId.GetDesktopDeviceSetupSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignIn]: {},
+  [RouteId.RetiredDesktopDeviceSignInPoll]: {},
   [RouteId.GetDesktopDevices]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},
@@ -2444,6 +2443,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   // The file workspace over the same policy; not linked from the navigation.
   "/openappa/policy/workspace": { guardrailsPolicy: ["read"] },
   "/openappa/batteries": { guardrailsPolicy: ["read"] },
+  // One MCP server's tools and the rules that judge them (`/next` only).
+  "/openappa/servers/[id]": { guardrailsPolicy: ["read"] },
 
   // Logs
   // One timeline for every log type: each type's own `read` opens it
@@ -2492,6 +2493,8 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/messaging-channels/email": { organizationSettings: ["read"] },
   "/settings/apps": { organizationSettings: ["read"] },
   "/settings/environments": { environment: ["update"] },
+  // An environment's page and the New page (`/next` only).
+  "/settings/environments/[id]": { environment: ["update"] },
   "/settings/knowledge": { organizationSettings: ["read"] },
   "/settings/files": { organizationSettings: ["read"] },
   "/settings/users": { member: ["read"] },
@@ -2506,9 +2509,21 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/settings/identity-providers/workload-identity": {
     identityProvider: ["read"],
   },
+  // A provider's own page (`/next` only): a sign-in provider by its slot
+  // ("okta"), a workload identity provider by id or `new`.
+  "/settings/identity-providers/[provider]": { identityProvider: ["read"] },
+  "/settings/identity-providers/workload-identity/new": {
+    identityProvider: ["create"],
+  },
+  "/settings/identity-providers/workload-identity/[id]": {
+    identityProvider: ["read"],
+  },
   "/settings/secrets": { organizationSettings: ["read"] },
   "/settings/credentials": { credential: ["read"] },
   "/settings/blob-providers": { organizationSettings: ["read"] },
+  // A blob provider's own page (`/next` only).
+  "/settings/blob-providers/new": { organizationSettings: ["update"] },
+  "/settings/blob-providers/[id]": { organizationSettings: ["read"] },
   "/settings/guardrails": { organizationSettings: ["read"] },
   "/settings/appearance": { organizationSettings: ["read"] },
   "/settings/appearance/[section]": { organizationSettings: ["read"] },

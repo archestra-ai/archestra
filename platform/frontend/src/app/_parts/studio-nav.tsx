@@ -1,23 +1,19 @@
 "use client";
 
-import type { DocumentBoot } from "@archestra/shared/document-boot";
 import {
   AppWindow,
   Bot,
   Boxes,
   CircleDollarSign,
   DoorOpen,
-  FileText,
   FolderKanban,
   Gauge,
-  KeyRound,
   Layers,
   Library,
   type LucideIcon,
   MessageCircle,
   MessagesSquare,
   Network,
-  Plug,
   Puzzle,
   Route,
   Settings,
@@ -32,6 +28,8 @@ import { OpenAppaIcon } from "@/components/openappa-icon";
 import type { NavDotKey } from "@/lib/onboarding/nav-onboarding";
 import { GUARDRAILS_BETA_TOOLTIP } from "@/lib/openappa-maturity";
 import { ConnectNavIcon } from "./connect-nav-icon";
+import { getCostControlsNavigationUrl } from "./costs-navigation";
+import { getModelProvidersNavigationUrl } from "./model-providers-navigation";
 
 /**
  * What the product's navigation is, separately from any one thing that draws
@@ -44,7 +42,6 @@ import { ConnectNavIcon } from "./connect-nav-icon";
  */
 
 const AUTO_ROUTING_URL = "/llm/auto-routing";
-const VIRTUAL_KEYS_URL = "/llm/proxy/virtual-keys";
 
 export interface NavSubItem {
   title: string;
@@ -125,19 +122,6 @@ export function isNavItemPermitted(
   return permissionMap[item.url] ?? true;
 }
 
-/**
- * Whether the deployment turns on the page an item opens. Rooms exist only
- * where the deployment turns them on, so elsewhere their rows are not offered
- * at all.
- */
-export function isNavItemTurnedOn(
-  item: NavItem,
-  env: DocumentBoot["env"],
-): boolean {
-  if (item.url === "/rooms") return env.roomsEnabled === true;
-  return true;
-}
-
 // Items of the Chats tab (flat list above Recents)
 export const chatsNavItems: NavItem[] = [
   {
@@ -214,6 +198,14 @@ export const contentNavGroups: NavGroup[] = [
         icon: Puzzle,
         customIsActive: (pathname: string) => pathname.startsWith("/plugins"),
       },
+      {
+        // Knowledge Bases, Connectors and Files share a tab bar
+        // (KnowledgePageLayout), so one row covers all three.
+        title: "Knowledge Base",
+        url: "/knowledge/knowledge-bases",
+        icon: Library,
+        customIsActive: (pathname: string) => pathname.startsWith("/knowledge"),
+      },
     ],
   },
   {
@@ -260,18 +252,9 @@ export const contentNavGroups: NavGroup[] = [
         title: "LLM Proxy",
         url: "/llm/proxy",
         icon: Network,
+        // Virtual keys live on the LLM Proxy page, so their pages select it.
         customIsActive: (pathname: string) =>
-          pathname === "/llm/proxy" ||
-          (pathname.startsWith("/llm/proxy/") &&
-            !pathname.startsWith(VIRTUAL_KEYS_URL)),
-      },
-      {
-        title: "Virtual keys",
-        url: VIRTUAL_KEYS_URL,
-        icon: KeyRound,
-        customIsActive: (pathname: string) =>
-          pathname.startsWith(VIRTUAL_KEYS_URL),
-        nested: true,
+          pathname === "/llm/proxy" || pathname.startsWith("/llm/proxy/"),
       },
       {
         title: "Model pools",
@@ -309,37 +292,6 @@ export const contentNavGroups: NavGroup[] = [
     ],
   },
   {
-    id: "knowledge",
-    label: "Knowledge",
-    // Three tabs of one page, each a row of its own so each is one click away.
-    items: [
-      {
-        title: "Connectors",
-        url: "/knowledge/connectors",
-        icon: Plug,
-        tooltipLabel: "Knowledge connectors",
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/connectors"),
-      },
-      {
-        title: "Files",
-        url: "/knowledge/files",
-        icon: FileText,
-        tooltipLabel: "Knowledge files",
-        customIsActive: (pathname: string) =>
-          pathname.startsWith("/knowledge/files"),
-      },
-      {
-        title: "Knowledge bases",
-        url: "/knowledge/knowledge-bases",
-        icon: Library,
-        customIsActive: (pathname: string) =>
-          pathname === "/knowledge" ||
-          pathname.startsWith("/knowledge/knowledge-bases"),
-      },
-    ],
-  },
-  {
     // Looking back at what happened: what was used and what it cost, and
     // every event.
     id: "insights",
@@ -362,8 +314,6 @@ export const contentNavGroups: NavGroup[] = [
           pathname.startsWith("/consults/logs"),
       },
       {
-        // Shown only where the deployment turns dreamer on
-        // (`isNavItemTurnedOn`).
         title: "Nocturne",
         url: "/dreamer",
         icon: NocturneSpinningIcon,
@@ -402,3 +352,27 @@ const LLM_PROXY_PAGE_PREFIXES = [
   "/llm/limits",
   "/llm/cost-exports",
 ];
+
+/**
+ * Rows whose first page depends on what the reader may open: they go
+ * straight to it rather than through a landing page that forwards.
+ */
+export function withLandingUrl(
+  item: NavItem,
+  permissionMap: Record<string, boolean>,
+): NavItem {
+  if (item.url === "/openappa" && !permissionMap["/openappa"]) {
+    // Without the Overview, the item opens what the reader has: Yells, or the
+    // Policy page for their MCP servers' rules.
+    return { ...item, url: "/openappa/policy" };
+  }
+  if (item.url === "/llm/model-providers") {
+    return { ...item, url: getModelProvidersNavigationUrl(permissionMap) };
+  }
+  // Cost management is one row over two pages: a reader who may read exports
+  // but not limits would otherwise land on a page they cannot see.
+  if (item.url === "/llm/limits") {
+    return { ...item, url: getCostControlsNavigationUrl(permissionMap) };
+  }
+  return item;
+}

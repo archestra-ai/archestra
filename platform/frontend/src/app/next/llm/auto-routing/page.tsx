@@ -24,6 +24,7 @@ import {
 import { Notice } from "@/components/kit/notice";
 import { PAGE_COLUMN_CLASS, PageBar } from "@/components/kit/page-header";
 import { Pagination } from "@/components/kit/pagination";
+import { SetupSteps, setupOpen } from "@/components/kit/setup-steps";
 import { Skeleton } from "@/components/kit/skeleton";
 import {
   TABLE_ROW_ACTION_CLASS,
@@ -49,6 +50,7 @@ import { getFrontendDocsUrl, getVisibleDocsUrl } from "@/lib/docs/docs";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { cn } from "@/lib/utils/tailwind";
 import { routerHref, useRememberRouterOrder } from "./_parts/list-order";
+import { firstRouterSetupSteps } from "./_parts/router-setup";
 import {
   budgetLabel,
   STATUS_CHIP,
@@ -108,15 +110,22 @@ export default function NextAutoRoutersPage() {
 
   // The organization switch: from any router, or asked for when there is none.
   const listedNone = query.isSuccess && routers.length === 0;
-  const { data: autoRoutingState } = useAutoRoutingState({
-    enabled: listedNone,
-  });
+  const { data: autoRoutingState, isPending: statePending } =
+    useAutoRoutingState({
+      enabled: listedNone,
+    });
   const organizationOff = listedNone
     ? autoRoutingState?.enabled === false
     : routers.length > 0 && !routers[0].enabled;
   // Nothing to list and nothing searched: the page explains auto routing
-  // instead of showing an empty table.
+  // instead of showing an empty table, or, for whoever can create a router,
+  // lists the setup left before the first one routes.
   const isFirstUse = listedNone && !filtered;
+  // While the answers load the page waits, so the empty state doesn't flash.
+  const setupSteps =
+    isFirstUse && canUpdate === true && autoRoutingState
+      ? firstRouterSetupSteps(autoRoutingState)
+      : null;
   const docsUrl = getVisibleDocsUrl(
     getFrontendDocsUrl(DocsPage.PlatformLlmProxyAutoRouting),
   );
@@ -166,7 +175,11 @@ export default function NextAutoRoutersPage() {
                 </Button>
               </Tooltip>
             )}
-            <CreateButton canCreate={canUpdate} pending={permissionPending} />
+            <CreateButton
+              canCreate={canUpdate}
+              pending={permissionPending}
+              variant={setupOpen(setupSteps) ? "secondary" : "primary"}
+            />
           </>
         }
       />
@@ -177,7 +190,7 @@ export default function NextAutoRoutersPage() {
           "flex min-h-0 flex-1 flex-col gap-3 pt-8",
         )}
       >
-        {organizationOff && (
+        {organizationOff && !setupSteps && (
           <Notice tone="warning" title="Auto routing is off">
             No router is offered or answers requests until it is turned on in{" "}
             <Link
@@ -196,7 +209,11 @@ export default function NextAutoRoutersPage() {
             error={query.error}
             onRetry={() => void query.refetch()}
           />
-        ) : isFirstUse ? (
+        ) : setupSteps ? (
+          <SetupSteps steps={setupSteps} />
+        ) : isFirstUse &&
+          canUpdate !== false &&
+          statePending ? null : isFirstUse ? (
           <EmptyCard
             icon={Shuffle}
             title="Send each session to the right model"
@@ -317,9 +334,12 @@ export default function NextAutoRoutersPage() {
 function CreateButton({
   canCreate,
   pending,
+  variant,
 }: {
   canCreate: boolean | undefined;
   pending: boolean;
+  /** Secondary while Complete setup holds the screen's primary button. */
+  variant: "primary" | "secondary";
 }) {
   if (pending) return null;
   if (!canCreate) {
@@ -338,7 +358,7 @@ function CreateButton({
     );
   }
   return (
-    <Button variant="primary" asChild>
+    <Button variant={variant} asChild>
       <Link href={NEW_HREF}>
         <Plus />
         <span>New auto router</span>

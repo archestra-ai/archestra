@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.9](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.8...archestra-desktop-v0.5.9) (2026-12-20)
+
+
+### Features
+
+* **rooms:** turn rooms on everywhere, without ARCHESTRA_ROOMS_ENABLED ([#12727](https://github.com/archestra-ai/archestra/issues/12727)) ([9e935e5](https://github.com/archestra-ai/archestra/commit/9e935e5567f18ad21d465b216c8dd65dc3954f08))
+* **sign-in:** sign the archestra program in with no codes, with one login per computer ([#12670](https://github.com/archestra-ai/archestra/issues/12670)) ([bafda01](https://github.com/archestra-ai/archestra/commit/bafda018db95fa0b1cfaa54d1c1f700defb9b3ea))
+
+
+### Bug Fixes
+
+* **desktop:** keep tray icons and status dots visible on macOS 27 ([#12682](https://github.com/archestra-ai/archestra/issues/12682)) ([92afd0d](https://github.com/archestra-ai/archestra/commit/92afd0d7ab0fa3b436ef69eeae75a13c0bf4c2f0))
+* **desktop:** respect system default terminal across macOS, Linux, and Windows ([#12680](https://github.com/archestra-ai/archestra/issues/12680)) ([321e5ad](https://github.com/archestra-ai/archestra/commit/321e5add563e81703bd953f36cbf25011fff5459))
+
 ## [0.5.8](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.7...archestra-desktop-v0.5.8) (2026-12-19)
 
 

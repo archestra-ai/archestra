@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils/tailwind";
 export function Card({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
+      data-kit
       data-slot="card"
       className={cn("group/card rounded-lg border bg-card p-4", className)}
       {...props}

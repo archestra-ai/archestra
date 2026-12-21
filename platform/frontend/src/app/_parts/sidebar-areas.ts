@@ -80,9 +80,10 @@ const STORAGE_KEY = "archestra-sidebar-areas";
 
 const SETTINGS_PREFIXES = ["/settings"];
 
-const CHAT_PREFIXES = ["/chat", "/projects", "/apps", "/rooms", "/connection"];
+const CHAT_PREFIXES = ["/chat", "/projects", "/apps", "/rooms"];
 
 const STUDIO_PREFIXES = [
+  "/studio",
   "/agents",
   "/a2a",
   "/skills",

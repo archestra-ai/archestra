@@ -26,6 +26,7 @@ function Avatar({
 }) {
   return (
     <AvatarPrimitive.Root
+      data-kit
       data-slot="avatar"
       className={cn(
         "relative flex shrink-0 overflow-hidden rounded-full bg-muted",

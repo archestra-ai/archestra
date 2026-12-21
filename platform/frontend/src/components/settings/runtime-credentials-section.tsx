@@ -13,6 +13,7 @@ import {
   FilterSelect,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
 import {
@@ -20,7 +21,6 @@ import {
   ResourceAccessFilter,
   useResourceAccessParam,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { RuntimeCredentialActions } from "@/components/runtime-credential-actions";
 import { RuntimeCredentialConnectionDialog } from "@/components/runtime-credential-connection-dialog";
 import { RuntimeCredentialDisconnectDialog } from "@/components/runtime-credential-disconnect-dialog";

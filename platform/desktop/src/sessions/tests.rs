@@ -244,29 +244,33 @@ async fn put_setup(
     axum::Json(json!({ "missing": missing })).into_response()
 }
 
-/// A sign-in that the person approves at once.
-async fn start_sign_in(State(mock): State<Shared>) -> Response {
-    let mut mock = lock(&mock);
-    mock.sign_ins += 1;
-    let code = format!("signed-{}", mock.sign_ins);
-    mock.tokens.insert(format!("archestra_dev_{code}"));
+/// A refresh of the grant of this computer: a `connect` token.
+async fn grant_token() -> Response {
     axum::Json(json!({
-        "deviceCode": code, "userCode": "ABCD-EFGH",
-        "verificationPath": "/desktop/approve", "interval": 0.01,
+        "access_token": "cli_at_upload",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "refresh_token": "cli_rt_upload_next",
     }))
     .into_response()
 }
 
-async fn poll_sign_in() -> Response {
-    axum::Json(json!({"status": "approved", "tunnelId": "tunnel_t1"})).into_response()
+/// The link of the device with the grant. This Archestra has no connect
+/// manifest, so the device gets a key.
+async fn link_device(State(mock): State<Shared>) -> Response {
+    let mut mock = lock(&mock);
+    mock.sign_ins += 1;
+    let key = format!("archestra_dev_signed-{}", mock.sign_ins);
+    mock.tokens.insert(key.clone());
+    axum::Json(json!({ "deviceKey": key, "tunnelId": "tunnel_t1" })).into_response()
 }
 
 async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
     let mock = Shared::default();
     lock(&mock).tokens = tokens.iter().map(|token| (*token).to_owned()).collect();
     let app = Router::new()
-        .route("/api/desktop-devices/sign-in", post(start_sign_in))
-        .route("/api/desktop-devices/sign-in/poll", post(poll_sign_in))
+        .route("/api/auth/oauth2/token", post(grant_token))
+        .route("/api/desktop-devices/grant", post(link_device))
         .route("/api/session-uploads/state", get(state))
         .route("/api/session-uploads/setup", put(put_setup))
         .route(
@@ -672,6 +676,8 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
     );
     assert!(current_progress(home.path()).is_none());
 
+    // The person signed this computer in: the device links with it.
+    crate::grant::sign_in_for_tests(home.path(), &url, "ada@example.com");
     let progress = upload::run(
         home.path(),
         &home.context,
@@ -701,6 +707,7 @@ async fn a_refused_key_signs_in_again_and_keeps_the_bridge() {
     let (url, mock) = mock_archestra(&[]).await;
     let home = Home::new(&url, Some("replaced"));
     home.session("s1", "Fix the build");
+    crate::grant::sign_in_for_tests(home.path(), &url, "ada@example.com");
     let progress = upload::run(
         home.path(),
         &home.context,

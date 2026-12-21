@@ -1,6 +1,6 @@
 # /next pages: required rules
 
-Before editing anything under `app/next/`, load the `frontend-craft` skill
+Before editing anything under `app/next/`, you must use the `archcraft` skill
 and follow it. It is required, not advice: every rule in it came from a
 design review of these pages, with its reason.
 

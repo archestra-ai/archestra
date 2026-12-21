@@ -1040,7 +1040,6 @@ export const handlers: HttpHandler[] = [
     gateway: null,
     plugins: null,
     deviceName: "test-laptop",
-    userCode: "ABCD-1234",
     expiresAt: "2099-01-01T00:00:00.000Z",
   }),
   ...getJson("/api/skills/names", { data: [], total: 0 }),

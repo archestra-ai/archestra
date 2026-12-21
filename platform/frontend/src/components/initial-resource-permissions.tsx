@@ -9,10 +9,17 @@ import {
   type ScopedResource,
 } from "@archestra/shared";
 import { UserStar, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { AccessAudienceAside } from "@/components/kit/access/audience-chip";
+import { defaultAddedPreset } from "@/components/kit/access/permission-levels";
+import { ResourceAccessAddField as KitResourceAccessAddField } from "@/components/kit/access/resource-access-add-field";
 import {
-  AccessAudienceAside,
-  AccessAudienceHeader,
-} from "@/components/audience-chip";
+  InheritedAccessNote,
+  presetFor,
+  showsAudience,
+  subjectIcons,
+  subjectLabels,
+} from "@/components/kit/access/resource-permissions";
 import {
   ROW_SELECT_CLASS,
   RowList,
@@ -20,21 +27,12 @@ import {
 } from "@/components/kit/row-list";
 import { Section } from "@/components/kit/section";
 import { PermissionLevelSelect } from "@/components/permission-level-select";
-import { PermissionsSettingsSection } from "@/components/permissions-settings-section";
 import {
-  defaultAddedPreset,
-  ResourceAccessAddField,
-} from "@/components/resource-access-add-field";
+  AccessAudienceHeader,
+  PermissionsSettingsSection,
+} from "@/components/permissions-settings-section";
+import { ResourceAccessAddField } from "@/components/resource-access-add-field";
 import { presetDescription } from "@/components/resource-permission-descriptions";
-import {
-  InheritedAccessNote,
-  PermissionsPanel,
-  presetFor,
-  showsAudience,
-  subjectIcons,
-  subjectLabels,
-  YouPill,
-} from "@/components/resource-permissions";
 import { Button } from "@/components/ui/button";
 import {
   useHasPermissions,
@@ -145,12 +143,11 @@ export function InitialResourcePermissions({
       <RowList
         aria-label="People with access"
         add={
-          <ResourceAccessAddField
+          <KitResourceAccessAddField
             resource={resource}
             scope={scope}
             existingSubjects={existingSubjects}
             onPick={addGrant}
-            variant="kit"
           />
         }
       >
@@ -319,16 +316,11 @@ export function InitialResourcePermissions({
     return (
       <Section
         title="Who can use it"
-        aside={
-          audienceShown && (
-            <AccessAudienceAside audience={audience} variant="kit" />
-          )
-        }
+        aside={audienceShown && <AccessAudienceAside audience={audience} />}
         description={
           <InheritedAccessNote
             resource={resource}
             grants={organizationPolicy.data?.grants ?? []}
-            variant="kit"
           />
         }
       >
@@ -352,4 +344,28 @@ export function InitialResourcePermissions({
       )}
     </>
   );
+}
+
+/** Marks the viewer's own row in a grant list. */
+function YouPill() {
+  return (
+    <span className="self-center rounded-full border px-1.5 text-[11px] leading-4 text-muted-foreground">
+      You
+    </span>
+  );
+}
+
+function PermissionsPanel({
+  children,
+  embedded,
+  standalone,
+}: {
+  children: ReactNode;
+  embedded: boolean;
+  /** The section fills its container, so it needs no space above it. */
+  standalone?: boolean;
+}) {
+  if (!embedded) return <>{children}</>;
+  if (standalone) return <section className="space-y-2">{children}</section>;
+  return <section className="space-y-2 pt-2">{children}</section>;
 }

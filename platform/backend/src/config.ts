@@ -4526,11 +4526,10 @@ const config = {
   /**
    * Rooms: feeds of messages and files that coding sessions of several people
    * share, read and written through `/api/rooms` by a client on each machine.
-   * Off unless the deployment turns it on. Files are held as Postgres bytea,
+   * Files are held as Postgres bytea,
    * so the cap bounds a single request's memory as well as row size.
    */
   rooms: {
-    enabled: process.env.ARCHESTRA_ROOMS_ENABLED === "true",
     maxFileBytes: parsePositiveInt(
       process.env.ARCHESTRA_ROOMS_MAX_FILE_BYTES,
       25 * 1024 * 1024,

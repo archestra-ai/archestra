@@ -8,7 +8,6 @@ describe("areaForPath", () => {
     ["/chat/abc", "chat"],
     ["/projects/1", "chat"],
     ["/apps", "chat"],
-    ["/connection", "chat"],
     ["/agents/1", "studio"],
     ["/mcp/registry", "studio"],
     ["/llm/proxy/virtual-keys", "studio"],
@@ -22,6 +21,7 @@ describe("areaForPath", () => {
 
   it("has no opinion on pages outside the three areas", () => {
     expect(areaForPath("/account")).toBeNull();
+    expect(areaForPath("/connection")).toBeNull();
     expect(areaForPath("/")).toBeNull();
     // A name prefix is not the area.
     expect(areaForPath("/settingsx")).toBeNull();

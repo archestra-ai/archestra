@@ -215,7 +215,7 @@ export function BrowseDialog({
 
 // ===
 
-const PAGE = 20;
+export const PAGE = 20;
 
 const LINK_CLASS =
   "truncate font-medium underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground";
@@ -225,7 +225,7 @@ function fmt(count: number) {
 }
 
 /** The catalog's name of a server, else a word for tools of no server. */
-function nameOf(server: { catalogName: string | null }) {
+export function nameOf(server: { catalogName: string | null }) {
   return server.catalogName ?? "Other tools";
 }
 
@@ -249,7 +249,7 @@ const LEFT_OUT = "Not in this agent's setup.";
  * What the dialog is on, as its title, and one line under it: the total, or
  * that the agent it was opened for has none of it.
  */
-function titleOf(
+export function titleOf(
   overview: ConnectOverview,
   tab: BrowseTab,
   agent: ConnectedAgent | null,
@@ -291,7 +291,7 @@ function titleOf(
 }
 
 /** Everything the dialog lists, filtered by its one search box. */
-function useBrowseLists(params: {
+export function useBrowseLists(params: {
   open: boolean;
   tab: BrowseTab;
   overview: ConnectOverview;
@@ -368,7 +368,7 @@ function EmptyLine({ children }: { children: ReactNode }) {
 }
 
 /** Why the skills list is empty or missing, or null when it can show. */
-function skillsBlocker(
+export function skillsBlocker(
   lists: ReturnType<typeof useBrowseLists>,
   overview: ConnectOverview,
 ) {

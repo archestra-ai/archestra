@@ -10,7 +10,7 @@ import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { CreatedByCell } from "@/components/created-by-cell";
 import { EnvironmentSelector } from "@/components/environment-selector";
 import { IdentityFields } from "@/components/identity-fields";
-import { ResourcePermissions } from "@/components/resource-permissions";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -552,7 +552,6 @@ export function AppSettingsForm({
           <ResourcePermissions
             resource="app"
             scope={app.id}
-            embedded
             onDirtyChange={setPermissionsDirty}
             registerSave={canEdit ? registerPermissionsSave : undefined}
             lockedReason={lockedReason && `${lockedReason}.`}

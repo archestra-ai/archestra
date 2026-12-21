@@ -23,6 +23,7 @@ import {
   PluginSourceGlyph,
 } from "@/app/plugins/_parts/plugin-source-icon";
 import { BulkResourceAccessDialog } from "@/components/bulk-resource-access-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button, PlainButton } from "@/components/kit/button";
 import { EmptyCard } from "@/components/kit/empty-card";
 import {
@@ -64,7 +65,6 @@ import { useStatusFilterCategory } from "@/components/list-filters/status-filter
 import { useSubjectFilterCategory } from "@/components/list-filters/subject-filter";
 import { PERMANENT_DELETE_LABEL } from "@/components/permanent-delete";
 import { serializeAccess } from "@/components/resource-access-params";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import {
   useHasPermissions,

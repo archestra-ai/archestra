@@ -58,9 +58,9 @@ pub struct State {
     /// A run of all clients waits before it works on any client (the
     /// approval in the browser), and a Cancel of it stops it with no harm.
     pub shared_cancel: bool,
-    /// The code to compare with the browser, while the run of all clients,
-    /// a connect of a host or a sign-in waits for the approval there.
-    pub approval_code: Option<String>,
+    /// The run of all clients, a connect of a host or a sign-in waits for
+    /// the approval in the browser: a line opens its page again.
+    pub approval_waiting: bool,
     /// The host whose last connect failed: its address, and why
     /// ([`super::actions::Runs::host_failure`]).
     pub host_failure: Option<(String, String)>,
@@ -151,11 +151,11 @@ pub enum Account {
     SignedOut,
     /// A connect that gets the credential is in work. It waits for the
     /// approval in the browser until the deployment drops the request,
-    /// which takes minutes: the line of the host shows the code, opens the
-    /// approval page again, and cancels the run.
+    /// which takes minutes: the line of the host opens the approval page
+    /// again, and cancels the run.
     LoggingIn {
-        /// The code to compare with the browser, once the run has it.
-        code: Option<String>,
+        /// The run said its approval page: the line can open it again.
+        waiting: bool,
     },
     /// The email of the person the credential is for.
     SignedIn(String),
@@ -243,6 +243,9 @@ pub struct AppLine {
     pub id: &'static str,
     pub label: &'static str,
     pub status: AppStatus,
+    /// The client is connected to the current context, also while a run
+    /// works on it and its status says the run: its line is on.
+    pub connected_here: bool,
     /// The setup of an app that is connected, as `connect::status` says it.
     /// `None`: none, or its receipt cannot be read.
     pub setup: Option<Setup>,
@@ -275,8 +278,8 @@ pub struct Step {
     pub state: String,
     /// The state as a picture.
     pub sign: Sign,
-    /// Under the step: the code to compare with the browser, what to do,
-    /// or why it failed.
+    /// Under the step: the address to open in the browser, what to do, or
+    /// why it failed.
     pub note: Option<String>,
     /// The part of the setup the step is (`tools`, `proxy`, …). `None`: the
     /// sign-in, the approval or an app.
@@ -689,12 +692,17 @@ fn pulse(entries: &mut [Entry]) {
 fn lines(state: &State) -> Vec<Entry> {
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
-        Contexts::Ready(_) => return not_set_up(state),
+        Contexts::Ready(_) => {
+            let mut entries = not_set_up(state);
+            switches(&mut entries);
+            return entries;
+        }
         Contexts::Unreadable(reason) => {
             let mut entries = local_app_entries(&state.local);
             entries.extend([Entry::Note(reason.clone()), Entry::Separator]);
             entries.push(version_note());
             entries.push(quit());
+            switches(&mut entries);
             return entries;
         }
     };
@@ -709,7 +717,9 @@ fn lines(state: &State) -> Vec<Entry> {
             .into_iter()
             .chain(first_upload(state).map(|_| Entry::Separator)),
     );
+    let hosts_from = entries.len();
     entries.extend(contexts.iter().map(|context| host_entry(context, state)));
+    let hosts = hosts_from..entries.len();
     entries.push(item(
         MANAGE_HOSTS.to_owned(),
         Action::ManageHosts,
@@ -804,7 +814,37 @@ fn lines(state: &State) -> Vec<Entry> {
     }
     entries.push(version_note());
     entries.push(quit());
+    // Only the lines of the hosts say that a connection is in work, fails
+    // or waits for the person, as the icon does: every other line is on or
+    // off.
+    for (index, entry) in entries.iter_mut().enumerate() {
+        if !hosts.contains(&index) {
+            switches(std::slice::from_mut(entry));
+        }
+    }
     entries
+}
+
+/// Gives each line, and each line under it, the sign of a switch:
+/// [`Sign::On`], or [`Sign::Off`] for every other state. The logo of a
+/// client that is not on this computer stays faint ([`Sign::Missing`]).
+fn switches(entries: &mut [Entry]) {
+    for entry in entries {
+        let icon = match entry {
+            Entry::Item { icon, .. } | Entry::Submenu { icon, .. } => icon.as_mut(),
+            Entry::Stated { icon, .. } => Some(icon),
+            _ => None,
+        };
+        if let Some(icon) = icon {
+            icon.sign = icon.sign.map(|sign| match sign {
+                Sign::On | Sign::Missing => sign,
+                _ => Sign::Off,
+            });
+        }
+        if let Entry::Submenu { entries, .. } = entry {
+            switches(entries);
+        }
+    }
 }
 
 /// This computer is connected to the current host, as far as the menu goes:
@@ -1084,27 +1124,22 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
     let (sign, words) = host_state(context, state);
     // A connect of the host that Cancel stops: the line says so, and
     // behind it Cancel ends the run. While the run waits for the approval
-    // in the browser, the code opens the approval page again.
+    // in the browser, a line opens the approval page again.
     if let Some(cancel) = host_cancel(context, state) {
-        // The code to compare with the browser, while a connect waits for
-        // the approval there.
         let connecting = host_run(context, state) == Some(HostRun::Connecting)
             || matches!(state.account, Account::LoggingIn { .. });
-        let code = match &state.account {
-            Account::LoggingIn { code: Some(code) } => Some(code),
-            _ => state.approval_code.as_ref(),
-        };
-        let mut entries: Vec<Entry> = code
-            .filter(|_| connecting)
-            .into_iter()
-            .map(|code| Entry::Item {
+        let waiting =
+            matches!(state.account, Account::LoggingIn { waiting: true }) || state.approval_waiting;
+        let mut entries: Vec<Entry> = (connecting && waiting)
+            .then(|| Entry::Item {
                 label: APPROVE_CONNECTION.to_owned(),
-                subtitle: Some(format!("{code} is your device code")),
+                subtitle: None,
                 action: Some(Action::OpenApprovalPage),
                 mark: Mark::None,
                 icon: None,
                 help: None,
             })
+            .into_iter()
             .collect();
         entries.push(item("Cancel".to_owned(), cancel, Mark::None));
         return Entry::Submenu {
@@ -1164,7 +1199,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
 }
 
 /// The line that opens the approval page of a connect that waits for it
-/// again, with the code to compare under it.
+/// again.
 const APPROVE_CONNECTION: &str = "Approve connection in the browser";
 
 /// The state of a host whose last connect failed.
@@ -1505,6 +1540,13 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
         return None;
     }
     let (sign, words) = app_face(app)?;
+    // The line is a switch: a connected client is on, also while a step of
+    // its setup needs the person or a run works on it. Its help says what.
+    let sign = if app.status == AppStatus::Connected || app.connected_here {
+        Sign::On
+    } else {
+        sign
+    };
     let label = if signs {
         app.label.to_owned()
     } else {
@@ -2082,6 +2124,7 @@ mod tests {
         AppLine {
             id,
             label,
+            connected_here: status == AppStatus::Connected,
             status,
             setup: None,
             run: Vec::new(),
@@ -2114,11 +2157,80 @@ mod tests {
             host_run: None,
             signs: false,
             shared_cancel: false,
-            approval_code: None,
+            approval_waiting: false,
             host_failure: None,
             faded: false,
             local: LocalApp::None,
         }
+    }
+
+    /// While a run connects the host, its line says so with the sign of
+    /// work, and pulses. Every other line is a switch, on or off: a client
+    /// in the run is off, a connected one that waits for its sign-in is on,
+    /// a starting or failed MCP server is off.
+    #[test]
+    fn only_the_host_shows_a_connection_in_work() {
+        let mut waits = app("codex", "Codex", AppStatus::Connected);
+        waits.setup = Some(Setup {
+            sign_in_needed: true,
+            ..Setup::default()
+        });
+        let connecting = |faded: bool| State {
+            signs: true,
+            faded,
+            host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+            apps: vec![
+                app("claude-code", "Claude Code", AppStatus::Connecting),
+                waits.clone(),
+                app("opencode", "OpenCode", AppStatus::Connected),
+            ],
+            bridge: Bridge::Running {
+                servers: Some(vec![
+                    server("files", "running"),
+                    server("git", "starting"),
+                    server("web", "failed"),
+                    server("shell", "no_command"),
+                ]),
+            },
+            ..state()
+        };
+        fn signs(entries: &[Entry], found: &mut Vec<(String, Sign, bool)>) {
+            for entry in entries {
+                let (label, icon) = match entry {
+                    Entry::Item { label, icon, .. } | Entry::Submenu { label, icon, .. } => {
+                        (label, icon.as_ref())
+                    }
+                    Entry::Stated { label, icon, .. } => (label, Some(icon)),
+                    _ => continue,
+                };
+                if let Some(Icon {
+                    sign: Some(sign),
+                    faded,
+                    ..
+                }) = icon
+                {
+                    found.push((label.clone(), *sign, *faded));
+                }
+                if let Entry::Submenu { entries, .. } = entry {
+                    signs(entries, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        signs(&menu(&connecting(true)), &mut found);
+        assert_eq!(
+            found,
+            [
+                ("acme.example.com".to_owned(), Sign::Working, true),
+                ("Claude Code".to_owned(), Sign::Off, false),
+                ("Codex".to_owned(), Sign::On, false),
+                ("OpenCode".to_owned(), Sign::On, false),
+                ("files".to_owned(), Sign::On, false),
+                ("git".to_owned(), Sign::Off, false),
+                ("web".to_owned(), Sign::Off, false),
+                ("shell".to_owned(), Sign::Off, false),
+            ]
+        );
     }
 
     /// The menu as text: one line for each entry, submenus indented, the
@@ -2493,7 +2605,7 @@ mod tests {
                 "a credential",
                 Account::SignedIn("ada@example.com".to_owned()),
             ),
-            ("a connect in work", Account::LoggingIn { code: None }),
+            ("a connect in work", Account::LoggingIn { waiting: false }),
         ] {
             let lines = drawn(&menu(&with(account.clone())));
             let top = lines.iter().position(|line| line == "---").unwrap();
@@ -2550,28 +2662,25 @@ mod tests {
         assert_eq!(help.as_deref(), Some("Connected as ada@example.com"));
 
         // The connect that gets the credential: the line of its host says
-        // "Connecting", and behind it the code opens the approval page
+        // "Connecting", and behind it a line opens the approval page
         // again, and Cancel ends the run.
-        let connecting = |code: Option<&str>, signs: bool| State {
-            account: Account::LoggingIn {
-                code: code.map(str::to_owned),
-            },
+        let connecting = |waiting: bool, signs: bool| State {
+            account: Account::LoggingIn { waiting },
             host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
             busy: true,
             signs,
             ..state()
         };
-        let lines = drawn(&menu(&connecting(Some("ABCD-1234"), false)));
+        let lines = drawn(&menu(&connecting(true, false)));
         assert_eq!(
-            lines[..4],
+            lines[..3],
             [
                 "acme.example.com · Connecting >",
                 "    Approve connection in the browser -> OpenApprovalPage",
-                "      ABCD-1234 is your device code",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
-        let lines = drawn(&menu(&connecting(None, true)));
+        let lines = drawn(&menu(&connecting(false, true)));
         assert_eq!(
             lines[..2],
             [
@@ -2588,18 +2697,17 @@ mod tests {
             account: Account::SignedIn("ada@example.com".to_owned()),
             host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
             shared_cancel: true,
-            approval_code: Some("WXYZ-9876".to_owned()),
+            approval_waiting: true,
             busy: true,
             switching: true,
             ..state()
         };
         let lines = drawn(&menu(&switching));
         assert_eq!(
-            lines[..4],
+            lines[..3],
             [
                 "acme.example.com · Connecting >",
                 "    Approve connection in the browser -> OpenApprovalPage",
-                "      WXYZ-9876 is your device code",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
@@ -4017,23 +4125,20 @@ mod tests {
             let line = clients(&state)[0].clone();
             line.split(" -> ").next().unwrap_or_default().to_owned()
         };
+        // A connected client is on, also while its sign-in or a step of its
+        // setup needs the person, or a step failed: its help says what.
         assert_eq!(line(AppStatus::Connected, None), "[codex On] Codex");
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Needed", false))),
-            "[codex Needs] Codex"
+            "[codex On] Codex"
         );
-        // A step that needs the person, with the sign-in done: the client
-        // is no greener than its steps. A step that failed is red.
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Signed in", true))),
-            "[codex Needs] Codex"
+            "[codex On] Codex"
         );
         let mut failed = setup("Signed in", true);
         failed.steps[0] = Step::of("Tools", "Failed", Sign::Failed);
-        assert_eq!(
-            line(AppStatus::Connected, Some(failed)),
-            "[codex Failed] Codex"
-        );
+        assert_eq!(line(AppStatus::Connected, Some(failed)), "[codex On] Codex");
         for status in [
             AppStatus::NotConnected,
             AppStatus::Remembered,
@@ -4062,7 +4167,7 @@ mod tests {
                 },
                 AppLine {
                     run: vec![Step {
-                        note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        note: Some("Open https://acme.example.com/a in the browser.".to_owned()),
                         ..Step::of("Approval in the browser", "Waiting for you", Sign::Working)
                     }],
                     ..app("codex", "Codex", AppStatus::Connecting)
@@ -4075,7 +4180,7 @@ mod tests {
             clients(&steps),
             [
                 // Each client is one line: its sign says its state.
-                "[claude-code Needs] Claude Code -> Open { app: \"claude-code\" }",
+                "[claude-code On] Claude Code -> Open { app: \"claude-code\" }",
                 "[codex Working] Codex",
                 "[cursor Off] Cursor",
             ]

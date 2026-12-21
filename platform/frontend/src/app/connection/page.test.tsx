@@ -842,7 +842,6 @@ describe("ConnectPage (the app's sign-in request)", () => {
           gateway: null,
           plugins: null,
           deviceName: "work-laptop",
-          userCode: "WXYZ-2345",
           expiresAt: "2099-01-01T00:00:00Z",
           kind: "batch",
           signIn: true,
@@ -866,6 +865,25 @@ describe("ConnectPage (the app's sign-in request)", () => {
     );
   });
 
+  it("shows the approval before the reader's agents have loaded", async () => {
+    // What the reader connected is slow to come; the approval needs none of it.
+    vi.mocked(useConnectedClients).mockReturnValue({
+      data: undefined,
+      isPending: true,
+    } as unknown as ReturnType<typeof useConnectedClients>);
+    render(<ConnectionPage />);
+
+    expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    const approval = await screen.findByRole("region", {
+      name: "Approve the sign-in",
+    });
+    expect(
+      await within(approval).findByRole("button", {
+        name: "Connect this computer",
+      }),
+    ).toBeEnabled();
+  });
+
   it("asks to approve the sign-in in the main card, with no setup options, then shows the agents", async () => {
     const { rerender } = render(<ConnectionPage />);
 
@@ -882,16 +900,15 @@ describe("ConnectPage (the app's sign-in request)", () => {
     const approval = screen.getByRole("region", {
       name: "Approve the sign-in",
     });
-    expect(await within(approval).findByText("WXYZ-2345")).toBeVisible();
-    expect(within(approval).getByText("work-laptop")).toBeVisible();
+    expect(await within(approval).findByText("work-laptop")).toBeVisible();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
     // Nothing is chosen per agent here.
     expect(screen.queryByText(/Setup options/)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    // Nothing is compared with the computer either.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
 
-    await userEvent.click(within(approval).getByRole("checkbox"));
     await userEvent.click(
       within(approval).getByRole("button", { name: "Connect this computer" }),
     );
@@ -942,7 +959,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
       const approval = await screen.findByRole("region", {
         name: "Approve the sign-in",
       });
-      await user.click(within(approval).getByRole("checkbox"));
+      await within(approval).findByText("work-laptop");
       await user.click(
         within(approval).getByRole("button", { name: "Connect this computer" }),
       );
@@ -991,6 +1008,79 @@ describe("ConnectPage (the app's sign-in request)", () => {
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("ConnectPage (back from the app after a sign-in)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockOrganization({});
+    mockApp({ manifest: appManifest() });
+    mockConnected({ appSignedIn: false, clients: [] });
+  });
+
+  function landOn(result: string) {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(`signIn=${result}`) as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+  }
+
+  it("says the computer this tab approved is connected, and its address loses the result", () => {
+    sessionStorage.setItem(
+      "connect:approved-computer",
+      JSON.stringify({ name: "work-laptop", platform: "macos" }),
+    );
+
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "work-laptop is connected to Example Platform",
+      }),
+    ).toBeVisible();
+    expect(routerReplace).toHaveBeenCalledWith("/connection");
+    expect(sessionStorage.getItem("connect:approved-computer")).toBeNull();
+  });
+
+  it("closes the notice", async () => {
+    landOn("approved");
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+  });
+
+  it("names no computer when this tab approved none", () => {
+    landOn("approved");
+
+    expect(
+      screen.getByRole("heading", {
+        name: "Your computer is connected to Example Platform",
+      }),
+    ).toBeVisible();
+  });
+
+  it("says the sign-in was denied", () => {
+    landOn("denied");
+
+    expect(
+      screen.getByRole("heading", { name: "Sign-in denied" }),
+    ).toBeVisible();
+    expectNoSignedInState();
+  });
+
+  it("ignores a result it does not know", () => {
+    landOn("anything");
+
+    expect(
+      screen.queryByRole("heading", { name: /is connected to/ }),
+    ).toBeNull();
+    expect(routerReplace).not.toHaveBeenCalled();
   });
 });
 

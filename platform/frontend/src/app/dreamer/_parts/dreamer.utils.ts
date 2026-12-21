@@ -63,9 +63,10 @@ export function runLabel(run: DreamerRun): string {
 /**
  * Where the run is: "Queued", "Grouper · 12 calls · 300 pieces",
  * "Done · 41 calls · 300 pieces", "Failed: <error>". A run counts session
- * records, the pieces of sessions cut at their compactions.
+ * records, the pieces of sessions cut at their compactions. `separator`
+ * joins the parts (", " writes them as a phrase).
  */
-export function runStatusLabel(run: DreamerRun): string {
+export function runStatusLabel(run: DreamerRun, separator = " · "): string {
   if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
   if (run.status === "queued") return "Queued";
   if (run.status === "running" && run.stage === "miner") {
@@ -74,7 +75,7 @@ export function runStatusLabel(run: DreamerRun): string {
       costLabel(run.costUsd),
     ]
       .filter(Boolean)
-      .join(" · ");
+      .join(separator);
   }
   const step =
     run.status === "done"
@@ -91,7 +92,7 @@ export function runStatusLabel(run: DreamerRun): string {
   const notice = run.status === "done" ? run.error : null;
   return [step, calls, pieces, costLabel(run.costUsd), notice]
     .filter(Boolean)
-    .join(" · ");
+    .join(separator);
 }
 
 /** "$0.0090", "$1.24": what a local run spent; null when it is not known. */

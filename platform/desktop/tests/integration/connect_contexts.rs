@@ -620,12 +620,16 @@ async fn bridge_start_with_no_address_links_the_current_context() {
     let config = layout::bridge_config_path(home);
     assert_eq!(target.config_path, config);
     assert_eq!(target.url.as_deref(), Some(mock.base_url.as_str()));
+    // The person signed this computer in: the device links with it.
+    mock.offer_login();
+    archestra_desktop::grant::sign_in_for_tests(home, &mock.base_url, "ada@example.com");
     let prepared = archestra_desktop::bridge::prepare(&archestra_desktop::bridge::StartOptions {
         url: target.url.clone(),
         config_path: target.config_path.clone(),
         open_browser: false,
         setup_code: None,
         background: false,
+        home: Some(home.to_path_buf()),
     })
     .await
     .expect("signed in");

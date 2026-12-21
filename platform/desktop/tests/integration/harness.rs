@@ -66,6 +66,14 @@ impl TestDir {
         self.dir.path().join("config.yaml")
     }
 
+    /// The home folder of this test: what the program keeps of its
+    /// sign-in is there, never in the home of the computer.
+    pub fn home(&self) -> PathBuf {
+        let home = self.dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("home folder");
+        home
+    }
+
     pub fn pid_file(&self) -> PathBuf {
         self.dir.path().join("server.pid")
     }

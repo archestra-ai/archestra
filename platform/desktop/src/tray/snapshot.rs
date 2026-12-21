@@ -13,6 +13,7 @@ use super::model::{
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
+use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT, observe};
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
@@ -23,10 +24,6 @@ use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, host_of};
 use crate::update;
-
-/// How long the check waits for Archestra: it runs again soon.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the tray icon waits before it asks the current Archestra
 /// again: about a minute after an answer, about a quarter of one after
@@ -73,125 +70,76 @@ pub struct Check {
     pub proposals: Vec<ProposalLine>,
 }
 
-/// Asks the Archestra at `base_url` for its manifest, as a connect does
-/// first. The update is the one that `archestra update` would install.
+/// Asks the Archestra at `base_url` itself, as the agent does
+/// ([`crate::agent::watch::observe`]): only where no agent answers the
+/// local API, such as the agent of an older program.
 pub fn check(home: &Path, base_url: &str) -> Check {
-    let unreachable = Check {
-        base_url: base_url.to_owned(),
-        reachable: false,
-        offered: None,
-        page_only: Vec::new(),
-        sign_in: false,
-        outdated: Vec::new(),
-        proposals: Vec::new(),
-    };
-    let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
-        return unreachable;
-    };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     else {
-        return unreachable;
+        return check_of(home, &Observation::unreachable(base_url));
     };
-    match runtime.block_on(manifest::fetch(&remote)) {
-        Ok(manifest) => Check {
-            base_url: base_url.to_owned(),
-            reachable: true,
-            offered: Some(
-                manifest
-                    .apps
-                    .iter()
+    check_of(home, &runtime.block_on(observe(home, base_url)))
+}
+
+/// What the menu takes from what the agent, or the tray icon itself, found
+/// at an Archestra. Which app is connected by an earlier revision of its
+/// setup comes from the receipts of this computer.
+pub fn check_of(home: &Path, observation: &Observation) -> Check {
+    let base_url = observation.base_url.as_str();
+    let apps = observation.apps.as_deref();
+    let (offered, page_only) = match apps {
+        Some(apps) => (
+            Some(
+                apps.iter()
                     .filter(|app| app.enabled && app.has_plan)
                     .map(|app| app.id.clone())
                     .collect(),
             ),
-            page_only: manifest
-                .apps
-                .iter()
+            apps.iter()
                 .filter(|app| app.enabled && !app.has_plan)
                 .map(|app| app.id.clone())
                 .collect(),
-            sign_in: manifest.cli_grant,
-            outdated: manifest
-                .apps
-                .iter()
-                .filter(|app| {
-                    receipt::load(home, &app.id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|receipt| {
-                            crate::connect::remote::origin_of(&receipt.base_url)
-                                == crate::connect::remote::origin_of(base_url)
-                                && receipt.revision < app.revision
-                        })
-                })
-                .map(|app| app.id.clone())
-                .collect(),
-            proposals: proposals(home, base_url),
-        },
-        Err(ManifestError::Remote(_)) => unreachable,
-        // It answered, as an Archestra from before the command: it is
-        // there, and each app is set up on its Connect page.
-        Err(ManifestError::NotOffered { .. }) => Check {
-            reachable: true,
-            offered: Some(Vec::new()),
-            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
-            sign_in: false,
-            ..unreachable
-        },
-        // It answered, and needs a newer program: what it offers is not
-        // known until `archestra` in the background updates the program.
-        Err(ManifestError::NewerFormat { .. }) => Check {
-            reachable: true,
-            ..unreachable
-        },
+        ),
+        // An Archestra from before the command: it is there, and each app
+        // is set up on its Connect page.
+        None if observation.before_the_program => (
+            Some(Vec::new()),
+            APPS.iter().map(|app| app.id.to_owned()).collect(),
+        ),
+        None => (None, Vec::new()),
+    };
+    Check {
+        base_url: base_url.to_owned(),
+        reachable: observation.reachable,
+        offered,
+        page_only,
+        sign_in: observation.sign_in,
+        outdated: apps
+            .unwrap_or_default()
+            .iter()
+            .filter(|app| {
+                receipt::load(home, &app.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|receipt| {
+                        crate::connect::remote::origin_of(&receipt.base_url)
+                            == crate::connect::remote::origin_of(base_url)
+                            && receipt.revision < app.revision
+                    })
+            })
+            .map(|app| app.id.clone())
+            .collect(),
+        proposals: observation
+            .proposals
+            .iter()
+            .map(|proposal| ProposalLine {
+                label: proposal.label.clone(),
+                url: proposal.url.clone(),
+            })
+            .collect(),
     }
-}
-
-/// The person's personal Nocturne proposals not applied yet, for the menu:
-/// none when this computer is not signed in or the ask fails. It never
-/// signs in: `archestra nocturne list` does. Those whose Apply button was
-/// clicked are applied by [`super::nocturne_watch`], not here. The ask
-/// carries the device key, which is in the credential store of the system:
-/// `archestra nocturne tray-list` asks, as the tray icon reads no secret.
-fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
-    let signed_in = contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.by_address(base_url).cloned())
-        .and_then(|context| crate::sessions::api::Api::new(home, &context).ok())
-        .is_some_and(|api| api.is_signed_in());
-    if !signed_in {
-        return Vec::new();
-    }
-    // The program of the tests is the test harness: it runs no command.
-    if cfg!(test) {
-        return Vec::new();
-    }
-    let program = super::child::ChildProgram::new(super::program_to_start(home));
-    let ran = super::actions::Program::run(
-        &program,
-        &["nocturne".to_owned(), "tray-list".to_owned()],
-        &super::actions::Cancel::after(REQUEST_TIMEOUT),
-    );
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        label: String,
-        url: String,
-    }
-    ran.lines
-        .iter()
-        .rev()
-        .filter(|line| !line.error)
-        .find_map(|line| serde_json::from_str::<Vec<Listed>>(&line.text).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|listed| ProposalLine {
-            label: listed.label,
-            url: listed.url,
-        })
-        .collect()
 }
 
 /// Whether the Archestra at `base_url` answers, as [`check`] finds it:

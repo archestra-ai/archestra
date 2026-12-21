@@ -6,8 +6,13 @@
 //! whenever it does not run. It is the one updater of the program, and it
 //! does not depend on the MCP bridge.
 //!
-//! It runs two parts side by side, until the OS stops it:
+//! It runs these parts side by side, until the OS stops it:
 //!
+//! - The watch of the current Archestra ([`crate::agent::watch`]): its
+//!   manifest and the person's Nocturne proposals, about once a minute, which
+//!   the tray icon reads from the local API ([`crate::agent::api`]).
+//! - The proposals of Nocturne that wait for this computer
+//!   ([`crate::nocturne::watch_in_agent`]), applied as they come.
 //! - The update of the program ([`crate::update::auto_update_loop`]): it
 //!   asks Archestra for its program at the start and then about every
 //!   three minutes ([`crate::update::CHECK_INTERVAL`], with jitter), and
@@ -114,10 +119,18 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     if auto_update.is_none() {
         info!("this copy of the program is not the installed one: it does not update itself");
     }
+    // What the agent finds at the current Archestra, and its local API,
+    // where the tray icon reads it.
+    let watch = Arc::new(crate::agent::watch::Watch::default());
+    if let Err(error) = crate::agent::api::serve(&home, Arc::clone(&watch)) {
+        tracing::warn!(%error, "the local API of the agent does not run");
+    }
     runtime.block_on(async {
         tokio::select! {
             () = update::auto_update_loop(auto_update.as_ref(), &in_flight) => {}
             () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
+            () = crate::agent::watch::run(&home, Arc::clone(&watch)) => {}
+            () = crate::nocturne::watch_in_agent(&home, || watch.ask_again()) => {}
             () = shutdown.wait() => info!("stopping"),
         }
     });

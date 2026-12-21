@@ -172,6 +172,12 @@ fn watch(home: &Path) -> ! {
     };
     let mut handled = Handled::default();
     loop {
+        // An agent with the local API applies the proposals itself: one
+        // process applies each.
+        if crate::agent::api::state(home).is_some() {
+            tracing::info!("the agent waits for Nocturne proposals: this watch ends");
+            std::process::exit(0);
+        }
         match runtime.block_on(watch_once(home, &mut handled)) {
             Watched::Applied => {
                 println!("applied");
@@ -179,6 +185,21 @@ fn watch(home: &Path) -> ! {
             }
             Watched::Nothing => {}
             Watched::Pause => std::thread::sleep(WATCH_PAUSE),
+        }
+    }
+}
+
+/// What `archestra nocturne watch` does, as a part of the agent, which
+/// waits for the proposals of this computer for as long as it runs.
+/// `applied` is called after proposals came and were applied. It does not
+/// return.
+pub(crate) async fn watch_in_agent(home: &Path, applied: impl Fn()) {
+    let mut handled = Handled::default();
+    loop {
+        match watch_once(home, &mut handled).await {
+            Watched::Applied => applied(),
+            Watched::Nothing => {}
+            Watched::Pause => tokio::time::sleep(WATCH_PAUSE).await,
         }
     }
 }

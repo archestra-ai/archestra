@@ -1,0 +1,256 @@
+//! What the agent learns of the current Archestra: its manifest and the
+//! person's personal Nocturne proposals, asked about once a minute
+//! ([`run`]). The agent is the one process of the program that asks
+//! Archestra; the tray icon reads what it found through
+//! [`super::api`].
+//!
+//! An [`Observation`] is plain data that crosses the local channel as JSON:
+//! a field may be added, none renamed. What depends on this computer alone
+//! (which setup is of an earlier revision) the tray icon reads itself.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::connect::manifest::{self, ManifestError};
+use crate::connect::remote::Remote;
+use crate::contexts;
+
+/// How long one ask may take to connect, and in all.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The wait between two asks of an Archestra that answers, and after one
+/// that does not, before the jitter.
+const ASK_EVERY: Duration = Duration::from_secs(60);
+const ASK_AFTER_NO_ANSWER: Duration = Duration::from_secs(15);
+/// How often [`run`] looks whether the current context changed.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// What one ask of an Archestra found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Observation {
+    /// The address that was asked.
+    pub base_url: String,
+    /// It answered.
+    pub reachable: bool,
+    /// The apps that its manifest names. `None`: no manifest that this
+    /// program reads (no answer, or a newer format).
+    #[serde(default)]
+    pub apps: Option<Vec<ObservedApp>>,
+    /// It answered as an Archestra from before the command: each app is
+    /// set up on its Connect page.
+    #[serde(default)]
+    pub before_the_program: bool,
+    /// It offers the sign-in of `archestra login`.
+    #[serde(default)]
+    pub sign_in: bool,
+    /// The person's personal Nocturne proposals not applied yet, when this
+    /// computer is signed in to it.
+    #[serde(default)]
+    pub proposals: Vec<ObservedProposal>,
+}
+
+/// One app of the manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedApp {
+    pub id: String,
+    /// The admin shows it on the Connect page.
+    pub enabled: bool,
+    /// The program can set it up from the terminal.
+    pub has_plan: bool,
+    /// The revision of its setup.
+    pub revision: u64,
+}
+
+/// One Nocturne proposal, as the menu shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservedProposal {
+    pub label: String,
+    pub url: String,
+}
+
+impl Observation {
+    /// An Archestra that did not answer.
+    pub fn unreachable(base_url: &str) -> Self {
+        Self {
+            base_url: base_url.to_owned(),
+            reachable: false,
+            apps: None,
+            before_the_program: false,
+            sign_in: false,
+            proposals: Vec::new(),
+        }
+    }
+}
+
+/// Asks the Archestra at `base_url` for its manifest, as a connect does
+/// first, and for the person's proposals when this computer is signed in
+/// there.
+pub async fn observe(home: &Path, base_url: &str) -> Observation {
+    let unreachable = Observation::unreachable(base_url);
+    let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
+        return unreachable;
+    };
+    match manifest::fetch(&remote).await {
+        Ok(manifest) => Observation {
+            reachable: true,
+            apps: Some(
+                manifest
+                    .apps
+                    .iter()
+                    .map(|app| ObservedApp {
+                        id: app.id.clone(),
+                        enabled: app.enabled,
+                        has_plan: app.has_plan,
+                        revision: app.revision,
+                    })
+                    .collect(),
+            ),
+            sign_in: manifest.cli_grant,
+            proposals: proposals(home, base_url).await,
+            ..unreachable
+        },
+        Err(ManifestError::Remote(_)) => unreachable,
+        Err(ManifestError::NotOffered { .. }) => Observation {
+            reachable: true,
+            before_the_program: true,
+            ..unreachable
+        },
+        // A newer format: what it offers is not known until the update.
+        Err(ManifestError::NewerFormat { .. }) => Observation {
+            reachable: true,
+            ..unreachable
+        },
+    }
+}
+
+/// The person's personal Nocturne proposals not applied yet: none when this
+/// computer is not signed in there, or the ask fails. It never signs in.
+async fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
+    let api = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(base_url).cloned())
+        .and_then(|context| crate::sessions::api::Api::new(home, &context).ok());
+    let Some(api) = api.filter(crate::sessions::api::Api::is_signed_in) else {
+        return Vec::new();
+    };
+    api.nocturne_proposals()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|proposal| ObservedProposal {
+            label: crate::nocturne::menu_label(proposal),
+            url: proposal.url.clone(),
+        })
+        .collect()
+}
+
+/// The last observation, shared with [`super::api`], and a way to ask again
+/// at once.
+#[derive(Debug, Default)]
+pub struct Watch {
+    last: Mutex<Option<Observation>>,
+    again: tokio::sync::Notify,
+}
+
+impl Watch {
+    pub fn last(&self) -> Option<Observation> {
+        self.last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The next look asks the current Archestra at once.
+    pub fn ask_again(&self) {
+        self.again.notify_one();
+    }
+
+    pub(crate) fn keep(&self, observation: Observation) {
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(observation);
+    }
+}
+
+/// The address of the current context. `None`: there is none.
+fn current_base_url(home: &Path) -> Option<String> {
+    contexts::load(home)
+        .ready()
+        .ok()?
+        .current()
+        .map(|context| context.base_url.clone())
+}
+
+/// Asks the current Archestra once a minute (15 seconds after no answer),
+/// at once after a switch of the context and when [`Watch::ask_again`] is
+/// called, and keeps what it found in `watch`. It does not return.
+pub async fn run(home: &Path, watch: Arc<Watch>) {
+    let mut asked: Option<(String, std::time::Instant, Duration)> = None;
+    loop {
+        let current = current_base_url(home);
+        let due = match (&current, &asked) {
+            (None, _) => false,
+            (Some(base_url), Some((last, at, wait))) => base_url != last || at.elapsed() >= *wait,
+            (Some(_), None) => true,
+        };
+        if let Some(base_url) = current.filter(|_| due) {
+            let observation = observe(home, &base_url).await;
+            let wait = if observation.reachable {
+                ASK_EVERY
+            } else {
+                ASK_AFTER_NO_ANSWER
+            };
+            let wait = crate::update::jittered(wait, fastrand::f64());
+            watch.keep(observation);
+            asked = Some((base_url, std::time::Instant::now(), wait));
+        }
+        tokio::select! {
+            () = tokio::time::sleep(LOOK_EVERY) => {}
+            () = watch.again.notified() => {
+                // Asked again: the next turn asks at once.
+                asked = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An observation crosses the channel as JSON, and one of a later
+    /// program with fields this one does not know is read all the same.
+    #[test]
+    fn an_observation_is_read_back_and_one_of_a_later_program_too() {
+        let observation = Observation {
+            apps: Some(vec![ObservedApp {
+                id: "claude-code".to_owned(),
+                enabled: true,
+                has_plan: true,
+                revision: 3,
+            }]),
+            sign_in: true,
+            proposals: vec![ObservedProposal {
+                label: "Fix the login".to_owned(),
+                url: "https://acme.example.com/nocturne/1".to_owned(),
+            }],
+            reachable: true,
+            ..Observation::unreachable("https://acme.example.com")
+        };
+        let text = serde_json::to_string(&observation).expect("json");
+        assert_eq!(
+            serde_json::from_str::<Observation>(&text).expect("read"),
+            observation
+        );
+        let later: Observation = serde_json::from_str(
+            r#"{"baseUrl":"https://acme.example.com","reachable":false,"later":1}"#,
+        )
+        .expect("a later program's");
+        assert_eq!(later, Observation::unreachable("https://acme.example.com"));
+    }
+}

@@ -425,7 +425,8 @@ fn listen(mut listener: Listener, inbox: Sender<Message>, window: Window) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
 /// after each check keeps `archestra` in the background, the updater,
 /// running and starts again from a program that an update installed
 /// meanwhile ([`super::follow_updates`]). The badge
@@ -436,9 +437,8 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            let (check, wait) =
+                super::look(&shared.home, current_base_url(&shared.home).as_deref());
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so

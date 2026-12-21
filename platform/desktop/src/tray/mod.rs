@@ -481,6 +481,38 @@ fn list_among_the_apps(home: &Path) {
     std::thread::spawn(move || write_the_entries(&home));
 }
 
+/// How often the tray icon reads what the agent found: the agent answers
+/// from memory, and asks Archestra itself once a minute.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const AGENT_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What the tray icon knows of the Archestra at `base_url`, and the wait
+/// until it looks again. The agent asks Archestra ([`crate::agent::watch`]),
+/// and the tray icon reads what it found from the local API; when it found
+/// it at another Archestra (a switch just now), it asks again. Where no
+/// agent answers (none runs yet, or one of an older program), the tray icon
+/// asks Archestra itself.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn look(home: &Path, base_url: Option<&str>) -> (Option<snapshot::Check>, std::time::Duration) {
+    let Some(base_url) = base_url else {
+        return (None, snapshot::check_wait(None, fastrand::f64()));
+    };
+    if let Some(state) = crate::agent::api::state(home) {
+        let origin = crate::connect::remote::origin_of(base_url);
+        let found = state.observation.filter(|observation| {
+            crate::connect::remote::origin_of(&observation.base_url) == origin
+        });
+        if found.is_none() {
+            crate::agent::api::ask_again(home);
+        }
+        let check = found.map(|observation| snapshot::check_of(home, &observation));
+        return (check, AGENT_LOOK_EVERY);
+    }
+    let check = snapshot::check(home, base_url);
+    let wait = snapshot::check_wait(Some(&check), fastrand::f64());
+    (Some(check), wait)
+}
+
 /// After each check of the tray icon. `archestra` in the background is the
 /// one updater of the program: the installed tray icon keeps it running
 /// ([`crate::agent::autostart::ensure_running`]). When an update installed
@@ -738,6 +770,42 @@ impl io::Write for LazyLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With an agent that answers, the tray icon takes what the agent found
+    /// at the current Archestra, asks no Archestra itself, and looks again
+    /// soon; what the agent found at another Archestra is no check yet.
+    #[cfg(unix)]
+    #[test]
+    fn the_tray_reads_what_the_agent_found() {
+        use crate::agent::watch::{Observation, ObservedApp, Watch};
+
+        let home = tempfile::tempdir().expect("home");
+        let watch = std::sync::Arc::new(Watch::default());
+        crate::agent::api::serve(home.path(), std::sync::Arc::clone(&watch)).expect("serve");
+        // An address where nothing answers: a check of its own would fail.
+        let base_url = "http://127.0.0.1:9";
+        watch.keep(Observation {
+            reachable: true,
+            apps: Some(vec![ObservedApp {
+                id: "claude-code".to_owned(),
+                enabled: true,
+                has_plan: true,
+                revision: 1,
+            }]),
+            ..Observation::unreachable(base_url)
+        });
+        let (check, wait) = look(home.path(), Some(base_url));
+        let check = check.expect("what the agent found");
+        assert!(check.reachable, "from the agent, not an ask of its own");
+        assert_eq!(
+            check.offered.as_deref(),
+            Some(&["claude-code".to_owned()][..])
+        );
+        assert_eq!(wait, AGENT_LOOK_EVERY);
+
+        let (other, _) = look(home.path(), Some("https://staging.example.com"));
+        assert_eq!(other, None);
+    }
     use std::cell::Cell;
 
     #[test]

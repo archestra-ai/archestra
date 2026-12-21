@@ -263,7 +263,7 @@ fn spawn_tray(
             return Ok((child, true));
         }
     }
-    let child = crate::bridge::autostart::spawn_detached(&program_to_start(home), arguments)?;
+    let child = crate::agent::autostart::spawn_detached(&program_to_start(home), arguments)?;
     Ok((child, false))
 }
 
@@ -457,6 +457,18 @@ fn start_the_bridge(home: &Path) {
         let Some(config) =
             crate::contexts::bridge_config_to_run(&home).filter(|config| config.is_file())
         else {
+            // No MCP bridge to run: the agent still updates the program. One
+            // that an older program ran may have been retired at this start.
+            match crate::agent::autostart::agent_runs_at(&home) {
+                Ok(false) if crate::layout::program_path(&home).is_file() => {
+                    if let Err(error) = crate::agent::autostart::start_at(&home, None) {
+                        tracing::warn!(%error, "the agent did not start with the tray icon");
+                    }
+                }
+                Ok(_) => {}
+                // Not known: an agent that runs is not stopped for a start.
+                Err(error) => tracing::warn!(%error, "whether the agent runs is not known"),
+            }
             return;
         };
         if let Err(error) = OsBridge.start(&home, &config) {
@@ -471,7 +483,7 @@ fn start_the_bridge(home: &Path) {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
     let tray = login::remove(home);
-    let bridge = crate::bridge::autostart::remove_login(home).map_err(io::Error::other);
+    let bridge = crate::agent::autostart::remove_login(home).map_err(io::Error::other);
     Ok(tray? | bridge?)
 }
 

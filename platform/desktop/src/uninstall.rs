@@ -26,7 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::bridge::autostart::{self, AutostartError, Removal};
+use crate::agent::autostart::{self, AutostartError, Removal};
 use crate::bridge::remove::DeviceRemoval;
 use crate::connect::apps::APPS;
 use crate::connect::commands::{self, Host, ThisComputer};
@@ -94,6 +94,12 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     // wrote into the files of the coding agents, and the connection.
     if let Err(error) = crate::rooms::remove_from_device(&home) {
         eprintln!("archestra: the files of the rooms were left as they are: {error}");
+    }
+    // The log, lock and pid files of the agent.
+    if let Err(error) = std::fs::remove_dir_all(layout::agent_dir(&home))
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("archestra: the folder of archestra in the background stays: {error}");
     }
     // What the updates keep: the address of Archestra and the last try.
     for path in [
@@ -336,9 +342,9 @@ fn report(
     }
     lines.push(
         if bridge.stopped {
-            "- Stopped the MCP bridge."
+            "- Stopped archestra in the background, with the MCP bridge."
         } else {
-            "- The MCP bridge did not run."
+            "- archestra did not run in the background."
         }
         .to_owned(),
     );
@@ -513,7 +519,7 @@ mod tests {
         assert!(report_text.starts_with(
             "Removed Archestra from this device.\n\
              - Closed the tray icon and took it out of the start at login.\n\
-             - Stopped the MCP bridge.\n"
+             - Stopped archestra in the background, with the MCP bridge.\n"
         ));
         // One line for each Archestra.
         assert!(report_text.contains(
@@ -560,7 +566,7 @@ mod tests {
         );
         assert!(!report_text.contains("off your PATH"));
         assert!(!report_text.contains("archestra://"));
-        assert!(report_text.contains("The MCP bridge did not run."));
+        assert!(report_text.contains("archestra did not run in the background."));
         assert!(report_text.contains(
             "Archestra `archestra.example.com` did not unlink this device (Archestra answered with HTTP status 503).\n  \
              Unlink it by hand: https://archestra.example.com/account/devices"

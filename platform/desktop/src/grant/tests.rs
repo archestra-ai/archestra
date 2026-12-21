@@ -744,8 +744,8 @@ fn a_setup_token_is_kept_in_the_system_store() {
 pub(crate) struct Started(pub(crate) Mutex<Vec<std::path::PathBuf>>);
 
 impl crate::contexts::BridgeControl for Started {
-    fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
-        Ok(crate::bridge::autostart::Status { running: false })
+    fn status(&self, _: &Path) -> Result<crate::agent::autostart::Status, String> {
+        Ok(crate::agent::autostart::Status { running: false })
     }
 
     /// Turns it on, as the start of the OS does.
@@ -864,8 +864,8 @@ fn a_first_link_that_does_not_start_links_again() {
     use crate::bridge::link::{Linked, with_login};
     struct Refused;
     impl crate::contexts::BridgeControl for Refused {
-        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
-            Ok(crate::bridge::autostart::Status { running: false })
+        fn status(&self, _: &Path) -> Result<crate::agent::autostart::Status, String> {
+            Ok(crate::agent::autostart::Status { running: false })
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
             Err("the OS refused".to_owned())

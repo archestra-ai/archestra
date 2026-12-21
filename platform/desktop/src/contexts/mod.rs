@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, load, same_address, save};
 
-use crate::bridge::autostart::{self, Status};
+use crate::agent::autostart::{self, Status};
 use crate::bridge::remove::{self, DeviceRemoval};
 use crate::connect::apps::{APPS, App};
 use crate::connect::commands::Exit;
@@ -188,13 +188,13 @@ impl BridgeControl for OsBridge {
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
         crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
-        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
-        if os.running {
+        // An older program's agent does not count: this start retires it.
+        if autostart::agent_runs_at(home).map_err(|error| error.to_string())? {
             return Ok(());
         }
-        // With the config file of before contexts, it follows the contexts.
-        autostart::start_at(home, &layout::bridge_config_path(home))
-            .map_err(|error| error.to_string())
+        // With no config file of its own, the MCP bridge follows the
+        // contexts.
+        autostart::start_at(home, None).map_err(|error| error.to_string())
     }
 }
 

@@ -778,7 +778,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
 /// `true`: it started, and this one ends; the new one waits for its lock.
 fn restart(shared: &Arc<Shared>) -> bool {
     let arguments = ["tray", "--foreground", "--after-update"].map(std::ffi::OsString::from);
-    match crate::bridge::autostart::spawn_detached(
+    match crate::agent::autostart::spawn_detached(
         &super::program_to_start(&shared.home),
         &arguments,
     ) {

@@ -1,9 +1,11 @@
-//! `archestra background`: the process that the OS runs in the background,
-//! from `~/.archestra/bin/`, from a start until the user logs out. The user
-//! does not run it: `archestra install`, `archestra bridge start` and the
-//! tray icon make the OS start it ([`crate::bridge::autostart`]); the tray
-//! icon starts it again whenever it does not run. Nothing starts it at
-//! login. It is the one updater of the program.
+//! `archestra background`: the agent of the program, which the OS runs in
+//! the background from `~/.archestra/bin/`, now and at each login
+//! ([`crate::agent`]). The user does not run it: `archestra install`,
+//! `archestra bridge start` and a switch of the context make the OS start
+//! it ([`crate::agent::autostart`]), and the tray icon starts it at its own
+//! start when none runs. launchd and systemd start it again when it fails.
+//! It is the one updater of the program, and it does not depend on the MCP
+//! bridge.
 //!
 //! It runs two parts side by side, until the OS stops it:
 //!
@@ -17,9 +19,10 @@
 //!   every 2 seconds, so `archestra bridge stop` and `archestra bridge start`
 //!   take effect in that time, and `archestra` keeps running.
 //!
-//! The OS runs it with the config file of before contexts
-//! (`~/.archestra/mcp-bridge/config.yaml`). With that file, or with no
-//! `--config`, it runs the MCP bridge of the connected context
+//! The OS runs it with no `--config` (an older program gave the config
+//! file of before contexts, `~/.archestra/mcp-bridge/config.yaml`). With no
+//! `--config`, or with that file, it runs the MCP bridge of the connected
+//! context
 //! ([`crate::contexts::bridge_config_to_run`]): a switch of context or a
 //! disconnect takes effect in the same 2 seconds, with no new start. On a
 //! computer with one Archestra that is the same file. Another `--config`
@@ -67,18 +70,19 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     // One at a time on Windows and Linux, and `archestra uninstall` finds it
     // (launchd knows its job on macOS).
     #[cfg(any(target_os = "linux", windows))]
-    let instance =
-        match bridge::instance::InstanceLock::acquire(&home).map_err(BackgroundError::Lock)? {
-            Some(lock) => lock,
-            None => {
-                info!("archestra runs in the background already");
-                return Ok(ExitCode::SUCCESS);
-            }
-        };
+    let instance = match crate::agent::instance::InstanceLock::acquire(&home)
+        .map_err(BackgroundError::Lock)?
+    {
+        Some(lock) => lock,
+        None => {
+            info!("archestra runs in the background already");
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
     #[cfg(windows)]
     let shutdown = Shutdown {
         stop_requests: Some(
-            bridge::instance::StopRequests::listen().map_err(BackgroundError::Lock)?,
+            crate::agent::instance::StopRequests::listen().map_err(BackgroundError::Lock)?,
         ),
     };
     #[cfg(unix)]
@@ -139,12 +143,12 @@ fn auto_update_of(home: &Path) -> Option<update::AutoUpdate> {
 /// Starts the downloaded program as `archestra install`: it stops this
 /// process, copies itself over the installed program and starts `archestra`
 /// in the background again. Each OS starts it so that it outlives this
-/// process: see [`bridge::autostart::start_downloaded_program`].
+/// process: see [`crate::agent::autostart::start_downloaded_program`].
 fn start_downloaded_program(program: &Path) -> std::io::Result<()> {
     // Only forward: the file itself says its version before it starts.
     let home = std::env::home_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
     update::goes_forward(&home, program).map_err(std::io::Error::other)?;
-    bridge::autostart::start_downloaded_program(program, &update::install_arguments())
+    crate::agent::autostart::start_downloaded_program(program, &update::install_arguments())
 }
 
 /// The config file of the MCP bridge to run now. `None`: no MCP bridge is
@@ -232,7 +236,7 @@ pub(crate) struct Shutdown {
     /// The stop request of `archestra uninstall` and of a new install, for
     /// `archestra` in the background.
     #[cfg(windows)]
-    pub(crate) stop_requests: Option<bridge::instance::StopRequests>,
+    pub(crate) stop_requests: Option<crate::agent::instance::StopRequests>,
 }
 
 impl Shutdown {

@@ -886,7 +886,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
         tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
-        crate::bridge::autostart::Status { running: false }
+        crate::agent::autostart::Status { running: false }
     });
     if !status.running {
         return Bridge::Stopped;
@@ -939,7 +939,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::bridge::autostart::Status;
+    use crate::agent::autostart::Status;
 
     /// A failure of a client is old news once its setup was written after it,
     /// or a run of all clients went well after it.

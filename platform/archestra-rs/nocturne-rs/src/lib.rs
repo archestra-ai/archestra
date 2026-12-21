@@ -120,11 +120,50 @@ fn to_json(value: &impl Serialize) -> Result<String, WireError> {
     serde_json::to_string(value).map_err(|e| WireError::internal(e.to_string()))
 }
 
+/// Maximum uncompressed transcript bytes streamed by `read_claude_code_gzip_pieces`
+/// when the caller omits a limit (matches `SESSION_FILE_SIZE_MAX` in the backend).
+const DEFAULT_MAX_UNCOMPRESSED_BYTES: u64 = 900 * 1024 * 1024;
+/// Maximum serialized `Session[]` JSON bytes returned across NAPI so a single
+/// dense transcript cannot exhaust a 2 GiB Node worker heap.
+const MAX_EXTRACTED_PIECES_JSON_BYTES: usize = 128 * 1024 * 1024;
+
 /// The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
 /// are left out.
 #[napi]
 pub fn read_claude_code_session(id: String, file: Buffer) -> napi::Result<String> {
     guarded(|| to_json(&Session::read_claude_code(&id, &file)))
+}
+
+/// The `Session[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
+/// line-by-line and cut at its compactions without materializing the uncompressed JSONL.
+#[napi]
+pub fn read_claude_code_gzip_pieces(
+    id: String,
+    gzip: Buffer,
+    max_uncompressed_bytes: Option<f64>,
+) -> napi::Result<String> {
+    guarded(|| {
+        let limit = match max_uncompressed_bytes {
+            Some(v) if v.is_finite() && v >= 1.0 && v <= DEFAULT_MAX_UNCOMPRESSED_BYTES as f64 => {
+                v as u64
+            }
+            Some(_) => {
+                return Err(WireError::invalid_input(format!(
+                    "max_uncompressed_bytes must be between 1 and {DEFAULT_MAX_UNCOMPRESSED_BYTES}"
+                )));
+            }
+            None => DEFAULT_MAX_UNCOMPRESSED_BYTES,
+        };
+        let session = Session::read_claude_code_gzip(&id, &gzip, limit)
+            .map_err(|e| WireError::invalid_input(e.to_string()))?;
+        let json = to_json(&session.pieces())?;
+        if json.len() > MAX_EXTRACTED_PIECES_JSON_BYTES {
+            return Err(WireError::invalid_input(format!(
+                "extracted session pieces exceeded {MAX_EXTRACTED_PIECES_JSON_BYTES} bytes"
+            )));
+        }
+        Ok(json)
+    })
 }
 
 /// The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of

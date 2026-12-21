@@ -4,7 +4,7 @@ import {
 } from "@archestra/shared";
 import { and, asc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import db, { schema, type Transaction } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 
 /**
@@ -153,10 +153,14 @@ class AgentExcludedToolModel {
     toolIds: string[],
   ): Promise<number> {
     if (toolIds.length === 0) return 0;
-    return AgentExcludedToolModel.insertBuiltInPrefillRows({
-      toolIds,
-      executor: db,
-    });
+    // All agents or none: a tool is new only once, so agents left out by a
+    // failure halfway would keep it.
+    return withDbTransaction((tx) =>
+      AgentExcludedToolModel.insertBuiltInPrefillRows({
+        toolIds,
+        executor: tx,
+      }),
+    );
   }
 
   /**
@@ -228,14 +232,26 @@ class AgentExcludedToolModel {
 
     if (rows.length === 0) return 0;
 
-    const inserted = await executor
-      .insert(schema.agentExcludedToolsTable)
-      .values(rows)
-      .onConflictDoNothing()
-      .returning({ toolId: schema.agentExcludedToolsTable.toolId });
+    let inserted = 0;
+    for (let i = 0; i < rows.length; i += PREFILL_INSERT_BATCH) {
+      const batch = await executor
+        .insert(schema.agentExcludedToolsTable)
+        .values(rows.slice(i, i + PREFILL_INSERT_BATCH))
+        .onConflictDoNothing()
+        .returning({ toolId: schema.agentExcludedToolsTable.toolId });
+      inserted += batch.length;
+    }
 
-    return inserted.length;
+    return inserted;
   }
 }
 
 export default AgentExcludedToolModel;
+
+// === Internal helpers
+
+/**
+ * Rows per INSERT. The rows are agents times built-in tools: a few hundred
+ * agents already make more than one statement can hold.
+ */
+const PREFILL_INSERT_BATCH = 1_000;

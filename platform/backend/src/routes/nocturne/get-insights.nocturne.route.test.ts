@@ -229,7 +229,7 @@ describe("GET /api/nocturne/insights", () => {
     expect(proposalIds(await read(ctx.carol))).toEqual([team, personal].sort());
   });
 
-  test("an insight's page says why the last run that curated it proposed no change", async () => {
+  test("an insight's page and the list say why the last run that curated it proposed no change", async () => {
     await ctx.publish(ctx.alice, [{ sessionId: "s1" }]);
     const entries = [
       { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
@@ -255,6 +255,23 @@ describe("GET /api/nocturne/insights", () => {
       category: "no_matching_sink",
     });
     expect((await read(undecided)).noChange).toBeNull();
+    expect((await read(unchanged)).skipReason).toBe("no_matching_sink");
+
+    // The list carries the category, for its filter by outcome.
+    const list = await get(ctx.carol, `/api/nocturne/insights?runId=${runId}`);
+    expect(list.statusCode, list.body).toBe(200);
+    const skipReasons = Object.fromEntries(
+      list
+        .json()
+        .map((insight: { id: string; skipReason: string | null }) => [
+          insight.id,
+          insight.skipReason,
+        ]),
+    );
+    expect(skipReasons).toEqual({
+      [unchanged]: "no_matching_sink",
+      [undecided]: null,
+    });
   });
 
   test("a run lists the insights it touched", async () => {

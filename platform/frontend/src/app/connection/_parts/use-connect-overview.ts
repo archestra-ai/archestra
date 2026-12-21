@@ -22,8 +22,10 @@ import { useConnectedSignal } from "@/lib/connect-signal";
 import {
   type ConnectedClient,
   useConnectedClients,
+  useConnectedClientsLastSeen,
   useRefreshConnectedClients,
 } from "@/lib/connected-client.query";
+import { usePrefetchConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useOrganization } from "@/lib/organization.query";
 import { canUseAnyPlugin } from "@/lib/plugins/plugin-eligibility";
@@ -43,6 +45,11 @@ export type GuardrailsMode = "enforced" | "observe" | "off";
 /** One agent the reader connected, as the page shows it. */
 export interface ConnectedAgent extends ConnectedClient {
   client: ConnectClient;
+  /**
+   * When it was last active; null when not in the last 30 days. Undefined
+   * while that is not known: the page shows the agents before it is read.
+   */
+  lastSeenAt?: string | null;
 }
 
 export interface ConnectOverview {
@@ -78,6 +85,8 @@ export interface ConnectOverview {
   appSignedIn: boolean;
   /** The reader's connected agents, in the order of the app's menu. */
   agents: ConnectedAgent[];
+  /** When the agents were last active is still being read. */
+  lastSeenLoading: boolean;
   /**
    * Asks again, for a while, whether the app signed in. `soon`: the person
    * just approved its sign-in, so the app connects its agents within
@@ -164,6 +173,8 @@ export function useConnectOverview(): ConnectOverview {
           : false,
   });
   const appSignedIn = connected.data?.appSignedIn === true;
+  // The lists below the skeleton show them: read with the page, not after it.
+  usePrefetchConnectedDevices();
   const refresh = useRefreshConnectedClients();
   // The tab that approves the app's sign-in tells this one.
   useConnectedSignal(true, refresh);
@@ -181,9 +192,21 @@ export function useConnectOverview(): ConnectOverview {
     ).filter((client) => offered?.has(client.id) ?? false);
   }, [manifest, org?.connectionShownClientIds, org?.connectionClientOrder]);
 
-  const agents = useMemo(
+  const listed = useMemo(
     () => connectedAgents(connected.data?.clients),
     [connected.data?.clients],
+  );
+  // Never part of `loading`: it can take seconds on a long history.
+  const lastSeen = useConnectedClientsLastSeen(
+    listed.map((agent) => agent.clientId),
+  );
+  const agents = useMemo(
+    () =>
+      listed.map((agent) => ({
+        ...agent,
+        lastSeenAt: lastSeen.data?.[agent.clientId],
+      })),
+    [listed, lastSeen.data],
   );
 
   return {
@@ -216,6 +239,7 @@ export function useConnectOverview(): ConnectOverview {
     plugins: pluginsOn && plugins ? plugins.length : null,
     appSignedIn,
     agents,
+    lastSeenLoading: lastSeen.isFetching,
     watchForApp: (options) => {
       setWatchUntil(Date.now() + WATCH_FOR_MS);
       if (options?.soon) setSoonUntil(Date.now() + SOON_FOR_MS);

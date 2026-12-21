@@ -21,10 +21,13 @@ export type ItemVector = { id: Wire.PoolId; vector: Float32Array };
  */
 export const nocturneCore = {
   encodePiece: (piece: Wire.Session) => JSON.stringify(piece) as EncodedPiece,
-  readSession: (sessionId: string, file: Buffer) =>
-    parsed<Wire.Session[]>(
-      napi.sessionPieces(napi.readClaudeCodeSession(sessionId, file)),
-    ),
+  readSessionGzip: (sessionId: string, gzip: Buffer) => {
+    const json = napi.readClaudeCodeGzipPieces(sessionId, gzip);
+    return {
+      pieces: parsed<Wire.Session[]>(json),
+      bytes: Buffer.byteLength(json, "utf8"),
+    };
+  },
   defaultThresholds: () => parsed<Wire.Thresholds>(napi.defaultThresholds()),
   minerVersion: napi.minerVersion,
   minerPlan: (

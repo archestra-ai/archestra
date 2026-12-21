@@ -17,7 +17,8 @@
     "pieces": 2,
     "corpusPieces": 2,
     "proposalCount": 1,
-    "peopleCount": 1
+    "peopleCount": 1,
+    "skipReason": null
   },
   {
     "id": "00000000-0000-4000-8000-000000000004",
@@ -37,6 +38,7 @@
     "pieces": 2,
     "corpusPieces": 2,
     "proposalCount": 1,
-    "peopleCount": 1
+    "peopleCount": 1,
+    "skipReason": null
   }
 ]

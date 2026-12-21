@@ -10,6 +10,7 @@ import {
   oauthAgentIdOf,
 } from "@archestra/shared/connection-setup";
 import { OpenAppaSolidIcon } from "@/components/openappa-icon";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -53,7 +54,8 @@ export function AgentsTable({
   lastActive = true,
   online = true,
 }: {
-  overview: Pick<ConnectOverview, "agents" | "guardrails">;
+  overview: Pick<ConnectOverview, "agents" | "guardrails"> &
+    Partial<Pick<ConnectOverview, "lastSeenLoading">>;
   /** The person just approved the app's sign-in: its agents are on the way. */
   connecting?: boolean;
   /**
@@ -113,6 +115,7 @@ export function AgentsTable({
                   guardrails={guardrails}
                   online={isAgentOnline(agent, devices)}
                   lastActive={lastActive}
+                  lastSeenLoading={overview.lastSeenLoading}
                   // More than one computer: each row says which.
                   showComputers={computers.length !== 1}
                 />
@@ -125,11 +128,32 @@ export function AgentsTable({
   );
 }
 
+/**
+ * When the agent was last active. It is read after the table shows; when it
+ * could not be read, the cell stays empty rather than say "Not yet".
+ */
+function LastActive({
+  at,
+  loading,
+}: {
+  at: string | null | undefined;
+  loading: boolean;
+}) {
+  if (at === undefined)
+    return loading ? (
+      <output aria-label="Loading last active" className="block">
+        <Skeleton className="h-4 w-20" />
+      </output>
+    ) : null;
+  return <span>{at ? formatRelativeTimeFromNow(at) : "Not yet"}</span>;
+}
+
 function AgentRow({
   agent,
   guardrails,
   online,
   lastActive,
+  lastSeenLoading = false,
   showComputers,
 }: {
   agent: ConnectedAgent;
@@ -137,6 +161,7 @@ function AgentRow({
   /** Null while the devices are not known. */
   online: boolean | null;
   lastActive: boolean;
+  lastSeenLoading?: boolean;
   showComputers: boolean;
 }) {
   const need = needOf(agent);
@@ -202,9 +227,7 @@ function AgentRow({
       )}
       {lastActive && (
         <TableCell className="text-sm text-muted-foreground">
-          {agent.lastSeenAt
-            ? formatRelativeTimeFromNow(agent.lastSeenAt)
-            : "Not yet"}
+          <LastActive at={agent.lastSeenAt} loading={lastSeenLoading} />
         </TableCell>
       )}
     </TableRow>

@@ -32,7 +32,8 @@ const ConnectedClientSchema = z.object({
   deviceNames: z.array(z.string()),
   /**
    * Newest MCP gateway or LLM proxy call from this agent in the last 30 days;
-   * null when none was seen, e.g. a setup that never ran or was removed.
+   * null when none was seen, e.g. a setup that never ran or was removed, and
+   * for every agent of a request with `lastSeen=omit`.
    */
   lastSeenAt: z.date().nullable(),
   /**

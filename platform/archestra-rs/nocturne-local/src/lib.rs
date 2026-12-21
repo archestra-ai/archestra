@@ -5,6 +5,7 @@
 
 pub mod artifacts;
 pub mod decision;
+pub mod diagnose;
 #[cfg(feature = "fake-model")]
 pub mod fake;
 pub mod feedback;

@@ -1,0 +1,454 @@
+//! A read-only view of a checkout's object database: commits, trees and blobs at an exact
+//! commit. Nothing here reads the working tree, so unsaved or uncommitted edits never reach a
+//! diagnostic, and nothing writes: optional locks are off, so not even the index is refreshed.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use nocturne_core::corpus::Day;
+use serde::Serialize;
+
+use super::{DiagnoseError, RepoPath};
+
+/// A full commit id that exists in the checkout; only [`Checkout::commit`] makes one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Commit(String);
+
+impl Commit {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct Checkout {
+    dir: PathBuf,
+}
+
+/// What a git command answered: its exit code tells "no" (1) from a failure for some commands.
+struct Answer {
+    code: Option<i32>,
+    stdout: Vec<u8>,
+    stderr: String,
+}
+
+impl Checkout {
+    pub fn open(dir: &Path) -> Result<Self, DiagnoseError> {
+        let checkout = Self {
+            dir: dir.to_owned(),
+        };
+        checkout.ok(&["rev-parse", "--git-dir"])?;
+        Ok(checkout)
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Answer, DiagnoseError> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&self.dir)
+            .args(["-c", "core.quotepath=off"])
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .map_err(|source| DiagnoseError::Read {
+                path: self.dir.clone(),
+                source,
+            })?;
+        Ok(Answer {
+            code: output.status.code(),
+            stdout: output.stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
+    }
+
+    fn ok(&self, args: &[&str]) -> Result<Vec<u8>, DiagnoseError> {
+        let answer = self.run(args)?;
+        match answer.code {
+            Some(0) => Ok(answer.stdout),
+            _ => Err(self.failed(args, answer.stderr)),
+        }
+    }
+
+    fn failed(&self, args: &[&str], stderr: String) -> DiagnoseError {
+        DiagnoseError::Git {
+            dir: self.dir.clone(),
+            args: args.join(" "),
+            stderr,
+        }
+    }
+
+    /// The commit `rev` names, exactly; `None` when it names none in this checkout.
+    pub fn commit(&self, rev: &str) -> Option<Commit> {
+        let spec = format!("{rev}^{{commit}}");
+        let out = self
+            .ok(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                &spec,
+            ])
+            .ok()?;
+        let id = String::from_utf8(out).ok()?.trim().to_owned();
+        (!id.is_empty()).then_some(Commit(id))
+    }
+
+    pub fn is_ancestor(&self, ancestor: &Commit, of: &Commit) -> Result<bool, DiagnoseError> {
+        let args = [
+            "merge-base",
+            "--is-ancestor",
+            ancestor.as_str(),
+            of.as_str(),
+        ];
+        let answer = self.run(&args)?;
+        match answer.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(self.failed(&args, answer.stderr)),
+        }
+    }
+
+    /// The last commit of `rev`'s history committed by the end of `day` (UTC): the state a
+    /// predictor at `day` could have seen, whatever came after.
+    pub fn as_of(&self, rev: &Commit, day: Day) -> Result<Option<Commit>, DiagnoseError> {
+        let end = (day.days_since(Day::of_unix_seconds(0)) + 1) * 86_400 - 1;
+        let before = format!("--before=@{end}");
+        let out = self.ok(&["rev-list", "-1", &before, rev.as_str()])?;
+        let id = String::from_utf8_lossy(&out).trim().to_owned();
+        Ok((!id.is_empty()).then_some(Commit(id)))
+    }
+
+    /// The commits after `from` up to `to` that changed any of `paths`, newest first.
+    pub fn changes(
+        &self,
+        from: &Commit,
+        to: &Commit,
+        paths: &[&RepoPath],
+    ) -> Result<Vec<Commit>, DiagnoseError> {
+        let range = format!("{}..{}", from.as_str(), to.as_str());
+        let mut args = vec!["rev-list", range.as_str(), "--"];
+        args.extend(paths.iter().map(|p| p.as_str()));
+        Ok(lines(&self.ok(&args)?).map(Commit).collect())
+    }
+
+    /// A commit after `from` up to `to` whose message says it reverts `landed`, as `git revert`
+    /// writes it.
+    pub fn revert_of(&self, landed: &Commit, to: &Commit) -> Result<Option<Commit>, DiagnoseError> {
+        let range = format!("{}..{}", landed.as_str(), to.as_str());
+        let grep = format!("--grep=This reverts commit {}", landed.as_str());
+        let out = self.ok(&["rev-list", "-1", "-F", &grep, &range])?;
+        Ok(lines(&out).next().map(Commit))
+    }
+
+    pub fn tree(&self, commit: &Commit) -> Result<Tree, DiagnoseError> {
+        let out = self.ok(&["ls-tree", "-r", "-z", "--full-tree", commit.as_str()])?;
+        let mut nodes = BTreeMap::new();
+        for record in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+            let record = String::from_utf8_lossy(record);
+            let Some((meta, path)) = record.split_once('\t') else {
+                continue;
+            };
+            let mut meta = meta.split(' ');
+            let (Some(mode), Some(_kind), Some(oid)) = (meta.next(), meta.next(), meta.next())
+            else {
+                continue;
+            };
+            let Ok(path) = RepoPath::try_from(path.to_owned()) else {
+                continue;
+            };
+            let node = match mode {
+                "120000" => Node::Symlink(oid.to_owned()),
+                "100644" | "100755" => Node::Blob(oid.to_owned()),
+                _ => Node::Other,
+            };
+            nodes.insert(path, node);
+        }
+        Ok(Tree { nodes })
+    }
+
+    fn blob(&self, oid: &str) -> Result<String, DiagnoseError> {
+        let out = self.ok(&["cat-file", "blob", oid])?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// The text of the file `path` names in `tree`, symlinks followed; `None` when it names no
+    /// file.
+    pub fn read(&self, tree: &Tree, path: &RepoPath) -> Result<Option<String>, DiagnoseError> {
+        match tree.resolve(self, path)? {
+            Resolved::File(file) => match tree.nodes.get(&file) {
+                Some(Node::Blob(oid)) => self.blob(oid).map(Some),
+                _ => Ok(None),
+            },
+            Resolved::Dir(_) | Resolved::Missing | Resolved::Escapes => Ok(None),
+        }
+    }
+
+    /// The regular files of `commit` holding `needle`, by a fixed-string search of the commit's
+    /// objects; a multi-line needle is searched by its first line, then confirmed whole.
+    pub fn files_containing(
+        &self,
+        commit: &Commit,
+        tree: &Tree,
+        needle: &str,
+    ) -> Result<Vec<RepoPath>, DiagnoseError> {
+        let first = needle.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        if first.is_empty() {
+            return Ok(Vec::new());
+        }
+        let args = [
+            "grep",
+            "-l",
+            "-z",
+            "-F",
+            "-I",
+            "-e",
+            first,
+            commit.as_str(),
+            "--",
+        ];
+        let answer = self.run(&args)?;
+        let out = match answer.code {
+            Some(0) => answer.stdout,
+            Some(1) => return Ok(Vec::new()),
+            _ => return Err(self.failed(&args, answer.stderr)),
+        };
+        let prefix = format!("{}:", commit.as_str());
+        let mut found = Vec::new();
+        for name in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+            let name = String::from_utf8_lossy(name);
+            let Some(path) = name
+                .strip_prefix(&prefix)
+                .and_then(|p| RepoPath::try_from(p.to_owned()).ok())
+            else {
+                continue;
+            };
+            // Only the regular file itself: a symlink's own text is its target, not the passage.
+            let Some(Node::Blob(oid)) = tree.nodes.get(&path) else {
+                continue;
+            };
+            if self.blob(oid)?.contains(needle) {
+                found.push(path);
+            }
+        }
+        Ok(found)
+    }
+}
+
+fn lines(out: &[u8]) -> impl Iterator<Item = String> + '_ {
+    std::str::from_utf8(out)
+        .unwrap_or("")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+}
+
+#[derive(Debug)]
+enum Node {
+    Blob(String),
+    Symlink(String),
+    /// A submodule or another kind of entry: present, never read.
+    Other,
+}
+
+/// The files of one commit.
+pub struct Tree {
+    nodes: BTreeMap<RepoPath, Node>,
+}
+
+/// Where a path lands once every symlink on the way is followed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolved {
+    File(RepoPath),
+    Dir(RepoPath),
+    Missing,
+    /// A symlink points outside the repository or loops.
+    Escapes,
+}
+
+/// Enough for any real chain of links; a loop gives up here rather than spinning.
+const SYMLINK_HOPS: usize = 40;
+
+impl Tree {
+    pub fn resolve(&self, checkout: &Checkout, path: &RepoPath) -> Result<Resolved, DiagnoseError> {
+        let mut current = path.clone();
+        'hops: for _ in 0..SYMLINK_HOPS {
+            let parts: Vec<&str> = current.as_str().split('/').collect();
+            for end in 1..=parts.len() {
+                let prefix = RepoPath(parts[..end].join("/"));
+                let Some(Node::Symlink(oid)) = self.nodes.get(&prefix) else {
+                    continue;
+                };
+                let target = checkout.blob(oid)?;
+                let target = target.trim_end_matches('\n');
+                let Some(linked) = (!target.starts_with('/'))
+                    .then(|| prefix.sibling(target))
+                    .flatten()
+                else {
+                    return Ok(Resolved::Escapes);
+                };
+                let rest = &parts[end..];
+                current = match rest.is_empty() {
+                    true => linked,
+                    false => RepoPath(format!("{linked}/{}", rest.join("/"))),
+                };
+                continue 'hops;
+            }
+            return Ok(match self.nodes.get(&current) {
+                Some(_) => Resolved::File(current),
+                None if self.files_under(&current).next().is_some() => Resolved::Dir(current),
+                None => Resolved::Missing,
+            });
+        }
+        Ok(Resolved::Escapes)
+    }
+
+    /// The entries under folder `dir`, at any depth.
+    pub fn files_under<'a>(&'a self, dir: &'a RepoPath) -> impl Iterator<Item = &'a RepoPath> {
+        self.nodes.keys().filter(move |p| p.is_under(dir))
+    }
+}
+
+/// Fixture repositories for the diagnostics' tests: fixed identity and dates, so a run over one
+/// is the same every time.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use std::path::Path;
+    use std::process::Command;
+
+    pub struct Repo {
+        pub dir: tempfile::TempDir,
+    }
+
+    impl Repo {
+        pub fn new() -> Self {
+            let repo = Self {
+                dir: tempfile::tempdir().unwrap(),
+            };
+            repo.git(&["init", "-q", "-b", "main"], "2025-01-01");
+            repo
+        }
+
+        pub fn path(&self) -> &Path {
+            self.dir.path()
+        }
+
+        pub fn git(&self, args: &[&str], day: &str) -> String {
+            let date = format!("{day}T12:00:00Z");
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(self.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_AUTHOR_DATE", &date)
+                .env("GIT_COMMITTER_DATE", &date)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        }
+
+        pub fn write(&self, path: &str, text: &str) {
+            let file = self.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+
+        pub fn link(&self, path: &str, target: &str) {
+            let file = self.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(target, file).unwrap();
+        }
+
+        pub fn remove(&self, path: &str) {
+            std::fs::remove_file(self.path().join(path)).unwrap();
+        }
+
+        /// Commits everything and returns the commit's id.
+        pub fn commit(&self, message: &str, day: &str) -> String {
+            self.git(&["add", "-A"], day);
+            self.git(&["commit", "-q", "--allow-empty", "-m", message], day);
+            self.git(&["rev-parse", "HEAD"], day)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::Repo;
+    use super::*;
+
+    fn path(p: &str) -> RepoPath {
+        RepoPath::try_from(p.to_owned()).unwrap()
+    }
+
+    #[test]
+    fn reads_the_commit_never_the_working_tree() {
+        let repo = Repo::new();
+        repo.write("a.md", "committed\n");
+        let id = repo.commit("a", "2025-01-02");
+        repo.write("a.md", "unsaved edit\n");
+        let checkout = Checkout::open(repo.path()).unwrap();
+        let commit = checkout.commit(&id).unwrap();
+        let tree = checkout.tree(&commit).unwrap();
+        assert_eq!(
+            checkout.read(&tree, &path("a.md")).unwrap().as_deref(),
+            Some("committed\n")
+        );
+    }
+
+    #[test]
+    fn symlinks_resolve_through_files_and_folders_and_never_escape() {
+        let repo = Repo::new();
+        repo.write(".agents/skills/x/SKILL.md", "skill\n");
+        repo.link(".claude/skills", "../.agents/skills");
+        repo.link("CLAUDE.md", ".agents/skills/x/SKILL.md");
+        repo.link("out", "../../etc");
+        repo.link("abs", "/etc");
+        let id = repo.commit("links", "2025-01-02");
+        let checkout = Checkout::open(repo.path()).unwrap();
+        let tree = checkout.tree(&checkout.commit(&id).unwrap()).unwrap();
+        let skill = Resolved::File(path(".agents/skills/x/SKILL.md"));
+        assert_eq!(
+            tree.resolve(&checkout, &path(".claude/skills/x/SKILL.md"))
+                .unwrap(),
+            skill
+        );
+        assert_eq!(tree.resolve(&checkout, &path("CLAUDE.md")).unwrap(), skill);
+        assert_eq!(
+            tree.resolve(&checkout, &path("out/passwd")).unwrap(),
+            Resolved::Escapes
+        );
+        assert_eq!(
+            tree.resolve(&checkout, &path("abs/passwd")).unwrap(),
+            Resolved::Escapes
+        );
+        assert_eq!(
+            tree.resolve(&checkout, &path(".claude/skills")).unwrap(),
+            Resolved::Dir(path(".agents/skills"))
+        );
+    }
+
+    #[test]
+    fn as_of_a_day_sees_no_later_commit() {
+        let repo = Repo::new();
+        repo.write("a", "1");
+        let first = repo.commit("one", "2025-03-01");
+        repo.write("a", "2");
+        repo.commit("two", "2025-03-05");
+        let checkout = Checkout::open(repo.path()).unwrap();
+        let head = checkout.commit("HEAD").unwrap();
+        let day = |d: &str| Day::try_from(d).unwrap();
+        assert_eq!(
+            checkout
+                .as_of(&head, day("2025-03-04"))
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            first
+        );
+        assert!(checkout.as_of(&head, day("2025-02-01")).unwrap().is_none());
+    }
+}

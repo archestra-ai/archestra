@@ -8,6 +8,7 @@ import {
 import { createEnvironment } from "@/services/environments/environment";
 import { beforeEach, describe, expect, mustExist, test } from "@/test";
 import type { TestFixtures } from "@/test/fixtures";
+import { drainBackgroundWork } from "@/utils/background-work";
 import {
   reconcileSharedEnvironmentReplicas,
   resolveCallerReplicaId,
@@ -276,10 +277,11 @@ describe("shared environment replicas", () => {
 
     await reconcileSharedEnvironmentReplicas(catalog.id);
 
-    expect(startServer).not.toHaveBeenCalled();
-    expect(
-      await McpSharedEnvironmentReplicaModel.findReplicasOf(install.id),
-    ).toHaveLength(1);
+    const replicas = await McpSharedEnvironmentReplicaModel.findReplicasOf(
+      install.id,
+    );
+    expect(replicas).toHaveLength(1);
+    expect(startsOf(replicas)).toBe(0);
   });
 
   test("gives each shared environment its own deployment of a multitenant server", async ({
@@ -376,6 +378,13 @@ describe("shared environment replicas", () => {
           callerEnvironmentId: support.id,
         }),
       ).rejects.toBeInstanceOf(SharedEnvironmentReplicaUnavailableError);
+
+      // The refusal starts a reconcile, so a retry finds the copy. Waiting for
+      // it also keeps its start out of whichever test runs next.
+      await drainBackgroundWork();
+      expect(
+        await McpSharedEnvironmentReplicaModel.findReplicasOf(install.id),
+      ).toHaveLength(1);
     });
   });
 });

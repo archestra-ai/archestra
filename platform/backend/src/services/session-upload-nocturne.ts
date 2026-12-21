@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { promisify } from "node:util";
-import { gunzip } from "node:zlib";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import type {
   NocturneProblem,
@@ -98,24 +96,18 @@ const ATTEMPTS = 2;
 /** The characters of the first prompt that name a session with no title. */
 const TITLE_CHARS = 120;
 /**
- * Transcripts decompressed and parsed at once. Keeping this small bounds
- * transient RSS (raw gzip + gunzipped JSONL + NAPI parse) while 20 Miner
- * workers await LLM calls concurrently.
+ * Transcripts streamed and parsed at once. Keeping this small bounds transient
+ * RSS while 20 Miner workers await LLM calls concurrently.
  */
 const LOAD_CONCURRENCY = 2;
 /**
- * Maximum uncompressed transcript size materialized by the Miner. Caps
- * single-session amplification well below the 2 GiB worker pod limit.
- */
-const MAX_MINING_TRANSCRIPT_BYTES = 128 * 1024 * 1024;
-/**
- * Aggregate uncompressed transcript bytes held across active Miner workers.
- * Normal sessions (~1–10 MiB) run at full `MINER_CONCURRENCY`, while giant
- * sessions automatically throttle instead of OOM-killing a 2 GiB worker pod.
+ * Aggregate extracted session JSON bytes held across active Miner workers.
+ * Streaming gzip decompression in Rust drops giant tool outputs and base64
+ * blobs on the fly, so normal sessions (~50 KiB–5 MiB extracted) run at full
+ * `MINER_CONCURRENCY` while unusually dense transcripts throttle gracefully.
  */
 const MINER_MEMORY_BUDGET_BYTES = 512 * 1024 * 1024;
 
-const gunzipAsync = promisify(gunzip);
 const loadSemaphore = createByteBudget(LOAD_CONCURRENCY);
 const memoryBudget = createByteBudget(MINER_MEMORY_BUDGET_BYTES);
 
@@ -264,18 +256,18 @@ async function withLoadedSession<T>(
       signal.throwIfAborted();
       if (!raw) return null;
       const { gzip, ...row } = raw;
-      const file = await gunzipAsync(gzip, {
-        maxOutputLength: MAX_MINING_TRANSCRIPT_BYTES,
-      });
+      const { pieces, bytes: extractedBytes } = nocturneCore.readSessionGzip(
+        row.sessionId,
+        gzip,
+      );
       signal.throwIfAborted();
       const bytes = Math.min(
-        Math.max(file.byteLength, 1),
+        Math.max(extractedBytes, 1),
         MINER_MEMORY_BUDGET_BYTES,
       );
       await memoryBudget.acquire(bytes, signal);
       chargedBytes = bytes;
       signal.throwIfAborted();
-      const pieces = nocturneCore.readSession(row.sessionId, file);
       return { row, pieces };
     });
     if (!loaded) return await fn(null);

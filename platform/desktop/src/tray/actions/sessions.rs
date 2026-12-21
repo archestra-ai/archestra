@@ -11,7 +11,7 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use super::{Cancel, Job, Notice, Ran, Seams, current, end, no_current, plain, product};
+use super::{Cancel, Job, Notice, PRODUCT, Ran, Seams, current, end, no_current, plain};
 use crate::sessions::{self, Outcome, Progress, UPLOAD_ARGS, UPLOAD_REVIEWED_ARGS};
 use crate::tray::status::{End, RunStatus};
 
@@ -39,13 +39,9 @@ fn upload_with(seams: &Seams<'_>, arguments: &[&str]) {
             "An upload of the sessions runs already: the menu shows how far it is.".to_owned(),
         ));
     };
-    let product = product(home);
     let tracked = seams.runs.statuses().put(
         SESSIONS_KEY,
-        RunStatus::operation(
-            &format!("Uploading your Claude Code sessions to {product}"),
-            &product,
-        ),
+        RunStatus::operation(&format!("Uploading your Claude Code sessions to {PRODUCT}")),
     );
     seams.desktop.run_started(&tracked);
     let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
@@ -59,7 +55,7 @@ fn upload_with(seams: &Seams<'_>, arguments: &[&str]) {
         seams.desktop.status_changed(&tracked);
     });
     let progress = sessions::current_progress(home);
-    let outcome = upload_end(&ran, progress.as_ref(), &tracked.status(), &product);
+    let outcome = upload_end(&ran, progress.as_ref(), &tracked.status());
     if !outcome.failed {
         seams.desktop.notify(Notice::plain(outcome.text.clone()));
     }
@@ -146,15 +142,12 @@ pub fn set_periodic(seams: &Seams<'_>, on: bool, ask: bool) {
 /// it. A check that did not finish sends nothing.
 pub fn periodic(seams: &Seams<'_>) {
     let home = seams.env.home();
-    let product = product(home);
     match sessions::review(home) {
         Ok(None) => {}
         Ok(Some(reviewed)) if reviewed.ready == 0 => {}
         Ok(Some(reviewed)) if reviewed.ask => {
             if reviewed.read > 0 {
-                seams
-                    .desktop
-                    .notify(Notice::plain(ready_text(&reviewed, &product)));
+                seams.desktop.notify(Notice::plain(ready_text(&reviewed)));
             }
         }
         Ok(Some(_)) => upload_with(seams, &UPLOAD_REVIEWED_ARGS),
@@ -166,9 +159,9 @@ pub fn periodic(seams: &Seams<'_>) {
 }
 
 /// What a periodic check that asks first says.
-fn ready_text(reviewed: &sessions::Reviewed, product: &str) -> String {
+fn ready_text(reviewed: &sessions::Reviewed) -> String {
     format!(
-        "Claude checked {}: {} can go to {product}, {} left out. Upload them from the menu: {}.",
+        "Claude checked {}: {} can go to {PRODUCT}, {} left out. Upload them from the menu: {}.",
         sessions_word(reviewed.read),
         reviewed.ready,
         reviewed.left_out,
@@ -180,13 +173,13 @@ fn ready_text(reviewed: &sessions::Reviewed, product: &str) -> String {
 }
 
 /// What the window of an upload says at its end.
-fn upload_end(ran: &Ran, progress: Option<&Progress>, status: &RunStatus, product: &str) -> End {
+fn upload_end(ran: &Ran, progress: Option<&Progress>, status: &RunStatus) -> End {
     let sent = progress.map_or(0, |progress| progress.sessions_done);
     if ran.cancelled {
         return End::operation(
             "The upload stopped".to_owned(),
             Some(format!(
-                "{} went to {product}. The next upload sends the rest.",
+                "{} went to {PRODUCT}. The next upload sends the rest.",
                 sessions_word(sent)
             )),
             status,
@@ -195,7 +188,7 @@ fn upload_end(ran: &Ran, progress: Option<&Progress>, status: &RunStatus, produc
     if ran.succeeded() {
         let title = match sent {
             0 => "Nothing waited for the upload".to_owned(),
-            sent => format!("{} uploaded to {product}", sessions_word(sent)),
+            sent => format!("{} uploaded to {PRODUCT}", sessions_word(sent)),
         };
         return End::operation(title, None, status);
     }
@@ -250,10 +243,7 @@ mod tests {
     }
 
     fn status() -> RunStatus {
-        RunStatus::operation(
-            "Uploading your Claude Code sessions to Archestra",
-            "Archestra",
-        )
+        RunStatus::operation("Uploading your Claude Code sessions to Archestra")
     }
 
     #[test]
@@ -262,7 +252,6 @@ mod tests {
             &ran(Some(0), false),
             Some(&progress(3, Some(Outcome::Done))),
             &status(),
-            "Archestra",
         );
         assert_eq!(done.title, "3 sessions uploaded to Archestra");
         assert!(!done.failed);
@@ -271,7 +260,6 @@ mod tests {
             &ran(Some(0), false),
             Some(&progress(0, Some(Outcome::Done))),
             &status(),
-            "Archestra",
         );
         assert_eq!(nothing.title, "Nothing waited for the upload");
 
@@ -279,26 +267,20 @@ mod tests {
             &ran(Some(1), false),
             Some(&progress(2, Some(Outcome::SomeFailed))),
             &status(),
-            "Archestra",
         );
         assert_eq!(some.title, "Not every session was uploaded");
         assert!(some.failed);
 
         let mut said = status();
         said.apply("archestra: No app is connected to prod. Connect one: `archestra connect`.");
-        let not_started = upload_end(&ran(Some(1), false), None, &said, "Archestra");
+        let not_started = upload_end(&ran(Some(1), false), None, &said);
         assert_eq!(not_started.title, "The upload did not start");
         assert_eq!(
             not_started.body.as_deref(),
             Some("No app is connected to prod. Connect one: archestra connect.")
         );
 
-        let stopped = upload_end(
-            &ran(None, true),
-            Some(&progress(1, None)),
-            &status(),
-            "Archestra",
-        );
+        let stopped = upload_end(&ran(None, true), Some(&progress(1, None)), &status());
         assert_eq!(stopped.title, "The upload stopped");
         assert_eq!(
             stopped.body.as_deref(),
@@ -331,7 +313,7 @@ mod tests {
             ask: true,
         };
         assert_eq!(
-            ready_text(&reviewed, "Archestra"),
+            ready_text(&reviewed),
             "Claude checked 4 sessions: 3 can go to Archestra, 1 left out. Upload them from the menu: Upload 3 checked sessions."
         );
     }

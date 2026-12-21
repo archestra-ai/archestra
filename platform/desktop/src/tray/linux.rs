@@ -37,7 +37,6 @@ pub(super) use self::desktop::{follow_here, open_terminal, tell};
 use self::menu::{ITEM_PATH, Item, MENU_PATH, Menu, MenuState, Update};
 use super::actions::{self, After, Runs, Seams};
 use super::badge;
-use super::brand;
 use super::child::ChildProgram;
 use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
@@ -237,9 +236,8 @@ struct Shared {
     base_url: Mutex<Option<String>>,
     /// Wakes the check, at a switch of the context.
     wake: Mutex<mpsc::Sender<()>>,
-    /// The images of the icon, and the brand they are of
-    /// ([`brand::follow`]).
-    pixmaps: Mutex<(u64, Vec<Pixmap>)>,
+    /// The images of the icon, in each size that a panel asks for.
+    pixmaps: Vec<Pixmap>,
     /// The menu of this desktop shows the logos of the apps
     /// ([`freedesktop::shows_logos`]).
     logos: bool,
@@ -251,10 +249,6 @@ struct Shared {
 }
 
 impl Shared {
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     fn tooltip(&self) -> String {
         lock(&self.tooltip).clone()
     }
@@ -316,8 +310,7 @@ impl Shared {
     /// The pixmaps of the icon with the badge of the connection.
     fn icon(&self) -> Vec<Pixmap> {
         let (health, faded) = *lock(&self.health);
-        lock(&self.pixmaps)
-            .1
+        self.pixmaps
             .iter()
             .map(|image| Pixmap {
                 size: image.size,
@@ -352,15 +345,6 @@ impl Shared {
             }
         }
         let badge = std::mem::replace(&mut *lock(&self.health), (health, faded)) != (health, faded);
-        // Another deployment, or another name or icon of this one: the
-        // icon and the entries of the desktop app follow.
-        let revision = brand::follow(&self.home);
-        let rebranded = lock(&self.pixmaps).0 != revision;
-        if rebranded {
-            *lock(&self.pixmaps) = (revision, desktop::icon_pixmaps(&self.home));
-            super::list_among_the_apps(&self.home);
-        }
-        let badge = badge || rebranded;
         let mut shown = lock(&self.tooltip);
         if *shown == tooltip {
             return (false, badge);
@@ -438,7 +422,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
         health: Mutex::new((Health::NotConnected, false)),
         base_url: Mutex::new(current_base_url(home)),
         wake: Mutex::new(wake),
-        pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
+        pixmaps: freedesktop::pixmaps(PIXMAPS).unwrap_or_default(),
         logos,
         sessions,
         auto: actions::AutoConnect::default(),
@@ -673,9 +657,9 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
-/// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]), or installs the update
-/// that the check found ([`actions::update_due`]). The badge
+/// after each check keeps `archestra` in the background, the updater,
+/// running and starts again from a program that an update installed
+/// meanwhile ([`super::follow_updates`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -718,27 +702,13 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
-            // An update installed another program while the tray icon ran:
-            // it starts again from it once the tray icon is ready (no run,
-            // dialog or open menu holds it).
-            let ready = shared.runs.quiet();
-            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
-            // Else the program that the check found is installed now, by
-            // itself: the menu has no line that updates.
-            let update = !restarting
-                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
-            shared.runs.note_pending(
-                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
-            );
+            let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
             *lock(&shared.check) = check;
             if restarting {
                 let _ = shared.events.send(Event::Restart);
-            } else if update {
-                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();

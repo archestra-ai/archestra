@@ -61,7 +61,7 @@
 //! - macOS: a release is signed, so each build is the same application to
 //!   the privacy settings of macOS, and an update keeps the permissions that
 //!   the MCP servers got.
-//! - An update that did not finish is never left behind: each updater tries
+//! - An update that did not finish is never left behind: the updater tries
 //!   the same program again on a schedule ([`RETRY_WAITS`]: after 1, 5 and
 //!   15 minutes, then every hour), with no new start needed. So an install
 //!   that ended midway is finished at a later check, and a program that

@@ -18,20 +18,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun, branded};
+use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun};
 use super::snapshot::Check;
-use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
+use super::status::{self, Board, End, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::cancel::CANCEL_OPTION;
 use crate::connect::command::CommandRunner;
 use crate::connect::commands::{LeftOut, NOT_PUT_BACK, PUT_BACK};
 use crate::connect::paths::Environment;
-use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
 use crate::contexts::{self, Context, ContextError, context_file, names, same_address};
 use crate::links::{self, Intent};
-use crate::{layout, program};
 
 pub mod sessions;
 
@@ -327,13 +325,6 @@ impl Cancel {
     }
 }
 
-/// `programs` names the program of `sha256`.
-fn names(programs: &[String], sha256: &str) -> bool {
-    programs
-        .iter()
-        .any(|program| program.eq_ignore_ascii_case(sha256))
-}
-
 /// The key of the status of the run `job` that a Cancel of `id` stops.
 /// `None`: that Cancel is not for it.
 fn cancel_key(job: Job, id: &str) -> Option<&'static str> {
@@ -395,8 +386,6 @@ enum Job {
     /// stopped half way would leave apps disconnected and the sign-in
     /// alive.
     SignOut,
-    /// The update of the program, which the tray icon starts by itself.
-    Update,
     /// The upload of the Claude Code sessions.
     Sessions,
 }
@@ -407,18 +396,15 @@ impl Job {
     /// a sign-out or a run over the clients of a deployment with any other.
     fn conflicts(self, other: Self) -> bool {
         // An upload goes on beside the clients and the MCP bridge: only a
-        // second one, an update of the program, a removal of its context
-        // and a sign-out, which ends the device it uploads with, stop it.
+        // second one, a removal of its context and a sign-out, which ends
+        // the device it uploads with, stop it.
         if self == Self::Sessions || other == Self::Sessions {
             return matches!(
                 (self, other),
                 (
                     Self::Sessions,
-                    Self::Sessions | Self::Update | Self::Contexts | Self::SignOut
-                ) | (
-                    Self::Update | Self::Contexts | Self::SignOut,
-                    Self::Sessions
-                )
+                    Self::Sessions | Self::Contexts | Self::SignOut
+                ) | (Self::Contexts | Self::SignOut, Self::Sessions)
             );
         }
         let app = |job: Self| match job {
@@ -430,12 +416,7 @@ impl Job {
         let alone = |job: Self| {
             matches!(
                 job,
-                Self::Update
-                    | Self::Contexts
-                    | Self::Switch
-                    | Self::Clients
-                    | Self::Login
-                    | Self::SignOut
+                Self::Contexts | Self::Switch | Self::Clients | Self::Login | Self::SignOut
             )
         };
         if alone(self) || alone(other) {
@@ -468,14 +449,6 @@ pub struct Runs {
     apps: Mutex<Vec<(u64, &'static str, AppStatus)>>,
     /// The number of the next guard of the two lists.
     next_mark: std::sync::atomic::AtomicU64,
-    /// The program of the last update that the tray icon started by itself
-    /// ([`update_due`]): its SHA-256, the tries so far and when the last one
-    /// started. The next try waits by [`crate::update::RETRY_WAITS`].
-    tried_update: Mutex<Option<(Vec<String>, u32, Instant)>>,
-    /// The update that [`update_due`] let start: the address of the
-    /// Archestra that the check asked, and the SHA-256 of its program. A try
-    /// counts once the run got to its install.
-    due_update: Mutex<Option<(String, String)>>,
     /// A window of the tray icon that lives on the thread of the GUI is
     /// open (the hosts window of macOS): it holds the start again.
     window_open: AtomicBool,
@@ -486,9 +459,6 @@ pub struct Runs {
     /// its address, and whether it gives this computer a credential
     /// ([`Runs::note_check`]).
     credential_offered: Mutex<Option<(String, bool)>>,
-    /// What held the last pending update, as the log said it: each change
-    /// is one line ([`Runs::note_pending`]).
-    held_by: Mutex<Option<&'static str>>,
     /// When a run of all clients last ended well (not failed, not
     /// cancelled). The status of the next such run takes the place of its
     /// own, so this keeps the time: a failure of one client before it is
@@ -620,10 +590,6 @@ impl Runs {
         self.has(Job::Switch) || self.has(Job::Contexts)
     }
 
-    pub fn updating(&self) -> bool {
-        self.has(Job::Update)
-    }
-
     /// An upload of the sessions is in work.
     pub fn uploading(&self) -> bool {
         self.has(Job::Sessions)
@@ -632,49 +598,6 @@ impl Runs {
     /// "Log in" is in work.
     pub fn logging_in(&self) -> bool {
         self.has(Job::Login)
-    }
-
-    /// The tray icon starts the update to the program of `sha256` by itself
-    /// now, at `now`: a program it never tried, or one whose last try did
-    /// not install it and whose wait ([`crate::update::RETRY_WAITS`]) is
-    /// over. `false`: not yet; a later check tries again.
-    fn try_of_update(&self, sha256: &str, now: Instant) -> bool {
-        let tried = self
-            .tried_update
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match tried.as_ref() {
-            Some((programs, tries, at)) if names(programs, sha256) => crate::update::retry_due(
-                *tries,
-                now.checked_duration_since(*at),
-                &crate::update::RETRY_WAITS,
-            ),
-            _ => true,
-        }
-    }
-
-    /// The update to the program of each of `programs` got to its install
-    /// at `now`: a try, which the next waits after
-    /// ([`crate::update::RETRY_WAITS`]). They are the SHA-256 that the check
-    /// found and the one that the run chose, which Archestra may name apart
-    /// (a rollout, a cache): a check that finds either waits.
-    fn record_try_of_update(&self, programs: &[&str], now: Instant) {
-        let mut tried = self
-            .tried_update
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let tries = match tried.as_ref() {
-            Some((before, tries, _)) if programs.iter().any(|program| names(before, program)) => {
-                *tries
-            }
-            _ => 0,
-        };
-        let mut named: Vec<String> = programs
-            .iter()
-            .map(|program| program.to_lowercase())
-            .collect();
-        named.dedup();
-        *tried = Some((named, tries.saturating_add(1), now));
     }
 
     /// A window of the tray icon on the thread of the GUI opened or closed.
@@ -724,8 +647,8 @@ impl Runs {
             .unwrap_or_else(PoisonError::into_inner) = open.then(Instant::now);
     }
 
-    /// What holds the start again now, in words for the log. `None`: the
-    /// tray icon is ready, and a pending update finishes at this check.
+    /// What holds the start again for an installed update now. `None`: the
+    /// tray icon is quiet, and starts again at this check.
     pub fn holder(&self) -> Option<&'static str> {
         if !self.idle() {
             Some("a run is in work")
@@ -742,26 +665,6 @@ impl Runs {
             Some("the menu is open")
         } else {
             None
-        }
-    }
-
-    /// Says in the log, once for each change, what holds a pending update
-    /// (`pending`): an installed program to start again from, or one to
-    /// install. Nothing while the tray icon is ready.
-    pub fn note_pending(&self, pending: bool) {
-        let holder = if pending { self.holder() } else { None };
-        let mut held_by = self.held_by.lock().unwrap_or_else(PoisonError::into_inner);
-        if *held_by != holder {
-            match holder {
-                Some(holder) => {
-                    tracing::info!(holder, "the update waits until the tray icon is free")
-                }
-                None if held_by.is_some() => {
-                    tracing::info!("the tray icon is free: the update goes on")
-                }
-                None => {}
-            }
-            *held_by = holder;
         }
     }
 
@@ -861,8 +764,8 @@ impl Runs {
 
     /// Ready: no run, no work of the menu with a dialog that the person may
     /// be reading, no window of the tray icon, and no open menu. Only then
-    /// does the tray icon update or start again by itself; the first check
-    /// after it is ready again finishes a pending update.
+    /// does the tray icon start again from a program that an update
+    /// installed; the first check after it is ready again does it.
     pub fn quiet(&self) -> bool {
         self.holder().is_none()
     }
@@ -1299,12 +1202,11 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
         })
         .filter_map(|id| apps::find(id).map(|app| app.label))
         .collect();
-    let product = product_of(&context);
     if ran.succeeded() {
         *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) = None;
         if !connected.is_empty() {
             seams.desktop.notify(Notice::plain(format!(
-                "Connected {} to {product}.",
+                "Connected {} to {PRODUCT}.",
                 names_of(&connected)
             )));
         }
@@ -1313,7 +1215,7 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             Some((waiting, Instant::now()));
         seams.desktop.notify(Notice::failed(
             &ran,
-            &format!("A new client did not connect to {product}."),
+            &format!("A new client did not connect to {PRODUCT}."),
         ));
     }
     true
@@ -1447,10 +1349,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
     let intent = match links::intent(seams.env, &link) {
         Ok(intent) => intent,
         Err(error) => {
-            return link_failed(
-                seams,
-                Notice::warning(of_a_command(&error.to_string(), home)),
-            );
+            return link_failed(seams, Notice::warning(plain(&error.to_string())));
         }
     };
     match intent {
@@ -1463,10 +1362,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .and_then(|contexts| contexts.by_name(&context).cloned())
             {
                 Some(context) => connect_run(app, &context, run.as_deref(), false, seams),
-                None => link_failed(
-                    seams,
-                    Notice::warning(of_a_command(contexts::NO_CONTEXT, home)),
-                ),
+                None => link_failed(seams, Notice::warning(plain(contexts::NO_CONTEXT))),
             }
         }
         Intent::Add {
@@ -1515,7 +1411,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
         } => {
             if let Some(context) = self::known(home, &known.name) {
                 let said = Said {
-                    title: format!("{} now uses {}", product_of(&context), known.shown),
+                    title: format!("{PRODUCT} now uses {}", known.shown),
                     body: None,
                 };
                 connect_host(&context, Some(said), seams);
@@ -1562,7 +1458,6 @@ fn connect_run(
     seams: &Seams<'_>,
 ) {
     let home = seams.env.home();
-    let product = product_of(context);
     let key = app.map_or(NO_APP, |app| app.id);
     // Cancel asks the run to take itself back, and waits for it.
     let cancel = Cancel::asking();
@@ -1582,9 +1477,9 @@ fn connect_run(
     // approval: its status shows none.
     let start = match app {
         Some(app) if keeps_setup(home, context, app) => {
-            RunStatus::connect_again((app.id, app.label), &product)
+            RunStatus::connect_again((app.id, app.label))
         }
-        _ => RunStatus::connect(app.map(|app| (app.id, app.label)), &product),
+        _ => RunStatus::connect(app.map(|app| (app.id, app.label))),
     };
     let tracked = seams.runs.statuses().put(key, start);
     seams.desktop.run_started(&tracked);
@@ -1639,7 +1534,7 @@ fn connect_run(
     let outcome = if ran.cancelled {
         End::connect_cancelled(&labels, again, not_put_back(&tracked.status()))
     } else if !connected.is_empty() || !sign_in_needed.is_empty() {
-        End::connect(&product, &connected, &sign_in_needed)
+        End::connect(&connected, &sign_in_needed)
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
@@ -1673,14 +1568,12 @@ fn sign_in(app: &'static App, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::SignIn(app.id), cancel.clone()) else {
         return busy(seams);
     };
-    let product = product_of_app(home, app);
     let recorded = receipt::load(home, app.id)
         .ok()
         .flatten()
         .map(|receipt| setup::recorded(&receipt));
     let start = RunStatus::setup(
         (app.id, app.label),
-        &product,
         recorded.as_ref().unwrap_or(&Setup {
             parts: Vec::new(),
             sign_in: None,
@@ -1697,7 +1590,7 @@ fn sign_in(app: &'static App, seams: &Seams<'_>) {
     let set_up = receipt::load(home, app.id).ok().flatten();
     let outcome = match set_up {
         Some(receipt) if ran.succeeded() && setup::recorded(&receipt).signed_in() => {
-            End::signed_in(app.label, &product)
+            End::signed_in(app.label)
         }
         Some(_) if ran.cancelled => End::sign_in_not_finished(app.label, None),
         Some(_) => {
@@ -1803,7 +1696,6 @@ enum Disconnected {
 /// setup of the app ends.
 fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnected {
     let home = seams.env.home();
-    let product = product_of_app(home, app);
     // Cancel asks the run to take itself back, and waits for it.
     let cancel = Cancel::asking();
     let Some(_running) = seams.runs.begin(Job::Disconnect(app.id), cancel.clone()) else {
@@ -1813,7 +1705,7 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
     let tracked = seams
         .runs
         .statuses()
-        .put(app.id, RunStatus::disconnect((app.id, app.label), &product));
+        .put(app.id, RunStatus::disconnect((app.id, app.label)));
     seams.desktop.run_started(&tracked);
     let mut arguments = vec!["disconnect", app.id];
     arguments.extend(for_good.then_some("--forget"));
@@ -1827,7 +1719,7 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
             Disconnected::Cancelled,
         )
     } else if ran.succeeded() && gone {
-        (End::disconnected(app.label, &product), Disconnected::Yes)
+        (End::disconnected(app.label), Disconnected::Yes)
     } else {
         let reason = failure(&tracked);
         (
@@ -1847,7 +1739,6 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     let Some(context) = current(home) else {
         return seams.desktop.notify(no_current(home));
     };
-    let product = product_of(&context);
     let cancel = Cancel::asking();
     // A job of its own: the menu keeps the other parts of the app as they
     // are, and shows only this one in work.
@@ -1860,9 +1751,9 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
         return busy(seams);
     };
     let start = if on {
-        RunStatus::connect_again((app.id, app.label), &product)
+        RunStatus::connect_again((app.id, app.label))
     } else {
-        RunStatus::disconnect((app.id, app.label), &product)
+        RunStatus::disconnect((app.id, app.label))
     };
     let tracked = seams.runs.statuses().put(app.id, start);
     seams.desktop.run_started(&tracked);
@@ -1886,7 +1777,7 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     let outcome = if ran.cancelled {
         End::part_cancelled(app.label, part.label(), on)
     } else if ran.succeeded() && took_app_off {
-        End::disconnected(app.label, &product)
+        End::disconnected(app.label)
     } else if ran.succeeded() && switched {
         End::part_switched(app.label, part.label(), on)
     } else {
@@ -1944,23 +1835,23 @@ impl Operation<'_> {
     }
 
     /// The title of its status while it runs.
-    fn doing(&self, name: &str, product: &str) -> String {
+    fn doing(&self, name: &str) -> String {
         match self {
             Self::Connect(_) => format!("Connecting to {name}"),
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
-            Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
+            Self::ConnectAll(_) => format!("Connecting your clients to {PRODUCT}"),
             Self::SignIn(_) => format!("Connecting to {name}"),
         }
     }
 
     /// The title of a run that went well. `None`: it found nothing to do,
     /// and its last lines say why.
-    fn done(&self, name: &str, product: &str, status: &RunStatus) -> Option<String> {
+    fn done(&self, name: &str, status: &RunStatus) -> Option<String> {
         let of = |labels: Vec<String>, what: &str| {
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             let verb = if labels.len() == 1 { "is" } else { "are" };
             (!labels.is_empty())
-                .then(|| format!("{} {verb} {what} {product}", status::clients(&labels)))
+                .then(|| format!("{} {verb} {what} {PRODUCT}", status::clients(&labels)))
         };
         match self {
             Self::Connect(_) => Some(format!("Connected to {name}")),
@@ -1972,12 +1863,12 @@ impl Operation<'_> {
 
     /// The title of a run that found nothing to do. `connected`: the
     /// clients that are connected to the deployment of the run.
-    fn nothing(&self, product: &str, connected: &[&str]) -> String {
+    fn nothing(&self, connected: &[&str]) -> String {
         match (self, connected) {
             (Self::Disconnect(_), _) => "Nothing to disconnect".to_owned(),
             (_, []) => "Nothing to connect".to_owned(),
             (_, connected) => format!(
-                "{} {} already connected to {product}",
+                "{} {} already connected to {PRODUCT}",
                 status::clients(connected),
                 if connected.len() == 1 { "is" } else { "are" },
             ),
@@ -2009,7 +1900,7 @@ struct Said {
 fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> bool {
     let home = seams.env.home();
     let context = operation.context();
-    let (name, product) = (shown(context), product_of(context));
+    let name = shown(context);
     // Cancel asks the run to take itself back, and waits for it.
     let cancel = Cancel::asking();
     let Some(_running) = seams.runs.begin(operation.job(), cancel.clone()) else {
@@ -2027,10 +1918,10 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             connects_host(context, seams).then(|| seams.runs.join(&context.base_url))
         }
     };
-    let tracked = seams.runs.statuses().put(
-        NO_APP,
-        RunStatus::operation(&operation.doing(&name, &product), &product),
-    );
+    let tracked = seams
+        .runs
+        .statuses()
+        .put(NO_APP, RunStatus::operation(&operation.doing(&name)));
     seams.desktop.run_started(&tracked);
     let before = setups(home);
     let ran = watched(seams, &operation.arguments(), &cancel, &tracked);
@@ -2060,7 +1951,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
             )),
         )
     } else if ran.succeeded() {
-        match operation.done(&name, &product, &status) {
+        match operation.done(&name, &status) {
             Some(title) => {
                 let (title, body) = match said {
                     Some(said) => (said.title, said.body),
@@ -2080,7 +1971,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
                 } else {
                     (!left_out.is_empty()).then(|| left_out.join(" "))
                 };
-                End::operation(operation.nothing(&product, &connected), body, &status)
+                End::operation(operation.nothing(&connected), body, &status)
             }
         }
     } else if ran.cancelled {
@@ -2172,275 +2063,22 @@ fn bridge(job: Job, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
     }
 }
 
-/// The status of an update.
-pub const UPDATE_KEY: &str = "(update)";
-
-/// After each check of the tray icon: whether it installs the update that
-/// the check found now, by itself ([`update_by_itself`]). The menu has no
-/// line that updates: the program follows its Archestra by the rule of
-/// [`crate::update::update_of`], as `archestra` in the background does.
-///
-/// Only the installed program updates itself (a build of a developer
-/// never does), only when no run or dialog is open, one time for each
-/// program in a run of the tray icon, and not while another update is in
-/// work: `archestra` in the background may install the same program now.
-pub fn update_due(
-    home: &Path,
-    check: Option<&super::snapshot::Check>,
-    running: &super::instance::RunningProgram,
-    runs: &Runs,
-) -> bool {
-    let Some(update) = check.and_then(|check| check.update.as_ref()) else {
-        return false;
-    };
-    if !running.installed || !runs.quiet() {
-        return false;
-    }
-    // Only from an Archestra that the person chose: a link can add a
-    // deployment and make it the current one before anyone approved it.
-    if !crate::update::trusted_source(
-        home,
-        check
-            .map(|check| check.base_url.as_str())
-            .unwrap_or_default(),
-    ) {
-        return false;
-    }
-    // Free now: the run of `archestra update` takes it for itself.
-    if !matches!(crate::update::UpdateLock::try_acquire(home), Ok(Some(_))) {
-        return false;
-    }
-    // `archestra` in the background updates by itself, once no tool call
-    // runs: an install from here would stop it in the middle of one. The
-    // tray icon starts again from the program it installs.
-    if background_updates(home) {
-        return false;
-    }
-    if !runs.try_of_update(&update.sha256, Instant::now()) {
-        return false;
-    }
-    *runs
-        .due_update
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) =
-        check.map(|check| (check.base_url.clone(), update.sha256.clone()));
-    true
-}
-
-/// `archestra` in the background runs and updates by itself. A status that
-/// cannot be read counts as running: an install from here could stop it in
-/// the middle of a tool call, and it updates by itself if it runs.
-#[cfg(not(test))]
-fn background_updates(home: &Path) -> bool {
-    crate::update::background_runs(home)
-}
-
-/// In the tests nothing runs in the background.
-#[cfg(test)]
-fn background_updates(_home: &Path) -> bool {
-    false
-}
-
-/// An update waits for the tray icon: an installed program to start again
-/// from, or one that the check found to install.
-pub fn update_pending(
-    home: &Path,
-    check: Option<&super::snapshot::Check>,
-    running: &super::instance::RunningProgram,
-) -> bool {
-    super::instance::installed_other(home, running).is_some()
-        || (running.installed && check.is_some_and(|check| check.update.is_some()))
-}
-
-/// The update that the tray icon starts by itself: `archestra update
-/// --events`, with its steps in the status of the update. When the program
-/// in `~/.archestra/bin` is then another one than this, the tray icon
-/// starts again from it. One that fails is a notice in the log.
-pub fn update_by_itself(seams: &Seams<'_>) -> After {
-    let Some(_running) = seams.runs.begin(Job::Update, Cancel::default()) else {
-        return After::Nothing;
-    };
-    let product = product(seams.env.home());
-    let tracked = seams
-        .runs
-        .statuses()
-        .put(UPDATE_KEY, RunStatus::update(&product));
-    seams.desktop.run_started(&tracked);
-    install_update(&tracked, seams)
-}
-
-/// Runs the update in its status.
-fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
-    let home = seams.env.home();
-    let product = product(home);
-    // The program in place before this run: only a run after which another
-    // one is there installed one. A program that differs from the one that
-    // runs from before (a start again that waits for its retry) is not this
-    // run's.
-    let before = program::file_sha256(&layout::program_path(home)).ok();
-    let installed_now = |seams: &Seams<'_>| {
-        installed_another(seams)
-            && program::file_sha256(&layout::program_path(seams.env.home())).ok() != before
-    };
-    // The Archestra that the check asked, again now: the current context may
-    // have changed since. The update downloads from it, by its address.
-    let checked = seams
-        .runs
-        .due_update
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-        .map(|(base_url, _)| base_url.clone());
-    let Some(url) = crate::update::archestra_url(home)
-        .filter(|url| crate::update::trusted_source(home, url))
-        .filter(|url| {
-            checked.as_deref().is_none_or(|checked| {
-                crate::connect::remote::origin_of(checked) == crate::connect::remote::origin_of(url)
-            })
-        })
-    else {
-        seams
-            .runs
-            .due_update
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let reason = "the current Archestra is not one that this computer updates from by itself";
-        end(
-            seams,
-            tracked,
-            End::update_failed(Some(reason.to_owned())),
-            false,
-        );
-        return After::Nothing;
-    };
-    let ran = watched(
-        seams,
-        &["update", "--events", "--auto", "--url", &url],
-        &Cancel::default(),
-        tracked,
-    );
-    // A try of the program only once its download was right and its install
-    // began: a failed download, or a run another update held, is tried again
-    // at the next check, as `archestra` in the background does.
-    let due = seams
-        .runs
-        .due_update
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    // The program that the run chose: Archestra may serve another one
-    // than at the check. A program from before this names none.
-    if let Some((_, checked)) = due
-        && tracked.status().reached_install()
-    {
-        let chosen = tracked.status().found_sha256();
-        let mut programs = vec![checked.as_str()];
-        programs.extend(chosen.as_deref());
-        seams.runs.record_try_of_update(&programs, Instant::now());
-    }
-    // `archestra` in the background took the update first: it installs the
-    // program, and the next check starts the tray icon again from it.
-    if ran.code == Some(i32::from(crate::update::BUSY_EXIT_CODE)) {
-        end(seams, tracked, End::updating_elsewhere(&product), false);
-        // The next check, at its time, starts the tray icon again from the
-        // program it installs.
-        return After::Nothing;
-    }
-    if !ran.succeeded() {
-        let reason = update_failure(&tracked.status(), &ran);
-        if installed_now(seams) {
-            // The program is in place, and what came after it failed: the
-            // tray icon starts again from it at the next check, once it is
-            // ready (a window opened meanwhile holds it).
-            let version = match tracked.status().found() {
-                Some(Found::Newer(version)) => version,
-                _ => None,
-            };
-            let outcome = End::updated_with_failure(&product, version.as_deref(), reason);
-            end(seams, tracked, outcome, false);
-            return After::AskAgain;
-        }
-        end(seams, tracked, End::update_failed(reason), false);
-        // The next check at its time, not now: a check now would start the
-        // same failing update again at once.
-        return After::Nothing;
-    }
-    if installed_now(seams) {
-        // The status says that the tray icon starts again, until it does.
-        // The start again is the one of an installed program
-        // ([`super::instance::restart_for_installed`]): it waits until the
-        // tray icon is ready, as a window may have opened during the
-        // download.
-        tracked.update(RunStatus::restarting);
-        seams.desktop.status_changed(tracked);
-        return After::AskAgain;
-    }
-    let outcome = match tracked.status().found() {
-        Some(Found::Newer(version)) => End::updated(&product, version.as_deref()),
-        _ => End::up_to_date(&product, PROGRAM_VERSION),
-    };
-    end(seams, tracked, outcome, false);
-    // Nothing was installed (it is up to date, or Archestra allows no
-    // automatic update): the next check at its time.
-    After::Nothing
-}
-
-/// The program in `~/.archestra/bin` is another one than this tray icon
-/// runs: the tray icon starts again from it.
-/// `false` when the program that runs is not known.
-fn installed_another(seams: &Seams<'_>) -> bool {
-    let Some(running) = seams.program.running().sha256 else {
-        return false;
-    };
-    program::file_sha256(&layout::program_path(seams.env.home()))
-        .is_ok_and(|installed| !installed.eq_ignore_ascii_case(&running))
-}
-
-/// Why an update or its check failed: the step that failed says it, else
-/// the run.
-fn update_failure(status: &RunStatus, ran: &Ran) -> Option<String> {
-    status
-        .update_failure()
-        .or_else(|| ran.failure())
-        .map(|reason| plain(&reason))
-}
-
-/// Runs `archestra <arguments>`. What it printed names the product of the
-/// current deployment, as every text of the tray icon does: a dialog and the
-/// log show these lines.
+/// Runs `archestra <arguments>`: a dialog and the log show the lines it
+/// printed.
 fn run(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel) -> Ran {
-    run_of(seams, arguments, cancel, None)
-}
-
-/// [`run`] of a command about another deployment than the current one:
-/// its lines name `product`, the product of that deployment, when the
-/// program knows it.
-fn run_of(
-    seams: &Seams<'_>,
-    arguments: &[&str],
-    cancel: &Cancel,
-    product_of_it: Option<String>,
-) -> Ran {
     let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
-    let mut ran = seams.program.run(&arguments, cancel);
-    let product = product_of_it.unwrap_or_else(|| product(seams.env.home()));
-    for line in &mut ran.lines {
-        line.text = branded(&line.text, &product);
-    }
-    ran
+    seams.program.run(&arguments, cancel)
 }
 
 /// "Add from profile": the person chooses the profile that a Connect page
 /// downloaded, and its deployment is added ([`add_host`]). The title of the
 /// dialog says where a profile comes from, for a person who has none yet.
 fn add_from_file(seams: &Seams<'_>) {
-    let product = product(seams.env.home());
     let question = FileQuestion {
         title: profile_title(),
         filters: vec![
             (
-                format!("{product} profile ({PROFILE_PATTERN})"),
+                format!("{PRODUCT} profile ({PROFILE_PATTERN})"),
                 PROFILE_PATTERN.to_owned(),
             ),
             ("All files".to_owned(), "*".to_owned()),
@@ -2548,14 +2186,14 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
     if is_connected(home, &context.name) {
         return;
     }
-    let (name, product) = (shown(&context), product_of(&context));
+    let name = shown(&context);
     let said = Said {
         title: if was_known {
             format!("{name} is on this computer already")
         } else {
             format!("Added {name}")
         },
-        body: Some(format!("{product} now uses it.")),
+        body: Some(format!("{PRODUCT} now uses it.")),
     };
     connect_host(&context, Some(said), seams);
 }
@@ -2796,7 +2434,7 @@ fn renamed(context: &Context, typed: &str, seams: &Seams<'_>) -> Renamed {
         Err(error) => {
             seams
                 .desktop
-                .notify(Notice::warning(of_a_command(&error.to_string(), home)));
+                .notify(Notice::warning(plain(&error.to_string())));
             Renamed::Done
         }
     }
@@ -2824,12 +2462,7 @@ fn revoke(context: &Context, seams: &Seams<'_>) {
     .filter_map(|id| apps::find(id))
     .map(|app| seams.runs.mark_app(app.id, AppStatus::Disconnecting))
     .collect();
-    let ran = run_of(
-        seams,
-        &["logout", "--context", &context.name],
-        &cancel,
-        context.app_name.clone(),
-    );
+    let ran = run(seams, &["logout", "--context", &context.name], &cancel);
     if ran.succeeded() {
         seams.desktop.notify(Notice::plain(format!(
             "This computer is signed out of {shown}."
@@ -2860,7 +2493,7 @@ fn remove(name: &str, seams: &Seams<'_>) {
         Err(error) => {
             return seams
                 .desktop
-                .notify(Notice::warning(of_a_command(&error.to_string(), home)));
+                .notify(Notice::warning(plain(&error.to_string())));
         }
     };
     let Some(target) = listed.iter().find(|context| context.name == name) else {
@@ -2891,14 +2524,10 @@ fn remove(name: &str, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::Contexts, Cancel::default()) else {
         return busy(seams);
     };
-    // The lines of the removal are about the deployment that goes: they
-    // name its product, which this computer forgets with it.
-    let its_product = known(home, &target.name).and_then(|context| context.app_name);
-    let ran = run_of(
+    let ran = run(
         seams,
         &["context", "remove", &target.name],
         &Cancel::default(),
-        its_product,
     );
     if !ran.succeeded() {
         return seams
@@ -2991,7 +2620,7 @@ fn no_current(home: &Path) -> Notice {
         Err(error) => error.to_string(),
         Ok(_) => contexts::NO_CONTEXT.to_owned(),
     };
-    Notice::warning(of_a_command(&why, home))
+    Notice::warning(plain(&why))
 }
 
 /// The context with exactly this name, as the menu passes it.
@@ -3009,39 +2638,6 @@ fn shown(context: &Context) -> String {
     names::shown(&context.name, &context.base_url)
 }
 
-/// The product name of the current context: what the desktop app is
-/// called.
-fn product(home: &Path) -> String {
-    current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context))
-}
-
-/// The product name of a context: its `appName`.
-pub(crate) fn product_of(context: &Context) -> String {
-    context
-        .app_name
-        .clone()
-        .unwrap_or_else(|| PRODUCT.to_owned())
-}
-
-/// The product name of the context an app is connected to, else of the
-/// current one.
-fn product_of_app(home: &Path, app: &App) -> String {
-    let Ok(contexts) = contexts::load(home).ready() else {
-        return PRODUCT.to_owned();
-    };
-    let receipt = receipt::load(home, app.id).ok().flatten();
-    receipt
-        .and_then(|receipt| contexts.by_address(&receipt.base_url))
-        .or_else(|| contexts.current())
-        .map_or_else(|| PRODUCT.to_owned(), product_of)
-}
-
-/// A text that the commands also print, for a dialog or a notice:
-/// [`plain`], and with the name of the product of the current deployment.
-fn of_a_command(text: &str, home: &Path) -> String {
-    branded(&plain(text), &product(home))
-}
-
 /// A text of the commands for a dialog or a notice: without the
 /// backticks around commands and names.
 fn plain(text: &str) -> String {
@@ -3055,11 +2651,13 @@ mod tests {
     use super::*;
     use crate::connect::command::{CommandEnv, CommandOutput};
     use crate::connect::paths::Paths;
+    use crate::connect::plan::PROGRAM_VERSION;
     use crate::connect::receipt::{
         PART_DONE, PartStatus, RECEIPT_FORMAT, Receipt, SIGN_IN_NEEDED, SIGNED_IN, SignInStatus,
     };
     use crate::contexts::Contexts;
     use crate::tray::status::View;
+    use crate::{layout, program};
 
     /// A local MCP server opens the page of its catalog item, else the
     /// registry: an id that is not one segment of a path opens no other
@@ -3093,7 +2691,7 @@ mod tests {
             assert!(!sessions.conflicts(beside), "{beside:?}");
             assert!(!beside.conflicts(sessions), "{beside:?}");
         }
-        for not_beside in [Job::Sessions, Job::Update, Job::Contexts] {
+        for not_beside in [Job::Sessions, Job::Contexts, Job::SignOut] {
             assert!(sessions.conflicts(not_beside), "{not_beside:?}");
             assert!(not_beside.conflicts(sessions), "{not_beside:?}");
         }
@@ -3438,7 +3036,7 @@ mod tests {
                 0,
                 &[
                     "",
-                    "Claude Code is already connected to Acme AI.",
+                    "Claude Code is already connected to Archestra.",
                     "Connect Cursor on the Connect page.",
                 ],
             )
@@ -3456,7 +3054,7 @@ mod tests {
         assert_eq!(
             (last.title.as_str(), last.body.as_deref()),
             (
-                "Claude Code is already connected to Acme AI",
+                "Claude Code is already connected to Archestra",
                 Some("Connect Cursor on the Connect page.")
             )
         );
@@ -3469,7 +3067,6 @@ mod tests {
         Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            update: None,
             offered: Some(vec!["claude-code".to_owned()]),
             page_only: Vec::new(),
             sign_in: true,
@@ -3728,7 +3325,7 @@ mod tests {
         );
         assert_eq!(
             person.notices().last().map(|notice| notice.text.clone()),
-            Some("Connected Claude Code to Acme AI.".to_owned())
+            Some("Connected Claude Code to Archestra.".to_owned())
         );
         // Connected: nothing waits any more.
         assert!(!auto_connect(
@@ -3871,7 +3468,7 @@ mod tests {
         );
     }
 
-    /// A home folder with the contexts `acme` (current, named "Acme AI")
+    /// A home folder with the contexts `acme` (current, named "Archestra")
     /// and `staging`.
     fn home() -> tempfile::TempDir {
         let home = tempfile::tempdir().expect("home");
@@ -4041,7 +3638,7 @@ mod tests {
         );
         // The menu shows the end; a connect that went well is no
         // notification.
-        assert_eq!(person.ends(), ["Claude Code is connected to Acme AI"]);
+        assert_eq!(person.ends(), ["Claude Code is connected to Archestra"]);
         assert!(person.notices().is_empty());
         assert!(test.runs.idle());
 
@@ -4742,7 +4339,10 @@ mod tests {
             program.runs(),
             ["disconnect claude-code --part tools --yes --events --cancel-on-stdin"]
         );
-        assert_eq!(person.ends(), ["Claude Code is disconnected from Acme AI"]);
+        assert_eq!(
+            person.ends(),
+            ["Claude Code is disconnected from Archestra"]
+        );
         assert!(person.notices().is_empty());
     }
 
@@ -5386,11 +4986,14 @@ mod tests {
         assert_eq!(drawn[0].title, "Approve in your browser");
         assert_eq!(
             drawn[0].body.as_deref(),
-            Some("Acme AI opens your browser to connect your clients.")
+            Some("Archestra opens your browser to connect your clients.")
         );
         assert!(drawn[0].can_cancel);
         let last = drawn.last().expect("the end");
-        assert_eq!(last.title, "Claude Code and Codex are connected to Acme AI");
+        assert_eq!(
+            last.title,
+            "Claude Code and Codex are connected to Archestra"
+        );
         // Cursor, left out, gets one sentence: where to connect it.
         let body = "Connect Cursor on the Connect page. Claude Code and Codex finish connecting when you first use them.";
         assert_eq!(last.body.as_deref(), Some(body));
@@ -5627,7 +5230,7 @@ mod tests {
                 title: profile_title(),
                 filters: vec![
                     (
-                        "Acme AI profile (archestra-context*.json)".to_owned(),
+                        "Archestra profile (archestra-context*.json)".to_owned(),
                         "archestra-context*.json".to_owned()
                     ),
                     ("All files".to_owned(), "*".to_owned()),
@@ -5751,7 +5354,7 @@ mod tests {
         assert_eq!(
             person.told(),
             [
-                "The deployment was not added: the Acme AI at new.example.com is not the one that the file names."
+                "The deployment was not added: the Archestra at new.example.com is not the one that the file names."
             ]
         );
         assert!(person.notices().is_empty());
@@ -5924,7 +5527,7 @@ mod tests {
         assert_eq!(
             person.texts(),
             [
-                "Acme AI did not unlink this device (it did not answer). Unlink it by hand: https://staging.example.com/account/devices",
+                "Archestra did not unlink this device (it did not answer). Unlink it by hand: https://staging.example.com/account/devices",
             ]
         );
         assert!(person.notices()[0].failed);
@@ -5986,8 +5589,8 @@ mod tests {
         assert_eq!(
             person.ends(),
             [
-                "Claude Code is disconnected from Acme AI",
-                "Codex is disconnected from Acme AI",
+                "Claude Code is disconnected from Archestra",
+                "Codex is disconnected from Archestra",
             ]
         );
         assert!(person.notices().is_empty());
@@ -6163,12 +5766,13 @@ mod tests {
         assert!(person.notices().is_empty());
     }
 
-    /// Every text that the tray icon of a deployment with a product name
-    /// of its own draws has that name: its windows that ask for a text or a
-    /// file, its messages, its notifications, and the steps of its runs,
-    /// whose lines the commands print with "Archestra".
+    /// A deployment whose context keeps a product name of its own, which an
+    /// earlier version showed: every text that the tray icon draws says
+    /// Archestra, as the commands print it. Its windows that ask for a text
+    /// or a file, its messages, its notifications, and the steps of its
+    /// runs.
     #[test]
-    fn nothing_drawn_for_a_named_product_says_archestra() {
+    fn nothing_drawn_for_a_named_deployment_says_its_name() {
         let home = home();
         // The Archestra of the tests is the one this program came from.
         crate::update::save_archestra_url(home.path(), "https://acme.example.com")
@@ -6194,13 +5798,6 @@ mod tests {
             })
             // A disconnect that did not finish: the setup stays.
             .then(|_, _| said(1, &["!Archestra did not answer the disconnect."]))
-            // An update with nothing to do.
-            .then(|_, _| {
-                said(
-                    0,
-                    &["The program on this device is the one that Archestra serves: nothing to update."],
-                )
-            })
             // A switch.
             .then(|home, _| {
                 let mut contexts = contexts::load(home).ready().expect("contexts");
@@ -6244,7 +5841,6 @@ mod tests {
         let seams = test.seams(&program, &person);
         perform(&Action::Connect { app: "claude-code" }, &seams);
         perform(&Action::Disconnect { app: "codex" }, &seams);
-        update_by_itself(&seams);
         follow_link("archestra://open", &seams);
         perform(&Action::AddContext, &seams);
         perform(
@@ -6286,20 +5882,18 @@ mod tests {
                 drawn.extend(tracked.status().lines().iter().cloned());
             }
         }
-        // Each kind of text was drawn, and the name of the product is in
-        // them.
-        assert_eq!(program.runs().len(), 7, "{:?}", program.runs());
+        // Each kind of text was drawn, as the commands printed it.
+        assert_eq!(program.runs().len(), 6, "{:?}", program.runs());
         assert_eq!(person.text_questions.lock().unwrap().len(), 1);
         assert_eq!(person.file_questions.lock().unwrap().len(), 2);
         assert!(!person.told.lock().unwrap().is_empty(), "{drawn:#?}");
         assert!(!person.drawn.lock().unwrap().is_empty(), "{drawn:#?}");
         for text in [
-            "Acme AI did not answer the disconnect.",
-            "The program on this device is the one that Acme AI serves: nothing to update.",
-            "Using the Acme AI at staging.example.com.",
-            "Acme AI did not unlink this device (it did not answer).",
-            "Acme AI profile (archestra-context*.json)",
-            "The connection was denied in Acme AI. Nothing was changed.",
+            "Archestra did not answer the disconnect.",
+            "Using the Archestra at staging.example.com.",
+            "Archestra did not unlink this device (it did not answer).",
+            "Archestra profile (archestra-context*.json)",
+            "The connection was denied in Archestra. Nothing was changed.",
         ] {
             assert!(
                 drawn.iter().any(|drawn| drawn.contains(text)),
@@ -6307,338 +5901,8 @@ mod tests {
             );
         }
         for text in &drawn {
-            assert!(!text.contains("Archestra"), "{text}");
+            assert!(!text.contains("Acme AI"), "{text}");
         }
-    }
-
-    /// The lines of `archestra update --events` that found nothing newer.
-    const NOTHING_NEWER: [&str; 5] = [
-        r#"{"event":"step","step":"check","state":"working"}"#,
-        r#"{"event":"step","step":"check","state":"done"}"#,
-        r#"{"event":"update","state":"none"}"#,
-        r#"{"event":"line","level":"say","text":"The program on this device is the one that Archestra serves: nothing to update."}"#,
-        r#"{"event":"end","code":0}"#,
-    ];
-    /// The lines of a check that found version 9.9.9.
-    const FOUND: [&str; 3] = [
-        r#"{"event":"step","step":"check","state":"working"}"#,
-        r#"{"event":"step","step":"check","state":"done"}"#,
-        r#"{"event":"update","state":"available","version":"9.9.9"}"#,
-    ];
-    /// The lines after them of an update that installed it.
-    const INSTALLED: [&str; 6] = [
-        r#"{"event":"step","step":"download","state":"working"}"#,
-        r#"{"event":"step","step":"download","state":"done"}"#,
-        r#"{"event":"step","step":"install","state":"working"}"#,
-        r#"{"event":"step","step":"install","state":"done"}"#,
-        r#"{"event":"line","level":"say","text":"Updated the program to version 9.9.9."}"#,
-        r#"{"event":"end","code":0}"#,
-    ];
-
-    /// A run of the update that puts another program into
-    /// `~/.archestra/bin`.
-    fn installs(home: &Path) -> Ran {
-        let installed = layout::program_path(home);
-        std::fs::create_dir_all(installed.parent().expect("bin")).expect("bin");
-        std::fs::write(installed, b"another program").expect("program");
-        said(0, &[&FOUND[..], &INSTALLED[..]].concat())
-    }
-
-    /// The last window that the person saw: its title, its body, and its
-    /// rows as `label: state`.
-    fn last_window(person: &Person) -> (String, Option<String>, Vec<String>) {
-        let drawn = person.drawn.lock().unwrap();
-        let view = drawn.last().expect("a window");
-        (
-            view.title.clone(),
-            view.body.clone(),
-            view.rows
-                .iter()
-                .map(|row| format!("{}: {}", row.label, row.state))
-                .collect(),
-        )
-    }
-
-    #[test]
-    fn an_update_shows_its_steps_and_starts_the_tray_again() {
-        let home = home();
-        // The Archestra of the tests is the one this program came from.
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path())
-            .then(|_, _| said(0, &NOTHING_NEWER))
-            .then(|home, _| installs(home));
-        let person = Person {
-            ..Person::default()
-        };
-        let seams = test.seams(&program, &person);
-        // Nothing newer (`archestra` in the background was first): the
-        // status says so, and the next check comes at its time.
-        assert_eq!(update_by_itself(&seams), After::Nothing);
-        assert_eq!(*person.windows.lock().unwrap(), [UPDATE_KEY]);
-        assert_eq!(
-            last_window(&person),
-            (
-                "Acme AI is up to date".to_owned(),
-                Some(format!("This is version {PROGRAM_VERSION}.")),
-                vec!["Check for updates: Up to date".to_owned()],
-            )
-        );
-        // The window says it, with no notification.
-        assert!(person.notices().is_empty());
-
-        // Another program is installed: each step shows, and the window
-        // stays as it is until the tray icon starts again, at the next check
-        // once it is ready.
-        assert_eq!(update_by_itself(&seams), After::AskAgain);
-        assert_eq!(
-            last_window(&person),
-            (
-                "Updating Acme AI".to_owned(),
-                None,
-                vec![
-                    "Check for updates: Version 9.9.9 found".to_owned(),
-                    "Download: Downloaded".to_owned(),
-                    "Installation: Installed".to_owned(),
-                    "Restart: Working".to_owned(),
-                ],
-            )
-        );
-        assert!(
-            person
-                .drawn
-                .lock()
-                .unwrap()
-                .last()
-                .expect("a window")
-                .running
-        );
-        // An update that no person asked for: only where Archestra allows it,
-        // and from the Archestra that was checked, by its address.
-        assert_eq!(
-            program.runs(),
-            [
-                "update --events --auto --url https://acme.example.com",
-                "update --events --auto --url https://acme.example.com"
-            ]
-        );
-        // The steps came one after the other.
-        let titles: Vec<String> = person
-            .drawn
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|view| view.title.clone())
-            .collect();
-        assert!(
-            titles.contains(&"Checking for updates".to_owned()),
-            "{titles:?}"
-        );
-    }
-
-    /// `archestra` in the background took the update between the check of
-    /// the tray icon and its run: that one installs the program, so the
-    /// tray icon says nothing and asks again.
-    #[test]
-    fn an_update_that_another_one_took_first_says_nothing() {
-        let home = home();
-        // The Archestra of the tests is the one this program came from.
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path()).then(|_, _| {
-            said(
-                i32::from(crate::update::BUSY_EXIT_CODE),
-                &[
-                    &FOUND[..],
-                    &[
-                        r#"{"event":"end","code":1}"#,
-                        "!archestra: another update of the program is in work on this device; it installs the same program, so there is nothing to do",
-                    ],
-                ]
-                .concat(),
-            )
-        });
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        // The next check at its time: a check now would start it again at once.
-        assert_eq!(update_by_itself(&seams), After::Nothing);
-        assert!(person.notices().is_empty());
-        assert_eq!(last_window(&person).0, "Acme AI is updating");
-    }
-
-    /// A program in `~/.archestra/bin` that differs from the one that runs
-    /// from before (a start again that waits for its retry) is not what an
-    /// update that failed installed: the next check, at its time.
-    #[test]
-    fn a_failed_update_is_no_install_of_a_program_that_was_there_before() {
-        let home = home();
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let program_file = layout::program_path(home.path());
-        std::fs::create_dir_all(program_file.parent().expect("bin")).expect("bin");
-        std::fs::write(&program_file, b"a program from before").expect("program");
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path()).then(|_, _| {
-            said(
-                1,
-                &[
-                    &FOUND[..],
-                    &[
-                        r#"{"event":"step","step":"download","state":"failed","detail":"the download stopped"}"#,
-                        r#"{"event":"end","code":1}"#,
-                    ],
-                ]
-                .concat(),
-            )
-        });
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::Nothing);
-    }
-
-    #[test]
-    fn an_update_that_fails_says_which_step_and_why() {
-        let home = home();
-        // The Archestra of the tests is the one this program came from.
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path()).then(|_, _| {
-            said(
-                1,
-                &[
-                    &FOUND[..],
-                    &[
-                        r#"{"event":"step","step":"download","state":"working"}"#,
-                        r#"{"event":"step","step":"download","state":"failed","detail":"the download from Archestra stopped"}"#,
-                        r#"{"event":"end","code":1}"#,
-                        "!archestra: the download from Archestra stopped",
-                    ],
-                ]
-                .concat(),
-            )
-        });
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        // The next check at its time: a check now would start it again at once.
-        assert_eq!(update_by_itself(&seams), After::Nothing);
-        assert_eq!(
-            last_window(&person),
-            (
-                "The update did not finish".to_owned(),
-                Some("the download from Acme AI stopped".to_owned()),
-                vec![
-                    "Check for updates: Version 9.9.9 found".to_owned(),
-                    "Download: Failed".to_owned(),
-                    "Installation: Not started".to_owned(),
-                    "Restart: Not started".to_owned(),
-                ],
-            )
-        );
-        // The person closed the window: a notification says the same.
-        assert_eq!(
-            person.texts(),
-            ["The update did not finish. the download from Acme AI stopped"]
-        );
-        assert!(person.notices()[0].failed);
-    }
-
-    /// Archestra served another program at the run than at the check: the
-    /// try counts for both, so a later check of either waits, as Archestra
-    /// may keep naming them apart.
-    #[test]
-    fn a_try_counts_for_the_program_that_the_update_chose() {
-        let home = home();
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let test = Test::new(home.path());
-        *test.runs.due_update.lock().unwrap() =
-            Some(("https://acme.example.com".to_owned(), "aa".to_owned()));
-        let program = Scripted::new(home.path()).then(|_, _| {
-            said(
-                1,
-                &[
-                    r#"{"event":"step","step":"check","state":"done"}"#,
-                    r#"{"event":"update","state":"available","version":"9.9.9","sha256":"cc"}"#,
-                    r#"{"event":"step","step":"download","state":"done"}"#,
-                    r#"{"event":"step","step":"install","state":"failed","detail":"it did not start"}"#,
-                    r#"{"event":"end","code":1}"#,
-                ],
-            )
-        });
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::Nothing);
-        // Both wait: a check that finds the program of the manifest again
-        // ("aa") while Archestra serves the other one ("cc") tries no sooner.
-        assert!(!test.runs.try_of_update("cc", Instant::now()));
-        assert!(!test.runs.try_of_update("aa", Instant::now()));
-        // Another program, later, is tried at once.
-        assert!(test.runs.try_of_update("dd", Instant::now()));
-    }
-
-    /// The current Archestra changed after the check: the update does not
-    /// run from the new one, and the next check looks again.
-    #[test]
-    fn an_update_does_not_run_when_its_archestra_changed_since_the_check() {
-        let home = home();
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let test = Test::new(home.path());
-        *test.runs.due_update.lock().unwrap() =
-            Some(("https://other.example.com".to_owned(), "aa".to_owned()));
-        let program = Scripted::new(home.path());
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::Nothing);
-        assert!(program.runs().is_empty());
-        assert!(test.runs.due_update.lock().unwrap().is_none());
-    }
-
-    /// The new program put itself in place, and its start of `archestra` in
-    /// the background failed: the notice says that the program is updated,
-    /// and why the rest failed, and the tray icon starts again from the new
-    /// program at once.
-    #[test]
-    fn an_update_that_installed_its_program_says_so_when_what_follows_fails() {
-        let home = home();
-        // The Archestra of the tests is the one this program came from.
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path()).then(|home, _| {
-            let installed = layout::program_path(home);
-            std::fs::create_dir_all(installed.parent().expect("bin")).expect("bin");
-            std::fs::write(installed, b"another program").expect("program");
-            said(
-                1,
-                &[
-                    &FOUND[..],
-                    &[
-                        r#"{"event":"step","step":"download","state":"working"}"#,
-                        r#"{"event":"step","step":"download","state":"done"}"#,
-                        r#"{"event":"step","step":"install","state":"working"}"#,
-                        r#"{"event":"step","step":"install","state":"failed","detail":"the new program is installed, but it did not start archestra in the background again (exit status: 1); run `archestra install` to start it"}"#,
-                        r#"{"event":"end","code":1}"#,
-                        "!archestra: cannot write the LaunchAgent",
-                    ],
-                ]
-                .concat(),
-            )
-        });
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::AskAgain);
-        assert_eq!(
-            person.texts(),
-            [
-                "Acme AI is updated to version 9.9.9. the new program is installed, but it did not start archestra in the background again (exit status: 1); run archestra install to start it"
-            ]
-        );
-        assert!(person.notices()[0].failed);
-        assert!(!person.texts()[0].contains("did not finish"));
     }
 
     /// The restart after an update waits for the work of the menu: a run,
@@ -6652,83 +5916,10 @@ mod tests {
         assert!(!runs.quiet());
         drop(working);
         assert!(runs.quiet());
-        let running = runs.begin(Job::Update, Cancel::default()).expect("free");
+        let running = runs.begin(Job::Contexts, Cancel::default()).expect("free");
         assert!(!runs.quiet());
         drop(running);
         assert!(runs.quiet());
-    }
-
-    fn check_with_update(sha256: &str) -> super::super::snapshot::Check {
-        super::super::snapshot::Check {
-            base_url: "https://acme.example.com".to_owned(),
-            reachable: true,
-            update: Some(crate::bridge::Update {
-                version: Some("9.9.9".to_owned()),
-                sha256: sha256.to_owned(),
-                auto: true,
-            }),
-            offered: None,
-            page_only: Vec::new(),
-            sign_in: false,
-            outdated: Vec::new(),
-            proposals: Vec::new(),
-        }
-    }
-
-    /// The tray icon updates by itself after a check that found an update:
-    /// the menu has no line for it.
-    #[test]
-    fn the_tray_updates_by_itself_once_for_each_program() {
-        let home = home();
-        let installed = RunningProgram {
-            sha256: Some(running_sha256()),
-            installed: true,
-        };
-        let runs = Runs::default();
-        let found = check_with_update("bb");
-        // No check, or a check that found no update: nothing to do.
-        assert!(!update_due(home.path(), None, &installed, &runs));
-        let none = super::super::snapshot::Check {
-            update: None,
-            ..found.clone()
-        };
-        assert!(!update_due(home.path(), Some(&none), &installed, &runs));
-        // A build of a developer never updates itself.
-        let build = RunningProgram {
-            installed: false,
-            ..installed.clone()
-        };
-        assert!(!update_due(home.path(), Some(&found), &build, &runs));
-        // Not while a run or a dialog is open: the next check looks again.
-        let working = runs.work();
-        assert!(!update_due(home.path(), Some(&found), &installed, &runs));
-        drop(working);
-        // Not while `archestra` in the background updates.
-        let lock = crate::update::UpdateLock::try_acquire(home.path())
-            .expect("lock")
-            .expect("free");
-        assert!(!update_due(home.path(), Some(&found), &installed, &runs));
-        drop(lock);
-        // Not from an Archestra that nobody chose: a link can make one the
-        // current deployment. The one this program came from is chosen.
-        assert!(!update_due(home.path(), Some(&found), &installed, &runs));
-        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
-            .expect("save the address");
-        // Then the program. A run that never got to its install (a failed
-        // download) is no try: the next check tries again.
-        assert!(update_due(home.path(), Some(&found), &installed, &runs));
-        assert!(update_due(home.path(), Some(&found), &installed, &runs));
-        // One that got to its install and failed is tried again on the
-        // schedule of the retries, not at each check.
-        runs.record_try_of_update(&["bb"], Instant::now());
-        assert!(!update_due(home.path(), Some(&found), &installed, &runs));
-        // Another program that Archestra serves later is tried at once.
-        assert!(update_due(
-            home.path(),
-            Some(&check_with_update("cc")),
-            &installed,
-            &runs
-        ));
     }
 
     /// Cancel is for a run that stops with no harm: one that takes itself
@@ -6891,7 +6082,10 @@ mod tests {
 
         // The connected host gives no credential, as the last check found:
         // the connect works on its clients only.
-        test.runs.note_check(Some(&check_with_update("aa")));
+        test.runs.note_check(Some(&super::super::snapshot::Check {
+            sign_in: false,
+            ..signing_in_check()
+        }));
         let (host, _) = during_the_run();
         assert_eq!(host, None);
 
@@ -6901,7 +6095,7 @@ mod tests {
         // request is made for it.
         test.runs.note_check(Some(&super::super::snapshot::Check {
             sign_in: true,
-            ..check_with_update("aa")
+            ..signing_in_check()
         }));
         let (host, _) = during_the_run();
         assert_eq!(host, Some((base_url.to_owned(), HostRun::Connecting)));
@@ -7152,43 +6346,11 @@ mod tests {
         assert_eq!(program.runs().len(), 2, "{:?}", program.runs());
     }
 
-    /// An update of the tray icon that did not install is tried again in
-    /// the same run, after 1, 5 and 15 minutes, then every hour: a pending
-    /// update is never left until the next start of the tray icon.
-    #[test]
-    fn the_tray_tries_an_update_that_did_not_install_again_on_a_schedule() {
-        let runs = Runs::default();
-        let start = Instant::now();
-        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
-        // A try counts once its install began.
-        let tried = |minutes: u64| runs.record_try_of_update(&["bb"], at(minutes));
-        assert!(runs.try_of_update("bb", at(0)));
-        tried(0);
-        assert!(!runs.try_of_update("bb", at(0)));
-        // The second try after a minute: the next check.
-        assert!(runs.try_of_update("BB", at(1)));
-        tried(1);
-        // The third after five more minutes, the fourth after fifteen.
-        assert!(!runs.try_of_update("bb", at(5)));
-        assert!(runs.try_of_update("bb", at(6)));
-        tried(6);
-        assert!(!runs.try_of_update("bb", at(20)));
-        assert!(runs.try_of_update("bb", at(21)));
-        tried(21);
-        // Then every hour, for as long as Archestra serves it.
-        assert!(!runs.try_of_update("bb", at(80)));
-        assert!(runs.try_of_update("bb", at(81)));
-        tried(81);
-        assert!(runs.try_of_update("bb", at(141)));
-        // Another program starts its own schedule.
-        assert!(runs.try_of_update("cc", at(141)));
-    }
-
-    /// The tray icon updates by itself only from an Archestra the person
+    /// The program updates by itself only from an Archestra the person
     /// chose: not from one a link made current, but from the one the
     /// program came from, or one a connect was approved for.
     #[test]
-    fn the_tray_updates_only_from_an_archestra_the_person_chose() {
+    fn updates_come_only_from_an_archestra_the_person_chose() {
         let home = home();
         let acme = "https://acme.example.com";
         assert!(!crate::update::trusted_source(home.path(), acme));
@@ -7253,24 +6415,6 @@ mod tests {
         assert_eq!(runs.holder(), Some("a run is in work"));
         drop(running);
         assert!(runs.quiet());
-    }
-
-    /// What holds a pending update shows in the log once for each change,
-    /// and the end of the hold once.
-    #[test]
-    fn a_held_update_says_once_what_holds_it() {
-        let runs = Runs::default();
-        runs.note_pending(true);
-        assert_eq!(*runs.held_by.lock().unwrap(), None);
-        runs.window_shown(true);
-        runs.note_pending(true);
-        assert_eq!(
-            *runs.held_by.lock().unwrap(),
-            Some("the hosts window is open")
-        );
-        runs.window_shown(false);
-        runs.note_pending(false);
-        assert_eq!(*runs.held_by.lock().unwrap(), None);
     }
 
     #[test]
@@ -7401,8 +6545,8 @@ mod tests {
         assert!(Job::Bridge.conflicts(Job::Contexts));
         assert!(Job::Contexts.conflicts(Job::Switch));
         assert!(!Job::Bridge.conflicts(connect("codex")));
-        assert!(Job::Update.conflicts(connect("codex")));
-        assert!(connect("codex").conflicts(Job::Update));
+        assert!(Job::Contexts.conflicts(connect("codex")));
+        assert!(connect("codex").conflicts(Job::Contexts));
         assert!(Job::SignIn("codex").conflicts(connect("codex")));
         assert!(Job::SignIn("codex").conflicts(Job::Disconnect("codex")));
         assert!(!Job::SignIn("codex").conflicts(Job::SignIn("cursor")));
@@ -7569,7 +6713,7 @@ mod tests {
         let last = drawn.last().expect("the end");
         assert_eq!(
             (last.title.as_str(), last.body.as_deref()),
-            ("Claude Code is connected to Acme AI", None)
+            ("Claude Code is connected to Archestra", None)
         );
         assert!(person.notices().is_empty());
 

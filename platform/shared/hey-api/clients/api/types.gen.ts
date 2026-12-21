@@ -35692,10 +35692,6 @@ export type GetArchestraCliConnectManifestResponses = {
         setupRefresh: boolean;
         cliGrant?: boolean;
         grantDevice?: boolean;
-        icon: {
-            sha256: string;
-            darkSha256: string | null;
-        } | null;
         apps: Array<{
             id: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             label: string;
@@ -35910,22 +35906,6 @@ export type GetArchestraCliContextResponses = {
 };
 
 export type GetArchestraCliContextResponse = GetArchestraCliContextResponses[keyof GetArchestraCliContextResponses];
-
-export type GetArchestraCliIconData = {
-    body?: never;
-    path?: never;
-    query?: {
-        theme?: 'light' | 'dark';
-    };
-    url: '/api/archestra-cli/icon';
-};
-
-export type GetArchestraCliIconResponses = {
-    /**
-     * Default Response
-     */
-    200: unknown;
-};
 
 export type DownloadArchestraCliAppData = {
     body?: never;

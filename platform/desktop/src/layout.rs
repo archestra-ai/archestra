@@ -4,8 +4,7 @@
 //! ~/.archestra/bin/archestra               the program
 //! ~/.archestra/contexts.json               the Archestras this computer knows, and the current one
 //! ~/.archestra/contexts/<id>/mcp-bridge.yaml the config file of the MCP bridge for one context
-//! ~/.archestra/contexts/<id>/icon.ico     the icon of the deployment of one context, for the tray icon
-//! ~/.archestra/contexts/<id>/icon-dark.ico its icon for dark surfaces
+//! ~/.archestra/contexts/<id>/icon.ico     the icon of a deployment that an earlier version kept (also icon-dark.ico, icon.png); none reads it, and it goes with the folder
 //! ~/.archestra/contexts/<id>/sessions/state.json  the upload of sessions: whether the upload opened once
 //! ~/.archestra/contexts/<id>/sessions/items/<id>.json  one Claude Code session: its files and what Archestra has
 //! ~/.archestra/contexts/<id>/sessions/progress.json  how the upload that runs, or ran last, stands

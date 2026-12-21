@@ -696,12 +696,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetArchestraCliInfo]: {},
   [RouteId.GetArchestraCliInstallScript]: {},
   [RouteId.GetArchestraCliPowershellInstallScript]: {},
-  // Public: the connect manifest, the origin check, the context file and
-  // the brand icon reveal nothing secret.
+  // Public: the connect manifest, the origin check and the context file
+  // reveal nothing secret.
   [RouteId.GetArchestraCliConnectManifest]: {},
   [RouteId.CheckArchestraCliKnownOrigins]: {},
   [RouteId.GetArchestraCliContext]: {},
-  [RouteId.GetArchestraCliIcon]: {},
   [RouteId.GetDesktopTunnel]: {},
   [RouteId.PollDesktopTunnel]: {},
   [RouteId.RespondDesktopTunnel]: {},

@@ -4,6 +4,7 @@
 
 mod flow;
 mod render;
+pub(crate) use render::PRODUCT_NAME;
 #[cfg(test)]
 mod tests;
 #[cfg(unix)]

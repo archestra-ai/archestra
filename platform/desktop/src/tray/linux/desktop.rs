@@ -21,12 +21,11 @@ use tracing::{info, warn};
 use super::super::actions::{
     self, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
-use super::super::brand;
 use super::super::child::ChildProgram;
-use super::super::freedesktop::{self, Helper, Pixmap};
-use super::super::product;
+use super::super::freedesktop::{self, Helper};
+use super::super::model::PRODUCT;
 use super::super::status::Tracked;
-use super::{PIXMAPS, in_a_desktop};
+use super::in_a_desktop;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 
@@ -121,11 +120,10 @@ impl Screen {
             }
             shown.insert(tracked.key().to_owned(), text.clone());
         }
-        let title = status.product().to_owned();
         // The key of a run of one app is its id. A run of no app of its own
         // has an empty key ([`NO_APP`]), others start with "(".
         let app = Some(tracked.key()).filter(|key| !key.is_empty() && !key.starts_with('('));
-        let text = without_tray(&text, &title, app);
+        let text = without_tray(&text, app);
         // The step it showed is over: its dialog closes.
         self.close_prompt(tracked.key());
         let mut prompts = self.prompts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -134,7 +132,7 @@ impl Screen {
         // Nothing waits for the person: the dialog of the end lives on
         // alone, the one of a waiting step until the run goes on.
         let started = helper_command(helper)
-            .args(helper.message(&title, &text))
+            .args(helper.message(PRODUCT, &text))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -167,14 +165,14 @@ impl Screen {
 
 /// A text of the tray icon for a desktop with no tray: where it points to
 /// the menu of the icon for a sign-in, it names the command instead.
-fn without_tray(text: &str, product: &str, app: Option<&str>) -> String {
+fn without_tray(text: &str, app: Option<&str>) -> String {
     use super::super::model::SIGN_IN_ITEM;
     let command = format!(
         "archestra connect {} --sign-in in a terminal",
         app.unwrap_or("<app>")
     );
     text.replace(
-        &format!("use {SIGN_IN_ITEM} in the menu of the {product} icon"),
+        &format!("use {SIGN_IN_ITEM} in the menu of the {PRODUCT} icon"),
         &format!("run {command}"),
     )
     .replace(
@@ -185,9 +183,8 @@ fn without_tray(text: &str, product: &str, app: Option<&str>) -> String {
 
 impl Desktop for Screen {
     fn tell(&self, text: &str) {
-        let title = product(&self.home);
         if let Some(helper) = self.helper
-            && run_helper(helper, &helper.message(&title, text)).is_some()
+            && run_helper(helper, &helper.message(PRODUCT, text)).is_some()
         {
             return;
         }
@@ -363,20 +360,6 @@ fn on_path(program: &str) -> Option<PathBuf> {
         })
 }
 
-/// The images of the icon of the current deployment of `home`, in each
-/// size that a panel asks for: those of its stored icon, else the logo of
-/// the program.
-pub(super) fn icon_pixmaps(home: &Path) -> Vec<Pixmap> {
-    brand::follow(home);
-    let brand = brand::current();
-    let stored = brand
-        .icon
-        .as_ref()
-        .map(|(_, ico)| freedesktop::ico_pixmaps(ico))
-        .filter(|images| !images.is_empty());
-    stored.unwrap_or_else(|| freedesktop::pixmaps(PIXMAPS).unwrap_or_default())
-}
-
 /// A link on a desktop with no tray: this run follows it as the tray icon
 /// would, with its choices, the step that waits for the person and its end
 /// in dialogs of the helper. `false`: no helper on this desktop can show the
@@ -439,10 +422,10 @@ pub(in crate::tray) fn open_terminal(link: &str) -> bool {
 
 /// The end of a run that has no terminal and no tray icon: a dialog of the
 /// helper, else a line in the log.
-pub(in crate::tray) fn tell(home: &Path, product: &str, text: &str) {
+pub(in crate::tray) fn tell(home: &Path, text: &str) {
     let screen = Screen::of_run(home);
     if let Some(helper) = screen.helper
-        && run_helper(helper, &helper.message(product, text)).is_some()
+        && run_helper(helper, &helper.message(PRODUCT, text)).is_some()
     {
         return;
     }
@@ -460,9 +443,8 @@ mod tests {
         assert_eq!(
             without_tray(
                 &format!(
-                    "It is set up. To finish connecting it, use {SIGN_IN_ITEM} in the menu of the Acme AI icon."
+                    "It is set up. To finish connecting it, use {SIGN_IN_ITEM} in the menu of the Archestra icon."
                 ),
-                "Acme AI",
                 Some("claude-code"),
             ),
             "It is set up. To finish connecting it, run archestra connect claude-code --sign-in in a terminal."
@@ -470,7 +452,6 @@ mod tests {
         assert_eq!(
             without_tray(
                 &format!("Claude Code stays set up: try again with {SIGN_IN_ITEM} in the menu."),
-                "Acme AI",
                 None,
             ),
             "Claude Code stays set up: try again by running archestra connect <app> --sign-in in a terminal."

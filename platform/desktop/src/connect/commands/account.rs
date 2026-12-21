@@ -75,7 +75,7 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
         return Exit::Usage;
     };
     let shown = contexts::host_of(&origin);
-    if grant::signed_in(&home, &origin).is_none() {
+    if grant::signed_in(&home, &origin).is_none() && !grant::holds_earlier_sign_in(&home, &origin) {
         host.terminal
             .say(&format!("archestra is not signed in to {shown}."));
         return Exit::Done;

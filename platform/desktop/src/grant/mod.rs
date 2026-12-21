@@ -512,36 +512,35 @@ pub async fn whoami(home: &Path, remote: &Remote) -> Result<Account, GrantError>
 pub async fn sign_out(home: &Path, remote: &Remote) -> Result<(), GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
+    // In a dev build, the sign-in of a dev build before it ends too.
+    if let Some(earlier) = earlier_file_sign_in(home, &origin) {
+        end_in_the_deployment(remote, &earlier).await?;
+        remove_earlier_file(home, &origin)?;
+    }
     let Some(file) = GrantFile::read(home, &origin)? else {
         return Ok(());
     };
-    if let Some(refresh_token) = file.refresh_token()? {
-        let form = [
-            ("token", refresh_token.as_str()),
-            ("token_type_hint", "refresh_token"),
-            ("client_id", CLIENT_ID),
-        ];
-        // RFC 7009: an unknown token answers 200 too. A 4xx says that the
-        // deployment holds nothing to revoke.
-        if let FormAnswer::Refused { status, .. } = post_form(remote, REVOKE_ROUTE, &form).await?
-            && status >= 500
-        {
-            return Err(GrantError::Refused {
-                origin,
-                status,
-                reason: "the sign-out did not go through".to_owned(),
-            });
-        }
-    }
+    end_in_the_deployment(remote, &file).await?;
     forget_file(home, &file)
 }
 
-/// Forgets the grant on this computer only.
+/// Forgets the grant on this computer only, and in a dev build the sign-in
+/// of a dev build before it.
 pub fn forget(home: &Path, origin: &str) -> Result<(), GrantError> {
+    if earlier_file_sign_in(home, origin).is_some() {
+        remove_earlier_file(home, origin)?;
+    }
     match GrantFile::read(home, origin)? {
         Some(file) => forget_file(home, &file),
         None => Ok(()),
     }
+}
+
+/// In a dev build, a dev build before it signed in to `origin`, with its
+/// refresh token in the release's grant file ([`earlier_file_sign_in`]). A
+/// sign-out ends it.
+pub fn holds_earlier_sign_in(home: &Path, origin: &str) -> bool {
+    earlier_file_sign_in(home, origin).is_some()
 }
 
 /// A short-lived token and when it ends, in seconds since 1970.
@@ -929,6 +928,65 @@ fn file_key(origin: &str) -> String {
     } else {
         key(origin)
     }
+}
+
+/// In a dev build, the sign-in to `origin` that a dev build before this
+/// version kept in the release's grant file, with its refresh token in the
+/// file: one that lasts 30 days. A new sign-in leaves it, as it may be the
+/// release's own (`ARCHESTRA_CLI_CREDENTIAL_STORE=file`); `archestra logout`
+/// ends it. None in any other build, and for a sign-in in the system store,
+/// which a dev build never reads.
+fn earlier_file_sign_in(home: &Path, origin: &str) -> Option<GrantFile> {
+    if !secrets::dev_build() {
+        return None;
+    }
+    let bytes = fs::read(release_grant_path(home, origin)).ok()?;
+    serde_json::from_slice::<GrantFile>(&bytes)
+        .ok()
+        .filter(|file| {
+            file.format == FORMAT
+                && file.origin == origin
+                && file.store == Store::File
+                && file.refresh_token.is_some()
+        })
+}
+
+fn remove_earlier_file(home: &Path, origin: &str) -> Result<(), GrantError> {
+    let path = release_grant_path(home, origin);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(GrantError::File { path, source }),
+    }
+}
+
+/// The grant file of `origin` of a build that is not a dev build.
+fn release_grant_path(home: &Path, origin: &str) -> PathBuf {
+    grants_dir(home).join(format!("{}.json", key(origin)))
+}
+
+/// Revokes the grant of `file` in the deployment. RFC 7009: an unknown
+/// token answers 200 too, and a 4xx says that the deployment holds nothing
+/// to revoke.
+async fn end_in_the_deployment(remote: &Remote, file: &GrantFile) -> Result<(), GrantError> {
+    let Some(refresh_token) = file.refresh_token()? else {
+        return Ok(());
+    };
+    let form = [
+        ("token", refresh_token.as_str()),
+        ("token_type_hint", "refresh_token"),
+        ("client_id", CLIENT_ID),
+    ];
+    if let FormAnswer::Refused { status, .. } = post_form(remote, REVOKE_ROUTE, &form).await?
+        && status >= 500
+    {
+        return Err(GrantError::Refused {
+            origin: file.origin.clone(),
+            status,
+            reason: "the sign-out did not go through".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The grant file at `path` is a dev build's.

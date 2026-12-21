@@ -82,7 +82,10 @@ pub fn dev_build() -> bool {
     }
 }
 
-/// The store this computer uses for a new sign-in.
+/// The store this computer uses for a new sign-in. Only code that a team
+/// signed itself puts one in the system store: the ad-hoc app in
+/// `~/Applications` would put it in a Keychain partition of its own build,
+/// which the installed program then reads only with a password.
 pub fn preferred() -> Store {
     #[cfg(test)]
     return if memory::system_store_in_this_thread() {
@@ -95,7 +98,7 @@ pub fn preferred() -> Store {
         return Store::File;
     }
     #[cfg(not(test))]
-    if os::knows_this_program() && os::available() {
+    if os::own_code_signed_by_a_team() && os::available() {
         Store::System
     } else {
         Store::File

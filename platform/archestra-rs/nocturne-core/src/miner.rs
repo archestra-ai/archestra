@@ -16,7 +16,7 @@ use crate::sink::ContentHash;
 use crate::text::{
     clip, head, is_space, json_object, objects, or_none, python_json, strip, text_of, truthy,
 };
-use crate::{NocturneError, MINER_VERSION, Thresholds};
+use crate::{MINER_VERSION, NocturneError, Thresholds};
 
 // Thresholds of the Miner. The numbers are psylocibin's defaults (src/config.rs).
 pub(crate) const MIN_PROMPTS: usize = 2; // a session gets a record from this many typed prompts,

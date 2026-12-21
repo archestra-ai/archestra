@@ -4,7 +4,10 @@ import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import NocturneMinerBatchModel from "@/models/nocturne-miner-batch";
 import type { NocturneCalls } from "@/models/nocturne-run";
-import { NocturneLostClaim, type NocturneRunLease } from "@/models/nocturne-write";
+import {
+  NocturneLostClaim,
+  type NocturneRunLease,
+} from "@/models/nocturne-write";
 import {
   type NocturneAttempt,
   storeNocturneAttempt,
@@ -1058,7 +1061,10 @@ async function settleIntent(params: {
         Array.isArray(results) &&
         ownershipOf(results, row.customIds) === "ours"
       ) {
-        await NocturneMinerBatchModel.own({ id: row.id, batchId: candidate.id });
+        await NocturneMinerBatchModel.own({
+          id: row.id,
+          batchId: candidate.id,
+        });
         return deleteOwned(client, candidate.id);
       }
       if (results === "not_ready") waiting = true;

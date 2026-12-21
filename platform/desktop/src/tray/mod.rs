@@ -35,8 +35,6 @@ mod badge;
 pub mod brand;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod child;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod nocturne_watch;
 #[cfg(any(target_os = "linux", test))]
 mod freedesktop;
 mod handover;
@@ -54,6 +52,8 @@ mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 pub mod model;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod nocturne_watch;
 pub(crate) mod pulse;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]

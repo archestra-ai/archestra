@@ -457,7 +457,10 @@ impl Api {
         what: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        let url = format!("{}/api/nocturne-device/proposals/{id}/{what}", self.base_url);
+        let url = format!(
+            "{}/api/nocturne-device/proposals/{id}/{what}",
+            self.base_url
+        );
         let json = serde_json::to_vec(&serde_json::json!({
             "state": if error.is_some() { "failed" } else { "done" },
             "error": error,

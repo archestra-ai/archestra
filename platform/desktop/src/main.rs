@@ -19,7 +19,7 @@ use archestra_desktop::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_desktop::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_desktop::windowless::{End, WindowlessTerminal};
 use archestra_desktop::{
-    background, bridge, contexts, nocturne, install, links, rooms, sessions, startup_check, tray,
+    background, bridge, contexts, install, links, nocturne, rooms, sessions, startup_check, tray,
     uninstall, update,
 };
 use cli::{Command, Enabled, Invocation};

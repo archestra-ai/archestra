@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { GithubAppConfigModel } from "@/models";
-import NocturneSettingsModel from "@/models/nocturne-settings";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
+import NocturneSettingsModel from "@/models/nocturne-settings";
 import { resolveNocturneModel } from "@/services/nocturne-settings";
 import { describe, expect, type TestFixtures, test } from "@/test";
 import { useNocturneTestApp } from "@/test/nocturne-route-app";

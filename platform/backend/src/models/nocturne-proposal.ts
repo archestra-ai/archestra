@@ -97,7 +97,10 @@ class NocturneProposalModel {
       .from(table)
       .innerJoin(runs, eq(runs.id, table.runId))
       .where(
-        and(nocturneVisibility.proposal(params.viewer), eq(runs.status, "done")),
+        and(
+          nocturneVisibility.proposal(params.viewer),
+          eq(runs.status, "done"),
+        ),
       )
       .orderBy(asc(table.createdAt), asc(table.id));
     return rows.map(({ id, runId, ownerKept, ...identity }) => ({

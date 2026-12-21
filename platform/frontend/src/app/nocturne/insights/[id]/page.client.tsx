@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/data-table";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { notFound, useRouter, useSearchParams } from "@/lib/navigation";
+import { EntriesTable } from "../../_parts/entries-table";
+import { ItemStepper } from "../../_parts/item-stepper";
 import {
   NocturneCard,
   NocturneSection,
@@ -30,8 +32,6 @@ import {
   SCOPE_LABELS,
   SKIP_REASON_LABELS,
 } from "../../_parts/nocturne.utils";
-import { EntriesTable } from "../../_parts/entries-table";
-import { ItemStepper } from "../../_parts/item-stepper";
 import { INSIGHT_PROPOSAL_COLUMNS } from "../../_parts/proposal-columns";
 import { RatingCard } from "../../_parts/rating-card";
 import { RunLink } from "../../_parts/run-link";

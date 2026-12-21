@@ -1,7 +1,11 @@
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { SelectedFields } from "drizzle-orm/pg-core";
 import db, { schema } from "@/database";
-import { type CanonicalRepo, canonicalRepoSql } from "./nocturne-canonical-repo";
+import { idArrayCondition } from "./id-array-condition";
+import {
+  type CanonicalRepo,
+  canonicalRepoSql,
+} from "./nocturne-canonical-repo";
 import {
   nocturnePieceOfSessionSql,
   nocturneWithdrawnSql,
@@ -11,7 +15,6 @@ import {
   type NocturneViewer,
   nocturneVisibility,
 } from "./nocturne-visibility";
-import { idArrayCondition } from "./id-array-condition";
 
 class NocturneRecordModel {
   /** A page of the records the viewer may read, newest session day first. */

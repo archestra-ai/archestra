@@ -24,9 +24,9 @@ use archestra_desktop::connect::commands::{
 };
 use archestra_desktop::connect::plan::Part;
 use archestra_desktop::contexts::commands::ContextCommand;
-use archestra_desktop::nocturne::NocturneCommand;
 use archestra_desktop::install::InstallArgs;
 use archestra_desktop::local::{DevOptions, Open, RunOptions, ServeOptions};
+use archestra_desktop::nocturne::NocturneCommand;
 use archestra_desktop::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_desktop::sessions::SessionsCommand;
 use archestra_desktop::tray::TrayArgs;
@@ -1194,7 +1194,8 @@ fn parse_nocturne(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     let error = |text: String| Err(CliError::Nocturne(text));
     let Some(action) = arguments.next() else {
         return error(
-            "`archestra nocturne` needs an action, for example `archestra nocturne list`".to_owned(),
+            "`archestra nocturne` needs an action, for example `archestra nocturne list`"
+                .to_owned(),
         );
     };
     let rest: Vec<String> = arguments.collect();
@@ -4119,12 +4120,12 @@ mod tests {
         );
         assert_eq!(
             parse_strs(&["nocturne", "run", "--local", "--sessions", "5"]),
-            Ok(Invocation::Run(Command::Nocturne(NocturneCommand::RunLocal(
-                RunOptions {
+            Ok(Invocation::Run(Command::Nocturne(
+                NocturneCommand::RunLocal(RunOptions {
                     sessions: Some(5),
                     ..RunOptions::default()
-                }
-            ))))
+                })
+            )))
         );
         for wrong in [
             &["nocturne", "run", "--sessions", "5"][..],

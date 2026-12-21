@@ -5,8 +5,8 @@ import type {
 import { HttpResponse, http } from "msw";
 import { describe, expect, test } from "vitest";
 import { GitHostClient } from "@/git-hosts/git-host-client";
-import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import { useMswServer } from "@/test/msw";
+import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import { openPullRequest } from "./nocturne-pull-request-sink";
 import { NocturneSinkError, type NocturneSinkProposal } from "./nocturne-sink";
 

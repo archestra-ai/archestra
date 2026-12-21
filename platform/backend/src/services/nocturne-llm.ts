@@ -24,7 +24,10 @@ import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import { InteractionModel, LlmProviderApiKeyModel } from "@/models";
 import NocturneRunModel from "@/models/nocturne-run";
-import { NocturneLostClaim, type NocturneRunLease } from "@/models/nocturne-write";
+import {
+  NocturneLostClaim,
+  type NocturneRunLease,
+} from "@/models/nocturne-write";
 import { metrics } from "@/observability";
 import { startActiveLlmSpan } from "@/observability/tracing/llm";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";

@@ -6,7 +6,10 @@ import type {
   NocturneScopeOutcome,
   NocturneTrajectorySummary,
 } from "../../../../_parts/nocturne.query";
-import { countLabel, trajectoriesHref } from "../../../../_parts/nocturne.utils";
+import {
+  countLabel,
+  trajectoriesHref,
+} from "../../../../_parts/nocturne.utils";
 import { scopeLabel } from "./trajectory.utils";
 
 /** The run's scopes, one link each, the picked one highlighted. */

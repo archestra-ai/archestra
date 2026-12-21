@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useLocalMode } from "@/lib/local-mode.context";
+import { InsightsTab } from "./_parts/insights-tab";
 import {
   type NocturneRun,
   isRunActive,
@@ -46,7 +47,6 @@ import {
   serializeRunFilter,
   trajectoriesHref,
 } from "./_parts/nocturne.utils";
-import { InsightsTab } from "./_parts/insights-tab";
 import { ProposalsTab, type RunListProps } from "./_parts/proposals-tab";
 import { RecordsTab } from "./_parts/records-tab";
 import { SettingsTab } from "./_parts/settings-tab";

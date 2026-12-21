@@ -36,7 +36,8 @@ export async function pool<T>(params: {
   );
   if (failures.length > 0) {
     throw (
-      failures.find((error) => error instanceof NocturneLostClaim) ?? failures[0]
+      failures.find((error) => error instanceof NocturneLostClaim) ??
+      failures[0]
     );
   }
   params.signal.throwIfAborted();

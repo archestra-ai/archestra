@@ -15,8 +15,8 @@ describe("DELETE /api/nocturne/records/:id", () => {
   /** The ids left in the insights and proposals tables. */
   async function remaining() {
     const [insights, proposals] = await Promise.all(
-      [schema.nocturneInsightsTable, schema.nocturneProposalsTable].map((table) =>
-        db.select({ id: table.id }).from(table),
+      [schema.nocturneInsightsTable, schema.nocturneProposalsTable].map(
+        (table) => db.select({ id: table.id }).from(table),
       ),
     );
     const sorted = (rows: Array<{ id: string }>) =>

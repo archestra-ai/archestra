@@ -442,7 +442,9 @@ const nocturneRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "List the insights the caller may see, each with its label and counts. With runId, those the run made or changed.",
         tags: ["Nocturne"],
         querystring: ListNocturneRunItemsQuerySchema,
-        response: constructResponseSchema(z.array(NocturneInsightSummarySchema)),
+        response: constructResponseSchema(
+          z.array(NocturneInsightSummarySchema),
+        ),
       },
     },
     async (request, reply) =>

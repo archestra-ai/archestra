@@ -32,13 +32,13 @@ import { useLocalMode } from "@/lib/local-mode.context";
 import { useOrganization } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
 import { CleanDataSection } from "./clean-data-section";
+import { LocalSettingsTab } from "./local-settings-tab";
 import {
   type NocturneSettings,
   useNocturneRepoAccess,
   useNocturneSettings,
   useSaveNocturneSettings,
 } from "./nocturne.query";
-import { LocalSettingsTab } from "./local-settings-tab";
 
 /**
  * The organization's nocturne settings: the LLM key and the model of the

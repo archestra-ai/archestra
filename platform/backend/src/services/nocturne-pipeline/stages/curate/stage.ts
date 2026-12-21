@@ -2,9 +2,9 @@ import { rm } from "node:fs/promises";
 import { curatorAgentSystemPrompt } from "@archestra/nocturne-rs";
 import config from "@/config";
 import logger from "@/logging";
+import ModelModel from "@/models/model";
 import type { CanonicalRepo } from "@/models/nocturne-canonical-repo";
 import NocturneTrajectoryModel from "@/models/nocturne-trajectory";
-import ModelModel from "@/models/model";
 import type {
   NocturneCuratorFailureReason,
   NocturneCuratorKeptOutcome,

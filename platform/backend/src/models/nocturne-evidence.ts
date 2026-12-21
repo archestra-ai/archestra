@@ -21,6 +21,7 @@ import type {
 } from "@/types/nocturne";
 import type { CodingSessionMinerState } from "@/types/session-upload";
 import CodingSessionModel from "./coding-session";
+import { idArrayCondition } from "./id-array-condition";
 import {
   type NocturneRunLease,
   nocturneTransaction,
@@ -28,7 +29,6 @@ import {
   holdRun,
   holdRunTask,
 } from "./nocturne-write";
-import { idArrayCondition } from "./id-array-condition";
 import TaskModel from "./task";
 
 /**

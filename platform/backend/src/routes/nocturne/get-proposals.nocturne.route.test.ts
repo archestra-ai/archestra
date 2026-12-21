@@ -346,8 +346,11 @@ describe("GET /api/nocturne/proposals", () => {
     await ctx.publish(ctx.carol, [{ sessionId: "c1" }]);
     const alices = await entry(ctx.alice, "s1");
     const runId = await ctx.makeRun();
-    const personal = (target: string, cited: NocturneCitation[], of: EntryRef) =>
-      propose(runId, "personal", [[of]], { target, citations: cited });
+    const personal = (
+      target: string,
+      cited: NocturneCitation[],
+      of: EntryRef,
+    ) => propose(runId, "personal", [[of]], { target, citations: cited });
     const none = await personal("NONE.md", [], alices);
     const live = await personal("LIVE.md", [cite(ctx.alice, "s1")], alices);
     const tombstoned = await personal(

@@ -323,7 +323,9 @@ describe("NocturneTrajectoryModel", () => {
 
     expect(await trajectoryIds()).toEqual([kept]);
     expect(withdrawn).not.toBe(kept);
-    expect(await db.select().from(schema.nocturneCuratorTurnsTable)).toEqual([]);
+    expect(await db.select().from(schema.nocturneCuratorTurnsTable)).toEqual(
+      [],
+    );
   });
 
   test("a host answer goes to the latest logged turn that made the call, once, and nowhere when none did", async ({

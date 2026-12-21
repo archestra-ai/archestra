@@ -9,12 +9,12 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
-use nocturne_local::fake::{self, FakeOptions};
 use http_body_util::BodyExt;
 use local_server::{
     App, Applier, ClientPart, ClientSignIn, Clients, ConnectedClient, ConnectedClients,
     ModelAccess, Options, ProposalDetail,
 };
+use nocturne_local::fake::{self, FakeOptions};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 

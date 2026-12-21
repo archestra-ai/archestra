@@ -16,7 +16,10 @@ import {
 } from "@/models/nocturne-evidence";
 import type { NocturneRunLease } from "@/models/nocturne-write";
 import { coreThresholds } from "@/services/nocturne-settings";
-import type { NocturneEntryIdFloor, NocturnePromptHash } from "@/types/nocturne";
+import type {
+  NocturneEntryIdFloor,
+  NocturnePromptHash,
+} from "@/types/nocturne";
 import type { CodingSessionMinerState } from "@/types/session-upload";
 import {
   type NocturneDecisions,
@@ -221,7 +224,8 @@ async function loadSession(
   // Not reviewed as if decisions were off: a piece mined below the ordinary
   // thresholds would read as too short and lose its record. The session
   // fails, keeping its records, and is reviewed again by a later run.
-  if (decisions.kind === "unavailable") throw new NocturneDecisionsUnavailable();
+  if (decisions.kind === "unavailable")
+    throw new NocturneDecisionsUnavailable();
   return {
     row,
     pieces,

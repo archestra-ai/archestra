@@ -95,12 +95,12 @@ dependencies = [
  "axum",
  "bytes",
  "dispatch2",
- "dreamer-local",
- "dreamer_core",
  "fastrand",
  "flate2",
  "libc",
  "local-server",
+ "nocturne-local",
+ "nocturne_core",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -828,54 +828,6 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
-
-[[package]]
-name = "dreamer-curator-agent"
-version = "0.1.0"
-dependencies = [
- "eyre",
- "glob",
- "nitpicker-agent",
- "regex",
- "rig-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "walkdir",
-]
-
-[[package]]
-name = "dreamer-local"
-version = "0.1.0"
-dependencies = [
- "clap",
- "dreamer-curator-agent",
- "dreamer_core",
- "getrandom 0.3.4",
- "nitpicker-agent",
- "reqwest",
- "rig-core",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "dreamer_core"
-version = "0.1.0"
-dependencies = [
- "clap",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "dtoa"
@@ -1895,8 +1847,8 @@ name = "local-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "dreamer-local",
  "getrandom 0.3.4",
+ "nocturne-local",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2063,6 +2015,54 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "nocturne-curator-agent"
+version = "0.1.0"
+dependencies = [
+ "eyre",
+ "glob",
+ "nitpicker-agent",
+ "regex",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "walkdir",
+]
+
+[[package]]
+name = "nocturne-local"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "getrandom 0.3.4",
+ "nitpicker-agent",
+ "nocturne-curator-agent",
+ "nocturne_core",
+ "reqwest",
+ "rig-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "nocturne_core"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

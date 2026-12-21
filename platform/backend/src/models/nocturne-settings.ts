@@ -122,7 +122,9 @@ export function adminSettingsOf(
 // === internal ===
 
 /** Insert the row, or set only the given columns of the existing one. */
-async function upsert(params: typeof schema.nocturneSettingsTable.$inferInsert) {
+async function upsert(
+  params: typeof schema.nocturneSettingsTable.$inferInsert,
+) {
   const table = schema.nocturneSettingsTable;
   const { organizationId: _, ...fields } = params;
   const [row] = await db

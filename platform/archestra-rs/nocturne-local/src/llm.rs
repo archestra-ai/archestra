@@ -8,12 +8,12 @@ use std::io::{IsTerminal, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nocturne_core::Prompt;
-use nocturne_curator_agent::ipc::{WireMessage, WireTool, WireToolCall, WireToolChoice};
 use nitpicker_agent::llm::{
     CacheBreakpoints, Completion, CompletionResponse, LLMClient, LLMClientDyn, LLMProvider,
     WithRetryExt,
 };
+use nocturne_core::Prompt;
+use nocturne_curator_agent::ipc::{WireMessage, WireTool, WireToolCall, WireToolChoice};
 use rig_core::completion::message::{
     AssistantContent, AssistantMessage, CallId, ToolCall, ToolChoice, ToolFunction, ToolName,
     ToolResult, ToolResultContent, UserContent,

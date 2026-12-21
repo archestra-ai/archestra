@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use nocturne_core::Session;
 use local_server::SessionFilter;
+use nocturne_core::Session;
 
 use crate::agent_files::git;
 use crate::sessions::skip::{SkipList, Subject};

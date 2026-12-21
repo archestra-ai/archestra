@@ -6,7 +6,9 @@ import {
   type NocturnePublishedRecord,
   nocturneEvidence,
 } from "@/models/nocturne-evidence";
-import NocturneRunModel, { type NocturneRunDecision } from "@/models/nocturne-run";
+import NocturneRunModel, {
+  type NocturneRunDecision,
+} from "@/models/nocturne-run";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturneCitation } from "@/types/nocturne";
 

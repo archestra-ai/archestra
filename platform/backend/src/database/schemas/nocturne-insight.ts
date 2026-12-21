@@ -41,13 +41,19 @@ const nocturneInsightsTable = pgTable(
      * proposed one, no run curated it yet, or its entries changed since.
      */
     noChange: jsonb("no_change").$type<NocturneInsightNoChange>(),
-    createdRunId: uuid("created_run_id").references(() => nocturneRunsTable.id, {
-      onDelete: "set null",
-    }),
+    createdRunId: uuid("created_run_id").references(
+      () => nocturneRunsTable.id,
+      {
+        onDelete: "set null",
+      },
+    ),
     /** The last run that changed the insight. */
-    updatedRunId: uuid("updated_run_id").references(() => nocturneRunsTable.id, {
-      onDelete: "set null",
-    }),
+    updatedRunId: uuid("updated_run_id").references(
+      () => nocturneRunsTable.id,
+      {
+        onDelete: "set null",
+      },
+    ),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

@@ -1,7 +1,7 @@
 import { GithubAppConfigModel } from "@/models";
 import AuditLogModel from "@/models/audit-log";
-import NocturneSettingsModel from "@/models/nocturne-settings";
 import GithubPatModel from "@/models/github-pat";
+import NocturneSettingsModel from "@/models/nocturne-settings";
 import { describe, expect, test, vi } from "@/test";
 import { useNocturneTestApp } from "@/test/nocturne-route-app";
 

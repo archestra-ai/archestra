@@ -26,7 +26,9 @@ use nocturne_core::{
     InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
     TriagePolicy, curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
 };
-use nocturne_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason};
+use nocturne_curator_agent::ipc::{
+    BearerToken, CuratorInput, InsightBrief, JsonObject, SkipReason,
+};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::Semaphore;

@@ -34,7 +34,9 @@ const nocturneDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
         description:
           "The caller's personal Nocturne proposals that the archestra program applies to their own files and that are not applied yet",
         tags: ["Nocturne"],
-        response: constructResponseSchema(z.array(NocturneDeviceProposalSchema)),
+        response: constructResponseSchema(
+          z.array(NocturneDeviceProposalSchema),
+        ),
       },
     },
     async (request, reply) => {
@@ -118,7 +120,9 @@ const nocturneDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
             .max(MAX_REQUESTED_WAIT_MS)
             .default(DEFAULT_REQUESTED_WAIT_MS),
         }),
-        response: constructResponseSchema(z.array(NocturneDeviceProposalSchema)),
+        response: constructResponseSchema(
+          z.array(NocturneDeviceProposalSchema),
+        ),
       },
     },
     async (request, reply) => {

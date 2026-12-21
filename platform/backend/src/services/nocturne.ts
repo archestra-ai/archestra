@@ -111,7 +111,10 @@ class NocturneService {
     id: string;
   }): Promise<NocturneRecord> {
     const viewer = params.caller;
-    const record = await NocturneRecordModel.findById({ viewer, id: params.id });
+    const record = await NocturneRecordModel.findById({
+      viewer,
+      id: params.id,
+    });
     if (!record) throw new ApiError(404, "Record not found");
     const insights = await NocturneInsightModel.findForRecordEntries({
       viewer,
@@ -230,7 +233,9 @@ class NocturneService {
    * The people the owner filter offers: for a nocturne admin, everyone with a
    * record, names anonymized but their own; for anyone else, none.
    */
-  async listPeople(params: { caller: NocturneViewer }): Promise<NocturnePeople> {
+  async listPeople(params: {
+    caller: NocturneViewer;
+  }): Promise<NocturnePeople> {
     const viewer = params.caller;
     if (!viewer.admin) {
       return { userId: viewer.userId, admin: false, people: [] };
@@ -1253,7 +1258,10 @@ function nameFor(viewer: NocturneViewer, userId: string, name: string): string {
   return nocturneCore.personAlias(userId).display_name;
 }
 
-function withStarterName(viewer: NocturneViewer, run: NocturneRun): NocturneRun {
+function withStarterName(
+  viewer: NocturneViewer,
+  run: NocturneRun,
+): NocturneRun {
   return run.startedByUserId && run.startedByName
     ? {
         ...run,

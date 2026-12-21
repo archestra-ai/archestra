@@ -5,9 +5,9 @@ import {
   type NocturneSettings,
 } from "@archestra/shared/nocturne";
 import AuditLogModel from "@/models/audit-log";
-import NocturneSettingsModel from "@/models/nocturne-settings";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
+import NocturneSettingsModel from "@/models/nocturne-settings";
 import { describe, expect, type TestFixtures, test, vi } from "@/test";
 import type { TestAccess } from "@/test/access-grants";
 import { useNocturneTestApp } from "@/test/nocturne-route-app";
@@ -238,8 +238,11 @@ describe("PUT /api/nocturne/settings/admin", () => {
     });
     expect(over.statusCode).toBe(400);
     expect(
-      (await NocturneSettingsModel.findAdminSettingsForAudit(ctx.organizationId))
-        .instructions,
+      (
+        await NocturneSettingsModel.findAdminSettingsForAudit(
+          ctx.organizationId,
+        )
+      ).instructions,
     ).toHaveLength(NOCTURNE_INSTRUCTIONS_MAX);
   });
 
@@ -291,8 +294,11 @@ describe("PUT /api/nocturne/settings/admin", () => {
 
     expect(response.statusCode).toBe(400);
     expect(
-      (await NocturneSettingsModel.findAdminSettingsForAudit(ctx.organizationId))
-        .decision,
+      (
+        await NocturneSettingsModel.findAdminSettingsForAudit(
+          ctx.organizationId,
+        )
+      ).decision,
     ).toBeNull();
   });
 
@@ -317,8 +323,11 @@ describe("PUT /api/nocturne/settings/admin", () => {
       expect(response.statusCode, response.body).toBe(400);
     }
     expect(
-      (await NocturneSettingsModel.findAdminSettingsForAudit(ctx.organizationId))
-        .decision,
+      (
+        await NocturneSettingsModel.findAdminSettingsForAudit(
+          ctx.organizationId,
+        )
+      ).decision,
     ).toBeNull();
   });
 });

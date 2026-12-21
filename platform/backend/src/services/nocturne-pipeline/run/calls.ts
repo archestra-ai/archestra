@@ -27,7 +27,8 @@ export async function answer<T>(params: {
   for (let attempt = 1; ; attempt++) {
     const started = Date.now();
     const turn = await ask({ prompt: call.prompt, signal }).catch((error) => {
-      if (signal.aborted || !(error instanceof NocturneModelFailed)) throw error;
+      if (signal.aborted || !(error instanceof NocturneModelFailed))
+        throw error;
       throw new NocturneRunError(
         `The model call ${call.id} failed: ${error.message}`,
       );

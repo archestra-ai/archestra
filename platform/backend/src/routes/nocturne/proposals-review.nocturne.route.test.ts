@@ -290,9 +290,9 @@ describe("proposals up for review, and what their labels feed back", () => {
         citations: [cite(ctx.alice, "s3")],
       });
 
-      expect(await ids(ctx.alice, "/api/nocturne/proposals?owner=mine")).toEqual(
-        [mine],
-      );
+      expect(
+        await ids(ctx.alice, "/api/nocturne/proposals?owner=mine"),
+      ).toEqual([mine]);
       expect(
         await ids(ctx.alice, "/api/nocturne/proposals?owner=shared"),
       ).toEqual([newer]);

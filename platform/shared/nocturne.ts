@@ -331,13 +331,14 @@ const NocturneSettingsFieldsSchema = z.object({
   thresholds: NocturneThresholdsSchema,
 });
 
-export const PutNocturneSettingsBodySchema = NocturneSettingsFieldsSchema.refine(
-  (body) =>
-    !!body.minerLlmApiKeyId === !!body.minerModelId &&
-    !!body.runLlmApiKeyId === !!body.runModelId &&
-    (!body.grouperLlmApiKeyId || !!body.grouperModelId),
-  "Choose a model with each LLM API key",
-);
+export const PutNocturneSettingsBodySchema =
+  NocturneSettingsFieldsSchema.refine(
+    (body) =>
+      !!body.minerLlmApiKeyId === !!body.minerModelId &&
+      !!body.runLlmApiKeyId === !!body.runModelId &&
+      (!body.grouperLlmApiKeyId || !!body.grouperModelId),
+    "Choose a model with each LLM API key",
+  );
 export type PutNocturneSettingsBody = z.infer<
   typeof PutNocturneSettingsBodySchema
 >;
@@ -460,7 +461,9 @@ export const NocturneLocalDecisionsSchema = z.object({
   /** The provider's endpoint in place of its public one. */
   baseUrl: z.string().trim().url().max(NAME_MAX).nullable(),
 });
-export type NocturneLocalDecisions = z.infer<typeof NocturneLocalDecisionsSchema>;
+export type NocturneLocalDecisions = z.infer<
+  typeof NocturneLocalDecisionsSchema
+>;
 
 /** The local app's settings. The keys are never sent back. */
 export const NocturneLocalSettingsSchema =
@@ -547,11 +550,12 @@ export const NocturneLabelTargetParamsSchema = z.object({
   targetId: z.string().uuid(),
 });
 
-export const PutNocturneLabelBodySchema = NocturneLabelTargetParamsSchema.extend({
-  label: NocturneLabelValueSchema,
-  /** Required for `bad`: what is wrong with the item. */
-  feedback: z.string().trim().max(TEXT_MAX).default(""),
-});
+export const PutNocturneLabelBodySchema =
+  NocturneLabelTargetParamsSchema.extend({
+    label: NocturneLabelValueSchema,
+    /** Required for `bad`: what is wrong with the item. */
+    feedback: z.string().trim().max(TEXT_MAX).default(""),
+  });
 
 export const NocturneLabelWithTargetSchema = NocturneLabelSchema.extend(
   NocturneLabelTargetParamsSchema.shape,
@@ -615,7 +619,9 @@ export const NocturneInsightSummarySchema = NocturneInsightSchema.extend({
   /** All the people its entries come from, not only those the viewer may see. */
   peopleCount: z.number().int(),
 });
-export type NocturneInsightSummary = z.infer<typeof NocturneInsightSummarySchema>;
+export type NocturneInsightSummary = z.infer<
+  typeof NocturneInsightSummarySchema
+>;
 
 /**
  * Why the curator made no change for an insight: what is already stated
@@ -814,7 +820,9 @@ export const NocturneDeviceProposalSchema = z.object({
   /** Its last apply; null when it was never applied. */
   apply: NocturneApplySchema.nullable(),
 });
-export type NocturneDeviceProposal = z.infer<typeof NocturneDeviceProposalSchema>;
+export type NocturneDeviceProposal = z.infer<
+  typeof NocturneDeviceProposalSchema
+>;
 
 /**
  * A team proposal as the `archestra` program shows it. Applying it opens a
@@ -901,7 +909,9 @@ export const NocturneProposalDetailSchema = NocturneProposalSchema.extend({
   /** The repos of those entries, each once. */
   repos: z.array(z.string()),
 });
-export type NocturneProposalDetail = z.infer<typeof NocturneProposalDetailSchema>;
+export type NocturneProposalDetail = z.infer<
+  typeof NocturneProposalDetailSchema
+>;
 
 // === Curator trajectories ===
 
@@ -1045,7 +1055,9 @@ export const NocturneTrajectoryTurnSchema = z.object({
   hostResults: z.array(NocturneCuratorHostResultSchema),
   createdAt: z.date(),
 });
-export type NocturneTrajectoryTurn = z.infer<typeof NocturneTrajectoryTurnSchema>;
+export type NocturneTrajectoryTurn = z.infer<
+  typeof NocturneTrajectoryTurnSchema
+>;
 
 /** A curator scope's trajectory with its turns, in the order they were kept. */
 export const NocturneTrajectorySchema = NocturneTrajectorySummarySchema.extend({

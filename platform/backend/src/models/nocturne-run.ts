@@ -26,6 +26,7 @@ import type {
   NocturnePromptHash,
   NocturneTokenStage,
 } from "@/types/nocturne";
+import { idArrayCondition } from "./id-array-condition";
 import {
   type NocturneEvidenceVersion,
   nocturneWithdrawnSql,
@@ -39,7 +40,6 @@ import {
   holdRun,
   holdRunTask,
 } from "./nocturne-write";
-import { idArrayCondition } from "./id-array-condition";
 import TaskModel from "./task";
 
 /** Runs are the organization's: anyone who reads nocturne sees them all. */

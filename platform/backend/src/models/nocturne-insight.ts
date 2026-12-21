@@ -68,7 +68,10 @@ class NocturneInsightModel {
       .where(
         and(
           inArray(schema.nocturneInsightsTable.id, params.ids),
-          eq(schema.nocturneInsightsTable.organizationId, params.organizationId),
+          eq(
+            schema.nocturneInsightsTable.organizationId,
+            params.organizationId,
+          ),
         ),
       )
       .orderBy(

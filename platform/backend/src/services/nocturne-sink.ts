@@ -1,4 +1,7 @@
-import type { NocturneProposal, NocturneSinkId } from "@archestra/shared/nocturne";
+import type {
+  NocturneProposal,
+  NocturneSinkId,
+} from "@archestra/shared/nocturne";
 
 /**
  * A Sink applies a Nocturne proposal somewhere: a pull request in a repo, or

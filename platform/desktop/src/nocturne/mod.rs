@@ -343,7 +343,10 @@ async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result
         Ok(Applied { writes, commit })
     });
     let reason = written.as_ref().err().map(ToString::to_string);
-    if let Err(error) = api.put_nocturne_apply(&proposal.id, reason.as_deref()).await {
+    if let Err(error) = api
+        .put_nocturne_apply(&proposal.id, reason.as_deref())
+        .await
+    {
         tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how the apply went");
         eprintln!("archestra could not tell Archestra how the apply went: {error}");
     }
@@ -438,7 +441,8 @@ pub(crate) async fn apply_waiting(
             }
         };
         let report = if undo {
-            api.put_nocturne_undo(&proposal.id, outcome.as_deref()).await
+            api.put_nocturne_undo(&proposal.id, outcome.as_deref())
+                .await
         } else {
             api.put_nocturne_apply(&proposal.id, outcome.as_deref())
                 .await

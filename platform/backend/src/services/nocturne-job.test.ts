@@ -19,7 +19,10 @@ import {
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import NocturneApplyModel from "@/models/nocturne-apply";
-import { nocturneEvidence, nocturnePromptHash } from "@/models/nocturne-evidence";
+import {
+  nocturneEvidence,
+  nocturnePromptHash,
+} from "@/models/nocturne-evidence";
 import NocturneLabelModel from "@/models/nocturne-label";
 import NocturneRunModel from "@/models/nocturne-run";
 import NocturneSettingsModel from "@/models/nocturne-settings";
@@ -33,13 +36,13 @@ import {
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { afterAll, test as base, beforeAll, describe, expect } from "@/test";
-import { publishOver } from "@/test/nocturne-evidence";
-import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import {
   type FakeDecisionReply,
   startFakeDecisionServer,
 } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
+import { publishOver } from "@/test/nocturne-evidence";
+import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
 import { handleNocturneRun } from "./nocturne-job";
@@ -616,7 +619,8 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
       grouperLlmApiKeyId: null,
       grouperModelId: grouper.id,
       minerBatch: false,
-      thresholds: (await getNocturneSettings(organization.id)).defaultThresholds,
+      thresholds: (await getNocturneSettings(organization.id))
+        .defaultThresholds,
     });
   }
 
@@ -1121,7 +1125,9 @@ describe("handleNocturneRun", () => {
       await db
         .select({ insightId: schema.nocturneProposalInsightsTable.insightId })
         .from(schema.nocturneProposalInsightsTable)
-        .where(eq(schema.nocturneProposalInsightsTable.proposalId, proposal.id)),
+        .where(
+          eq(schema.nocturneProposalInsightsTable.proposalId, proposal.id),
+        ),
     ).toEqual([{ insightId: insight.id }]);
     expect(insight.noChange).toBeNull();
 
@@ -4547,7 +4553,9 @@ describe("the Curator stage, resumed", () => {
       await db
         .select()
         .from(schema.nocturneCuratorTurnsTable)
-        .where(eq(schema.nocturneCuratorTurnsTable.trajectoryId, trajectory.id)),
+        .where(
+          eq(schema.nocturneCuratorTurnsTable.trajectoryId, trajectory.id),
+        ),
     ).toHaveLength(later.length);
   });
 

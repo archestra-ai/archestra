@@ -125,9 +125,9 @@ describe("POST /api/nocturne/clean", () => {
 
     expect(await db.$count(schema.nocturneRecordsTable)).toBe(0);
     // Only the one its person deleted: a cleaned record leaves none.
-    expect(await db.select().from(schema.nocturneTombstonesTable)).toMatchObject(
-      [{ pieceKey: "s2" }],
-    );
+    expect(
+      await db.select().from(schema.nocturneTombstonesTable),
+    ).toMatchObject([{ pieceKey: "s2" }]);
     const [session] = await db.select().from(sessions);
     expect(session.minerState).toEqual({
       minerVersion: "0.1.0",

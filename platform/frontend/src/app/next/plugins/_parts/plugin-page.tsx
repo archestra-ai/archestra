@@ -37,7 +37,6 @@ import {
   ProfileLabels,
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
-import { creatorLabel } from "@/components/created-by-cell";
 import { useDownloadFiles } from "@/components/file-workspace/download-files-button";
 import { Button } from "@/components/kit/button";
 import { Card, EditCard } from "@/components/kit/card";
@@ -65,6 +64,7 @@ import { Tooltip } from "@/components/kit/tooltip";
 import { UnsavedPageGuard } from "@/components/kit/unsaved-page-guard";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { creatorLabel } from "@/lib/creator-label";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import {

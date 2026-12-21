@@ -1,5 +1,5 @@
 {
-  "id": "291f2c10-bc6f-43fe-b485-3db79fec2132",
+  "id": "378374c5-88d3-463f-b2df-b5ff400f59a3",
   "prevId": "709ba4b5-2abb-43d2-b9ab-d6145a40bf22",
   "version": "7",
   "dialect": "postgresql",
@@ -4403,12 +4403,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "device_mtime": {
-          "name": "device_mtime",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -7420,6 +7414,105 @@
             "id"
           ],
           "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.archestra_cli_grants": {
+      "name": "archestra_cli_grants",
+      "schema": "",
+      "columns": {
+        "grant_id": {
+          "name": "grant_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_name": {
+          "name": "device_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "archestra_cli_grants_user_org_idx": {
+          "name": "archestra_cli_grants_user_org_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "archestra_cli_grants_user_id_user_id_fk": {
+          "name": "archestra_cli_grants_user_id_user_id_fk",
+          "tableFrom": "archestra_cli_grants",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "archestra_cli_grants_organization_id_organization_id_fk": {
+          "name": "archestra_cli_grants_organization_id_organization_id_fk",
+          "tableFrom": "archestra_cli_grants",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -13194,12 +13287,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "triage": {
-          "name": "triage",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -13592,24 +13679,6 @@
           "notNull": true,
           "default": false
         },
-        "decision_llm_api_key_id": {
-          "name": "decision_llm_api_key_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decision_model_id": {
-          "name": "decision_model_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "instructions": {
-          "name": "instructions",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "thresholds": {
           "name": "thresholds",
           "type": "jsonb",
@@ -13724,32 +13793,6 @@
           "tableTo": "credential_definitions",
           "columnsFrom": [
             "github_app_config_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "dreamer_settings_decision_llm_api_key_id_chat_api_keys_id_fk": {
-          "name": "dreamer_settings_decision_llm_api_key_id_chat_api_keys_id_fk",
-          "tableFrom": "dreamer_settings",
-          "tableTo": "chat_api_keys",
-          "columnsFrom": [
-            "decision_llm_api_key_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "dreamer_settings_decision_model_id_models_id_fk": {
-          "name": "dreamer_settings_decision_model_id_models_id_fk",
-          "tableFrom": "dreamer_settings",
-          "tableTo": "models",
-          "columnsFrom": [
-            "decision_model_id"
           ],
           "columnsTo": [
             "id"
@@ -13877,79 +13920,6 @@
             "organization_id",
             "user_id",
             "piece_key"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.dreamer_user_settings": {
-      "name": "dreamer_user_settings",
-      "schema": "",
-      "columns": {
-        "organization_id": {
-          "name": "organization_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "instructions": {
-          "name": "instructions",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "dreamer_user_settings_organization_id_organization_id_fk": {
-          "name": "dreamer_user_settings_organization_id_organization_id_fk",
-          "tableFrom": "dreamer_user_settings",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "dreamer_user_settings_user_id_user_id_fk": {
-          "name": "dreamer_user_settings_user_id_user_id_fk",
-          "tableFrom": "dreamer_user_settings",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "dreamer_user_settings_organization_id_user_id_pk": {
-          "name": "dreamer_user_settings_organization_id_user_id_pk",
-          "columns": [
-            "organization_id",
-            "user_id"
           ]
         }
       },

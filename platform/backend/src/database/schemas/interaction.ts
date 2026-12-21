@@ -343,7 +343,9 @@ const interactionsTable = pgTable(
     ).on(table.sessionId, table.threadId, table.createdAt.desc()),
     parentIdIdx: index("interactions_parent_id_idx").on(table.parentId),
     // The partial index interactions_passthrough_virtual_key_id_idx is built
-    // concurrently from worker startup (database/index-maintenance.ts). Keep
+    // concurrently from worker startup (database/index-maintenance.ts), and
+    // so is the partial interactions_user_activity_idx (a person's calls in
+    // time order, for the Connect page's "Last active"). Keep
     // it out of Drizzle's transactional migrations, which can only take the
     // write-blocking CREATE INDEX.
     // The optional interactions_statistics_v2_idx is managed by the operator

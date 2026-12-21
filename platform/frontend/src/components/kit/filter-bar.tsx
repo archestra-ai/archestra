@@ -114,27 +114,30 @@ export function FilterBar({
         }}
       >
         <PopoverAnchor virtualRef={anchor as { current: HTMLElement }} />
-        <PopoverTrigger asChild>
-          <Button
-            variant="ghost"
-            type="button"
-            className="font-normal text-muted-foreground"
-            onPointerDown={() => {
-              pointerUsed.current = true;
-            }}
-            onKeyDown={() => {
-              pointerUsed.current = false;
-            }}
-            onClick={(event) => {
-              event.preventDefault();
-              if (open) close();
-              else openAt(event.currentTarget, null);
-            }}
-          >
-            <ListFilter />
-            Filter
-          </Button>
-        </PopoverTrigger>
+        {/* A list with nothing to filter by shows its search alone. */}
+        {shown.length > 0 && (
+          <PopoverTrigger asChild>
+            <Button
+              variant="ghost"
+              type="button"
+              className="font-normal text-muted-foreground"
+              onPointerDown={() => {
+                pointerUsed.current = true;
+              }}
+              onKeyDown={() => {
+                pointerUsed.current = false;
+              }}
+              onClick={(event) => {
+                event.preventDefault();
+                if (open) close();
+                else openAt(event.currentTarget, null);
+              }}
+            >
+              <ListFilter />
+              Filter
+            </Button>
+          </PopoverTrigger>
+        )}
         {shown
           .filter((category) => category.active)
           .map((category) => (

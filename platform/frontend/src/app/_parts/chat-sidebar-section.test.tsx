@@ -772,19 +772,44 @@ describe("ChatSidebarSection", () => {
     expect(screen.getByText("Today's chat")).toBeInTheDocument();
   });
 
-  it("gives every row the same leading slot, with the lock of an encrypted chat in it", () => {
+  it("starts a chat's title at the row's edge, with its marks after it", () => {
     mockConversations = [
       makeConv("plain", "Plain chat"),
       { ...makeConv("locked", "Locked chat"), encryptedChat: true },
+      { ...makeConv("unread-chat", "Unread chat"), unread: true },
     ];
     render(<ChatSidebarSection fadeIn={fadeIn} />);
-    const slotOf = (title: string) =>
-      screen.getByText(title).closest("a")?.querySelector("span > span");
-    // Same first child shape for both rows, so the titles share an edge.
-    expect(slotOf("Plain chat")?.className).toContain("size-4");
-    expect(slotOf("Plain chat")).toBeEmptyDOMElement();
-    expect(slotOf("Locked chat")?.className).toContain("size-4");
-    expect(slotOf("Locked chat")).not.toBeEmptyDOMElement();
+    const contentOf = (title: string) =>
+      screen.getByText(title).closest("a")?.querySelector("span");
+    // No empty icon slot in front of the title.
+    expect(contentOf("Plain chat")?.firstElementChild).toHaveTextContent(
+      "Plain chat",
+    );
+    const locked = contentOf("Locked chat");
+    expect(locked?.firstElementChild).toHaveTextContent("Locked chat");
+    expect(
+      within(locked as HTMLElement).getByRole("img", { name: "Encrypted" }),
+    ).toBeInTheDocument();
+    // Unread is a neutral mark named in words, not an attention colour.
+    const unread = screen.getByRole("img", { name: "Unread" });
+    expect(unread.innerHTML).not.toMatch(/amber/);
+  });
+
+  it("puts chat search on the history's first label", () => {
+    mockConversations = [makeConv("plain", "Plain chat")];
+    render(
+      <ChatSidebarSection
+        fadeIn={fadeIn}
+        searchAction={<button type="button">Search chats</button>}
+      />,
+    );
+    // Beside the "Today" label's fold button, on the same row.
+    const row = screen.getByRole("button", { name: "Search chats" })
+      .parentElement as HTMLElement;
+    expect(within(row).getByRole("button", { name: /^Today/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
   });
 
   it.each([false, true])(

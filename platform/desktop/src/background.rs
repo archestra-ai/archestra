@@ -205,6 +205,7 @@ async fn run_bridge(config_path: &Path, in_flight: Arc<AtomicUsize>) -> Result<(
         open_browser: true,
         setup_code: None,
         background: true,
+        home: None,
     })
     .await?;
     let mut bridge = Bridge::new(RunOptions {

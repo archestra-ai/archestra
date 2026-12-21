@@ -1280,7 +1280,8 @@ export const RouteId = {
 
   // Connection Setup Routes
   StartClientConnection: "startClientConnection",
-  PollClientConnection: "pollClientConnection",
+  ExchangeClientConnectionCode: "exchangeClientConnectionCode",
+  RetiredClientConnectionPoll: "retiredClientConnectionPoll",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
   RedeemClientConnectionGrant: "redeemClientConnectionGrant",
@@ -1329,13 +1330,10 @@ export const RouteId = {
   GetArchestraCliContext: "getArchestraCliContext",
   // white-label-ok: wire identifier of the `archestra` program's brand icon, not copy
   GetArchestraCliIcon: "getArchestraCliIcon",
-  StartDesktopDeviceSignIn: "startDesktopDeviceSignIn",
   RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
-  PollDesktopDeviceSignIn: "pollDesktopDeviceSignIn",
-  GetDesktopDeviceSignIn: "getDesktopDeviceSignIn",
-  DecideDesktopDeviceSignIn: "decideDesktopDeviceSignIn",
   CreateDesktopDeviceSetupCode: "createDesktopDeviceSetupCode",
-  GetDesktopDeviceSetupSignIn: "getDesktopDeviceSetupSignIn",
+  RetiredDesktopDeviceSignIn: "retiredDesktopDeviceSignIn",
+  RetiredDesktopDeviceSignInPoll: "retiredDesktopDeviceSignInPoll",
   // Tunnel endpoints the tunnel client calls (OpenAI tunnel-client wire protocol)
   GetDesktopTunnel: "getDesktopTunnel",
   PollDesktopTunnel: "pollDesktopTunnel",

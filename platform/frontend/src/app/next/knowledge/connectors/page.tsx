@@ -19,6 +19,7 @@ import { ConnectorTypeIcon } from "@/app/knowledge/knowledge-bases/_parts/connec
 import { CreateConnectorDialog } from "@/app/knowledge/knowledge-bases/_parts/create-connector-dialog";
 import { EditConnectorDialog } from "@/app/knowledge/knowledge-bases/_parts/edit-connector-dialog";
 import { BulkResourceAccessDialog } from "@/components/bulk-resource-access-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -62,7 +63,6 @@ import {
   PERMANENT_DELETE_LABEL,
 } from "@/components/permanent-delete";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";

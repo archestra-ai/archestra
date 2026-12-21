@@ -81,6 +81,7 @@ function Field({
   return (
     <FieldContext.Provider value={{ id, describedBy, invalid }}>
       <div
+        data-kit
         data-slot="field"
         data-invalid={invalid || undefined}
         className={cn("group/field grid gap-2", className)}
@@ -101,6 +102,7 @@ function Field({
         {hasHint && (
           <p
             id={hintId}
+            data-kit
             data-slot="field-hint"
             className="text-xs text-muted-foreground"
           >
@@ -111,6 +113,7 @@ function Field({
         {invalid && (
           <p
             id={errorId}
+            data-kit
             data-slot="field-error"
             className="text-xs text-destructive"
           >
@@ -157,6 +160,7 @@ function Label({
 }: React.ComponentProps<typeof LabelPrimitive.Root>) {
   return (
     <LabelPrimitive.Root
+      data-kit
       data-slot="label"
       className={cn(
         "flex items-center gap-2 text-sm leading-none font-medium peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
@@ -171,45 +175,85 @@ const controlBase =
   "w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm transition-[color,box-shadow] outline-none  placeholder:text-placeholder disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40";
 
 /**
+ * Keeps browser and extension password managers away from a field that holds
+ * an app secret (an API key, a token, a client secret). The field stays
+ * `type="text"`: browsers attach their save-password prompts to password
+ * fields, and iCloud Passwords pops one over dialogs.
+ */
+const SECRET_FIELD_PROPS = {
+  autoComplete: "off",
+  autoCapitalize: "off",
+  autoCorrect: "off",
+  spellCheck: false,
+  "data-1p-ignore": true,
+  "data-lpignore": "true",
+  "data-bwignore": "true",
+  "data-form-type": "other",
+} as const;
+
+/** A masked value can't be copied or cut out of the field, as in a password field. */
+function refuseClipboard(event: React.ClipboardEvent) {
+  event.preventDefault();
+}
+
+/**
  * A single-line text input, 32px tall.
  *
  * `prefix` and `suffix` put fixed text inside the field's border, muted, on
  * either side of what is typed: "$" before a budget, "/ day" or "s" after
  * it. The field still reads as one control: one border, one focus ring.
+ *
+ * `secret` is for an app secret (an API key, a client secret): what is typed
+ * shows as dots, can't be copied out, and password managers leave it alone.
+ * A person's own password keeps `type="password"`.
  */
 function Input({
   className,
   id,
   prefix,
   suffix,
+  secret = false,
   "aria-describedby": describedBy,
   "aria-invalid": invalid,
   ...props
 }: Omit<React.ComponentProps<"input">, "prefix"> & {
   prefix?: React.ReactNode;
   suffix?: React.ReactNode;
+  secret?: boolean;
 }) {
   const wiring = useFieldControl({
     id,
     "aria-describedby": describedBy,
     "aria-invalid": invalid,
   });
+  const secretProps = secret
+    ? {
+        type: "text",
+        onCopy: refuseClipboard,
+        onCut: refuseClipboard,
+        ...SECRET_FIELD_PROPS,
+      }
+    : {};
   if (prefix == null && suffix == null) {
     return (
       <input
+        data-kit
         data-slot="input"
         className={cn(
           controlBase,
           "h-8 py-1 file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground",
+          secret && "secret-masked",
           className,
         )}
         {...props}
+        {...secretProps}
         {...wiring}
       />
     );
   }
   return (
     <div
+      data-kit
       data-slot="input-group"
       className={cn(
         "flex h-8 w-full min-w-0 items-center rounded-md border border-input bg-transparent text-sm transition-[color,box-shadow] dark:bg-input/30",
@@ -221,6 +265,7 @@ function Input({
     >
       {prefix != null && (
         <span
+          data-kit
           data-slot="input-prefix"
           className="shrink-0 pl-3 whitespace-nowrap text-muted-foreground select-none"
         >
@@ -228,17 +273,21 @@ function Input({
         </span>
       )}
       <input
+        data-kit
         data-slot="input"
         className={cn(
           "h-full w-full min-w-0 bg-transparent py-1 outline-none placeholder:text-placeholder disabled:pointer-events-none",
           prefix != null ? "pl-1" : "pl-3",
           suffix != null ? "pr-1" : "pr-3",
+          secret && "secret-masked",
         )}
         {...props}
+        {...secretProps}
         {...wiring}
       />
       {suffix != null && (
         <span
+          data-kit
           data-slot="input-suffix"
           className="shrink-0 pr-3 whitespace-nowrap text-muted-foreground select-none"
         >
@@ -249,14 +298,19 @@ function Input({
   );
 }
 
-/** A multi-line text input that grows with its content. */
+/**
+ * A multi-line text input that grows with its content. `secret` keeps
+ * password managers away from a pasted key (a PEM or JSON key file); its
+ * text stays readable, so the paste can be checked.
+ */
 function Textarea({
   className,
   id,
+  secret = false,
   "aria-describedby": describedBy,
   "aria-invalid": invalid,
   ...props
-}: React.ComponentProps<"textarea">) {
+}: React.ComponentProps<"textarea"> & { secret?: boolean }) {
   const wiring = useFieldControl({
     id,
     "aria-describedby": describedBy,
@@ -264,6 +318,7 @@ function Textarea({
   });
   return (
     <textarea
+      data-kit
       data-slot="textarea"
       className={cn(
         controlBase,
@@ -271,6 +326,7 @@ function Textarea({
         className,
       )}
       {...props}
+      {...(secret ? SECRET_FIELD_PROPS : {})}
       {...wiring}
     />
   );

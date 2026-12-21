@@ -12,8 +12,8 @@ type SetupStep = {
   id: string;
   icon: React.ReactNode;
   title: string;
-  /** What doing it gets you, in one sentence. */
-  description: string;
+  /** What doing it gets you, in one sentence (may lead with small marks). */
+  description: React.ReactNode;
   done: boolean;
   /**
    * The one control that does the step. It gets the variant to draw:
@@ -75,6 +75,7 @@ function SetupSteps({
               )
             }
             title={step.title}
+            wrap
             description={step.done ? "Done" : step.description}
             trailing={
               step.done ? (

@@ -522,7 +522,7 @@ function Pill({
   );
 }
 
-function ClientKeys({
+export function ClientKeys({
   includeFutureProviders,
   onIncludeFutureProvidersChange,
   clientId,
@@ -568,11 +568,11 @@ function ClientKeys({
   );
 }
 
-function asInstallerClientId(id: string): InstallerClientId | null {
+export function asInstallerClientId(id: string): InstallerClientId | null {
   return INSTALLER_CLIENT_IDS.find((clientId) => clientId === id) ?? null;
 }
 
-function ownKeysLabel(clientId: InstallerClientId): string {
+export function ownKeysLabel(clientId: InstallerClientId): string {
   return clientId === "cursor" || isOpenCodeFamilyClient(clientId)
     ? "Users' primary keys"
     : "Users' own keys";

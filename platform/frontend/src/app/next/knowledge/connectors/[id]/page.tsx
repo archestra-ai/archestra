@@ -31,7 +31,6 @@ import {
 import { formatSyncFrequency } from "@/app/knowledge/connectors/_parts/run-results-summary";
 import { ConnectorTypeIcon } from "@/app/knowledge/knowledge-bases/_parts/connector-icons";
 import { EditConnectorDialog } from "@/app/knowledge/knowledge-bases/_parts/edit-connector-dialog";
-import { creatorLabel } from "@/components/created-by-cell";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -52,6 +51,7 @@ import {
 import { Skeleton } from "@/components/kit/skeleton";
 import { Tooltip } from "@/components/kit/tooltip";
 import Link from "@/components/link";
+import { creatorLabel } from "@/lib/creator-label";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";

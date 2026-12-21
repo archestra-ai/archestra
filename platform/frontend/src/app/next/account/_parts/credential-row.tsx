@@ -51,6 +51,7 @@ import {
 export function CredentialRow({
   definition,
   host,
+  providedByClass,
   onConnect,
   onDisconnect,
   onEdit,
@@ -59,6 +60,11 @@ export function CredentialRow({
   definition: RuntimeCredentialDefinition;
   /** A GitLab token's host. */
   host?: string;
+  /**
+   * Adds the "Provided by" column (Organization or Each user), with this
+   * column class, for Settings → Credentials, which lists both.
+   */
+  providedByClass?: string;
   onConnect: () => void;
   onDisconnect: () => void;
   onEdit: () => void;
@@ -140,6 +146,13 @@ export function CredentialRow({
           </span>
         )}
       </Td>
+      {providedByClass && (
+        <Td className={providedByClass}>
+          <span className="block truncate">
+            {organizationScope ? "Organization" : "Each user"}
+          </span>
+        </Td>
+      )}
       <Td actions className="pr-4">
         <div className="flex items-center justify-end gap-1">
           {!connectReason && (

@@ -36,26 +36,29 @@ export function installCommand(baseUrl: string, windows: boolean): string {
  * The command that installs the `archestra` CLI and signs it in to this
  * deployment: {@link installCommand}, then `archestra login`, by the full
  * path of the installed program (the terminal does not have the new PATH
- * yet). The login opens the approval in the browser, then connects the
- * agents on the computer. A computer that has the CLI runs the same command:
- * the install brings the program up to date, and the login connects it.
+ * yet). The login then connects the agents on the computer. A computer that
+ * has the CLI runs the same command: the install brings the program up to
+ * date, and the login connects it.
  *
  * - `--url` names this deployment for the login, whatever context is current.
+ * - `setupCode`, from the page that shows the command: copying the command is
+ *   the approval, so the login signs in with no browser, which also works on
+ *   a computer that has none. Without it the login opens the approval in the
+ *   browser. See {@link withSetupCode}.
  * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
  */
-export function loginCommand(baseUrl: string, windows: boolean): string {
+export function loginCommand(
+  baseUrl: string,
+  windows: boolean,
+  setupCode?: string,
+): string {
   const origin = deploymentAddress(baseUrl);
-  if (windows) {
-    return (
-      `${installCommand(baseUrl, true)}; \`\n` +
-      `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
-      `    login --url ${origin}`
-    );
-  }
-  return (
-    `${installCommand(baseUrl, false)} && \\\n` +
-    `  ~/.archestra/bin/archestra login --url ${origin}`
-  );
+  return withSetupCode({
+    install: installCommand(baseUrl, windows),
+    run: `login --url ${origin}`,
+    windows,
+    setupCode,
+  });
 }
 
 /**
@@ -64,10 +67,9 @@ export function loginCommand(baseUrl: string, windows: boolean): string {
  * (the terminal does not have the new PATH yet). That signs in and turns the
  * MCP bridge on.
  *
- * - `setupCode`, from the setup dialog that shows the command: the program
- *   sends it with its sign-in, and the dialog approves that sign-in in place,
- *   so no approval page opens. It goes on a line of its own, so the code is
- *   never broken in the middle.
+ * - `setupCode`, from the setup dialog that shows the command: copying the
+ *   command is the approval, so the program signs in with it and no approval
+ *   page opens. See {@link withSetupCode}.
  * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
  */
 export function bridgeCommand(
@@ -76,20 +78,50 @@ export function bridgeCommand(
   setupCode?: string,
 ): string {
   const origin = deploymentAddress(baseUrl);
-  const code = setupCode ? ` --setup-code ${setupCode}` : "";
+  return withSetupCode({
+    install: installCommand(baseUrl, windows),
+    run: `bridge start --url ${origin}`,
+    windows,
+    setupCode,
+  });
+}
+
+/**
+ * The install, then the installed program with `run`. A setup code goes in
+ * the program's environment (`ARCHESTRA_SETUP_CODE`), never on its command
+ * line, where another user of the computer could read it (`ps`). On macOS and
+ * Linux it is set for that one program only; on Windows it is set for the
+ * session, then removed. It goes on a line of its own, so it is never broken
+ * in the middle.
+ */
+function withSetupCode(params: {
+  install: string;
+  run: string;
+  windows: boolean;
+  setupCode?: string;
+}): string {
+  const { install, run, windows, setupCode } = params;
   if (windows) {
+    const program = `& "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n    ${run}`;
+    if (!setupCode) return `${install}; \`\n  ${program}`;
     return (
-      `${installCommand(baseUrl, true)}; \`\n` +
-      `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
-      `    bridge start --url ${origin}${code}`
+      `${install}; \`\n` +
+      `  $env:${SETUP_CODE_VARIABLE} = '${setupCode}'; \`\n` +
+      `  ${program}; \`\n` +
+      `  Remove-Item Env:${SETUP_CODE_VARIABLE}`
     );
   }
+  const program = `~/.archestra/bin/archestra ${run}`;
+  if (!setupCode) return `${install} && \\\n  ${program}`;
   return (
-    `${installCommand(baseUrl, false)} && \\\n` +
-    `  ~/.archestra/bin/archestra bridge start \\\n` +
-    `    --url ${origin}${setupCode ? ` \\\n    --setup-code ${setupCode}` : ""}`
+    `${install} && \\\n` +
+    `  ${SETUP_CODE_VARIABLE}=${setupCode} \\\n` +
+    `    ${program}`
   );
 }
+
+/** The environment variable the program reads a setup code from. */
+const SETUP_CODE_VARIABLE = "ARCHESTRA_SETUP_CODE";
 
 /** The deployment address: the connection base URL without its `/v1`. */
 function deploymentAddress(baseUrl: string): string {

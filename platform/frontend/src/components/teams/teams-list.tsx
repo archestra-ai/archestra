@@ -17,6 +17,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import {
   LabelFilterBadges,
   LabelKeyRowBase,
@@ -25,7 +26,6 @@ import {
   serializeLabels,
 } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { SearchInput } from "@/components/search-input";
 import {
   type TableRowAction,

@@ -16,6 +16,7 @@ import { openRowOnPlainClick } from "@/components/agent-pages/row-click-shield";
 import { computeCanModifyAgent } from "@/components/agent-pages/use-agent-access";
 import { AgentVersionHistoryDialog } from "@/components/agent-version-history-dialog";
 import { CloneAgentDialog } from "@/components/clone-agent-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -55,7 +56,6 @@ import { useSubjectFilterCategory } from "@/components/list-filters/subject-filt
 import { PERMANENT_DELETE_LABEL } from "@/components/permanent-delete";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
 import { serializeAccess } from "@/components/resource-access-params";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { DEFAULT_AGENT_SORT_BY, DEFAULT_SORT_DIRECTION } from "@/consts";
 import { describeAgentOwner } from "@/lib/agent-owner-label";

@@ -25,7 +25,6 @@ import {
   ProfileLabels,
   type ProfileLabelsRef,
 } from "@/components/agent-labels";
-import { creatorLabel } from "@/components/created-by-cell";
 import Image from "@/components/image";
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
@@ -59,6 +58,7 @@ import { ResourceAccessSection } from "@/components/resource-access-section";
 import { useScopedCapabilities, useSession } from "@/lib/auth/auth.query";
 import { holdsItemGrant } from "@/lib/auth/auth.utils";
 import { useFeature } from "@/lib/config/config.query";
+import { creatorLabel } from "@/lib/creator-label";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { iacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";

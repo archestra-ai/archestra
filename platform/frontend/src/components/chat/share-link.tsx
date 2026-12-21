@@ -4,7 +4,7 @@
 import { Check, Copy, Link2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/kit/button";
 import { copyToClipboard } from "@/lib/clipboard";
 
 /**
@@ -32,9 +32,9 @@ export function ShareLink({
   const CopyIcon = copied ? Check : Copy;
 
   return (
-    <div className="mb-4 space-y-1.5">
-      <p className="text-sm font-medium">{label}</p>
-      <div className="flex h-9 items-stretch overflow-hidden rounded-md border bg-muted/30">
+    <div className="space-y-2">
+      <p className="text-sm font-medium text-strong">{label}</p>
+      <div className="flex h-8 items-stretch overflow-hidden rounded-md border bg-card">
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3">
           <Link2 className="size-4 shrink-0 text-muted-foreground" />
           <span className="truncate select-all font-mono text-xs" title={url}>
@@ -44,11 +44,10 @@ export function ShareLink({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           onClick={copy}
-          className="h-auto min-w-28 rounded-none border-l px-3 focus-visible:border-l-border focus-visible:ring-inset"
+          className="h-auto min-w-28 rounded-none border-l px-3 focus-visible:ring-inset"
         >
-          <CopyIcon className="size-4" />
+          <CopyIcon aria-hidden />
           <span>{copied ? "Copied" : "Copy link"}</span>
         </Button>
       </div>

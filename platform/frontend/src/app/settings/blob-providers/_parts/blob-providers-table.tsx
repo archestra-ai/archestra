@@ -502,13 +502,13 @@ function TestIndicator({
 // Helpers
 // ===================================================================
 
-function providerKind(provider: BlobProvider): string {
+export function providerKind(provider: BlobProvider): string {
   const { config } = provider;
   if (config.type === "s3" && config.endpoint) return "S3-compatible";
   return BLOB_PROVIDER_TYPE_LABELS[provider.type];
 }
 
-function describeIdentity(provider: BlobProvider): {
+export function describeIdentity(provider: BlobProvider): {
   title: string;
   detail: string;
   icon: typeof KeyRound;

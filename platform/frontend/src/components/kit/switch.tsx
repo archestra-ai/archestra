@@ -24,6 +24,7 @@ function Switch({ className, label, id: idProp, ...props }: SwitchProps) {
   const id = idProp ?? generatedId;
   const control = (
     <SwitchPrimitive.Root
+      data-kit
       data-slot="switch"
       id={id}
       className={cn(
@@ -33,6 +34,7 @@ function Switch({ className, label, id: idProp, ...props }: SwitchProps) {
       {...props}
     >
       <SwitchPrimitive.Thumb
+        data-kit
         data-slot="switch-thumb"
         className="pointer-events-none block size-4 rounded-full bg-background ring-0 transition-transform data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0 dark:data-[state=checked]:bg-selected-foreground dark:data-[state=unchecked]:bg-foreground"
       />
@@ -41,7 +43,7 @@ function Switch({ className, label, id: idProp, ...props }: SwitchProps) {
 
   if (label == null) return control;
   return (
-    <div data-slot="switch-row" className="flex items-center gap-2">
+    <div data-kit data-slot="switch-row" className="flex items-center gap-2">
       {control}
       <Label htmlFor={id}>{label}</Label>
     </div>

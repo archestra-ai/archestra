@@ -74,6 +74,7 @@ import {
   createAgentToolsIndexes,
   createInteractionsIndexes,
   createMcpServerIndexes,
+  createMcpToolCallsIndexes,
   dropContentTrgmIndexesUnderEncryption,
   dropLegacyPayloadTrgmIndexes,
 } from "@/database/index-maintenance";
@@ -1082,8 +1083,9 @@ const startWebServer = async () => {
       // Fire-and-forget index maintenance, all concurrent (non-write-blocking):
       // drop the legacy interactions payload indexes on deployments upgrading
       // from before migration 0116 stopped creating them, and build the
-      // agent_tools, mcp_server and interactions lookup indexes (the
-      // session-preview backfill and passthrough-key indexes). Idempotent;
+      // agent_tools, mcp_server, interactions and mcp_tool_calls lookup
+      // indexes (the session-preview backfill, passthrough-key and
+      // "Last active" indexes). Idempotent;
       // errors are logged inside and retried next boot.
       void dropLegacyPayloadTrgmIndexes();
       void createAgentToolsIndexes();
@@ -1092,6 +1094,7 @@ const startWebServer = async () => {
       // bounded batches; the session list scans interactions until it is done.
       void InteractionSessionHeadModel.backfill();
       void createInteractionsIndexes();
+      void createMcpToolCallsIndexes();
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1600,6 +1603,7 @@ const startWorker = async () => {
     void createMcpServerIndexes();
     void InteractionSessionHeadModel.backfill();
     void createInteractionsIndexes();
+    void createMcpToolCallsIndexes();
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

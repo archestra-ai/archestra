@@ -102,6 +102,36 @@ html.dark.kit-palette.kit-palette {
   --sidebar-ring: #69a8e8;
 }
 
+/*
+ * Chart series, in fixed order: slot 1 for the first series, and so on. A
+ * series keeps its slot whatever else is shown. The order is the dataviz
+ * reference palette, checked for colour-blind separation on these surfaces;
+ * the dark steps are its own, not a flip. "Other" folds the rest, in grey.
+ */
+html.kit-palette.kit-palette {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-other: #b3afab;
+}
+
+html.dark.kit-palette.kit-palette {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --series-other: #66615e;
+}
+
 @theme inline {
   --color-strong: var(--strong);
   --color-placeholder: var(--placeholder);

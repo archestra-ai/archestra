@@ -22,9 +22,11 @@ import { useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * Workspace settings in the sidebar, grouped: Organization, Chat and apps,
- * Platform. A page with pages of its own (Agents, Identity providers,
- * Messaging channels) lists them under its row while one of them is open.
+ * Workspace settings in the sidebar, grouped as Organization, People, Chat
+ * and apps, Platform and Infrastructure. The Overview has no row: the Settings
+ * area row leads there. A page with pages of its own
+ * (Agents, Identity providers, Messaging channels) lists them under its row
+ * while one of them is open.
  */
 export function SidebarSettingsList({ pathname }: { pathname: string }) {
   const searchParams = useSearchParams();
@@ -34,7 +36,7 @@ export function SidebarSettingsList({ pathname }: { pathname: string }) {
     groups.flatMap((group) => group.rows),
   );
   return (
-    <SidebarGroup className="pt-4 group-data-[collapsible=icon]:pt-2">
+    <SidebarGroup className="pt-0">
       {groups.map((group, index) => (
         <React.Fragment key={group.label}>
           <NavLabel first={index === 0}>{group.label}</NavLabel>

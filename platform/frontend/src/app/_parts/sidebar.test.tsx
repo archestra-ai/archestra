@@ -44,7 +44,16 @@ vi.mock("@/components/intent-prefetch-link", () => ({
   ),
 }));
 vi.mock("./chat-sidebar-section", () => ({
-  ChatSidebarSection: () => <div>Chat history</div>,
+  ChatSidebarSection: ({
+    searchAction,
+  }: {
+    searchAction?: React.ReactNode;
+  }) => (
+    <div>
+      Chat history
+      {searchAction && <span>Search slot</span>}
+    </div>
+  ),
 }));
 vi.mock("./sidebar-settings-list", () => ({
   SidebarSettingsList: () => <div>Settings pages</div>,
@@ -142,17 +151,66 @@ describe("AppSidebar areas", () => {
     expect(areaRow("Settings")).toHaveAttribute("href", "/settings/roles");
   });
 
+  it("opens Settings on its Overview until a settings page was visited", () => {
+    renderAt("/agents");
+    expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
+  });
+
+  it("shows Connect with the area rows; open, it is the only current row and no list shows", () => {
+    const view = renderAt("/agents");
+    expect(areaRow("Connect")).toHaveAttribute("href", "/connection");
+    expect(areaRow("Connect")).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "Agents" })).toBeInTheDocument();
+    view.navigate("/connection");
+    expect(areaRow("Connect")).toHaveAttribute("aria-current", "page");
+    expect(areaRow("Studio")).not.toHaveAttribute("aria-current");
+    expect(
+      screen.queryByRole("link", { name: "Agents" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("fills the Settings row on the Settings Overview, and only there", () => {
+    const view = renderAt("/settings");
+    expect(areaRow("Settings")).toHaveAttribute("data-variant", "page");
+    expect(areaRow("Settings")).toHaveAttribute("aria-current", "page");
+    view.navigate("/settings/roles");
+    expect(areaRow("Settings")).toHaveAttribute("data-variant", "area");
+  });
+
+  it("fills the Studio row on the Studio Overview and leads back to it from inside Studio", () => {
+    const view = renderAt("/studio");
+    expect(areaRow("Studio")).toHaveAttribute("data-variant", "page");
+    expect(areaRow("Studio")).toHaveAttribute("aria-current", "page");
+    view.navigate("/agents/123");
+    expect(areaRow("Studio")).toHaveAttribute("data-variant", "area");
+    expect(areaRow("Studio")).toHaveAttribute("href", "/studio");
+  });
+
+  it("leads back to the Overview from inside Settings", () => {
+    renderAt("/settings/roles");
+    expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
+  });
+
   it("keeps the last area on a page that belongs to none", () => {
     const view = renderAt("/settings/roles");
     view.navigate("/account");
     expect(screen.getByText("Settings pages")).toBeInTheDocument();
   });
 
+  it("has no Virtual keys row; their pages select LLM Proxy", () => {
+    renderAt("/llm/proxy/virtual-keys");
+    expect(screen.queryByRole("link", { name: /^Virtual keys/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "LLM Proxy" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("shows LLM Proxy's own pages only while one of them is open", () => {
     const view = renderAt("/agents");
-    expect(screen.queryByRole("link", { name: "Virtual keys" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Model pools/ })).toBeNull();
     view.navigate("/llm/model-pools");
-    for (const name of ["Virtual keys", "Model pools", "Auto routing"]) {
+    for (const name of ["Model pools", "Auto routing"]) {
       expect(
         screen.getByRole("link", { name: new RegExp(`^${name}`) }),
       ).toBeInTheDocument();
@@ -163,7 +221,8 @@ describe("AppSidebar areas", () => {
     state.permissionMap = CHAT_ONLY;
     renderAt("/chat");
     const rows = screen.getByRole("list", { name: "Areas" });
-    expect(rows.querySelectorAll("[data-area-row]")).toHaveLength(1);
+    // New chat and Connect.
+    expect(rows.querySelectorAll("[data-area-row]")).toHaveLength(2);
     expect(areaRow("New chat")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Studio/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /^Settings/ })).toBeNull();
@@ -184,8 +243,37 @@ describe("AppSidebar areas", () => {
     expect(fireEvent.click(newChat)).toBe(false);
 
     view.navigate("/chat/abc");
-    expect(areaRow("New chat")).not.toHaveAttribute("aria-current");
+    // Inside a chat, New chat is the current area, not the page.
+    expect(areaRow("New chat")).toHaveAttribute("aria-current", "true");
     expect(fireEvent.click(areaRow("New chat"))).toBe(true);
+  });
+
+  it.each([
+    ["/projects", "Projects"],
+    ["/agents/123", "Agents"],
+    ["/chat", "New chat"],
+  ])("fills only the current page on %s, never the area", (pathname, page) => {
+    renderAt(pathname);
+    const filled = Array.from(
+      document.querySelectorAll('[data-variant="page"][data-active="true"]'),
+    );
+    expect(filled).toHaveLength(1);
+    expect(filled[0]).toHaveAccessibleName(new RegExp(`^${page}`));
+    expect(
+      document.querySelectorAll('[data-variant="area"][data-active="true"]'),
+    ).toHaveLength(pathname === "/chat" ? 0 : 1);
+  });
+
+  it("offers chat search on the history's first label, not on Projects", () => {
+    renderAt("/projects");
+    expect(
+      within(
+        screen
+          .getByRole("link", { name: /^Projects/ })
+          .closest("li") as HTMLElement,
+      ).queryByRole("button", { name: "Search chats" }),
+    ).toBeNull();
+    expect(screen.getByText("Search slot")).toBeInTheDocument();
   });
 
   it("moves between the area rows with the arrow keys", () => {
@@ -197,8 +285,10 @@ describe("AppSidebar areas", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
     expect(areaRow("Settings")).toHaveFocus();
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
+    expect(areaRow("Connect")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
     expect(newChat).toHaveFocus();
     fireEvent.keyDown(newChat, { key: "ArrowUp" });
-    expect(areaRow("Settings")).toHaveFocus();
+    expect(areaRow("Connect")).toHaveFocus();
   });
 });

@@ -56,7 +56,7 @@ export function roomFileUrl(roomId: string, fileId: string): string {
   return `/api/rooms/${roomId}/files/${fileId}`;
 }
 
-export function useRooms({ enabled }: { enabled: boolean }) {
+export function useRooms() {
   return useQuery({
     queryKey: roomKeys.directory,
     queryFn: async () => {
@@ -66,7 +66,6 @@ export function useRooms({ enabled }: { enabled: boolean }) {
       throwOnApiError(error, { toastOnError: false });
       return data?.rooms ?? [];
     },
-    enabled,
   });
 }
 
@@ -246,7 +245,7 @@ export function useUploadRoomFile(roomId: string) {
 }
 
 /** The messages that wait for the person, across their rooms. */
-export function useRoomsWaiting({ enabled }: { enabled: boolean }) {
+export function useRoomsWaiting() {
   return useQuery({
     queryKey: roomKeys.waiting,
     queryFn: async () => {
@@ -256,7 +255,6 @@ export function useRoomsWaiting({ enabled }: { enabled: boolean }) {
       throwOnApiError(error, { toastOnError: false });
       return data?.messages ?? [];
     },
-    enabled,
     refetchInterval: ROOM_REFRESH_MS,
   });
 }

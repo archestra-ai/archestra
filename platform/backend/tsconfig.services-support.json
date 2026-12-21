@@ -71,6 +71,8 @@
     "src/services/connection-setup-revocation.ts",
     "src/services/client-connection-previous.ts",
     "src/services/client-connection.ts",
+    "src/services/cli-setup-code.ts",
+    "src/services/loopback-sign-in.ts",
     "src/services/compaction-llm.ts",
     "src/services/connect-tickets.ts",
     "src/services/connected-client.ts",

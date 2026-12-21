@@ -482,6 +482,10 @@ pub struct Runs {
     /// When the menu opened, while it is open: it holds the start again for
     /// at most [`MENU_HOLD_MAX`], as a desktop may not say that it closed.
     menu_opened_at: Mutex<Option<Instant>>,
+    /// The last check that the Archestra of the current context answered:
+    /// its address, and whether it gives this computer a credential
+    /// ([`Runs::note_check`]).
+    credential_offered: Mutex<Option<(String, bool)>>,
     /// What held the last pending update, as the log said it: each change
     /// is one line ([`Runs::note_pending`]).
     held_by: Mutex<Option<&'static str>>,
@@ -542,6 +546,39 @@ impl Runs {
         } else {
             status
         })
+    }
+
+    /// A connect of no single app is in work: [`Runs::app`] says
+    /// "Connecting" of every client, also of one that the run does not set
+    /// up.
+    pub fn connects_all(&self) -> bool {
+        self.lock()
+            .iter()
+            .any(|(job, _)| matches!(job, Job::Connect(None)))
+    }
+
+    /// Keeps what the last check that got an answer says: whether the
+    /// Archestra gives this computer a credential. A run reads it with no
+    /// request of its own ([`connects_host`]).
+    pub fn note_check(&self, check: Option<&Check>) {
+        if let Some(check) = check.filter(|check| check.reachable) {
+            *self
+                .credential_offered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Some((check.base_url.clone(), check.sign_in));
+        }
+    }
+
+    /// Whether the Archestra at `base_url` gives this computer a credential,
+    /// as the last check found. `None`: no check of it got an answer.
+    fn credential_offered(&self, base_url: &str) -> Option<bool> {
+        self.credential_offered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(of, _)| of == base_url)
+            .map(|(_, offered)| *offered)
     }
 
     /// The part of the app `id` that a run turns on or off. The line of the
@@ -1425,7 +1462,7 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .ok()
                 .and_then(|contexts| contexts.by_name(&context).cloned())
             {
-                Some(context) => connect_run(app, &context, run.as_deref(), seams),
+                Some(context) => connect_run(app, &context, run.as_deref(), false, seams),
                 None => link_failed(
                     seams,
                     Notice::warning(of_a_command(contexts::NO_CONTEXT, home)),
@@ -1445,7 +1482,9 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .and_then(|contexts| contexts.by_address(&base_url).cloned());
             match added {
                 Some(context) if ran.succeeded() => {
-                    connect_run(app, &context, link_run.as_deref(), seams)
+                    // The link added the host: its connect connects it, also
+                    // when the add made it the connected one at once.
+                    connect_run(app, &context, link_run.as_deref(), true, seams)
                 }
                 _ => link_failed(
                     seams,
@@ -1494,11 +1533,23 @@ fn is_connected(home: &Path, name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// A connect of `context` connects its host: the host is not the connected
+/// one, or it gives this computer a credential, as the last check found,
+/// and this computer has none (it was revoked), so the run signs in again.
+/// Before the first check the icon and the host say "Connecting" anyway.
+fn connects_host(context: &Context, seams: &Seams<'_>) -> bool {
+    let home = seams.env.home();
+    !is_connected(home, &context.name)
+        || (seams.runs.credential_offered(&context.base_url) == Some(true)
+            && crate::grant::signed_in(home, &crate::connect::remote::origin_of(&context.base_url))
+                .is_none())
+}
+
 /// `archestra connect [<app>] --yes --context <name>`. The end is read from
 /// the receipts: a connect that the person did not approve in the browser
 /// also ends with 0.
 fn connect(app: Option<&'static App>, context: &Context, seams: &Seams<'_>) {
-    connect_run(app, context, None, seams);
+    connect_run(app, context, None, false, seams);
 }
 
 /// [`connect`] with the connect run of a link (`--run`): the command takes
@@ -1507,6 +1558,7 @@ fn connect_run(
     app: Option<&'static App>,
     context: &Context,
     link_run: Option<&str>,
+    new_host: bool,
     seams: &Seams<'_>,
 ) {
     let home = seams.env.home();
@@ -1520,6 +1572,12 @@ fn connect_run(
     else {
         return busy(seams);
     };
+    // A connect of a host that is not connected yet, or that a link has
+    // just added (`new_host`): the icon and the line of the host say so
+    // until it ends. A connect on the connected host works on its clients
+    // only, whose lines are on or off.
+    let joining =
+        (new_host || connects_host(context, seams)).then(|| seams.runs.join(&context.base_url));
     // A client that the deployment keeps the setup of connects with no
     // approval: its status shows none.
     let start = match app {
@@ -1585,6 +1643,25 @@ fn connect_run(
     } else {
         End::not_connected(&labels, again, failure(&tracked))
     };
+    // A connect of the host that failed, and left it not connected: its
+    // line says why, as after a connect of the host from the menu. A host
+    // that connected while a client of the run failed did not fail. A host
+    // that the link added is the connected one already: the end of the run
+    // says why, and its line keeps no failure, whose Try again would
+    // disconnect it.
+    let failed = !ran.succeeded() || failure(&tracked).is_some();
+    if joining.is_some()
+        && failed
+        && !ran.cancelled
+        && connected.is_empty()
+        && sign_in_needed.is_empty()
+        && connects_host(context, seams)
+    {
+        let why = failure(&tracked).unwrap_or_else(|| outcome.text.clone());
+        seams
+            .runs
+            .set_host_failure(Some((context.base_url.clone(), why)));
+    }
     end(seams, &tracked, outcome, ran.cancelled);
 }
 
@@ -1941,10 +2018,14 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     };
     // A disconnect shows on the icon at once, not at the end of the run.
     // The line of the host says what the run does to it meanwhile.
-    let _host = match operation {
+    let host = match operation {
         Operation::Disconnect(_) => Some(seams.runs.leave(&context.base_url)),
         Operation::Connect(_) | Operation::SignIn(_) => Some(seams.runs.join(&context.base_url)),
-        Operation::ConnectAll(_) => None,
+        // "Connect all" connects a host that is disconnected, with its
+        // clients; on the connected host it works on the clients only.
+        Operation::ConnectAll(_) => {
+            connects_host(context, seams).then(|| seams.runs.join(&context.base_url))
+        }
     };
     let tracked = seams.runs.statuses().put(
         NO_APP,
@@ -2012,10 +2093,14 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         )
     };
     // A connect of the host that failed: its line says why.
-    if matches!(operation, Operation::Connect(_) | Operation::SignIn(_))
-        && !ran.succeeded()
-        && !ran.cancelled
-    {
+    let connects = match operation {
+        Operation::Connect(_) | Operation::SignIn(_) => true,
+        // Only when it left the host not connected: a host that connected
+        // while a client failed did not fail.
+        Operation::ConnectAll(_) => host.is_some() && connects_host(context, seams),
+        Operation::Disconnect(_) => false,
+    };
+    if connects && !ran.succeeded() && !ran.cancelled {
         // The warning of the run says it in one sentence; the last
         // paragraph has what the run printed before it too.
         let why = status
@@ -5138,7 +5223,7 @@ mod tests {
             let tracked = test.runs.statuses().running(NO_APP).expect("the run");
             tracked.update(|status| {
                 status.apply(
-                    r#"{"event":"approval","state":"waiting","url":"https://staging.example.com/approve?code=ABCD-1234","code":"ABCD-1234"}"#,
+                    r#"{"event":"approval","state":"waiting","url":"https://staging.example.com/approve?request=r1"}"#,
                 );
             });
             assert_eq!(
@@ -5146,7 +5231,7 @@ mod tests {
                 (
                     "staging · Connecting".to_owned(),
                     vec![
-                        "Approve connection in the browser (ABCD-1234 is your device code) -> Some(OpenApprovalPage)".to_owned(),
+                        "Approve connection in the browser -> Some(OpenApprovalPage)".to_owned(),
                         cancel(),
                     ]
                 )
@@ -5155,7 +5240,7 @@ mod tests {
             perform(&Action::OpenApprovalPage, &test.seams(&program, &person));
             assert_eq!(
                 *person.opened.lock().unwrap(),
-                ["https://staging.example.com/approve?code=ABCD-1234"]
+                ["https://staging.example.com/approve?request=r1"]
             );
             perform(
                 &Action::Cancel {
@@ -5275,14 +5360,16 @@ mod tests {
         };
         let both: Vec<String> = [
             vec![
-                r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#.to_owned(),
+                r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a"}"#
+                    .to_owned(),
                 r#"{"event":"approval","state":"approved"}"#.to_owned(),
             ],
             connected("claude-code", "Claude Code"),
             connected("codex", "Codex"),
             vec![
                 r#"{"event":"line","level":"say","text":""}"#.to_owned(),
-                r#"{"event":"line","level":"say","text":"Connect Cursor on the Connect page."}"#.to_owned(),
+                r#"{"event":"line","level":"say","text":"Connect Cursor on the Connect page."}"#
+                    .to_owned(),
                 r#"{"event":"end","code":0}"#.to_owned(),
             ],
         ]
@@ -5294,17 +5381,12 @@ mod tests {
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::ConnectAll, &seams);
-        // One approval, with one code, for all of them, and no sign-in.
+        // One approval for all of them, and no sign-in.
         let drawn = person.drawn.lock().unwrap().clone();
-        assert_eq!(
-            (drawn[0].title.as_str(), drawn[0].code.as_deref()),
-            ("Approve in your browser", Some("ABCD-1234"))
-        );
+        assert_eq!(drawn[0].title, "Approve in your browser");
         assert_eq!(
             drawn[0].body.as_deref(),
-            Some(
-                "To connect your clients, check that the page shows this code, then approve there."
-            )
+            Some("Acme AI opens your browser to connect your clients.")
         );
         assert!(drawn[0].can_cancel);
         let last = drawn.last().expect("the end");
@@ -5350,11 +5432,7 @@ mod tests {
                 }
                 Ran {
                     code: None,
-                    lines: said(
-                        0,
-                        &["Make sure the code ABCD-1234 matches the code in the browser."],
-                    )
-                    .lines,
+                    lines: said(0, &["Approve it in the browser on this computer."]).lines,
                     cancelled: true,
                 }
             })
@@ -6677,6 +6755,403 @@ mod tests {
         drop(sign_in);
     }
 
+    /// A connect of no single app (the Connect button of the deployment's
+    /// page, the first thing on a new computer) shows "Connecting" on the
+    /// clients that the menu lists. A client that is not on this computer
+    /// stays off the menu: the run does not set it up.
+    #[test]
+    fn a_connect_of_no_app_lists_only_the_clients_on_this_computer() {
+        let home = home();
+        let test = Test::new(home.path());
+        let claude = FindsOnly("claude", PathBuf::from("/usr/bin/claude"));
+        let read = || {
+            super::super::snapshot::read(&super::super::snapshot::Sources {
+                env: &test.env,
+                runner: &claude,
+                bridge: &StoppedBridge,
+                runs: &test.runs,
+                check: None,
+                asked: &[],
+                signs: false,
+            })
+        };
+        let status = |state: &model::State, id: &str| {
+            state
+                .apps
+                .iter()
+                .find(|app| app.id == id)
+                .expect("app")
+                .status
+                .clone()
+        };
+        // Codex is connected to the current host: the run has not touched
+        // it yet, so it stays connected.
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let _all = test
+            .runs
+            .begin(Job::Connect(None), Cancel::asking())
+            .expect("free");
+        let state = read();
+        assert_eq!(status(&state, "claude-code"), AppStatus::Connecting);
+        assert_eq!(status(&state, "codex"), AppStatus::Connected);
+        for app in apps::APPS
+            .iter()
+            .filter(|app| !["claude-code", "codex"].contains(&app.id))
+        {
+            assert_eq!(
+                status(&state, app.id),
+                AppStatus::NotInstalled,
+                "{}",
+                app.id
+            );
+        }
+        let listed: Vec<String> = model::menu(&state)
+            .into_iter()
+            .flat_map(|entry| match entry {
+                model::Entry::Submenu { entries, .. } => entries,
+                entry => vec![entry],
+            })
+            .filter_map(|entry| match entry {
+                model::Entry::Item { label, .. } | model::Entry::Stated { label, .. } => {
+                    Some(label)
+                }
+                _ => None,
+            })
+            .filter(|label| apps::APPS.iter().any(|app| label.starts_with(app.label)))
+            .collect();
+        assert_eq!(listed, ["Claude Code · Connecting", "Codex · Connected"]);
+    }
+
+    /// The connect of a link to a host that is not connected (the Connect
+    /// button of the deployment's page, the first thing on a new computer)
+    /// shows on the icon and on the line of its host from the start to the
+    /// end of the run, as does one that signs in again to a connected host
+    /// whose credential was revoked. On the connected host, a connect works
+    /// on the clients only: the icon and the host keep their state.
+    #[test]
+    fn the_connect_of_a_link_shows_on_the_icon_and_the_host_it_connects() {
+        let home = home();
+        let test = Test::new(home.path());
+        let base_url = "https://acme.example.com";
+        let set_disconnected = |disconnected: bool| {
+            let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+            contexts.disconnected = disconnected;
+            contexts::save(home.path(), &contexts).expect("contexts");
+        };
+        // What the icon and the host say while the connect of the link runs.
+        let during_the_run = || {
+            let (started, wait) = std::sync::mpsc::channel();
+            let (go, gone) = std::sync::mpsc::channel::<()>();
+            let program = Scripted::new(home.path()).then(move |_, _| {
+                started.send(()).expect("started");
+                gone.recv().expect("the test goes on");
+                said(0, &[])
+            });
+            let person = Person::default();
+            std::thread::scope(|scope| {
+                // Here, so that a failed check drops it and the run ends:
+                // the test fails and does not wait for ever.
+                let go = go;
+                let worker = scope.spawn(|| {
+                    follow_link(
+                        "archestra://connect?url=https%3A%2F%2Facme.example.com",
+                        &test.seams(&program, &person),
+                    );
+                });
+                wait.recv().expect("the run started");
+                let host = test.runs.host();
+                let face = super::super::snapshot::face(
+                    home.path(),
+                    None,
+                    host.as_ref()
+                        .map(|(base_url, run)| (base_url.as_str(), *run)),
+                );
+                go.send(()).expect("the run ends");
+                worker.join().expect("the run");
+                (host, face.health)
+            })
+        };
+
+        set_disconnected(true);
+        assert_eq!(
+            during_the_run(),
+            (
+                Some((base_url.to_owned(), HostRun::Connecting)),
+                model::Health::Connecting
+            )
+        );
+        assert_eq!(test.runs.host(), None);
+
+        // The connected host, before any check: the connect works on its
+        // clients only (the icon says "Connecting" until the first check
+        // anyway).
+        set_disconnected(false);
+        let (host, _) = during_the_run();
+        assert_eq!(host, None);
+
+        // The connected host gives no credential, as the last check found:
+        // the connect works on its clients only.
+        test.runs.note_check(Some(&check_with_update("aa")));
+        let (host, _) = during_the_run();
+        assert_eq!(host, None);
+
+        // The last check found that the connected host gives this computer
+        // a credential, and this computer has none (it was revoked): the
+        // connect signs in again, and the icon and the host say so. No
+        // request is made for it.
+        test.runs.note_check(Some(&super::super::snapshot::Check {
+            sign_in: true,
+            ..check_with_update("aa")
+        }));
+        let (host, _) = during_the_run();
+        assert_eq!(host, Some((base_url.to_owned(), HostRun::Connecting)));
+    }
+
+    /// A connect of a link to a host that is not connected, and that failed,
+    /// leaves why on the line of the host, as a connect from the menu does.
+    #[test]
+    fn a_failed_connect_of_a_link_says_why_on_its_host() {
+        let home = home();
+        let test = Test::new(home.path());
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        contexts.disconnected = true;
+        contexts::save(home.path(), &contexts).expect("contexts");
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                1,
+                &[r#"{"event":"line","level":"warn","text":"`acme.example.com` did not answer."}"#],
+            )
+        });
+        let person = Person::default();
+        follow_link(
+            "archestra://connect?url=https%3A%2F%2Facme.example.com",
+            &test.seams(&program, &person),
+        );
+        let (base_url, why) = test.runs.host_failure().expect("a failure");
+        assert_eq!(base_url, "https://acme.example.com");
+        assert!(why.contains("did not answer"), "{why}");
+
+        // A connect of one client that connected the host, while the client
+        // failed: the host did not fail.
+        let program = Scripted::new(home.path()).then(|home, _| {
+            let mut contexts = contexts::load(home).ready().expect("contexts");
+            contexts.disconnected = false;
+            contexts::save(home, &contexts).expect("contexts");
+            said(
+                0,
+                &[r#"{"event":"line","level":"warn","text":"Codex could not be connected to `acme`."}"#],
+            )
+        });
+        follow_link(
+            "archestra://connect?url=https%3A%2F%2Facme.example.com&app=codex",
+            &test.seams(&program, &person),
+        );
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        assert!(is_connected(home.path(), "acme"));
+        assert_eq!(test.runs.host_failure(), None);
+    }
+
+    /// A link that adds its host, whose connect then fails: the end of the
+    /// run says why. The add made the host the connected one, so its line
+    /// keeps no failure (its Try again would disconnect it).
+    #[test]
+    fn a_failed_connect_of_a_link_that_adds_its_host_says_why_in_its_end() {
+        let home = tempfile::tempdir().expect("home");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .then(|home, _| {
+                let mut contexts = Contexts::empty();
+                let id = contexts.add("https://new.example.com", Some("new"));
+                contexts.current = Some(id);
+                contexts::save(home, &contexts).expect("contexts");
+                said(0, &[])
+            })
+            .then(|_, _| {
+                said(
+                    1,
+                    &[r#"{"event":"line","level":"warn","text":"`new.example.com` did not answer."}"#],
+                )
+            });
+        let person = Person::default();
+        follow_link(
+            "archestra://connect?url=https%3A%2F%2Fnew.example.com",
+            &test.seams(&program, &person),
+        );
+        assert_eq!(test.runs.host_failure(), None);
+        let end = test
+            .runs
+            .statuses()
+            .get(NO_APP)
+            .expect("kept")
+            .status()
+            .view();
+        assert!(format!("{end:?}").contains("did not answer"), "{end:?}");
+    }
+
+    /// "Connect all" on a host that is disconnected connects the host: when
+    /// it connected the host and a client failed, the host did not fail.
+    #[test]
+    fn connect_all_that_connected_its_host_does_not_fail_it() {
+        let home = home();
+        let test = Test::new(home.path());
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        contexts.disconnected = true;
+        contexts::save(home.path(), &contexts).expect("contexts");
+        let program = Scripted::new(home.path()).then(|home, _| {
+            let mut contexts = contexts::load(home).ready().expect("contexts");
+            contexts.disconnected = false;
+            contexts::save(home, &contexts).expect("contexts");
+            said(
+                1,
+                &[r#"{"event":"line","level":"warn","text":"Codex could not be connected to `acme`."}"#],
+            )
+        });
+        let person = Person::default();
+        perform(&Action::ConnectAll, &test.seams(&program, &person));
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        assert!(is_connected(home.path(), "acme"));
+        assert_eq!(test.runs.host_failure(), None);
+    }
+
+    /// A connect of no single app on the connected host, whose clients are
+    /// connected: their lines stay on, and the line of the host has the
+    /// Cancel of the run.
+    #[test]
+    fn a_connect_of_all_on_the_connected_host_keeps_its_cancel() {
+        let home = home();
+        let test = Test::new(home.path());
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let codex = FindsOnly("codex", PathBuf::from("/usr/bin/codex"));
+        let _all = test
+            .runs
+            .begin(Job::Connect(None), Cancel::asking())
+            .expect("free");
+        let state = super::super::snapshot::read(&super::super::snapshot::Sources {
+            env: &test.env,
+            runner: &codex,
+            bridge: &StoppedBridge,
+            runs: &test.runs,
+            check: None,
+            asked: &[],
+            signs: true,
+        });
+        let codex = state
+            .apps
+            .iter()
+            .find(|app| app.id == "codex")
+            .expect("codex");
+        assert_eq!(codex.status, AppStatus::Connected);
+        assert!(state.shared_cancel);
+        fn cancels(entries: &[model::Entry]) -> bool {
+            entries.iter().any(|entry| match entry {
+                model::Entry::Item {
+                    action: Some(Action::Cancel { .. }),
+                    ..
+                } => true,
+                model::Entry::Submenu { entries, .. } => cancels(entries),
+                _ => false,
+            })
+        }
+        assert!(cancels(&model::menu(&state)));
+    }
+
+    /// A connect of a client that is connected already (it connects again)
+    /// keeps its line on: the line is a switch, and the client is connected
+    /// all along.
+    #[test]
+    fn a_client_that_connects_again_stays_on() {
+        let home = home();
+        let test = Test::new(home.path());
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let codex = FindsOnly("codex", PathBuf::from("/usr/bin/codex"));
+        let _again = test
+            .runs
+            .begin(Job::Connect(Some("codex")), Cancel::asking())
+            .expect("free");
+        let state = super::super::snapshot::read(&super::super::snapshot::Sources {
+            env: &test.env,
+            runner: &codex,
+            bridge: &StoppedBridge,
+            runs: &test.runs,
+            check: None,
+            asked: &[],
+            signs: true,
+        });
+        let line = state
+            .apps
+            .iter()
+            .find(|app| app.id == "codex")
+            .expect("codex");
+        // The run says its status, for its Cancel; the client is connected.
+        assert_eq!(line.status, AppStatus::Connecting);
+        assert!(line.connected_here);
+        let sign = model::menu(&state)
+            .into_iter()
+            .find_map(|entry| match entry {
+                model::Entry::Item {
+                    label,
+                    icon: Some(icon),
+                    ..
+                }
+                | model::Entry::Stated { label, icon, .. }
+                    if label == "Codex" =>
+                {
+                    icon.sign
+                }
+                _ => None,
+            });
+        assert_eq!(sign, Some(model::Sign::On));
+    }
+
+    /// A link to a deployment that this computer does not know adds it,
+    /// then connects it: the icon and the new host say so for the whole
+    /// connect, also when the add made it the connected one at once.
+    #[test]
+    fn the_connect_of_a_link_that_adds_its_host_shows_on_the_icon_and_the_host() {
+        let home = tempfile::tempdir().expect("home");
+        let test = Test::new(home.path());
+        let base_url = "https://new.example.com";
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path())
+            // `archestra context add`: the first host of the computer is the
+            // connected one.
+            .then(move |home, _| {
+                let mut contexts = Contexts::empty();
+                let id = contexts.add(base_url, Some("new"));
+                contexts.current = Some(id);
+                contexts::save(home, &contexts).expect("contexts");
+                said(0, &[])
+            })
+            .then(move |_, _| {
+                started.send(()).expect("started");
+                gone.recv().expect("the test goes on");
+                said(0, &[])
+            });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            // Here, so that a failed check drops it and the run ends: the
+            // test fails and does not wait for ever.
+            let go = go;
+            let worker = scope.spawn(|| {
+                follow_link(
+                    "archestra://connect?url=https%3A%2F%2Fnew.example.com",
+                    &test.seams(&program, &person),
+                );
+            });
+            wait.recv().expect("the connect started");
+            assert!(is_connected(home.path(), "new"));
+            assert_eq!(
+                test.runs.host(),
+                Some((base_url.to_owned(), HostRun::Connecting))
+            );
+            go.send(()).expect("the run ends");
+            worker.join().expect("the run");
+        });
+        assert_eq!(test.runs.host(), None);
+        assert_eq!(program.runs().len(), 2, "{:?}", program.runs());
+    }
+
     /// An update of the tray icon that did not install is tried again in
     /// the same run, after 1, 5 and 15 minutes, then every hour: a pending
     /// update is never left until the next start of the tray icon.
@@ -6967,7 +7442,7 @@ mod tests {
 
     /// The events of a connect of Claude Code whose sign-in did not finish.
     const SIGN_IN_FAILED_EVENTS: &[&str] = &[
-        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1","code":"ABCD-1234"}"#,
+        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/connection/approve?request=r1"}"#,
         r#"{"event":"line","level":"say","text":"Approve the connection in the browser."}"#,
         r#"{"event":"approval","state":"approved"}"#,
         r#"{"event":"app","app":"claude-code","label":"Claude Code","state":"started","parts":[{"part":"tools","label":"Tools"}]}"#,
@@ -7000,11 +7475,8 @@ mod tests {
         assert_eq!(person.notices().len(), 1);
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(drawn.len(), SIGN_IN_FAILED_EVENTS.len() + 1);
-        assert_eq!(
-            (drawn[0].title.as_str(), drawn[0].code.as_deref()),
-            ("Approve in your browser", Some("ABCD-1234"))
-        );
-        assert_eq!(drawn[0].rows[0].note, None, "the code is under the body");
+        assert_eq!(drawn[0].title, "Approve in your browser");
+        assert_eq!(drawn[0].rows[0].note, None, "the browser opened");
         assert_eq!(drawn[6].title, "Connect to the MCP gateway");
         let last = drawn.last().expect("the end");
         assert!(!last.running);

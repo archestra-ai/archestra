@@ -65,4 +65,27 @@ describe("ChoiceCards", () => {
     await userEvent.click(screen.getByRole("radio", { name: /Manual/ }));
     expect(onValueChange).toHaveBeenCalledWith("manual");
   });
+
+  it("with multiple, turns each card on and off as a checkbox", async () => {
+    const onValueChange = vi.fn();
+    render(
+      <ChoiceCards
+        multiple
+        aria-label="APIs"
+        value={["mcp"]}
+        onValueChange={onValueChange}
+        options={[
+          { value: "mcp", title: "MCP Gateway" },
+          { value: "llm", title: "LLM Proxy" },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("checkbox", { name: /MCP Gateway/ })).toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: /LLM Proxy/ }));
+    expect(onValueChange).toHaveBeenLastCalledWith(["mcp", "llm"]);
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /MCP Gateway/ }),
+    );
+    expect(onValueChange).toHaveBeenLastCalledWith([]);
+  });
 });

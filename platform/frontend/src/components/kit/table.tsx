@@ -53,6 +53,7 @@ function TableCard({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       ref={ref}
+      data-kit
       data-slot="table-card"
       className={cn("@container rounded-lg border bg-card", className)}
       {...props}
@@ -65,6 +66,7 @@ const NAME_MIN_WIDTH = 240;
 function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <table
+      data-kit
       data-slot="table"
       className={cn(
         "w-full table-fixed border-separate border-spacing-0 text-sm",
@@ -191,7 +193,7 @@ function ThLabel({
 }
 
 function TableBody(props: React.ComponentProps<"tbody">) {
-  return <tbody data-slot="table-body" {...props} />;
+  return <tbody data-kit data-slot="table-body" {...props} />;
 }
 
 /** A row; `selected` tints it. Its cells' hover controls show on hover. */
@@ -202,6 +204,7 @@ function Tr({
 }: React.ComponentProps<"tr"> & { selected?: boolean }) {
   return (
     <tr
+      data-kit
       data-slot="table-row"
       data-selected={selected || undefined}
       className={cn(
@@ -232,6 +235,7 @@ function Td({
 }) {
   return (
     <td
+      data-kit
       data-slot="table-cell"
       className={cn(
         "h-[52px] border-b border-divider px-3",
@@ -359,6 +363,7 @@ function TableEmpty({
 }) {
   return (
     <div
+      data-kit
       data-slot="table-empty"
       className="flex flex-col items-center justify-center gap-1 px-4 py-12 text-center"
     >

@@ -98,6 +98,7 @@ function CodeBlock({
   const ready = !pending && !error;
   return (
     <div
+      data-kit
       data-slot="code-block"
       aria-busy={pending || undefined}
       className={cn(

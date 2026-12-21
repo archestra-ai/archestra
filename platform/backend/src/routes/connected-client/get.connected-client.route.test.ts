@@ -6,6 +6,7 @@ import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
+import { issueArchestraCliGrant } from "@/services/archestra-cli-grant";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
 import { signInTestApp } from "../connected-device/connected-device.test-helpers";
@@ -103,6 +104,29 @@ describe("GET /api/connected-clients", () => {
       .set({ expiresAt: new Date(Date.now() - 60_000) })
       .where(eq(schema.oauthRefreshTokensTable.authorizationCodeId, grantId));
     expect((await read()).appSignedIn).toBe(false);
+  });
+
+  test("says the app is signed in on a computer with no app to connect", async ({
+    makeOAuthClient,
+  }) => {
+    await makeOAuthClient({
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      name: "Archestra CLI",
+    });
+    await issueArchestraCliGrant({
+      userId: user.id,
+      organizationId,
+      deviceName: "build-box",
+      platform: "linux",
+      setups: [],
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/connected-clients",
+    });
+
+    expect(response.json()).toEqual({ appSignedIn: true, clients: [] });
   });
 
   // The devices table lists a computer only while the app's sign-in on it is

@@ -48,6 +48,7 @@ function Pagination({
   return (
     <nav
       aria-label="Pages"
+      data-kit
       data-slot="pagination"
       className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3"
     >

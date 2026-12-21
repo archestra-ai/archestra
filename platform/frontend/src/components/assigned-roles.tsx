@@ -3,6 +3,8 @@
 import { getRoleDisplayName } from "@archestra/shared";
 import { getFixedRole } from "@archestra/shared/fixed-roles";
 import { useState } from "react";
+import { Chip } from "@/components/kit/chip";
+import { Tooltip } from "@/components/kit/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { useRoles } from "@/lib/role.query";
@@ -12,7 +14,14 @@ import { useRoles } from "@/lib/role.query";
  * of the rest. The count unfolds the rest in place, so reading them never
  * depends on a hover and nothing floats over the table.
  */
-export function AssignedRoles({ role }: { role: string }) {
+export function AssignedRoles({
+  role,
+  variant = "default",
+}: {
+  role: string;
+  /** `kit` draws the roles as kit chips, for `/next` pages. */
+  variant?: "default" | "kit";
+}) {
   const { data: roles } = useRoles();
   const [expanded, setExpanded] = useState(false);
 
@@ -32,6 +41,7 @@ export function AssignedRoles({ role }: { role: string }) {
         customNames.get(value) ??
         getRoleDisplayName(value),
     );
+  if (variant === "kit") return <KitRoles names={names} />;
   const hidden = names.length - MAX_SHOWN;
   const shown = expanded || hidden <= 0 ? names : names.slice(0, MAX_SHOWN);
 
@@ -70,3 +80,31 @@ export function AssignedRoles({ role }: { role: string }) {
 }
 
 const MAX_SHOWN = 2;
+
+/**
+ * On one line, as a table row needs: the first role as a chip and "+2" for
+ * the rest, every role named on hover.
+ */
+function KitRoles({ names }: { names: string[] }) {
+  const [first, ...rest] = names;
+  if (!first) return null;
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <Chip tone="muted" className="min-w-0 shrink">
+        {first}
+      </Chip>
+      {rest.length > 0 && (
+        <Tooltip content={names.join(", ")}>
+          <span
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus shows the full list
+            tabIndex={0}
+            aria-label={`Roles: ${names.join(", ")}`}
+            className="shrink-0 rounded-sm text-xs text-muted-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            +{rest.length}
+          </span>
+        </Tooltip>
+      )}
+    </span>
+  );
+}

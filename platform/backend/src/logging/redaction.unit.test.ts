@@ -132,6 +132,21 @@ describe("log redaction", () => {
     expect(records[0].userId).toBe("u1");
   });
 
+  test("censors the secrets of the loopback sign-in", () => {
+    const { logger, records } = createCapturingLogger();
+    logger.info({
+      codeVerifier: "sign-in-proof",
+      exchangeKey: "sign-in-proof",
+      setupCode: "sign-in-proof",
+      redirectTo: "http://127.0.0.1:43123/callback?code=sign-in-proof",
+      answer: { deviceKey: "sign-in-proof" },
+      err: { code: "ECONNRESET" },
+    });
+    expect(JSON.stringify(records)).not.toContain("sign-in-proof");
+    // An error's code stays readable.
+    expect(records[0].err).toEqual({ code: "ECONNRESET" });
+  });
+
   test("censors credential keys one level deep", () => {
     const { logger, records } = createCapturingLogger();
 

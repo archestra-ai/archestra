@@ -54,7 +54,8 @@ pub struct FitOutcome {
     pub changed_tokens: u32,
     pub net_tokens: i32,
     pub allowed_growth_tokens: u32,
-    pub base_tokens: u32,
+    /// The file's size before the edits; none when its text was not read, so is not known.
+    pub base_tokens: Option<u32>,
     pub context_cap_tokens: Option<u32>,
 }
 
@@ -290,7 +291,7 @@ impl TargetLedger {
             net_tokens: i32::try_from(net.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
                 .unwrap_or_default(),
             allowed_growth_tokens: allowed,
-            base_tokens,
+            base_tokens: Some(base_tokens),
             context_cap_tokens: self.context_cap.0,
         })
     }
@@ -1051,7 +1052,7 @@ mod tests {
                 net_tokens: 0,
                 // min(E - T, B * (E - T) / E) = min(1982, 297).
                 allowed_growth_tokens: 297,
-                base_tokens: 18,
+                base_tokens: Some(18),
                 context_cap_tokens: Some(2_000),
             }
         );

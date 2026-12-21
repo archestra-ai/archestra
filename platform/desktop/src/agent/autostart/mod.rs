@@ -4,8 +4,8 @@
 //! with `archestra background` ([`crate::background`]), now and at each
 //! login. The agent updates the program, and runs the MCP bridge while that
 //! is on: the agent does not depend on it. An agent that ends with a
-//! failure starts again: launchd and systemd start it again; elsewhere it
-//! runs again after a panic of its own ([`crate::background::run_watched`]).
+//! failure (a panic included) starts again where launchd or systemd runs
+//! it; elsewhere at the next login or start of the tray icon.
 //!
 //! | OS | Runs the agent now and at login | Retired, of an older program |
 //! | --- | --- | --- |

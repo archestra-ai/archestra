@@ -112,7 +112,6 @@ fn install_and_start(
     launchctl: &mut impl Launchctl,
 ) -> Result<(), AutostartError> {
     let program = install_program(options.home, options.current_program)?;
-    retire_older(launchctl, options.home)?;
     let agent_path = agent_path(options.home);
     write_agent(&agent_path, options, &program)?;
     // launchd opens the log file when it starts the job, so a large file is
@@ -126,7 +125,10 @@ fn install_and_start(
     if let Err(error) = files::rotate_log_file(&log_path, files::MAX_LOG_FILE_LEN) {
         tracing::warn!(%error, path = %log_path.display(), "cannot put the large log file aside");
     }
-    start_now(launchctl, &agent_path)
+    start_now(launchctl, &agent_path)?;
+    // The job of an older program goes once this one runs: a start that
+    // launchd refuses (Archestra turned off under Login Items) leaves it.
+    retire_older(launchctl, options.home).map(|_| ())
 }
 
 /// Writes the LaunchAgent that runs `program`. It is safe to call at each
@@ -234,14 +236,21 @@ fn stop_job(launchctl: &mut impl Launchctl, label: &str) -> Result<bool, Autosta
 /// that ended, so that it knows the job is not enough: `launchctl print`
 /// names its state.
 fn job_status(launchctl: &mut impl Launchctl) -> Result<Status, AutostartError> {
-    let service = format!("{}/{LABEL}", launchctl.domain());
-    let printed = run(launchctl, &["print", &service])?;
-    let running = printed.success
-        && printed
-            .stdout
-            .lines()
-            .any(|line| line.trim() == "state = running");
-    Ok(Status { running })
+    // The job of an older program that still runs counts: it is the agent
+    // until a start of this one retires it.
+    for label in [LABEL, OLDER_LABEL] {
+        let service = format!("{}/{label}", launchctl.domain());
+        let printed = run(launchctl, &["print", &service])?;
+        if printed.success
+            && printed
+                .stdout
+                .lines()
+                .any(|line| line.trim() == "state = running")
+        {
+            return Ok(Status { running: true });
+        }
+    }
+    Ok(Status { running: false })
 }
 
 /// Stops the agent, and the job of an older program, and removes their
@@ -445,9 +454,9 @@ mod tests {
         (login_agent, session_agent, config_path)
     }
 
-    /// A start copies the program, retires the job of an older program,
-    /// and runs the agent now and at each login, with no part of the MCP
-    /// bridge in its command.
+    /// A start copies the program, runs the agent now and at each login,
+    /// with no part of the MCP bridge in its command, and then retires the
+    /// job of an older program.
     #[test]
     fn a_start_runs_the_agent_now_and_at_login_and_retires_the_older_job() {
         let fixture = Fixture::new();
@@ -472,10 +481,11 @@ mod tests {
         assert_eq!(
             launchctl.calls,
             [
-                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
-                "bootout gui/501/ai.archestra.mcp-bridge".to_owned(),
                 "bootout gui/501/ai.archestra.agent".to_owned(),
                 format!("bootstrap gui/501 {}", agent_path.display()),
+                // The older job goes once the agent runs.
+                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
+                "bootout gui/501/ai.archestra.mcp-bridge".to_owned(),
             ]
         );
 
@@ -506,16 +516,17 @@ assert agent["StandardErrorPath"] == sys.argv[3], agent
             current_program: &program,
             ..fixture.options()
         };
-        let mut launchctl = Recorder::answering(&[false]);
+        // No older job any more: launchd does not have it.
+        let mut launchctl = Recorder::answering(&[true, true, false]);
         install_and_start(&options, &mut launchctl).expect("start again");
         assert_eq!(fs::read(&program).expect("read"), b"program bytes");
         assert!(agent_path.exists());
         assert_eq!(
             launchctl.calls,
             [
-                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
                 "bootout gui/501/ai.archestra.agent".to_owned(),
                 format!("bootstrap gui/501 {}", agent_path.display()),
+                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
             ]
         );
     }
@@ -597,12 +608,18 @@ assert agent["StandardErrorPath"] == sys.argv[3], agent
     #[test]
     fn status_reads_the_state_of_the_job() {
         // launchd does not have the job.
-        let mut launchctl = Recorder::answering(&[false]);
+        let mut launchctl = Recorder::answering(&[false, false]);
         assert_eq!(
             job_status(&mut launchctl).expect("status"),
             Status { running: false }
         );
-        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.agent"]);
+        assert_eq!(
+            launchctl.calls,
+            [
+                "print gui/501/ai.archestra.agent",
+                "print gui/501/ai.archestra.mcp-bridge"
+            ]
+        );
 
         // The job runs.
         let mut launchctl = Recorder {

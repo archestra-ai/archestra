@@ -31,8 +31,16 @@ use crate::local_socket::{self, Endpoint};
 const FORMAT: u32 = 1;
 /// The longest line, in bytes.
 const MAX_LINE: u64 = 1024 * 1024;
-/// How long a read or a write waits: the agent answers from memory.
+/// How long the tray icon waits for a read or a write: the agent answers
+/// from memory.
 const WAIT: Duration = Duration::from_secs(2);
+/// How long the agent waits for the request of a run that connected, and
+/// for it to take the answer. Shorter than [`WAIT`]: the agent answers one
+/// run at a time, and a run that says nothing must not use up the wait of
+/// the next one.
+const SERVE_WAIT: Duration = Duration::from_millis(500);
+/// The pause after the agent could not take a connection.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 
 /// What the agent says of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,9 +74,11 @@ fn endpoint(home: &Path) -> Endpoint {
 
 /// Answers the requests of the tray icon until the agent ends, on a thread
 /// of its own. A request that cannot be read is answered with an error
-/// line and does not end the API.
+/// line and does not end the API. An error: the API does not run, as when
+/// another agent of this user answers there already
+/// ([`io::ErrorKind::AddrInUse`]).
 pub fn serve(home: &Path, watch: Arc<Watch>) -> io::Result<()> {
-    let mut listener = local_socket::Listener::bind(&endpoint(home), WAIT)?;
+    let mut listener = local_socket::Listener::bind(&endpoint(home), SERVE_WAIT)?;
     std::thread::Builder::new()
         .name("agent-api".to_owned())
         .spawn(move || {
@@ -80,8 +90,8 @@ pub fn serve(home: &Path, watch: Arc<Watch>) -> io::Result<()> {
                         }
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "the local API of the agent stops");
-                        return;
+                        tracing::warn!(%error, "the local API of the agent took no connection");
+                        std::thread::sleep(ACCEPT_PAUSE);
                     }
                 }
             }
@@ -137,7 +147,7 @@ pub fn ask_again(home: &Path) -> bool {
     ask(home, r#"{"ask":"again"}"#).is_ok_and(|reply| reply.contains(r#""ok":true"#))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
 
@@ -165,11 +175,50 @@ mod tests {
         assert!(state(home.path()).is_some());
 
         // Only the user reads the channel.
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(endpoint(home.path()).socket)
-            .expect("the socket")
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(endpoint(home.path()).socket)
+                .expect("the socket")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    /// A second agent of the same user does not take the API of the one
+    /// that runs: the tray icon keeps reading the first.
+    #[test]
+    fn a_second_agent_does_not_take_the_api_of_the_first() {
+        let home = tempfile::tempdir().expect("home");
+        let first = Arc::new(Watch::default());
+        serve(home.path(), Arc::clone(&first)).expect("serve");
+        first.keep(Observation::unreachable("https://first.example.com"));
+
+        let second = serve(home.path(), Arc::new(Watch::default()));
+        assert_eq!(
+            second.err().map(|error| error.kind()),
+            Some(io::ErrorKind::AddrInUse)
+        );
+        let observed = state(home.path())
+            .expect("the first agent answers")
+            .observation
+            .expect("what it found");
+        assert_eq!(observed.base_url, "https://first.example.com");
+    }
+
+    /// A run that connects and says nothing does not hold the API: the
+    /// agent stops waiting for it, and the tray icon gets its answer.
+    #[test]
+    fn a_run_that_says_nothing_does_not_hold_the_api() {
+        let home = tempfile::tempdir().expect("home");
+        serve(home.path(), Arc::new(Watch::default())).expect("serve");
+        let silent = local_socket::connect(&endpoint(home.path()), WAIT).expect("connect");
+        assert!(
+            state(home.path()).is_some(),
+            "the agent answers the next run"
+        );
+        drop(silent);
+        assert!(state(home.path()).is_some());
     }
 }

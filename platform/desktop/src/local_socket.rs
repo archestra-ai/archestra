@@ -8,13 +8,18 @@
 //! - Windows: a named pipe that takes no remote client. Its name has a
 //!   random part and is in a file that only the user reads.
 //!
+//! One process listens at an endpoint at a time: it holds the lock file
+//! beside it (`<socket>.lock`, on Windows `<address>.lock`) for as long as
+//! it listens. Each read and each write of a connection waits for a time
+//! that its side gives, on both systems: a run that connects and says
+//! nothing holds no one.
+//!
 //! Each side reads and writes lines; what a line means is the business of
 //! its caller.
 
+use std::fs::{File, TryLockError};
 use std::io;
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Where one listener takes connections.
@@ -39,7 +44,7 @@ pub(crate) struct Endpoint {
 #[cfg(unix)]
 pub(crate) type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
-pub(crate) type Stream = std::fs::File;
+pub(crate) type Stream = windows::PipeStream;
 
 /// Connects to the listener of `endpoint`, with `wait` for each read and
 /// write. An error: no listener runs there.
@@ -57,21 +62,24 @@ pub(crate) fn connect(endpoint: &Endpoint, wait: Duration) -> io::Result<Stream>
     }
 }
 
-/// Where one process takes connections. Make it while holding the lock of
-/// that process: it replaces what a process before it left.
+/// Where one process takes connections. It holds the lock of the endpoint
+/// for as long as it lives, so a second listener there is refused, and what
+/// a process before it left (a socket that no one listens on) is replaced.
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 pub(crate) struct Listener {
     #[cfg(unix)]
     socket: std::os::unix::net::UnixListener,
     #[cfg(windows)]
     pipe: windows::Pipe,
-    #[cfg(unix)]
     wait: Duration,
+    /// Held while this process listens.
+    _lock: File,
 }
 
 impl Listener {
     /// Listens at `endpoint`. Each accepted stream has `wait` for each read
-    /// and write.
+    /// and write. [`io::ErrorKind::AddrInUse`]: another process listens
+    /// there.
     pub(crate) fn bind(endpoint: &Endpoint, wait: Duration) -> io::Result<Self> {
         #[cfg(unix)]
         {
@@ -81,22 +89,31 @@ impl Listener {
             if let Some(folder) = path.parent() {
                 make_private_folder(folder)?;
             }
+            let lock = lock_beside(path)?;
+            // No listener holds the lock: a socket that is there is what a
+            // process before this one left.
             match std::fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
             let socket = std::os::unix::net::UnixListener::bind(path)?;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Self { socket, wait })
+            Ok(Self {
+                socket,
+                wait,
+                _lock: lock,
+            })
         }
         #[cfg(windows)]
         {
-            let _ = wait;
             if let Some(folder) = endpoint.address.parent() {
                 std::fs::create_dir_all(folder)?;
             }
+            let lock = lock_beside(&endpoint.address)?;
             Ok(Self {
                 pipe: windows::Pipe::create(endpoint)?,
+                wait,
+                _lock: lock,
             })
         }
     }
@@ -104,16 +121,41 @@ impl Listener {
     /// Waits for the next connection.
     pub(crate) fn accept(&mut self) -> io::Result<Stream> {
         #[cfg(unix)]
-        {
+        loop {
             let (stream, _) = self.socket.accept()?;
-            stream.set_read_timeout(Some(self.wait))?;
-            stream.set_write_timeout(Some(self.wait))?;
-            Ok(stream)
+            // A run that left already: macOS gives its stream no timeouts.
+            // The next run is taken.
+            if stream.set_read_timeout(Some(self.wait)).is_ok()
+                && stream.set_write_timeout(Some(self.wait)).is_ok()
+            {
+                return Ok(stream);
+            }
         }
         #[cfg(windows)]
         {
-            self.pipe.accept()
+            self.pipe.accept(self.wait)
         }
+    }
+}
+
+/// Takes the lock file beside `path` (`<path>.lock`), which the listener
+/// there holds. The OS frees it when the process ends, in any way.
+fn lock_beside(path: &Path) -> io::Result<File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(PathBuf::from(name))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::AddrInUse,
+            "another process listens there",
+        )),
+        Err(TryLockError::Error(error)) => Err(error),
     }
 }
 
@@ -129,34 +171,176 @@ fn make_private_folder(folder: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 mod windows {
-    use std::fs::File;
-    use std::io;
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use std::io::{self, Read, Write};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::time::Duration;
 
     use windows_sys::Win32::Foundation::{
-        ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
+        ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+        HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
+        WriteFile,
     };
+    use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
         PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
+    use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
     use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
     use super::Endpoint;
     use crate::bridge::wait::wait_until;
-    use crate::bridge::win32::wide;
+    use crate::bridge::win32::{owned_handle, wide};
 
     const BUFFER: u32 = 4096;
+
+    /// An event that the system sets when an operation of a pipe ends.
+    fn event() -> io::Result<OwnedHandle> {
+        // SAFETY: no attributes and no name; manual reset, not set.
+        owned_handle(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })
+    }
+
+    /// Begins an operation on `handle` with `start`, and waits for its end:
+    /// for `wait`, or with no limit. `done` is the event of the operations
+    /// of that handle. It gives the bytes that the operation moved.
+    ///
+    /// The handle is one for overlapped I/O: a read or a write on it does
+    /// not hold its thread, so the wait can end first. Then the operation is
+    /// cancelled, and its end is waited for, as the system writes to the
+    /// buffer and to its own record until then.
+    fn run(
+        handle: HANDLE,
+        done: HANDLE,
+        wait: Option<Duration>,
+        start: impl FnOnce(*mut OVERLAPPED) -> i32,
+    ) -> io::Result<u32> {
+        // SAFETY: all zero is a valid OVERLAPPED.
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.hEvent = done;
+        if start(&mut overlapped) == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                return Err(error);
+            }
+            let milliseconds = match wait {
+                Some(wait) => u32::try_from(wait.as_millis()).unwrap_or(INFINITE - 1),
+                None => INFINITE,
+            };
+            // SAFETY: `done` is a valid event handle for the call.
+            let waited = unsafe { WaitForSingleObject(done, milliseconds) };
+            if waited != WAIT_OBJECT_0 {
+                let error = if waited == WAIT_TIMEOUT {
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "the other end did not answer in time",
+                    )
+                } else {
+                    io::Error::last_os_error()
+                };
+                let mut moved = 0;
+                // SAFETY: the operation of `overlapped` on this handle; the
+                // last call waits until the system no longer uses it.
+                unsafe {
+                    CancelIoEx(handle, &overlapped);
+                    GetOverlappedResult(handle, &overlapped, &mut moved, 1);
+                }
+                return Err(error);
+            }
+        }
+        let mut moved = 0;
+        // SAFETY: the operation of `overlapped` on this handle ended.
+        if unsafe { GetOverlappedResult(handle, &overlapped, &mut moved, 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(moved)
+    }
+
+    /// One end of a connection. Each read and each write waits `wait` at
+    /// most, then fails with [`io::ErrorKind::TimedOut`].
+    pub(crate) struct PipeStream {
+        handle: OwnedHandle,
+        done: OwnedHandle,
+        wait: Duration,
+    }
+
+    impl PipeStream {
+        /// `handle`: an end of a pipe, opened for overlapped I/O.
+        fn new(handle: OwnedHandle, wait: Duration) -> io::Result<Self> {
+            Ok(Self {
+                handle,
+                done: event()?,
+                wait,
+            })
+        }
+    }
+
+    impl Read for PipeStream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+            let handle = self.handle.as_raw_handle();
+            let read = run(
+                handle,
+                self.done.as_raw_handle(),
+                Some(self.wait),
+                // SAFETY: the buffer lives until `run` returns, and `run`
+                // returns after the operation ended.
+                |overlapped| unsafe {
+                    ReadFile(
+                        handle,
+                        buffer.as_mut_ptr(),
+                        length,
+                        std::ptr::null_mut(),
+                        overlapped,
+                    )
+                },
+            );
+            match read {
+                Ok(read) => Ok(read as usize),
+                // The other end closed: the end of the stream.
+                Err(error) if error.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) => Ok(0),
+                Err(error) => Err(error),
+            }
+        }
+    }
+
+    impl Write for PipeStream {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+            let handle = self.handle.as_raw_handle();
+            let written = run(
+                handle,
+                self.done.as_raw_handle(),
+                Some(self.wait),
+                // SAFETY: the buffer lives until `run` returns, and `run`
+                // returns after the operation ended.
+                |overlapped| unsafe {
+                    WriteFile(
+                        handle,
+                        buffer.as_ptr(),
+                        length,
+                        std::ptr::null_mut(),
+                        overlapped,
+                    )
+                },
+            )?;
+            Ok(written as usize)
+        }
+
+        /// A write is in the pipe when it returns: nothing is kept here.
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
 
     /// The pipe of a listener: always one instance that waits for the next
     /// connection.
     pub(super) struct Pipe {
         name: Vec<u16>,
         waiting: OwnedHandle,
+        connected: OwnedHandle,
     }
 
     impl Pipe {
@@ -164,40 +348,48 @@ mod windows {
             let name = format!("{}{:016x}", endpoint.pipe_prefix, fastrand::u64(..));
             let wide_name = wide(&name);
             let waiting = instance(&wide_name, true)?;
+            let connected = event()?;
             crate::connect::files::write_private(&endpoint.address, name.as_bytes())?;
             Ok(Self {
                 name: wide_name,
                 waiting,
+                connected,
             })
         }
 
-        /// Waits for a run to connect, and gives its stream. The next
-        /// instance waits before this one is read, so that a run never finds
-        /// none.
-        pub(super) fn accept(&mut self) -> io::Result<File> {
-            // SAFETY: the handle is a pipe instance of this process; no
-            // overlapped I/O: the call blocks until a run connects.
-            let connected =
-                unsafe { ConnectNamedPipe(raw(&self.waiting), std::ptr::null_mut()) } != 0;
-            if !connected {
-                let error = io::Error::last_os_error();
-                // The run connected between the instance and the call.
-                if error.raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
-                    return Err(error);
+        /// Waits for a run to connect, with no limit, and gives its stream,
+        /// which has `wait` for each read and write. The next instance
+        /// waits before this one is read, so that a run never finds none.
+        pub(super) fn accept(&mut self, wait: Duration) -> io::Result<PipeStream> {
+            loop {
+                let handle = self.waiting.as_raw_handle();
+                let connected = run(
+                    handle,
+                    self.connected.as_raw_handle(),
+                    None,
+                    // SAFETY: the handle is a pipe instance of this process,
+                    // and `run` keeps `overlapped` until the call ended.
+                    |overlapped| unsafe { ConnectNamedPipe(handle, overlapped) },
+                );
+                match connected.map_err(|error| (error.raw_os_error(), error)) {
+                    Ok(_) => break,
+                    // The run connected between the instance and the call.
+                    Err((Some(code), _)) if code == ERROR_PIPE_CONNECTED as i32 => break,
+                    // A run connected and left before the call: its
+                    // instance takes no other run. The next one waits.
+                    Err((Some(code), _)) if code == ERROR_NO_DATA as i32 => {
+                        self.waiting = instance(&self.name, false)?;
+                    }
+                    Err((_, error)) => return Err(error),
                 }
             }
             let next = instance(&self.name, false)?;
-            Ok(File::from(std::mem::replace(&mut self.waiting, next)))
+            PipeStream::new(std::mem::replace(&mut self.waiting, next), wait)
         }
     }
 
-    fn raw(handle: &OwnedHandle) -> windows_sys::Win32::Foundation::HANDLE {
-        use std::os::windows::io::AsRawHandle;
-        handle.as_raw_handle()
-    }
-
-    /// One instance of the pipe. `first`: no other process may hold the
-    /// name already.
+    /// One instance of the pipe, for overlapped I/O. `first`: no other
+    /// process may hold the name already.
     fn instance(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
         let first = if first {
             FILE_FLAG_FIRST_PIPE_INSTANCE
@@ -209,7 +401,7 @@ mod windows {
         let handle = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
-                PIPE_ACCESS_DUPLEX | first,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | first,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 PIPE_UNLIMITED_INSTANCES,
                 BUFFER,
@@ -225,8 +417,11 @@ mod windows {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
-    /// Opens the pipe of the listener of `endpoint`.
-    pub(super) fn connect(endpoint: &Endpoint, wait: Duration) -> io::Result<File> {
+    /// Opens the pipe of the listener of `endpoint`. `wait`: how long it
+    /// waits for a listener that is busy, and then for each read and write.
+    pub(super) fn connect(endpoint: &Endpoint, wait: Duration) -> io::Result<PipeStream> {
+        use std::os::windows::fs::OpenOptionsExt;
+
         let name = std::fs::read_to_string(&endpoint.address)?;
         let name = name.trim();
         if !name.starts_with(endpoint.pipe_prefix) {
@@ -247,6 +442,7 @@ mod windows {
             || match std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
+                .custom_flags(FILE_FLAG_OVERLAPPED)
                 .open(name)
             {
                 Ok(file) => Ok(Some(file)),
@@ -254,6 +450,162 @@ mod windows {
                 Err(error) => Err(error),
             },
         )?;
-        opened.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the listener is busy"))
+        let file = opened
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the listener is busy"))?;
+        PipeStream::new(OwnedHandle::from(file), wait)
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::time::Instant;
+
+    use super::*;
+
+    const WAIT: Duration = Duration::from_millis(300);
+
+    fn endpoint(folder: &Path) -> Endpoint {
+        Endpoint {
+            socket: folder.join("test.sock"),
+            address: folder.join("test.address"),
+            pipe_prefix: r"\\.\pipe\archestra-test-",
+            foreground: false,
+        }
+    }
+
+    /// No answer in the time of a read: on Unix the read of a socket with
+    /// a timeout says `WouldBlock`.
+    fn timed_out(error: &io::Error) -> bool {
+        matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        )
+    }
+
+    #[test]
+    fn a_line_goes_each_way_and_a_long_one_too() {
+        let folder = tempfile::tempdir().expect("folder");
+        let endpoint = endpoint(folder.path());
+        let mut listener = Listener::bind(&endpoint, Duration::from_secs(10)).expect("bind");
+        // Longer than the buffer of a pipe: the writer waits for the reader.
+        let long = "x".repeat(256 * 1024);
+        let answer = long.clone();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let mut stream = listener.accept().expect("accept");
+                let mut line = String::new();
+                BufReader::new(Read::by_ref(&mut stream))
+                    .read_line(&mut line)
+                    .expect("the request");
+                let reply = if line.trim_end() == "long" {
+                    answer.clone()
+                } else {
+                    format!("you said {}", line.trim_end())
+                };
+                stream
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .expect("the answer");
+                stream.flush().expect("flush");
+            }
+        });
+        for (request, reply) in [("hello", "you said hello".to_owned()), ("long", long)] {
+            let mut stream = connect(&endpoint, Duration::from_secs(10)).expect("connect");
+            stream
+                .write_all(format!("{request}\n").as_bytes())
+                .expect("write");
+            stream.flush().expect("flush");
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).expect("read");
+            assert_eq!(line.trim_end(), reply);
+        }
+        server.join().expect("the listener");
+    }
+
+    /// A second listener does not take the endpoint of one that runs; it
+    /// takes what one that ended left.
+    #[test]
+    fn one_listener_at_an_endpoint() {
+        let folder = tempfile::tempdir().expect("folder");
+        let endpoint = endpoint(folder.path());
+        let first = Listener::bind(&endpoint, WAIT).expect("bind");
+        let second = Listener::bind(&endpoint, WAIT);
+        assert_eq!(
+            second.err().map(|error| error.kind()),
+            Some(io::ErrorKind::AddrInUse)
+        );
+        // The first still answers at its address.
+        connect(&endpoint, WAIT).expect("the first listener is there");
+
+        drop(first);
+        let mut again = Listener::bind(&endpoint, WAIT).expect("bind after the first ended");
+        let client = connect(&endpoint, WAIT).expect("connect");
+        again.accept().expect("accept");
+        drop(client);
+    }
+
+    /// A run that connects and leaves before the listener takes it does not
+    /// end the listener: the next run is answered.
+    #[test]
+    fn a_run_that_left_does_not_end_the_listener() {
+        let folder = tempfile::tempdir().expect("folder");
+        let endpoint = endpoint(folder.path());
+        let mut listener = Listener::bind(&endpoint, Duration::from_secs(10)).expect("bind");
+        drop(connect(&endpoint, WAIT).expect("connect"));
+
+        let server = std::thread::spawn(move || {
+            loop {
+                let mut stream = listener.accept().expect("accept");
+                let mut line = String::new();
+                let read = BufReader::new(Read::by_ref(&mut stream)).read_line(&mut line);
+                // The run that left: nothing to read.
+                if read.is_ok_and(|read| read > 0) {
+                    stream.write_all(b"ok\n").expect("the answer");
+                    return;
+                }
+            }
+        });
+        let mut stream = connect(&endpoint, Duration::from_secs(10)).expect("connect");
+        stream.write_all(b"here\n").expect("write");
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).expect("read");
+        assert_eq!(line, "ok\n");
+        server.join().expect("the listener");
+    }
+
+    /// A run that connects and sends nothing, or gets no answer, waits for
+    /// its time only: no read holds its thread for good.
+    #[test]
+    fn a_read_with_no_answer_ends_after_its_wait() {
+        let folder = tempfile::tempdir().expect("folder");
+        let endpoint = endpoint(folder.path());
+        let mut listener = Listener::bind(&endpoint, WAIT).expect("bind");
+
+        let mut silent = connect(&endpoint, WAIT).expect("connect");
+        let mut accepted = listener.accept().expect("accept");
+        let started = Instant::now();
+        let mut line = String::new();
+        let read = BufReader::new(Read::by_ref(&mut accepted)).read_line(&mut line);
+        assert!(
+            read.as_ref().is_err_and(timed_out),
+            "the listener stops waiting: {read:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // The other way: the run reads an answer that never comes.
+        let started = Instant::now();
+        let mut byte = [0u8; 1];
+        let read = silent.read(&mut byte);
+        assert!(
+            read.as_ref().is_err_and(timed_out),
+            "the run stops waiting: {read:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // The connection still works after a wait that ended.
+        accepted.write_all(b"late\n").expect("write");
+        let mut line = String::new();
+        BufReader::new(silent).read_line(&mut line).expect("read");
+        assert_eq!(line, "late\n");
     }
 }

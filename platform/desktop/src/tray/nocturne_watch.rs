@@ -8,8 +8,13 @@
 //! system: the tray icon does not read it (on macOS its app is another
 //! program than `archestra` for the Keychain, which would ask the person for
 //! their password). So `archestra nocturne watch` polls, as a child of the
-//! tray icon for as long as the tray icon runs, and prints a line for each
-//! apply. Its stdin is a pipe that ends with the tray icon, and so does it.
+//! tray icon, and prints a line for each apply. Its stdin is a pipe that
+//! ends with the tray icon, and so does it.
+//!
+//! An agent with the local API ([`crate::agent::api`]) waits for the
+//! proposals itself: the tray icon starts no watch while one answers, and a
+//! watch that runs ends when it sees one. So the watch runs only next to
+//! the agent of an older program, or with no agent.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -19,12 +24,15 @@ use std::time::Duration;
 /// The pause before the watch starts again after it ended.
 const RESTART: Duration = Duration::from_secs(15);
 
-/// Starts the watch, and starts it again whenever it ends.
+/// Starts the watch where no agent waits for the proposals, and starts it
+/// again whenever it ended and none does.
 pub fn start(home: &Path, changed: impl Fn() + Send + 'static) {
     let home = home.to_owned();
     std::thread::spawn(move || {
         loop {
-            if let Err(error) = watch(&home, &changed) {
+            if crate::agent::api::state(&home).is_none()
+                && let Err(error) = watch(&home, &changed)
+            {
                 tracing::warn!(%error, "the tray icon cannot wait for Nocturne proposals");
             }
             std::thread::sleep(RESTART);

@@ -9,6 +9,7 @@
 //! (which setup is of an earlier revision) the tray icon reads itself.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -90,8 +91,21 @@ impl Observation {
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
 /// first, and for the person's proposals when this computer is signed in
-/// there.
+/// there. Only the agent calls it: the ask for the proposals reads the
+/// device key from the credential store of the system.
 pub async fn observe(home: &Path, base_url: &str) -> Observation {
+    let mut observation = observe_manifest(base_url).await;
+    if observation.apps.is_some() {
+        observation.proposals = proposals_in_time(home, base_url).await;
+    }
+    observation
+}
+
+/// Asks the Archestra at `base_url` for its manifest, as a connect does
+/// first. It reads no secret, and the proposals stay empty: the tray icon
+/// asks so where no agent answers, and gets the proposals from a run of
+/// the program ([`crate::tray::snapshot::check`]).
+pub async fn observe_manifest(base_url: &str) -> Observation {
     let unreachable = Observation::unreachable(base_url);
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
@@ -112,7 +126,6 @@ pub async fn observe(home: &Path, base_url: &str) -> Observation {
                     .collect(),
             ),
             sign_in: manifest.cli_grant,
-            proposals: proposals(home, base_url).await,
             ..unreachable
         },
         Err(ManifestError::Remote(_)) => unreachable,
@@ -126,6 +139,40 @@ pub async fn observe(home: &Path, base_url: &str) -> Observation {
             reachable: true,
             ..unreachable
         },
+    }
+}
+
+/// An ask for the proposals is in work. One that the credential store of
+/// the system holds (it can wait for the person) keeps its thread: no
+/// second one starts beside it.
+static ASKS_PROPOSALS: AtomicBool = AtomicBool::new(false);
+
+/// [`proposals`], for [`REQUEST_TIMEOUT`] at most, on a thread that may
+/// wait: the watch goes on when the credential store or the grant of a
+/// token does not answer. None then.
+async fn proposals_in_time(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
+    if ASKS_PROPOSALS.swap(true, Ordering::AcqRel) {
+        tracing::debug!("an earlier ask for the Nocturne proposals did not end yet");
+        return Vec::new();
+    }
+    let runtime = tokio::runtime::Handle::current();
+    let (home, base_url) = (home.to_owned(), base_url.to_owned());
+    let asked = tokio::task::spawn_blocking(move || {
+        let found = runtime.block_on(proposals(&home, &base_url));
+        ASKS_PROPOSALS.store(false, Ordering::Release);
+        found
+    });
+    match tokio::time::timeout(REQUEST_TIMEOUT, asked).await {
+        Ok(Ok(found)) => found,
+        Ok(Err(error)) => {
+            ASKS_PROPOSALS.store(false, Ordering::Release);
+            tracing::warn!(%error, "the ask for the Nocturne proposals ended early");
+            Vec::new()
+        }
+        Err(_) => {
+            tracing::warn!("the ask for the Nocturne proposals took too long");
+            Vec::new()
+        }
     }
 }
 

@@ -13,7 +13,12 @@
 //!   manifest and the person's Nocturne proposals, about once a minute, which
 //!   the tray icon reads from the local API ([`crate::agent::api`]).
 //! - The proposals of Nocturne that wait for this computer
-//!   ([`crate::nocturne::watch_in_agent`]), applied as they come.
+//!   ([`crate::nocturne::watch_in_agent`]), applied as they come. An update
+//!   and the end of the agent wait for an apply that is in work.
+//!
+//!   These two run only in the agent that answers the local API. A second
+//!   `archestra background` of the same user does not get it, and leaves
+//!   both to the first.
 //! - The update of the program ([`crate::update::auto_update_loop`]): it
 //!   asks Archestra for its program at the start and then about every
 //!   three minutes ([`crate::update::CHECK_INTERVAL`], with jitter), and
@@ -36,7 +41,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tracing::{error, info};
@@ -49,6 +54,10 @@ const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// The wait after the MCP bridge stopped with an error, before it starts
 /// again.
 const RESTART_DELAY: Duration = Duration::from_secs(60);
+/// How long the agent that was asked to stop lets an apply of a Nocturne
+/// proposal end, with its report. Below the time that launchd gives a job
+/// to stop.
+const APPLY_END_WAIT: Duration = Duration::from_secs(10);
 
 /// The options of `archestra background`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -121,18 +130,56 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
         info!("this copy of the program is not the installed one: it does not update itself");
     }
     // What the agent finds at the current Archestra, and its local API,
-    // where the tray icon reads it.
+    // where the tray icon reads it. Without the API (another agent of this
+    // user answers there) this one watches nothing: the tray icon could not
+    // read it, and one process waits for the Nocturne proposals.
     let watch = Arc::new(crate::agent::watch::Watch::default());
-    if let Err(error) = crate::agent::api::serve(&home, Arc::clone(&watch)) {
-        tracing::warn!(%error, "the local API of the agent does not run");
-    }
+    let api_runs = match crate::agent::api::serve(&home, Arc::clone(&watch)) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "the local API of the agent does not run");
+            false
+        }
+    };
+    // An apply of a Nocturne proposal that is in work, with its report.
+    let applying = AtomicUsize::new(0);
     runtime.block_on(async {
+        let archestra = async {
+            if api_runs {
+                crate::agent::watch::run(&home, Arc::clone(&watch)).await;
+            }
+            std::future::pending::<()>().await
+        };
+        let nocturne = async {
+            if api_runs {
+                crate::nocturne::watch_in_agent(&home, &applying, || watch.ask_again()).await;
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::pin!(nocturne);
+        let busy = [in_flight.as_ref(), &applying];
         tokio::select! {
-            () = update::auto_update_loop(auto_update.as_ref(), &in_flight) => {}
+            () = update::auto_update_loop(auto_update.as_ref(), &busy) => {}
             () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
-            () = crate::agent::watch::run(&home, Arc::clone(&watch)) => {}
-            () = crate::nocturne::watch_in_agent(&home, || watch.ask_again()) => {}
+            () = archestra => {}
+            () = &mut nocturne => {}
             () = shutdown.wait() => info!("stopping"),
+        }
+        // An apply that is in work ends first, with its report: a change
+        // that Archestra does not know of would be written again.
+        if applying.load(Ordering::Relaxed) > 0 {
+            let ended = async {
+                while applying.load(Ordering::Relaxed) > 0 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::select! {
+                () = &mut nocturne => {}
+                () = ended => {}
+                () = tokio::time::sleep(APPLY_END_WAIT) => {
+                    tracing::warn!("an apply of a Nocturne proposal did not end in time");
+                }
+            }
         }
     });
     #[cfg(any(target_os = "linux", windows))]

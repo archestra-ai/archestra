@@ -281,6 +281,25 @@ fn outdated(running: Option<&str>, to_start: Option<&str>) -> bool {
     }
 }
 
+/// A tray icon runs, and from another program than this process: after an
+/// update, the one from before it, until it starts again from the new
+/// program. A tray icon of before `tray.program` is one too. `false` when
+/// this process cannot read its own program.
+pub fn runs_another_program(home: &Path) -> bool {
+    if !is_running(home).unwrap_or(false) {
+        return false;
+    }
+    let running = fs::read_to_string(layout::tray_program_path(home)).ok();
+    match (
+        running.as_deref().map(str::trim),
+        crate::program::own_sha256(),
+    ) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(running), Some(own)) => running != own,
+    }
+}
+
 /// The folder of the tray icon, private to the user: the socket of the
 /// hand-over is in it.
 pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
@@ -361,6 +380,26 @@ fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tray icon that runs from another program than this process is
+    /// one from before an update; none that runs is none.
+    #[test]
+    fn a_tray_icon_of_another_program_is_known_by_its_record() {
+        let home = tempfile::tempdir().expect("home");
+        assert!(!runs_another_program(home.path()), "no tray icon runs");
+
+        let _lock = TrayLock::acquire(home.path(), Duration::ZERO)
+            .expect("acquire")
+            .expect("free");
+        // The record of this process: the same program.
+        assert!(!runs_another_program(home.path()));
+
+        fs::write(layout::tray_program_path(home.path()), "0000").expect("write");
+        assert!(runs_another_program(home.path()));
+        // A tray icon of before the record.
+        fs::remove_file(layout::tray_program_path(home.path())).expect("remove");
+        assert!(runs_another_program(home.path()));
+    }
 
     #[test]
     fn one_tray_icon_for_each_user() {

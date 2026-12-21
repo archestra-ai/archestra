@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -558,8 +558,8 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
         loop {
-            let (check, wait) =
-                super::look(&shared.home, current_base_url(&shared.home).as_deref());
+            let base_url = current_base_url(&shared.home);
+            let (check, wait) = super::look(&shared.home, base_url.as_deref());
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
@@ -596,7 +596,7 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
             let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
-            *lock(&shared.check) = check;
+            *lock(&shared.check) = check.clone();
             if restarting {
                 DispatchQueue::main().exec_async(restart);
             }
@@ -604,13 +604,17 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
-                    asked_apps = None;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(
+                &shared.home,
+                &woken,
+                wait,
+                base_url.as_deref(),
+                check.as_ref(),
+            ) {
+                super::Waited::Woken => asked_apps = None,
+                super::Waited::Due => {}
+                super::Waited::Ended => return,
             }
         }
     });

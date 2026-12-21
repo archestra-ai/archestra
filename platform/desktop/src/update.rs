@@ -1010,9 +1010,11 @@ pub fn jittered(wait: Duration, chance: f64) -> Duration {
 
 /// Checks for a new program now and then about each `interval`, and installs it
 /// when Archestra allows it. It does not return. With no `auto_update` it
-/// does nothing. `in_flight`: the tool calls of the MCP bridge that are in
-/// work; an update waits for none.
-pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &AtomicUsize) {
+/// does nothing. `busy`: the counts of the work that an install would cut
+/// off, as the tool calls of the MCP bridge that are in work and an apply
+/// of a Nocturne proposal. An update waits until all are zero, before its
+/// download and again before its install.
+pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, busy: &[&AtomicUsize]) {
     let Some(auto_update) = auto_update else {
         return std::future::pending().await;
     };
@@ -1024,7 +1026,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                 // schedule, in this run: no new start is needed.
                 let wanted = update.auto && try_due(home, &update.sha256, auto_update.retry_waits);
                 if wanted {
-                    wait_until_idle(in_flight).await;
+                    wait_until_idle(busy).await;
                     match UpdateLock::try_acquire(home) {
                         // The tray icon or `archestra update` updates now.
                         Ok(None) => info!("another update is in work"),
@@ -1044,24 +1046,32 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                                 remove_downloaded_program(home);
                                 info!("the Archestra of the update changed during the download");
                             }
-                            Ok(downloaded) => match install(auto_update, &update, &downloaded) {
-                                Ok(()) => {
-                                    // The install takes the lock over
-                                    // (`archestra install` holds it until
-                                    // it ends): let go of it now.
-                                    drop(lock);
-                                    info!(
-                                        version = update.version.as_deref().unwrap_or("unknown"),
-                                        "the new program installs itself; this archestra ends soon"
-                                    );
+                            Ok(downloaded) => {
+                                // The download may have been long: work
+                                // that started meanwhile ends first, as the
+                                // install stops this process.
+                                wait_until_idle(busy).await;
+                                match install(auto_update, &update, &downloaded) {
+                                    Ok(()) => {
+                                        // The install takes the lock over
+                                        // (`archestra install` holds it
+                                        // until it ends): let go of it now.
+                                        drop(lock);
+                                        info!(
+                                            version =
+                                                update.version.as_deref().unwrap_or("unknown"),
+                                            "the new program installs itself; this archestra ends soon"
+                                        );
+                                    }
+                                    Err(error) => {
+                                        // Its install did not start: no one
+                                        // runs from the download, so it
+                                        // goes.
+                                        remove_downloaded_program(home);
+                                        warn!(%error, "the update of the program failed");
+                                    }
                                 }
-                                Err(error) => {
-                                    // Its install did not start: no one
-                                    // runs from the download, so it goes.
-                                    remove_downloaded_program(home);
-                                    warn!(%error, "the update of the program failed");
-                                }
-                            },
+                            }
                             Err(error) => warn!(%error, "the update of the program failed"),
                         },
                     }
@@ -1116,9 +1126,11 @@ pub fn trusted_source(home: &Path, base_url: &str) -> bool {
             .is_some_and(|context| context.is_linked(home) && same(&context.base_url))
 }
 
-async fn wait_until_idle(in_flight: &AtomicUsize) {
+async fn wait_until_idle(busy: &[&AtomicUsize]) {
     let deadline = tokio::time::Instant::now() + IDLE_WAIT_MAX;
-    while in_flight.load(Ordering::Relaxed) > 0 && tokio::time::Instant::now() < deadline {
+    while busy.iter().any(|count| count.load(Ordering::Relaxed) > 0)
+        && tokio::time::Instant::now() < deadline
+    {
         tokio::time::sleep(IDLE_CHECK_INTERVAL).await;
     }
 }

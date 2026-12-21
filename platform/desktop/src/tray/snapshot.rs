@@ -13,7 +13,9 @@ use super::model::{
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
-use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT, observe};
+use crate::agent::watch::{
+    CONNECT_TIMEOUT, Observation, ObservedProposal, REQUEST_TIMEOUT, observe_manifest,
+};
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
@@ -70,9 +72,10 @@ pub struct Check {
     pub proposals: Vec<ProposalLine>,
 }
 
-/// Asks the Archestra at `base_url` itself, as the agent does
-/// ([`crate::agent::watch::observe`]): only where no agent answers the
-/// local API, such as the agent of an older program.
+/// Asks the Archestra at `base_url` itself, for its manifest
+/// ([`observe_manifest`]): only where no agent answers the local API, such
+/// as the agent of an older program. The proposals come from a run of the
+/// program ([`proposals`]): the tray icon reads no secret.
 pub fn check(home: &Path, base_url: &str) -> Check {
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -80,7 +83,45 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     else {
         return check_of(home, &Observation::unreachable(base_url));
     };
-    check_of(home, &runtime.block_on(observe(home, base_url)))
+    let mut observation = runtime.block_on(observe_manifest(base_url));
+    if observation.apps.is_some() {
+        observation.proposals = proposals(home, base_url);
+    }
+    check_of(home, &observation)
+}
+
+/// The person's personal Nocturne proposals not applied yet, for the menu:
+/// none when this computer is not signed in or the ask fails. It never
+/// signs in: `archestra nocturne list` does. Those whose Apply button was
+/// clicked are applied by [`super::nocturne_watch`], not here. The ask
+/// carries the device key, which is in the credential store of the system:
+/// `archestra nocturne tray-list` asks, as the tray icon reads no secret.
+fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
+    let signed_in = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(base_url).cloned())
+        .and_then(|context| crate::sessions::api::Api::new(home, &context).ok())
+        .is_some_and(|api| api.is_signed_in());
+    if !signed_in {
+        return Vec::new();
+    }
+    // The program of the tests is the test harness: it runs no command.
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let program = super::child::ChildProgram::new(super::program_to_start(home));
+    let ran = super::actions::Program::run(
+        &program,
+        &["nocturne".to_owned(), "tray-list".to_owned()],
+        &super::actions::Cancel::after(REQUEST_TIMEOUT),
+    );
+    ran.lines
+        .iter()
+        .rev()
+        .filter(|line| !line.error)
+        .find_map(|line| serde_json::from_str::<Vec<ObservedProposal>>(&line.text).ok())
+        .unwrap_or_default()
 }
 
 /// What the menu takes from what the agent, or the tray icon itself, found

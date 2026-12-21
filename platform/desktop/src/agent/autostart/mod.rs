@@ -156,7 +156,9 @@ fn started_pinned(home: &Path) -> Option<PathBuf> {
     std::fs::read_to_string(crate::layout::bridge_started_config_path(home))
         .ok()
         .map(|text| PathBuf::from(text.trim_end_matches(['\r', '\n'])))
-        .filter(|path| !path.as_os_str().is_empty())
+        // A file that is gone pins nothing: the MCP bridge follows the
+        // contexts again.
+        .filter(|path| path.is_file())
 }
 
 /// Keeps the pinned config file of a start for the starts after it; a
@@ -734,6 +736,9 @@ mod tests {
         assert_eq!(started_pinned(home.path()), None);
         let custom = home.path().join("custom.yaml");
         remember_pinned(home.path(), Some(&custom));
+        // Not there: no pin.
+        assert_eq!(started_pinned(home.path()), None);
+        std::fs::write(&custom, "").expect("config");
         assert_eq!(started_pinned(home.path()), Some(custom));
         remember_pinned(home.path(), None);
         assert_eq!(started_pinned(home.path()), None);

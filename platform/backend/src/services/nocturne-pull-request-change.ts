@@ -71,8 +71,8 @@ export interface NocturneChangedFile extends NocturneBaseFile {
  * end. An edit whose `old` text is no longer exactly once in the file adds
  * what is new in it at the end, unless the file has that already; those
  * edits are returned by number, from 1. What goes at the end may grow the
- * file no more than its `fit` allowed (null for edits fit before budgets
- * were in tokens): more fails the file.
+ * file no more than its `fit` allowed (no limit for a file no agent loads,
+ * or for edits fit before budgets were in tokens): more fails the file.
  *
  * @internal exported for tests
  */
@@ -86,13 +86,11 @@ export function applyEdits(params: {
   if (edits.length === 0) {
     throw new NocturneSinkError(`The proposal has no edits for ${path}.`);
   }
+  const allowed = fit?.allowed_growth_tokens ?? null;
   const outcome = nocturneCore.applyEdits({
     file,
     edits: edits.map(wireEdit),
-    limit: fit && {
-      allowed_growth_tokens: fit.allowed_growth_tokens,
-      context_cap_tokens: fit.context_cap_tokens,
-    },
+    limit: allowed === null ? null : { allowed_growth_tokens: allowed },
   });
   if ("rejected" in outcome) {
     const { rejected } = outcome;

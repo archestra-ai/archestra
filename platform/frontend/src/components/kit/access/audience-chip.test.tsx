@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
-import { AudienceChip } from "@/components/audience-chip";
+import { AudienceChip } from "@/components/kit/access/audience-chip";
 
 describe("AudienceChip", () => {
   test("names the owner in the same chip as the audience", () => {

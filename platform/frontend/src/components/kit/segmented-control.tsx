@@ -43,6 +43,7 @@ function SegmentedControl<T extends string>({
 }) {
   return (
     <RadioGroupPrimitive.Root
+      data-kit
       data-slot="segmented-control"
       value={value}
       onValueChange={(next) => onValueChange(next as T)}

@@ -20,6 +20,7 @@ import {
   FilePreviewDialog,
   type PreviewableDocument,
 } from "@/components/files/file-preview-dialog";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button, PlainButton } from "@/components/kit/button";
 import { ConfirmDialog } from "@/components/kit/dialog";
 import { EmptyCard } from "@/components/kit/empty-card";
@@ -52,7 +53,6 @@ import { LabelTags } from "@/components/label-tags";
 import { useAccessFilterCategories } from "@/components/list-filters/access-filter";
 import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { RESOURCE_ACCESS_FILTER_PARAMS } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useScopeFilterParams } from "@/components/resource-scope-filter";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";

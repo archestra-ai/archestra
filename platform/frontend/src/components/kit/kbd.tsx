@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils/tailwind";
 function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
   return (
     <kbd
+      data-kit
       data-slot="kbd"
       className={cn(
         "inline-flex h-5 min-w-5 items-center justify-center rounded-sm border bg-muted px-1 font-sans text-xs text-muted-foreground",

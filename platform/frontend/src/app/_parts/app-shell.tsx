@@ -53,6 +53,7 @@ import { cn } from "@/lib/utils/tailwind";
 import { AuthSurfaceFrame } from "./auth-surface-frame";
 import { MaintenanceModeOverlay } from "./maintenance-mode-overlay";
 import { McpDeploymentStatusFeed } from "./mcp-deployment-status-feed";
+import { NotKitMarker } from "./not-kit-marker";
 import { AppSidebar } from "./sidebar";
 import {
   SidebarResizeHandle,
@@ -225,6 +226,7 @@ function AppShellSurface({
           />
           <MaintenanceModeOverlay />
           <DevFeedbackLauncher />
+          <NotKitMarker />
           {/* MAIN_CONTENT_ID + tabIndex={-1} make this the "skip to main
               content" target (WCAG 2.4.1 Bypass Blocks), so activating that
               link moves keyboard focus past the sidebar navigation and into

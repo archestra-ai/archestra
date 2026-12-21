@@ -32,6 +32,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
@@ -47,7 +48,6 @@ import {
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
 import { RESOURCE_ACCESS_PARAM } from "@/components/resource-access-params";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ActiveFilterBadges,
   ResourceDeletedStatusFilter,

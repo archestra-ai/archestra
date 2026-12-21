@@ -26,8 +26,8 @@ import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
 import { AdvancedSection } from "@/components/advanced-section";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { ExternalDocsLink } from "@/components/external-docs-link";
+import { ResourcePermissions } from "@/components/kit/access/resource-permissions";
 import Link from "@/components/link";
-import { ResourcePermissions } from "@/components/resource-permissions";
 import { RoleAssignmentBlockedNotice } from "@/components/role-assignment-blocked-notice";
 import { TabbedDialogShell } from "@/components/tabbed-dialog-shell";
 import { TableRowActions } from "@/components/table-row-actions";
@@ -450,10 +450,7 @@ export function TeamManagementDialog(props: TeamManagementDialogProps) {
         <ResourcePermissions
           resource="team"
           scope={team.id}
-          embedded
-          standalone
           title="Who can manage this team"
-          description="Being a member does not let someone edit or delete the team."
         />
       )}
       {(activeSection === "team" || activeSection === "members") && (

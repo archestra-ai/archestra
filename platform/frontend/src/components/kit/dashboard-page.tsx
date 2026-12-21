@@ -99,6 +99,7 @@ function DashboardPage({
         }
       />
       <div
+        data-kit
         data-slot="dashboard"
         aria-busy={busy || undefined}
         className="@container/dashboard mx-auto flex w-full max-w-[92rem] min-w-0 flex-col gap-6 px-4 pt-8 pb-12"
@@ -134,6 +135,7 @@ function Tile({ tile }: { tile: DashboardTile }) {
   const { label, value, change, pending } = tile;
   return (
     <div
+      data-kit
       data-slot="dashboard-tile"
       className="flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-4"
     >

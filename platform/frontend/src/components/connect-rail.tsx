@@ -3,7 +3,7 @@
 import { Check, Plus } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { TerminalBlock } from "@/app/connection/terminal-block";
-import { SettingsLink } from "@/components/settings-link";
+import { SettingsLink } from "@/components/kit/settings-link";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {

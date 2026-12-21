@@ -27,6 +27,7 @@ function Progress({
       aria-valuenow={value}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
+      data-kit
       data-slot="progress"
       className={cn(
         "h-1 w-full overflow-hidden rounded-full bg-muted",
@@ -63,6 +64,7 @@ function Meter({
   const text = label ?? `${Math.round(percent)}%`;
   return (
     <div
+      data-kit
       data-slot="meter"
       className={cn(
         "flex min-w-0",

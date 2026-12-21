@@ -39,7 +39,7 @@ import {
 import { ResizableRightPanel } from "@/components/chat/resizable-right-panel";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 import { SelectableFileList } from "@/components/chat/selectable-file-list";
-import { CreatedByCell, creatorLabel } from "@/components/created-by-cell";
+import { CreatedByCell } from "@/components/created-by-cell";
 import { FileDropZone } from "@/components/files/file-drop-zone";
 import { FormDialog } from "@/components/form-dialog";
 import { KebabItem } from "@/components/kebab-item";
@@ -70,6 +70,7 @@ import { getFilePreviewKind } from "@/lib/chat/file-preview-kind";
 import { setPendingChatHandoffFiles } from "@/lib/chat/pending-chat-handoff-files";
 import { setPendingProjectChatHandoff } from "@/lib/chat/pending-project-chat-handoff";
 import { useFileDeletion } from "@/lib/chat/use-file-deletion";
+import { creatorLabel } from "@/lib/creator-label";
 import { useDialogFlagUrlParam } from "@/lib/hooks/use-dialog-url-param";
 import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useIsMobile } from "@/lib/hooks/use-mobile";

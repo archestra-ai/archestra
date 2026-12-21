@@ -81,6 +81,7 @@ function Field({
   return (
     <FieldContext.Provider value={{ id, describedBy, invalid }}>
       <div
+        data-kit
         data-slot="field"
         data-invalid={invalid || undefined}
         className={cn("group/field grid gap-2", className)}
@@ -101,6 +102,7 @@ function Field({
         {hasHint && (
           <p
             id={hintId}
+            data-kit
             data-slot="field-hint"
             className="text-xs text-muted-foreground"
           >
@@ -111,6 +113,7 @@ function Field({
         {invalid && (
           <p
             id={errorId}
+            data-kit
             data-slot="field-error"
             className="text-xs text-destructive"
           >
@@ -157,6 +160,7 @@ function Label({
 }: React.ComponentProps<typeof LabelPrimitive.Root>) {
   return (
     <LabelPrimitive.Root
+      data-kit
       data-slot="label"
       className={cn(
         "flex items-center gap-2 text-sm leading-none font-medium peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
@@ -233,6 +237,7 @@ function Input({
   if (prefix == null && suffix == null) {
     return (
       <input
+        data-kit
         data-slot="input"
         className={cn(
           controlBase,
@@ -248,6 +253,7 @@ function Input({
   }
   return (
     <div
+      data-kit
       data-slot="input-group"
       className={cn(
         "flex h-8 w-full min-w-0 items-center rounded-md border border-input bg-transparent text-sm transition-[color,box-shadow] dark:bg-input/30",
@@ -259,6 +265,7 @@ function Input({
     >
       {prefix != null && (
         <span
+          data-kit
           data-slot="input-prefix"
           className="shrink-0 pl-3 whitespace-nowrap text-muted-foreground select-none"
         >
@@ -266,6 +273,7 @@ function Input({
         </span>
       )}
       <input
+        data-kit
         data-slot="input"
         className={cn(
           "h-full w-full min-w-0 bg-transparent py-1 outline-none placeholder:text-placeholder disabled:pointer-events-none",
@@ -279,6 +287,7 @@ function Input({
       />
       {suffix != null && (
         <span
+          data-kit
           data-slot="input-suffix"
           className="shrink-0 pr-3 whitespace-nowrap text-muted-foreground select-none"
         >
@@ -309,6 +318,7 @@ function Textarea({
   });
   return (
     <textarea
+      data-kit
       data-slot="textarea"
       className={cn(
         controlBase,

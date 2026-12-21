@@ -19,6 +19,7 @@ import {
   ENVIRONMENT_SECTION_PARAM,
 } from "@/app/mcp/registry/_parts/environment-edit-link";
 import { formatPolicySummary } from "@/app/mcp/registry/_parts/environment-policy-summary";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { Button } from "@/components/kit/button";
 import { Chip } from "@/components/kit/chip";
 import { ConfirmDialog } from "@/components/kit/dialog";
@@ -57,7 +58,6 @@ import { Truncate } from "@/components/kit/truncate";
 import Link from "@/components/link";
 import { useLabelsFilterCategory } from "@/components/list-filters/labels-filter";
 import { EGRESS_MODE_LABELS } from "@/components/network-policy-fields";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { reportBulkOutcome } from "@/lib/bulk-action";
 import { useFeature } from "@/lib/config/config.query";

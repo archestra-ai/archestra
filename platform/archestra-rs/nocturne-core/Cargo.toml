@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde = { version = "1", features = ["derive"] }
 # A probability read from the host's JSON is the number the host wrote: thresholds compare it.
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -2407,3 +2407,7 @@ mod operations_of_a_deployment;
 /// One part of an app: `--part` turns it off and on, and what keeps it off.
 #[path = "connect_parts.rs"]
 mod parts_of_an_app;
+
+/// Claude Desktop: its Claude sign-in is kept across disconnects.
+#[path = "connect_desktop.rs"]
+mod claude_desktop;

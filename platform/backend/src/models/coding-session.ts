@@ -181,6 +181,29 @@ class CodingSessionModel {
   }
 
   /**
+   * How many of the person's sessions, with their transcript, first arrived
+   * after the organization's newest nocturne run was started: all of them
+   * before the first run.
+   */
+  static async countNewSinceLastRun(owner: Owner): Promise<number> {
+    const result = await db.execute<{ n: number }>(sql`
+      select count(*)::int as n
+      from ${schema.codingSessionsTable} cs
+      where cs.organization_id = ${owner.organizationId}
+        and cs.user_id = ${owner.userId}
+        and cs.created_at > coalesce((
+          select max(r.created_at) from ${schema.nocturneRunsTable} r
+          where r.organization_id = ${owner.organizationId}
+        ), '-infinity'::timestamp)
+        and exists (
+          select 1 from ${schema.codingSessionFilesTable} f
+          where f.coding_session_id = cs.id
+            and f.path = cs.session_id || '.jsonl'
+        )`);
+    return result.rows[0]?.n ?? 0;
+  }
+
+  /**
    * The sessions a nocturne run reviews: each person's newest `limit` (all
    * when `limit` is null) whose transcript arrived, newest first.
    */

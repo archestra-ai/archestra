@@ -209,7 +209,7 @@
     },
     {
       "id": "chatgpt.skills",
-      "part": "skills",
+      "part": "tools",
       "type": "note",
       "level": "ok",
       "text": "Your shared skills come with the \"acme-extensions\" plugin."
@@ -219,15 +219,11 @@
     "parts": [
       {
         "name": "Tools",
-        "detail": "Added as \"prod_gateway\""
+        "detail": "Added as \"prod_gateway\", with your shared skills"
       },
       {
         "name": "LLM proxy",
         "detail": "ChatGPT's local conversations now use the Archestra LLM proxy with a virtual key made for you"
-      },
-      {
-        "name": "Skills",
-        "detail": "Installed with the \"acme-extensions\" plugin"
       }
     ],
     "signIn": {

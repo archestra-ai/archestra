@@ -161,6 +161,17 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
       JSON.stringify({ version: "0.5.13" }),
     );
     expect(await plans()).toEqual(withPlan);
+    // ChatGPT's plan is for macOS: on Windows the app may run Codex in WSL.
+    const windows = await ctx.app.inject({
+      url: "/api/archestra-cli/connect-manifest?platform=windows",
+      headers: { "user-agent": "archestra/0.5.13" },
+    });
+    expect(
+      windows
+        .json()
+        .apps.filter((app: { hasPlan: boolean }) => app.hasPlan)
+        .map((app: { id: string }) => app.id),
+    ).toEqual(["claude-code", "codex"]);
   });
 
   test("lists the Macs it serves the app for: none for a release from before the app", async () => {

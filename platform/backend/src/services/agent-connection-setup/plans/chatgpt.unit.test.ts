@@ -76,7 +76,8 @@ describe("buildChatGptPlan", () => {
       ["chatgpt.plugin", "command", "tools"],
       ["chatgpt.plugin.approvals", "tomlSet", "tools"],
       ["chatgpt.plugin.notice", "note", "tools"],
-      ["chatgpt.skills", "note", "skills"],
+      // The skills are in the plugin, which is the Tools part.
+      ["chatgpt.skills", "note", "tools"],
     ]);
     expect(built.needsGit).toBe(true);
     expect(built).toMatchObject({ format: 1, clientId: "chatgpt" });
@@ -249,16 +250,17 @@ describe("buildChatGptPlan", () => {
 
   test("the ending names the parts, signs in with codex, and says to restart the app", () => {
     const { ending } = plan(context());
+    // The skills come and go with the plugin, which is the Tools part:
+    // they have no line of their own to stay when Tools is turned off.
     expect(ending.parts).toEqual([
-      { name: "Tools", detail: 'Added as "prod_gateway"' },
+      {
+        name: "Tools",
+        detail: 'Added as "prod_gateway", with your shared skills',
+      },
       {
         name: "LLM proxy",
         detail:
           "ChatGPT's local conversations now use the Archestra LLM proxy with a virtual key made for you",
-      },
-      {
-        name: "Skills",
-        detail: 'Installed with the "acme-extensions" plugin',
       },
     ]);
     expect(ending.signIn).toEqual({
@@ -345,7 +347,7 @@ describe("buildChatGptPlan", () => {
       ["chatgpt.proxy.code-mode", "proxy"],
       ["chatgpt.marketplace", "tools"],
       ["chatgpt.plugin", "tools"],
-      ["chatgpt.skills", "skills"],
+      ["chatgpt.skills", "tools"],
     ]);
     // The table has the plugin's server name, so Codex uses it in place of
     // the plugin's gateway.

@@ -25,7 +25,7 @@ use crate::connect::legacy::{self, LegacySetup};
 use crate::connect::manifest::{self, Manifest, ManifestApp};
 use crate::connect::paths::Environment;
 use crate::connect::plan::{AppSpec, Ending, PROGRAM_VERSION, Part, Plan, parts_named};
-use crate::connect::progress::Progress;
+use crate::connect::progress::{Line, Progress};
 use crate::connect::receipt::{self, PartStatus, Receipt, SignInStatus};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote, RemoteError};
@@ -922,6 +922,7 @@ fn every_unconnected(
         })
         .map(|row| row.app.id.clone())
         .collect();
+    let ids = one_of_shared_settings(ids, rows);
     if ids.is_empty() {
         // A paragraph of its own: the tray icon shows the last one, and the
         // line of the search before it is no part of it.
@@ -953,6 +954,30 @@ fn every_unconnected(
     Some(ids)
 }
 
+/// Of two clients whose setups change the same settings
+/// ([`apps::shares_settings_with`]: Codex and ChatGPT), a run for several
+/// clients connects one: the one that is set up already, else the first of
+/// the list. Only a connect of a client by its name replaces the setup of
+/// the other.
+fn one_of_shared_settings(ids: Vec<String>, rows: &[Row<'_>]) -> Vec<String> {
+    let set_up = |id: &str| {
+        rows.iter()
+            .any(|row| row.app.id == id && (row.receipt.is_some() || row.legacy.is_some()))
+    };
+    let place = |id: &str| ids.iter().position(|listed| listed == id);
+    ids.iter()
+        .filter(|id| {
+            let Some(other) = apps::shares_settings_with(id) else {
+                return true;
+            };
+            set_up(id)
+                || (!set_up(other.id)
+                    && place(other.id).is_none_or(|first| Some(first) > place(id)))
+        })
+        .cloned()
+        .collect()
+}
+
 /// The clients of `archestra login`: every client on this computer that the
 /// deployment can set up, connected or not.
 fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, Stop> {
@@ -961,6 +986,7 @@ fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, 
         .filter(|row| row.status.can_connect())
         .map(|row| row.app.id.clone())
         .collect();
+    let ids = one_of_shared_settings(ids, rows);
     if ids.is_empty() {
         let mut text = format!(
             "archestra found no app on this computer that it can connect to {deployment}. Install Claude Code, then run `archestra login` again."
@@ -1396,6 +1422,9 @@ enum Status {
     /// The app is gone from this computer, and its setup (a receipt) is
     /// still here: `archestra disconnect` takes it off.
     AppRemoved,
+    /// The app is here, and the command that its setup runs is not: a
+    /// ChatGPT that carries no Codex, on a computer with no Codex.
+    NeedsCommand,
     /// The deployment sets the app up on the Connect page only.
     ConnectPageOnly,
     /// This program is too old for the app's setup, or does not know the
@@ -1418,6 +1447,7 @@ impl Status {
             Self::Elsewhere { .. } => "connected_elsewhere",
             Self::ElsewhereUnknown => "connected_unknown",
             Self::NotFound => "not_found",
+            Self::NeedsCommand => "needs_command",
             Self::AppRemoved => "app_removed",
             Self::ConnectPageOnly => "connect_page_only",
             Self::NeedsNewerProgram => "needs_newer_program",
@@ -1496,6 +1526,7 @@ impl Row<'_> {
                 )
             }
             Status::NotFound => "Not found".to_owned(),
+            Status::NeedsCommand => "Needs Codex".to_owned(),
             Status::AppRemoved => APP_REMOVED.to_owned(),
             Status::ConnectPageOnly => "Set it up on the Connect page".to_owned(),
             Status::NeedsNewerProgram => "Needs a newer archestra".to_owned(),
@@ -1631,6 +1662,12 @@ fn scan<'m>(
                 Status::NeedsNewerProgram
             } else if !app.has_plan {
                 Status::ConnectPageOnly
+            } else if receipt.is_none()
+                && apps::find(&app.id).is_some_and(|known| {
+                    known.desktop.is_some() && !known.command_found(env, runner)
+                })
+            {
+                Status::NeedsCommand
             } else if let Some(reason) = unreadable {
                 Status::Unreadable { reason }
             } else {
@@ -1680,6 +1717,36 @@ fn receipt_status(
     } else {
         Status::Connected
     }
+}
+
+/// Takes the setup of `other` off this computer for good, before a connect
+/// of `label`, whose setup changes the same settings
+/// ([`apps::shares_settings_with`]). A run that fails later does not put
+/// it back: the tray icon connects that app again where it waits.
+fn make_room(other: &'static apps::App, label: &str, engine: &Engine<'_>) -> Result<(), String> {
+    let stays = |reason: &str| {
+        format!(
+            "{} uses the same settings as {label}, and its setup could not be removed: {reason} Run `archestra disconnect {}`, then try again.",
+            other.label, other.id
+        )
+    };
+    // A setup from before receipts comes off by what it left in the files.
+    let adopted = match receipt::load(engine.env.home(), other.id) {
+        Ok(None) => legacy::find(other.id, engine.env).map(|setup| setup.entries),
+        _ => None,
+    };
+    let removed = removal::forget_app(
+        engine,
+        other.spec(),
+        adopted,
+        RevokeWait::COMMAND,
+        &mut || {},
+    )
+    .map_err(|error| stays(&format!("{error}.")))?;
+    if removed.outcome.receipt.is_some() || !removed.outcome.left_behind.is_empty() {
+        return Err(stays("some of it stays."));
+    }
+    Ok(())
 }
 
 /// The status of a setup an earlier version wrote: of this deployment it is
@@ -1739,6 +1806,13 @@ fn other_lines(rows: &[Row<'_>]) -> Vec<String> {
     let not_found = labels(|status| *status == Status::NotFound);
     if !not_found.is_empty() {
         lines.push(format!("  Not found: {}", not_found.join(", ")));
+    }
+    let no_command = labels(|status| *status == Status::NeedsCommand);
+    if !no_command.is_empty() {
+        lines.push(format!(
+            "  Need Codex on this computer: {}",
+            no_command.join(", ")
+        ));
     }
     let removed = labels(|status| *status == Status::AppRemoved);
     if !removed.is_empty() {
@@ -1913,6 +1987,9 @@ fn named<'r, 'm>(
         }
         Status::AppRemoved => Err(failed(format!(
             "archestra did not find {label} on this computer, and its Archestra setup is still here. Run `archestra disconnect {id}` to remove the setup, or install {label} again and then connect it."
+        ))),
+        Status::NeedsCommand => Err(failed(format!(
+            "The setup of {label} runs Codex, and archestra did not find a Codex on this computer. Update {label}, or install Codex, then try again."
         ))),
         Status::ConnectPageOnly => Err(failed(format!(
             "archestra cannot set up {label} from the terminal yet. Use the Connect page for it: {}/connection",
@@ -2098,6 +2175,17 @@ fn apply(
     let Some(spec) = row.spec.clone() else {
         return Ended::Failed("this archestra does not know the app".to_owned());
     };
+    // Codex and ChatGPT change the same settings: the setup of the other
+    // goes first, for good, so that this one records what the person had.
+    if let Some(other) = apps::shared_settings_in_use(id, engine.env) {
+        if let Err(reason) = make_room(other, &row.app.label, engine) {
+            return Ended::Failed(reason);
+        }
+        engine.progress.line(Line::Info(format!(
+            "{} and {} use the same settings, so the setup of {} was removed first.",
+            row.app.label, other.label, other.label
+        )));
+    }
     let mut session = match engine.open(spec) {
         Ok(session) => session,
         Err(error) => return Ended::Failed(error.to_string()),
@@ -2680,6 +2768,7 @@ mod tests {
             (elsewhere, true, false),
             (Status::ElsewhereUnknown, true, false),
             (Status::NotFound, false, false),
+            (Status::NeedsCommand, false, false),
             (Status::AppRemoved, false, false),
             (Status::ConnectPageOnly, false, false),
             (Status::NeedsNewerProgram, false, false),

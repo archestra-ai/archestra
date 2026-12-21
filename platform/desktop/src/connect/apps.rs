@@ -246,6 +246,29 @@ pub fn find(id: &str) -> Option<&'static App> {
     APPS.iter().find(|app| app.id == id)
 }
 
+/// The app whose setup changes the same settings as the setup of `id`:
+/// the ChatGPT app runs Codex, and both read Codex's `config.toml` (the
+/// model provider, the gateway, the marketplace). Two setups there would
+/// each undo the other's keys, so one of the two is set up at a time: a
+/// connect of one takes the place of the other's setup, and nothing
+/// connects the second on its own.
+pub fn shares_settings_with(id: &str) -> Option<&'static App> {
+    match id {
+        "codex" => find("chatgpt"),
+        "chatgpt" => find("codex"),
+        _ => None,
+    }
+}
+
+/// Whether a setup of the app that shares the settings of `id` is on this
+/// computer: a receipt, or a setup from before receipts.
+pub fn shared_settings_in_use(id: &str, env: &Environment) -> Option<&'static App> {
+    shares_settings_with(id).filter(|other| {
+        !matches!(super::receipt::load(env.home(), other.id), Ok(None))
+            || super::legacy::find(other.id, env).is_some()
+    })
+}
+
 /// The version of app `id` on this computer, from `<command> --version`:
 /// the first `major.minor.patch` it prints. `None`: the app has no
 /// command, it is not on `PATH`, or it printed no version.
@@ -333,6 +356,38 @@ impl App {
             .flat_map(|apps| desktop.command_dirs.iter().map(move |rel| apps.join(rel)))
             .filter(|folder| folder.join(command).is_file())
             .collect()
+    }
+
+    /// Whether an app of the desktop is installed: the app itself, not a
+    /// folder of data that a removed app leaves behind. `true` for an app
+    /// that runs in a terminal, which its probes find by its command.
+    pub fn installed(&self, env: &Environment, runner: &dyn CommandRunner) -> bool {
+        let Some(desktop) = &self.desktop else {
+            return true;
+        };
+        let platform = approval::platform();
+        let own: Vec<manifest::Probe> = self
+            .detect
+            .iter()
+            .filter_map(|probe| match *probe {
+                Probe::App { rel, os } if os.contains(&platform) => {
+                    Some((manifest::APPLICATIONS_BASE, rel))
+                }
+                Probe::Home { rel, os }
+                    if os.contains(&platform) && rel.ends_with(desktop.windows_program) =>
+                {
+                    Some(("home", rel))
+                }
+                _ => None,
+            })
+            .map(|(base, rel)| manifest::Probe::Path {
+                path: ProbePath {
+                    base: base.to_owned(),
+                    rel: rel.to_owned(),
+                },
+            })
+            .collect();
+        manifest::any_found(&own, env, runner)
     }
 
     /// Whether the commands of the app's setup can run: the app has no
@@ -590,6 +645,24 @@ mod tests {
         // Codex is the person's own program: its setup looks on `PATH` only.
         assert_eq!(command_path("codex", &env), Some(own.into()));
         assert!(!find("codex").expect("Codex").command_found(&env, &runner));
+    }
+
+    #[test]
+    fn codex_and_chatgpt_share_their_settings_and_no_other_app_does() {
+        assert_eq!(
+            shares_settings_with("codex").map(|app| app.id),
+            Some("chatgpt")
+        );
+        assert_eq!(
+            shares_settings_with("chatgpt").map(|app| app.id),
+            Some("codex")
+        );
+        for app in APPS
+            .iter()
+            .filter(|app| !["codex", "chatgpt"].contains(&app.id))
+        {
+            assert!(shares_settings_with(app.id).is_none(), "{}", app.id);
+        }
     }
 
     #[test]

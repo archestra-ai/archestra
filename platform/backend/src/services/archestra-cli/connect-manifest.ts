@@ -4,6 +4,7 @@ import {
   CONNECT_APP_DETECT,
   CONNECT_APP_FOOTPRINT,
   CONNECT_APP_MIN_PROGRAM_VERSION,
+  CONNECT_APP_PLAN_PLATFORMS,
   CONNECT_APP_QUITS,
   CONNECT_FORMAT,
   CONNECT_MIN_PROGRAM_VERSION,
@@ -50,18 +51,20 @@ export async function buildConnectManifest(params: {
     servedProgramService.getAppTargets(),
   ]);
   const shown = organization?.connectionShownClientIds ?? null;
-  // A plan counts only for a program that can run it: the one that asks,
-  // or else the one this deployment serves. A tray icon connects every app
-  // with a plan on its own, and one too old for an app's plan would fail
-  // at each try; for it the app is one of the Connect page, as before the
-  // plan.
+  // A plan counts only for a program that can run it, on a system the plan
+  // is for: the program that asks, or else the one this deployment serves.
+  // A tray icon connects every app with a plan on its own, and one too old
+  // for an app's plan would fail at each try; for it the app is one of the
+  // Connect page, as before the plan.
   const version = params.callerVersion ?? programVersion;
   const runsPlan = (id: InstallerClientId) => {
     const minimum = CONNECT_APP_MIN_PROGRAM_VERSION[id];
+    const platforms = CONNECT_APP_PLAN_PLATFORMS[id];
     return (
-      minimum === undefined ||
-      version === null ||
-      programVersionAtLeast(version, minimum)
+      (platforms === undefined || platforms.includes(params.platform)) &&
+      (minimum === undefined ||
+        version === null ||
+        programVersionAtLeast(version, minimum))
     );
   };
   return {
@@ -130,10 +133,10 @@ export async function buildConnectContextFile(
 /**
  * The apps this deployment sets up with `archestra connect` from a page at
  * `origin`: it has the app's plan, serves a program at least as new as the
- * deployment and the plan need, and the program accepts the address. The
- * Connect page decides the same way (`connectsWithProgram`). The setup
- * documents give the program's commands for these apps, and today's text
- * for the others.
+ * deployment and the plan need, and the program accepts the address. An
+ * app whose plan is for some systems only is left out: the documents are
+ * the same for every system. The setup documents give the program's
+ * commands for these apps, and today's text for the others.
  */
 export async function programConnectApps(
   origin: string,
@@ -142,7 +145,9 @@ export async function programConnectApps(
   const programVersion = await servedProgramService.getVersion();
   return new Set(
     INSTALLER_CLIENT_IDS.filter((id) => {
-      const hasPlan = Boolean(CONNECT_PLAN_BUILDERS[id]);
+      const hasPlan =
+        Boolean(CONNECT_PLAN_BUILDERS[id]) &&
+        CONNECT_APP_PLAN_PLATFORMS[id] === undefined;
       const appMinimum = CONNECT_APP_MIN_PROGRAM_VERSION[id];
       return [CONNECT_MIN_PROGRAM_VERSION, appMinimum].every(
         (minProgramVersion) =>

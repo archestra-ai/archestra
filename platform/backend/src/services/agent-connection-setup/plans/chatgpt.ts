@@ -104,28 +104,29 @@ export function buildChatGptPlan(input: ConnectPlanInput): ConnectPlan {
     steps,
     ending: {
       // The plugin is one installation, so the shared ending's line for a
-      // marketplace does not fit it. The shared skills get a line of their
-      // own where the setup has some; a plugin that carries neither the
-      // gateway nor skills gets its own.
+      // marketplace does not fit it: its line is that of the part the
+      // plugin belongs to.
       parts: ending.parts.flatMap((part) => {
-        if (!MARKETPLACE_LINES.has(part.name)) return [part];
-        if (!plugin) return [];
-        if (ctx.skills?.hasSkills) {
+        if (part.name === TOOLS_LINE && plugin && ctx.skills?.hasSkills) {
           return [
-            {
-              name: "Skills",
-              detail: `Installed with the "${plugin.name}" plugin`,
-            },
+            { ...part, detail: `${part.detail}, with your shared skills` },
           ];
         }
-        return ctx.mcp
-          ? []
-          : [
-              {
+        if (!MARKETPLACE_LINES.has(part.name)) return [part];
+        // With the gateway, the plugin is the Tools part, skills included:
+        // a line of their own would stay when Tools is turned off.
+        if (!plugin || ctx.mcp) return [];
+        return [
+          ctx.skills?.hasSkills
+            ? {
+                name: "Skills",
+                detail: `Installed with the "${plugin.name}" plugin`,
+              }
+            : {
                 name: "Plugins",
                 detail: `Installed the "${plugin.name}" plugin`,
               },
-            ];
+        ];
       }),
       signIn: ending.signIn
         ? {
@@ -156,6 +157,9 @@ export function buildChatGptPlan(input: ConnectPlanInput): ConnectPlan {
 // Internal helpers
 
 const LABEL = "ChatGPT";
+
+/** The name the shared ending gives the line of the gateway. */
+const TOOLS_LINE = "Tools";
 
 /** The names the shared ending gives the line of a marketplace. */
 const MARKETPLACE_LINES = new Set(["Skills", "Plugins", "Skills, plugins"]);
@@ -393,7 +397,10 @@ function pluginSteps(
     },
     {
       // No warning in place of a failure: without the plugin, the setup has
-      // no gateway and no skills.
+      // no gateway and no skills. On a connect again the command runs
+      // again: Codex installs the marketplace's copy over the one before
+      // and exits with 0, so no removal goes first and the plugin is never
+      // off in between.
       id: "chatgpt.plugin",
       part,
       type: "command",
@@ -433,10 +440,10 @@ function pluginSteps(
   }
   if (ctx.mcp && skills.hasSkills) {
     steps.push({
-      // The shared skills are in the plugin of the Tools part. This line
-      // gives them a part of their own to show.
+      // The shared skills are in the plugin, which is the Tools part: they
+      // come and go with it, so they are no part of their own to turn off.
       id: "chatgpt.skills",
-      part: "skills",
+      part,
       type: "note",
       level: "ok",
       text: `Your shared skills come with the "${plugin.name}" plugin.`,

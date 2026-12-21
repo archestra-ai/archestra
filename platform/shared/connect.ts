@@ -646,6 +646,19 @@ export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
 };
 
 /**
+ * The systems on which the program sets an app up, for an app whose plan is
+ * not for every system. Elsewhere the app stays one of the Connect page.
+ * ChatGPT on Windows may run Codex in WSL, which reads the same
+ * `config.toml` and can run neither a helper of `cmd` nor read Windows
+ * Credential Manager: only the installer script handles that today.
+ */
+export const CONNECT_APP_PLAN_PLATFORMS: Partial<
+  Record<InstallerClientId, ReadonlyArray<"macos" | "linux" | "windows">>
+> = {
+  chatgpt: ["macos"],
+};
+
+/**
  * Whether a program version is at least `minimum`, by their
  * `major.minor.patch` (a leading "v" is ignored). A prerelease of a version
  * is older than the version itself. A version that is not one is never new

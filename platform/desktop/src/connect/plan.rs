@@ -1154,7 +1154,10 @@ impl Step {
             }
             Action::ClaudeDesktopProfile(profile) => {
                 if !super::desktop::is_uuid(&profile.profile_id) {
-                    return Err(format!("the profile id \"{}\" is not a UUID", profile.profile_id));
+                    return Err(format!(
+                        "the profile id \"{}\" is not a UUID",
+                        profile.profile_id
+                    ));
                 }
                 if profile.name.trim().is_empty() || profile.name.chars().any(char::is_control) {
                     return Err("the profile has no name a person can read".to_owned());

@@ -116,14 +116,23 @@ describe("nocturneChatTurn", () => {
     ]);
 
     server.resetHandlers();
-    // A reason the SDK does not know reads as `other`: no normal stop either.
-    serveAnswers(ended("error"), ended("eos_unknown"), ended("error"));
-    await expect(
-      nocturneChatTurn(turnParams([userMessage()])),
-    ).rejects.toThrow();
+    // A reason the SDK does not know reads as `other`: no normal stop either,
+    // and surfaces the provider's raw finish reason for diagnosis.
+    serveAnswers(
+      ended("error"),
+      ended("eos_unknown"),
+      ended("error"),
+      ended("error"),
+      ended("eos_unknown"),
+    );
+    await expect(nocturneChatTurn(turnParams([userMessage()]))).rejects.toThrow(
+      /finish reason "other" \(raw: "eos_unknown"\)/,
+    );
     expect((await nocturneRows()).map(({ failed }) => failed)).toEqual([
       true,
       false,
+      true,
+      true,
       true,
       true,
       true,

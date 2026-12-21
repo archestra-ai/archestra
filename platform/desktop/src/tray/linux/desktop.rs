@@ -132,7 +132,7 @@ impl Screen {
         // Nothing waits for the person: the dialog of the end lives on
         // alone, the one of a waiting step until the run goes on.
         let started = helper_command(helper)
-            .args(helper.message(&title, &text))
+            .args(helper.message(PRODUCT, &text))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

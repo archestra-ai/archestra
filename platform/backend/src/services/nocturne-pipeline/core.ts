@@ -1,6 +1,7 @@
 import * as napi from "@archestra/nocturne-rs";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import type { AnswersParse } from "@/decisions/transport";
+import type { NocturnePromptHash } from "@/types/nocturne";
 
 /**
  * A session piece as the core reads it, encoded once for every call about
@@ -22,6 +23,10 @@ export const nocturneCore = {
       bytes: Buffer.byteLength(json, "utf8"),
     };
   },
+  pieceMeta: (piece: EncodedPiece, sessionId: string) =>
+    parsed<Wire.PieceMeta & { prompt_hashes: NocturnePromptHash[] }>(
+      napi.pieceMeta(piece, sessionId),
+    ),
   defaultThresholds: () => parsed<Wire.Thresholds>(napi.defaultThresholds()),
   minerVersion: napi.minerVersion,
   minerPlan: (

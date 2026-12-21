@@ -16,7 +16,7 @@ use nocturne_core::outcome::Decision;
 use nocturne_core::person::PersonAlias;
 use nocturne_core::plan::{Plan, PlanRequest, ScopeEvidence};
 use nocturne_core::run::{Command, Event, LaneProgress, RunInsight, StoredInsight};
-use nocturne_core::{Entry, MinerOutcome, MinerPlan, Session, TriagePolicy};
+use nocturne_core::{Entry, MinerOutcome, MinerPlan, PieceMeta, Session, TriagePolicy};
 use nocturne_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
     ResolveTargetArgs, SubmitProposalArgs,
@@ -84,6 +84,7 @@ fn generate() -> String {
     // The NAPI functions' inputs and outputs the backend names, in the order of `lib.rs`, less
     // those another one declares.
     d.visit::<Session>();
+    d.visit::<PieceMeta>();
     d.visit::<MinerPlan>();
     d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();

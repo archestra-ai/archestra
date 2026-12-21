@@ -83,42 +83,43 @@ fn fixture_repo(dir: &Path) {
     );
 }
 
-/// Two prompts five minutes apart, in `cwd`, on `day`.
-fn session_file(path: &Path, cwd: &Path, day: &str) {
-    session_saying(
-        path,
-        cwd,
-        day,
-        ["run the tests", "no, use strict mode, the mocks are flaky"],
-    );
-}
+const PROMPTS: [&str; 2] = ["run the tests", "no, use strict mode, the mocks are flaky"];
 
-/// `session_file` with the person's own two prompts.
-fn session_saying(path: &Path, cwd: &Path, day: &str, prompts: [&str; 2]) {
-    let line = |kind: &str, time: &str, content: Value| {
+/// What the person says in a session after its first review.
+const LATER: &str = "now the linter";
+
+/// A session in `cwd`, on `day`, of the person's `prompts` five minutes apart, each answered.
+fn session_file(path: &Path, cwd: &Path, day: &str, prompts: &[&str]) {
+    let line = |kind: &str, minute: usize, content: Value| {
         json!({
             "type": kind,
             "cwd": cwd,
-            "timestamp": format!("{day}T{time}Z"),
+            "timestamp": format!("{day}T10:{minute:02}:00Z"),
             "message": {"role": kind, "content": content},
         })
-        .to_string()
     };
-    let lines = [
-        line("user", "10:00:00", json!(prompts[0])),
-        line(
-            "assistant",
-            "10:01:00",
-            json!([{"type": "text", "text": "They pass."}]),
-        ),
-        line("user", "10:05:00", json!(prompts[1])),
-        line(
-            "assistant",
-            "10:06:00",
-            json!([{"type": "text", "text": "Rerun strict."}]),
-        ),
-    ];
-    std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    let lines: String = prompts
+        .iter()
+        .enumerate()
+        .flat_map(|(n, prompt)| {
+            let answer = json!([{"type": "text", "text": "Done."}]);
+            [
+                line("user", n * 5, json!(prompt)),
+                line("assistant", n * 5 + 1, answer),
+            ]
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(path, lines).unwrap();
+}
+
+/// The fixture's two sessions, with `more` said at their end.
+fn write_sessions(project: &Path, repo: &Path, more: &[&str]) {
+    let prompts = [&PROMPTS[..], more].concat();
+    for (session, days_ago) in SESSIONS.into_iter().zip(1..) {
+        let path = project.join(format!("{session}.jsonl"));
+        session_file(&path, repo, &today().minus(days_ago).to_string(), &prompts);
+    }
 }
 
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
@@ -186,10 +187,23 @@ impl Scripted {
 impl Llm for Scripted {
     async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
         let answer = match stage {
-            Stage::Miner => reply(
-                r#"{"tasks": [], "problems": [{"id": "p0", "what": "ran the suite without strict mode", "quote": "use strict mode", "skill": "", "needed": "set DEMO_STRICT_MODE=1"}]}"#,
-                vec![],
-            ),
+            Stage::Miner => {
+                let WireMessage::User { content } = request.messages.last().unwrap() else {
+                    panic!("the Miner is asked by a user message");
+                };
+                // What was said since is read alone, with the record so far.
+                if content.contains(LATER) {
+                    assert!(!content.contains(PROMPTS[0]), "{content}");
+                    assert!(
+                        content.contains("ran the suite without strict mode"),
+                        "{content}"
+                    );
+                }
+                reply(
+                    r#"{"tasks": [], "problems": [{"id": "p0", "what": "ran the suite without strict mode", "quote": "use strict mode", "skill": "", "needed": "set DEMO_STRICT_MODE=1"}]}"#,
+                    vec![],
+                )
+            }
             Stage::Grouper => {
                 for piece in ["miner/0000.json", "miner/0001.json"] {
                     assert_eq!(self.written(piece)["outcome"], json!("record"));
@@ -318,17 +332,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
     let repo = repo.canonicalize().unwrap();
     let project = tmp.path().join("sessions/-demo");
     std::fs::create_dir_all(&project).unwrap();
-    let now = today();
-    session_file(
-        &project.join("sess-a.jsonl"),
-        &repo,
-        &now.minus(1).to_string(),
-    );
-    session_file(
-        &project.join("sess-b.jsonl"),
-        &repo,
-        &now.minus(2).to_string(),
-    );
+    write_sessions(&project, &repo, &[]);
     let home = tmp.path().join("home");
     std::fs::create_dir_all(home.join(".claude")).unwrap();
     std::fs::write(home.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
@@ -576,7 +580,7 @@ fn add_triaged_sessions(fixture: &Fixture) {
         ("sess-d", ["print the version", "thanks, that is all"]),
     ] {
         let path = project.join(format!("{name}.jsonl"));
-        session_saying(&path, &fixture.repo, &now.minus(3).to_string(), prompts);
+        session_file(&path, &fixture.repo, &now.minus(3).to_string(), &prompts);
         std::fs::File::options()
             .write(true)
             .open(&path)
@@ -892,6 +896,34 @@ fn stored_problems(store: &Arc<dyn Store>) -> Vec<(String, usize)> {
     stored
 }
 
+/// The next run asks the Miner of nothing that did not change, and of what was appended to a
+/// session only that, under the entry ids its record already gave.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_run_reviews_only_what_was_said_since() {
+    let fixture = fixture(None);
+    let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
+    let out = |run: &str| fixture.tmp.path().join(run);
+    let (_, first) = stored_run(&fixture.config, &store, &out("out-1")).await;
+    first.unwrap();
+    let ids = |store: &Arc<dyn Store>| -> Vec<String> {
+        let mined = store.mined_pieces().unwrap();
+        mined.into_values().map(|p| p.record_id).collect()
+    };
+    let before = ids(&store);
+
+    let (llm, second) = stored_run(&fixture.config, &store, &out("out-2")).await;
+    let counts = second.unwrap().counts;
+    assert!(!llm.stats().contains_key(&Stage::Miner));
+    assert_eq!((counts.records, counts.insights), (2, 1));
+
+    let project = fixture.tmp.path().join("sessions/-demo");
+    write_sessions(&project, &fixture.repo, &[LATER]);
+    let (llm, third) = stored_run(&fixture.config, &store, &out("out-3")).await;
+    third.unwrap();
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    assert_eq!(ids(&store), before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
     let mut fixture = fixture(None);
@@ -902,6 +934,11 @@ async fn a_low_signal_triage_does_not_empty_a_record_an_earlier_run_mined() {
     assert_eq!(mined.len(), 2, "{mined:?}");
     assert!(mined.iter().all(|(_, problems)| *problems > 0), "{mined:?}");
 
+    write_sessions(
+        &fixture.tmp.path().join("sessions/-demo"),
+        &fixture.repo,
+        &[LATER],
+    );
     let server = triaging_all((0.0, 0.0, 0.0)).await;
     fixture.config.decisions = Some(jev(&server));
     let out = fixture.tmp.path().join("out-2");
@@ -941,6 +978,11 @@ async fn a_private_triage_removes_the_record_and_quotes_an_earlier_run_kept() {
             .is_empty()
     );
 
+    write_sessions(
+        &fixture.tmp.path().join("sessions/-demo"),
+        &fixture.repo,
+        &[LATER],
+    );
     let server = triaging_all((0.9, 0.0, 0.9)).await;
     fixture.config.decisions = Some(jev(&server));
     let (llm, second) =

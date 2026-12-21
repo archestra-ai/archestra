@@ -13,6 +13,7 @@ const nativeBinding = loadNativeBinding({
 module.exports.readClaudeCodeSession = wrapSync(nativeBinding, "readClaudeCodeSession");
 module.exports.readClaudeCodeGzipPieces = wrapSync(nativeBinding, "readClaudeCodeGzipPieces");
 module.exports.sessionPieces = wrapSync(nativeBinding, "sessionPieces");
+module.exports.pieceMeta = wrapSync(nativeBinding, "pieceMeta");
 module.exports.minerPlan = wrapSync(nativeBinding, "minerPlan");
 module.exports.defaultThresholds = wrapSync(nativeBinding, "defaultThresholds");
 module.exports.minerPrompt = wrapSync(nativeBinding, "minerPrompt");

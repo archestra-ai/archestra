@@ -78,8 +78,8 @@ export type NocturneEntryIdFloor = { t: number; p: number };
 
 /**
  * A prompt of an uploaded session, wherever the session is cut
- * (`nocturnePromptHash` in models/nocturne-evidence.ts): a prompt typed twice
- * ("continue") hashes apart.
+ * (`nocturne_core::PieceMeta`): a prompt typed twice ("continue") hashes
+ * apart.
  */
 export type NocturnePromptHash = string & {
   readonly __brand: "NocturnePromptHash";

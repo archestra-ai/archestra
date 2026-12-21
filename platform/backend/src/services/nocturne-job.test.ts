@@ -19,10 +19,7 @@ import {
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import NocturneApplyModel from "@/models/nocturne-apply";
-import {
-  nocturneEvidence,
-  nocturnePromptHash,
-} from "@/models/nocturne-evidence";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import NocturneLabelModel from "@/models/nocturne-label";
 import NocturneRunModel from "@/models/nocturne-run";
 import NocturneSettingsModel from "@/models/nocturne-settings";
@@ -42,6 +39,7 @@ import {
 } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import { publishOver } from "@/test/nocturne-evidence";
+import { nocturnePromptHash } from "@/test/nocturne-prompt-hash";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";

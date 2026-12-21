@@ -11,12 +11,13 @@ import {
   readEvidence,
   runInsight,
 } from "@/test/nocturne-evidence";
+import { nocturnePromptHash } from "@/test/nocturne-prompt-hash";
 import type {
   NocturneCitation,
   NocturnePieceSnapshot,
   NocturnePromptHash,
 } from "@/types/nocturne";
-import { nocturneEvidence, nocturnePromptHash } from "./nocturne-evidence";
+import { nocturneEvidence } from "./nocturne-evidence";
 import NocturneRecordModel from "./nocturne-record";
 import NocturneRunModel from "./nocturne-run";
 import { NocturneLostClaim, nocturneTransaction } from "./nocturne-write";

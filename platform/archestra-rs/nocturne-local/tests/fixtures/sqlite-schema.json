@@ -415,6 +415,11 @@
       "name": "triage",
       "type": "text",
       "notNull": false
+    },
+    {
+      "name": "miner_state",
+      "type": "text",
+      "notNull": false
     }
   ],
   "nocturne_runs": [

@@ -42,6 +42,9 @@ const gzipPieces = JSON.parse(
 assert.deepEqual(gzipPieces, pieces);
 const pieceJson = JSON.stringify(pieces[0]);
 
+const meta = JSON.parse(nocturne.pieceMeta(pieceJson, "aaaa1111-2222"));
+assert.deepEqual([meta.day, meta.friction, meta.prompt_hashes.length], ["2026-01-02", 0, 2]);
+
 const thresholds = nocturne.defaultThresholds();
 assert.equal(JSON.parse(thresholds).min_prompts, 2);
 

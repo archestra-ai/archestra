@@ -124,6 +124,7 @@ export type PersonalInventory = { rule: PersonalPath | null, settings: Array<Per
 export type PersonalPath = string;
 export type PieceFriction = { tool_errors: number, user_interruptions: number, };
 export type PieceKey = string;
+export type PieceMeta = { day: Day | null, title: string, friction: number, prompt_hashes: Array<string>, };
 export type PieceTriage = { "verdict": "private" } | { "verdict": "low_signal", triage: Triage, asked: boolean, } | { "verdict": "mine", triage: Triage, asked: boolean, };
 export type PinnedCheckout = { commit: string, index: CheckoutIndex, shallow: Array<CommitId> | null, };
 export type Place = { id: string, canonicalRepo: CanonicalRepo | null, day: string, };

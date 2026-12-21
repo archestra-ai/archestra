@@ -173,6 +173,15 @@ pub fn session_pieces(session_json: String) -> napi::Result<String> {
     })
 }
 
+/// The `PieceMeta` JSON of a `Session` JSON (one piece) cut from the session `session_id`.
+#[napi]
+pub fn piece_meta(session_json: String, session_id: String) -> napi::Result<String> {
+    guarded(|| {
+        let piece: Session = parse(&session_json, "session")?;
+        to_json(&piece.meta(&session_id))
+    })
+}
+
 /// The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
 /// `up_to_date`, `too_short`, or `continue`/`fresh` with the `part` to review and the
 /// `checkpoint` to store with the record. `thresholds_json` is a `Thresholds` JSON; a field

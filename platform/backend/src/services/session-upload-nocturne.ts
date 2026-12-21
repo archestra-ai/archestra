@@ -10,7 +10,6 @@ import {
   type NocturnePiece,
   type NocturnePieceRead,
   nocturneEvidence,
-  nocturnePromptHash,
 } from "@/models/nocturne-evidence";
 import type { NocturneRunLease } from "@/models/nocturne-write";
 import { coreThresholds } from "@/services/nocturne-settings";
@@ -93,8 +92,6 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 
 /** Calls for one part: an answer with no JSON is asked once more. */
 const ATTEMPTS = 2;
-/** The characters of the first prompt that name a session with no title. */
-const TITLE_CHARS = 120;
 /**
  * Transcripts streamed and parsed at once. Keeping this small bounds transient
  * RSS while 20 Miner workers await LLM calls concurrently.
@@ -229,8 +226,6 @@ type LoadedSession = {
   pieces: Wire.Session[];
   /** All piece ids in the session, kept after `pieces` is drained. */
   pieceIds: string[];
-  /** Of each piece's prompts, by piece id. */
-  promptHashes: Map<string, NocturnePromptHash[]>;
   state: CodingSessionMinerState;
   version: string;
   thresholds: Wire.Thresholds;
@@ -290,7 +285,6 @@ async function withLoadedSession<T>(
       row,
       pieces,
       pieceIds: pieces.map((piece) => piece.id),
-      promptHashes: promptHashesOf(row.sessionId, pieces),
       state,
       version: state.minerVersion,
       thresholds,
@@ -341,18 +335,18 @@ async function planPiece(
   const before = state.pieces[piece.id];
   // A piece the Miner found private is never reviewed again.
   if (before?.skipped) return null;
+  const encoded = nocturneCore.encodePiece(piece);
+  const meta = nocturneCore.pieceMeta(encoded, row.sessionId);
   // The record's day; checked before the model is paid for the piece.
-  const day = dayOf(piece);
+  const { day, prompt_hashes: promptHashes } = meta;
   if (day === null) return null;
   const ref: NocturnePiece = {
     organizationId: row.organizationId,
     userId: row.userId,
     pieceKey: piece.id,
   };
-  const promptHashes = session.promptHashes.get(piece.id) ?? [];
   const read = await nocturneEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
-  const encoded = nocturneCore.encodePiece(piece);
   const plan = nocturneCore.minerPlan(
     encoded,
     session.thresholds,
@@ -380,9 +374,9 @@ async function planPiece(
       const pending: PendingReview = {
         piece: {
           id: piece.id,
-          title: titleOf(piece),
+          title: meta.title,
           prompts: piece.prompts,
-          friction: frictionOf(piece),
+          friction: meta.friction,
           firstPrompt: piece.first_prompt ?? 0,
         },
         encoded,
@@ -642,59 +636,6 @@ function idFloorOf(
     task: Math.max(next?.task ?? 0, stored?.t ?? 0),
     problem: Math.max(next?.problem ?? 0, stored?.p ?? 0),
   };
-}
-
-/**
- * The prompts of each piece, by their place in the whole session: the same
- * prompt hashes alike in whichever piece it is cut into, and a prompt typed
- * again hashes apart. A place is the piece's `first_prompt` plus the
- * prompt's index in the piece, as the core labels the Miner's prompts and
- * `promptsOf` reads them back.
- */
-function promptHashesOf(
-  sessionId: string,
-  pieces: Wire.Session[],
-): Map<string, NocturnePromptHash[]> {
-  return new Map(
-    pieces.map((piece) => [
-      piece.id,
-      piece.events
-        .filter(({ role }) => role === "user")
-        .map(({ text }, k) =>
-          nocturnePromptHash({
-            sessionId,
-            position: (piece.first_prompt ?? 0) + k,
-            text,
-          }),
-        ),
-    ]),
-  );
-}
-
-/** `tool_errors + 2 * interruptions` of the piece (`nocturne_core::PieceFriction`). */
-function frictionOf(piece: Wire.Session): number {
-  let friction = 0;
-  for (const { role } of piece.events) {
-    if (role === "error") friction += 1;
-    else if (role === "interrupted") friction += 2;
-  }
-  return friction;
-}
-
-/** The day the piece ended, `YYYY-MM-DD`; null when it has none that is a date. */
-function dayOf(piece: Wire.Session): string | null {
-  const day = (piece.end ?? "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
-  const date = new Date(`${day}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day)
-    ? day
-    : null;
-}
-
-function titleOf(session: Wire.Session): string {
-  if (session.title) return session.title;
-  const first = session.events.find(({ role }) => role === "user");
-  return [...(first?.text ?? "")].slice(0, TITLE_CHARS).join("");
 }
 
 /**

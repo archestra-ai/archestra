@@ -13,11 +13,11 @@ use serde_json::{Value, json};
 use super::types::{
     Apply, ApplyState, Citation, DecisionChoice, Discoveries, Entry, EntryInsight, FoundInsight,
     FoundProblem, FoundProposal, GrouperHistory, InsightDetail, InsightQuote, InsightSummary,
-    Label, LabelTarget, LabelValue, LabelWithTarget, LandedApply, NewInsight, NewRecord, NewRun,
-    NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged, Pagination, Person,
-    Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem, RecordSummary, RecordTask,
-    Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem, StoredSettings, StoredTask,
-    Trajectory, TrajectorySummary, TrajectoryTurn,
+    Label, LabelTarget, LabelValue, LabelWithTarget, LandedApply, MinedPiece, MinerState,
+    NewInsight, NewRecord, NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page,
+    Paged, Pagination, Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem,
+    RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem,
+    StoredSettings, StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
@@ -29,7 +29,7 @@ use nocturne_core::outcome::Change;
 use nocturne_core::partition::InsightId;
 use nocturne_core::plan::CorpusPiece;
 use nocturne_core::run::{self, STATE_VERSION};
-use nocturne_core::{CanonicalRepo, InsightKind, canonical_repo};
+use nocturne_core::{CanonicalRepo, InsightKind, NextIds, canonical_repo};
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
 const MIGRATIONS: &[&str] = &[
@@ -37,6 +37,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0002_record_triage.sql"),
     include_str!("migrations/0003_settings_decisions.sql"),
     include_str!("migrations/0004_run_state.sql"),
+    include_str!("migrations/0005_record_miner_state.sql"),
 ];
 
 pub struct SqliteStore {
@@ -900,17 +901,42 @@ impl Store for SqliteStore {
             .map_err(db)
     }
 
-    fn populated_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
+    fn mined_pieces(&self) -> Result<BTreeMap<String, MinedPiece>, StoreError> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT session_id FROM nocturne_records WHERE user_id = ?1 AND (json_array_length(tasks) > 0 OR json_array_length(problems) > 0)",
+                "SELECT session_id, id, miner_state,
+                        (SELECT json_group_array(json_extract(e.value, '$.id')) FROM json_each(tasks) e),
+                        (SELECT json_group_array(json_extract(e.value, '$.id')) FROM json_each(problems) e)
+                 FROM nocturne_records WHERE user_id = ?1",
             )
             .map_err(db)?;
-        stmt.query_map([OWNER], |r| r.get(0))
-            .map_err(db)?
-            .collect::<Result<_, _>>()
-            .map_err(db)
+        stmt.query_map([OWNER], |r| {
+            let state: Option<MinerState> = json_col(r, 2)?;
+            let (tasks, problems): (Vec<String>, Vec<String>) = (json_col(r, 3)?, json_col(r, 4)?);
+            // A record stored before its state was: past every id it gave.
+            let past = |ids: &[String]| {
+                let numbers = ids.iter().filter_map(|id| id.get(1..)?.parse::<u32>().ok());
+                numbers.max().map_or(0, |last| last + 1)
+            };
+            let floor = match &state {
+                Some(state) => state.record.next_ids,
+                None => NextIds {
+                    task: past(&tasks),
+                    problem: past(&problems),
+                },
+            };
+            let piece = MinedPiece {
+                record_id: r.get(1)?,
+                has_findings: !tasks.is_empty() || !problems.is_empty(),
+                state,
+                floor,
+            };
+            Ok((r.get(0)?, piece))
+        })
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)
     }
 
     fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError> {
@@ -944,12 +970,12 @@ impl Store for SqliteStore {
         for r in records {
             let id: String = tx
                 .query_row(
-                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
+                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage, miner_state)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
                      ON CONFLICT (user_id, session_id) DO UPDATE SET repo = excluded.repo, project = excluded.project, day = excluded.day,
                        title = excluded.title, prompts_reviewed = excluded.prompts_reviewed, miner_version = excluded.miner_version,
                        tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at,
-                       triage = excluded.triage
+                       triage = excluded.triage, miner_state = excluded.miner_state
                      RETURNING id",
                     params![
                         new_id(),
@@ -965,7 +991,8 @@ impl Store for SqliteStore {
                         to_json(&r.problems)?,
                         r.friction,
                         now,
-                        r.triage.as_ref().map(to_json).transpose()?
+                        r.triage.as_ref().map(to_json).transpose()?,
+                        to_json(&r.miner_state)?
                     ],
                     |row| row.get(0),
                 )

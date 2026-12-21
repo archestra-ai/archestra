@@ -19,11 +19,11 @@ use nocturne_core::run::{
     self, Command, EmbeddedItem, EntryRow, Event, Memo, RecordRow, Run, RunInsight, advance,
 };
 use nocturne_core::sink::{OrgId, OwnerId};
-use nocturne_core::weight::{PieceFriction, TokenBudget, Weight};
+use nocturne_core::weight::{TokenBudget, Weight};
 use nocturne_core::{
-    AgentScope, CanonicalRepo, InsightKind, MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels,
-    Record, Role, Session, Thresholds, TriagePolicy, curator_agent_system_prompt, miner_prompt,
-    parse_miner_answer, plan_review, sha256_hex,
+    AgentScope, CanonicalRepo, InsightKind, MinerCheckpoint, MinerOutcome, MinerPlan, NextIds,
+    PieceMeta, Prompt, PromptLabels, Record, Thresholds, TriagePolicy, curator_agent_system_prompt,
+    miner_prompt, parse_miner_answer, plan_review,
 };
 use nocturne_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, JsonObject};
 use serde::Serialize;
@@ -298,10 +298,13 @@ struct Mined {
     day: Day,
     remote: String,
     canonical: Option<CanonicalRepo>,
-    friction: PieceFriction,
-    title: String,
-    prompts_reviewed: u32,
+    meta: PieceMeta,
+    prompts: usize,
     outcome: PieceOutcome,
+    /// What the review covers; none when the piece needed none.
+    checkpoint: Option<MinerCheckpoint>,
+    /// The stored record of a piece that did not change since its last review.
+    unchanged: Option<String>,
     /// The piece's triage, when the run has a decision model and did not find it private.
     triage: Option<Triage>,
     /// The hash of each of its prompts, by position in the session.
@@ -341,9 +344,9 @@ async fn run_stages<L: Llm>(
     let now = today();
     let thresholds = hooks.thresholds.unwrap_or_default();
     let mut writer = hooks.store.map(Writer::new);
-    let (withdrawn, populated) = match &writer {
-        Some(w) => (w.store().withdrawn_pieces()?, w.store().populated_pieces()?),
-        None => (BTreeSet::new(), BTreeSet::new()),
+    let (withdrawn, kept) = match &writer {
+        Some(w) => (w.store().withdrawn_pieces()?, w.store().mined_pieces()?),
+        None => (BTreeSet::new(), BTreeMap::new()),
     };
     let mut repos = RepoMap::open(&config.repos)?;
     let keep = |path: &Path| hooks.sessions.as_ref().is_none_or(|keep| keep(path));
@@ -402,46 +405,63 @@ async fn run_stages<L: Llm>(
         None => TriagePolicy::Off,
     };
     for piece in &set.pieces {
-        let plan = plan_review(&piece.session, &thresholds, None, policy);
-        let mut prompts_reviewed = 0;
-        let outcome = match plan {
-            MinerPlan::Fresh { part, .. } | MinerPlan::Continue { part, .. } => {
-                let prompt = miner_prompt(&piece.session, part, None);
-                let labels = PromptLabels::of(&piece.session, part);
-                prompts_reviewed = labels.to.saturating_sub(labels.from);
-                prompts.push(MinerJob {
-                    index: mined.len(),
-                    piece: piece.session.id.clone(),
-                    prompt,
-                    labels,
-                });
-                PieceOutcome::Failed
+        let before = kept.get(&piece.session.id);
+        let state = before.and_then(|b| b.state.as_ref());
+        let last = state.map(|s| &s.checkpoint);
+        let mut unchanged = None;
+        let (outcome, review) = match plan_review(&piece.session, &thresholds, last, policy) {
+            MinerPlan::Fresh { part, checkpoint } => {
+                let floor = before.map(|b| b.floor).unwrap_or_default();
+                (PieceOutcome::Failed, Some((part, checkpoint, None, floor)))
             }
-            MinerPlan::TooShort | MinerPlan::UpToDate => PieceOutcome::TooShort,
+            MinerPlan::Continue { part, checkpoint } => {
+                let prev = state.map(|s| s.record.clone());
+                let floor = NextIds::default();
+                (PieceOutcome::Failed, Some((part, checkpoint, prev, floor)))
+            }
+            MinerPlan::TooShort => (PieceOutcome::TooShort, None),
+            MinerPlan::UpToDate => {
+                let (before, state) = before.zip(state).expect("only a checkpoint is up to date");
+                unchanged = Some(before.record_id.clone());
+                (PieceOutcome::Record(state.record.clone()), None)
+            }
         };
+        let checkpoint = review.map(|(part, checkpoint, prev, floor)| {
+            prompts.push(MinerJob {
+                index: mined.len(),
+                piece: piece.session.id.clone(),
+                prompt: miner_prompt(&piece.session, part, prev.as_ref()),
+                // What the Miner reads of the part, without the record it goes on from.
+                rendered: miner_prompt(&piece.session, part, None).user,
+                labels: PromptLabels::of(&piece.session, part),
+                prev,
+                floor,
+                may_leave_empty: !before.is_some_and(|b| b.has_findings),
+            });
+            checkpoint
+        });
+        let first = piece.session.first_prompt;
         mined.push(Mined {
             key: PieceKey(piece.session.id.clone()),
             day: piece.day,
             remote: piece.remote.clone(),
             canonical: piece.canonical.clone(),
-            friction: PieceFriction {
-                tool_errors: piece.count(Role::Error),
-                user_interruptions: piece.count(Role::Interrupted),
-            },
-            title: piece.session.title.clone(),
-            prompts_reviewed,
+            prompts: piece.session.prompts,
             outcome,
+            checkpoint,
+            unchanged,
             triage: None,
-            prompt_hashes: prompt_hashes(&piece.session),
+            prompt_hashes: (first as u32..)
+                .zip(piece.meta.prompt_hashes.iter().cloned())
+                .collect(),
+            meta: piece.meta.clone(),
         });
     }
-    counts.pieces_too_short = mined.len() - prompts.len();
+    counts.pieces_too_short = (mined.iter())
+        .filter(|m| matches!(m.outcome, PieceOutcome::TooShort))
+        .count();
     if let Some(client) = &config.decisions {
-        let triaging = Triaging {
-            client,
-            populated: &populated,
-        };
-        prompts = triage_all(&llm, config, triaging, prompts, &mut mined, &mut counts).await;
+        prompts = triage_all(&llm, config, client, prompts, &mut mined, &mut counts).await;
     }
     counts.miner_prompt_chars = prompts
         .iter()
@@ -497,10 +517,8 @@ async fn run_stages<L: Llm>(
         let PieceOutcome::Record(record) = &m.outcome else {
             continue;
         };
-        let id = writer
-            .as_ref()
-            .and_then(|w| w.record_id(i))
-            .map_or_else(|| format!("s{i}"), str::to_owned);
+        let stored = writer.as_ref().and_then(|w| w.record_id(i));
+        let id = (m.unchanged.as_deref().or(stored)).map_or_else(|| format!("s{i}"), str::to_owned);
         sampled.push(RecordRow {
             id,
             user_id: OWNER.to_owned(),
@@ -576,7 +594,7 @@ async fn run_stages<L: Llm>(
         day: m.day,
         canonical_repo: m.canonical.clone(),
         skipped: !matches!(m.outcome, PieceOutcome::Record(_)),
-        friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+        friction: m.meta.friction,
     }));
     let facts = RunFacts {
         evidence: base.evidence,
@@ -724,22 +742,22 @@ fn summaries(
 
 /// Stores the mined piece `index`: its record, or its withdrawal when it was private.
 fn store_record(w: &mut Writer, index: usize, m: &Mined) -> Result<(), StoreError> {
-    match &m.outcome {
-        PieceOutcome::Record(record) => w.records(&[MinedRecord {
+    match (&m.outcome, &m.checkpoint) {
+        (PieceOutcome::Record(record), Some(checkpoint)) => w.records(&[MinedRecord {
             index,
             key: &m.key.0,
             record,
             remote: &m.remote,
             canonical: m.canonical.as_ref().map(CanonicalRepo::as_str),
+            checkpoint,
             day: m.day.to_string(),
-            title: &m.title,
-            prompts_reviewed: m.prompts_reviewed,
-            friction: m.friction.tool_errors + 2 * m.friction.user_interruptions,
+            meta: &m.meta,
+            prompts_reviewed: m.prompts,
             triage: m.triage.as_ref(),
             prompt_hashes: &m.prompt_hashes,
         }]),
-        PieceOutcome::Private => w.withdraw_private(&m.key.0),
-        PieceOutcome::Failed | PieceOutcome::TooShort => Ok(()),
+        (PieceOutcome::Private, _) => w.withdraw_private(&m.key.0),
+        _ => Ok(()),
     }
 }
 
@@ -805,32 +823,8 @@ impl<L: Llm> Curation<'_, L> {
     }
 }
 
-/// The hash of each prompt the person typed in the piece, by its position in the whole
-/// session, as the cloud hashes an uploaded one (`nocturnePromptHash`).
-fn prompt_hashes(session: &Session) -> BTreeMap<u32, String> {
-    let id = base_session(&session.id);
-    session
-        .events
-        .iter()
-        .filter(|e| e.role == Role::User)
-        .enumerate()
-        .filter_map(|(k, e)| {
-            let position = u32::try_from(session.first_prompt + k).ok()?;
-            let key = serde_json::to_string(&json!([id, position, e.text])).ok()?;
-            Some((position, sha256_hex(key.as_bytes())))
-        })
-        .collect()
-}
-
 fn scope_name(repo: Option<&CanonicalRepo>) -> String {
     repo.map_or_else(|| "personal".to_owned(), |r| format!("repo:{}", r.as_str()))
-}
-
-/// What triage asks with, and the pieces it may not leave empty.
-struct Triaging<'a> {
-    client: &'a Arc<DecisionClient>,
-    /// Pieces whose stored record has findings: an empty record would erase them.
-    populated: &'a BTreeSet<String>,
 }
 
 /// Triages each piece the Miner would review, `config.jobs` at a time: a private piece is
@@ -840,7 +834,7 @@ struct Triaging<'a> {
 async fn triage_all<L: Llm>(
     llm: &Arc<Metered<L>>,
     config: &Config,
-    Triaging { client, populated }: Triaging<'_>,
+    client: &Arc<DecisionClient>,
     jobs: Vec<MinerJob>,
     mined: &mut [Mined],
     counts: &mut Counts,
@@ -849,13 +843,12 @@ async fn triage_all<L: Llm>(
     let mut tasks = JoinSet::new();
     for job in jobs {
         let (gate, client) = (Arc::clone(&gate), Arc::clone(client));
-        let may_leave_empty = !populated.contains(&mined[job.index].key.0);
         tasks.spawn(async move {
             let _permit = gate
                 .acquire_owned()
                 .await
                 .expect("the gate is never closed");
-            let triage = triage_piece(&client, &job.prompt.user, may_leave_empty).await;
+            let triage = triage_piece(&client, &job.rendered, job.may_leave_empty).await;
             (job, triage)
         });
     }
@@ -874,7 +867,7 @@ async fn triage_all<L: Llm>(
                 m.outcome = PieceOutcome::Record(Record {
                     tasks: Vec::new(),
                     problems: Vec::new(),
-                    next_ids: NextIds::default(),
+                    next_ids: job.prev.map_or(job.floor, |prev| prev.next_ids),
                 });
                 m.triage = Some(triage);
                 low_signal += 1;
@@ -955,7 +948,14 @@ struct MinerJob {
     index: usize,
     piece: String,
     prompt: Prompt,
+    /// The text triage reads.
+    rendered: String,
     labels: PromptLabels,
+    /// The record a review of what was appended goes on from.
+    prev: Option<Record>,
+    /// Below which a fresh review gives no entry id.
+    floor: NextIds,
+    may_leave_empty: bool,
 }
 
 /// One piece's Miner answers as `miner/<index>.json` keeps them.
@@ -1002,7 +1002,7 @@ fn mine<L: Llm>(
                 };
                 answers.push(reply.content);
                 let answer = answers.last().map_or("", String::as_str);
-                match parse_miner_answer(answer, None, NextIds::default(), job.labels) {
+                match parse_miner_answer(answer, job.prev.as_ref(), job.floor, job.labels) {
                     Ok(MinerOutcome::Record(record)) => {
                         outcome = PieceOutcome::Record(record);
                         break;

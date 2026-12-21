@@ -53,7 +53,7 @@ pub use miner::{
 pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
-pub use session::{Compaction, Event, Role, Session, SessionReadError};
+pub use session::{Compaction, Event, PieceMeta, Role, Session, SessionReadError};
 
 use serde::{Deserialize, Serialize};
 

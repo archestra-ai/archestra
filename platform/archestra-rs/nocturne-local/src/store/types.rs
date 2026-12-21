@@ -2,6 +2,7 @@
 //! with dates as ISO 8601 strings. Nothing here is specific to one database.
 
 pub use nocturne_core::feedback::LabelTarget;
+use nocturne_core::{MinerCheckpoint, NextIds};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -211,6 +212,26 @@ pub struct NewRecord {
     pub friction: i64,
     /// The pre-Miner triage of the piece; none when none ran.
     pub triage: Option<nocturne_core::decisions::Triage>,
+    pub miner_state: MinerState,
+}
+
+/// What the Miner's next review of a piece goes on from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MinerState {
+    pub checkpoint: MinerCheckpoint,
+    pub record: nocturne_core::Record,
+}
+
+/// A piece with a record, as the next run plans its review.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinedPiece {
+    pub record_id: String,
+    /// None for a record stored before its state was kept.
+    pub state: Option<MinerState>,
+    /// Past every entry id the record gave.
+    pub floor: NextIds,
+    /// Whether an empty record would erase something.
+    pub has_findings: bool,
 }
 
 /// `NocturneRecordSummarySchema`.

@@ -6,11 +6,13 @@ use std::path::Path;
 use nocturne_core::feedback::LabeledPiece;
 use nocturne_core::outcome::{Change, Citation};
 use nocturne_core::partition::InsightId;
+use nocturne_core::sink::ContentHash;
 use nocturne_core::sink::{ChangeKind, Fingerprint, IntentKey};
+use nocturne_core::{MinerCheckpoint, Record};
 use nocturne_local::local::OWNER;
 use nocturne_local::store::types::{
-    ApplyState, EntryRef, InsightQuote, LabelTarget, LabelValue, NewInsight, NewRecord, NewRun,
-    OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
+    ApplyState, EntryRef, InsightQuote, LabelTarget, LabelValue, MinerState, NewInsight, NewRecord,
+    NewRun, OwnerFilter, Page, RunEnd, RunStatus, StoredProblem,
 };
 use nocturne_local::store::{SqliteStore, Store, StoreError};
 use serde_json::json;
@@ -58,6 +60,14 @@ fn record(session: &str, day: &str) -> NewRecord {
         }],
         friction: 0,
         triage: None,
+        miner_state: MinerState {
+            checkpoint: MinerCheckpoint {
+                miner_version: "v".into(),
+                events: 4,
+                hash: ContentHash::default(),
+            },
+            record: Record::default(),
+        },
     }
 }
 
@@ -437,8 +447,9 @@ fn a_piece_withdrawn_as_private_takes_its_mined_record_and_quotes_along() {
 }
 
 #[test]
-fn only_a_record_with_a_task_or_a_problem_is_populated() {
-    let store = SqliteStore::in_memory().unwrap();
+fn a_record_stored_before_its_miner_state_was_keeps_its_entry_ids_taken() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let store = SqliteStore::open(file.path()).unwrap();
     let empty = NewRecord {
         problems: Vec::new(),
         ..record("sess-empty", "2026-12-01")
@@ -446,14 +457,23 @@ fn only_a_record_with_a_task_or_a_problem_is_populated() {
     store
         .put_records(&[record("sess-found", "2026-12-01"), empty])
         .unwrap();
+    let state = record("sess-found", "2026-12-01").miner_state;
     assert_eq!(
-        store
-            .populated_pieces()
-            .unwrap()
-            .into_iter()
-            .collect::<Vec<_>>(),
-        ["sess-found"]
+        store.mined_pieces().unwrap()["sess-found"].state,
+        Some(state)
     );
+
+    let conn = rusqlite::Connection::open(file.path()).unwrap();
+    conn.execute("UPDATE nocturne_records SET miner_state = NULL", [])
+        .unwrap();
+    let pieces = store.mined_pieces().unwrap();
+    let of = |session: &str| {
+        let piece = &pieces[session];
+        assert_eq!(piece.state, None);
+        (piece.has_findings, piece.floor.task, piece.floor.problem)
+    };
+    assert_eq!(of("sess-found"), (true, 0, 1));
+    assert_eq!(of("sess-empty"), (false, 0, 0));
 }
 
 #[test]

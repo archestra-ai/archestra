@@ -590,20 +590,6 @@ export async function lockNocturneOrganization(
 export type NocturnePiece = NocturnePieceRef & { organizationId: string };
 
 /**
- * The SHA-256 of a prompt's session, its place among the session's prompts
- * and its text.
- */
-export function nocturnePromptHash(params: {
-  sessionId: string;
-  position: number;
-  text: string;
-}): NocturnePromptHash {
-  return sha256(
-    JSON.stringify([params.sessionId, params.position, params.text]),
-  ) as NocturnePromptHash;
-}
-
-/**
  * A piece's name in a run and in the core: one per person and piece, and it
  * says neither, as the Curator's agent reads it.
  */

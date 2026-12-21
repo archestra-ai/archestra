@@ -9,7 +9,7 @@
 mod sqlite;
 pub mod types;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_core::corpus::Day;
 use nocturne_core::feedback;
@@ -18,9 +18,9 @@ use nocturne_core::plan::CorpusPiece;
 pub use sqlite::SqliteStore;
 use types::{
     Apply, ApplyState, Discoveries, GrouperHistory, InsightDetail, InsightSummary, LabelTarget,
-    LabelValue, LabelWithTarget, LandedApply, NewInsight, NewRecord, NewRun, NewTurn, NoChange,
-    OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record, RecordSummary, Run, RunEnd,
-    RunProgress, SettingsFields, StoredSettings, Trajectory, TrajectorySummary,
+    LabelValue, LabelWithTarget, LandedApply, MinedPiece, NewInsight, NewRecord, NewRun, NewTurn,
+    NoChange, OwnerFilter, Page, Paged, Proposal, ProposalDetail, Record, RecordSummary, Run,
+    RunEnd, RunProgress, SettingsFields, StoredSettings, Trajectory, TrajectorySummary,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -56,9 +56,8 @@ pub trait Store: Send + Sync {
 
     /// The piece keys (session ids) never to mine again: deleted records, private sessions.
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError>;
-    /// The piece keys whose stored record has a task or a problem: an empty record must never
-    /// replace one of these.
-    fn populated_pieces(&self) -> Result<BTreeSet<String>, StoreError>;
+    /// What the Miner has of each piece with a record, by its key.
+    fn mined_pieces(&self) -> Result<BTreeMap<String, MinedPiece>, StoreError>;
     /// Withdraws a piece found private, so no later run reads it again; a record an earlier run
     /// mined of it goes as `delete_record` takes one, quotes included.
     fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError>;

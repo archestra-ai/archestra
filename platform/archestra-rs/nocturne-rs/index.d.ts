@@ -82,6 +82,9 @@ export declare function parseMinerAnswer(answer: string, sessionJson: string, pa
 /** The `PersonAlias` JSON of a user id: how others read the person. */
 export declare function personAlias(userId: string): string
 
+/** The `PieceMeta` JSON of a `Session` JSON (one piece) cut from the session `session_id`. */
+export declare function pieceMeta(sessionJson: string, sessionId: string): string
+
 /** A short hash of the prompts and the numbers of the pipeline. */
 export declare function pipelineVersion(): string
 

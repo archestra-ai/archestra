@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::store::types::{
-    EntryRef, InsightQuote, NewInsight, NewRecord, StoredProblem, StoredTask,
+    EntryRef, InsightQuote, MinerState, NewInsight, NewRecord, StoredProblem, StoredTask,
 };
 use crate::store::{Store, StoreError};
 use nocturne_core::decisions::Triage;
 use nocturne_core::run::{Base, RunInsight};
+use nocturne_core::{MinerCheckpoint, PieceMeta};
 
 /// The store a run writes to, and the run's row in it.
 #[derive(Clone)]
@@ -33,10 +34,10 @@ pub(crate) struct MinedRecord<'a> {
     pub record: &'a nocturne_core::Record,
     pub remote: &'a str,
     pub canonical: Option<&'a str>,
+    pub checkpoint: &'a MinerCheckpoint,
     pub day: String,
-    pub title: &'a str,
-    pub prompts_reviewed: u32,
-    pub friction: u32,
+    pub meta: &'a PieceMeta,
+    pub prompts_reviewed: usize,
     pub triage: Option<&'a Triage>,
     /// The hash of each prompt of the piece, by its position in the session.
     pub prompt_hashes: &'a BTreeMap<u32, String>,
@@ -70,8 +71,8 @@ impl Writer {
                 repo: m.canonical.unwrap_or(m.remote).to_owned(),
                 project: nocturne_core::project(m.remote),
                 day: m.day.clone(),
-                title: m.title.to_owned(),
-                prompts_reviewed: i64::from(m.prompts_reviewed),
+                title: m.meta.title.clone(),
+                prompts_reviewed: m.prompts_reviewed as i64,
                 miner_version: nocturne_core::MINER_VERSION.to_owned(),
                 tasks: m
                     .record
@@ -98,8 +99,12 @@ impl Writer {
                         prompt_hashes: hashes_of(m.prompt_hashes, &p.prompts),
                     })
                     .collect(),
-                friction: i64::from(m.friction),
+                friction: i64::from(m.meta.friction),
                 triage: m.triage.cloned(),
+                miner_state: MinerState {
+                    checkpoint: m.checkpoint.clone(),
+                    record: m.record.clone(),
+                },
             })
             .collect();
         let ids = self.target.store.put_records(&rows)?;

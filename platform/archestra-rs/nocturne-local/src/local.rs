@@ -10,13 +10,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nocturne_core::checkout::{self, TrackedFile};
 use nocturne_core::corpus::Day;
+use nocturne_core::evidence::base_session;
 use nocturne_core::host_tools::{GitCall, GitRun, PinnedCheckout};
 use nocturne_core::later_edit::CommitId;
 use nocturne_core::sink::{
     ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath, RepoPath,
     SkillName,
 };
-use nocturne_core::{CanonicalRepo, Role, Session, canonical_repo};
+use nocturne_core::{CanonicalRepo, PieceMeta, Session, canonical_repo};
 use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -205,21 +206,10 @@ pub fn sessions_written_since(
 pub struct LocalPiece {
     pub session: Session,
     pub day: Day,
+    pub meta: PieceMeta,
     /// The raw origin remote of the folder it ran in, or "".
     pub remote: String,
     pub canonical: Option<CanonicalRepo>,
-}
-
-impl LocalPiece {
-    pub fn count(&self, role: Role) -> u32 {
-        let n = self
-            .session
-            .events
-            .iter()
-            .filter(|e| e.role == role)
-            .count();
-        u32::try_from(n).unwrap_or(u32::MAX)
-    }
 }
 
 pub struct SessionSet {
@@ -251,12 +241,8 @@ pub fn read_sessions_where(
             .or_insert_with(|| repos.remote_of(&session.cwd))
             .clone();
         for piece in session.pieces() {
-            let day = piece
-                .end
-                .as_deref()
-                .and_then(|end| end.get(..10))
-                .and_then(|d| Day::try_from(d).ok());
-            let Some(day) = day else {
+            let meta = piece.meta(base_session(&piece.id));
+            let Some(day) = meta.day else {
                 undated += 1;
                 continue;
             };
@@ -264,6 +250,7 @@ pub fn read_sessions_where(
                 canonical: canonical_repo(&remote),
                 remote: remote.clone(),
                 day,
+                meta,
                 session: piece,
             });
         }
@@ -1019,12 +1006,14 @@ mod tests {
 
     /// A piece of session `id` that ran in `cwd`, of no repository yet.
     fn piece(id: &str, cwd: &Path) -> LocalPiece {
+        let session = Session {
+            id: id.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            ..Session::default()
+        };
         LocalPiece {
-            session: Session {
-                id: id.to_owned(),
-                cwd: cwd.to_string_lossy().into_owned(),
-                ..Session::default()
-            },
+            meta: session.meta(id),
+            session,
             day: Day::try_from("2026-12-01").unwrap(),
             remote: String::new(),
             canonical: None,

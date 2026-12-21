@@ -35,14 +35,10 @@ import {
   loadMarketplaceSkills,
   type MarketplaceViewer,
   resolveMarketplaceViewer,
-  resolveMarketplaceViewerFromPath,
 } from "@/skills/marketplace/static-marketplace";
 import { type PluginPlatform, PluginPlatformSchema } from "@/types";
 import type { MarketplaceRepoRef } from "@/types/skill-share-link-revision";
-import {
-  SKILL_MARKETPLACE_CREDENTIAL_PREFIX,
-  SKILL_MARKETPLACE_STATIC_PATH,
-} from "./route-paths";
+import { SKILL_MARKETPLACE_STATIC_PATH } from "./route-paths";
 
 /**
  * Public git smart-HTTP endpoints serving marketplace repositories. Both are
@@ -141,50 +137,6 @@ const skillMarketplacePublicRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       if (!ctx) {
         // 404 not 401: do not leak whether the token existed but was revoked
-        return reply.code(404).send({ error: "Not found" });
-      }
-
-      return serveGitRequest({ request, reply, ctx, subPath });
-    },
-  });
-
-  // The static marketplace with the setup's marketplace credential in the
-  // path: the URL that a connection setup hands out. Same view as the static
-  // URL with that credential over Basic; an unknown credential is a 404 with
-  // no challenge, so git asks for no password and calls no credential helper.
-  fastify.route({
-    method: ["GET", "POST"],
-    url: `${SKILL_MARKETPLACE_CREDENTIAL_PREFIX}/:credential/marketplace.git/*`,
-    handler: async (request, reply) => {
-      const credential =
-        (request.params as { credential?: string }).credential ?? "";
-      const subPath = (request.params as { "*"?: string })["*"] ?? "";
-
-      if (!isAllowedGitPath(request.method, subPath, request.url)) {
-        return reply.code(403).send({ error: "Forbidden" });
-      }
-
-      // As for a share link: no error that reaches the global handler, which
-      // would log request.url with the credential in it.
-      let ctx: ServeContext | null;
-      try {
-        const resolved = await resolveMarketplaceViewerFromPath(credential);
-        if (resolved.status === "forbidden") {
-          return reply.code(403).send({ error: "Forbidden" });
-        }
-        ctx =
-          resolved.status === "ok"
-            ? await buildStaticServeContext(resolved.viewer)
-            : null;
-      } catch (err) {
-        logger.error(
-          { err },
-          "skill-marketplace: error preparing static git response",
-        );
-        return reply.code(502).send({ error: "Service unavailable" });
-      }
-
-      if (!ctx) {
         return reply.code(404).send({ error: "Not found" });
       }
 

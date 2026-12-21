@@ -107,17 +107,6 @@ export const SKILL_MARKETPLACE_PREFIX = "/skills/m";
 export const SKILL_MARKETPLACE_STATIC_PATH = "/skills/marketplace.git";
 
 /**
- * The static marketplace with the caller's marketplace credential in the
- * path: `${SKILL_MARKETPLACE_CREDENTIAL_PREFIX}/<credential>/marketplace.git`.
- * A connection setup hands this URL out. git takes a credential in the user
- * part of a URL to the user's credential helpers (the Keychain on macOS) after
- * each clone and fetch; a token in the path is no credential to git, so no
- * helper ever stores it. Under SKILL_MARKETPLACE_PREFIX, so it is allowlisted
- * and kept out of the request log and traces as a share link's URL is.
- */
-export const SKILL_MARKETPLACE_CREDENTIAL_PREFIX = `${SKILL_MARKETPLACE_PREFIX}/c`;
-
-/**
  * Public unauthenticated endpoint serving rendered connection-setup scripts.
  * The one-time setup token is embedded in the URL path; routes under this
  * prefix are allowlisted in the auth middleware and excluded from request

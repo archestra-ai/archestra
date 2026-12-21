@@ -793,69 +793,6 @@ describe.skipIf(!GIT_HTTP_BACKEND_AVAILABLE)(
       ]);
     }, 30_000);
 
-    test("a setup's URL has the credential in its path, which git hands to no credential helper", async ({
-      makeOrganization,
-      makeUser,
-      makeMember,
-    }) => {
-      const org = await makeOrganization();
-      const user = await makeUser();
-      await makeMember(user.id, org.id);
-      await seedSkill({ organizationId: org.id, name: "Team Wide" });
-      const { rawToken } = await SkillMarketplaceCredentialModel.create({
-        organizationId: org.id,
-        userId: user.id,
-      });
-      const port = new URL(baseUrl).port;
-      // A credential helper of the user, as `osxkeychain` is on macOS: it
-      // records what git asks of it.
-      const helperLog = path.join(cloneDir, "helper-calls.log");
-      const helper = `credential.helper=!f() { echo "$1" >> '${helperLog}'; }; f`;
-      const cloneWith = (cloneUrl: string, target: string) =>
-        runGit(process.cwd(), [
-          "-c",
-          helper,
-          "clone",
-          "--quiet",
-          cloneUrl,
-          path.join(cloneDir, target),
-        ]);
-      const helperCalls = async () =>
-        (await fs.readFile(helperLog, "utf8").catch(() => ""))
-          .split("\n")
-          .filter(Boolean);
-
-      const pathUrl = `http://127.0.0.1:${port}/skills/m/c/${encodeURIComponent(rawToken)}/marketplace.git`;
-      const cloned = await cloneWith(pathUrl, "setup-path-credential");
-      if (cloned.code !== 0) {
-        throw new Error(`git clone failed (${cloned.code}): ${cloned.stderr}`);
-      }
-      const manifest = JSON.parse(
-        await fs.readFile(
-          path.join(
-            cloneDir,
-            "setup-path-credential/.claude-plugin/marketplace.json",
-          ),
-          "utf8",
-        ),
-      );
-      expect(manifest.plugins).toHaveLength(1);
-      expect(await helperCalls()).toEqual([]);
-
-      // The form before: git stores the credential of the user part.
-      const userPartUrl = `http://token:${encodeURIComponent(rawToken)}@127.0.0.1:${port}/skills/marketplace.git`;
-      expect((await cloneWith(userPartUrl, "setup-user-part")).code).toBe(0);
-      expect(await helperCalls()).toContain("store");
-    }, 30_000);
-
-    test("an unknown credential in the path is a 404 with no challenge", async () => {
-      const response = await fetch(
-        `${baseUrl}/skills/m/c/archestra_mkt_unknown/marketplace.git/info/refs?service=git-upload-pack`,
-      );
-      expect(response.status).toBe(404);
-      expect(response.headers.get("www-authenticate")).toBeNull();
-    });
-
     for (const credentialKind of ["personal", "oauth"] as const) {
       test(`the static URL clones what a ${credentialKind} caller may read, and updates in place`, async ({
         makeOrganization,

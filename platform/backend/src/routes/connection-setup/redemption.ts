@@ -81,8 +81,8 @@ import {
   CONNECTION_HOOKS_CURSOR_PATH,
   CONNECTION_INSTRUCTIONS_PATH,
   CONNECTION_RUNTIME_PATH,
-  SKILL_MARKETPLACE_CREDENTIAL_PREFIX,
   SKILL_MARKETPLACE_PREFIX,
+  SKILL_MARKETPLACE_STATIC_PATH,
 } from "../route-paths";
 
 /** The 410 text for a ticket that was used or has expired. */
@@ -259,11 +259,17 @@ async function renderConnectionSetup<T>(params: {
           tx,
         });
       const origin = proxyBaseUrlToOrigin(setup.baseUrl);
-      // The URL carries the credential in its path, so `plugin marketplace
-      // add` needs no prompt, and git hands it to no credential helper (the
-      // Keychain on macOS): only a credential in the user part goes there.
+      const staticUrl = new URL(`${origin}${SKILL_MARKETPLACE_STATIC_PATH}`);
+      // The URL carries the credential, so `plugin marketplace add`
+      // needs no credential helper and no prompt. The token is the
+      // password, not the username: after the auth retry, some git and
+      // curl versions (git 2.43 with libcurl 8.5, for one) drop a
+      // username that has no password, and the clone fails asking for
+      // a username.
+      staticUrl.username = "token";
+      staticUrl.password = encodeURIComponent(marketplaceToken);
       skills = {
-        cloneUrl: `${origin}${SKILL_MARKETPLACE_CREDENTIAL_PREFIX}/${encodeURIComponent(marketplaceToken)}/marketplace.git`,
+        cloneUrl: staticUrl.toString(),
         organizationId: setup.organizationId,
         marketplaceName: sharedMarketplaceRepo.marketplaceName,
         hasSkills: true,

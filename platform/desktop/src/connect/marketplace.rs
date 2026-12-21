@@ -718,8 +718,7 @@ fn percent_decode(text: &str) -> String {
 }
 
 /// The texts that are replaced when output is printed: the URL, its
-/// password and its credentials, plain and as a Basic header, and the token
-/// in the path of a marketplace URL of Archestra (`/skills/m/…`).
+/// password and its credentials, plain and as a Basic header.
 pub(crate) fn secrets_of(clone_url: &str) -> Vec<String> {
     let mut secrets = vec![clone_url.to_owned()];
     if let Ok(parsed) = reqwest::Url::parse(clone_url) {
@@ -728,10 +727,6 @@ pub(crate) fn secrets_of(clone_url: &str) -> Vec<String> {
             secrets.push(password.to_owned());
             secrets.push(percent_decode(password));
         }
-        for token in path_tokens(parsed.path()) {
-            secrets.push(percent_decode(token));
-            secrets.push(token.to_owned());
-        }
     }
     if let Some(credentials) = credentials(clone_url) {
         secrets.push(super::base64::encode(credentials.as_bytes()));
@@ -739,21 +734,6 @@ pub(crate) fn secrets_of(clone_url: &str) -> Vec<String> {
     }
     secrets.retain(|secret| secret.len() > 1);
     secrets
-}
-
-/// The tokens in the path of a marketplace URL of Archestra: a share link
-/// (`/skills/m/<token>/repo.git`) and a setup's credential
-/// (`/skills/m/c/<token>/marketplace.git`).
-fn path_tokens(path: &str) -> Vec<&str> {
-    let Some(rest) = path.strip_prefix("/skills/m/") else {
-        return Vec::new();
-    };
-    let rest = rest.strip_prefix("c/").unwrap_or(rest);
-    rest.split('/')
-        .next()
-        .filter(|token| token.len() > 8)
-        .into_iter()
-        .collect()
 }
 
 #[cfg(test)]
@@ -841,28 +821,6 @@ mod tests {
         assert!(
             !text.contains(&crate::connect::base64::encode(b"user:p@ss")),
             "{text}"
-        );
-    }
-
-    /// A setup's URL has its credential in the path: the token is a secret
-    /// on its own too, as a client may print the path or the token alone.
-    #[test]
-    fn the_credential_in_the_path_is_a_secret() {
-        let url = "https://archestra.example/skills/m/c/archestra_mkt_abc%2Bdef/marketplace.git";
-        let secrets = secrets_of(url);
-        let text = crate::connect::command::redact(
-            "fetching /skills/m/c/archestra_mkt_abc%2Bdef/marketplace.git as archestra_mkt_abc+def",
-            &secrets,
-        );
-        assert!(!text.contains("archestra_mkt_abc"), "{text}");
-        // A share link's token too; a URL of another server is left whole.
-        assert!(
-            secrets_of("https://a.example/skills/m/archestra_skl_123456789/repo.git")
-                .contains(&"archestra_skl_123456789".to_owned())
-        );
-        assert_eq!(
-            path_tokens("/other/archestra_mkt_abcdefgh/repo.git"),
-            Vec::<&str>::new()
         );
     }
 }

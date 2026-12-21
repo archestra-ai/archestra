@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { gzipSync } = require("node:zlib");
 const native = require("./index.cjs");
 
 // Every export takes and returns JSON strings, and a failure carries a coded
@@ -35,6 +36,10 @@ const sessionJson = nocturne.readClaudeCodeSession("aaaa1111-2222", file);
 assert.equal(JSON.parse(sessionJson).prompts, 2);
 const pieces = JSON.parse(nocturne.sessionPieces(sessionJson));
 assert.equal(pieces.length, 1);
+const gzipPieces = JSON.parse(
+  nocturne.readClaudeCodeGzipPieces("aaaa1111-2222", gzipSync(file)),
+);
+assert.deepEqual(gzipPieces, pieces);
 const pieceJson = JSON.stringify(pieces[0]);
 
 const thresholds = nocturne.defaultThresholds();

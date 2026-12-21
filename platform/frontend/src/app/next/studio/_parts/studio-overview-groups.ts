@@ -85,7 +85,7 @@ export const STUDIO_OVERVIEW_GROUPS: Array<{
         label: "MCP Registry",
         href: "/mcp/registry",
         Icon: Route,
-        summary: "MCP servers Archestra runs, hosts and governs",
+        summary: "MCP servers to run, host and govern",
       },
       {
         label: "Skills",

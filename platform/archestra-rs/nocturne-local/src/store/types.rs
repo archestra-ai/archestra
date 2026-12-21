@@ -386,6 +386,8 @@ pub struct InsightSummary {
     pub corpus_pieces: Option<i64>,
     pub proposal_count: i64,
     pub people_count: i64,
+    /// `NoChange::category` of the last run that curated it; none when it proposed a change.
+    pub skip_reason: Option<String>,
 }
 
 /// `NocturneEntrySchema`.

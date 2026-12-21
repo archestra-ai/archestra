@@ -225620,6 +225620,20 @@
           "Connection Setups"
         ],
         "description": "What the signed-in user connected: whether the archestra app is signed in for them, and their coding clients, from their redeemed setups and, for clients the gateway can tell apart, their gateway sign-in.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "omit"
+              ]
+            },
+            "in": "query",
+            "name": "lastSeen",
+            "required": false,
+            "description": "Set to `omit` to leave out when each client was last seen: `lastSeenAt` is then null for all of them. That part reads a month of the user's traffic and can be slow."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Default Response",

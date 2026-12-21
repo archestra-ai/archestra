@@ -10,6 +10,7 @@ import {
   NocturneProposalFitSchema,
   type NocturneScope,
   type NocturneSkipReason,
+  NocturneSkipReasonSchema,
 } from "@archestra/shared/nocturne";
 import { format } from "date-fns/format";
 import { parseISO } from "date-fns/parseISO";
@@ -32,7 +33,8 @@ export const SKIP_REASON_LABELS: Record<NocturneSkipReason, string> = {
   already_covered: "Already covered",
   no_matching_sink: "No place to put it yet",
   not_actionable: "Nothing to act on",
-  insufficient_audience: "Too few people",
+  // A team's insight needs people; a person's own needs days.
+  insufficient_audience: "Too few people or days",
   dismissed: "Dismissed earlier",
 };
 
@@ -397,6 +399,35 @@ export function parseKindFilter(
 
 /** The kind select's value for all, which the URL leaves out. */
 export const KIND_ALL = "all";
+
+// === The insight outcome filter ===
+
+/**
+ * What became of an insight in the last run that curated it: a proposal, or
+ * one reason it got none.
+ */
+export type InsightOutcome = "proposed" | NocturneSkipReason;
+
+/** The outcome select's value for all, which the URL leaves out. */
+export const OUTCOME_ALL = "all";
+
+export function parseOutcomeFilter(
+  raw: string | null,
+): InsightOutcome | undefined {
+  if (raw === "proposed") return raw;
+  return NocturneSkipReasonSchema.safeParse(raw).data;
+}
+
+/** The insights of `outcome`; all of them when it is undefined. */
+export function insightsWithOutcome<
+  T extends { proposalCount: number; skipReason: NocturneSkipReason | null },
+>(insights: T[], outcome: InsightOutcome | undefined): T[] {
+  if (outcome === undefined) return insights;
+  if (outcome === "proposed") {
+    return insights.filter((insight) => insight.proposalCount > 0);
+  }
+  return insights.filter((insight) => insight.skipReason === outcome);
+}
 
 // === The run filter ===
 

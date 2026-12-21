@@ -158,6 +158,39 @@ describe("GET /api/connected-clients: Last active", () => {
     expect(lastSeenOf(await listClients(), "codex")).not.toBe(first);
   });
 
+  // The Connect page draws from this answer: it must not wait for the scan.
+  test("leaves the traffic unread when asked to omit it", async ({
+    makeAgent,
+    makeInteraction,
+  }) => {
+    await redeem("codex");
+    const gateway = await makeAgent({ organizationId });
+    await makeInteraction(gateway.id, {
+      userId: user.id,
+      source: "api",
+      externalAgentId: "openai_codex",
+    });
+    const read = vi.spyOn(ConnectedClientModel, "getLastSeenForUser");
+
+    const omitted = await listClients("?lastSeen=omit");
+
+    expect(read).not.toHaveBeenCalled();
+    expect(omitted.map((client) => client.clientId)).toEqual(["codex"]);
+    expect(lastSeenOf(omitted, "codex")).toBeNull();
+    // The omitted answer left no tombstone behind.
+    expect(lastSeenOf(await listClients(), "codex")).toEqual(
+      expect.any(String),
+    );
+  });
+
+  test("leaves the traffic unread for a person with no agents", async () => {
+    const read = vi.spyOn(ConnectedClientModel, "getLastSeenForUser");
+
+    expect(await listClients()).toEqual([]);
+
+    expect(read).not.toHaveBeenCalled();
+  });
+
   test("keeps one person's entry from another's", async ({
     makeUser,
     makeMember,
@@ -182,10 +215,10 @@ describe("GET /api/connected-clients: Last active", () => {
     expect(lastSeenOf(await listClients(), "codex")).toBeNull();
   });
 
-  async function listClients() {
+  async function listClients(query = "") {
     const response = await app.inject({
       method: "GET",
-      url: "/api/connected-clients",
+      url: `/api/connected-clients${query}`,
     });
     expect(response.statusCode).toBe(200);
     return response.json().clients as {

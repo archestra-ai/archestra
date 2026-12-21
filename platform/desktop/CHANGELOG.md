@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.10](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.9...archestra-desktop-v0.5.10) (2026-12-21)
+
+
+### Features
+
+* **desktop:** unsigned macOS dev builds keep a one-hour sign-in in a file, never the Keychain ([#12735](https://github.com/archestra-ai/archestra/issues/12735)) ([4e4e177](https://github.com/archestra-ai/archestra/commit/4e4e17784762a1bffd2fa2ec121e1122534fa0a3))
+* **dreamer:** review-driven curator fixes and System-1 triage and scoring ([#12726](https://github.com/archestra-ai/archestra/issues/12726)) ([4395468](https://github.com/archestra-ai/archestra/commit/439546846d3063a29fd7808be345e247f35e1e6a))
+
+
+### Bug Fixes
+
+* **desktop:** a smaller tray status dot, one size on the icon and every menu line ([#12737](https://github.com/archestra-ai/archestra/issues/12737)) ([cf54c00](https://github.com/archestra-ai/archestra/commit/cf54c00b8e0cac8a1e211db0aa58a172a2b58ae5))
+* **desktop:** show a connect on the tray icon and host, and list only installed clients ([#12728](https://github.com/archestra-ai/archestra/issues/12728)) ([22994ce](https://github.com/archestra-ai/archestra/commit/22994ced24fb31f7b4ca6403f094088dba4c6355))
+
 ## [0.5.9](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.8...archestra-desktop-v0.5.9) (2026-12-20)
 
 

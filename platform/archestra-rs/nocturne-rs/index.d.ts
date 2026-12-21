@@ -130,6 +130,12 @@ export declare function personAlias(userId: string): string
 export declare function pipelineVersion(): string
 
 /**
+ * The `Session[]` JSON of a gzipped Claude Code session file (`<id>.jsonl.gz`), streamed
+ * line-by-line and cut at its compactions without materializing the uncompressed JSONL.
+ */
+export declare function readClaudeCodeGzipPieces(id: string, gzip: Buffer, maxUncompressedBytes?: number | undefined | null): string
+
+/**
  * The `Session` JSON of a Claude Code session file (`<id>.jsonl`). Lines that cannot be read
  * are left out.
  */

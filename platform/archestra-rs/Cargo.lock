@@ -2069,6 +2069,7 @@ name = "nocturne_core"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "flate2",
  "serde",
  "serde_json",
  "sha2",

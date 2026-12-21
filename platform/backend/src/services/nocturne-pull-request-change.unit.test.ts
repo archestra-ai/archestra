@@ -111,6 +111,41 @@ test("applyEdits replaces each old text, appends, and adds the new text of the o
   ).toThrow(NocturneSinkError);
 });
 
+test("applyEdits keeps the lines a person marked, also on a pure append", () => {
+  const start = "<!-- nocturne:protected:start -->";
+  const end = "<!-- nocturne:protected:end -->";
+  const file = `# Rules\n${start}\nNever push to main.\n${end}\n`;
+  const admission = {
+    policy: 1,
+    budget_tokens: 100,
+    context_cap_tokens: 2000,
+    // A file the sink had no text of: its blocks are read from the file itself.
+    base: { state: "unread" as const },
+  };
+  const apply = (edits: { old: string; new: string }[], admitted = true) =>
+    applyEdits({
+      path: "AGENTS.md",
+      file,
+      edits,
+      fit: null,
+      admission: admitted ? admission : null,
+    });
+  expect(apply([{ old: "", new: "Run the tests.\n" }]).text).toBe(
+    `${file}Run the tests.\n`,
+  );
+  // An edit inside the block, an append that adds a block of its own, and a
+  // proposal from before blocks were checked are all refused.
+  for (const edits of [
+    [{ old: "Never push to main.", new: "Push." }],
+    [{ old: "", new: `${start}\nMine.\n${end}\n` }],
+  ]) {
+    expect(() => apply(edits)).toThrow(NocturneSinkError);
+  }
+  expect(() => apply([{ old: "", new: "Run the tests.\n" }], false)).toThrow(
+    NocturneSinkError,
+  );
+});
+
 test("applyEdits lands every edit on the file as it was, not on what another edit wrote", () => {
   const edits = [
     { old: "Alpha one", new: "Alpha Beta" },

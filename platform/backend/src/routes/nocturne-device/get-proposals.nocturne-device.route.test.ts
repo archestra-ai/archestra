@@ -68,6 +68,7 @@ describe("GET /api/nocturne-device/proposals", () => {
         corpusPieces: 5,
         url: expect.stringMatching(new RegExp(`/nocturne/proposals/${rule}$`)),
         apply: null,
+        admission: null,
       },
     ]);
     expect(

@@ -1,10 +1,11 @@
 //! The credential of Claude Desktop's LLM proxy, kept where the program
-//! keeps its own sign-in: in the credential store of the system (the
-//! Keychain, the Credential Manager, the Secret Service), under an account
-//! of its own for each deployment. A computer whose program keeps its
-//! sign-in in a file ([`secrets::Store::File`]: a dev build, a Linux with no
-//! Secret Service, `ARCHESTRA_CLI_CREDENTIAL_STORE=file`) keeps this
-//! credential in a file of mode 0600 beside it.
+//! keeps its own sign-in to the deployment: in the credential store of the
+//! system (the Keychain, the Credential Manager, the Secret Service), under
+//! an account of its own for each deployment. Where the sign-in is in a file
+//! ([`secrets::Store::File`]: a dev build, a Linux with no Secret Service,
+//! `ARCHESTRA_CLI_CREDENTIAL_STORE=file`, or a system store that refused
+//! it), this credential is in a file of mode 0600 beside it, and so is it
+//! where the system store refuses it, as the sign-in's refresh token is.
 //!
 //! Claude Desktop reads it through `archestra token --for claude-desktop`,
 //! which the same program runs: the Keychain asks no question.
@@ -36,10 +37,13 @@ impl std::fmt::Debug for Kept {
     }
 }
 
+/// What every account of this module starts with.
+const ACCOUNT_START: &str = "claude-desktop ";
+
 /// The account of `deployment` in the credential store. It never is the
 /// account of the program's own sign-in (the origin alone).
 pub fn account(deployment: &str) -> String {
-    format!("claude-desktop {}", origin_of(deployment))
+    format!("{ACCOUNT_START}{}", origin_of(deployment))
 }
 
 /// The file of `account` where the program keeps its sign-in in a file.
@@ -50,8 +54,13 @@ fn file_of(home: &Path, account: &str) -> PathBuf {
         .join(format!("{name}.json"))
 }
 
-fn in_a_file() -> bool {
+/// The credential goes into the file: the computer keeps new sign-ins in
+/// files, or its sign-in to the deployment is in one.
+fn in_a_file(home: &Path, account: &str) -> bool {
+    let origin = account.strip_prefix(ACCOUNT_START).unwrap_or(account);
     secrets::preferred() == secrets::Store::File
+        || crate::grant::signed_in(home, origin)
+            .is_some_and(|signed_in| signed_in.store == secrets::Store::File)
 }
 
 /// What is kept for `account`, wherever it is: the file first, where a
@@ -72,17 +81,30 @@ pub fn read(home: &Path, account: &str) -> Result<Option<Kept>, String> {
 /// Keeps `kept` for `account`, in place of what was there.
 pub fn write(home: &Path, account: &str, kept: &Kept) -> Result<(), String> {
     let text = serde_json::to_string(kept).map_err(|error| error.to_string())?;
-    if in_a_file() {
-        files::write_private(&file_of(home, account), text.as_bytes())
-            .map_err(|error| error.to_string())
-    } else {
-        secrets::write(account, &text).map_err(|error| error.to_string())
+    if !in_a_file(home, account) {
+        match secrets::write(account, &text) {
+            // A credential of an earlier run in the file goes.
+            Ok(()) => return remove_file(home, account),
+            Err(error) => {
+                tracing::warn!(%error, "Claude Desktop's credential goes into a file of its own");
+            }
+        }
     }
+    files::write_private(&file_of(home, account), text.as_bytes())
+        .map_err(|error| error.to_string())
 }
 
 /// Removes what is kept for `account`. What is not there is removed
 /// already.
 pub fn delete(home: &Path, account: &str) -> Result<(), String> {
+    remove_file(home, account)?;
+    if secrets::preferred() == secrets::Store::File {
+        return Ok(());
+    }
+    secrets::delete(account).map_err(|error| error.to_string())
+}
+
+fn remove_file(home: &Path, account: &str) -> Result<(), String> {
     let file = file_of(home, account);
     match std::fs::remove_file(&file) {
         Ok(()) => {
@@ -93,10 +115,7 @@ pub fn delete(home: &Path, account: &str) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.to_string()),
     }
-    if in_a_file() {
-        return Ok(());
-    }
-    secrets::delete(account).map_err(|error| error.to_string())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -129,5 +148,30 @@ mod tests {
         assert_eq!(read(home.path(), &account), Ok(None));
         assert!(!file.parent().expect("folder").exists());
         delete(home.path(), &account).expect("again");
+    }
+
+    #[test]
+    fn the_credential_is_kept_where_the_sign_in_to_its_deployment_is() {
+        secrets::memory::use_system_store_in_this_thread();
+        let home = tempfile::tempdir().expect("home");
+        let kept = Kept {
+            token: "sk-ant-oat01-y".to_owned(),
+            subscription: true,
+        };
+        // A system store, and no sign-in in a file: the store keeps it.
+        let store = account("https://store.example.com");
+        write(home.path(), &store, &kept).expect("write");
+        assert!(!file_of(home.path(), &store).exists());
+        assert_eq!(read(home.path(), &store), Ok(Some(kept.clone())));
+        delete(home.path(), &store).expect("delete");
+        assert_eq!(read(home.path(), &store), Ok(None));
+        // The sign-in of this deployment is in a file: so is this.
+        crate::grant::sign_in_for_tests(home.path(), "https://file.example.com", "ada@example.com");
+        let file = account("https://file.example.com");
+        write(home.path(), &file, &kept).expect("write");
+        assert!(file_of(home.path(), &file).exists());
+        assert_eq!(read(home.path(), &file), Ok(Some(kept)));
+        delete(home.path(), &file).expect("delete");
+        assert!(!file_of(home.path(), &file).exists());
     }
 }

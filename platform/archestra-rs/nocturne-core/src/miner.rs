@@ -22,7 +22,7 @@ use crate::{MINER_VERSION, NocturneError, Thresholds};
 pub(crate) const MIN_PROMPTS: usize = 2; // a session gets a record from this many typed prompts,
 pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
 /// What a checkpoint's hash covers; 2 added the piece's `first_prompt`.
-pub(crate) const CHECKPOINT_FORMAT: usize = 2;
+pub(crate) const CHECKPOINT_FORMAT: usize = 3;
 
 /// Whether a model triage screens pieces before the Miner reviews them. With one, the Miner's
 /// length floor would second-guess it: any piece with a prompt and a sane clock goes on to the
@@ -670,6 +670,107 @@ mod tests {
         match plan_review(s, &Thresholds::default(), None, TriagePolicy::Off) {
             MinerPlan::Fresh { checkpoint, .. } => checkpoint,
             other => panic!("not a fresh review: {other:?}"),
+        }
+    }
+
+    /// A transcript with every cut the resume path meets: between a call and its result, between
+    /// a failure and its retry, a parallel overlap, interleaved failures of one call, and a
+    /// compaction with a late result of a call issued before it.
+    fn transcript() -> Vec<String> {
+        let line = |v: serde_json::Value| format!("{v}\n");
+        let prompt = |text: &str, minute: u32| {
+            line(serde_json::json!({
+                "type": "user", "timestamp": format!("2026-01-02T10:{minute:02}:00.000Z"),
+                "message": {"role": "user", "content": text},
+            }))
+        };
+        let calls = |ids: &[&str]| {
+            let blocks: Vec<serde_json::Value> = ids
+                .iter()
+                .map(|id| serde_json::json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "cargo test"}}))
+                .collect();
+            line(serde_json::json!({"type": "assistant", "message": {"content": blocks}}))
+        };
+        let result = |id: &str, error: bool| {
+            line(serde_json::json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "out"},
+            ]}}))
+        };
+        vec![
+            prompt("fix the tests", 0),
+            calls(&["a", "b"]),
+            result("a", true),
+            result("b", false),
+            calls(&["c", "d"]),
+            result("c", true),
+            calls(&["e"]),
+            result("d", true),
+            result("e", false),
+            prompt("and the docs", 5),
+            calls(&["f"]),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-01-02T10:10:00.000Z", "isCompactSummary": true,
+                "message": {"role": "user", "content": "This session is being continued..."},
+            })),
+            result("f", true),
+            prompt("now the build", 12),
+            calls(&["g"]),
+            result("g", false),
+            prompt("ship it", 20),
+            calls(&["h"]),
+            result("h", true),
+            calls(&["i"]),
+            result("i", false),
+        ]
+    }
+
+    #[test]
+    fn a_resumed_review_covers_what_a_whole_review_covers_at_every_cut() {
+        let lines = transcript();
+        let whole = Session::read_claude_code("s", lines.concat().as_bytes()).pieces();
+        // Each recovery, in order: the retry after the parallel overlap (e recovers c, not d)
+        // and the retry after the last failure; none across the compaction.
+        let recovered: Vec<usize> = whole
+            .iter()
+            .map(|p| {
+                p.events
+                    .iter()
+                    .filter(|e| e.role == Role::Recovered)
+                    .count()
+            })
+            .collect();
+        assert_eq!(recovered, [1, 1]);
+        for triage in [TriagePolicy::Off, TriagePolicy::Active] {
+            for cut in 0..=lines.len() {
+                let prefix = Session::read_claude_code("s", lines[..cut].concat().as_bytes());
+                for (old, new) in prefix.pieces().iter().zip(&whole) {
+                    // Reading more of the file never rewrites what was read before.
+                    assert_eq!(old.events[..], new.events[..old.events.len()], "cut {cut}");
+                    let last = match plan_review(old, &Thresholds::default(), None, triage) {
+                        MinerPlan::Fresh { checkpoint, .. } => checkpoint,
+                        MinerPlan::TooShort => continue,
+                        other => panic!("cut {cut}: {other:?}"),
+                    };
+                    let resumed = plan_review(new, &Thresholds::default(), Some(&last), triage);
+                    let fresh = plan_review(new, &Thresholds::default(), None, triage);
+                    let MinerPlan::Fresh {
+                        checkpoint: whole_checkpoint,
+                        ..
+                    } = fresh
+                    else {
+                        panic!("cut {cut}: the whole piece is reviewed: {fresh:?}");
+                    };
+                    match resumed {
+                        MinerPlan::UpToDate => assert_eq!(last, whole_checkpoint),
+                        MinerPlan::Continue { part, checkpoint } => {
+                            assert_eq!(part.from, old.events.len(), "cut {cut}");
+                            assert_eq!(part.to, new.events.len(), "cut {cut}");
+                            assert_eq!(checkpoint, whole_checkpoint, "cut {cut}");
+                        }
+                        other => panic!("cut {cut}, {triage:?}: {other:?}"),
+                    }
+                }
+            }
         }
     }
 

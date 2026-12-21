@@ -74,7 +74,7 @@ pub struct Check {
     pub sign_in: bool,
     /// The apps connected to it by an earlier revision of their setup.
     pub outdated: Vec<String>,
-    /// The person's personal Dreamer proposals not applied yet, when this
+    /// The person's personal Nocturne proposals not applied yet, when this
     /// computer is signed in to it.
     pub proposals: Vec<ProposalLine>,
 }
@@ -177,12 +177,12 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     }
 }
 
-/// The person's personal Dreamer proposals not applied yet, for the menu:
+/// The person's personal Nocturne proposals not applied yet, for the menu:
 /// none when this computer is not signed in or the ask fails. It never
-/// signs in: `archestra dreamer list` does. Those whose Apply button was
-/// clicked are applied by [`super::dreamer_watch`], not here. The ask
+/// signs in: `archestra nocturne list` does. Those whose Apply button was
+/// clicked are applied by [`super::nocturne_watch`], not here. The ask
 /// carries the device key, which is in the credential store of the system:
-/// `archestra dreamer tray-list` asks, as the tray icon reads no secret.
+/// `archestra nocturne tray-list` asks, as the tray icon reads no secret.
 fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
     let signed_in = contexts::load(home)
         .ready()
@@ -200,7 +200,7 @@ fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
     let program = super::child::ChildProgram::new(super::program_to_start(home));
     let ran = super::actions::Program::run(
         &program,
-        &["dreamer".to_owned(), "tray-list".to_owned()],
+        &["nocturne".to_owned(), "tray-list".to_owned()],
         &super::actions::Cancel::after(REQUEST_TIMEOUT),
     );
     #[derive(serde::Deserialize)]

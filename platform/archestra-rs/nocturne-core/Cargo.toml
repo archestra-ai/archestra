@@ -1,0 +1,20 @@
+[package]
+name = "nocturne_core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# A probability read from the host's JSON is the number the host wrote: thresholds compare it.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+clap = { version = "4", features = ["derive"], optional = true }
+sha2 = "0.11"
+thiserror = "2"
+ts-rs = { version = "12", optional = true, features = ["no-serde-warnings"] }
+
+[features]
+# TypeScript declarations of the wire types, for the `wire.ts` of `nocturne_rs`.
+ts = ["dep:ts-rs"]
+# `DecisionProvider` as a command-line value, for `nocturne-local`.
+clap = ["dep:clap"]

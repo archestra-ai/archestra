@@ -1,5 +1,5 @@
-import type * as Wire from "@archestra/dreamer-rs/wire";
-import type { DreamerTriage } from "@archestra/shared/dreamer";
+import type * as Wire from "@archestra/nocturne-rs/wire";
+import type { NocturneTriage } from "@archestra/shared/nocturne";
 import { z } from "zod";
 
 // Limits on what an upload may carry. Defined first: the schemas below read
@@ -33,7 +33,7 @@ export const AgentSetupItemScopeSchema = z.union([
 export type AgentSetupItemScope = z.infer<typeof AgentSetupItemScopeSchema>;
 
 /**
- * Where the dreamer's review of an uploaded session got to. The Miner reviews
+ * Where the nocturne's review of an uploaded session got to. The Miner reviews
  * the session in pieces, cut at its compactions; `pieces` holds each piece by
  * its id (`<session id>`, then `<session id>-c<n>`).
  */
@@ -56,7 +56,7 @@ export type CodingSessionPieceState = {
    * a request re-planned (a batch's revalidation, an answer applied) reuses
    * it instead of asking again. Never kept for a piece skipped as private.
    */
-  triage?: DreamerTriage;
+  triage?: NocturneTriage;
 };
 
 // === Request bodies ===

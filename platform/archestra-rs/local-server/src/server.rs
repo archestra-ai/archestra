@@ -12,10 +12,10 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::routing::{any, post};
-use dreamer_local::job::{INTERRUPTED, LocalPaths};
-use dreamer_local::llm::ModelAccess;
-use dreamer_local::pipeline::SessionFilter;
-use dreamer_local::store::{SqliteStore, Store, StoreError};
+use nocturne_local::job::{INTERRUPTED, LocalPaths};
+use nocturne_local::llm::ModelAccess;
+use nocturne_local::pipeline::SessionFilter;
+use nocturne_local::store::{SqliteStore, Store, StoreError};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
@@ -87,7 +87,7 @@ impl App {
             .route(BROWSER_LINK_PATH, post(auth::browser_link))
             .with_state(Arc::clone(&auth));
         let router = Router::new()
-            .nest("/api/dreamer", nocturne::routes(nocturne))
+            .nest("/api/nocturne", nocturne::routes(nocturne))
             .nest("/api", connect::routes(options.clients))
             .merge(local)
             .route("/api", any(no_route))
@@ -199,7 +199,7 @@ impl ServerInfo {
     /// Writes `path` readable by its owner alone, replacing what was there.
     pub fn write(&self, path: &Path) -> io::Result<()> {
         let text = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        dreamer_local::artifacts::write_atomic(path, &text)
+        nocturne_local::artifacts::write_atomic(path, &text)
     }
 
     pub fn read(path: &Path) -> io::Result<Self> {

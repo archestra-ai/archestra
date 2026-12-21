@@ -18,7 +18,7 @@
 //! ```
 
 mod agents;
-// The dreamer reuses the client, the reading of the key and the writing of a
+// The nocturne reuses the client, the reading of the key and the writing of a
 // private file.
 pub(crate) mod api;
 mod hook;

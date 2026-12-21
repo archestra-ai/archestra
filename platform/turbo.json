@@ -14,7 +14,7 @@
       "dependsOn": ["^build"],
       "cache": false
     },
-    "@archestra/dreamer-rs#build": {
+    "@archestra/nocturne-rs#build": {
       "dependsOn": ["^build"],
       "cache": false
     },

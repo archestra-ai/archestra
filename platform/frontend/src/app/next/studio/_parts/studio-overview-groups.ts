@@ -179,7 +179,7 @@ export const STUDIO_OVERVIEW_GROUPS: Array<{
       },
       {
         label: "Nocturne",
-        href: "/dreamer",
+        href: "/nocturne",
         Icon: NocturneSpinningIcon,
         summary: "Rule and skill changes found in coding sessions",
       },

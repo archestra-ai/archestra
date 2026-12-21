@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import type * as Wire from "@archestra/dreamer-rs/wire";
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import { afterEach, describe, expect, test } from "vitest";
-import { dreamerDecisionAnswers } from "@/services/dreamer-pipeline/core";
+import { nocturneDecisionAnswers } from "@/services/nocturne-pipeline/core";
 import {
   type FakeDecisionReply,
   startFakeDecisionServer,
@@ -11,7 +11,7 @@ import type { DecisionProvider } from "./providers";
 
 /**
  * Requests and answers in each wire's shape, shared with the local app's
- * decision client (`archestra-rs/dreamer-local`), so both speak one format.
+ * decision client (`archestra-rs/nocturne-local`), so both speak one format.
  */
 const WIRE: {
   questions: Wire.Questions;
@@ -42,7 +42,7 @@ const WIRE: {
 } = JSON.parse(
   readFileSync(
     new URL(
-      "../../../archestra-rs/dreamer-local/tests/fixtures/decisions/wire.json",
+      "../../../archestra-rs/nocturne-local/tests/fixtures/decisions/wire.json",
       import.meta.url,
     ),
     "utf8",
@@ -79,14 +79,14 @@ function ask(
   extra?: { timeoutMs?: number; signal?: AbortSignal; apiKey?: string },
 ) {
   return askDecisionQuestions({
-    caller: "dreamer",
+    caller: "nocturne",
     provider,
     model: "test-model",
     apiKey: extra?.apiKey ?? "k",
     baseUrl,
     state: STATE,
     questions: QUESTIONS,
-    parseAnswers: dreamerDecisionAnswers(QUESTIONS),
+    parseAnswers: nocturneDecisionAnswers(QUESTIONS),
     timeoutMs: extra?.timeoutMs ?? 5_000,
     signal: extra?.signal,
   });

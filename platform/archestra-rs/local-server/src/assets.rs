@@ -123,7 +123,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_path_gets_the_shell_and_a_missing_file_does_not() {
-        let (status, headers, body) = get("/dreamer/proposals/abc", "").await;
+        let (status, headers, body) = get("/nocturne/proposals/abc", "").await;
         assert_eq!(
             (status, body.as_slice()),
             (StatusCode::OK, b"<html>".as_slice())

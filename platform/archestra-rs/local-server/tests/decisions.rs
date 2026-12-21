@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 mod common;
-#[path = "../../dreamer-local/tests/support/mod.rs"]
+#[path = "../../nocturne-local/tests/support/mod.rs"]
 mod support;
 
 use std::time::Duration;
@@ -46,7 +46,7 @@ async fn decision_model() -> FakeDecisions {
 }
 
 async fn run(client: &Client) -> (String, Value) {
-    let (status, started) = client.post("/api/dreamer/runs", json!({})).await;
+    let (status, started) = client.post("/api/nocturne/runs", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{started}");
     let id = started["id"].as_str().unwrap().to_owned();
     let run = client.finished(&id).await;
@@ -57,12 +57,12 @@ async fn run(client: &Client) -> (String, Value) {
 /// Each of the run's proposals' detail.
 async fn proposals(client: &Client, run_id: &str) -> Vec<Value> {
     let listed = client
-        .ok(&format!("/api/dreamer/proposals?runId={run_id}"))
+        .ok(&format!("/api/nocturne/proposals?runId={run_id}"))
         .await;
     let mut details = Vec::new();
     for p in listed.as_array().unwrap() {
         let id = p["id"].as_str().unwrap();
-        details.push(client.ok(&format!("/api/dreamer/proposals/{id}")).await);
+        details.push(client.ok(&format!("/api/nocturne/proposals/{id}")).await);
     }
     assert!(!details.is_empty());
     details
@@ -71,12 +71,12 @@ async fn proposals(client: &Client, run_id: &str) -> Vec<Value> {
 /// Each of the run's curator scopes and the turns it sent its model, as one text.
 async fn briefs(client: &Client, run_id: &str) -> Vec<(String, String)> {
     let listed = client
-        .ok(&format!("/api/dreamer/runs/{run_id}/trajectories"))
+        .ok(&format!("/api/nocturne/runs/{run_id}/trajectories"))
         .await;
     let mut briefs = Vec::new();
     for t in listed.as_array().unwrap() {
         let id = t["id"].as_str().unwrap();
-        let trajectory = client.ok(&format!("/api/dreamer/trajectories/{id}")).await;
+        let trajectory = client.ok(&format!("/api/nocturne/trajectories/{id}")).await;
         let scope = trajectory["scopeKey"].as_str().unwrap().to_owned();
         briefs.push((scope, trajectory["turns"].to_string()));
     }
@@ -93,7 +93,7 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
     body["decisions"] = json!({"provider": "jev", "model": null, "baseUrl": server.origin});
     body["decisionKey"] = json!(DECISION_KEY);
     body["personalInstructions"] = json!(format!("  {STEERING}  "));
-    let (status, saved) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (status, saved) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["hasDecisionKey"], true);
     assert_eq!(saved["decisions"]["provider"], "jev");
@@ -124,10 +124,10 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
             .iter()
             .all(|r| r.authorization.as_deref() == Some(bearer.as_str()))
     );
-    let records = client.ok("/api/dreamer/records?owner=mine").await;
+    let records = client.ok("/api/nocturne/records?owner=mine").await;
     for r in records["data"].as_array().unwrap() {
         let id = r["id"].as_str().unwrap();
-        let record = client.ok(&format!("/api/dreamer/records/{id}")).await;
+        let record = client.ok(&format!("/api/nocturne/records/{id}")).await;
         assert_eq!(record["triage"]["outcome"]["kind"], "mine", "{record}");
     }
     for p in proposals(&client, &run_id).await {
@@ -147,14 +147,14 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
     for field in ["decisions", "decisionKey", "personalInstructions"] {
         body.as_object_mut().unwrap().remove(field);
     }
-    let (_, kept) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (_, kept) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(kept["decisions"]["baseUrl"], server.origin.as_str());
     assert_eq!(kept["hasDecisionKey"], true);
     assert_eq!(kept["personalInstructions"], STEERING);
 
     // No provider: no decision call, nothing triaged or scored.
     body["decisions"] = Value::Null;
-    let (_, off) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (_, off) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(off["decisions"], Value::Null);
     let before = server.requests().len();
     let (run_id, _) = run(&client).await;
@@ -171,7 +171,7 @@ async fn a_decision_provider_without_its_model_key_or_a_plain_endpoint_does_not_
     let mut body = common::settings_body(&local);
 
     body["decisions"] = json!({"provider": "openai", "model": null, "baseUrl": null});
-    let (status, _) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (status, _) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
@@ -179,7 +179,7 @@ async fn a_decision_provider_without_its_model_key_or_a_plain_endpoint_does_not_
     );
     body["decisions"] =
         json!({"provider": "jev", "model": null, "baseUrl": "https://u:p@example.com/x"});
-    let (status, _) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (status, _) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
@@ -187,16 +187,16 @@ async fn a_decision_provider_without_its_model_key_or_a_plain_endpoint_does_not_
     );
     body["personalInstructions"] = json!("x".repeat(4_001));
     body["decisions"] = Value::Null;
-    let (status, _) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (status, _) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "steering past the limit");
 
     // A provider with no key saved: the run is refused, not run without decisions.
     body["personalInstructions"] = Value::Null;
     body["decisions"] = json!({"provider": "jev", "model": null, "baseUrl": null});
-    let (status, saved) = client.put("/api/dreamer/settings", body).await;
+    let (status, saved) = client.put("/api/nocturne/settings", body).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["hasDecisionKey"], false);
-    let (status, _) = client.post("/api/dreamer/runs", json!({})).await;
+    let (status, _) = client.post("/api/nocturne/runs", json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(client.ok("/api/dreamer/runs").await, json!([]));
+    assert_eq!(client.ok("/api/nocturne/runs").await, json!([]));
 }

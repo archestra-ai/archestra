@@ -1,7 +1,7 @@
 //! The rule files and skills that a person's sessions read, whole, as they
 //! go to Archestra with the sessions (`crate::sessions`): the personal ones,
 //! those of the repos of the sessions, and those of the session folders that
-//! are in no repo. The labels are the ones the dreamer in Archestra reads; a
+//! are in no repo. The labels are the ones the nocturne in Archestra reads; a
 //! file that is not there is left out.
 
 use std::fs;
@@ -43,7 +43,7 @@ pub(crate) struct SetupItem {
     pub kind: ItemKind,
     /// Where the file is, from `~`: the item's key.
     pub path: String,
-    /// Which file it is and whom it is for, as the dreamer says it: `demo:
+    /// Which file it is and whom it is for, as the nocturne says it: `demo:
     /// AGENTS.md (shared with the team)`. A skill's is its name.
     pub label: String,
     /// The name of a skill; "" for a rule file.
@@ -53,7 +53,7 @@ pub(crate) struct SetupItem {
     pub description: String,
     pub text: String,
     /// When the file last changed, as RFC 3339 in UTC, read with `text`:
-    /// tells the dreamer the person edited it after the sessions it cites.
+    /// tells the nocturne the person edited it after the sessions it cites.
     #[serde(default)]
     pub modified: Option<String>,
 }

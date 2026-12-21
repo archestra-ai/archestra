@@ -140,12 +140,12 @@ fn the_server_file_of_the_first_local_app_is_read() {
 #[cfg(unix)]
 #[test]
 fn the_database_of_the_first_local_app_opens_and_reads() {
-    use dreamer_local::store::types::{OwnerFilter, RunStatus};
-    use dreamer_local::store::{SqliteStore, Store};
+    use nocturne_local::store::types::{OwnerFilter, RunStatus};
+    use nocturne_local::store::{SqliteStore, Store};
 
     let home = tempfile::tempdir().expect("temp home");
     let data_dir = layout::local_dir(home.path());
-    let paths = dreamer_local::job::LocalPaths::under(&data_dir);
+    let paths = nocturne_local::job::LocalPaths::under(&data_dir);
     std::fs::create_dir_all(&data_dir).expect("the folder");
     rusqlite::Connection::open(&paths.db)
         .and_then(|db| db.execute_batch(&fixture("local-0.6-archestra-db.sql")))

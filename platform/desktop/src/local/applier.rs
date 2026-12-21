@@ -1,7 +1,7 @@
 //! Apply and undo of a personal proposal of the local app, with the same
-//! code as `archestra dreamer apply` and the tray's apply of a proposal of
-//! a deployment: [`crate::dreamer::change`] works out the files, and the
-//! Dreamer history (`~/.archestra/dreamer/history`) keeps each apply as a
+//! code as `archestra nocturne apply` and the tray's apply of a proposal of
+//! a deployment: [`crate::nocturne::change`] works out the files, and the
+//! Nocturne history (`~/.archestra/nocturne/history`) keeps each apply as a
 //! commit, which an undo reverts.
 
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use local_server::{Applier, ProposalDetail};
 use serde::Deserialize;
 
-use crate::dreamer::change::{Edit, Proposal, Reference};
+use crate::nocturne::change::{Edit, Proposal, Reference};
 
 /// The applier of the home folder `home`.
 pub struct HomeApplier {
@@ -19,18 +19,18 @@ pub struct HomeApplier {
 impl Applier for HomeApplier {
     fn apply(&self, proposal: &ProposalDetail) -> Result<(), String> {
         let proposal = of_local(proposal)?;
-        crate::dreamer::change::plan(&self.home, &proposal)
-            .and_then(|writes| crate::dreamer::write_with_history(&self.home, &proposal, &writes))
+        crate::nocturne::change::plan(&self.home, &proposal)
+            .and_then(|writes| crate::nocturne::write_with_history(&self.home, &proposal, &writes))
             .map(drop)
             .map_err(|error| error.to_string())
     }
 
     fn undo(&self, proposal: &ProposalDetail) -> Result<(), String> {
-        crate::dreamer::undo_with_history(&self.home, &of_local(proposal)?)
+        crate::nocturne::undo_with_history(&self.home, &of_local(proposal)?)
     }
 }
 
-/// What the change reads of a proposal's body (`DreamerProposalBodySchema`).
+/// What the change reads of a proposal's body (`NocturneProposalBodySchema`).
 #[derive(Deserialize)]
 struct Body {
     rationale: String,
@@ -68,7 +68,7 @@ fn of_local(detail: &ProposalDetail) -> Result<Proposal, String> {
             .unwrap_or_default(),
         support_pieces: count(proposal.support_pieces),
         corpus_pieces: count(proposal.corpus_pieces),
-        url: format!("/dreamer/proposals/{}", proposal.id),
+        url: format!("/nocturne/proposals/{}", proposal.id),
         apply: None,
         repo: None,
         people_count: None,

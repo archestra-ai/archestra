@@ -58,7 +58,7 @@ import AccountModel from "@/models/account";
 import AgentModel from "@/models/agent";
 import AgentRuntimeTemplateModel from "@/models/agent-runtime-template";
 import AuditLogModel from "@/models/audit-log";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
 import MemberModel from "@/models/member";
@@ -412,7 +412,7 @@ export const auth = betterAuth({
       // Before better-auth deletes anything: a failure leaves the account
       // whole. The user hook below takes the evidence again with the row.
       beforeDelete: async (user) => {
-        await dreamerEvidence.retractUser(user.id);
+        await nocturneEvidence.retractUser(user.id);
       },
     },
   },
@@ -638,12 +638,12 @@ export const auth = betterAuth({
             user.id,
             await MemberModel.findOrganizationIdsByUserId(user.id),
           );
-          // Their dreamer evidence leaves every proposal and label in the
+          // Their nocturne evidence leaves every proposal and label in the
           // transaction that deletes the row, as `UserModel.delete` does;
           // better-auth's own delete then finds no row. Not swallowed: a
           // failure stops the deletion.
           try {
-            await UserModel.deleteRowWithDreamerEvidence(user.id);
+            await UserModel.deleteRowWithNocturneEvidence(user.id);
           } catch (error) {
             organizationsOfDeletedUser.delete(user.id);
             throw error;

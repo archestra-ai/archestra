@@ -255,8 +255,8 @@ jobs:
             rustup show
             pnpm exec turbo build --filter="@backend^..."
           }
-          # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
-          (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
+          # The Nocturne's curator agent: a plain binary the backend spawns, not a package.
+          (cd archestra-rs && cargo build --release --locked -p nocturne-curator-agent)
 
       # Walk the solution even when Turbo has cached a successful dependency
       # check: the portable artifact also needs shared/linter declarations.

@@ -17,7 +17,7 @@ User docs: [`docs/pages/reference/archestra-cli.md`](../../docs/pages/reference/
 | `src/connect/` | `connect` / `disconnect` / `setup`: plans, steps, undo |
 | `src/bridge/` | MCP bridge and its per-OS autostart |
 | `src/tray/` | Tray app: shared model in `model.rs`, one backend per OS (`macos.rs`, `windows.rs`, `linux.rs`) |
-| `src/sessions/`, `src/dreamer/` | Claude Code session upload and Dreamer proposals |
+| `src/sessions/`, `src/nocturne/` | Claude Code session upload and Nocturne proposals |
 | `src/rooms/` | Rooms |
 | `src/update.rs` | Self-update (forward only) |
 | `src/links/` | `archestra://` links |
@@ -71,4 +71,4 @@ One program serves several Archestras of several versions. Every change keeps th
 
 - Staging gets it once the lock merges. Customers get it with the next Archestra release. Devices update within minutes, forward only.
 - Try a branch's build before merging: run `build-desktop.yml` on the branch (unsigned, not published).
-- Changes outside this folder (e.g. `archestra-rs/dreamer-core`) ship with the next release but do not open one by themselves.
+- Changes outside this folder (e.g. `archestra-rs/nocturne-core`) ship with the next release but do not open one by themselves.

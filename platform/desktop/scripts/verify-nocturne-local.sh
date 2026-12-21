@@ -98,7 +98,7 @@ run_logged() {
   return 1
 }
 
-# Starts `archestra dreamer serve` with HOME=$2 and the rest as flags;
+# Starts `archestra nocturne serve` with HOME=$2 and the rest as flags;
 # sets SERVE_URL, SERVE_PID and SERVE_MS (from the start to a first answer).
 start_server() {
   local bin="$1" home="$2" log_file="$3"
@@ -107,7 +107,7 @@ start_server() {
   started=$(python3 -c 'import time; print(int(time.time()*1000))')
   HOME="$home" RUST_LOG="${SERVE_RUST_LOG:-warn}" GIT_AUTHOR_NAME=verify GIT_AUTHOR_EMAIL=verify@example.com \
     GIT_COMMITTER_NAME=verify GIT_COMMITTER_EMAIL=verify@example.com \
-    "$bin" dreamer serve --no-open "$@" >"$log_file" 2>&1 &
+    "$bin" nocturne serve --no-open "$@" >"$log_file" 2>&1 &
   SERVE_PID=$!
   SERVER_PIDS+=("$SERVE_PID")
   SERVE_URL=""
@@ -208,8 +208,8 @@ step2() {
   run_logged shared-type-check pnpm --dir shared type-check
   run_logged frontend-lint pnpm --dir frontend lint
   run_logged shared-lint pnpm --dir shared lint
-  run_logged frontend-tests pnpm --dir frontend exec vitest run src/app/dreamer src/local src/page-routes.test.tsx
-  run_logged contract-test pnpm --dir shared exec vitest run dreamer-local-server-contract
+  run_logged frontend-tests pnpm --dir frontend exec vitest run src/app/nocturne src/local src/page-routes.test.tsx
+  run_logged contract-test pnpm --dir shared exec vitest run nocturne-local-server-contract
   # rustls only: no native-tls or OpenSSL in the program (the window's
   # crates included).
   RUN_IN=desktop run_logged desktop-no-native-tls bash -c \
@@ -368,7 +368,7 @@ step3 || STEP3_FAILED=1
 # --- Cold start of serve (the release program) ------------------------------
 COLD_ROOT=$(mktemp -d)
 if start_server "$RELEASE_BIN" "$(cd "$COLD_ROOT" && pwd -P)" "$OUT/logs/cold.raw"; then
-  MEASURES+=("- cold start of \`archestra dreamer serve\` (release, empty HOME, new database): ${SERVE_MS} ms to the first answer")
+  MEASURES+=("- cold start of \`archestra nocturne serve\` (release, empty HOME, new database): ${SERVE_MS} ms to the first answer")
   stop_server "$SERVE_PID"
 fi
 rm -rf "$COLD_ROOT" "$OUT/logs/cold.raw"

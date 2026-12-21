@@ -31,13 +31,13 @@ export function LocalSidebar() {
       {/* As the app's header: the wordmark, and the icon when collapsed. */}
       <SidebarHeader className="pt-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:pt-2">
         <Link
-          href="/dreamer"
+          href="/nocturne"
           className="block min-w-0 group-data-[collapsible=icon]:hidden"
         >
           <DefaultAppLogo />
         </Link>
         <Link
-          href="/dreamer"
+          href="/nocturne"
           className="hidden group-data-[collapsible=icon]:flex"
         >
           <img
@@ -124,7 +124,7 @@ function BrowserAddress() {
 }
 
 const LOCAL_PAGES: { url: string; icon?: typeof Cable }[] = [
-  { url: "/dreamer" },
+  { url: "/nocturne" },
   { url: "/connection", icon: Cable },
 ];
 

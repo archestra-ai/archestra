@@ -86,7 +86,7 @@ docker/prev-static-assets/*
 .tsbuild/
 benchmark-config.env
 archestra-rs/app-runtime-rs/index.js
-archestra-rs/dreamer-rs/index.js
+archestra-rs/nocturne-rs/index.js
 archestra-rs/image-rs/index.js
 archestra-rs/openappa-rs/index.js
 archestra-rs/router-rs/index.js

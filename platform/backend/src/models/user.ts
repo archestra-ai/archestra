@@ -20,7 +20,7 @@ import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
 import type { UpdateUser } from "@/types";
 import AgentModel from "./agent";
-import { retractDreamerUser } from "./dreamer-evidence";
+import { retractNocturneUser } from "./nocturne-evidence";
 import InteractionUserActivityModel from "./interaction-user-activity";
 import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
@@ -338,7 +338,7 @@ class UserModel {
       await AgentModel.deletePersonalAgentsForUser({ userId, tx });
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
       await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
-      await retractDreamerUser(tx, userId);
+      await retractNocturneUser(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -407,20 +407,20 @@ class UserModel {
       );
     }
 
-    const deleted = await UserModel.deleteRowWithDreamerEvidence(userId);
+    const deleted = await UserModel.deleteRowWithNocturneEvidence(userId);
     logger.debug({ deleted }, "UserModel.delete: completed");
     return deleted;
   }
 
   /**
-   * Delete the user row, their dreamer evidence leaving every proposal and
+   * Delete the user row, their nocturne evidence leaving every proposal and
    * label with it, in one transaction: a failure keeps the user rather than
    * half of them. Also the last step of better-auth's deletion hook, whose
    * own delete then finds no row.
    */
-  static async deleteRowWithDreamerEvidence(userId: string): Promise<boolean> {
+  static async deleteRowWithNocturneEvidence(userId: string): Promise<boolean> {
     const result = await withDbTransaction(async (deleting) => {
-      await retractDreamerUser(deleting, userId);
+      await retractNocturneUser(deleting, userId);
       return deleting
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))

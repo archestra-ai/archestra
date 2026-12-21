@@ -1,0 +1,88 @@
+import { randomUUID } from "node:crypto";
+import { serialized } from "../../nocturne-run-support";
+import { nocturneCore } from "../core";
+import { answer, askOf, resolveModel } from "../run/calls";
+import type { RunContext } from "../run/context";
+import { pool } from "../run/pool";
+import type { CuratorStage, GrouperStage, RunInsight } from "../run/state";
+
+/**
+ * The Grouper's lanes, up to GROUPER_CONCURRENCY at a time, each one call;
+ * then their reconciliation, which the Curator starts from.
+ */
+export async function group(params: {
+  run: RunContext;
+  state: GrouperStage;
+  signal: AbortSignal;
+}): Promise<CuratorStage> {
+  const { run, state } = params;
+  const ask = askOf(
+    await resolveModel(run.organizationId, "grouper"),
+    "dreamer:run",
+    { ...run.lease, stage: "grouper" },
+  );
+  const save = serialized(() => run.checkpoint(state));
+  await pool({
+    items: Object.keys(state.lanes).sort(),
+    limit: GROUPER_CONCURRENCY,
+    signal: params.signal,
+    fn: async (laneId, signal) => {
+      for (;;) {
+        const lane = state.lanes[laneId];
+        if ("output" in lane) return;
+        const call = nocturneCore.grouperNextCall(lane.state);
+        state.lanes[laneId] = call
+          ? {
+              state: await answer({
+                run,
+                ask,
+                call,
+                signal,
+                apply: (text) =>
+                  nocturneCore.grouperApply(lane.state, call.id, text),
+              }),
+            }
+          : { output: nocturneCore.grouperFinish(lane.state) };
+        await save();
+      }
+    },
+  });
+
+  const grouped = nocturneCore.lanesReconcile(
+    state.plan,
+    Object.values(state.lanes).flatMap((lane) =>
+      "output" in lane ? [lane.output] : [],
+    ),
+    await run.thresholds(),
+  );
+
+  // Every active insight goes to the Curator (preparation kept no archived
+  // one): as the lanes left it, or as it was when no lane changed it.
+  const insights = new Map<string, RunInsight>();
+  for (const [id, insight] of Object.entries(state.insights)) {
+    insights.set(id, {
+      id,
+      existing: true,
+      ...insight,
+      added: [],
+      revised: false,
+    });
+  }
+  for (const { key, ...insight } of grouped) {
+    const existing = key.kind === "existing";
+    const id = existing ? key.id : randomUUID();
+    insights.set(id, { ...insight, id, existing });
+  }
+  const { stage, insights: _stored, plan, lanes, ...base } = state;
+  const next: CuratorStage = {
+    ...base,
+    stage: "curator",
+    insights: [...insights.values()],
+  };
+  await run.checkpoint(next);
+  return next;
+}
+
+// === internal ===
+
+const GROUPER_CONCURRENCY = 4;

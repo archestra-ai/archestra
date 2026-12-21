@@ -190,7 +190,7 @@ export class ScorerCircuitBreaker {
  * background traffic failing in bulk must never fail-fast the interactive
  * auto-router's requests on the same endpoint and key.
  */
-export type DecisionCaller = "auto-routing" | "dreamer";
+export type DecisionCaller = "auto-routing" | "nocturne";
 
 /** The process-local breaker of `caller`; a separate instance, so callers share neither state nor capacity. */
 export function decisionCircuitBreaker(
@@ -236,5 +236,5 @@ function createPermit(): CircuitPermit {
 // Last: the constructor reads the defaults above.
 const BREAKERS: Readonly<Record<DecisionCaller, ScorerCircuitBreaker>> = {
   "auto-routing": registerProcessLocalCache(new ScorerCircuitBreaker()),
-  dreamer: registerProcessLocalCache(new ScorerCircuitBreaker()),
+  nocturne: registerProcessLocalCache(new ScorerCircuitBreaker()),
 };

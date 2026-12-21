@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
-use dreamer_local::fake::{self, FakeOptions};
+use nocturne_local::fake::{self, FakeOptions};
 use http_body_util::BodyExt;
 use local_server::{
     App, Applier, ClientPart, ClientSignIn, Clients, ConnectedClient, ConnectedClients,
@@ -143,7 +143,7 @@ impl Local {
     /// Settings that make a run over the seeded sessions, saved.
     pub async fn configure(&self, client: &Client) -> Value {
         let (status, body) = client
-            .put("/api/dreamer/settings", settings_body(self))
+            .put("/api/nocturne/settings", settings_body(self))
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         body
@@ -283,7 +283,7 @@ impl Client {
     /// The run `id` once it is no longer running.
     pub async fn finished(&self, id: &str) -> Value {
         for _ in 0..600 {
-            let run = self.ok(&format!("/api/dreamer/runs/{id}")).await;
+            let run = self.ok(&format!("/api/nocturne/runs/{id}")).await;
             if run["status"] != "running" {
                 return run;
             }

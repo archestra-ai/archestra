@@ -44,7 +44,7 @@ describe("Studio Overview", () => {
     vi.mocked(useNavPermissionMap).mockReturnValue({
       "/usage": false,
       "/llm/logs": false,
-      "/dreamer": false,
+      "/nocturne": false,
       "/agents": false,
     });
     vi.mocked(useConnectNavigation).mockReturnValue({

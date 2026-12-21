@@ -78,7 +78,7 @@ import config, {
   parseOptionalNamespace,
   parseOptionalPort,
   parseOtelCaptureContent,
-  parseDreamerCuratorIsolation,
+  parseNocturneCuratorIsolation,
   parseProcessType,
   parseRefreshTokenReuseGraceSeconds,
   parseRetentionDays,
@@ -2573,15 +2573,15 @@ describe("parseFilesystemBlobProviderVolume", () => {
     );
   });
 });
-describe("parseDreamerCuratorIsolation", () => {
+describe("parseNocturneCuratorIsolation", () => {
   test("defaults to process and accepts sandbox", () => {
-    expect(parseDreamerCuratorIsolation(undefined)).toBe("process");
-    expect(parseDreamerCuratorIsolation("")).toBe("process");
-    expect(parseDreamerCuratorIsolation(" Sandbox ")).toBe("sandbox");
+    expect(parseNocturneCuratorIsolation(undefined)).toBe("process");
+    expect(parseNocturneCuratorIsolation("")).toBe("process");
+    expect(parseNocturneCuratorIsolation(" Sandbox ")).toBe("sandbox");
   });
 
   test("refuses any other value instead of weakening the confinement", () => {
-    expect(() => parseDreamerCuratorIsolation("sandbx")).toThrow();
+    expect(() => parseNocturneCuratorIsolation("sandbx")).toThrow();
   });
 });
 

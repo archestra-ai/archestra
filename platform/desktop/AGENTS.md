@@ -14,7 +14,7 @@ One program on a computer serves several Archestras of several versions. Every c
 
 ## Names that stay `archestra-cli`
 
-Installed programs, operators and infra depend on these: `/api/archestra-cli/*`, `ARCHESTRA_CLI_DIR` and `/app/archestra-cli`, the `archestra-cli/<version>` User-Agent, the Dreamer sink id `archestra_cli`, and the `archestra-cli-release` environment. Do not rename them.
+Installed programs, operators and infra depend on these: `/api/archestra-cli/*`, `ARCHESTRA_CLI_DIR` and `/app/archestra-cli`, the `archestra-cli/<version>` User-Agent, the Nocturne sink id `archestra_cli`, and the `archestra-cli-release` environment. Do not rename them.
 
 ## Keychain on macOS
 

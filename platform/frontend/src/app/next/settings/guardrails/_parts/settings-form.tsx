@@ -2,7 +2,7 @@
 
 import { DocsPage, getDocsUrl, providerSupportsChat } from "@archestra/shared";
 import { type ReactNode, useId, useMemo, useState } from "react";
-import { useKeyModelOptions } from "@/app/dreamer/_parts/settings-tab";
+import { useKeyModelOptions } from "@/app/nocturne/_parts/settings-tab";
 import { Button } from "@/components/kit/button";
 import { Card } from "@/components/kit/card";
 import { ChoiceCards } from "@/components/kit/choice-card";

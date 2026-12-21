@@ -1,5 +1,5 @@
 import { archestraApiClient } from "@archestra/shared";
-import { LocalSessionSchema } from "@archestra/shared/dreamer";
+import { LocalSessionSchema } from "@archestra/shared/nocturne";
 
 /**
  * The local app's sign-in. The `archestra` program opens the page as

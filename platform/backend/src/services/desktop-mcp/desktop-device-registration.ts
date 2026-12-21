@@ -13,7 +13,7 @@ import {
 
 /**
  * The device of a computer's `archestra` program (its MCP bridge, session
- * uploads and Dreamer polls). It has no sign-in of its own: the program
+ * uploads and Nocturne polls). It has no sign-in of its own: the program
  * registers it with the one sign-in of the computer (the CLI grant), and a
  * command copied from Archestra signs the computer in with a setup code.
  */

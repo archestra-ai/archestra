@@ -1,4 +1,4 @@
-//! `archestra dreamer serve`: the local app's server in this process, on
+//! `archestra nocturne serve`: the local app's server in this process, on
 //! `127.0.0.1`, until Ctrl-C. The tray icon starts the same server
 //! ([`bind`]) on a thread of its own.
 

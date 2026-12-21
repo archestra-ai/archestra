@@ -76,7 +76,7 @@ pub struct State {
     pub account: Account,
     /// The parts chosen off for every app ("Choose what to connect").
     pub chosen_off: Vec<crate::connect::plan::Part>,
-    /// The person's personal Dreamer proposals not applied yet.
+    /// The person's personal Nocturne proposals not applied yet.
     pub proposals: Vec<ProposalLine>,
     /// The host that a run in work connects, disconnects or removes: its
     /// address, and what the run does to it.
@@ -129,7 +129,7 @@ pub struct SessionsLine {
     pub failed: bool,
 }
 
-/// A personal Dreamer proposal in the menu: a click opens its page, which
+/// A personal Nocturne proposal in the menu: a click opens its page, which
 /// says the command that applies it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProposalLine {
@@ -503,7 +503,7 @@ pub enum Action {
         on: bool,
         ask: bool,
     },
-    /// A personal Dreamer proposal: its page in the browser.
+    /// A personal Nocturne proposal: its page in the browser.
     OpenProposal {
         url: String,
     },
@@ -773,11 +773,11 @@ fn lines(state: &State) -> Vec<Entry> {
                 entries: sessions_entries(sessions),
             });
         }
-        // The personal Dreamer proposals, behind one line: each opens its
+        // The personal Nocturne proposals, behind one line: each opens its
         // page, which says how to apply it.
         if !state.proposals.is_empty() {
             entries.push(Entry::Submenu {
-                label: DREAMER_PROPOSALS.to_owned(),
+                label: NOCTURNE_PROPOSALS.to_owned(),
                 detail: Some(state.proposals.len().to_string()),
                 icon: None,
                 entries: state
@@ -1985,7 +1985,7 @@ fn quit() -> Entry {
 }
 
 /// The line that opens the dialog of the upload of the sessions, which
-/// the Dreamer of the deployment reads.
+/// the Nocturne of the deployment reads.
 pub const UPLOAD_SESSIONS: &str = "Upload sessions";
 pub const UPLOAD_ALL: &str = "Upload all";
 pub const STOP_UPLOAD: &str = "Stop upload";
@@ -1994,8 +1994,8 @@ pub const PERIODIC_UPLOAD: &str = "Periodic upload";
 pub const ASK_BEFORE_UPLOAD: &str = "Ask before each upload";
 pub const EDIT_PRIVACY_PROMPT: &str = "Edit privacy prompt…";
 pub const CHECK_FAILED: &str = "Last check failed · Open log";
-/// The line of the personal Dreamer proposals not applied yet.
-pub const DREAMER_PROPOSALS: &str = "Dreamer proposals";
+/// The line of the personal Nocturne proposals not applied yet.
+pub const NOCTURNE_PROPOSALS: &str = "Nocturne proposals";
 
 /// "Upload sessions": the upload, the filter and the periodic upload.
 fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
@@ -2497,29 +2497,29 @@ mod tests {
     }
 
     #[test]
-    fn the_personal_dreamer_proposals_are_behind_one_line_and_each_opens_its_page() {
+    fn the_personal_nocturne_proposals_are_behind_one_line_and_each_opens_its_page() {
         let mut state = state();
-        assert!(!top(&state).iter().any(|line| line.contains("Dreamer")));
+        assert!(!top(&state).iter().any(|line| line.contains("Nocturne")));
         state.proposals = vec![
             ProposalLine {
                 label: "rule to ~/.claude/CLAUDE.md".into(),
-                url: "https://acme.example.com/dreamer/proposals/p1".into(),
+                url: "https://acme.example.com/nocturne/proposals/p1".into(),
             },
             ProposalLine {
                 label: "new skill to ~/.claude/skills/push/SKILL.md".into(),
-                url: "https://acme.example.com/dreamer/proposals/p2".into(),
+                url: "https://acme.example.com/nocturne/proposals/p2".into(),
             },
         ];
         let lines = drawn(&menu(&state));
         let at = lines
             .iter()
-            .position(|line| line == "Dreamer proposals | 2 >")
+            .position(|line| line == "Nocturne proposals | 2 >")
             .expect("the line of the proposals");
         assert_eq!(
             lines[at + 1..at + 3],
             [
-                "    rule to ~/.claude/CLAUDE.md -> OpenProposal { url: \"https://acme.example.com/dreamer/proposals/p1\" }",
-                "    new skill to ~/.claude/skills/push/SKILL.md -> OpenProposal { url: \"https://acme.example.com/dreamer/proposals/p2\" }",
+                "    rule to ~/.claude/CLAUDE.md -> OpenProposal { url: \"https://acme.example.com/nocturne/proposals/p1\" }",
+                "    new skill to ~/.claude/skills/push/SKILL.md -> OpenProposal { url: \"https://acme.example.com/nocturne/proposals/p2\" }",
             ]
         );
     }

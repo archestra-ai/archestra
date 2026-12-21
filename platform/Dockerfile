@@ -245,7 +245,7 @@ COPY frontend/package.json frontend/
 COPY shared/package.json shared/
 COPY archestra-rs/napi-loader/package.json archestra-rs/napi-loader/
 COPY archestra-rs/app-runtime-rs/package.json archestra-rs/app-runtime-rs/
-COPY archestra-rs/dreamer-rs/package.json archestra-rs/dreamer-rs/
+COPY archestra-rs/nocturne-rs/package.json archestra-rs/nocturne-rs/
 COPY archestra-rs/image-rs/package.json archestra-rs/image-rs/
 COPY archestra-rs/openappa-rs/package.json archestra-rs/openappa-rs/
 COPY archestra-rs/router-rs/package.json archestra-rs/router-rs/
@@ -283,10 +283,10 @@ ARG TARGETARCH
 COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
-COPY archestra-rs/dreamer-core/Cargo.toml ./archestra-rs/dreamer-core/
-COPY archestra-rs/dreamer-curator-agent/Cargo.toml ./archestra-rs/dreamer-curator-agent/
-COPY archestra-rs/dreamer-local/Cargo.toml ./archestra-rs/dreamer-local/
-COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
+COPY archestra-rs/nocturne-core/Cargo.toml ./archestra-rs/nocturne-core/
+COPY archestra-rs/nocturne-curator-agent/Cargo.toml ./archestra-rs/nocturne-curator-agent/
+COPY archestra-rs/nocturne-local/Cargo.toml ./archestra-rs/nocturne-local/
+COPY archestra-rs/nocturne-rs/Cargo.toml archestra-rs/nocturne-rs/build.rs ./archestra-rs/nocturne-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
 COPY archestra-rs/local-server/Cargo.toml ./archestra-rs/local-server/
@@ -295,19 +295,19 @@ COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs local-server openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs nocturne-core nocturne-curator-agent nocturne-local nocturne-rs image-core image-rs local-server openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
-    printf 'fn main() {}\n' > archestra-rs/dreamer-curator-agent/src/main.rs && \
-    printf 'fn main() {}\n' > archestra-rs/dreamer-local/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/nocturne-curator-agent/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/nocturne-local/src/main.rs && \
     cd archestra-rs && \
     case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
       arm64) RUST_TARGET=aarch64-unknown-linux-musl ;; \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    for package in app_runtime_rs dreamer_rs dreamer-curator-agent image_rs openappa_rs router_rs; do \
+    for package in app_runtime_rs nocturne_rs nocturne-curator-agent image_rs openappa_rs router_rs; do \
       cargo build --release --locked \
         --target "${RUST_TARGET}" -p "${package}"; \
     done
@@ -319,7 +319,7 @@ FROM rust-builder-base AS builder-base
 # backend/frontend/shared changes can reuse the exported N-API build layer.
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/archestra-rs/app-runtime-rs/node_modules ./archestra-rs/app-runtime-rs/node_modules
-COPY --from=deps /app/archestra-rs/dreamer-rs/node_modules ./archestra-rs/dreamer-rs/node_modules
+COPY --from=deps /app/archestra-rs/nocturne-rs/node_modules ./archestra-rs/nocturne-rs/node_modules
 COPY --from=deps /app/archestra-rs/image-rs/node_modules ./archestra-rs/image-rs/node_modules
 COPY --from=deps /app/archestra-rs/openappa-rs/node_modules ./archestra-rs/openappa-rs/node_modules
 COPY --from=deps /app/archestra-rs/router-rs/node_modules ./archestra-rs/router-rs/node_modules
@@ -328,11 +328,11 @@ COPY archestra-rs/Cargo.toml archestra-rs/Cargo.lock ./archestra-rs/
 COPY archestra-rs/napi-loader ./archestra-rs/napi-loader
 COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
-COPY archestra-rs/dreamer-core ./archestra-rs/dreamer-core
-COPY archestra-rs/dreamer-curator-agent ./archestra-rs/dreamer-curator-agent
+COPY archestra-rs/nocturne-core ./archestra-rs/nocturne-core
+COPY archestra-rs/nocturne-curator-agent ./archestra-rs/nocturne-curator-agent
 # A local-only CLI; the image does not build it, but the workspace lists it.
-COPY archestra-rs/dreamer-local ./archestra-rs/dreamer-local
-COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
+COPY archestra-rs/nocturne-local ./archestra-rs/nocturne-local
+COPY archestra-rs/nocturne-rs ./archestra-rs/nocturne-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs
 # The desktop app's local server; the image does not build it, but the workspace lists it.
@@ -346,7 +346,7 @@ COPY archestra-rs/router-rs ./archestra-rs/router-rs
 # so ordinary application source changes no longer recompile Rust. Touch real
 # sources after importing dummy-crate fingerprints so Cargo always recompiles
 # local crates while retaining the manifest-keyed dependency artifacts.
-# The Dreamer's curator agent is a plain binary, not an addon: it is copied out
+# The Nocturne's curator agent is a plain binary, not an addon: it is copied out
 # of the bind-mounted target to /app/bin, which the runtime stage takes.
 ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cargo/registry \
@@ -354,7 +354,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     find archestra-rs -type f -path '*/src/*.rs' -exec touch {} + && \
     pnpm --filter @archestra/app-runtime-rs \
-         --filter @archestra/dreamer-rs \
+         --filter @archestra/nocturne-rs \
          --filter @archestra/image-rs \
          --filter @archestra/openappa-rs \
          --filter @archestra/router-rs build && \
@@ -364,9 +364,9 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
       *) echo "Unsupported Rust architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     (cd archestra-rs && cargo build --release --locked \
-      --target "${RUST_TARGET}" -p dreamer-curator-agent) && \
-    install -D -m 0755 "archestra-rs/target/${RUST_TARGET}/release/dreamer-curator-agent" \
-      /app/bin/dreamer-curator-agent
+      --target "${RUST_TARGET}" -p nocturne-curator-agent) && \
+    install -D -m 0755 "archestra-rs/target/${RUST_TARGET}/release/nocturne-curator-agent" \
+      /app/bin/nocturne-curator-agent
 
 # Keep VERSION and the application sources off the deployment path. pnpm
 # needs the actual workspace packages, including the compiled native addons
@@ -400,7 +400,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
     --mount=type=bind,from=rust-deps,source=/app/archestra-rs/target,target=/app/archestra-rs/target,rw \
     --mount=type=cache,id=rust-napi-debug,target=/app/archestra-rs/target/debug \
-    pnpm --filter @archestra/app-runtime-rs --filter @archestra/dreamer-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
+    pnpm --filter @archestra/app-runtime-rs --filter @archestra/nocturne-rs --filter @archestra/image-rs --filter @archestra/openappa-rs --filter @archestra/router-rs check:musl
 
 FROM builder-base AS app-build
 COPY turbo.json vitest.resources.ts Tiltfile .env.example ./
@@ -610,10 +610,10 @@ COPY --link --from=vaf-add-on-builder /out/ ./mfiles-vaf-add-on/
 # computers from this directory. It is empty while the lock pins no release.
 COPY --link --from=desktop-release /out/ ./archestra-cli/
 
-# The Dreamer's curator agent, a binary the backend spawns per curation scope.
+# The Nocturne's curator agent, a binary the backend spawns per curation scope.
 # Under /app, so the Kubernetes image's rootfs takes it and the libraries it
 # loads (docker/scripts/build-slim-rootfs.sh).
-COPY --from=builder-base /app/bin/dreamer-curator-agent ./bin/dreamer-curator-agent
+COPY --from=builder-base /app/bin/nocturne-curator-agent ./bin/nocturne-curator-agent
 
 RUN chmod +x /docker-entrypoint.sh
 

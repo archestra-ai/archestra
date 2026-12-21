@@ -161,14 +161,14 @@ pub fn tray_program_path(home: &Path) -> PathBuf {
     tray_dir(home).join("tray.program")
 }
 
-/// The git repository of the files that Dreamer proposals changed here
-/// (`crate::dreamer::history`).
-pub fn dreamer_history_dir(home: &Path) -> PathBuf {
-    archestra_dir(home).join("dreamer").join("history")
+/// The git repository of the files that Nocturne proposals changed here
+/// (`crate::nocturne::history`).
+pub fn nocturne_history_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("nocturne").join("history")
 }
 
 /// The folder of the local app: its database, its model key and the debug
-/// output of its runs (`dreamer_local::job::LocalPaths`).
+/// output of its runs (`nocturne_local::job::LocalPaths`).
 pub fn local_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("local")
 }

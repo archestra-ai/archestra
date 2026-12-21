@@ -1,7 +1,7 @@
-//! Every `/api/dreamer` route over a database a fake-model run filled, as the page calls them.
+//! Every `/api/nocturne` route over a database a fake-model run filled, as the page calls them.
 //!
 //! Each route's answer is kept in `tests/fixtures/responses/<name>.json`, which
-//! `platform/shared/dreamer-local-contract.test.ts` parses with the schema the pages read it
+//! `platform/shared/nocturne-local-contract.test.ts` parses with the schema the pages read it
 //! with. Ids, times and folders are made stable there; the test fails when an answer's shape
 //! (its fields and their types) differs from the kept one. `ARCHESTRA_UPDATE_FIXTURES=1`
 //! writes them again.
@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::{Local, request, send};
-use dreamer_local::fake::FakeOptions;
-use dreamer_local::fake::{PERSONAL_LINE, REPO_LINE};
-use dreamer_local::job::{INTERRUPTED, STOPPED};
+use nocturne_local::fake::FakeOptions;
+use nocturne_local::fake::{PERSONAL_LINE, REPO_LINE};
+use nocturne_local::job::{INTERRUPTED, STOPPED};
 use local_server::ModelAccess;
 use serde_json::{Value, json};
 
@@ -32,7 +32,7 @@ async fn every_route_answers_from_a_fake_run() {
     let mut kept = Fixtures::new(&local);
 
     // Nothing to run with yet: no models, no key.
-    let (status, body) = client.post("/api/dreamer/runs", json!({})).await;
+    let (status, body) = client.post("/api/nocturne/runs", json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     let settings = local.configure(&client).await;
@@ -41,7 +41,7 @@ async fn every_route_answers_from_a_fake_run() {
     kept.add("settings", settings);
 
     let (status, started) = client
-        .post("/api/dreamer/runs", json!({"sessions": 10}))
+        .post("/api/nocturne/runs", json!({"sessions": 10}))
         .await;
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["status"], "running");
@@ -55,30 +55,30 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(run["sessionsMined"], 2);
     assert!(run["costUsd"].as_f64().unwrap() > 0.0);
     kept.add("run", run);
-    kept.add("runs", client.ok("/api/dreamer/runs").await);
-    kept.add("people", client.ok("/api/dreamer/people").await);
-    let models = client.ok("/api/dreamer/models").await;
+    kept.add("runs", client.ok("/api/nocturne/runs").await);
+    kept.add("people", client.ok("/api/nocturne/people").await);
+    let models = client.ok("/api/nocturne/models").await;
     assert_eq!(models[2]["id"], "example/miner-model", "{models}");
     kept.add("models", models);
 
     // Records: one per seeded session.
     let records = client
-        .ok("/api/dreamer/records?limit=20&offset=0&owner=mine")
+        .ok("/api/nocturne/records?limit=20&offset=0&owner=mine")
         .await;
     assert_eq!(records["pagination"]["total"], 2);
-    let shared = client.ok("/api/dreamer/records?owner=shared").await;
+    let shared = client.ok("/api/nocturne/records?owner=shared").await;
     assert_eq!(shared["data"], json!([]));
     let record_id = records["data"][0]["id"].as_str().unwrap().to_owned();
     kept.add("records", records);
     let record = client
-        .ok(&format!("/api/dreamer/records/{record_id}"))
+        .ok(&format!("/api/nocturne/records/{record_id}"))
         .await;
     assert_eq!(record["problems"].as_array().unwrap().len(), 2);
     kept.add("record", record);
 
     // Insights: the two the fake Grouper makes, each from both sessions.
     let insights = client
-        .ok(&format!("/api/dreamer/insights?runId={run_id}"))
+        .ok(&format!("/api/nocturne/insights?runId={run_id}"))
         .await;
     assert_eq!(insights.as_array().unwrap().len(), 2, "{insights}");
     // The one the personal scope routes: the same answer on every run.
@@ -91,17 +91,17 @@ async fn every_route_answers_from_a_fake_run() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(client.ok("/api/dreamer/insights").await, insights);
+    assert_eq!(client.ok("/api/nocturne/insights").await, insights);
     kept.add("insights", insights);
     let insight = client
-        .ok(&format!("/api/dreamer/insights/{insight_id}"))
+        .ok(&format!("/api/nocturne/insights/{insight_id}"))
         .await;
     assert_eq!(insight["entries"].as_array().unwrap().len(), 2);
     kept.add("insight", insight);
 
     // Proposals: the repository one to AGENTS.md, the personal one to CLAUDE.md.
     let proposals = client
-        .ok(&format!("/api/dreamer/proposals?runId={run_id}"))
+        .ok(&format!("/api/nocturne/proposals?runId={run_id}"))
         .await;
     let by_scope = |scope: &str| {
         proposals
@@ -116,10 +116,10 @@ async fn every_route_answers_from_a_fake_run() {
     };
     let (team, personal) = (by_scope("team"), by_scope("personal"));
     assert_eq!(proposals.as_array().unwrap().len(), 2, "{proposals}");
-    let mine = client.ok("/api/dreamer/proposals?owner=mine").await;
+    let mine = client.ok("/api/nocturne/proposals?owner=mine").await;
     assert_eq!(mine.as_array().unwrap().len(), 1);
     kept.add("proposals", proposals.clone());
-    let team_detail = client.ok(&format!("/api/dreamer/proposals/{team}")).await;
+    let team_detail = client.ok(&format!("/api/nocturne/proposals/{team}")).await;
     assert_eq!(team_detail["sink"], Value::Null);
     assert_eq!(team_detail["target"], "AGENTS.md");
     assert!(
@@ -130,7 +130,7 @@ async fn every_route_answers_from_a_fake_run() {
     );
     kept.add("proposal-team", team_detail);
     let personal_detail = client
-        .ok(&format!("/api/dreamer/proposals/{personal}"))
+        .ok(&format!("/api/nocturne/proposals/{personal}"))
         .await;
     assert_eq!(personal_detail["sink"], "archestra_cli");
     assert!(
@@ -144,7 +144,7 @@ async fn every_route_answers_from_a_fake_run() {
 
     // Apply: the personal one through the program's Applier; the repository one is refused.
     let (status, body) = client
-        .post(&format!("/api/dreamer/proposals/{team}/apply"), json!({}))
+        .post(&format!("/api/nocturne/proposals/{team}/apply"), json!({}))
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(
@@ -155,7 +155,7 @@ async fn every_route_answers_from_a_fake_run() {
     );
     let (status, applied) = client
         .post(
-            &format!("/api/dreamer/proposals/{personal}/apply"),
+            &format!("/api/nocturne/proposals/{personal}/apply"),
             json!({}),
         )
         .await;
@@ -164,21 +164,21 @@ async fn every_route_answers_from_a_fake_run() {
     kept.add("apply", applied);
     let (status, _) = client
         .post(
-            &format!("/api/dreamer/proposals/{personal}/apply"),
+            &format!("/api/nocturne/proposals/{personal}/apply"),
             json!({}),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT, "applied twice");
     let (status, undone) = client
         .post(
-            &format!("/api/dreamer/proposals/{personal}/undo"),
+            &format!("/api/nocturne/proposals/{personal}/undo"),
             json!({}),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{undone}");
     kept.add("undo", undone);
     let after = client
-        .ok(&format!("/api/dreamer/proposals/{personal}"))
+        .ok(&format!("/api/nocturne/proposals/{personal}"))
         .await;
     assert_eq!(after["apply"], Value::Null);
     assert_eq!(
@@ -189,7 +189,7 @@ async fn every_route_answers_from_a_fake_run() {
     *local.applier.fail.lock().unwrap() = Some("the file changed".into());
     let (_, failed) = client
         .post(
-            &format!("/api/dreamer/proposals/{personal}/apply"),
+            &format!("/api/nocturne/proposals/{personal}/apply"),
             json!({}),
         )
         .await;
@@ -197,7 +197,7 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(failed["error"], "the file changed");
     let (status, _) = client
         .post(
-            &format!("/api/dreamer/proposals/{personal}/undo"),
+            &format!("/api/nocturne/proposals/{personal}/undo"),
             json!({}),
         )
         .await;
@@ -207,39 +207,39 @@ async fn every_route_answers_from_a_fake_run() {
 
     // Labels: bad takes the Sink away, with a reason or without one.
     let label = |label: &str, feedback: &str| json!({"targetType": "proposal", "targetId": personal, "label": label, "feedback": feedback});
-    let (status, labeled) = client.put("/api/dreamer/labels", label("bad", " ")).await;
+    let (status, labeled) = client.put("/api/nocturne/labels", label("bad", " ")).await;
     assert_eq!(status, StatusCode::OK, "{labeled}");
     assert_eq!(labeled["feedback"], "");
     let (status, labeled) = client
-        .put("/api/dreamer/labels", label("bad", "wrong file"))
+        .put("/api/nocturne/labels", label("bad", "wrong file"))
         .await;
     assert_eq!(status, StatusCode::OK, "{labeled}");
     kept.add("label", labeled);
     let bad = client
-        .ok(&format!("/api/dreamer/proposals/{personal}"))
+        .ok(&format!("/api/nocturne/proposals/{personal}"))
         .await;
     assert_eq!(bad["sink"], Value::Null);
     assert_eq!(bad["label"]["feedback"], "wrong file");
     let (status, _) = client
         .post(
-            &format!("/api/dreamer/proposals/{personal}/apply"),
+            &format!("/api/nocturne/proposals/{personal}/apply"),
             json!({}),
         )
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     let (status, deleted) = client
-        .delete(&format!("/api/dreamer/labels/proposal/{personal}"))
+        .delete(&format!("/api/nocturne/labels/proposal/{personal}"))
         .await;
     assert_eq!(status, StatusCode::OK);
     kept.add("delete-label", deleted);
     let (status, _) = client
-        .delete(&format!("/api/dreamer/labels/proposal/{personal}"))
+        .delete(&format!("/api/nocturne/labels/proposal/{personal}"))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Trajectories: one per curator scope, with its turns and host results.
     let trajectories = client
-        .ok(&format!("/api/dreamer/runs/{run_id}/trajectories"))
+        .ok(&format!("/api/nocturne/runs/{run_id}/trajectories"))
         .await;
     assert_eq!(trajectories.as_array().unwrap().len(), 2, "{trajectories}");
     let trajectory_id = trajectories
@@ -253,7 +253,7 @@ async fn every_route_answers_from_a_fake_run() {
         .to_owned();
     kept.add("run-trajectories", trajectories);
     let trajectory = client
-        .ok(&format!("/api/dreamer/trajectories/{trajectory_id}"))
+        .ok(&format!("/api/nocturne/trajectories/{trajectory_id}"))
         .await;
     let turns = trajectory["turns"].as_array().unwrap();
     assert_eq!(turns.len(), 3, "{trajectory}");
@@ -267,24 +267,24 @@ async fn every_route_answers_from_a_fake_run() {
 
     // Deleting a record withdraws its session from later runs.
     let (status, deleted) = client
-        .delete(&format!("/api/dreamer/records/{record_id}"))
+        .delete(&format!("/api/nocturne/records/{record_id}"))
         .await;
     assert_eq!(status, StatusCode::OK);
     kept.add("delete-record", deleted);
     let (status, _) = client
-        .get(&format!("/api/dreamer/records/{record_id}"))
+        .get(&format!("/api/nocturne/records/{record_id}"))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = client
-        .delete(&format!("/api/dreamer/records/{record_id}"))
+        .delete(&format!("/api/nocturne/records/{record_id}"))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     for path in [
-        "/api/dreamer/runs/00000000-0000-4000-8000-000000000000",
-        "/api/dreamer/insights/00000000-0000-4000-8000-000000000000",
-        "/api/dreamer/proposals/00000000-0000-4000-8000-000000000000",
-        "/api/dreamer/trajectories/00000000-0000-4000-8000-000000000000",
+        "/api/nocturne/runs/00000000-0000-4000-8000-000000000000",
+        "/api/nocturne/insights/00000000-0000-4000-8000-000000000000",
+        "/api/nocturne/proposals/00000000-0000-4000-8000-000000000000",
+        "/api/nocturne/trajectories/00000000-0000-4000-8000-000000000000",
     ] {
         assert_eq!(client.get(path).await.0, StatusCode::NOT_FOUND, "{path}");
     }
@@ -298,31 +298,31 @@ async fn a_stopped_run_keeps_its_rows_and_a_restart_fails_a_run_left_running() {
     let client = local.client().await;
     local.configure(&client).await;
 
-    let (_, first) = client.post("/api/dreamer/runs", json!(null)).await;
+    let (_, first) = client.post("/api/nocturne/runs", json!(null)).await;
     let first = first["id"].as_str().unwrap().to_owned();
-    let (status, body) = client.post("/api/dreamer/runs", json!({})).await;
+    let (status, body) = client.post("/api/nocturne/runs", json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT, "one run at a time: {body}");
     // Wait for the Miner to finish, so the stop lands in a later stage.
     for _ in 0..100 {
-        let run = client.ok(&format!("/api/dreamer/runs/{first}")).await;
+        let run = client.ok(&format!("/api/nocturne/runs/{first}")).await;
         if run["stage"] != "miner" && run["stage"] != Value::Null {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let (status, stopped) = client
-        .post(&format!("/api/dreamer/runs/{first}/stop"), json!({}))
+        .post(&format!("/api/nocturne/runs/{first}/stop"), json!({}))
         .await;
     assert_eq!(status, StatusCode::OK, "{stopped}");
     assert_eq!(stopped["status"], "failed");
     assert_eq!(stopped["error"], STOPPED);
     tokio::time::sleep(Duration::from_millis(700)).await;
-    let after = client.ok(&format!("/api/dreamer/runs/{first}")).await;
+    let after = client.ok(&format!("/api/nocturne/runs/{first}")).await;
     assert_eq!(
         after["error"], STOPPED,
         "the task's own end does not overwrite the stop"
     );
-    let records = client.ok("/api/dreamer/records").await;
+    let records = client.ok("/api/nocturne/records").await;
     assert_eq!(
         records["pagination"]["total"], 2,
         "the Miner's records are kept"
@@ -330,13 +330,13 @@ async fn a_stopped_run_keeps_its_rows_and_a_restart_fails_a_run_left_running() {
 
     // A run the program left running is failed when it starts again.
     let (status, second) = client
-        .post("/api/dreamer/runs", json!({"sessions": 1}))
+        .post("/api/nocturne/runs", json!({"sessions": 1}))
         .await;
     assert_eq!(status, StatusCode::OK, "{second}");
     let second = second["id"].as_str().unwrap().to_owned();
     let again = local.restart(ModelAccess::fake(FakeOptions::default()));
     let other = common::Client::sign_in(again.router(), &again.launch_token().unwrap()).await;
-    let left = other.ok(&format!("/api/dreamer/runs/{second}")).await;
+    let left = other.ok(&format!("/api/nocturne/runs/{second}")).await;
     assert_eq!(left["status"], "failed");
     assert_eq!(left["error"], INTERRUPTED);
 }
@@ -351,11 +351,11 @@ async fn the_key_is_written_for_its_owner_alone_and_never_sent_back() {
         key_file: key_file.clone(),
     });
     let client = common::Client::sign_in(app.router(), &app.launch_token().unwrap()).await;
-    assert_eq!(client.ok("/api/dreamer/settings").await["hasKey"], false);
+    assert_eq!(client.ok("/api/nocturne/settings").await["hasKey"], false);
 
     let mut body = common::settings_body(&local);
     body["key"] = json!("sk-example-not-a-real-key");
-    let (status, saved) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (status, saved) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["hasKey"], true);
     assert!(!saved.to_string().contains("sk-example"));
@@ -369,15 +369,15 @@ async fn the_key_is_written_for_its_owner_alone_and_never_sent_back() {
 
     // Left out, the key stays; null removes it.
     body.as_object_mut().unwrap().remove("key");
-    let (_, kept) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (_, kept) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(kept["hasKey"], true);
     body["key"] = Value::Null;
-    let (_, removed) = client.put("/api/dreamer/settings", body.clone()).await;
+    let (_, removed) = client.put("/api/nocturne/settings", body.clone()).await;
     assert_eq!(removed["hasKey"], false);
     assert!(!key_file.exists());
 
     body["thresholds"]["teamPeople"] = json!(1);
-    let (status, _) = client.put("/api/dreamer/settings", body).await;
+    let (status, _) = client.put("/api/nocturne/settings", body).await;
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
@@ -400,14 +400,14 @@ async fn an_api_path_with_no_route_is_404_and_logged() {
 
     let local = Local::new(Duration::ZERO);
     let client = local.client().await;
-    let (status, body) = client.get("/api/dreamer/settings/repo-access").await;
+    let (status, body) = client.get("/api/nocturne/settings/repo-access").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"]["type"], "api_not_found_error");
     let (status, _) = client.post("/api/nope", json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let log = String::from_utf8(lines.lock().unwrap().clone()).unwrap();
     assert!(
-        log.contains("WARN") && log.contains("/api/dreamer/settings/repo-access"),
+        log.contains("WARN") && log.contains("/api/nocturne/settings/repo-access"),
         "{log}"
     );
     assert!(log.contains("method=POST path=/api/nope"), "{log}");

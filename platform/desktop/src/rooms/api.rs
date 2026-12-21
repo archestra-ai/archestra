@@ -189,7 +189,7 @@ impl Client {
         Self::under("/api/rooms", base, key, deadline)
     }
 
-    /// A client for the API under `prefix`, such as `/api/dreamer`.
+    /// A client for the API under `prefix`, such as `/api/nocturne`.
     pub(crate) fn under(
         prefix: &'static str,
         base: &str,

@@ -315,9 +315,9 @@ export const contentNavGroups: NavGroup[] = [
       },
       {
         title: "Nocturne",
-        url: "/dreamer",
+        url: "/nocturne",
         icon: NocturneSpinningIcon,
-        customIsActive: (pathname: string) => pathname.startsWith("/dreamer"),
+        customIsActive: (pathname: string) => pathname.startsWith("/nocturne"),
       },
     ],
   },

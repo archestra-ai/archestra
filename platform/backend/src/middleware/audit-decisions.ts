@@ -188,67 +188,67 @@ export const AUDIT_DECISIONS = {
     reason:
       "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
   },
-  dreamerRecordsTable: {
+  nocturneRecordsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
+      "internal nocturne, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
   },
-  dreamerRunsTable: {
+  nocturneRunsTable: {
     audited: false,
-    reason: "dreamer job runs; execution state, not configuration",
+    reason: "nocturne job runs; execution state, not configuration",
   },
-  dreamerCuratorTrajectoriesTable: {
+  nocturneCuratorTrajectoriesTable: {
     audited: false,
-    reason: "dreamer debugging log of a curator scope, written by runs",
+    reason: "nocturne debugging log of a curator scope, written by runs",
   },
-  dreamerCuratorTurnsTable: {
+  nocturneCuratorTurnsTable: {
     audited: false,
-    reason: "dreamer debugging log of a curator scope's model turns",
+    reason: "nocturne debugging log of a curator scope's model turns",
   },
-  dreamerMinerBatchesTable: {
+  nocturneMinerBatchesTable: {
     audited: false,
-    reason: "dreamer job bookkeeping of OpenRouter batches still to delete",
+    reason: "nocturne job bookkeeping of OpenRouter batches still to delete",
   },
-  dreamerInsightsTable: {
+  nocturneInsightsTable: {
     audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
+    reason: "nocturne job output; written by its runs, not by people",
   },
-  dreamerInsightEntriesTable: {
+  nocturneInsightEntriesTable: {
     audited: false,
-    reason: "join: dreamer insight × record entry; dreamer is not audited",
+    reason: "join: nocturne insight × record entry; nocturne is not audited",
   },
-  dreamerProposalsTable: {
+  nocturneProposalsTable: {
     audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
+    reason: "nocturne job output; written by its runs, not by people",
   },
-  dreamerProposalInsightsTable: {
+  nocturneProposalInsightsTable: {
     audited: false,
-    reason: "join: dreamer proposal × insight; dreamer is not audited",
+    reason: "join: nocturne proposal × insight; nocturne is not audited",
   },
-  dreamerTombstonesTable: {
-    audited: false,
-    reason:
-      "dreamer bookkeeping of retracted session pieces, written by deletes and runs, not by people",
-  },
-  dreamerLabelsTable: {
+  nocturneTombstonesTable: {
     audited: false,
     reason:
-      "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
+      "nocturne bookkeeping of retracted session pieces, written by deletes and runs, not by people",
   },
-  dreamerUserSettingsTable: {
+  nocturneLabelsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; a person's own steering for the Curator of their personal scope, written only by that person",
+      "Good/Bad ratings of nocturne output, used to judge the job; not configuration",
   },
-  dreamerSettingsTable: {
+  nocturneUserSettingsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer; its repository-access columns are audited through the repo-access route",
+      "internal nocturne, off unless the deployment turns it on; a person's own steering for the Curator of their personal scope, written only by that person",
   },
-  dreamerAppliesTable: {
+  nocturneSettingsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
+      "internal nocturne, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the nocturne; its repository-access columns are audited through the repo-access route",
+  },
+  nocturneAppliesTable: {
+    audited: false,
+    reason:
+      "internal nocturne, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,

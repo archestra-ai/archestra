@@ -5,7 +5,7 @@ import { joinBaseUrl } from "@/utils/base-url";
 
 /**
  * OpenRouter's Batch API (https://openrouter.ai/docs/batch-quickstart), as
- * far as the dreamer's Miner uses it: create a batch of chat completions,
+ * far as the nocturne's Miner uses it: create a batch of chat completions,
  * read it, list recent ones, page its results, delete it once they are kept.
  * Bodies and errors are never logged: they hold what people did in their
  * sessions.

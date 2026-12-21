@@ -1,0 +1,403 @@
+//! The only way out of this process: frames over the host's Unix socket, for model turns
+//! ([`RelayClient`]) and host tools ([`HostLink::call_host_tool`]).
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use nitpicker_agent::llm::{Completion, CompletionResponse, FinishReason, LLMClient, TokenUsage};
+use rig_core::completion::message::{
+    AssistantContent, ToolCall, ToolChoice, ToolFunction, ToolName, ToolResultContent, UserContent,
+};
+use rig_core::completion::{Message, ToolDefinition};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+use crate::ipc::{
+    BearerToken, ChatTurnReply, ChatTurnRequest, ErrorReply, HostToolName, HostToolReply,
+    HostToolRequest, JsonObject, TurnPurpose, WireMessage, WireTool, WireToolCall, WireToolChoice,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RelayError {
+    #[error("cannot reach the relay socket: {0}")]
+    Connect(#[source] std::io::Error),
+    #[error("relay socket I/O failed: {0}")]
+    Io(#[source] std::io::Error),
+    #[error("the relay closed the connection without a reply")]
+    NoReply,
+    #[error("cannot encode the request: {0}")]
+    Encode(#[source] serde_json::Error),
+    #[error("the relay sent a malformed reply: {0}")]
+    Decode(#[source] serde_json::Error),
+    #[error("the host failed the request: {0}")]
+    Host(String),
+    #[error("cannot relay the conversation: {0}")]
+    Unsupported(String),
+}
+
+/// State shared by the model client and the host tools of one run.
+///
+/// Shared through `Arc` because nitpicker owns the client and the tools separately; the mutexes
+/// guard short synchronous sections and are never held across an await.
+pub struct HostLink {
+    socket_path: PathBuf,
+    token: BearerToken,
+    /// Ids of the tool calls of the latest model turn, by (tool, arguments): nitpicker hands a tool
+    /// its arguments but not the call id, which the host keys its receipts on.
+    pending_calls: Mutex<HashMap<(String, String), VecDeque<String>>>,
+    /// A host failure seen by a tool. Tool errors go back to the model, so the next model turn
+    /// is where the run stops.
+    fatal: Mutex<Option<String>>,
+    /// Agent turns the model answered: nitpicker makes one model call per turn.
+    agent_turns: AtomicUsize,
+    compaction: Mutex<CompactionBackoff>,
+}
+
+/// Agent turns a failed summary holds the next one back, doubling with each failure.
+const COMPACTION_BACKOFF_TURNS: usize = 4;
+const MAX_COMPACTION_BACKOFF_SHIFT: u32 = 4;
+
+/// nitpicker asks for a summary before every turn while the history stays over its threshold, so
+/// a summary that keeps failing would be paid for on every turn. After a failure the next one goes
+/// only some agent turns later.
+///
+/// A summary failed when the agent turn after it still carries the conversation: compaction
+/// replaces it with user messages alone. That also covers answers the relay passed on but
+/// nitpicker refused (no `<summary>`). It reads the frames alone, so a restarted agent that the
+/// host answers from its store holds back the same summaries.
+#[derive(Default)]
+struct CompactionBackoff {
+    /// The agent turn of the last failure; `None` once a summary succeeded.
+    failed_at: Option<usize>,
+    failures: u32,
+    /// The agent turn a summary was last asked for at, until the next agent turn tells how it went.
+    attempted_at: Option<usize>,
+}
+
+impl CompactionBackoff {
+    fn holds(&self, agent_turns: usize) -> bool {
+        match self.failed_at {
+            // nitpicker's own retry of an attempt (from a rendered transcript) still goes.
+            Some(at) if agent_turns > at => {
+                let shift = self
+                    .failures
+                    .saturating_sub(1)
+                    .min(MAX_COMPACTION_BACKOFF_SHIFT);
+                agent_turns < at + (COMPACTION_BACKOFF_TURNS << shift)
+            }
+            _ => false,
+        }
+    }
+
+    /// The agent turn after a summary was asked for: `compacted` when its history holds no answer.
+    fn settle(&mut self, compacted: bool) {
+        let Some(at) = self.attempted_at.take() else {
+            return;
+        };
+        match compacted {
+            true => *self = Self::default(),
+            false => {
+                self.failures += 1;
+                self.failed_at = Some(at);
+            }
+        }
+    }
+}
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn call_key(name: &str, arguments: &JsonObject) -> (String, String) {
+    (
+        name.to_owned(),
+        Value::Object(arguments.clone()).to_string(),
+    )
+}
+
+impl HostLink {
+    pub fn new(socket_path: PathBuf, token: BearerToken) -> Self {
+        Self {
+            socket_path,
+            token,
+            pending_calls: Mutex::new(HashMap::new()),
+            fatal: Mutex::new(None),
+            agent_turns: AtomicUsize::new(0),
+            compaction: Mutex::new(CompactionBackoff::default()),
+        }
+    }
+
+    /// The agent turns the model has answered so far.
+    pub fn agent_turns(&self) -> usize {
+        self.agent_turns.load(Ordering::SeqCst)
+    }
+
+    pub fn fatal(&self) -> Option<String> {
+        lock(&self.fatal).clone()
+    }
+
+    pub fn set_fatal(&self, message: String) {
+        lock(&self.fatal).get_or_insert(message);
+    }
+
+    fn take_call_id(&self, name: &str, arguments: &JsonObject) -> Option<String> {
+        lock(&self.pending_calls)
+            .get_mut(&call_key(name, arguments))
+            .and_then(VecDeque::pop_front)
+    }
+
+    async fn exchange<Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        request: &Req,
+    ) -> Result<Resp, RelayError> {
+        let mut frame = serde_json::to_vec(request).map_err(RelayError::Encode)?;
+        frame.push(b'\n');
+        let stream = UnixStream::connect(&self.socket_path)
+            .await
+            .map_err(RelayError::Connect)?;
+        let (read_half, mut write_half) = stream.into_split();
+        write_half.write_all(&frame).await.map_err(RelayError::Io)?;
+        write_half.flush().await.map_err(RelayError::Io)?;
+        let mut line = String::new();
+        let read = BufReader::new(read_half)
+            .read_line(&mut line)
+            .await
+            .map_err(RelayError::Io)?;
+        if read == 0 {
+            return Err(RelayError::NoReply);
+        }
+        let reply: Value = serde_json::from_str(&line).map_err(RelayError::Decode)?;
+        if let Ok(ErrorReply { error }) = ErrorReply::deserialize(&reply) {
+            return Err(RelayError::Host(error));
+        }
+        serde_json::from_value(reply).map_err(RelayError::Decode)
+    }
+
+    /// Runs one host tool for the model's call. `None` id: the call was not in the latest turn.
+    pub async fn call_host_tool<A: Serialize, R: DeserializeOwned>(
+        &self,
+        host_tool: HostToolName,
+        tool_name: &str,
+        raw_arguments: &JsonObject,
+        args: A,
+    ) -> Result<R, RelayError> {
+        let tool_call_id = self.take_call_id(tool_name, raw_arguments).ok_or_else(|| {
+            RelayError::Unsupported(format!("no pending model call to {tool_name}"))
+        })?;
+        let request = HostToolRequest {
+            token: self.token.clone(),
+            host_tool,
+            args,
+            tool_call_id,
+        };
+        let reply: HostToolReply<R> = self.exchange(&request).await?;
+        Ok(reply.result)
+    }
+}
+
+/// nitpicker's model client, served by the host's `nocturneChatTurn` through the socket.
+pub struct RelayClient {
+    link: Arc<HostLink>,
+}
+
+impl RelayClient {
+    pub fn new(link: Arc<HostLink>) -> Self {
+        Self { link }
+    }
+}
+
+impl LLMClient for RelayClient {
+    async fn completion(&self, completion: Completion) -> eyre::Result<CompletionResponse> {
+        if let Some(fatal) = self.link.fatal() {
+            eyre::bail!("stopping after a host failure: {fatal}");
+        }
+        // Every agent turn offers the agent's tools (at least its finish tool); nitpicker's
+        // summarizer is the only caller that offers none.
+        let purpose = match completion.tools.is_empty() {
+            true => TurnPurpose::Compaction,
+            false => TurnPurpose::Agent,
+        };
+        let request = ChatTurnRequest {
+            token: self.link.token.clone(),
+            purpose,
+            cache: completion.cache_breakpoints,
+            messages: wire_messages(&completion)?,
+            tools: completion.tools.iter().map(wire_tool).collect(),
+            tool_choice: completion.tool_choice.as_ref().map(wire_tool_choice),
+        };
+        // A summary makes no tool calls, and the agent turn's calls may still be pending.
+        if purpose == TurnPurpose::Compaction {
+            {
+                let turns = self.link.agent_turns();
+                let mut backoff = lock(&self.link.compaction);
+                if backoff.holds(turns) {
+                    eyre::bail!("the summary is held back after a failed one");
+                }
+                backoff.attempted_at = Some(turns);
+            }
+            let reply: ChatTurnReply = self.link.exchange(&request).await?;
+            return Ok(completion_response(reply)?);
+        }
+        let compacted = !completion
+            .history
+            .iter()
+            .any(|message| matches!(message, Message::Assistant { .. }));
+        lock(&self.link.compaction).settle(compacted);
+        let reply: ChatTurnReply = self.link.exchange(&request).await?;
+        let response = completion_response(reply)?;
+        self.link.agent_turns.fetch_add(1, Ordering::SeqCst);
+        let mut pending = lock(&self.link.pending_calls);
+        pending.clear();
+        for call in response.tool_calls().unwrap_or_default() {
+            pending
+                .entry(call_key(
+                    call.function.name.as_str(),
+                    &call.function.arguments,
+                ))
+                .or_default()
+                .push_back(call.id.wire().into_owned());
+        }
+        Ok(response)
+    }
+}
+
+fn completion_response(reply: ChatTurnReply) -> Result<CompletionResponse, RelayError> {
+    let mut choice = Vec::with_capacity(reply.tool_calls.len() + 1);
+    if !reply.content.is_empty() {
+        choice.push(AssistantContent::text(reply.content));
+    }
+    let has_calls = !reply.tool_calls.is_empty();
+    for call in reply.tool_calls {
+        let name = ToolName::new(call.name)
+            .map_err(|_| RelayError::Unsupported("a tool call without a name".into()))?;
+        choice.push(AssistantContent::ToolCall(ToolCall::from_wire(
+            call.id,
+            ToolFunction::new(name, Value::Object(call.arguments)),
+        )));
+    }
+    Ok(CompletionResponse {
+        choice,
+        origin: None,
+        finish_reason: match has_calls {
+            true => FinishReason::ToolUse,
+            false => FinishReason::Stop,
+        },
+        usage: TokenUsage {
+            input_tokens: reply.usage.input_tokens,
+            output_tokens: reply.usage.output_tokens,
+            total_tokens: reply.usage.input_tokens + reply.usage.output_tokens,
+            cached_input_tokens: reply.usage.cached_input_tokens,
+            cache_creation_input_tokens: 0,
+        },
+        selected_model: None,
+    })
+}
+
+fn wire_tool(definition: &ToolDefinition) -> WireTool {
+    WireTool {
+        name: definition.name.as_str().to_owned(),
+        description: definition.description.clone(),
+        parameters: definition.parameters.clone(),
+    }
+}
+
+fn wire_tool_choice(choice: &ToolChoice) -> WireToolChoice {
+    match choice {
+        ToolChoice::Auto => WireToolChoice::Auto,
+        ToolChoice::None => WireToolChoice::None,
+        ToolChoice::Required => WireToolChoice::Required,
+        ToolChoice::Specific { function_names } => WireToolChoice::Tools {
+            names: function_names
+                .iter()
+                .map(|name| name.as_str().to_owned())
+                .collect(),
+        },
+    }
+}
+
+fn wire_messages(completion: &Completion) -> Result<Vec<WireMessage>, RelayError> {
+    let mut messages = Vec::with_capacity(completion.history.len() + 2);
+    if let Some(preamble) = &completion.preamble {
+        messages.push(WireMessage::System {
+            content: preamble.clone(),
+        });
+    }
+    for message in completion
+        .history
+        .iter()
+        .chain(std::iter::once(&completion.prompt))
+    {
+        push_wire_message(&mut messages, message)?;
+    }
+    Ok(messages)
+}
+
+fn push_wire_message(out: &mut Vec<WireMessage>, message: &Message) -> Result<(), RelayError> {
+    match message {
+        Message::System { content } => out.push(WireMessage::System {
+            content: content.clone(),
+        }),
+        Message::User { content } => {
+            for part in content {
+                match part {
+                    UserContent::Text(text) => out.push(WireMessage::User {
+                        content: text.text().to_owned(),
+                    }),
+                    UserContent::ToolResult(result) => out.push(WireMessage::Tool {
+                        tool_call_id: result.call.wire().into_owned(),
+                        name: result.name.as_str().to_owned(),
+                        content: tool_result_text(&result.content)?,
+                        is_error: result.is_error,
+                    }),
+                    _ => {
+                        return Err(RelayError::Unsupported(
+                            "user content other than text or tool results".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Message::Assistant(assistant) => {
+            let mut text = Vec::new();
+            let mut tool_calls = Vec::new();
+            for block in &assistant.content {
+                match block {
+                    AssistantContent::Text(part) => text.push(part.text().to_owned()),
+                    AssistantContent::ToolCall(call) => tool_calls.push(WireToolCall {
+                        id: call.id.wire().into_owned(),
+                        name: call.function.name.as_str().to_owned(),
+                        arguments: call.function.arguments.clone(),
+                    }),
+                    // Reasoning and provider-only items stay with the host, which keeps each turn's.
+                    _ => {}
+                }
+            }
+            out.push(WireMessage::Assistant {
+                content: text.join("\n"),
+                tool_calls,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn tool_result_text(content: &[ToolResultContent]) -> Result<String, RelayError> {
+    let mut parts = Vec::with_capacity(content.len());
+    for item in content {
+        match item {
+            ToolResultContent::Text(text) => parts.push(text.text().to_owned()),
+            ToolResultContent::Json { value } => parts.push(value.to_string()),
+            ToolResultContent::Image(_) => {
+                return Err(RelayError::Unsupported("an image tool result".into()));
+            }
+        }
+    }
+    Ok(parts.join("\n"))
+}

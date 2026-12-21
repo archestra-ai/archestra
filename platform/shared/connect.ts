@@ -433,7 +433,7 @@ export const ConnectManifestSchema = z.object({
    */
   cliGrant: z.boolean().optional(),
   /**
-   * The MCP bridge, the session uploads and the Dreamer polls of the program
+   * The MCP bridge, the session uploads and the Nocturne polls of the program
    * authenticate with the `connect` tokens of its CLI grant, and its device
    * has no key of its own (`POST /api/desktop-devices/grant` with
    * `withoutKey`): one credential for everything. Optional: a deployment of

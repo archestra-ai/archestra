@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use dreamer_core::Session;
+use nocturne_core::Session;
 use local_server::SessionFilter;
 
 use crate::agent_files::git;
@@ -59,7 +59,7 @@ fn keeps(
             .or_insert_with(|| git::without_secrets(&git::remote(&session.cwd)))
             .clone()
     };
-    let project = dreamer_core::project(&repo);
+    let project = nocturne_core::project(&repo);
     !skip.skips(
         home,
         Subject {

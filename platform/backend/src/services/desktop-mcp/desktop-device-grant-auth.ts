@@ -21,7 +21,7 @@ export function grantDeviceKeyHash(grantId: string): string {
 /**
  * The device that the person's `archestra` program registered with its CLI
  * grant and no key, for a `connect` token of that grant: the program
- * authenticates its MCP bridge, its session uploads and its Dreamer polls with
+ * authenticates its MCP bridge, its session uploads and its Nocturne polls with
  * the one sign-in of `archestra login`. Null: no such device (the grant has
  * none, or another registration replaced it). A token that is not a valid
  * `connect` token of a grant throws 401.

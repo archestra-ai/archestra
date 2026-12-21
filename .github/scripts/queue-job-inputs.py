@@ -95,8 +95,8 @@ def changed_checks(base, head, event_name, platform):
             path.startswith((
                 "platform/desktop/",
                 # The crates the program builds against, the local app's among them.
-                "platform/archestra-rs/dreamer-core/", "platform/archestra-rs/dreamer-local/",
-                "platform/archestra-rs/dreamer-curator-agent/", "platform/archestra-rs/local-server/",
+                "platform/archestra-rs/nocturne-core/", "platform/archestra-rs/nocturne-local/",
+                "platform/archestra-rs/nocturne-curator-agent/", "platform/archestra-rs/local-server/",
                 # The local app's own entry, which the program embeds.
                 "platform/frontend/src/local/", "platform/frontend/vite.local.config.ts",
                 "platform/frontend/local.html",

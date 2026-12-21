@@ -19,15 +19,15 @@ path = "src/main.rs"
 # folder with no deployment, for the tests that compare the program with the
 # installer scripts. Release builds leave it off: the program then has no such
 # command.
-dev-commands = ["local-server/fake-model", "dreamer-local/fake-model"]
+dev-commands = ["local-server/fake-model", "nocturne-local/fake-model"]
 
 [dependencies]
 # The SHA-256 of the program file, for the update of the program. reqwest
 # has this crate already (rustls uses it), so it adds no crate.
 aws-lc-rs = { version = "1.18", default-features = false }
-# The Miner of the dreamer: reads Claude Code sessions, builds the prompts of
+# The Miner of the nocturne: reads Claude Code sessions, builds the prompts of
 # the model calls and reads their answers. It needs no crate the program lacks.
-dreamer_core = { path = "../archestra-rs/dreamer-core" }
+nocturne_core = { path = "../archestra-rs/nocturne-core" }
 # The body of a session file that goes to Archestra: sent again after a
 # refused token without a copy. reqwest has it already.
 bytes = "1"
@@ -83,12 +83,12 @@ rustix = { version = "1", features = [
 # fcntl and close on a number of a file that another program handed on
 # (the lock of the update): asked of the OS before anything owns it.
 libc = "0.2.186"
-# The local app (`archestra dreamer serve`, the tray's "Archestra" line): the
+# The local app (`archestra nocturne serve`, the tray's "Archestra" line): the
 # Nocturne pages served on 127.0.0.1, its SQLite store and its runs. Unix
 # only: the curator agent talks to its host over a Unix socket.
 local-server = { path = "../archestra-rs/local-server" }
-dreamer-local = { path = "../archestra-rs/dreamer-local" }
-# The stop of a run of `archestra dreamer run --local`; dreamer-local has it.
+nocturne-local = { path = "../archestra-rs/nocturne-local" }
+# The stop of a run of `archestra nocturne run --local`; nocturne-local has it.
 tokio-util = "0.7"
 
 # Linux: the tray icon on the session bus (a StatusNotifierItem with a
@@ -263,7 +263,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["net"] }
 
 # The frozen database of the local app (tests/fixtures/compatibility), loaded
-# from its SQL text. dreamer-local has the same crate.
+# from its SQL text. nocturne-local has the same crate.
 [target.'cfg(unix)'.dev-dependencies]
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 

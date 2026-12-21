@@ -81,7 +81,7 @@ pub fn install(home: &Path, by_double_click: bool) -> io::Result<Installed> {
     };
     install_from(
         home,
-        &program_to_install(current),
+        &program_to_install_at(home, current),
         PROGRAM_VERSION,
         replaces,
     )
@@ -98,6 +98,17 @@ fn is_of_an_app(current: &Path) -> bool {
         let _ = current;
         false
     }
+}
+
+/// [`program_to_install`] for the home folder `home`: the program of the
+/// app of this user is the installed one itself (a hard link to it), never
+/// the served copy that an app dragged there may still carry from its
+/// release.
+pub(crate) fn program_to_install_at(home: &Path, current: PathBuf) -> PathBuf {
+    if in_the_app_of_this_user(home, &current) {
+        return current;
+    }
+    program_to_install(current)
 }
 
 /// The file that puts the program that runs into `~/.archestra/bin`: the

@@ -477,10 +477,15 @@ fn remove_leftovers(app: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    match std::fs::remove_dir_all(contents.join("_CodeSignature")) {
-        Ok(()) => removed = true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    // The signature of a release's app, and the served copy that it
+    // carries, when the person dragged that app here: the app of this user
+    // has the installed program only.
+    for folder in ["_CodeSignature", "Helpers"] {
+        match std::fs::remove_dir_all(contents.join(folder)) {
+            Ok(()) => removed = true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
     }
     Ok(removed)
 }
@@ -524,7 +529,7 @@ pub(crate) fn refresh_app(home: &Path) {
 #[cfg(target_os = "macos")]
 pub(crate) fn app_of_this_user(home: &Path, program: PathBuf) -> AppBundle<SystemLaunchServices> {
     let installed = crate::layout::program_path(home);
-    let program = crate::connect::install::program_to_install(program);
+    let program = crate::connect::install::program_to_install_at(home, program);
     let links = crate::connect::install::same_file(&program, &installed);
     let bundle = AppBundle::new(app_path(home), program, SystemLaunchServices);
     if links { bundle } else { bundle.copying() }
@@ -1463,6 +1468,8 @@ mod tests {
             ("MacOS/archestra", &b"the program, signed ad hoc"[..]),
             ("Resources/program.sha256", b"aa\n"),
             ("_CodeSignature/CodeResources", b"<plist/>"),
+            // A release's app that the person dragged here.
+            ("Helpers/archestra", b"an older served program"),
         ] {
             let path = contents.join(path);
             std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
@@ -1477,6 +1484,7 @@ mod tests {
         ));
         assert!(!contents.join("Resources/program.sha256").exists());
         assert!(!contents.join("_CodeSignature").exists());
+        assert!(!contents.join("Helpers").exists());
         assert!(!bundle.ensure().expect("again"));
     }
 

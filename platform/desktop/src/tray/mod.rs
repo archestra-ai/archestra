@@ -491,12 +491,26 @@ fn list_among_the_apps(home: &Path) {
 fn follow_updates(home: &Path, quiet: bool) -> bool {
     let running = instance::at_start(home);
     if running.installed {
-        match crate::bridge::autostart::ensure_running(home) {
-            Ok(true) => {
-                tracing::info!("archestra in the background started: it updates the program")
-            }
-            Ok(false) => {}
-            Err(error) => tracing::warn!(%error, "archestra in the background did not start"),
+        // A start may copy the program and wait for the OS: not on the
+        // thread of the checks. Only one runs at a time.
+        let home = home.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("start in the background".to_owned())
+            .spawn(
+                move || match crate::bridge::autostart::ensure_running(&home) {
+                    Ok(true) => {
+                        tracing::info!(
+                            "archestra in the background started: it updates the program"
+                        )
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "archestra in the background did not start")
+                    }
+                },
+            );
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "archestra in the background is not looked after");
         }
     }
     instance::restart_for_installed(home, running, quiet)

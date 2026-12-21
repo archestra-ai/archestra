@@ -469,20 +469,29 @@ async function chatgptTurn(
     },
   });
   try {
-    const [text, toolCalls, finishReason, usage, providerMetadata, response] =
-      await Promise.all([
-        result.text,
-        result.toolCalls,
-        result.finishReason,
-        result.usage,
-        result.providerMetadata,
-        result.response,
-      ]);
+    const [
+      text,
+      toolCalls,
+      finishReason,
+      rawFinishReason,
+      usage,
+      providerMetadata,
+      response,
+    ] = await Promise.all([
+      result.text,
+      result.toolCalls,
+      result.finishReason,
+      result.rawFinishReason,
+      result.usage,
+      result.providerMetadata,
+      result.response,
+    ]);
     if (failure !== undefined) throw failure;
     return {
       text,
       toolCalls,
       finishReason,
+      rawFinishReason,
       usage,
       providerMetadata,
       response: { messages: response.messages },

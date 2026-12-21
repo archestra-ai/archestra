@@ -20,7 +20,7 @@ use crate::lanes::{
     EmbeddingRequest, Embeddings, InsightFacts, ItemVector, LaneError, LanePlan, LaneRepo,
     LanesInput, LanesOutcome, plan_lanes,
 };
-use crate::miner::{Problem, Record, Task};
+use crate::miner::{NextIds, Problem, Record, Task};
 use crate::partition::{InsightId, LaneId, PartitionError, PoolId};
 use crate::{
     Call, CanonicalRepo, Entry, EntryOrigin, GrouperLaneInput, GrouperState, NocturneError,
@@ -242,23 +242,30 @@ pub struct Place {
     pub day: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(rename = "RunStart"))]
+pub struct Start {
+    pub session: Session,
+    /// Every insight, the oldest first.
+    pub stored: Vec<InsightRow>,
+    /// The records of the run's sessions.
+    pub sampled: Vec<RecordRow>,
+    /// Those of the insights' records.
+    pub places: Vec<Place>,
+    /// What the last finished run kept.
+    pub seen: Vec<String>,
+    pub notices: Vec<String>,
+}
+
 /// What the host just did.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "ts", ts(rename = "RunEvent"))]
 pub enum Event {
-    /// The records are mined. `stored` is every insight, the oldest first; `sampled` the records
-    /// of the run's sessions; `places` those of the insights' records; `seen` what the last
-    /// finished run kept.
-    Start {
-        session: Session,
-        stored: Vec<InsightRow>,
-        sampled: Vec<RecordRow>,
-        places: Vec<Place>,
-        seen: Vec<String>,
-        notices: Vec<String>,
-    },
+    /// The records are mined.
+    Start(Start),
     /// `Command::Embed` is done: the items the model gave a vector, none without an embedding
     /// model, in the order their values are packed end to end in `values`.
     Embedded {
@@ -301,6 +308,15 @@ pub enum Again {
     Length,
     /// The answer held no JSON object.
     NoJson,
+}
+
+impl Again {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Length => "hitting the output token limit",
+            Self::NoJson => "with no JSON object",
+        }
+    }
 }
 
 /// An item to embed, with the record its text comes from: an insight's is the run's own.
@@ -391,20 +407,7 @@ pub fn advance(run: Option<Run>, memo: Memo, event: Event) -> Result<Step, RunEr
         commands: Vec::new(),
     };
     match event {
-        Event::Start {
-            session,
-            stored,
-            sampled,
-            places,
-            seen,
-            notices,
-        } => {
-            machine.memo = Memo {
-                session,
-                ..Memo::default()
-            };
-            machine.start(stored, sampled, places, seen, notices)?;
-        }
+        Event::Start(start) => machine.start(start)?,
         Event::Embedded { items, values } => {
             let mut rest = values.as_slice();
             let mut vectors = Vec::new();
@@ -470,34 +473,7 @@ impl Base {
         for record in records {
             self.evidence
                 .insert(record.id.clone(), record.version.clone());
-            let text = |field: &Option<String>| field.clone().unwrap_or_default();
-            let made = Record {
-                tasks: record
-                    .tasks
-                    .iter()
-                    .map(|row| Task {
-                        id: row.id.clone(),
-                        did: text(&row.did),
-                        skill: text(&row.skill),
-                        steps: text(&row.steps),
-                        ..Task::default()
-                    })
-                    .collect(),
-                problems: record
-                    .problems
-                    .iter()
-                    .map(|row| Problem {
-                        id: row.id.clone(),
-                        what: text(&row.what),
-                        quote: text(&row.quote),
-                        skill: text(&row.skill),
-                        needed: text(&row.needed),
-                        ..Problem::default()
-                    })
-                    .collect(),
-                ..Record::default()
-            }
-            .entries(&EntryOrigin {
+            let made = stored_record(&record.tasks, &record.problems).entries(&EntryOrigin {
                 session: record.session_id.clone(),
                 day: record.day.clone(),
                 repo: record.repo.clone(),
@@ -548,6 +524,40 @@ impl Base {
     }
 }
 
+/// A record of its stored rows, numbered on past every id it gave.
+pub fn stored_record(tasks: &[EntryRow], problems: &[EntryRow]) -> Record {
+    let text = |field: &Option<String>| field.clone().unwrap_or_default();
+    let past = |rows: &[EntryRow]| {
+        let numbers = rows
+            .iter()
+            .filter_map(|row| row.id.get(1..)?.parse::<u32>().ok());
+        numbers.max().map_or(0, |last| last + 1)
+    };
+    let task = |row: &EntryRow| Task {
+        id: row.id.clone(),
+        did: text(&row.did),
+        skill: text(&row.skill),
+        steps: text(&row.steps),
+        ..Task::default()
+    };
+    let problem = |row: &EntryRow| Problem {
+        id: row.id.clone(),
+        what: text(&row.what),
+        quote: text(&row.quote),
+        skill: text(&row.skill),
+        needed: text(&row.needed),
+        ..Problem::default()
+    };
+    Record {
+        next_ids: NextIds {
+            task: past(tasks),
+            problem: past(problems),
+        },
+        tasks: tasks.iter().map(task).collect(),
+        problems: problems.iter().map(problem).collect(),
+    }
+}
+
 /// The stored insights with a record left, each with where and when its records are: its one
 /// canonical repository, or none, and its newest day.
 fn locate(stored: &[InsightRow], places: &[Place]) -> Result<Vec<InsightFacts>, RunError> {
@@ -562,14 +572,9 @@ fn locate(stored: &[InsightRow], places: &[Place]) -> Result<Vec<InsightFacts>, 
         let Some(newest) = of.iter().map(|place| &place.day).max() else {
             continue;
         };
-        let repos: BTreeSet<&Option<CanonicalRepo>> =
-            of.iter().map(|place| &place.canonical_repo).collect();
         located.push(InsightFacts {
             id: insight.id.clone(),
-            canonical_repo: match repos.len() {
-                1 => repos.into_iter().next().cloned().flatten(),
-                _ => None,
-            },
+            canonical_repo: one_repo(of.iter().map(|p| p.canonical_repo.as_ref())).cloned(),
             newest_day: Day::try_from(newest.clone()).map_err(invalid)?,
             kind: insight.kind,
             what: insight.what.clone(),
@@ -578,6 +583,14 @@ fn locate(stored: &[InsightRow], places: &[Place]) -> Result<Vec<InsightFacts>, 
         });
     }
     Ok(located)
+}
+
+/// The one repository all of them are of, if there is one.
+fn one_repo<'a>(
+    mut repos: impl Iterator<Item = Option<&'a CanonicalRepo>>,
+) -> Option<&'a CanonicalRepo> {
+    let first = repos.next()??;
+    repos.all(|repo| repo == Some(first)).then_some(first)
 }
 
 /// The id a new insight gets: the same on every attempt of the run.
@@ -598,14 +611,8 @@ impl Machine {
         self.commands.push(Command::Fail { message });
     }
 
-    fn start(
-        &mut self,
-        stored: Vec<InsightRow>,
-        sampled: Vec<RecordRow>,
-        places: Vec<Place>,
-        seen: Vec<String>,
-        notices: Vec<String>,
-    ) -> Result<(), RunError> {
+    fn start(&mut self, start: Start) -> Result<(), RunError> {
+        let (stored, sampled, notices) = (start.stored, start.sampled, start.notices);
         let sampled_records: BTreeSet<String> = sampled.iter().map(|r| r.id.clone()).collect();
         let mut base = Base {
             version: STATE_VERSION,
@@ -619,13 +626,13 @@ impl Machine {
         // The lanes are planned from where and when each insight's records are, before any
         // record but the sampled ones is read: the records of an insight the window archives
         // are never read in full.
-        let located = locate(&stored, &places)?;
+        let located = locate(&stored, &start.places)?;
         let grouped: BTreeSet<String> = stored
             .iter()
             .flat_map(|insight| &insight.entries)
             .map(|link| link_key(&link.record_id, &link.entry_id))
             .collect();
-        let seen: BTreeSet<String> = seen.into_iter().collect();
+        let seen: BTreeSet<String> = start.seen.into_iter().collect();
         // The run's entries in no insight, split once: those no run went through yet, and
         // those an earlier one did.
         let (mut unseen, mut earlier) = (Vec::new(), Vec::new());
@@ -640,15 +647,19 @@ impl Machine {
                 unseen.push(id.clone());
             }
         }
-        self.memo.prep = Some(Prep {
-            base,
-            sampled_records,
-            stored,
-            located,
-            unseen,
-            earlier,
-            plan: None,
-        });
+        self.memo = Memo {
+            session: start.session,
+            prep: Some(Prep {
+                base,
+                sampled_records,
+                stored,
+                located,
+                unseen,
+                earlier,
+                plan: None,
+            }),
+            ..Memo::default()
+        };
         self.plan(Embeddings::Pending)
     }
 
@@ -773,23 +784,17 @@ impl Machine {
             let shown = |ids: &[InsightId]| -> Result<Vec<LaneInsight>, RunError> {
                 ids.iter()
                     .map(|id| {
-                        let StoredInsight {
-                            what,
-                            kind,
-                            description,
-                            quotes,
-                            entries,
-                        } = insights
-                            .get(id)
-                            .cloned()
-                            .ok_or_else(|| invalid(format!("lane insight {id:?} is not active")))?;
+                        let found: Option<&StoredInsight> = insights.get(id);
+                        let insight = found
+                            .ok_or_else(|| invalid(format!("lane insight {id:?} is not active")))?
+                            .clone();
                         Ok(LaneInsight {
                             id: id.clone(),
-                            kind,
-                            what,
-                            description,
-                            quotes,
-                            entries,
+                            kind: insight.kind,
+                            what: insight.what,
+                            description: insight.description,
+                            quotes: insight.quotes,
+                            entries: insight.entries,
                         })
                     })
                     .collect()
@@ -875,39 +880,34 @@ impl Machine {
         apply: impl FnOnce() -> Result<T, NocturneError>,
     ) -> Option<T> {
         let id = &call.id;
-        let before = self.memo.retried.get(id).copied();
-        let failure = match (cut, before) {
-            (true, None) => Err(Again::Length),
-            (true, Some(Again::Length)) => Ok(format!(
-                "The model answered {id} twice hitting the output token limit"
-            )),
-            (true, Some(Again::NoJson)) => Ok(format!(
-                "The model answer to {id} failed twice (first with no JSON object, then hitting the output token limit)"
-            )),
-            (false, _) => match (apply(), before) {
-                (Ok(applied), _) => return Some(applied),
-                (Err(NocturneError::NoJson(_)), None) => Err(Again::NoJson),
-                (Err(NocturneError::NoJson(_)), Some(Again::NoJson)) => {
-                    Ok(format!("The model answered {id} twice with no JSON object"))
+        let why = if cut {
+            Again::Length
+        } else {
+            match apply() {
+                Ok(applied) => return Some(applied),
+                Err(NocturneError::NoJson(_)) => Again::NoJson,
+                Err(error) => {
+                    self.fail(format!(
+                        "The nocturne core could not apply the answer to {id} ({})",
+                        error.code()
+                    ));
+                    return None;
                 }
-                (Err(NocturneError::NoJson(_)), Some(Again::Length)) => Ok(format!(
-                    "The model answer to {id} failed twice (first hitting the output token limit, then with no JSON object)"
-                )),
-                (Err(error), _) => Ok(format!(
-                    "The nocturne core could not apply the answer to {id} ({})",
-                    error.code()
-                )),
-            },
-        };
-        match failure {
-            Ok(message) => self.fail(message),
-            Err(again) => {
-                self.memo.retried.insert(id.clone(), again);
-                self.commands.push(Command::Ask {
-                    call: call.clone(),
-                    again: Some(again),
-                });
             }
+        };
+        match self.memo.retried.insert(id.clone(), why) {
+            None => self.commands.push(Command::Ask {
+                call: call.clone(),
+                again: Some(why),
+            }),
+            Some(first) if first == why => {
+                self.fail(format!("The model answered {id} twice {}", why.words()));
+            }
+            Some(first) => self.fail(format!(
+                "The model answer to {id} failed twice (first {}, then {})",
+                first.words(),
+                why.words()
+            )),
         }
         None
     }
@@ -985,20 +985,14 @@ impl Machine {
         let mut insights: IndexMap<InsightId, RunInsight> = stored
             .iter()
             .map(|(id, insight)| {
-                let StoredInsight {
-                    what,
-                    kind,
-                    description,
-                    quotes,
-                    entries,
-                } = insight.clone();
+                let insight = insight.clone();
                 let insight = RunInsight {
                     id: id.clone(),
-                    kind,
-                    what,
-                    description,
-                    quotes,
-                    entries,
+                    kind: insight.kind,
+                    what: insight.what,
+                    description: insight.description,
+                    quotes: insight.quotes,
+                    entries: insight.entries,
                     existing: true,
                     added: Vec::new(),
                     revised: false,
@@ -1041,15 +1035,8 @@ impl Machine {
                 .collect();
             let mut buckets: BTreeMap<&str, Vec<ConsolidateInsight>> = BTreeMap::new();
             for insight in insights.values() {
-                let repos: BTreeSet<Option<&CanonicalRepo>> = insight
-                    .entries
-                    .iter()
-                    .map(|id| repo_of.get(id.as_str()).copied().flatten())
-                    .collect();
-                let repo = match repos.len() {
-                    1 => repos.into_iter().next().flatten(),
-                    _ => None,
-                };
+                let ids = insight.entries.iter();
+                let repo = one_repo(ids.map(|id| repo_of.get(id.as_str()).copied().flatten()));
                 let key = repo.map_or("", CanonicalRepo::as_str);
                 // Only a repository (or the cross-repository pool) that more than one lane
                 // grouped.
@@ -1113,14 +1100,15 @@ impl Machine {
             let Some(keep) = insights.get_mut(&merge.keep) else {
                 continue;
             };
-            for id in drop.entries {
-                if !keep.entries.contains(&id) {
-                    keep.entries.push(id);
-                }
-            }
-            for id in drop.added {
-                if !keep.added.contains(&id) {
-                    keep.added.push(id);
+            let more = [
+                (&mut keep.entries, drop.entries),
+                (&mut keep.added, drop.added),
+            ];
+            for (kept, ids) in more {
+                for id in ids {
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
                 }
             }
             let mut quoted = false;

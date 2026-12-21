@@ -396,6 +396,10 @@ impl From<Refusal> for Stop {
     }
 }
 
+fn refused(code: &str, reason: &str) -> Stop {
+    Stop::Refused(Refusal::new(code, reason))
+}
+
 /// The last resolve of a target, its base's text read again.
 enum Found {
     File(Resolved),
@@ -624,11 +628,10 @@ impl Tools<'_> {
                 match self.last_resolve(target)? {
                     Some(Found::File(resolved)) => additional.push(resolved),
                     Some(Found::Scope(_)) | None => {
-                        return Err(Refusal::new(
+                        return Err(refused(
                             "not_resolved",
                             "call resolve_target for every additional file first, then submit",
-                        )
-                        .into());
+                        ));
                     }
                 }
             }
@@ -689,33 +692,26 @@ impl Tools<'_> {
     /// person's issue is theirs in every repository, though its fingerprint is not.
     fn check_repeats(&self, routed: &Routed) -> Result<(), Stop> {
         let facts = &self.request.facts;
-        let in_run = || {
-            self.request
-                .run
-                .iter()
-                .flatten()
-                .filter_map(Receipt::routed)
-        };
+        let run = &self.request.run;
+        let in_run = || run.iter().flatten().filter_map(Receipt::routed);
         if routed.change == ChangeKind::Handoff {
             if in_run()
                 .any(|r| r.change == ChangeKind::Handoff && r.intent_key == routed.intent_key)
             {
-                return Err(Refusal::new(
+                return Err(refused(
                     "duplicate_handoff",
                     "this run already handed this problem off to the same owner: hand off a different problem or owner, or nothing",
-                )
-                .into());
+                ));
             }
             if routed.audience == Audience::Personal
                 && facts.pending_handoff.ok_or_else(|| Need::PendingHandoff {
                     intent_key: routed.intent_key.clone(),
                 })?
             {
-                return Err(Refusal::new(
+                return Err(refused(
                     "pending_handoff",
                     "this person's handoff of this problem is still pending: hand off a different problem, or nothing",
-                )
-                .into());
+                ));
             }
         }
         if in_run().any(|r| r.fingerprint == routed.fingerprint)
@@ -724,11 +720,10 @@ impl Tools<'_> {
                 fingerprint: routed.fingerprint.clone(),
             })?
         {
-            return Err(Refusal::new(
+            return Err(refused(
                 "proposed_before",
                 "exactly this change was proposed before: propose something else or nothing",
-            )
-            .into());
+            ));
         }
         Ok(())
     }

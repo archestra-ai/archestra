@@ -1080,14 +1080,14 @@ async fn group<L: Llm>(
     let mut step = advance(
         None,
         Memo::default(),
-        Event::Start {
+        Event::Start(run::Start {
             session,
             stored: history.stored,
             sampled,
             places: history.places,
             seen: history.seen,
             notices: Vec::new(),
-        },
+        }),
     )?;
     let mut calls = JoinSet::new();
     loop {

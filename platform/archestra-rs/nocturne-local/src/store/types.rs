@@ -1,8 +1,8 @@
 //! What the store reads and writes, as the page reads it: the shapes of `shared/nocturne.ts`,
 //! with dates as ISO 8601 strings. Nothing here is specific to one database.
 
+use nocturne_core::MinerCheckpoint;
 pub use nocturne_core::feedback::LabelTarget;
-use nocturne_core::{MinerCheckpoint, NextIds, Problem, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -164,40 +164,6 @@ impl RunEnd {
 
 // ---------------------------------------------------------------------------------------------
 // Records
-
-/// A record stored before its Miner state was: its entries, numbered on past every id it gave.
-pub(super) fn legacy_record(
-    tasks: Vec<StoredTask>,
-    problems: Vec<StoredProblem>,
-) -> nocturne_core::Record {
-    fn past<'a>(ids: impl Iterator<Item = &'a String>) -> u32 {
-        let numbers = ids.filter_map(|id| id.get(1..)?.parse::<u32>().ok());
-        numbers.max().map_or(0, |last| last + 1)
-    }
-    let task = |t: StoredTask| Task {
-        id: t.id,
-        did: t.did,
-        skill: t.skill.unwrap_or_default(),
-        steps: t.steps,
-        ..Task::default()
-    };
-    let problem = |p: StoredProblem| Problem {
-        id: p.id,
-        what: p.what,
-        quote: p.quote.unwrap_or_default(),
-        skill: p.skill.unwrap_or_default(),
-        needed: p.needed.unwrap_or_default(),
-        ..Problem::default()
-    };
-    nocturne_core::Record {
-        next_ids: NextIds {
-            task: past(tasks.iter().map(|t| &t.id)),
-            problem: past(problems.iter().map(|p| &p.id)),
-        },
-        tasks: tasks.into_iter().map(task).collect(),
-        problems: problems.into_iter().map(problem).collect(),
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredTask {

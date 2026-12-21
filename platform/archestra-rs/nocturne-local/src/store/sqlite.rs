@@ -17,7 +17,7 @@ use super::types::{
     NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged, Pagination,
     Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem, RecordSummary,
     RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem, StoredSettings,
-    StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn, legacy_record,
+    StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
@@ -937,7 +937,10 @@ impl Store for SqliteStore {
         stmt.query_map([OWNER], |r| {
             let (record, checkpoint) = match json_col::<Option<MinerState>>(r, 2)? {
                 Some(state) => (state.record, Some(state.checkpoint)),
-                None => (legacy_record(json_col(r, 3)?, json_col(r, 4)?), None),
+                None => (
+                    run::stored_record(&json_col::<Vec<_>>(r, 3)?, &json_col::<Vec<_>>(r, 4)?),
+                    None,
+                ),
             };
             let piece = MinedPiece {
                 record_id: r.get(1)?,

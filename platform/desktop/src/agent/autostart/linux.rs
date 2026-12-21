@@ -1,20 +1,22 @@
-//! The MCP bridge on Linux: a copy of the program in
-//! `~/.archestra/bin/archestra` that runs in one of two ways:
+//! The agent on Linux: the copy of the program in
+//! `~/.archestra/bin/archestra`, run now and at each login in one of two
+//! ways:
 //!
-//! - With a systemd user session (most desktops): the user unit
-//!   `~/.config/systemd/user/archestra-mcp-bridge.service`. systemd starts and
-//!   stops it with all its processes. The unit is never enabled: it does not
-//!   start at login.
+//! - With a systemd user session (most desktops): the enabled user unit
+//!   `~/.config/systemd/user/archestra-agent.service`. systemd starts and
+//!   stops it with all its processes, and starts it at each login.
 //! - With no systemd user session: a process of its own
-//!   ([`super::Background`]).
+//!   ([`super::Background`]), and the XDG autostart entry
+//!   `~/.config/autostart/archestra-agent.desktop` for each login.
 //!
-//! Older programs put the MCP bridge in the start at login: an enabled unit,
-//! or the XDG autostart entry `~/.config/autostart/archestra-mcp-bridge.desktop`.
-//! [`remove_from_login`] takes both out, and each start does it too.
+//! An older program ran the unit `archestra-mcp-bridge.service`, or a
+//! process of its own with the XDG autostart entry
+//! `archestra-mcp-bridge.desktop`. [`retire_older`] stops and removes them,
+//! at each start, at the removal, and when the tray icon starts.
 //!
-//! [`install_and_start`] and [`stop_bridge`] start and stop the MCP bridge,
-//! and [`stop_and_remove`] removes all of it. The parts take the home folder,
-//! a [`Systemctl`] and a [`Background`], so that a test never writes to the
+//! [`install_and_start`] and [`stop_agent`] start and stop the agent, and
+//! [`stop_and_remove`] removes all of it. The parts take the home folder, a
+//! [`Systemctl`] and a [`Background`], so that a test never writes to the
 //! real home folder or talks to the real systemd.
 
 use std::io;
@@ -25,11 +27,14 @@ use super::{
     install_program, start_command, utf8,
 };
 
-/// The name of the systemd user unit, and of the XDG autostart entry of an
-/// older program.
-const UNIT: &str = "archestra-mcp-bridge.service";
-const DESKTOP_ENTRY: &str = "archestra-mcp-bridge.desktop";
-const NAME: &str = "Archestra MCP bridge";
+/// The name of the systemd user unit of the agent, and of its XDG autostart
+/// entry.
+const UNIT: &str = "archestra-agent.service";
+const DESKTOP_ENTRY: &str = "archestra-agent.desktop";
+const NAME: &str = "Archestra agent";
+/// The unit and the XDG autostart entry of an older program.
+const OLDER_UNIT: &str = "archestra-mcp-bridge.service";
+const OLDER_DESKTOP_ENTRY: &str = "archestra-mcp-bridge.desktop";
 /// What holds the paths, for the error of a path that is not UTF-8.
 const ENTRY: &str = "a unit file";
 
@@ -53,45 +58,45 @@ trait Systemctl {
     fn run(&mut self, arguments: &[&str]) -> io::Result<CommandOutput>;
 }
 
-/// What runs the MCP bridge.
+/// What runs the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entry {
     SystemdUnit,
     OwnProcess,
 }
 
-/// `archestra bridge start` on Linux.
+/// Starts the agent on Linux, now and at each login.
 #[cfg(target_os = "linux")]
 pub(super) fn start(options: &Options<'_>) -> Result<(), AutostartError> {
     let mut background = super::SystemBackground { home: options.home };
     install_and_start(options, &mut SystemSystemctl, &mut background).map(drop)
 }
 
-/// `archestra bridge stop` on Linux.
+/// Stops the agent on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn stop(home: &Path) -> Result<bool, AutostartError> {
-    stop_bridge(
+    stop_agent(
         home,
         &mut SystemSystemctl,
         &mut super::SystemBackground { home },
     )
 }
 
-/// Takes the MCP bridge of an older program out of the start at login on
-/// Linux.
+/// Retires what an older program ran on Linux. The tray icon calls it at
+/// each start.
 #[cfg(target_os = "linux")]
 pub(super) fn remove_login(home: &Path) -> Result<bool, AutostartError> {
-    remove_from_login(home, &mut SystemSystemctl)
+    retire_older(home, &mut SystemSystemctl)
 }
 
-/// `archestra bridge status` on Linux.
+/// Whether the agent runs on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn status(home: &Path) -> Result<super::Status, AutostartError> {
     let process_runs = crate::agent::instance::is_running(home).unwrap_or(false);
-    bridge_status(home, &mut SystemSystemctl, process_runs)
+    agent_status(home, &mut SystemSystemctl, process_runs)
 }
 
-/// The MCP bridge part of `archestra uninstall` on Linux.
+/// The agent part of `archestra uninstall` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {
     stop_and_remove(
@@ -102,11 +107,11 @@ pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {
 }
 
 /// Starts a program that an update downloaded (see
-/// [`super::start_downloaded_program`]). The MCP bridge that calls it is in
-/// the systemd unit when the session has a systemd user manager: the program
+/// [`super::start_downloaded_program`]). The agent that calls it is in the
+/// systemd unit when the session has a systemd user manager: the program
 /// then starts in a unit of its own, with `systemd-run --user`. A process
-/// that the MCP bridge starts itself stays in the unit of the MCP bridge,
-/// whatever its process group, and systemd ends it with that unit.
+/// that the agent starts itself stays in the unit of the agent, whatever
+/// its process group, and systemd ends it with that unit.
 #[cfg(target_os = "linux")]
 pub(super) fn start_downloaded_program(
     program: &Path,
@@ -131,8 +136,8 @@ pub(super) fn start_downloaded_program(
 }
 
 /// The arguments of `systemd-run` for a downloaded program. The unit gets
-/// the `PATH` of the MCP bridge: the program writes it to the unit of the MCP
-/// bridge again, and a unit of `systemd-run` has only the short `PATH` of
+/// the `PATH` of the agent: the program writes it to the unit of the agent
+/// again, and a unit of `systemd-run` has only the short `PATH` of
 /// systemd. `--collect`: systemd forgets the unit also when the program
 /// fails.
 fn systemd_run_arguments(
@@ -156,8 +161,8 @@ fn systemd_run_arguments(
     run
 }
 
-/// Copies the program and starts the MCP bridge in the background now. The
-/// start at login of an older program goes. Returns what runs it.
+/// Copies the program and starts the agent now and at each login. What an
+/// older program ran goes first. Returns what runs the agent.
 fn install_and_start(
     options: &Options<'_>,
     systemctl: &mut impl Systemctl,
@@ -167,19 +172,24 @@ fn install_and_start(
     let program = install_program(home, options.current_program)?;
     let arguments = background_arguments(options.config_path);
     let command = exec_command(options, &program, &arguments)?;
-    // An MCP bridge that an earlier start made a process of its own would
-    // keep the lock, and the new one would end at once.
+    // An agent that an earlier start made a process of its own, or the one
+    // of an older program, would keep the lock, and the new one would end
+    // at once.
     background.stop().map_err(AutostartError::StopRunning)?;
+    retire_older(home, systemctl)?;
 
     if has_user_session(systemctl) {
+        // The agent ran as a process of its own before: its entry goes, as
+        // systemd starts it at login now.
+        remove_entry(&desktop_entry_path(home))?;
         write_entry(&unit_path(home), &unit_file(&command))?;
         run_checked(systemctl, &["daemon-reload"])?;
-        remove_from_login(home, systemctl)?;
+        run_checked(systemctl, &["enable", UNIT])?;
         // A unit that runs gets the new program and config.
         run_checked(systemctl, &["restart", UNIT])?;
         Ok(Entry::SystemdUnit)
     } else {
-        remove_entry(&desktop_entry_path(home))?;
+        write_entry(&desktop_entry_path(home), &desktop_entry(&command))?;
         background
             .start(&program, &arguments)
             .map_err(AutostartError::StartBackground)?;
@@ -187,8 +197,9 @@ fn install_and_start(
     }
 }
 
-/// Stops the MCP bridge. The unit file stays. `false`: none ran.
-fn stop_bridge(
+/// Stops the agent. The unit file and the entries stay: it starts again at
+/// the next login. `false`: none ran.
+fn stop_agent(
     home: &Path,
     systemctl: &mut impl Systemctl,
     background: &mut impl Background,
@@ -211,32 +222,33 @@ fn stop_bridge(
     Ok(stopped)
 }
 
-/// Removes the start at login of an older program: disables the unit and
-/// removes the XDG autostart entry. The unit file stays (systemd runs the MCP
-/// bridge from it), and an MCP bridge that runs keeps running. `false`: it
-/// was not in the start at login.
-fn remove_from_login(home: &Path, systemctl: &mut impl Systemctl) -> Result<bool, AutostartError> {
-    let mut removed = false;
-    if unit_path(home).exists() {
-        match systemctl.run(&["is-enabled", "--quiet", UNIT]) {
-            Ok(output) => {
-                removed = output.success;
-                if removed {
-                    run_checked(systemctl, &["disable", UNIT])?;
-                }
-            }
-            // No systemctl: no systemd starts it.
+/// Retires what an older program ran: its unit stops, goes out of the start
+/// at login and goes, and its XDG autostart entry goes. Its process of its
+/// own stops with the agent's ([`crate::agent::instance::stop_running`]).
+/// `true`: something went.
+fn retire_older(home: &Path, systemctl: &mut impl Systemctl) -> Result<bool, AutostartError> {
+    let mut retired = false;
+    let older_unit = older_unit_path(home);
+    if older_unit.exists() {
+        match systemctl.run(&["disable", "--now", OLDER_UNIT]) {
+            // A unit that systemd no longer knows is retired as well.
+            Ok(_) => {}
+            // No systemctl: no systemd runs it.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(LinuxError::Systemctl(error).into()),
         }
+        remove_entry(&older_unit)?;
+        // Not important: systemd forgets the removed unit at its next reload.
+        let _ = systemctl.run(&["daemon-reload"]);
+        retired = true;
     }
-    removed |= remove_entry(&desktop_entry_path(home))?;
-    Ok(removed)
+    retired |= remove_entry(&older_desktop_entry_path(home))?;
+    Ok(retired)
 }
 
-/// Reads whether the MCP bridge runs: the unit is active, or `process_runs`
-/// (a process of its own holds the lock).
-fn bridge_status(
+/// Reads whether the agent runs: its unit is active, or `process_runs` (a
+/// process of its own holds the lock).
+fn agent_status(
     home: &Path,
     systemctl: &mut impl Systemctl,
     process_runs: bool,
@@ -253,8 +265,8 @@ fn bridge_status(
     Ok(super::Status { running })
 }
 
-/// Stops the MCP bridge and removes the unit and both entries. Nothing to
-/// stop or remove is not an error.
+/// Stops the agent and removes its unit and its entry, and what an older
+/// program ran. Nothing to stop or remove is not an error.
 fn stop_and_remove(
     home: &Path,
     systemctl: &mut impl Systemctl,
@@ -278,6 +290,7 @@ fn stop_and_remove(
     }
     stopped |= background.stop().map_err(AutostartError::StopRunning)?;
     remove_entry(&desktop_entry_path(home))?;
+    retire_older(home, systemctl)?;
     Ok(Removal { stopped })
 }
 
@@ -306,6 +319,14 @@ fn unit_path(home: &Path) -> PathBuf {
 
 fn desktop_entry_path(home: &Path) -> PathBuf {
     home.join(".config/autostart").join(DESKTOP_ENTRY)
+}
+
+fn older_unit_path(home: &Path) -> PathBuf {
+    home.join(".config/systemd/user").join(OLDER_UNIT)
+}
+
+fn older_desktop_entry_path(home: &Path) -> PathBuf {
+    home.join(".config/autostart").join(OLDER_DESKTOP_ENTRY)
 }
 
 fn write_entry(path: &Path, text: &str) -> Result<(), LinuxError> {
@@ -343,10 +364,8 @@ fn exec_command<'a>(
     })
 }
 
-/// The systemd user unit. No `Restart=`: as with launchd, an MCP bridge that
-/// was signed out ends and waits for the user, instead of a sign-in each few
-/// seconds. No `[Install]`: the unit is never enabled, so it does not start
-/// at login.
+/// The systemd user unit. No `Restart=`, as with launchd. `[Install]`: the
+/// enabled unit starts at each login, with the session of the user.
 fn unit_file(command: &ExecCommand<'_>) -> String {
     let exec_start: Vec<String> = command.argv.iter().copied().map(systemd_quote).collect();
     let environment = match command.search_path {
@@ -362,8 +381,33 @@ fn unit_file(command: &ExecCommand<'_>) -> String {
          \n\
          [Service]\n\
          ExecStart={}\n\
-         {environment}",
+         {environment}\
+         \n\
+         [Install]\n\
+         WantedBy=default.target\n",
         exec_start.join(" ")
+    )
+}
+
+/// The XDG autostart entry of the agent, for a session with no systemd: the
+/// desktop starts the agent at each login. The `PATH` of the agent is the
+/// one of the session there.
+fn desktop_entry(command: &ExecCommand<'_>) -> String {
+    let exec: Vec<String> = command
+        .argv
+        .iter()
+        .copied()
+        .map(crate::links::register::exec_word)
+        .collect();
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={NAME}\n\
+         Exec={}\n\
+         NoDisplay=true\n\
+         Terminal=false\n\
+         X-GNOME-Autostart-enabled=true\n",
+        exec.join(" ")
     )
 }
 
@@ -490,18 +534,23 @@ mod tests {
             Options {
                 home: self.home.path(),
                 current_program: &self.downloaded,
-                config_path: &self.config_path,
+                config_path: None,
                 search_path: Some(OsString::from("/home/anna/.nvm/bin:/usr/bin:/bin")),
             }
         }
     }
 
+    /// What an older program left: its unit and its XDG autostart entry.
+    fn write_older(home: &Path) {
+        write_entry(&older_unit_path(home), "old unit").expect("write");
+        write_entry(&older_desktop_entry_path(home), "old entry").expect("write");
+    }
+
     #[test]
-    fn a_start_with_systemd_writes_and_restarts_the_unit_and_never_enables_it() {
+    fn a_start_with_systemd_enables_the_unit_and_retires_the_older_one() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
-        // The start at login of an older program: an enabled unit.
-        write_entry(&unit_path(home), "old unit").expect("write");
+        write_older(home);
         let mut systemctl = SystemctlRecorder::default();
         let mut background = BackgroundRecorder::default();
 
@@ -512,46 +561,51 @@ mod tests {
         assert_eq!(
             systemctl.calls,
             [
+                "disable --now archestra-mcp-bridge.service",
+                "daemon-reload",
                 "show-environment",
                 "daemon-reload",
-                "is-enabled --quiet archestra-mcp-bridge.service",
-                "disable archestra-mcp-bridge.service",
-                "restart archestra-mcp-bridge.service",
+                "enable archestra-agent.service",
+                "restart archestra-agent.service",
             ]
         );
         assert_eq!(background.calls, ["stop"]);
+        assert!(!older_unit_path(home).exists());
+        assert!(!older_desktop_entry_path(home).exists());
         let program = layout::program_path(home);
         assert_eq!(fs::read(&program).expect("read"), b"program");
         let unit = fs::read_to_string(unit_path(home)).expect("read");
         assert_eq!(
             unit,
             format!(
-                "[Unit]\nDescription=Archestra MCP bridge\n\n[Service]\nExecStart=\"{}\" \"background\" \"--config\" \"{}\"\nEnvironment=\"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\"\n",
+                "[Unit]\nDescription=Archestra agent\n\n[Service]\nExecStart=\"{}\" \"background\"\nEnvironment=\"PATH=/home/anna/.nvm/bin:/usr/bin:/bin\"\n\n[Install]\nWantedBy=default.target\n",
                 program.display(),
-                fixture.config_path.display()
             )
         );
+        assert!(
+            !desktop_entry_path(home).exists(),
+            "systemd starts it at login"
+        );
 
-        // A unit that is not enabled is not disabled again.
-        let mut systemctl = SystemctlRecorder::answering(&[true, true, false]);
+        // A later start: nothing of an older program is left.
+        let mut systemctl = SystemctlRecorder::default();
         install_and_start(&fixture.options(), &mut systemctl, &mut background).expect("start");
         assert_eq!(
             systemctl.calls,
             [
                 "show-environment",
                 "daemon-reload",
-                "is-enabled --quiet archestra-mcp-bridge.service",
-                "restart archestra-mcp-bridge.service",
+                "enable archestra-agent.service",
+                "restart archestra-agent.service",
             ]
         );
     }
 
     #[test]
-    fn with_no_systemd_session_it_starts_a_process_of_its_own() {
+    fn with_no_systemd_session_it_starts_a_process_of_its_own_and_at_login() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
-        // The start at login of an older program: the XDG autostart entry.
-        write_entry(&desktop_entry_path(home), "old").expect("write");
+        write_entry(&older_desktop_entry_path(home), "old").expect("write");
         let mut systemctl = SystemctlRecorder::answering(&[false]);
         let mut background = BackgroundRecorder::default();
 
@@ -565,17 +619,16 @@ mod tests {
             background.calls,
             [
                 "stop".to_owned(),
-                format!(
-                    "start {} background --config {}",
-                    program.display(),
-                    fixture.config_path.display()
-                ),
+                format!("start {} background", program.display()),
             ]
         );
         assert!(!unit_path(home).exists());
+        assert!(!older_desktop_entry_path(home).exists());
+        let entry = fs::read_to_string(desktop_entry_path(home)).expect("the entry at login");
+        assert!(entry.contains("\nName=Archestra agent\n"), "{entry}");
         assert!(
-            !desktop_entry_path(home).exists(),
-            "nothing starts at login"
+            entry.contains(&format!("\nExec={} background\n", program.display())),
+            "{entry}"
         );
 
         // No systemctl at all: it runs all the same.
@@ -589,6 +642,31 @@ mod tests {
             install_and_start(&fixture.options(), &mut systemctl, &mut background).expect("start");
         assert_eq!(started, Entry::OwnProcess);
         assert!(background.running);
+    }
+
+    /// An MCP bridge that the person pinned to another config file is the
+    /// one part of it in the command of the agent.
+    #[test]
+    fn a_pinned_config_of_the_mcp_bridge_is_named() {
+        let fixture = Fixture::new();
+        let options = Options {
+            config_path: Some(&fixture.config_path),
+            ..fixture.options()
+        };
+        install_and_start(
+            &options,
+            &mut SystemctlRecorder::default(),
+            &mut BackgroundRecorder::default(),
+        )
+        .expect("start");
+        let unit = fs::read_to_string(unit_path(fixture.home.path())).expect("read");
+        assert!(
+            unit.contains(&format!(
+                "\"background\" \"--config\" \"{}\"",
+                fixture.config_path.display()
+            )),
+            "{unit}"
+        );
     }
 
     #[test]
@@ -617,23 +695,23 @@ mod tests {
         let mut systemctl = SystemctlRecorder::default();
         let mut background = BackgroundRecorder::default();
 
-        assert!(stop_bridge(home, &mut systemctl, &mut background).expect("stop"));
+        assert!(stop_agent(home, &mut systemctl, &mut background).expect("stop"));
 
         assert_eq!(
             systemctl.calls,
             [
-                "is-active --quiet archestra-mcp-bridge.service",
-                "stop archestra-mcp-bridge.service",
+                "is-active --quiet archestra-agent.service",
+                "stop archestra-agent.service",
             ]
         );
         assert!(unit_path(home).exists());
 
         // A unit that does not run is not stopped again.
         let mut systemctl = SystemctlRecorder::answering(&[false]);
-        assert!(!stop_bridge(home, &mut systemctl, &mut background).expect("stop"));
+        assert!(!stop_agent(home, &mut systemctl, &mut background).expect("stop"));
         assert_eq!(
             systemctl.calls,
-            ["is-active --quiet archestra-mcp-bridge.service"]
+            ["is-active --quiet archestra-agent.service"]
         );
     }
 
@@ -647,35 +725,37 @@ mod tests {
             ..BackgroundRecorder::default()
         };
 
-        assert!(stop_bridge(home, &mut systemctl, &mut background).expect("stop"));
+        assert!(stop_agent(home, &mut systemctl, &mut background).expect("stop"));
 
         // No unit: systemd is not asked.
         assert!(systemctl.calls.is_empty());
     }
 
+    /// The tray icon retires what an older program ran, and leaves the
+    /// agent's own unit and entry as they are.
     #[test]
-    fn remove_from_login_disables_the_unit_and_removes_the_autostart_entry() {
+    fn retiring_the_older_program_leaves_the_agent_alone() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
         write_entry(&unit_path(home), "unit").expect("write");
         write_entry(&desktop_entry_path(home), "entry").expect("write");
-
         let mut systemctl = SystemctlRecorder::default();
-        assert!(remove_from_login(home, &mut systemctl).expect("remove"));
+        assert!(!retire_older(home, &mut systemctl).expect("nothing older"));
+        assert!(systemctl.calls.is_empty());
+
+        write_older(home);
+        assert!(retire_older(home, &mut systemctl).expect("retire"));
         assert_eq!(
             systemctl.calls,
             [
-                "is-enabled --quiet archestra-mcp-bridge.service",
-                "disable archestra-mcp-bridge.service",
+                "disable --now archestra-mcp-bridge.service",
+                "daemon-reload"
             ]
         );
-        // systemd still runs the MCP bridge from the unit file.
+        assert!(!older_unit_path(home).exists());
+        assert!(!older_desktop_entry_path(home).exists());
         assert!(unit_path(home).exists());
-        assert!(!desktop_entry_path(home).exists());
-
-        // Not enabled, no entry: nothing to remove.
-        let mut systemctl = SystemctlRecorder::answering(&[false]);
-        assert!(!remove_from_login(home, &mut systemctl).expect("remove again"));
+        assert!(desktop_entry_path(home).exists());
     }
 
     #[test]
@@ -685,7 +765,7 @@ mod tests {
         // Nothing is there, and no process runs.
         let mut systemctl = SystemctlRecorder::default();
         assert_eq!(
-            bridge_status(home, &mut systemctl, false).expect("status"),
+            agent_status(home, &mut systemctl, false).expect("status"),
             crate::agent::autostart::Status { running: false }
         );
         assert!(systemctl.calls.is_empty());
@@ -694,29 +774,30 @@ mod tests {
         write_entry(&unit_path(home), "unit").expect("write");
         let mut systemctl = SystemctlRecorder::answering(&[true]);
         assert_eq!(
-            bridge_status(home, &mut systemctl, false).expect("status"),
+            agent_status(home, &mut systemctl, false).expect("status"),
             crate::agent::autostart::Status { running: true }
         );
         assert_eq!(
             systemctl.calls,
-            ["is-active --quiet archestra-mcp-bridge.service"]
+            ["is-active --quiet archestra-agent.service"]
         );
 
         // No systemd session: a process of its own.
         let fixture = Fixture::new();
         assert_eq!(
-            bridge_status(fixture.home.path(), &mut SystemctlRecorder::default(), true)
+            agent_status(fixture.home.path(), &mut SystemctlRecorder::default(), true)
                 .expect("status"),
             crate::agent::autostart::Status { running: true }
         );
     }
 
     #[test]
-    fn remove_disables_the_unit_and_removes_both_entries() {
+    fn remove_disables_the_unit_and_removes_the_entries_and_the_older_ones() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
         write_entry(&unit_path(home), "unit").expect("write");
         write_entry(&desktop_entry_path(home), "entry").expect("write");
+        write_older(home);
         fs::create_dir_all(fixture.config_path.parent().expect("parent")).expect("mkdir");
         fs::write(&fixture.config_path, "config").expect("write");
         let mut systemctl = SystemctlRecorder::default();
@@ -728,20 +809,28 @@ mod tests {
         assert_eq!(
             systemctl.calls,
             [
-                "is-active --quiet archestra-mcp-bridge.service",
+                "is-active --quiet archestra-agent.service",
+                "disable --now archestra-agent.service",
+                "daemon-reload",
                 "disable --now archestra-mcp-bridge.service",
                 "daemon-reload",
             ]
         );
         assert_eq!(background.calls, ["stop"]);
-        assert!(!unit_path(home).exists());
-        assert!(!desktop_entry_path(home).exists());
+        for gone in [
+            unit_path(home),
+            desktop_entry_path(home),
+            older_unit_path(home),
+            older_desktop_entry_path(home),
+        ] {
+            assert!(!gone.exists(), "{}", gone.display());
+        }
         // The files of the MCP bridge are not the business of this function.
         assert!(fixture.config_path.exists());
     }
 
     #[test]
-    fn remove_finds_the_bridge_of_the_autostart_entry() {
+    fn remove_finds_the_agent_of_the_autostart_entry() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
         write_entry(&desktop_entry_path(home), "entry").expect("write");
@@ -756,6 +845,7 @@ mod tests {
         assert_eq!(removal, Removal { stopped: true });
         // No unit: systemd is not asked.
         assert!(systemctl.calls.is_empty());
+        assert!(!desktop_entry_path(home).exists());
 
         let again = stop_and_remove(home, &mut systemctl, &mut background).expect("again");
         assert_eq!(again, Removal { stopped: false });
@@ -783,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn a_downloaded_program_starts_in_a_unit_of_its_own_with_the_path_of_the_bridge() {
+    fn a_downloaded_program_starts_in_a_unit_of_its_own_with_the_path_of_the_agent() {
         let arguments: Vec<OsString> = ["bridge", "start", "--config", "/h/config.yaml"]
             .into_iter()
             .map(OsString::from)
@@ -804,7 +894,7 @@ mod tests {
                 "--user",
                 "--collect",
                 "--quiet",
-                "--description=Archestra MCP bridge update",
+                "--description=Archestra agent update",
                 "--setenv=PATH=/home/u/.nvm/bin:/usr/bin",
                 "--",
                 "/h/.archestra/bin/archestra-update",
@@ -814,7 +904,7 @@ mod tests {
                 "/h/config.yaml",
             ]
         );
-        // No `PATH` in the MCP bridge: the unit has the one of systemd.
+        // No `PATH` in the agent: the unit has the one of systemd.
         assert!(
             !run(None)
                 .iter()

@@ -10,10 +10,11 @@
 //! ~/.archestra/contexts/<id>/sessions/progress.json  how the upload that runs, or ran last, stands
 //! ~/.archestra/contexts/<id>/sessions/upload.lock  held while an upload runs
 //! ~/.archestra/mcp-bridge/config.yaml      the config file of the MCP bridge from before contexts
-//! ~/.archestra/mcp-bridge/mcp-bridge.log   the log file of the MCP bridge
-//! ~/.archestra/mcp-bridge/mcp-bridge.log.1 the log file before it, put aside when it grew large
-//! ~/.archestra/mcp-bridge/mcp-bridge.lock  held by the MCP bridge in the background
-//! ~/.archestra/mcp-bridge/mcp-bridge.pid   its process id
+//! ~/.archestra/mcp-bridge/mcp-bridge.log   the log file of `archestra` in the background of an older program (also .log.1, .lock, .pid)
+//! ~/.archestra/agent/agent.log             the log file of the agent, `archestra` in the background, with the lines of the MCP bridge
+//! ~/.archestra/agent/agent.log.1           the log file before it, put aside when it grew large
+//! ~/.archestra/agent/agent.lock            held by the agent while it runs (Windows, and Linux with no systemd)
+//! ~/.archestra/agent/agent.pid             its process id
 //! ~/.archestra/mcp-bridge/stopped         there while `archestra bridge stop` keeps the MCP bridge off
 //! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`; the skip list of the session upload
 //! ~/.archestra/url                         the address of the Archestra that the program comes from
@@ -65,9 +66,30 @@ pub fn contexts_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("contexts")
 }
 
-/// The folder of the MCP bridge: its config file and its log file. The
-/// log, lock and pid files stay here for every context: one MCP bridge runs
-/// at a time.
+/// The folder of the agent, `archestra` in the background
+/// ([`crate::agent`]): its log, lock and pid files.
+pub fn agent_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("agent")
+}
+
+/// The log file of the agent, with the lines of the MCP bridge that it runs.
+pub fn agent_log_path(home: &Path) -> PathBuf {
+    agent_dir(home).join("agent.log")
+}
+
+/// The agent holds a lock on this file while it runs (Windows, and Linux
+/// with no systemd; launchd and systemd know their job).
+pub fn agent_lock_path(home: &Path) -> PathBuf {
+    agent_dir(home).join("agent.lock")
+}
+
+/// The process id of the agent that holds the lock.
+pub fn agent_pid_path(home: &Path) -> PathBuf {
+    agent_dir(home).join("agent.pid")
+}
+
+/// The folder of the MCP bridge: its config file. An older program kept the
+/// log, lock and pid files of `archestra` in the background here too.
 pub fn bridge_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("mcp-bridge")
 }
@@ -78,18 +100,17 @@ pub fn bridge_config_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("config.yaml")
 }
 
-/// The log file of the MCP bridge that runs in the background.
+/// The log file of `archestra` in the background of an older program.
 pub fn bridge_log_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("mcp-bridge.log")
 }
 
-/// The MCP bridge in the background holds a lock on this file while it runs
-/// (Windows and Linux; launchd knows its job on macOS).
+/// The lock of `archestra` in the background of an older program.
 pub fn bridge_lock_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("mcp-bridge.lock")
 }
 
-/// The process id of the MCP bridge that holds the lock.
+/// The process id of `archestra` in the background of an older program.
 pub fn bridge_pid_path(home: &Path) -> PathBuf {
     bridge_dir(home).join("mcp-bridge.pid")
 }
@@ -219,6 +240,18 @@ mod tests {
         assert_eq!(
             bridge_pid_path(home),
             PathBuf::from("/Users/someone/.archestra/mcp-bridge/mcp-bridge.pid")
+        );
+        assert_eq!(
+            agent_log_path(home),
+            PathBuf::from("/Users/someone/.archestra/agent/agent.log")
+        );
+        assert_eq!(
+            agent_lock_path(home),
+            PathBuf::from("/Users/someone/.archestra/agent/agent.lock")
+        );
+        assert_eq!(
+            agent_pid_path(home),
+            PathBuf::from("/Users/someone/.archestra/agent/agent.pid")
         );
         assert_eq!(
             contexts_path(home),

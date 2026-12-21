@@ -1,9 +1,10 @@
-//! `archestra background`: the process that the OS runs in the background,
-//! from `~/.archestra/bin/`, from a start until the user logs out. The user
-//! does not run it: `archestra install`, `archestra bridge start` and the
-//! tray icon make the OS start it ([`crate::agent::autostart`]); the tray
-//! icon starts it again whenever it does not run. Nothing starts it at
-//! login. It is the one updater of the program.
+//! `archestra background`: the agent of the program, which the OS runs in
+//! the background from `~/.archestra/bin/`, now and at each login
+//! ([`crate::agent`]). The user does not run it: `archestra install`,
+//! `archestra bridge start` and a switch of the context make the OS start
+//! it ([`crate::agent::autostart`]), and the tray icon starts it again
+//! whenever it does not run. It is the one updater of the program, and it
+//! does not depend on the MCP bridge.
 //!
 //! It runs two parts side by side, until the OS stops it:
 //!
@@ -17,9 +18,10 @@
 //!   every 2 seconds, so `archestra bridge stop` and `archestra bridge start`
 //!   take effect in that time, and `archestra` keeps running.
 //!
-//! The OS runs it with the config file of before contexts
-//! (`~/.archestra/mcp-bridge/config.yaml`). With that file, or with no
-//! `--config`, it runs the MCP bridge of the connected context
+//! The OS runs it with no `--config` (an older program gave the config
+//! file of before contexts, `~/.archestra/mcp-bridge/config.yaml`). With no
+//! `--config`, or with that file, it runs the MCP bridge of the connected
+//! context
 //! ([`crate::contexts::bridge_config_to_run`]): a switch of context or a
 //! disconnect takes effect in the same 2 seconds, with no new start. On a
 //! computer with one Archestra that is the same file. Another `--config`

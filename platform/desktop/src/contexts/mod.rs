@@ -192,9 +192,9 @@ impl BridgeControl for OsBridge {
         if os.running {
             return Ok(());
         }
-        // With the config file of before contexts, it follows the contexts.
-        autostart::start_at(home, &layout::bridge_config_path(home))
-            .map_err(|error| error.to_string())
+        // With no config file of its own, the MCP bridge follows the
+        // contexts.
+        autostart::start_at(home, None).map_err(|error| error.to_string())
     }
 }
 

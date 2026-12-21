@@ -1,18 +1,19 @@
-//! The MCP bridge on macOS: a copy of the program in `~/.archestra/bin/` that
-//! launchd runs as the job `ai.archestra.mcp-bridge`.
+//! The agent on macOS: the copy of the program in `~/.archestra/bin/` that
+//! launchd runs as the job `ai.archestra.agent`.
 //!
 //! launchd starts a job from a LaunchAgent file. [`install_and_start`] writes
-//! that file to `~/.archestra/mcp-bridge/`, which launchd does not read at
-//! login, and makes launchd start it at once: launchd knows the job until the
-//! user logs out, and nothing starts it at the next login. Older programs put
-//! the file in `~/Library/LaunchAgents`, which launchd reads at each login; a
-//! start removes that one. [`stop_job`] makes launchd stop the job and keeps
-//! the file.
+//! that file to `~/Library/LaunchAgents`, which launchd reads at each login,
+//! and makes launchd start it at once: the agent runs from now on, and from
+//! each login. [`stop_job`] makes launchd stop the job and keeps the file.
 //!
-//! launchd runs the MCP bridge, also though it does not start at login. That
-//! matters on macOS: the OS gives its permissions to the process at the top
-//! of the chain. Started from a terminal, that is the terminal application;
-//! started by launchd, it is `archestra`.
+//! An older program ran the job `ai.archestra.mcp-bridge`, named after the
+//! MCP bridge, from a LaunchAgent in `~/.archestra/mcp-bridge/` (or, older
+//! still, in `~/Library/LaunchAgents`). Each start, the removal and
+//! [`leave_login`] retire it: launchd lets the job go, then its files go.
+//!
+//! launchd runs the agent, so the OS gives the permissions of its MCP
+//! servers to `archestra`, the process at the top of the chain, and not to a
+//! terminal application.
 //!
 //! The functions take the home folder and a [`Launchctl`], so that a test
 //! never writes to the real home folder or talks to the real launchd.
@@ -30,8 +31,10 @@ use crate::bridge::files;
 use crate::bridge::wait::wait_until;
 use crate::layout;
 
-/// The name of the launchd job. It names the service, not the program.
-const LABEL: &str = "ai.archestra.mcp-bridge";
+/// The name of the launchd job of the agent.
+const LABEL: &str = "ai.archestra.agent";
+/// The name of the job of an older program.
+const OLDER_LABEL: &str = "ai.archestra.mcp-bridge";
 /// What holds the paths, for the error of a path that is not UTF-8.
 const ENTRY: &str = "a LaunchAgent";
 
@@ -49,45 +52,32 @@ pub enum LaunchdError {
     Launchctl(#[source] io::Error),
     #[error("launchd did not start the LaunchAgent {path}: {reason}")]
     StartAgent { path: PathBuf, reason: String },
-    #[error("launchd did not stop the MCP bridge: {reason}")]
+    #[error("launchd did not stop archestra in the background: {reason}")]
     StopAgent { reason: String },
 }
 
-/// `archestra bridge start` on macOS.
+/// Starts the agent on macOS, now and at each login.
 pub(super) fn start(options: &Options<'_>) -> Result<(), AutostartError> {
     install_and_start(options, &mut SystemLaunchctl)
 }
 
-/// `archestra bridge stop` on macOS.
+/// Stops the agent on macOS. Its LaunchAgent stays.
 pub(super) fn stop(_home: &Path) -> Result<bool, AutostartError> {
-    stop_job(&mut SystemLaunchctl)
+    stop_job(&mut SystemLaunchctl, LABEL)
 }
 
-/// Removes the LaunchAgent of an older program from the start at login on
-/// macOS. launchd forgets the job that it loaded from that file too: the
-/// tray icon then starts the MCP bridge again from the LaunchAgent in the
-/// folder of the MCP bridge.
+/// Retires the job of an older program where it is in the start at login.
+/// The tray icon calls it at each start.
 pub(super) fn remove_login(home: &Path) -> Result<bool, AutostartError> {
     leave_login(&mut SystemLaunchctl, home)
 }
 
-/// [`remove_login`] with a [`Launchctl`]. With no LaunchAgent in the start
-/// at login, launchd is not asked. `false`: there was none.
-fn leave_login(launchctl: &mut impl Launchctl, home: &Path) -> Result<bool, AutostartError> {
-    let login_agent = login_agent_path(home);
-    if !login_agent.exists() {
-        return Ok(false);
-    }
-    stop_job(launchctl)?;
-    remove_agent(&login_agent)
-}
-
-/// `archestra bridge status` on macOS.
+/// Whether the agent runs on macOS.
 pub(super) fn status(_home: &Path) -> Result<Status, AutostartError> {
     job_status(&mut SystemLaunchctl)
 }
 
-/// The MCP bridge part of `archestra uninstall` on macOS.
+/// The agent part of `archestra uninstall` on macOS.
 pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {
     stop_and_remove(&mut SystemLaunchctl, home)
 }
@@ -114,27 +104,32 @@ impl Launchctl for SystemLaunchctl {
     }
 }
 
-/// Copies the program to `~/.archestra/bin/archestra`, writes the LaunchAgent
-/// to the folder of the MCP bridge and makes launchd start it now. The
-/// LaunchAgent of an older program in the start at login goes.
+/// Copies the program to `~/.archestra/bin/archestra`, retires the job of
+/// an older program, writes the LaunchAgent of the agent to
+/// `~/Library/LaunchAgents` and makes launchd start it now.
 fn install_and_start(
     options: &Options<'_>,
     launchctl: &mut impl Launchctl,
 ) -> Result<(), AutostartError> {
     let program = install_program(options.home, options.current_program)?;
-    remove_agent(&login_agent_path(options.home))?;
-    let agent_path = session_agent_path(options.home);
+    retire_older(launchctl, options.home)?;
+    let agent_path = agent_path(options.home);
     write_agent(&agent_path, options, &program)?;
     // launchd opens the log file when it starts the job, so a large file is
     // put aside here, before that.
-    let log_path = layout::bridge_log_path(options.home);
+    let log_path = layout::agent_log_path(options.home);
+    if let Some(folder) = log_path.parent()
+        && let Err(error) = std::fs::create_dir_all(folder)
+    {
+        tracing::warn!(%error, path = %folder.display(), "cannot make the folder of the log file");
+    }
     if let Err(error) = files::rotate_log_file(&log_path, files::MAX_LOG_FILE_LEN) {
         tracing::warn!(%error, path = %log_path.display(), "cannot put the large log file aside");
     }
     start_now(launchctl, &agent_path)
 }
 
-/// Writes a LaunchAgent that runs `program`. It is safe to call at each
+/// Writes the LaunchAgent that runs `program`. It is safe to call at each
 /// start.
 fn write_agent(
     agent_path: &Path,
@@ -142,7 +137,7 @@ fn write_agent(
     program: &Path,
 ) -> Result<(), AutostartError> {
     let arguments = background_arguments(options.config_path);
-    let log_path = layout::bridge_log_path(options.home);
+    let log_path = layout::agent_log_path(options.home);
     let plist = launch_agent_plist(&LaunchAgent {
         command: start_command(program, &arguments, ENTRY)?,
         log_path: utf8(log_path.as_os_str(), ENTRY)?,
@@ -169,8 +164,17 @@ fn remove_agent(agent_path: &Path) -> Result<bool, AutostartError> {
     )
 }
 
-/// Makes launchd start the LaunchAgent now, as it does at login. An MCP
-/// bridge that an earlier LaunchAgent started is stopped first.
+/// The job of an older program goes out of launchd, then its LaunchAgents
+/// go. `true`: something went.
+fn retire_older(launchctl: &mut impl Launchctl, home: &Path) -> Result<bool, AutostartError> {
+    let stopped = stop_job(launchctl, OLDER_LABEL)?;
+    let mut removed = remove_agent(&older_login_agent_path(home))?;
+    removed |= remove_agent(&older_session_agent_path(home))?;
+    Ok(stopped || removed)
+}
+
+/// Makes launchd start the LaunchAgent now, as it does at login. An agent
+/// that runs from an earlier start is stopped first.
 fn start_now(launchctl: &mut impl Launchctl, agent_path: &Path) -> Result<(), AutostartError> {
     let domain = launchctl.domain();
     let service = format!("{domain}/{LABEL}");
@@ -204,10 +208,10 @@ fn start_now(launchctl: &mut impl Launchctl, agent_path: &Path) -> Result<(), Au
     })
 }
 
-/// Makes launchd stop the MCP bridge. The LaunchAgent file stays.
+/// Makes launchd stop the job `label`. Its LaunchAgent file stays.
 /// `false`: launchd did not have the job.
-fn stop_job(launchctl: &mut impl Launchctl) -> Result<bool, AutostartError> {
-    let service = format!("{}/{LABEL}", launchctl.domain());
+fn stop_job(launchctl: &mut impl Launchctl, label: &str) -> Result<bool, AutostartError> {
+    let service = format!("{}/{label}", launchctl.domain());
     let is_loaded = |launchctl: &mut _| -> Result<bool, AutostartError> {
         Ok(run(launchctl, &["print", &service])?.success)
     };
@@ -226,8 +230,9 @@ fn stop_job(launchctl: &mut impl Launchctl) -> Result<bool, AutostartError> {
     Ok(stopped)
 }
 
-/// Reads what launchd says of the job. launchd keeps a job that ended, so
-/// that it knows the job is not enough: `launchctl print` names its state.
+/// Reads what launchd says of the job of the agent. launchd keeps a job
+/// that ended, so that it knows the job is not enough: `launchctl print`
+/// names its state.
 fn job_status(launchctl: &mut impl Launchctl) -> Result<Status, AutostartError> {
     let service = format!("{}/{LABEL}", launchctl.domain());
     let printed = run(launchctl, &["print", &service])?;
@@ -239,15 +244,29 @@ fn job_status(launchctl: &mut impl Launchctl) -> Result<Status, AutostartError> 
     Ok(Status { running })
 }
 
-/// Stops the MCP bridge that launchd runs and removes both LaunchAgent
-/// files. Nothing to stop or remove is not an error. When launchd does not
-/// stop the job, the files stay, so that the user sees what launchd still
-/// has.
+/// Stops the agent, and the job of an older program, and removes their
+/// LaunchAgents. Nothing to stop or remove is not an error. When launchd
+/// does not stop a job, the files stay, so that the user sees what launchd
+/// still has.
 fn stop_and_remove(launchctl: &mut impl Launchctl, home: &Path) -> Result<Removal, AutostartError> {
-    let stopped = stop_job(launchctl)?;
-    remove_agent(&login_agent_path(home))?;
-    remove_agent(&session_agent_path(home))?;
-    Ok(Removal { stopped })
+    let stopped = stop_job(launchctl, LABEL)?;
+    let older = stop_job(launchctl, OLDER_LABEL)?;
+    remove_agent(&agent_path(home))?;
+    remove_agent(&older_login_agent_path(home))?;
+    remove_agent(&older_session_agent_path(home))?;
+    Ok(Removal {
+        stopped: stopped || older,
+    })
+}
+
+/// [`remove_login`] with a [`Launchctl`]: the job of an older program goes
+/// where it is in the start at login. With no such LaunchAgent, launchd is
+/// not asked. The agent's own LaunchAgent stays. `false`: there was none.
+fn leave_login(launchctl: &mut impl Launchctl, home: &Path) -> Result<bool, AutostartError> {
+    if !older_login_agent_path(home).exists() {
+        return Ok(false);
+    }
+    retire_older(launchctl, home)
 }
 
 fn run(
@@ -258,18 +277,24 @@ fn run(
     Ok(launchctl.run(&arguments).map_err(LaunchdError::Launchctl)?)
 }
 
-/// The LaunchAgent of an older program in the start at login: launchd reads
-/// this folder at each login.
-fn login_agent_path(home: &Path) -> PathBuf {
-    home.join("Library")
-        .join("LaunchAgents")
-        .join(format!("{LABEL}.plist"))
+/// The LaunchAgent of the agent: launchd reads this folder at each login.
+fn agent_path(home: &Path) -> PathBuf {
+    launch_agents(home).join(format!("{LABEL}.plist"))
 }
 
-/// The LaunchAgent of the MCP bridge: launchd does not read this folder at
-/// login.
-fn session_agent_path(home: &Path) -> PathBuf {
-    layout::bridge_dir(home).join(format!("{LABEL}.plist"))
+/// The LaunchAgent of an older program in the start at login.
+fn older_login_agent_path(home: &Path) -> PathBuf {
+    launch_agents(home).join(format!("{OLDER_LABEL}.plist"))
+}
+
+/// The LaunchAgent of an older program in the folder of the MCP bridge,
+/// which launchd does not read at login.
+fn older_session_agent_path(home: &Path) -> PathBuf {
+    layout::bridge_dir(home).join(format!("{OLDER_LABEL}.plist"))
+}
+
+fn launch_agents(home: &Path) -> PathBuf {
+    home.join("Library").join("LaunchAgents")
 }
 
 struct LaunchAgent<'a> {
@@ -382,7 +407,6 @@ mod tests {
     struct Fixture {
         home: tempfile::TempDir,
         downloaded: PathBuf,
-        config_path: PathBuf,
     }
 
     impl Fixture {
@@ -390,37 +414,44 @@ mod tests {
             let home = tempfile::tempdir().expect("temp home");
             let downloaded = home.path().join("archestra-download");
             fs::write(&downloaded, b"program bytes").expect("write");
-            let config_path = layout::bridge_config_path(home.path());
-            Self {
-                home,
-                downloaded,
-                config_path,
-            }
+            Self { home, downloaded }
         }
 
         fn options(&self) -> Options<'_> {
             Options {
                 home: self.home.path(),
                 current_program: &self.downloaded,
-                config_path: &self.config_path,
+                config_path: None,
                 search_path: Some(OsString::from("/opt/homebrew/bin:/usr/bin:/bin")),
             }
         }
     }
 
+    /// Writes the LaunchAgents of an older program and the config file of
+    /// the MCP bridge.
+    fn write_older(home: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let login_agent = older_login_agent_path(home);
+        let session_agent = older_session_agent_path(home);
+        let config_path = layout::bridge_config_path(home);
+        for path in [&login_agent, &session_agent, &config_path] {
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, "text").expect("write");
+        }
+        (login_agent, session_agent, config_path)
+    }
+
+    /// A start copies the program, retires the job of an older program,
+    /// and runs the agent now and at each login, with no part of the MCP
+    /// bridge in its command.
     #[test]
-    fn a_start_copies_the_program_and_runs_it_with_no_start_at_login() {
+    fn a_start_runs_the_agent_now_and_at_login_and_retires_the_older_job() {
         let fixture = Fixture::new();
         let home = fixture.home.path();
+        let (older_login, older_session, config_path) = write_older(home);
         let mut launchctl = Recorder::default();
-        // The LaunchAgent of an older program in the start at login.
-        let login_agent = login_agent_path(home);
-        fs::create_dir_all(login_agent.parent().expect("parent")).expect("mkdir");
-        fs::write(&login_agent, "old").expect("write");
 
         install_and_start(&fixture.options(), &mut launchctl).expect("start");
 
-        assert!(!login_agent.exists(), "nothing starts at login");
         let program = home.join(".archestra/bin/archestra");
         assert_eq!(fs::read(&program).expect("read"), b"program bytes");
         let mode = fs::metadata(&program)
@@ -428,18 +459,20 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o755);
+        assert!(!older_login.exists());
+        assert!(!older_session.exists());
+        assert!(config_path.exists(), "the MCP bridge keeps its config");
 
-        let agent_path = home.join(".archestra/mcp-bridge/ai.archestra.mcp-bridge.plist");
+        let agent_path = home.join("Library/LaunchAgents/ai.archestra.agent.plist");
         assert_eq!(
             launchctl.calls,
             [
+                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
                 "bootout gui/501/ai.archestra.mcp-bridge".to_owned(),
+                "bootout gui/501/ai.archestra.agent".to_owned(),
                 format!("bootstrap gui/501 {}", agent_path.display()),
             ]
         );
-        let plist = fs::read_to_string(&agent_path).expect("read");
-        assert!(plist.contains("<string>ai.archestra.mcp-bridge</string>"));
-        assert!(plist.contains("<key>RunAtLoad</key>\n  <true/>"));
 
         // The file is a property list that a plist parser accepts, with the
         // values in the right places.
@@ -447,52 +480,74 @@ mod tests {
 import plistlib, sys
 with open(sys.argv[1], "rb") as file:
     agent = plistlib.load(file)
-assert agent["Label"] == "ai.archestra.mcp-bridge", agent
-assert agent["ProgramArguments"] == [sys.argv[2], "background", "--config", sys.argv[3]], agent
+assert agent["Label"] == "ai.archestra.agent", agent
+assert agent["ProgramArguments"] == [sys.argv[2], "background"], agent
 assert agent["RunAtLoad"] is True, agent
 assert agent["EnvironmentVariables"] == {"PATH": "/opt/homebrew/bin:/usr/bin:/bin"}, agent
-assert agent["StandardOutPath"] == sys.argv[4], agent
-assert agent["StandardErrorPath"] == sys.argv[4], agent
+assert agent["StandardOutPath"] == sys.argv[3], agent
+assert agent["StandardErrorPath"] == sys.argv[3], agent
 "#;
         let parsed = std::process::Command::new("python3")
             .args(["-c", check])
-            .args([&agent_path, &program, &fixture.config_path])
-            .arg(home.join(".archestra/mcp-bridge/mcp-bridge.log"))
+            .args([&agent_path, &program])
+            .arg(home.join(".archestra/agent/agent.log"))
             .status()
             .expect("python3 starts");
         assert!(parsed.success(), "the LaunchAgent is not a valid plist");
 
-        // A later start, now from the copy: nothing breaks, and nothing goes
-        // to the start at login.
+        // A later start, now from the copy: the same agent, started again.
         let options = Options {
             current_program: &program,
             ..fixture.options()
         };
+        let mut launchctl = Recorder::answering(&[false]);
         install_and_start(&options, &mut launchctl).expect("start again");
         assert_eq!(fs::read(&program).expect("read"), b"program bytes");
         assert!(agent_path.exists());
-        assert!(!login_agent.exists());
+        assert_eq!(
+            launchctl.calls,
+            [
+                "print gui/501/ai.archestra.mcp-bridge".to_owned(),
+                "bootout gui/501/ai.archestra.agent".to_owned(),
+                format!("bootstrap gui/501 {}", agent_path.display()),
+            ]
+        );
+    }
+
+    /// An MCP bridge that the person pinned to another config file is the
+    /// one part of it in the command of the agent.
+    #[test]
+    fn a_pinned_config_of_the_mcp_bridge_is_named() {
+        let fixture = Fixture::new();
+        let pinned = fixture.home.path().join("other.yaml");
+        let options = Options {
+            config_path: Some(&pinned),
+            ..fixture.options()
+        };
+        install_and_start(&options, &mut Recorder::default()).expect("start");
+        let plist = fs::read_to_string(agent_path(fixture.home.path())).expect("read");
+        assert!(plist.contains("<string>background</string>\n    <string>--config</string>"));
+        assert!(plist.contains(&format!("<string>{}</string>", pinned.display())));
     }
 
     #[test]
     fn a_large_log_file_is_put_aside_before_launchd_starts_the_job() {
         let fixture = Fixture::new();
-        let log_path = layout::bridge_log_path(fixture.home.path());
+        let log_path = layout::agent_log_path(fixture.home.path());
         fs::create_dir_all(log_path.parent().expect("parent")).expect("mkdir");
         let log = fs::File::create(&log_path).expect("create");
         log.set_len(files::MAX_LOG_FILE_LEN + 1).expect("set_len");
 
-        let mut launchctl = Recorder::default();
+        let mut launchctl = Recorder::answering(&[false]);
         install_and_start(&fixture.options(), &mut launchctl).expect("start");
 
         // launchd makes a new log file when it starts the job.
         assert!(!log_path.exists());
-        let aside = log_path.with_file_name("mcp-bridge.log.1");
+        let aside = log_path.with_file_name("agent.log.1");
         assert_eq!(
             fs::metadata(aside).expect("metadata").len(),
             files::MAX_LOG_FILE_LEN + 1
         );
-        assert_eq!(launchctl.calls.len(), 2, "{:?}", launchctl.calls);
     }
 
     #[test]
@@ -502,48 +557,35 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
         assert_eq!(
             launchctl.calls,
             [
-                "bootout gui/501/ai.archestra.mcp-bridge",
+                "bootout gui/501/ai.archestra.agent",
                 "bootstrap gui/501 /h/agent.plist",
                 "bootstrap gui/501 /h/agent.plist",
             ]
         );
-    }
-
-    /// Writes both LaunchAgent files and the config file.
-    fn write_files(home: &Path) -> (PathBuf, PathBuf, PathBuf) {
-        let login_agent = login_agent_path(home);
-        let session_agent = session_agent_path(home);
-        let config_path = layout::bridge_config_path(home);
-        for path in [&login_agent, &session_agent, &config_path] {
-            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-            fs::write(path, "text").expect("write");
-        }
-        (login_agent, session_agent, config_path)
     }
 
     #[test]
     fn stop_boots_out_the_job_and_keeps_the_files() {
         let home = tempfile::tempdir().expect("temp home");
-        let (login_agent, session_agent, config_path) = write_files(home.path());
+        let agent = agent_path(home.path());
+        fs::create_dir_all(agent.parent().expect("parent")).expect("mkdir");
+        fs::write(&agent, "agent").expect("write");
 
         let mut launchctl = Recorder::answering(&[true, true]);
-        assert!(stop_job(&mut launchctl).expect("stop"));
-
+        assert!(stop_job(&mut launchctl, LABEL).expect("stop"));
         assert_eq!(
             launchctl.calls,
             [
-                "print gui/501/ai.archestra.mcp-bridge",
-                "bootout gui/501/ai.archestra.mcp-bridge",
+                "print gui/501/ai.archestra.agent",
+                "bootout gui/501/ai.archestra.agent",
             ]
         );
-        assert!(login_agent.exists());
-        assert!(session_agent.exists());
-        assert!(config_path.exists());
+        assert!(agent.exists());
 
         // Not loaded: no bootout, and not an error.
         let mut launchctl = Recorder::answering(&[false]);
-        assert!(!stop_job(&mut launchctl).expect("stop"));
-        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.mcp-bridge"]);
+        assert!(!stop_job(&mut launchctl, LABEL).expect("stop"));
+        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.agent"]);
     }
 
     #[test]
@@ -554,11 +596,11 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
             job_status(&mut launchctl).expect("status"),
             Status { running: false }
         );
-        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.mcp-bridge"]);
+        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.agent"]);
 
         // The job runs.
         let mut launchctl = Recorder {
-            stdout: "gui/501/ai.archestra.mcp-bridge = {\n\tstate = running\n\tpid = 4242\n}\n"
+            stdout: "gui/501/ai.archestra.agent = {\n\tstate = running\n\tpid = 4242\n}\n"
                 .to_owned(),
             ..Recorder::default()
         };
@@ -568,30 +610,35 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
         );
         // launchd has the job, but its process ended.
         let mut launchctl = Recorder {
-            stdout: "gui/501/ai.archestra.mcp-bridge = {\n\tstate = not running\n}\n".to_owned(),
+            stdout: "gui/501/ai.archestra.agent = {\n\tstate = not running\n}\n".to_owned(),
             ..Recorder::default()
         };
         assert!(!job_status(&mut launchctl).expect("status").running);
     }
 
     #[test]
-    fn stop_and_remove_boots_out_the_job_and_removes_the_agents() {
+    fn stop_and_remove_retires_the_agent_and_the_older_job() {
         let home = tempfile::tempdir().expect("temp home");
-        let (login_agent, session_agent, config_path) = write_files(home.path());
+        let (older_login, older_session, config_path) = write_older(home.path());
+        let agent = agent_path(home.path());
+        fs::write(&agent, "agent").expect("write");
 
-        let mut launchctl = Recorder::answering(&[true, true]);
+        let mut launchctl = Recorder::answering(&[true, true, true, true]);
         let removal = stop_and_remove(&mut launchctl, home.path()).expect("remove");
 
         assert_eq!(removal, Removal { stopped: true });
         assert_eq!(
             launchctl.calls,
             [
+                "print gui/501/ai.archestra.agent",
+                "bootout gui/501/ai.archestra.agent",
                 "print gui/501/ai.archestra.mcp-bridge",
                 "bootout gui/501/ai.archestra.mcp-bridge",
             ]
         );
-        assert!(!login_agent.exists());
-        assert!(!session_agent.exists());
+        assert!(!agent.exists());
+        assert!(!older_login.exists());
+        assert!(!older_session.exists());
         // The files of the MCP bridge are not the business of this function.
         assert!(config_path.exists());
     }
@@ -599,18 +646,26 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
     #[test]
     fn stop_and_remove_with_nothing_running_is_not_an_error() {
         let home = tempfile::tempdir().expect("temp home");
-        let mut launchctl = Recorder::answering(&[false]);
+        let mut launchctl = Recorder::answering(&[false, false]);
         let removal = stop_and_remove(&mut launchctl, home.path()).expect("remove");
 
         assert_eq!(removal, Removal { stopped: false });
         // Not loaded: no bootout.
-        assert_eq!(launchctl.calls, ["print gui/501/ai.archestra.mcp-bridge"]);
+        assert_eq!(
+            launchctl.calls,
+            [
+                "print gui/501/ai.archestra.agent",
+                "print gui/501/ai.archestra.mcp-bridge",
+            ]
+        );
     }
 
     #[test]
     fn stop_and_remove_fails_when_the_job_stays() {
         let home = tempfile::tempdir().expect("temp home");
-        let (login_agent, session_agent, _) = write_files(home.path());
+        let agent = agent_path(home.path());
+        fs::create_dir_all(agent.parent().expect("parent")).expect("mkdir");
+        fs::write(&agent, "agent").expect("write");
 
         // Loaded, bootout refused, still loaded.
         let mut launchctl = Recorder::answering(&[true, false, true]);
@@ -620,22 +675,27 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
             error,
             AutostartError::Launchd(LaunchdError::StopAgent { reason }) if reason == "refused"
         ));
-        // The LaunchAgents stay, so that the user sees what launchd still has.
-        assert!(login_agent.exists());
-        assert!(session_agent.exists());
+        // The LaunchAgent stays, so that the user sees what launchd still has.
+        assert!(agent.exists());
     }
 
+    /// The tray icon retires the job of an older program in the start at
+    /// login, and leaves the agent's own LaunchAgent as it is.
     #[test]
-    fn leaving_the_login_of_before_also_drops_its_job_from_launchd() {
+    fn leaving_the_login_of_before_retires_the_older_job_only() {
         let home = tempfile::tempdir().expect("temp home");
-        // Nothing in the start at login: launchd is not asked.
+        let agent = agent_path(home.path());
+        fs::create_dir_all(agent.parent().expect("parent")).expect("mkdir");
+        fs::write(&agent, "agent").expect("write");
+        // Nothing of an older program in the start at login: launchd is not
+        // asked.
         let mut launchctl = Recorder::default();
         assert!(!leave_login(&mut launchctl, home.path()).expect("leave"));
         assert!(launchctl.calls.is_empty());
 
         // The LaunchAgent of an older program, with its job loaded: the job
-        // goes out of launchd, then the file goes.
-        let (login_agent, session_agent, _) = write_files(home.path());
+        // goes out of launchd, then its files go.
+        let (older_login, older_session, _) = write_older(home.path());
         let mut launchctl = Recorder::answering(&[true, true]);
         assert!(leave_login(&mut launchctl, home.path()).expect("leave"));
         assert_eq!(
@@ -645,27 +705,28 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
                 "bootout gui/501/ai.archestra.mcp-bridge",
             ]
         );
-        assert!(!login_agent.exists());
-        assert!(session_agent.exists());
+        assert!(!older_login.exists());
+        assert!(!older_session.exists());
+        assert!(agent.exists(), "the agent keeps its start at login");
 
         // launchd does not let the job go: the file stays, for the next try.
-        fs::write(&login_agent, "agent").expect("write");
+        fs::write(&older_login, "agent").expect("write");
         let mut launchctl = Recorder::answering(&[true, false, true]);
         assert!(leave_login(&mut launchctl, home.path()).is_err());
-        assert!(login_agent.exists());
+        assert!(older_login.exists());
     }
 
     #[test]
     fn stop_accepts_a_job_that_ended_meanwhile() {
         // Loaded, bootout refused, no longer loaded.
         let mut launchctl = Recorder::answering(&[true, false, false]);
-        assert!(stop_job(&mut launchctl).expect("stop"));
+        assert!(stop_job(&mut launchctl, LABEL).expect("stop"));
     }
 
     #[test]
     fn plist_escapes_xml_and_can_have_no_path() {
         let plist = launch_agent_plist(&LaunchAgent {
-            command: vec!["/Users/a&b/<x>/archestra", "bridge", "start"],
+            command: vec!["/Users/a&b/<x>/archestra", "background"],
             log_path: "/l.log",
             search_path: None,
         });

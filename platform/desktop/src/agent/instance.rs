@@ -1,26 +1,28 @@
-//! The MCP bridge that runs in the background on Windows and on Linux (with
-//! the XDG autostart): one at a time, and `archestra bridge stop` finds it.
-//! launchd and systemd know their job by themselves.
+//! The agent, `archestra` in the background, on Windows and on Linux with
+//! no systemd: one at a time, and a stop finds it. launchd and systemd know
+//! their job by themselves.
 //!
-//! The MCP bridge holds a lock on `~/.archestra/mcp-bridge/mcp-bridge.lock`
-//! while it runs and writes its process id to `mcp-bridge.pid`. The OS frees
-//! the lock when the process ends, in any way. So:
+//! The agent holds a lock on `~/.archestra/agent/agent.lock` while it runs
+//! and writes its process id to `agent.pid`. The OS frees the lock when the
+//! process ends, in any way. So:
 //!
-//! - A held lock means that the MCP bridge runs, and the process id is the
-//!   one of that MCP bridge, not of a later process that got the same number.
-//!   An old pid file of a process that ended is never used.
-//! - A second MCP bridge in the background does not get the lock, and ends.
+//! - A held lock means that the agent runs, and the process id is the one
+//!   of that agent, not of a later process that got the same number. An old
+//!   pid file of a process that ended is never used.
+//! - A second agent does not get the lock, and ends.
 //!
-//! [`stop_running`] asks the MCP bridge to stop and waits until the lock is
-//! free: on Linux with SIGTERM, on Windows with the named event
-//! `Local\ArchestraMcpBridgeStop` that the MCP bridge waits for. Both are
-//! normal ends: the MCP bridge stops its MCP servers. A Windows MCP bridge
-//! that does not stop in time is terminated; its job objects then end the MCP
-//! servers.
+//! [`stop_running`] asks the agent to stop and waits until the lock is free:
+//! on Linux with SIGTERM, on Windows with the named event
+//! `Local\ArchestraAgentStop` that the agent waits for. Both are normal
+//! ends: the agent stops the MCP servers of its MCP bridge. An agent on
+//! Windows that does not stop in time is terminated; its job objects then
+//! end the MCP servers. It stops the agent of an older program too, which
+//! kept its files in the folder of the MCP bridge and waits for
+//! `Local\ArchestraMcpBridgeStop`.
 
 use std::fs::{self, File, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::bridge::files;
@@ -35,8 +37,36 @@ const ACQUIRE_PAUSE: Duration = Duration::from_millis(60);
 /// How long [`running_pid`] waits for the process id of a new holder.
 const PID_WAIT: Duration = Duration::from_secs(1);
 
-/// The lock of the MCP bridge in the background. The MCP bridge holds it for
-/// as long as it runs.
+/// Where an agent keeps its lock and its process id: the agent of this
+/// program, or the one of an older program, which kept them in the folder
+/// of the MCP bridge and waits for another stop event on Windows.
+#[derive(Debug, Clone)]
+struct Place {
+    lock_path: PathBuf,
+    pid_path: PathBuf,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    stop_event: &'static str,
+}
+
+impl Place {
+    fn agent(home: &Path) -> Self {
+        Self {
+            lock_path: layout::agent_lock_path(home),
+            pid_path: layout::agent_pid_path(home),
+            stop_event: r"Local\ArchestraAgentStop",
+        }
+    }
+
+    fn of_an_older_program(home: &Path) -> Self {
+        Self {
+            lock_path: layout::bridge_lock_path(home),
+            pid_path: layout::bridge_pid_path(home),
+            stop_event: r"Local\ArchestraMcpBridgeStop",
+        }
+    }
+}
+
+/// The lock of the agent. The agent holds it for as long as it runs.
 #[derive(Debug)]
 pub struct InstanceLock {
     _file: File,
@@ -46,7 +76,8 @@ impl InstanceLock {
     /// Takes the lock and writes the process id of this process. `None`: a
     /// different MCP bridge in the background has it.
     pub fn acquire(home: &Path) -> io::Result<Option<Self>> {
-        let lock_path = layout::bridge_lock_path(home);
+        let place = Place::agent(home);
+        let lock_path = place.lock_path;
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -66,16 +97,22 @@ impl InstanceLock {
             }
         }
         // In one step: a reader never sees a half-written id.
-        files::replace_file(&layout::bridge_pid_path(home), |temporary| {
+        files::replace_file(&place.pid_path, |temporary| {
             fs::write(temporary, std::process::id().to_string())
         })?;
         Ok(Some(Self { _file: file }))
     }
 }
 
-/// `true` while an MCP bridge in the background holds the lock.
+/// `true` while the agent holds the lock.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn is_running(home: &Path) -> io::Result<bool> {
-    let file = match open_lock_file(&layout::bridge_lock_path(home), false) {
+    held(&Place::agent(home))
+}
+
+/// `true` while an agent holds the lock of `place`.
+fn held(place: &Place) -> io::Result<bool> {
+    let file = match open_lock_file(&place.lock_path, false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
@@ -94,14 +131,14 @@ pub fn is_running(home: &Path) -> io::Result<bool> {
 /// A look in that short time finds no file and waits a moment for it. It can
 /// also find the id of the MCP bridge before it: that window is the time of
 /// one file write, and an id that no process has gets no signal.
-fn running_pid(home: &Path) -> io::Result<Option<u32>> {
-    let pid_path = layout::bridge_pid_path(home);
+fn running_pid(place: &Place) -> io::Result<Option<u32>> {
+    let pid_path = &place.pid_path;
     // The value of the wait: `None` when no MCP bridge runs, else its id.
     let found = wait_until(PID_WAIT, POLL_INTERVAL, || -> io::Result<_> {
-        if !is_running(home)? {
+        if !held(place)? {
             return Ok(Some(None));
         }
-        let pid = fs::read_to_string(&pid_path)
+        let pid = fs::read_to_string(pid_path)
             .ok()
             .and_then(|text| text.trim().parse::<u32>().ok());
         Ok(pid.map(Some))
@@ -114,33 +151,40 @@ fn running_pid(home: &Path) -> io::Result<Option<u32>> {
     })
 }
 
-/// Stops the MCP bridge in the background and waits until it ended. `false`:
-/// none ran.
+/// Stops the agent, and the one of an older program, and waits until they
+/// ended. `false`: none ran.
 pub fn stop_running(home: &Path, timeout: Duration) -> io::Result<bool> {
-    let Some(pid) = running_pid(home)? else {
+    let older = stop_at(&Place::of_an_older_program(home), timeout)?;
+    let agent = stop_at(&Place::agent(home), timeout)?;
+    Ok(older || agent)
+}
+
+/// Stops the agent of `place`. `false`: none ran.
+fn stop_at(place: &Place, timeout: Duration) -> io::Result<bool> {
+    let Some(pid) = running_pid(place)? else {
         return Ok(false);
     };
-    ask_to_stop(pid)?;
-    if wait_until_stopped(home, timeout)? {
+    ask_to_stop(pid, place)?;
+    if wait_until_stopped(place, timeout)? {
         return Ok(true);
     }
     #[cfg(windows)]
     {
-        tracing::warn!(pid, "the MCP bridge did not stop in time; terminating it");
+        tracing::warn!(pid, "the agent did not stop in time; terminating it");
         windows::terminate(pid)?;
-        if wait_until_stopped(home, timeout)? {
+        if wait_until_stopped(place, timeout)? {
             return Ok(true);
         }
     }
     Err(io::Error::new(
         io::ErrorKind::TimedOut,
-        format!("the MCP bridge (process {pid}) did not stop"),
+        format!("archestra in the background (process {pid}) did not stop"),
     ))
 }
 
-fn wait_until_stopped(home: &Path, timeout: Duration) -> io::Result<bool> {
+fn wait_until_stopped(place: &Place, timeout: Duration) -> io::Result<bool> {
     let stopped = wait_until(timeout, POLL_INTERVAL, || -> io::Result<_> {
-        Ok((!is_running(home)?).then_some(()))
+        Ok((!held(place)?).then_some(()))
     })?;
     Ok(stopped.is_some())
 }
@@ -156,7 +200,7 @@ fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
 
 /// SIGTERM: the MCP bridge stops as with Ctrl-C.
 #[cfg(unix)]
-fn ask_to_stop(pid: u32) -> io::Result<()> {
+fn ask_to_stop(pid: u32, _place: &Place) -> io::Result<()> {
     use rustix::process::{Pid, Signal, kill_process};
 
     let pid = i32::try_from(pid)
@@ -171,8 +215,8 @@ fn ask_to_stop(pid: u32) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn ask_to_stop(_pid: u32) -> io::Result<()> {
-    windows::request_stop()
+fn ask_to_stop(_pid: u32, place: &Place) -> io::Result<()> {
+    windows::request_stop(place.stop_event)
 }
 
 #[cfg(windows)]
@@ -195,7 +239,7 @@ mod windows {
     use crate::bridge::win32::{owned_handle, wide};
 
     /// Local: the session of the user who is logged in.
-    const STOP_EVENT: &str = r"Local\ArchestraMcpBridgeStop";
+    const STOP_EVENT: &str = r"Local\ArchestraAgentStop";
 
     /// The stop requests of `archestra bridge stop`, for the MCP bridge in
     /// the background. Make it after [`super::InstanceLock::acquire`].
@@ -228,8 +272,8 @@ mod windows {
         }
     }
 
-    pub(super) fn request_stop() -> io::Result<()> {
-        let name = wide(STOP_EVENT);
+    pub(super) fn request_stop(event: &str) -> io::Result<()> {
+        let name = wide(event);
         // SAFETY: the name is a NUL-terminated UTF-16 string that lives for
         // the call.
         let event = match owned_handle(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) })
@@ -268,7 +312,7 @@ mod tests {
     #[test]
     fn one_holder_at_a_time_and_its_pid() {
         let home = tempfile::tempdir().expect("temp home");
-        assert_eq!(running_pid(home.path()).expect("look"), None);
+        assert_eq!(running_pid(&Place::agent(home.path())).expect("look"), None);
 
         let lock = InstanceLock::acquire(home.path())
             .expect("acquire")
@@ -280,14 +324,16 @@ mod tests {
             "a second MCP bridge does not get the lock"
         );
         assert_eq!(
-            running_pid(home.path()).expect("look"),
+            running_pid(&Place::agent(home.path())).expect("look"),
             Some(std::process::id())
         );
 
         drop(lock);
         // A process that a parallel test forks holds a copy of the lock until
         // its `exec`: wait for that short time.
-        assert!(wait_until_stopped(home.path(), Duration::from_secs(10)).expect("wait"));
+        assert!(
+            wait_until_stopped(&Place::agent(home.path()), Duration::from_secs(10)).expect("wait")
+        );
         assert!(
             InstanceLock::acquire(home.path())
                 .expect("acquire after the end")
@@ -302,11 +348,13 @@ mod tests {
             .expect("acquire")
             .expect("free");
         drop(lock);
-        assert!(wait_until_stopped(home.path(), Duration::from_secs(10)).expect("wait"));
+        assert!(
+            wait_until_stopped(&Place::agent(home.path()), Duration::from_secs(10)).expect("wait")
+        );
         // A process id that no process has.
-        fs::write(layout::bridge_pid_path(home.path()), "999999999").expect("write");
+        fs::write(layout::agent_pid_path(home.path()), "999999999").expect("write");
 
-        assert_eq!(running_pid(home.path()).expect("look"), None);
+        assert_eq!(running_pid(&Place::agent(home.path())).expect("look"), None);
         assert!(!stop_running(home.path(), Duration::from_secs(1)).expect("stop"));
     }
 
@@ -315,10 +363,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stop_running_ends_the_holder_with_sigterm() {
-        let home = tempfile::tempdir().expect("temp home");
-        let lock_path = layout::bridge_lock_path(home.path());
-        fs::create_dir_all(lock_path.parent().expect("parent")).expect("mkdir");
-        let holder = r#"
+        // The agent, and the one of an older program.
+        for older in [false, true] {
+            let home = tempfile::tempdir().expect("temp home");
+            let place = if older {
+                Place::of_an_older_program(home.path())
+            } else {
+                Place::agent(home.path())
+            };
+            fs::create_dir_all(place.lock_path.parent().expect("parent")).expect("mkdir");
+            let holder = r#"
 import fcntl, os, sys, time
 lock = open(sys.argv[1], "a")
 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -327,24 +381,25 @@ with open(sys.argv[2], "w") as pid_file:
 while True:
     time.sleep(1)
 "#;
-        let mut child = std::process::Command::new("python3")
-            .args(["-c", holder])
-            .arg(&lock_path)
-            .arg(layout::bridge_pid_path(home.path()))
-            .spawn()
-            .expect("python3 starts");
-        let held = wait_until(
-            Duration::from_secs(30),
-            Duration::from_millis(20),
-            || -> io::Result<_> {
-                Ok((running_pid(home.path())? == Some(child.id())).then_some(()))
-            },
-        );
-        assert_eq!(held.expect("look"), Some(()), "the holder took the lock");
+            let mut child = std::process::Command::new("python3")
+                .args(["-c", holder])
+                .arg(&place.lock_path)
+                .arg(&place.pid_path)
+                .spawn()
+                .expect("python3 starts");
+            let held = wait_until(
+                Duration::from_secs(30),
+                Duration::from_millis(20),
+                || -> io::Result<_> {
+                    Ok((running_pid(&place)? == Some(child.id())).then_some(()))
+                },
+            );
+            assert_eq!(held.expect("look"), Some(()), "the holder took the lock");
 
-        assert!(stop_running(home.path(), Duration::from_secs(30)).expect("stop"));
-        assert_eq!(running_pid(home.path()).expect("look"), None);
-        let status = child.wait().expect("wait");
-        assert!(!status.success(), "ended by the signal: {status:?}");
+            assert!(stop_running(home.path(), Duration::from_secs(30)).expect("stop"));
+            assert_eq!(running_pid(&place).expect("look"), None);
+            let status = child.wait().expect("wait");
+            assert!(!status.success(), "ended by the signal: {status:?}");
+        }
     }
 }

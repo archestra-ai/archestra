@@ -45,7 +45,7 @@ pub fn run() -> Result<ExitCode, AutostartError> {
         status,
         archestra.as_deref(),
         update.as_deref(),
-        &layout::bridge_log_path(&home),
+        &layout::agent_log_path(&home),
     );
     if let Some(file) = state {
         text.push('\n');
@@ -159,7 +159,7 @@ mod tests {
             Status { running: true },
             Some("https://archestra.example.com"),
             None,
-            Path::new("/h/.archestra/mcp-bridge/mcp-bridge.log"),
+            Path::new("/h/.archestra/agent/agent.log"),
         );
         assert_eq!(
             text,
@@ -167,7 +167,7 @@ mod tests {
                 "MCP bridge:  running in the background\n\
                  Archestra:   linked to https://archestra.example.com\n\
                  Version:     {}\n\
-                 Log file:    /h/.archestra/mcp-bridge/mcp-bridge.log",
+                 Log file:    /h/.archestra/agent/agent.log",
                 env!("CARGO_PKG_VERSION")
             )
         );

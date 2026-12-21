@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.11](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.10...archestra-desktop-v0.5.11) (2026-12-21)
+
+
+### Performance Improvements
+
+* **nocturne:** stream gzipped transcripts in Rust to parse large sessions without OOM ([#12753](https://github.com/archestra-ai/archestra/issues/12753)) ([b4f6dad](https://github.com/archestra-ai/archestra/commit/b4f6dad70ec2b7421a29426574f8f43d926810b2))
+
 ## [0.5.10](https://github.com/archestra-ai/archestra/compare/archestra-desktop-v0.5.9...archestra-desktop-v0.5.10) (2026-12-21)
 
 

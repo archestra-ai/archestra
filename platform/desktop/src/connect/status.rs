@@ -65,7 +65,7 @@ pub fn status_of(env: &Environment, runner: &dyn CommandRunner, receipt: &Receip
         let said = recorded
             .check
             .as_ref()
-            .and_then(|check| ask_app(env, runner, &receipt.paths, check));
+            .and_then(|check| ask_app(env, runner, &receipt.client_id, &receipt.paths, check));
         let state = match said {
             Some(true) => SIGNED_IN,
             // A sign-in that failed stays failed until one is done.
@@ -103,10 +103,11 @@ pub fn recorded(receipt: &Receipt) -> AppStatus {
 pub fn ask_app(
     env: &Environment,
     runner: &dyn CommandRunner,
+    client_id: &str,
     paths: &Paths,
     check: &SignInCheck,
 ) -> Option<bool> {
-    let command_env = command_env(env, paths);
+    let command_env = command_env(env, paths, client_id);
     let program = runner.find(check.argv.first()?, &command_env)?;
     let mut output = String::new();
     let ended = run_limited(

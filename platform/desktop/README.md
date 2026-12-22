@@ -2,7 +2,7 @@
 
 The `archestra` program on users' computers: one Rust binary that is the CLI, the tray app (`Archestra.app` on macOS) and the MCP bridge.
 
-- **Connect:** `archestra connect` sets up Claude Code and Codex for an Archestra deployment; `disconnect` undoes it.
+- **Connect:** `archestra connect` sets up Claude Code, Codex and the ChatGPT desktop app for an Archestra deployment; `disconnect` undoes it.
 - **MCP bridge:** lets agents in Archestra use MCP servers that only run on this computer. The computer polls Archestra; Archestra never connects in.
 - **Tray:** status, hosts and clients, session upload.
 

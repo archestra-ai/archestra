@@ -280,6 +280,11 @@ def main():
         mcp_logout(args[2], log)
     elif args[:4] == ["-c", "mcp_oauth_credentials_store=file", "mcp", "logout"] and len(args) == 5:
         mcp_logout(args[4], log)
+    elif args == ["debug", "models", "--bundled"]:
+        # The catalog Codex comes with: its models call tools in code mode.
+        print(json.dumps({"models": [
+            {"slug": "gpt-stub", "tool_mode": "code_mode_only", "supports_search_tool": True},
+        ]}))
     else:
         fail(2, "codex_stub.py does not know: " + " ".join(args))
 

@@ -77,8 +77,18 @@
   {
     "id": "chatgpt",
     "label": "ChatGPT",
-    "command": null,
+    "command": "codex",
     "detect": [
+      {
+        "kind": "path",
+        "path": {
+          "base": "applications",
+          "rel": "ChatGPT.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
       {
         "kind": "path",
         "path": {

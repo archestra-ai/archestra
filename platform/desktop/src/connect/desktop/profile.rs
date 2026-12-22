@@ -416,7 +416,7 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
         .zip(own_before(&library))
         .map(|(config, (id, name))| {
             format!(
-                " Before an installer ran, Claude Desktop used your profile \"{name}\". If you want that one again, set {APPLIED} to {id} instead, and {MODE} to {THIRD_PARTY} in {}.",
+                " Before an installer ran, your profile \"{name}\" was the selected one in Claude Desktop's list of third-party profiles. If you want Claude Desktop to use it, set {APPLIED} to {id} instead, and {MODE} to {THIRD_PARTY} in {}.",
                 config.display()
             )
         })
@@ -427,9 +427,10 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
     ))
 }
 
-/// The profile of the person's own (its id and name) that Desktop was on
-/// before an installer ran, by the installer's copy of the list. Only one
-/// that is still there.
+/// The profile of the person's own (its id and name) that was the selected
+/// one before an installer ran, by the installer's copy of the list. Only
+/// one that is still there. Desktop used it only if it was in its
+/// third-party mode, which the copies do not tell for sure.
 fn own_before(library: &std::path::Path) -> Option<(String, String)> {
     let before = read(&library.join(format!("_meta.json{BACKUP}")))?;
     let id = before.get(&key(APPLIED))?.as_str()?;
@@ -462,7 +463,7 @@ pub(crate) fn none_applied_now(before: &[UndoEntry]) -> Option<String> {
     }
     let (_, name) = own_before(meta.parent()?)?;
     Some(format!(
-        "Before an installer of Archestra ran, Claude Desktop used the profile \"{name}\". It is still in Claude Desktop's list, but it is not applied now, and archestra does not apply it by itself: choose it in Claude Desktop when you want it back."
+        "Before an installer of Archestra ran, the profile \"{name}\" was the selected one in Claude Desktop's list of third-party profiles. It is still in that list, but no profile is selected now, and archestra does not select it by itself: choose it in Claude Desktop if you want to use it."
     ))
 }
 

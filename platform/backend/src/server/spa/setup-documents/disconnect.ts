@@ -525,9 +525,10 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - Only if you removed appliedId: remove deploymentMode from claude_desktop_config.json when
   it is 3p. That mode needs a profile. When appliedId in
   configLibrary/_meta.json.before-archestra is a profile of the user's own that still has
-  its file and its entry in _meta.json, tell the user that Claude Desktop used it before,
-  and that they can have it back: then set appliedId to that id, and deploymentMode to 3p.
-  Do that only when they ask for it.
+  its file and its entry in _meta.json, do not put it back yourself. End your report with
+  its name and with steps that the user can do without you: to use that third-party profile,
+  quit Claude Desktop, set appliedId to that id in _meta.json and deploymentMode to 3p in
+  claude_desktop_config.json (give both full paths), and open it again.
 - In claude_desktop_config.json of Desktop's own folder, remove that mcpServers entry,
   if it is there. Leave every other entry.
 - Read the SERVER_NAME entry from ~/.archestra/claude-appa-permissions.json (or

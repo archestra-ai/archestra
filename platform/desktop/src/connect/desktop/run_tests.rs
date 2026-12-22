@@ -1208,7 +1208,7 @@ fn a_run_that_leaves_no_profile_applied_tells_of_the_persons_own() {
     let told = |run: &Run| {
         run.progress
             .text()
-            .matches("used the profile \"Mine\"")
+            .matches("the profile \"Mine\" was the selected one")
             .count()
     };
 
@@ -1269,7 +1269,7 @@ fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
         run.disconnect();
         run.progress.text()
     };
-    let choice = format!("If you want that one again, set appliedId to {MINE} instead");
+    let choice = format!("If you want Claude Desktop to use it, set appliedId to {MINE} instead");
     for (own, mode) in [(true, "3p"), (true, "1p"), (false, "3p"), (false, "1p")] {
         let text = said(own, mode);
         assert_eq!(text.contains(&choice), own, "{text}");

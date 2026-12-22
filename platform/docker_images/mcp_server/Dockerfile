@@ -75,6 +75,8 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 #     bundle ships 10.2.0 via socks 2.8.9, which asks ^10.1.1; 10.3.1 is in range and
 #     declares `node: >= 12`. The package.json override next to this file only governs
 #     the /opt/node-deps tree, so it cannot reach this copy.
+#   http-cache-semantics  The bundle ships 4.2.0 via make-fetch-happen, which asks
+#     ^4.1.1; 4.3.0 is in range and has no dependencies.
 #   tar  CVE-2026-73566 (uncontrolled recursion in mapHas/filesFilter, an uncatchable
 #     stack-overflow DoS, affects <=7.5.20). The bundle ships 7.5.19, reached by npm
 #     itself plus libnpmdiff/node-gyp/pacote, whose ranges are all ^7.5.x; 7.5.22 is the

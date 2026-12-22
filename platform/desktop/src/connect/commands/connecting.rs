@@ -1001,10 +1001,15 @@ fn one_of_shared_settings(ids: Vec<String>, rows: &[Row<'_>], env: &Environment)
             if apps::shared_settings_in_use(id, env).is_some() {
                 return false;
             }
+            // Of the two in this run: the one that the deployment keeps,
+            // else the first.
+            let Some(first) = place(other.id) else {
+                return true;
+            };
             if kept(id) != kept(other.id) {
                 return kept(id);
             }
-            place(other.id).is_none_or(|first| Some(first) > place(id))
+            Some(first) > place(id)
         })
         .cloned()
         .collect()

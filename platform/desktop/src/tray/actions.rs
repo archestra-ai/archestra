@@ -1134,9 +1134,7 @@ pub fn waiting_apps(
                     && app.is_found(env, runner)
                     // An app of the desktop is found by its app, and its
                     // setup runs a command: with no such command here, the
-                    // connect would fail at every try. A folder that a
-                    // removed app left behind does not count.
-                    && app.installed(env, runner)
+                    // connect would fail at every try.
                     && (app.desktop.is_none() || app.command_found(env, runner))
                     && !other_holds_the_settings(app, home, context, env)
             }

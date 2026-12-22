@@ -252,50 +252,52 @@ pub fn find(id: &str) -> Option<&'static App> {
 /// each undo the other's keys, so one of the two is set up at a time: a
 /// connect of one takes the place of the other's setup, and nothing
 /// connects the second on its own. `None` too where the two read other
-/// folders: a `CODEX_HOME` of the shell is Codex's, and never ChatGPT's.
+/// folders ([`settings_folder`]): a `CODEX_HOME` of the shell is Codex's,
+/// and never ChatGPT's.
 pub fn shares_settings_with(id: &str, env: &Environment) -> Option<&'static App> {
-    let other = match id {
-        "codex" => find("chatgpt"),
-        "chatgpt" => find("codex"),
-        _ => None,
-    }?;
-    (settings_folder(id, env) == settings_folder(other.id, env)).then_some(other)
-}
-
-/// Codex's folder as app `id` reads it. The system starts an app of the
-/// desktop, not a shell: it reads Codex's own folder in the home folder,
-/// whatever the `CODEX_HOME` of the shell that runs this program.
-pub fn settings_folder(id: &str, env: &Environment) -> PathBuf {
-    match find(id) {
-        Some(app) if app.desktop.is_some() => env.home().join(".codex"),
-        _ => env.resolve(super::paths::Base::CodexHome),
-    }
+    let other = the_other_of(id)?;
+    same_folder(&settings_folder(id, env), &settings_folder(other.id, env)).then_some(other)
 }
 
 /// Whether a setup of the app that shares the settings of `id` is on this
-/// computer, in the folder that the setup of `id` changes: a receipt, or a
-/// setup from before receipts. A receipt that cannot be read counts.
+/// computer: a receipt, or a setup from before receipts.
 pub fn shared_settings_in_use(id: &str, env: &Environment) -> Option<&'static App> {
-    let other = match id {
+    let other = shares_settings_with(id, env)?;
+    let set_up = !matches!(super::receipt::load(env.home(), other.id), Ok(None))
+        || super::legacy::find(other.id, env).is_some();
+    set_up.then_some(other)
+}
+
+/// Codex's folder as the setup of app `id` changes it: the one its receipt
+/// keeps, when it is set up. Else, for an app of the desktop, Codex's own
+/// folder in the home folder: the system starts that app, not a shell, so
+/// it never has the `CODEX_HOME` of the shell that runs this program.
+pub fn settings_folder(id: &str, env: &Environment) -> PathBuf {
+    let base = super::paths::Base::CodexHome;
+    if let Ok(Some(receipt)) = super::receipt::load(env.home(), id)
+        && let Some(folder) = receipt.paths.get(base)
+    {
+        return folder.to_path_buf();
+    }
+    match find(id) {
+        Some(app) if app.desktop.is_some() => env.home().join(".codex"),
+        _ => env.resolve(base),
+    }
+}
+
+fn the_other_of(id: &str) -> Option<&'static App> {
+    match id {
         "codex" => find("chatgpt"),
         "chatgpt" => find("codex"),
         _ => None,
-    }?;
-    let theirs = match super::receipt::load(env.home(), other.id) {
-        Ok(Some(receipt)) => receipt
-            .paths
-            .get(super::paths::Base::CodexHome)
-            .map_or_else(
-                || settings_folder(other.id, env),
-                std::path::Path::to_path_buf,
-            ),
-        Ok(None) => {
-            super::legacy::find(other.id, env)?;
-            settings_folder(other.id, env)
-        }
-        Err(_) => settings_folder(other.id, env),
-    };
-    (theirs == settings_folder(id, env)).then_some(other)
+    }
+}
+
+/// Whether two paths name one folder, also through a link.
+fn same_folder(one: &std::path::Path, other: &std::path::Path) -> bool {
+    let real =
+        |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    real(one) == real(other)
 }
 
 /// The version of app `id` on this computer, from `<command> --version`:
@@ -455,6 +457,7 @@ impl App {
     /// Whether the app is on this computer, by the probes of this system.
     pub fn is_found(&self, env: &Environment, runner: &dyn CommandRunner) -> bool {
         manifest::any_found(&self.probes(approval::platform()), env, runner)
+            && self.installed(env, runner)
     }
 
     /// The probes of the app on `platform`, as the manifest of a deployment
@@ -627,14 +630,14 @@ mod tests {
             assert_eq!(chatgpt.is_found(&env, &runner), cfg!(target_os = "macos"));
             std::fs::remove_dir_all(folder.join("ChatGPT.app")).expect("remove");
         }
-        // The folder of the app of before still counts.
+        // The folder of data that a removed app left is not the app. The
+        // probe stays in the list for a program of before, which knows no
+        // folder of apps.
         std::fs::create_dir_all(
             home.path()
                 .join("Library/Application Support/com.openai.chat"),
         )
         .expect("old folder");
-        assert_eq!(chatgpt.is_found(&env, &runner), cfg!(target_os = "macos"));
-        std::fs::remove_dir_all(home.path().join("Library")).expect("remove");
         assert!(!chatgpt.is_found(&env, &runner));
     }
 
@@ -696,12 +699,25 @@ mod tests {
         }
         // A `CODEX_HOME` of the shell is Codex's own: the ChatGPT app never
         // has it, so the two read other folders and share nothing.
-        let env = env.with("CODEX_HOME", home.path().join("work"));
-        assert_eq!(settings_folder("chatgpt", &env), home.path().join(".codex"));
-        assert_eq!(settings_folder("codex", &env), home.path().join("work"));
-        assert!(shares_settings_with("codex", &env).is_none());
-        assert!(shares_settings_with("chatgpt", &env).is_none());
-        assert!(shared_settings_in_use("chatgpt", &env).is_none());
+        let work = home.path().join("work");
+        std::fs::create_dir_all(&work).expect("work");
+        let shell = env.clone().with("CODEX_HOME", &work);
+        assert_eq!(
+            settings_folder("chatgpt", &shell),
+            home.path().join(".codex")
+        );
+        assert_eq!(settings_folder("codex", &shell), work);
+        assert!(shares_settings_with("codex", &shell).is_none());
+        assert!(shares_settings_with("chatgpt", &shell).is_none());
+        // Another name of one folder is that folder.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&work, home.path().join(".codex")).expect("link");
+            assert_eq!(
+                shares_settings_with("chatgpt", &shell).map(|app| app.id),
+                Some("codex")
+            );
+        }
     }
 
     #[test]

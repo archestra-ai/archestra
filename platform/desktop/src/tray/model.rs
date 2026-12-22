@@ -250,9 +250,15 @@ pub struct AppLine {
 /// How the setup of another client reaches one with none of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shared {
-    /// The client is connected through the setup of the client `with`, and
-    /// is no better off than it: `sign` is the sign of that setup.
-    Whole { with: &'static str, sign: Sign },
+    /// The client is connected through `setup`, the one of the client
+    /// `with`, and is no better off than it.
+    Whole {
+        with: &'static str,
+        setup: Setup,
+        /// The Codex of this client is too old for the gateway of that
+        /// setup, so it has no tools.
+        too_old: bool,
+    },
     /// The client is not connected: with the setup of `with` alone, the LLM
     /// proxy does not see each of its tool calls.
     ToolCallsUnseen { with: &'static str },
@@ -1007,6 +1013,19 @@ pub fn overview(state: &State) -> Overview {
             } else {
                 app.run.as_slice()
             };
+            let mut lines: Vec<Line> = steps
+                .iter()
+                .map(|step| Line {
+                    part: step.part.clone(),
+                    ..Line::of(&step.label, &step.state, step.sign)
+                })
+                .collect();
+            if app.status == AppStatus::Connected
+                && matches!(app.shared, Some(Shared::Whole { too_old: true, .. }))
+            {
+                let tools = crate::connect::plan::Part::Tools.label();
+                lines.push(Line::of(tools, too_old_state(app.label), Sign::Needs));
+            }
             let state = match (&app.status, &app.shared) {
                 (AppStatus::ConnectedElsewhere(context), _) => format!("Connected to {context}"),
                 (AppStatus::Connected, Some(Shared::Whole { with, .. })) => {
@@ -1016,13 +1035,7 @@ pub fn overview(state: &State) -> Overview {
             };
             Some(Line {
                 id: Some(app.id),
-                lines: steps
-                    .iter()
-                    .map(|step| Line {
-                        part: step.part.clone(),
-                        ..Line::of(&step.label, &step.state, step.sign)
-                    })
-                    .collect(),
+                lines,
                 ..Line::of(app.label, state, sign)
             })
         })
@@ -1632,8 +1645,11 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
 /// failed, amber when a step or the sign-in needs the person, else green.
 /// It is never greener than the steps behind it.
 fn connected_sign(app: &AppLine) -> Sign {
-    if let Some(Shared::Whole { sign, .. }) = app.shared {
-        return sign;
+    if let Some(Shared::Whole { setup, too_old, .. }) = &app.shared {
+        return match setup_sign(setup) {
+            Sign::On if *too_old => Sign::Needs,
+            sign => sign,
+        };
     }
     app.setup.as_ref().map_or(Sign::On, setup_sign)
 }
@@ -1871,8 +1887,21 @@ fn app_help(app: &AppLine, words: &str) -> String {
         return format!("{words}\n{why}").trim_end().to_owned();
     }
     match (&app.shared, &app.status) {
-        (Some(Shared::Whole { with, .. }), AppStatus::Connected) => {
-            return format!("{words}\nUses the same setup as {with}");
+        (
+            Some(Shared::Whole {
+                with,
+                setup,
+                too_old,
+            }),
+            AppStatus::Connected,
+        ) => {
+            let mut lines = vec![words.to_owned(), format!("Uses the same setup as {with}")];
+            lines.extend(setup_help(setup));
+            if *too_old {
+                let tools = crate::connect::plan::Part::Tools.label();
+                lines.push(format!("{tools}: {}", too_old_state(app.label)));
+            }
+            return lines.join("\n");
         }
         (
             Some(Shared::ToolCallsUnseen { with }),
@@ -1891,6 +1920,23 @@ fn app_help(app: &AppLine, words: &str) -> String {
     else {
         return words.to_owned();
     };
+    let lines = setup_help(setup);
+    if lines.is_empty() {
+        return words.to_owned();
+    }
+    lines.join("\n")
+}
+
+/// The state of the tools of a client whose Codex is too old for them.
+fn too_old_state(label: &str) -> String {
+    format!(
+        "Needs Codex {} or later. Update {label}",
+        crate::connect::apps::CODEX_WITH_HEADERS_HELPER
+    )
+}
+
+/// The steps of a setup that need the person or failed, one line each.
+fn setup_help(setup: &Setup) -> Vec<String> {
     let mut lines: Vec<String> = setup
         .steps
         .iter()
@@ -1903,10 +1949,7 @@ fn app_help(app: &AppLine, words: &str) -> String {
     if setup.sign_in_needed && !lines.iter().any(|line| line == SIGN_IN_HELP) {
         lines.insert(0, SIGN_IN_HELP.to_owned());
     }
-    if lines.is_empty() {
-        return words.to_owned();
-    }
-    lines.join("\n")
+    lines
 }
 
 /// The line under a connected client that finishes its connection to the
@@ -1927,7 +1970,11 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         AppStatus::NotInstalled => (Sign::Missing, "Not installed"),
         AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotKnown => return None,
         AppStatus::Connected => {
-            let sign_in_needed = app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed);
+            let setup = match &app.shared {
+                Some(Shared::Whole { setup, .. }) => Some(setup),
+                _ => app.setup.as_ref(),
+            };
+            let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
             let words = if sign_in_needed {
                 "Finish connecting"
             } else {
@@ -4258,18 +4305,50 @@ mod tests {
             shared: Some(shared),
             ..app("codex", "Codex", status)
         };
-        let whole = |sign| {
+        let through = |setup: Setup, too_old: bool| {
             shared(
                 AppStatus::Connected,
                 Shared::Whole {
                     with: "ChatGPT",
-                    sign,
+                    setup,
+                    too_old,
                 },
             )
+        };
+        let whole = |sign| {
+            let step = Step::of("LLM proxy", "state", sign);
+            let setup = Setup {
+                steps: vec![step],
+                ..Setup::default()
+            };
+            through(setup, false)
         };
         assert_eq!(
             app_help(&whole(Sign::On), "Connected"),
             "Connected\nUses the same setup as ChatGPT"
+        );
+        assert_eq!(
+            app_help(&whole(Sign::Failed), "Connected"),
+            "Connected\nUses the same setup as ChatGPT\nLLM proxy: state"
+        );
+        // The setup waits for the person, or gives this client no tools.
+        let waiting = through(
+            Setup {
+                sign_in_needed: true,
+                ..Setup::default()
+            },
+            false,
+        );
+        assert_eq!(app_face(&waiting), Some((Sign::Needs, "Finish connecting")));
+        assert_eq!(
+            app_help(&waiting, "Finish connecting"),
+            "Finish connecting\nUses the same setup as ChatGPT\nNot connected to the MCP gateway yet"
+        );
+        let too_old = through(Setup::default(), true);
+        assert_eq!(app_face(&too_old), Some((Sign::Needs, "Connected")));
+        assert_eq!(
+            app_help(&too_old, "Connected"),
+            "Connected\nUses the same setup as ChatGPT\nTools: Needs Codex 0.152.0 or later. Update Codex"
         );
         let unseen = shared(
             AppStatus::NotConnected,
@@ -4302,6 +4381,32 @@ mod tests {
             (Sign::On, "Connected, same setup as ChatGPT".to_owned())
         );
         assert_eq!(line(whole(Sign::Failed)).0, Sign::Failed);
+        assert_eq!(
+            line(waiting),
+            (
+                Sign::Needs,
+                "Finish connecting, same setup as ChatGPT".to_owned()
+            )
+        );
+        // The tools are missing for this client only: its own line says it.
+        let state_with = State {
+            apps: vec![too_old],
+            ..state()
+        };
+        let codex = overview(&state_with)
+            .clients
+            .expect("clients")
+            .lines
+            .remove(0);
+        assert_eq!(codex.sign, Sign::Needs);
+        assert_eq!(
+            codex.lines,
+            [Line::of(
+                "Tools",
+                "Needs Codex 0.152.0 or later. Update Codex".to_owned(),
+                Sign::Needs
+            )]
+        );
         assert_eq!(line(unseen), (Sign::Off, "Not connected".to_owned()));
 
         // Nothing is left to connect.

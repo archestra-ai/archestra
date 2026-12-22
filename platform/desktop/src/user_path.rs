@@ -1,4 +1,5 @@
-//! The `PATH` of the user's terminal, for a run that the OS started.
+//! The `PATH` and the `CODEX_HOME` of the user's terminal, for a run that
+//! the OS started.
 //!
 //! An app that macOS starts (the tray icon at login, a link from the
 //! browser, a double-click) gets the `PATH` of launchd:
@@ -7,9 +8,10 @@
 //! the person installed them (`claude` in `~/.local/bin`, Homebrew in
 //! `/opt/homebrew/bin`), and a terminal finds them only because those files
 //! put the folders on its `PATH`. With the `PATH` of launchd, `claude plugin
-//! marketplace add` of a connect is not found.
+//! marketplace add` of a connect is not found. A `CODEX_HOME` that those
+//! files set is the folder that Codex reads in a terminal ([`codex_home`]).
 //!
-//! [`start`] asks the shell of the user for its `PATH`, once, on a thread of
+//! [`start`] asks the shell of the user for the two, once, on a thread of
 //! its own, at the start of such a run. The answer is the shell's `PATH`
 //! first, then the folders of this process that it does not have, then the
 //! usual install folders that are on this computer. A shell that fails or
@@ -60,6 +62,44 @@ pub fn path_now() -> Option<OsString> {
     }
 }
 
+/// The `CODEX_HOME` that the user's shell sets, with the wait of [`path`].
+/// `None`: it sets none, or this run did not ask the shell.
+pub fn codex_home() -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        unix::codex_home()
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// [`codex_home`] with no wait: `None` too while the shell runs
+/// ([`pending`]).
+pub fn codex_home_now() -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        unix::codex_home_now()
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+/// Whether [`start`] asked the shell and it has not answered yet.
+pub fn pending() -> bool {
+    #[cfg(unix)]
+    {
+        unix::pending()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 /// The shell of the user, and the words before a command for it, as a new
 /// terminal starts it: a login shell that is interactive, which reads the
 /// startup files of a terminal (the shell functions of the startup check
@@ -85,15 +125,25 @@ mod unix {
     /// How much longer than [`SHELL_LIMIT`] [`path`] waits for the answer.
     const WAIT_GRACE: Duration = Duration::from_secs(1);
 
-    /// The line before and after the `PATH` in what the shell prints: its
+    /// The line before and after the values in what the shell prints: its
     /// startup files may print more.
     const MARKER: &str = "__ARCHESTRA_USER_PATH__";
+
+    /// The start of the line with the `CODEX_HOME`, after the `PATH`.
+    const CODEX_HOME_LINE: &str = "CODEX_HOME=";
 
     /// Set for the shell: startup files that do slow work can skip it.
     const RESOLVING: &str = "ARCHESTRA_RESOLVING_ENVIRONMENT";
 
     static STARTED: AtomicBool = AtomicBool::new(false);
-    static ANSWER: Answer = Answer::new();
+    static ANSWER: Answer<Shell> = Answer::new();
+
+    /// What the user's shell has in a new terminal.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Shell {
+        path: OsString,
+        codex_home: Option<OsString>,
+    }
 
     pub(super) fn start() {
         if STARTED.swap(true, Ordering::SeqCst) {
@@ -109,22 +159,42 @@ mod unix {
     }
 
     pub(super) fn path() -> Option<OsString> {
+        Some(shell()?.path)
+    }
+
+    pub(super) fn path_now() -> Option<OsString> {
+        Some(shell_now()?.path)
+    }
+
+    pub(super) fn codex_home() -> Option<OsString> {
+        shell()?.codex_home
+    }
+
+    pub(super) fn codex_home_now() -> Option<OsString> {
+        shell_now()?.codex_home
+    }
+
+    pub(super) fn pending() -> bool {
+        STARTED.load(Ordering::SeqCst) && !ANSWER.is_given()
+    }
+
+    fn shell() -> Option<Shell> {
         STARTED
             .load(Ordering::SeqCst)
             .then(|| ANSWER.wait(SHELL_LIMIT + WAIT_GRACE, fallback))
     }
 
-    pub(super) fn path_now() -> Option<OsString> {
+    fn shell_now() -> Option<Shell> {
         STARTED.load(Ordering::SeqCst).then(|| ANSWER.now(fallback))
     }
 
     /// The answer of the thread that asks the shell, once it has one.
-    struct Answer {
-        value: Mutex<Option<OsString>>,
+    struct Answer<T> {
+        value: Mutex<Option<T>>,
         given: Condvar,
     }
 
-    impl Answer {
+    impl<T: Clone> Answer<T> {
         const fn new() -> Self {
             Self {
                 value: Mutex::new(None),
@@ -132,18 +202,25 @@ mod unix {
             }
         }
 
-        fn give(&self, path: OsString) {
-            *self.value.lock().unwrap_or_else(PoisonError::into_inner) = Some(path);
+        fn give(&self, value: T) {
+            *self.value.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
             self.given.notify_all();
         }
 
+        fn is_given(&self) -> bool {
+            self.value
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+        }
+
         /// The answer, or `instead` when none comes within `limit`.
-        fn wait(&self, limit: Duration, instead: impl FnOnce() -> OsString) -> OsString {
+        fn wait(&self, limit: Duration, instead: impl FnOnce() -> T) -> T {
             let until = Instant::now() + limit;
             let mut value = self.value.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
-                if let Some(path) = value.as_ref() {
-                    return path.clone();
+                if let Some(given) = value.as_ref() {
+                    return given.clone();
                 }
                 let left = until.saturating_duration_since(Instant::now());
                 if left.is_zero() {
@@ -157,7 +234,7 @@ mod unix {
         }
 
         /// The answer, or `instead` while there is none.
-        fn now(&self, instead: impl FnOnce() -> OsString) -> OsString {
+        fn now(&self, instead: impl FnOnce() -> T) -> T {
             self.value
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -166,13 +243,16 @@ mod unix {
         }
     }
 
-    fn resolve() -> OsString {
+    fn resolve() -> Shell {
         let shell = login_shell();
         let from_shell = ask_shell(&shell, SHELL_LIMIT);
-        let path = match from_shell {
+        let found = match from_shell {
             Ok(from_shell) => {
                 tracing::info!(shell = %shell.display(), "the PATH of the user's shell is used");
-                with_known_folders(Some(from_shell))
+                Shell {
+                    path: with_known_folders(Some(from_shell.path)),
+                    ..from_shell
+                }
             }
             Err(reason) => {
                 tracing::warn!(
@@ -183,14 +263,17 @@ mod unix {
                 fallback()
             }
         };
-        tracing::debug!(path = %Path::new(&path).display(), "the PATH of the commands");
-        path
+        tracing::debug!(path = %Path::new(&found.path).display(), "the PATH of the commands");
+        found
     }
 
     /// This process's `PATH` and the usual install folders: the answer while
     /// the shell has not given one, and when it cannot.
-    fn fallback() -> OsString {
-        with_known_folders(None)
+    fn fallback() -> Shell {
+        Shell {
+            path: with_known_folders(None),
+            codex_home: None,
+        }
     }
 
     fn with_known_folders(from_shell: Option<OsString>) -> OsString {
@@ -279,17 +362,18 @@ mod unix {
 
     /// The command for the shell: one program with quoted arguments, which
     /// sh, zsh, bash, fish, csh and nushell all read the same way. `/bin/sh`
-    /// gets the `PATH` that the shell exports, and prints it between the
-    /// markers.
+    /// gets what the shell exports, and prints it between the markers.
     fn script() -> String {
-        format!("/bin/sh -c 'echo {MARKER}; echo \"$PATH\"; echo {MARKER}'")
+        format!(
+            "/bin/sh -c 'echo {MARKER}; echo \"$PATH\"; echo \"{CODEX_HOME_LINE}$CODEX_HOME\"; echo {MARKER}'"
+        )
     }
 
-    /// The `PATH` that `shell` has in a new terminal. The shell reads no
+    /// What `shell` has in a new terminal. The shell reads no
     /// input, and runs in a process group of its own: no terminal for the
     /// interactive shell to take, and one signal ends what its startup
     /// files started. The output is read on this thread up to `limit`.
-    fn ask_shell(shell: &Path, limit: Duration) -> Result<OsString, String> {
+    fn ask_shell(shell: &Path, limit: Duration) -> Result<Shell, String> {
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
 
@@ -363,16 +447,23 @@ mod unix {
         let _ = child.wait();
     }
 
-    /// The line between the two marker lines, when it is a `PATH`.
-    fn between_markers(text: &[u8]) -> Option<OsString> {
+    /// The lines between the two marker lines, when the first is a `PATH`.
+    fn between_markers(text: &[u8]) -> Option<Shell> {
         let text = String::from_utf8_lossy(text);
         let mut lines = text.lines().map(str::trim);
         lines.find(|line| *line == MARKER)?;
         let mut inside = Vec::new();
         for line in lines {
             if line == MARKER {
-                let path = inside.into_iter().find(|line: &&str| !line.is_empty())?;
-                return path.starts_with('/').then(|| OsString::from(path));
+                let path = inside.iter().find(|line: &&&str| !line.is_empty())?;
+                let codex_home = inside
+                    .iter()
+                    .find_map(|line| line.strip_prefix(CODEX_HOME_LINE))
+                    .filter(|folder| folder.starts_with('/'));
+                return path.starts_with('/').then(|| Shell {
+                    path: OsString::from(path),
+                    codex_home: codex_home.map(OsString::from),
+                });
             }
             inside.push(line);
         }
@@ -413,10 +504,22 @@ mod unix {
         fn the_path_is_read_between_the_markers_only() {
             let text =
                 format!("Last login: today\nwelcome\n{MARKER}\n/a/bin:/usr/bin\n{MARKER}\nbye\n");
-            assert_eq!(
-                between_markers(text.as_bytes()),
-                Some(OsString::from("/a/bin:/usr/bin"))
-            );
+            let shell = |codex_home: Option<&str>| {
+                Some(Shell {
+                    path: OsString::from("/a/bin:/usr/bin"),
+                    codex_home: codex_home.map(OsString::from),
+                })
+            };
+            assert_eq!(between_markers(text.as_bytes()), shell(None));
+            for (value, codex_home) in [
+                ("/Users/u/work/codex", Some("/Users/u/work/codex")),
+                ("", None),
+                ("work", None),
+            ] {
+                let text =
+                    format!("{MARKER}\n/a/bin:/usr/bin\n{CODEX_HOME_LINE}{value}\n{MARKER}\n");
+                assert_eq!(between_markers(text.as_bytes()), shell(codex_home));
+            }
         }
 
         #[test]
@@ -462,7 +565,9 @@ mod unix {
                 let began = Instant::now();
                 assert_eq!(answer.now(|| OsString::from("/fallback")), "/fallback");
                 assert!(began.elapsed() < Duration::from_millis(100));
+                assert!(!answer.is_given());
                 answer.give(OsString::from("/from/the/shell"));
+                assert!(answer.is_given());
                 assert_eq!(
                     answer.now(|| OsString::from("/fallback")),
                     "/from/the/shell"
@@ -518,10 +623,16 @@ mod unix {
             #[test]
             fn asks_the_shell_with_the_flags_of_a_terminal() {
                 let folder = tempfile::tempdir().unwrap();
-                let shell = fake_shell(folder.path(), "echo 'a greeting of the startup files'");
+                let shell = fake_shell(
+                    folder.path(),
+                    "echo 'a greeting of the startup files'\nexport CODEX_HOME=\"/work/my codex\"",
+                );
                 assert_eq!(
                     ask_shell(&shell, Duration::from_secs(10)),
-                    Ok(OsString::from("/from/the/shell:/usr/bin:/bin"))
+                    Ok(Shell {
+                        path: OsString::from("/from/the/shell:/usr/bin:/bin"),
+                        codex_home: Some(OsString::from("/work/my codex")),
+                    })
                 );
             }
 
@@ -531,7 +642,7 @@ mod unix {
                 let shell = fake_shell(folder.path(), "sleep 30 &");
                 let began = Instant::now();
                 assert_eq!(
-                    ask_shell(&shell, Duration::from_secs(10)),
+                    ask_shell(&shell, Duration::from_secs(10)).map(|shell| shell.path),
                     Ok(OsString::from("/from/the/shell:/usr/bin:/bin"))
                 );
                 assert!(began.elapsed() < Duration::from_secs(10));
@@ -567,8 +678,8 @@ mod unix {
             #[cfg(target_os = "macos")]
             #[test]
             fn zsh_gives_its_path() {
-                let path = ask_shell(Path::new("/bin/zsh"), Duration::from_secs(10)).unwrap();
-                assert!(Path::new(&path).is_absolute(), "{path:?}");
+                let shell = ask_shell(Path::new("/bin/zsh"), Duration::from_secs(10)).unwrap();
+                assert!(Path::new(&shell.path).is_absolute(), "{shell:?}");
             }
 
             #[test]

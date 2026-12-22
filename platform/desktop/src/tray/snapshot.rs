@@ -11,7 +11,6 @@ use super::actions::Runs;
 use super::model::{
     Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, HostRun, LocalApp,
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Shared, Sign, State, Step,
-    setup_sign,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT};
@@ -423,6 +422,9 @@ pub struct Asked {
     /// run that changed either makes the answer old.
     receipt: (String, Option<String>),
     status: SetupStatus,
+    /// The Codex of the app that shares the settings, and has no setup of
+    /// its own, is too old for the gateway of this one.
+    other_too_old: bool,
 }
 
 /// Asks each app that is connected for the status of its setup
@@ -435,9 +437,23 @@ pub fn ask(env: &Environment, runner: &dyn CommandRunner) -> Vec<Asked> {
                 app: app.id,
                 receipt: asked_about(&receipt),
                 status: setup::status_of(env, runner, &receipt),
+                other_too_old: other_too_old(app.id, &receipt, env, runner),
             })
         })
         .collect()
+}
+
+fn other_too_old(
+    app: &str,
+    receipt: &Receipt,
+    env: &Environment,
+    runner: &dyn CommandRunner,
+) -> bool {
+    apps::shares_settings_with(app, env).is_some_and(|other| {
+        matches!(receipt::load(env.home(), other.id), Ok(None))
+            && other.is_found(env, runner)
+            && apps::too_old_for_the_tools(other.id, receipt, env, runner)
+    })
 }
 
 fn asked_about(receipt: &Receipt) -> (String, Option<String>) {
@@ -1006,6 +1022,11 @@ fn shared_with(one: &Found, found: &[Found], sources: &Sources<'_>) -> Option<Sh
     {
         return None;
     }
+    // The shell may give Codex a folder of its own (`CODEX_HOME`): until it
+    // answered, whether the two share one is a guess.
+    if one.app.desktop.is_none() && sources.env.shell_pending() {
+        return None;
+    }
     let with = apps::shares_settings_with(one.app.id, sources.env)?;
     let other = found
         .iter()
@@ -1014,7 +1035,10 @@ fn shared_with(one: &Found, found: &[Found], sources: &Sources<'_>) -> Option<Sh
     Some(match apps::shared_setup(one.app.id, receipt) {
         SharedSetup::Whole => Shared::Whole {
             with: with.label,
-            sign: other.setup.as_ref().map_or(Sign::On, setup_sign),
+            setup: other.setup.clone()?,
+            too_old: sources.asked.iter().any(|asked| {
+                asked.app == with.id && asked.receipt == asked_about(receipt) && asked.other_too_old
+            }),
         },
         SharedSetup::ToolCallsUnseen => Shared::ToolCallsUnseen { with: with.label },
     })
@@ -1673,6 +1697,7 @@ mod tests {
         write_receipt(home.path(), "chatgpt", "https://acme.example.com");
         for proxy in [false, true] {
             with_proxy(home.path(), "chatgpt", proxy);
+            let chatgpt = line(home.path(), "chatgpt");
             let codex = line(home.path(), "codex");
             assert_eq!(codex.status, AppStatus::Connected, "proxy: {proxy}");
             assert!(codex.connected_here);
@@ -1681,11 +1706,12 @@ mod tests {
                 codex.shared,
                 Some(Shared::Whole {
                     with: "ChatGPT",
-                    sign: Sign::On
+                    setup: chatgpt.setup.expect("setup"),
+                    too_old: false
                 })
             );
             // The one that has the setup shares nothing.
-            assert_eq!(line(home.path(), "chatgpt").shared, None);
+            assert_eq!(chatgpt.shared, None);
         }
         // A setup of another deployment connects neither one here.
         write_receipt(home.path(), "chatgpt", "https://staging.example.com");
@@ -1696,27 +1722,100 @@ mod tests {
         );
     }
 
+    /// ChatGPT's setup may wait for the person, or be for a newer Codex
+    /// than the person's own: Codex is then no better off.
+    #[test]
+    fn codex_says_what_the_setup_of_chatgpt_does_not_give_it() {
+        use crate::connect::receipt::{PART_DONE, PartStatus, SIGN_IN_NEEDED, SignInStatus};
+
+        /// A `codex` that says this version.
+        struct Version(&'static str);
+        impl CommandRunner for Version {
+            fn find(&self, name: &str, _: &CommandEnv) -> Option<PathBuf> {
+                (name == "codex").then(|| PathBuf::from("/usr/bin/codex"))
+            }
+            fn run(
+                &self,
+                _: &Path,
+                args: &[String],
+                _: &CommandEnv,
+            ) -> std::io::Result<CommandOutput> {
+                assert_eq!(args, ["--version"]);
+                Ok(CommandOutput {
+                    success: true,
+                    code: Some(0),
+                    output: format!("codex-cli {}\n", self.0),
+                })
+            }
+        }
+
+        let home = home();
+        write_receipt(home.path(), "chatgpt", "https://acme.example.com");
+        let mut receipt = receipt::load(home.path(), "chatgpt")
+            .expect("load")
+            .expect("a receipt");
+        receipt.parts = vec![PartStatus {
+            part: "tools".to_owned(),
+            label: "Tools".to_owned(),
+            state: PART_DONE.to_owned(),
+            detail: None,
+        }];
+        receipt.save(home.path()).expect("save");
+        let env = Environment::new(home.path());
+        let shared = |asked: &[Asked]| {
+            let state = read_asked(home.path(), RUNNING, None, &Runs::default(), asked);
+            let codex = state.apps.into_iter().find(|app| app.id == "codex");
+            match codex.expect("Codex").shared {
+                Some(Shared::Whole { setup, too_old, .. }) => (setup.sign_in_needed, too_old),
+                other => panic!("{other:?}"),
+            }
+        };
+        for (version, too_old) in [("0.151.9", true), ("0.152.0", false), ("nightly", false)] {
+            let asked = ask(&env, &Version(version));
+            assert_eq!(shared(&asked), (false, too_old), "{version}");
+        }
+
+        // A gateway with a sign-in of its own needs no newer Codex.
+        receipt.sign_in = Some(SignInStatus {
+            state: SIGN_IN_NEEDED.to_owned(),
+            at: None,
+            argv: None,
+            how_to: "Sign in from the app.".to_owned(),
+            check: None,
+            terminal: false,
+            sign_out: None,
+        });
+        receipt.save(home.path()).expect("save");
+        let asked = ask(&env, &Version("0.151.9"));
+        assert_eq!(shared(&asked), (true, false));
+    }
+
     /// With a `CODEX_HOME` of its own, Codex does not read what ChatGPT's
-    /// setup wrote.
+    /// setup wrote. Until the user's shell has said whether it sets one, the
+    /// menu claims nothing.
     #[test]
     fn codex_with_a_folder_of_its_own_shares_no_setup() {
         let home = home();
         write_receipt(home.path(), "chatgpt", "https://acme.example.com");
-        let env = Environment::new(home.path()).with("CODEX_HOME", home.path().join("work"));
-        let state = read(&Sources {
-            env: &env,
-            runner: &Commands(&["codex"]),
-            bridge: &BridgeAnswer(Cell::new(RUNNING)),
-            runs: &Runs::default(),
-            check: None,
-            asked: &[],
-            signs: false,
-        });
-        let codex = state.apps.iter().find(|app| app.id == "codex").unwrap();
-        assert_eq!(
-            (&codex.status, &codex.shared),
-            (&AppStatus::NotConnected, &None)
-        );
+        for env in [
+            Environment::new(home.path()).with("CODEX_HOME", home.path().join("work")),
+            Environment::new(home.path()).with_shell_pending(),
+        ] {
+            let state = read(&Sources {
+                env: &env,
+                runner: &Commands(&["codex"]),
+                bridge: &BridgeAnswer(Cell::new(RUNNING)),
+                runs: &Runs::default(),
+                check: None,
+                asked: &[],
+                signs: false,
+            });
+            let codex = state.apps.iter().find(|app| app.id == "codex").unwrap();
+            assert_eq!(
+                (&codex.status, &codex.shared),
+                (&AppStatus::NotConnected, &None)
+            );
+        }
     }
 
     /// Codex's setup connects ChatGPT too, but for the LLM proxy: Codex
@@ -1744,7 +1843,8 @@ mod tests {
             chatgpt.shared,
             Some(Shared::Whole {
                 with: "Codex",
-                sign: Sign::On
+                setup: line(home.path(), "codex").setup.expect("setup"),
+                too_old: false
             })
         );
 

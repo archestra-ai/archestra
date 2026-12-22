@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import IncomingEmailSubscriptionModel from "@/models/incoming-email-subscription";
 import type { IncomingEmail } from "@/types";
 import {
   MAX_ATTACHMENT_SIZE,
@@ -1176,6 +1177,21 @@ describe("parseWebhookNotification", () => {
     expect(result).toBeNull();
   });
 
+  test("skips notifications that are not objects", async () => {
+    const mockGraphClient = createMockGraphClient();
+    const provider = new OutlookEmailProvider(validConfig);
+    // @ts-expect-error - accessing private property for testing
+    provider.graphClient = mockGraphClient;
+
+    const result = await provider.parseWebhookNotification(
+      { value: [null, "notification", 42] },
+      {},
+    );
+
+    expect(mockGraphClient.api).not.toHaveBeenCalled();
+    expect(result).toBeNull();
+  });
+
   // ----------------------------------------------------------------
   // Filtering
   // ----------------------------------------------------------------
@@ -1585,5 +1601,71 @@ describe("parseWebhookNotification", () => {
 
     expect(result).toHaveLength(1);
     expect(result?.[0].subject).toBe("");
+  });
+});
+
+describe("validateWebhookRequest", () => {
+  const CLIENT_STATE = "expected-client-state";
+
+  const mockActiveSubscription = () =>
+    vi
+      .spyOn(IncomingEmailSubscriptionModel, "getActiveSubscription")
+      .mockResolvedValue({ clientState: CLIENT_STATE } as Awaited<
+        ReturnType<typeof IncomingEmailSubscriptionModel.getActiveSubscription>
+      >);
+
+  test("accepts notifications that all carry the subscription's client state", async () => {
+    mockActiveSubscription();
+    const provider = new OutlookEmailProvider(validConfig);
+
+    const isValid = await provider.validateWebhookRequest(
+      {
+        value: [{ clientState: CLIENT_STATE }, { clientState: CLIENT_STATE }],
+      },
+      {},
+    );
+
+    expect(isValid).toBe(true);
+  });
+
+  test.each([
+    ["null", null],
+    ["a string", "notification"],
+    ["a number", 42],
+    ["an array", [CLIENT_STATE]],
+  ])(
+    "rejects a notification that is %s instead of throwing",
+    async (_label, notification) => {
+      mockActiveSubscription();
+      const provider = new OutlookEmailProvider(validConfig);
+
+      await expect(
+        provider.validateWebhookRequest({ value: [notification] }, {}),
+      ).resolves.toBe(false);
+    },
+  );
+
+  test("rejects a batch where a later notification has the wrong client state", async () => {
+    mockActiveSubscription();
+    const provider = new OutlookEmailProvider(validConfig);
+
+    const isValid = await provider.validateWebhookRequest(
+      { value: [{ clientState: CLIENT_STATE }, { clientState: "forged" }] },
+      {},
+    );
+
+    expect(isValid).toBe(false);
+  });
+
+  test("rejects a batch where a later notification has no client state", async () => {
+    mockActiveSubscription();
+    const provider = new OutlookEmailProvider(validConfig);
+
+    const isValid = await provider.validateWebhookRequest(
+      { value: [{ clientState: CLIENT_STATE }, null] },
+      {},
+    );
+
+    expect(isValid).toBe(false);
   });
 });

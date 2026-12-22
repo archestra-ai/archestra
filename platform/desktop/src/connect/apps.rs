@@ -416,7 +416,9 @@ fn same_folder(one: &std::path::Path, other: &std::path::Path) -> bool {
 
 /// The version of app `id` on this computer, from `<command> --version`:
 /// the first `major.minor.patch` it prints. `None`: the app has no
-/// command, it is not on `PATH`, or it printed no version.
+/// command, it is not on `PATH`, or it printed no version in time. The tray
+/// icon asks for it on the thread of its checks, which a command that hangs
+/// must not hold.
 pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Option<String> {
     let command = find(id)?.command?;
     let command_env = super::command::CommandEnv {
@@ -427,7 +429,12 @@ pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Op
     };
     let program = runner.find(command, &command_env)?;
     let output = runner
-        .run(&program, &["--version".to_owned()], &command_env)
+        .run_within(
+            &program,
+            &["--version".to_owned()],
+            &command_env,
+            super::status::CHECK_LIMIT,
+        )
         .ok()
         .filter(|output| output.success)?;
     first_version(&output.output)

@@ -7,6 +7,7 @@ import {
   useSetSettingsAction,
   useSetSettingsPageHeader,
 } from "@/app/settings/layout";
+import type { ProfileLabelsRef } from "@/components/agent-labels";
 import { ClientRedirect } from "@/components/client-redirect";
 import { PageBackLink } from "@/components/page-back-link";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -29,6 +30,7 @@ import { allPermissionRows, countGranted } from "./permission-list-model.ee";
 import {
   type RoleFormValues,
   RoleIdentitySection,
+  RoleLabelsSection,
   RolePermissionsSection,
 } from "./role-form.ee";
 
@@ -48,15 +50,17 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
   const fromList = useSearchParams().get("from") === "list";
   const returnHref = fromList ? "/settings/roles" : `/settings/roles/${roleId}`;
   const form = useForm<RoleFormValues>({
-    defaultValues: { name: "", description: "", permission: {} },
+    defaultValues: { name: "", description: "", permission: {}, labels: [] },
     values: role
       ? {
           name: role.name,
           description: role.description ?? "",
           permission: role.permission,
+          labels: role.labels.map(({ key, value }) => ({ key, value })),
         }
       : undefined,
   });
+  const labelsRef = useRef<ProfileLabelsRef>(null);
   const isDirty = form.formState.isDirty;
   const selected = countGranted(form.watch("permission"), allPermissionRows);
 
@@ -125,6 +129,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
           name: values.name.trim(),
           description: values.description.trim() || undefined,
           permission: values.permission,
+          labels: labelsRef.current?.saveUnsavedLabel() ?? values.labels,
         },
       } as Parameters<typeof updateMutation.mutate>[0],
       {
@@ -164,6 +169,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
         <SettingsSectionGroup>
           <RoleIdentitySection form={form} />
           <RolePermissionsSection form={form} grantable={grantable ?? {}} />
+          <RoleLabelsSection ref={labelsRef} form={form} />
         </SettingsSectionGroup>
         <WizardFooter>
           <span className="text-xs text-muted-foreground">

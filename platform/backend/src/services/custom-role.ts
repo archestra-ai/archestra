@@ -5,12 +5,21 @@ import {
   PermissionsSchema,
 } from "@archestra/shared";
 import { z } from "zod";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { syncSystemRoleForRoleHolders } from "@/auth/system-role-sync";
 import { getPermissionsForUserContext } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
+import { OrganizationRoleLabelModel } from "@/models/entity-labels";
 import OrganizationRoleModel from "@/models/organization-role";
-import { ApiError, type OrganizationRole } from "@/types";
+import {
+  ApiError,
+  LabelWithDetailsSchema,
+  type OrganizationRole,
+} from "@/types";
 
 /**
  * Custom role writes, for the REST routes and the built-in tools alike: the
@@ -32,16 +41,23 @@ const RoleDescriptionSchema = z
   .optional()
   .transform((value) => (value ? value : undefined));
 
+const RoleLabelsSchema = z
+  .array(LabelWithDetailsSchema)
+  .optional()
+  .describe("Key/value labels for the role. Given, they replace its labels.");
+
 export const CreateRoleInputSchema = z.object({
   name: RoleNameSchema,
   description: RoleDescriptionSchema,
   permission: PermissionsSchema,
+  labels: RoleLabelsSchema,
 });
 
 export const UpdateRoleInputSchema = z.object({
   name: RoleNameSchema.optional(),
   description: RoleDescriptionSchema,
   permission: PermissionsSchema.optional(),
+  labels: RoleLabelsSchema,
 });
 
 /** Who is asking: permissions are resolved for this user in this organization. */
@@ -54,10 +70,16 @@ export async function createRole(params: {
   input: z.infer<typeof CreateRoleInputSchema>;
 }) {
   assertCustomRolesLicensed();
-  const { name, description, permission } = params.input;
+  const { name, description, permission, labels } = params.input;
   const { organizationId } = params.caller;
 
   await assertCallerHoldsPermissions(params.caller, permission);
+  await assertLabelsWritable({
+    organizationId,
+    kind: "role",
+    currentIds: [],
+    nextLabels: labels,
+  });
   const roleIdentifier = generateRoleIdentifier(name);
   await assertRoleIdentifierIsFree(roleIdentifier, organizationId);
 
@@ -79,8 +101,11 @@ export async function createRole(params: {
     created.role,
   );
 
+  if (labels?.length)
+    await OrganizationRoleLabelModel.syncLabels(created.id, labels);
+
   logger.info({ roleId: created.id }, "Role created successfully");
-  return normalizeRoleResponse(created);
+  return withLabels(normalizeRoleResponse(created));
 }
 
 export async function updateRole(params: {
@@ -90,7 +115,7 @@ export async function updateRole(params: {
 }) {
   assertCustomRolesLicensed();
   const { roleId } = params;
-  const { name, description, permission } = params.input;
+  const { name, description, permission, labels } = params.input;
   const { organizationId } = params.caller;
 
   // Cannot update built-in (predefined or fixed) roles
@@ -105,6 +130,13 @@ export async function updateRole(params: {
   if (!existingRole) {
     throw new ApiError(404, "Role not found");
   }
+  await assertNotManaged({ organizationId, kind: "role", ids: [roleId] });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "role",
+    currentIds: [roleId],
+    nextLabels: labels,
+  });
 
   if (permission) {
     await assertCallerHoldsPermissions(params.caller, permission);
@@ -120,6 +152,8 @@ export async function updateRole(params: {
   if (!updated) {
     throw new ApiError(404, "Role not found");
   }
+  if (labels !== undefined)
+    await OrganizationRoleLabelModel.syncLabels(updated.id, labels);
 
   OrganizationRoleModel.invalidatePermissionsCacheForRole(
     organizationId,
@@ -133,7 +167,7 @@ export async function updateRole(params: {
     await syncSystemRoleForRoleHolders(updated.role, organizationId);
   }
 
-  return normalizeRoleResponse(updated);
+  return withLabels(normalizeRoleResponse(updated));
 }
 
 /** The role named by `roleId`, or 404. */
@@ -151,11 +185,15 @@ async function findRoleToDelete(params: {
   return role;
 }
 
-/** Refuses a role that cannot be deleted, such as one somebody still holds. */
+/**
+ * Refuses a role that cannot be deleted: one managed as code, or one somebody
+ * still holds.
+ */
 export async function assertRoleCanBeDeleted(
   role: OrganizationRole,
   organizationId: string,
 ): Promise<void> {
+  await assertNotManaged({ organizationId, kind: "role", ids: [role.id] });
   const check = await OrganizationRoleModel.canDelete(role.id, organizationId);
   if (!check.canDelete) {
     throw new ApiError(400, check.reason || "Cannot delete role");
@@ -316,6 +354,13 @@ function normalizeRoleResponse(roleData: {
     createdAt: toDate(roleData.createdAt),
     updatedAt: roleData.updatedAt ? toDate(roleData.updatedAt) : null,
     predefined: false,
+  };
+}
+
+async function withLabels<T extends { id: string }>(role: T) {
+  return {
+    ...role,
+    labels: await OrganizationRoleLabelModel.getLabelsFor(role.id),
   };
 }
 

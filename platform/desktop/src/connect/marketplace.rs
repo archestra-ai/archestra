@@ -95,11 +95,19 @@ pub(crate) fn apply(
             plugins,
         }
     });
+    // git gives the credential of the clone URL to no credential helper of
+    // the user, also when Claude Code updates the marketplace by itself.
+    let no_helper = super::git_credentials::settle(
+        &marketplace.clone_url,
+        old.map_or(&[], |old| old.no_helper.as_slice()),
+        cx,
+    );
     let before = MarketplaceEntry {
         name: name.clone(),
         was_present: state == State::Matching || old.is_some(),
         claude_config_dir: config_dir.clone(),
         restore,
+        no_helper: no_helper.writes.iter().cloned().collect(),
     };
     let entry = MarketplaceEntry {
         // Registered by an earlier setup that no receipt keeps: the setup's.
@@ -108,6 +116,7 @@ pub(crate) fn apply(
             |old| old.was_present,
         ),
         restore: None,
+        no_helper: no_helper.kept.clone(),
         ..before.clone()
     };
     let mut entries = vec![journal_entry(
@@ -116,6 +125,7 @@ pub(crate) fn apply(
         Undo::ClaudeCodeMarketplace(entry),
     )];
     record(&entries)?;
+    no_helper.write(name, cx)?;
 
     let failure = |reason: String| {
         StepError::Failed(format!(
@@ -261,6 +271,7 @@ pub(crate) fn holds(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
 /// there before is left registered; when the run replaced its source, the
 /// earlier source is registered again.
 pub(crate) fn undo(entry: &MarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
+    super::git_credentials::give_back(&entry.no_helper, cx);
     if let Some(restore) = &entry.restore {
         return register_again(entry, restore, cx);
     }

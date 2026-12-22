@@ -5,22 +5,41 @@
 //! that worked to the credential helpers of the user: on macOS the git of
 //! Xcode has `osxkeychain`, which writes it to the Keychain (and asks for a
 //! keychain where there is none, as in a home of its own). The URL already
-//! holds the credential, so the program keeps it out of every helper:
+//! holds the credential, so the program keeps it out of every helper.
 //!
-//! [`without_credential_store`]: the command that clones gets the setting
-//! `credential.helper` empty, which clears the list of helpers for each git
-//! that it runs. Each command of the program that makes a client clone or
-//! fetch the marketplace gets it: the registration of a connect, the
-//! registration that a rollback makes again, and the refresh after the
-//! client exits ([`keep_from_credential_store`]).
+//! Two settings do it, both the empty `credential.helper`, which clears
+//! the list of helpers:
 //!
-//! It does not reach what the client runs by itself: a setup turns on the
-//! automatic update of the marketplace, and Claude Code then fetches it at
-//! launch with the helpers of the user.
+//! - In the environment of each command of the program that makes a client
+//!   clone or fetch the marketplace ([`without_credential_store`]): the
+//!   registration of a connect, the registration that a rollback makes
+//!   again, and the refresh after the client exits
+//!   ([`keep_from_credential_store`]). It reaches only the git that those
+//!   commands start.
+//! - In the git config of the user, for the address of the marketplace only
+//!   (`credential.<address>.helper`, [`settle`]). It reaches what a client
+//!   runs by itself: a setup turns on the automatic update of the
+//!   marketplace, and Claude Code then checks it in the background of each
+//!   session with the helpers of the user. A connect writes it through
+//!   `git config --global`, and the undo of the marketplace takes it out
+//!   again ([`give_back`]).
+//!
+//! The setting of the config is the user's to change: a value that is
+//! there is left as it is, and an undo takes out only the value that a
+//! setup wrote, when it is still as written and no other connected app has
+//! a marketplace at the address. git reads its config in order, so a
+//! helper that the user adds after the setting gets the credential again.
 
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::command::CommandEnv;
+use super::command::{CommandEnv, CommandOutput, CommandRunner};
+use super::edit::StepError;
+use super::progress::Line;
+use super::receipt;
+use super::steps::StepCx;
+use super::undo::{NoHelper, UndoCx};
 
 /// The environment of a command that runs git for a client: `env`, and an
 /// empty `credential.helper` for each git it starts. The setting goes after
@@ -70,9 +89,702 @@ fn after_settings(env: &CommandEnv, inherited_count: Option<&str>) -> CommandEnv
     env
 }
 
+/// The address of a marketplace, as the setting names it: the clone URL
+/// with no user part, query or fragment. `None`: the URL is not one of
+/// `http` or `https` with a host, or it carries no credential, so git has
+/// none of it to hand on.
+pub(crate) fn address(clone_url: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(clone_url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    if url.username().is_empty() && url.password().is_none() {
+        return None;
+    }
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
+fn key(address: &str) -> String {
+    format!("credential.{address}.helper")
+}
+
+/// What the git config of the user holds for a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Nothing,
+    /// One empty value: the setting.
+    Setting,
+    /// Other values: a helper of the user for the address.
+    Other,
+}
+
+/// The git of the user, for its global config.
+struct Git<'a> {
+    runner: &'a dyn CommandRunner,
+    program: PathBuf,
+    env: &'a CommandEnv,
+}
+
+impl<'a> Git<'a> {
+    fn find(runner: &'a dyn CommandRunner, env: &'a CommandEnv) -> Option<Self> {
+        runner.find("git", env).map(|program| Self {
+            runner,
+            program,
+            env,
+        })
+    }
+
+    /// `git config --global` with `args`.
+    fn config(&self, args: &[&str]) -> Option<CommandOutput> {
+        let args: Vec<String> = ["config", "--global"]
+            .iter()
+            .chain(args)
+            .map(|arg| (*arg).to_owned())
+            .collect();
+        self.runner.run(&self.program, &args, self.env).ok()
+    }
+
+    /// `None`: git did not say. Any answer but the three that git gives is
+    /// taken as none, so that nothing is changed on it.
+    fn held(&self, key: &str) -> Option<Held> {
+        let answer = self.config(&["--get-all", key])?;
+        match (answer.code, answer.output.as_str()) {
+            (Some(1), "") => Some(Held::Nothing),
+            (Some(0), "\n" | "\r\n") => Some(Held::Setting),
+            (Some(0), values) if !values.trim().is_empty() => Some(Held::Other),
+            _ => None,
+        }
+    }
+
+    fn set(&self, key: &str) -> bool {
+        self.config(&[key, ""]).is_some_and(|answer| answer.success)
+    }
+
+    fn unset(&self, key: &str) -> bool {
+        self.config(&["--unset-all", key])
+            .is_some_and(|answer| answer.success)
+    }
+}
+
+/// What a connect does about the setting of one marketplace.
+pub(crate) struct Settled<'a> {
+    git: Option<Git<'a>>,
+    /// For the receipt: the settings of the setup, those of its earlier
+    /// runs first.
+    pub kept: Vec<NoHelper>,
+    /// The setting that this run writes: a rollback takes it out.
+    pub writes: Option<NoHelper>,
+}
+
+/// Looks at the git config of the user for the marketplace of `clone_url`,
+/// and changes nothing. `old`: the settings in the old receipt's entry.
+pub(crate) fn settle<'a>(clone_url: &str, old: &[NoHelper], cx: &'a StepCx<'_>) -> Settled<'a> {
+    settle_with(clone_url, old, cx.runner, cx.command_env, &|address| {
+        cx.paths
+            .home()
+            .map(|home| of_other_apps(address, home, &cx.app.client_id))
+            .unwrap_or_default()
+    })
+}
+
+fn settle_with<'a>(
+    clone_url: &str,
+    old: &[NoHelper],
+    runner: &'a dyn CommandRunner,
+    env: &'a CommandEnv,
+    others: &dyn Fn(&str) -> Others,
+) -> Settled<'a> {
+    let mut settled = Settled {
+        git: None,
+        kept: old.to_vec(),
+        writes: None,
+    };
+    let Some(address) = address(clone_url) else {
+        return settled;
+    };
+    let Some(git) = Git::find(runner, env) else {
+        return settled;
+    };
+    let known = settled
+        .kept
+        .iter()
+        .position(|setting| setting.address == address);
+    match (git.held(&key(&address)), known) {
+        (Some(Held::Nothing), _) => {
+            let setting = NoHelper {
+                address,
+                was_present: false,
+                file: file_to_make(env),
+            };
+            match known {
+                Some(index) => settled.kept[index] = setting.clone(),
+                None => settled.kept.push(setting.clone()),
+            }
+            settled.writes = Some(setting);
+            settled.git = Some(git);
+        }
+        // In place at the first run of this app: the setting of another
+        // connected app, or else the user's own.
+        (Some(Held::Setting), None) => {
+            let written = others(&address)
+                .settings
+                .into_iter()
+                .find(|setting| !setting.was_present);
+            settled.kept.push(NoHelper {
+                address,
+                was_present: written.is_none(),
+                file: written.and_then(|setting| setting.file),
+            });
+        }
+        (Some(Held::Other), None) => settled.kept.push(NoHelper {
+            address,
+            was_present: true,
+            file: None,
+        }),
+        // The old receipt says whose it is, or git did not say.
+        _ => {}
+    }
+    settled
+}
+
+impl Settled<'_> {
+    /// Writes the setting, when the config has none. A git that does not
+    /// take it is no failure of the step: the setting of the program's own
+    /// commands stays.
+    pub(crate) fn write(&self, name: &str, cx: &StepCx<'_>) -> Result<(), StepError> {
+        if self.git.is_none() || self.writes.is_none() {
+            return Ok(());
+        }
+        (cx.edit.before_change)()?;
+        if self.set() {
+            cx.progress.line(Line::Ok(format!(
+                "Set your git config to keep the credential of the \"{name}\" marketplace out of git's credential helpers."
+            )));
+        } else {
+            tracing::info!(
+                marketplace = name,
+                "git did not take the setting that keeps the credential from its helpers"
+            );
+        }
+        Ok(())
+    }
+
+    /// `false`: git did not take the setting, or there is none to write.
+    fn set(&self) -> bool {
+        match (&self.git, &self.writes) {
+            (Some(git), Some(setting)) => git.set(&key(&setting.address)),
+            _ => false,
+        }
+    }
+}
+
+/// The undo: takes out each setting that the setup wrote, when the config
+/// still has it as written and no other connected app has a marketplace at
+/// its address. The config file goes with it when the setup made it and
+/// nothing is left in it.
+pub(crate) fn give_back(settings: &[NoHelper], cx: &UndoCx<'_>) {
+    give_back_with(settings, cx.runner, cx.command_env, &|address| {
+        cx.paths
+            .home()
+            .is_none_or(|home| of_other_apps(address, home, cx.client_id).in_use())
+    });
+}
+
+fn give_back_with(
+    settings: &[NoHelper],
+    runner: &dyn CommandRunner,
+    env: &CommandEnv,
+    in_use: &dyn Fn(&str) -> bool,
+) {
+    let written = || settings.iter().filter(|setting| !setting.was_present);
+    if written().next().is_none() {
+        return;
+    }
+    let Some(git) = Git::find(runner, env) else {
+        return;
+    };
+    for setting in written() {
+        let key = key(&setting.address);
+        if in_use(&setting.address) || git.held(&key) != Some(Held::Setting) || !git.unset(&key) {
+            continue;
+        }
+        if let Some(file) = &setting.file
+            && std::fs::read_to_string(file).is_ok_and(|text| text.trim().is_empty())
+        {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// What the receipts of the other connected apps have for an address.
+#[derive(Debug, Default)]
+struct Others {
+    settings: Vec<NoHelper>,
+    /// A receipt could not be read: what it has is not known.
+    unread: bool,
+}
+
+impl Others {
+    fn in_use(&self) -> bool {
+        self.unread || !self.settings.is_empty()
+    }
+}
+
+fn of_other_apps(address: &str, home: &Path, client_id: &str) -> Others {
+    let mut others = Others::default();
+    let Ok(receipts) = std::fs::read_dir(crate::layout::connections_dir(home)) else {
+        return others;
+    };
+    for file in receipts.flatten().map(|file| file.path()) {
+        let app = file.file_stem().and_then(|stem| stem.to_str());
+        let Some(app) = app.filter(|app| {
+            *app != client_id
+                && file
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+        }) else {
+            continue;
+        };
+        match receipt::load(home, app) {
+            Ok(Some(receipt)) => others.settings.extend(
+                receipt
+                    .undo
+                    .iter()
+                    .flat_map(|entry| entry.no_helper())
+                    .filter(|setting| setting.address == address)
+                    .cloned(),
+            ),
+            Ok(None) => {}
+            Err(_) => others.unread = true,
+        }
+    }
+    others
+}
+
+/// The file that `git config --global` makes for a first setting, by the
+/// rule of git-config(1): the one that `GIT_CONFIG_GLOBAL` names, else
+/// `~/.gitconfig`, unless that is missing and the file of the XDG folder is
+/// there. `None`: the file that git writes to is there.
+fn file_to_make(env: &CommandEnv) -> Option<PathBuf> {
+    let missing = |file: PathBuf| (file.is_absolute() && !file.exists()).then_some(file);
+    if let Some(file) = variable(env, "GIT_CONFIG_GLOBAL") {
+        return missing(PathBuf::from(file));
+    }
+    let home = home_of_git(env)?;
+    let xdg = variable(env, "XDG_CONFIG_HOME")
+        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .join("git")
+        .join("config");
+    if xdg.exists() {
+        return None;
+    }
+    missing(home.join(".gitconfig"))
+}
+
+/// The home folder as git finds it. Git for Windows takes `HOME`, else
+/// `HOMEDRIVE` with `HOMEPATH` when that folder is there, else
+/// `USERPROFILE`.
+fn home_of_git(env: &CommandEnv) -> Option<PathBuf> {
+    if let Some(home) = variable(env, "HOME") {
+        return Some(PathBuf::from(home));
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    if let (Some(drive), Some(path)) = (variable(env, "HOMEDRIVE"), variable(env, "HOMEPATH")) {
+        let mut home = drive;
+        home.push(path);
+        let home = PathBuf::from(home);
+        if home.is_dir() {
+            return Some(home);
+        }
+    }
+    variable(env, "USERPROFILE").map(PathBuf::from)
+}
+
+/// A variable as a command with `env` gets it: its own, else that of this
+/// process. An empty value counts as not set.
+fn variable(env: &CommandEnv, name: &str) -> Option<OsString> {
+    let own = env.set.iter().rev().find(|(set, _)| set == name);
+    let value = match own {
+        Some((_, value)) => Some(value.clone()),
+        None if env.remove.iter().any(|removed| removed == name) => None,
+        None => std::env::var_os(name),
+    };
+    value.filter(|value| !value.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::connect::command::SystemRunner;
+
+    const URL: &str = "https://token:archestra_mkt_secret@archestra.example/skills/marketplace.git";
+    const ADDRESS: &str = "https://archestra.example/skills/marketplace.git";
+
+    #[test]
+    fn the_address_is_the_url_with_no_credential() {
+        assert_eq!(address(URL).as_deref(), Some(ADDRESS));
+        assert_eq!(
+            address("http://token:s@localhost:3000/skills/marketplace.git?a=b#c").as_deref(),
+            Some("http://localhost:3000/skills/marketplace.git")
+        );
+        // No credential in the URL (a share link has its token in the
+        // path): git has none to hand to a helper.
+        assert_eq!(
+            address("https://archestra.example/skills/m/t/repo.git"),
+            None
+        );
+        assert_eq!(address("ssh://git@archestra.example/skills.git"), None);
+        assert_eq!(address("not a url"), None);
+    }
+
+    /// A home folder of its own for a real git: the config of the user is
+    /// `.gitconfig` in it, and no config of the computer counts.
+    struct Home {
+        dir: tempfile::TempDir,
+        env: CommandEnv,
+    }
+
+    impl Home {
+        /// `None`: no git on this computer.
+        fn new() -> Option<Self> {
+            let dir = tempfile::tempdir().expect("folder");
+            let env = CommandEnv {
+                path: std::env::var_os("PATH"),
+                pathext: std::env::var_os("PATHEXT"),
+                set: vec![
+                    ("HOME".to_owned(), dir.path().into()),
+                    ("GIT_CONFIG_NOSYSTEM".to_owned(), "1".into()),
+                ],
+                remove: vec![
+                    "GIT_CONFIG_GLOBAL".to_owned(),
+                    "XDG_CONFIG_HOME".to_owned(),
+                    "GIT_CONFIG_COUNT".to_owned(),
+                ],
+            };
+            SystemRunner.find("git", &env)?;
+            Some(Self { dir, env })
+        }
+
+        fn config(&self) -> PathBuf {
+            self.dir.path().join(".gitconfig")
+        }
+
+        fn text(&self) -> Option<String> {
+            std::fs::read_to_string(self.config()).ok()
+        }
+
+        fn held(&self) -> Option<Held> {
+            Git::find(&SystemRunner, &self.env)?.held(&key(ADDRESS))
+        }
+
+        fn settle(&self, old: &[NoHelper], others: &dyn Fn(&str) -> Others) -> Settled<'_> {
+            settle_with(URL, old, &SystemRunner, &self.env, others)
+        }
+
+        fn give_back(&self, settings: &[NoHelper], in_use: bool) {
+            give_back_with(settings, &SystemRunner, &self.env, &|_| in_use);
+        }
+    }
+
+    fn no_others(_: &str) -> Others {
+        Others::default()
+    }
+
+    fn written(file: Option<PathBuf>) -> NoHelper {
+        NoHelper {
+            address: ADDRESS.to_owned(),
+            was_present: false,
+            file,
+        }
+    }
+
+    #[test]
+    fn a_connect_writes_the_setting_and_the_undo_takes_it_and_its_file_out() {
+        let Some(home) = Home::new() else { return };
+        let settled = home.settle(&[], &no_others);
+        // The config file is not there: the setup makes it.
+        let setting = written(Some(home.config()));
+        assert_eq!(settled.writes, Some(setting.clone()));
+        assert_eq!(settled.kept, std::slice::from_ref(&setting));
+        assert_eq!(home.text(), None, "the look changes nothing");
+        assert!(settled.set());
+        assert_eq!(home.held(), Some(Held::Setting));
+
+        // A connect again: the old receipt says that the setting is the
+        // setup's, and nothing is written.
+        let again = home.settle(&settled.kept, &no_others);
+        assert_eq!(again.writes, None);
+        assert_eq!(again.kept, std::slice::from_ref(&setting));
+
+        home.give_back(&settled.kept, false);
+        assert!(!home.config().exists());
+    }
+
+    #[test]
+    fn what_the_user_has_in_the_config_stays() {
+        let Some(home) = Home::new() else { return };
+        std::fs::write(home.config(), "[user]\n\tname = Ada\n").expect("config");
+        let settled = home.settle(&[], &no_others);
+        // The file is the user's: the undo does not delete it.
+        assert_eq!(settled.writes, Some(written(None)));
+        assert!(settled.set());
+        home.give_back(&settled.kept, false);
+        assert_eq!(home.text().as_deref(), Some("[user]\n\tname = Ada\n"));
+    }
+
+    #[test]
+    fn a_setting_of_the_user_is_not_the_setup_s() {
+        let Some(home) = Home::new() else { return };
+        for (own, held) in [("", Held::Setting), ("store", Held::Other)] {
+            let text = format!("[credential \"{ADDRESS}\"]\n\thelper = {own}\n");
+            std::fs::write(home.config(), &text).expect("config");
+            let settled = home.settle(&[], &no_others);
+            assert_eq!(settled.writes, None);
+            assert_eq!(
+                settled.kept,
+                [NoHelper {
+                    address: ADDRESS.to_owned(),
+                    was_present: true,
+                    file: None,
+                }]
+            );
+            home.give_back(&settled.kept, false);
+            assert_eq!(home.held(), Some(held));
+            assert_eq!(home.text(), Some(text));
+        }
+    }
+
+    #[test]
+    fn the_setting_stays_while_another_app_has_the_marketplace() {
+        let Some(home) = Home::new() else { return };
+        let first = home.settle(&[], &no_others);
+        assert!(first.set());
+        // The second app finds the setting of the first: it is a setup's,
+        // not the user's, and so is the file.
+        let second = home.settle(&[], &|_| Others {
+            settings: first.kept.clone(),
+            unread: false,
+        });
+        assert_eq!(second.writes, None);
+        assert_eq!(second.kept, first.kept);
+
+        home.give_back(&first.kept, true);
+        assert_eq!(home.held(), Some(Held::Setting));
+        home.give_back(&second.kept, false);
+        assert!(!home.config().exists());
+    }
+
+    #[test]
+    fn a_setting_changed_since_is_left_as_it_is() {
+        let Some(home) = Home::new() else { return };
+        let settled = home.settle(&[], &no_others);
+        assert!(settled.set());
+        let text = format!("[credential \"{ADDRESS}\"]\n\thelper = \n\thelper = store\n");
+        std::fs::write(home.config(), &text).expect("config");
+        home.give_back(&settled.kept, false);
+        assert_eq!(home.text(), Some(text));
+        // A setting that the user took out: written again by the next run.
+        std::fs::remove_file(home.config()).expect("remove");
+        let again = home.settle(&settled.kept, &no_others);
+        assert_eq!(again.writes, Some(written(Some(home.config()))));
+        assert_eq!(again.kept.len(), 1);
+    }
+
+    /// The setting of an address that the marketplace had before stays in
+    /// the receipt, so that a disconnect takes it out too.
+    #[test]
+    fn an_earlier_address_of_the_marketplace_is_kept_for_the_undo() {
+        let Some(home) = Home::new() else { return };
+        let earlier = NoHelper {
+            address: "http://localhost:3000/skills/marketplace.git".to_owned(),
+            was_present: false,
+            file: None,
+        };
+        let settled = home.settle(std::slice::from_ref(&earlier), &no_others);
+        assert_eq!(settled.kept, [earlier, written(Some(home.config()))]);
+    }
+
+    /// git itself: with the setting, a credential of the marketplace that
+    /// worked goes to no helper, and one of another address still does.
+    #[cfg(unix)]
+    #[test]
+    fn git_hands_the_credential_of_the_address_to_no_helper() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let Some(home) = Home::new() else { return };
+        let log = home.dir.path().join("log");
+        let helper = home.dir.path().join("helper");
+        std::fs::write(
+            &helper,
+            format!(
+                "#!/bin/sh\necho \"$1\" >> '{}'\ncat > /dev/null\n",
+                log.display()
+            ),
+        )
+        .expect("helper");
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        std::fs::write(
+            home.config(),
+            format!("[credential]\n\thelper = {}\n", helper.display()),
+        )
+        .expect("config");
+        assert!(home.settle(&[], &no_others).set());
+        let approve = |url: &str| {
+            let mut git = Command::new("git");
+            git.args(["credential", "approve"])
+                .env("HOME", home.dir.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env_remove("GIT_CONFIG_GLOBAL")
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("GIT_CONFIG_COUNT")
+                .stdin(std::process::Stdio::piped());
+            let mut child = git.spawn().expect("git");
+            let mut stdin = child.stdin.take().expect("stdin");
+            writeln!(stdin, "url={url}\n").expect("write");
+            drop(stdin);
+            assert!(child.wait().expect("wait").success());
+        };
+        approve(URL);
+        assert!(!log.exists(), "the helper got the marketplace credential");
+        approve("https://user:password@archestra.example/other/repo.git");
+        assert_eq!(std::fs::read_to_string(&log).expect("log"), "store\n");
+    }
+
+    /// A program that is not git (the stand-in of a test, a wrapper that
+    /// fails): any answer but git's own changes nothing.
+    #[test]
+    fn an_answer_that_is_not_git_s_changes_nothing() {
+        struct Says(Option<i32>, &'static str);
+        impl CommandRunner for Says {
+            fn find(&self, name: &str, _env: &CommandEnv) -> Option<PathBuf> {
+                Some(PathBuf::from(name))
+            }
+            fn run(
+                &self,
+                _program: &Path,
+                _args: &[String],
+                _env: &CommandEnv,
+            ) -> std::io::Result<CommandOutput> {
+                Ok(CommandOutput {
+                    success: self.0 == Some(0),
+                    code: self.0,
+                    output: self.1.to_owned(),
+                })
+            }
+        }
+        let env = CommandEnv::default();
+        for says in [
+            Says(Some(0), ""),
+            Says(Some(1), "error: no such section\n"),
+            Says(Some(128), "fatal: bad config line 1\n"),
+            Says(None, ""),
+            Says(Some(0), "\n\n"),
+        ] {
+            let settled = settle_with(URL, &[], &says, &env, &no_others);
+            assert_eq!(settled.writes, None);
+            assert!(settled.kept.is_empty());
+            give_back_with(&[written(None)], &says, &env, &|_| false);
+        }
+    }
+
+    #[test]
+    fn the_receipts_of_the_other_apps_say_who_has_the_address() {
+        use crate::connect::paths::Paths;
+        use crate::connect::receipt::{RECEIPT_FORMAT, Receipt};
+        use crate::connect::undo::{CodexMarketplaceEntry, Undo, UndoEntry};
+
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let save = |client_id: &str, address: &str| {
+            Receipt {
+                format: RECEIPT_FORMAT,
+                client_id: client_id.to_owned(),
+                deployment_id: None,
+                base_url: "https://archestra.example".to_owned(),
+                setup_id: "s".to_owned(),
+                revision: 1,
+                connected_at: "2026-12-22T12:00:00Z".to_owned(),
+                program_version: "1.0.0".to_owned(),
+                paths: Paths::default(),
+                undo: vec![UndoEntry {
+                    step_id: "marketplace".to_owned(),
+                    part: None,
+                    undo: Undo::CodexMarketplace(CodexMarketplaceEntry {
+                        name: "skills".to_owned(),
+                        was_present: false,
+                        codex_home: home.join(".codex"),
+                        restore: None,
+                        no_helper: vec![NoHelper {
+                            address: address.to_owned(),
+                            was_present: false,
+                            file: None,
+                        }],
+                    }),
+                }],
+                revoke_token: "t".to_owned(),
+                parts: Vec::new(),
+                sign_in: None,
+                off: Vec::new(),
+            }
+            .save(home)
+            .expect("receipt");
+        };
+        assert!(!of_other_apps(ADDRESS, home, "claude-code").in_use());
+        save("claude-code", ADDRESS);
+        save("codex", ADDRESS);
+        save("chatgpt", "https://other.example/skills/marketplace.git");
+        // The app's own receipt and a marketplace elsewhere do not count.
+        assert_eq!(
+            of_other_apps(ADDRESS, home, "claude-code").settings.len(),
+            1
+        );
+        assert!(of_other_apps(ADDRESS, home, "claude-code").in_use());
+        assert!(!of_other_apps(ADDRESS, home, "codex").settings.is_empty());
+        save("codex", "https://other.example/skills/marketplace.git");
+        assert!(!of_other_apps(ADDRESS, home, "claude-code").in_use());
+        // A receipt that cannot be read may have the address: it stays.
+        let broken = crate::layout::connections_dir(home).join("cursor.json");
+        std::fs::write(broken, "{").expect("file");
+        assert!(of_other_apps(ADDRESS, home, "claude-code").in_use());
+    }
+
+    #[test]
+    fn the_file_that_git_makes_follows_the_rule_of_git() {
+        let dir = tempfile::tempdir().expect("folder");
+        let home = dir.path();
+        let env = |more: &[(&str, PathBuf)]| CommandEnv {
+            set: std::iter::once(("HOME".to_owned(), home.into()))
+                .chain(
+                    more.iter()
+                        .map(|(name, value)| ((*name).to_owned(), value.into())),
+                )
+                .collect(),
+            remove: vec!["GIT_CONFIG_GLOBAL".to_owned(), "XDG_CONFIG_HOME".to_owned()],
+            ..CommandEnv::default()
+        };
+        assert_eq!(file_to_make(&env(&[])), Some(home.join(".gitconfig")));
+        let named = home.join("named");
+        assert_eq!(
+            file_to_make(&env(&[("GIT_CONFIG_GLOBAL", named.clone())])),
+            Some(named.clone())
+        );
+        std::fs::write(&named, "").expect("file");
+        assert_eq!(file_to_make(&env(&[("GIT_CONFIG_GLOBAL", named)])), None);
+        // The file of the XDG folder is there and `.gitconfig` is not: git
+        // writes to it.
+        let xdg = home.join("xdg");
+        std::fs::create_dir_all(xdg.join("git")).expect("folder");
+        std::fs::write(xdg.join("git").join("config"), "").expect("file");
+        assert_eq!(file_to_make(&env(&[("XDG_CONFIG_HOME", xdg)])), None);
+        std::fs::write(home.join(".gitconfig"), "").expect("file");
+        assert_eq!(file_to_make(&env(&[])), None);
+    }
 
     #[test]
     fn the_command_clears_the_credential_helpers_of_git() {

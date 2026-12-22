@@ -437,6 +437,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             progress: self.engine.progress,
             command_env: &self.command_env,
             app_command: &self.app.command,
+            client_id: &self.app.client_id,
         }
     }
 }

@@ -117,6 +117,7 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
         progress: engine.progress,
         command_env: &command_env,
         app_command: &app.command,
+        client_id: &app.client_id,
     };
     let mut taken_out = 0;
     let replayed = undo::replay(

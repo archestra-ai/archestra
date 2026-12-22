@@ -127,11 +127,19 @@ pub(crate) fn apply(
         }),
         _ => None,
     };
+    // As for Claude Code: git gives the credential of the clone URL to no
+    // credential helper of the user.
+    let no_helper = super::git_credentials::settle(
+        &marketplace.clone_url,
+        old.map_or(&[], |old| old.no_helper.as_slice()),
+        cx,
+    );
     let before = CodexMarketplaceEntry {
         name: name.clone(),
         was_present: state == State::Matching || old.is_some(),
         codex_home: home.clone(),
         restore,
+        no_helper: no_helper.writes.iter().cloned().collect(),
     };
     let entry = CodexMarketplaceEntry {
         // Registered by an earlier setup that no receipt keeps: the setup's.
@@ -140,6 +148,7 @@ pub(crate) fn apply(
             |old| old.was_present,
         ),
         restore: None,
+        no_helper: no_helper.kept.clone(),
         ..before.clone()
     };
     let entries = vec![journal_entry(
@@ -148,6 +157,7 @@ pub(crate) fn apply(
         Undo::CodexMarketplace(entry),
     )];
     record(&entries)?;
+    no_helper.write(name, cx)?;
 
     let failure = |reason: String| {
         StepError::Failed(format!(
@@ -241,6 +251,7 @@ pub(crate) fn undo(
     _mode: crate::connect::undo::Mode,
     cx: &UndoCx<'_>,
 ) -> Result<Undone, StepError> {
+    super::git_credentials::give_back(&entry.no_helper, cx);
     if let Some(restore) = &entry.restore {
         return register_again(entry, restore, cx);
     }

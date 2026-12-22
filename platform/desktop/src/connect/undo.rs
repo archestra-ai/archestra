@@ -432,6 +432,24 @@ impl StoredKey {
     }
 }
 
+/// The setting in the git config of the user that keeps the credential of
+/// a marketplace from git's credential helpers
+/// ([`super::git_credentials`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoHelper {
+    /// The address of the marketplace: its clone URL with no user part. It
+    /// holds no credential.
+    pub address: String,
+    /// The setting was the user's own before the first setup: an undo
+    /// leaves it.
+    pub was_present: bool,
+    /// The config file, when it held nothing else after the setup wrote
+    /// the setting: an undo that leaves it empty deletes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+}
+
 /// Claude Code's marketplace, registered by the setup.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -445,6 +463,12 @@ pub struct MarketplaceEntry {
     /// credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<MarketplaceRestore>,
+    /// What keeps the credential of the marketplace from git's credential
+    /// helpers: one setting for each address that the marketplace had in a
+    /// run of the setup. Optional both ways: a receipt of an earlier
+    /// program has none, and an earlier program ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_helper: Vec<NoHelper>,
 }
 
 /// The sources of a marketplace that a run replaced.
@@ -478,6 +502,7 @@ impl fmt::Debug for MarketplaceEntry {
             .field("was_present", &self.was_present)
             .field("claude_config_dir", &self.claude_config_dir)
             .field("restore", &self.restore.as_ref().map(|_| "<hidden>"))
+            .field("no_helper", &self.no_helper)
             .finish()
     }
 }
@@ -493,6 +518,9 @@ pub struct CodexMarketplaceEntry {
     /// which a rollback registers again. It holds a credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore: Option<CodexMarketplaceRestore>,
+    /// As [`MarketplaceEntry::no_helper`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_helper: Vec<NoHelper>,
 }
 
 /// The source of a Codex marketplace that a run replaced.
@@ -514,6 +542,7 @@ impl fmt::Debug for CodexMarketplaceEntry {
             .field("was_present", &self.was_present)
             .field("codex_home", &self.codex_home)
             .field("restore", &self.restore.as_ref().map(|_| "<hidden>"))
+            .field("no_helper", &self.no_helper)
             .finish()
     }
 }
@@ -573,6 +602,15 @@ impl UndoEntry {
             Undo::TomlKey(e) => vec![e.file.clone()],
             Undo::TomlKeyRemoved(e) => vec![e.file.clone()],
             Undo::CodexMarketplace(e) => vec![e.codex_home.join("config.toml")],
+        }
+    }
+
+    /// The settings of git that the entry's marketplace has.
+    pub(crate) fn no_helper(&self) -> &[NoHelper] {
+        match &self.undo {
+            Undo::ClaudeCodeMarketplace(e) => &e.no_helper,
+            Undo::CodexMarketplace(e) => &e.no_helper,
+            _ => &[],
         }
     }
 
@@ -700,6 +738,8 @@ pub(crate) struct UndoCx<'a> {
     pub progress: &'a dyn Progress,
     pub command_env: &'a CommandEnv,
     pub app_command: &'a str,
+    /// The app whose setup the undo takes back.
+    pub client_id: &'a str,
 }
 
 impl UndoCx<'_> {

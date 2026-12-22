@@ -306,6 +306,41 @@ impl Computer {
         }
     }
 
+    /// Puts a real git in place of the shim, with the home folder of this
+    /// computer and no config of the real one. `false`: there is no git
+    /// here, or the tests run with a git config of their own.
+    #[cfg(unix)]
+    fn use_real_git(&self) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        // The program finds the file that git writes to by these.
+        if ["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some())
+        {
+            return false;
+        }
+        let Some(git) = find_program(
+            "git",
+            &CommandEnv {
+                path: std::env::var_os("PATH"),
+                ..CommandEnv::default()
+            },
+        ) else {
+            return false;
+        };
+        let shim = self.bin().join("git");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nGIT_CONFIG_NOSYSTEM=1 exec '{}' \"$@\"\n",
+                git.display()
+            ),
+        )
+        .expect("shim");
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        true
+    }
+
     /// The environment of a terminal on this computer. With a config
     /// folder, zsh also reads its files from another folder (`ZDOTDIR`),
     /// and Codex uses the config folder as its home (`CODEX_HOME`).
@@ -862,6 +897,151 @@ fn each_plan_connects_and_disconnects_exactly() {
 #[test]
 fn each_plan_connects_and_disconnects_exactly_with_a_config_folder() {
     connect_and_disconnect(true);
+}
+
+/// The sample plan: its marketplace has its credential in the user part of
+/// the clone URL.
+#[cfg(unix)]
+fn sample_plan() -> Plan {
+    plans()
+        .into_iter()
+        .find(|(name, _)| name == SAMPLE)
+        .expect("the sample plan")
+        .1
+}
+
+/// The setting of git for the marketplace of the sample plan.
+#[cfg(unix)]
+const SAMPLE_GIT_SETTING: &str =
+    "[credential \"https://archestra.example/v1/skills/git/archestra-skills.git\"]\n\thelper = \n";
+
+/// With a real git, a connect writes the setting that keeps the credential
+/// of the marketplace from git's credential helpers into the git config of
+/// the home folder, and a disconnect takes the setting and the file out.
+#[cfg(unix)]
+#[test]
+fn the_git_setting_of_a_marketplace_comes_and_goes_with_its_setup() {
+    let plan = sample_plan();
+    let computer = Computer::for_plan(&plan, false);
+    if !computer.use_real_git() {
+        return;
+    }
+    let config = computer.home().join(".gitconfig");
+    let before = computer.tree();
+    let run = Run::new(&computer, true);
+    let outcome = run
+        .connect(&plan)
+        .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+    assert_eq!(
+        std::fs::read_to_string(&config).expect("the git config"),
+        SAMPLE_GIT_SETTING
+    );
+    assert!(
+        run.progress.text().contains(
+            "Set your git config to keep the credential of the \"archestra-skills\" marketplace"
+        ),
+        "{}",
+        run.progress.text()
+    );
+    let receipt_key = format!(".archestra/connections/{}.json", plan.client_id);
+    let receipt = std::fs::read_to_string(computer.home().join(&receipt_key)).expect("receipt");
+    assert!(receipt.contains("\"noHelper\""), "{receipt}");
+    for secret in secrets_of(&plan) {
+        assert!(!receipt.contains(&secret), "the receipt has a secret");
+    }
+
+    // Connect again: the setting is the setup's, and nothing changes.
+    let after = computer.tree();
+    let again = run.connect(&plan).expect("connect again");
+    let mut same = again.receipt.clone();
+    same.connected_at.clone_from(&outcome.receipt.connected_at);
+    assert_eq!(same, outcome.receipt);
+    let mut now = computer.tree();
+    now.insert(receipt_key.clone(), after[&receipt_key].clone());
+    assert!(now == after, "{}", differences(&after, &now));
+
+    Run::new(&computer, false).disconnect(&plan.client_id);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// Two apps with a marketplace at one address: the setting stays until
+/// the last of them is disconnected. A config file of the user stays, with
+/// what the user has in it.
+#[cfg(unix)]
+#[test]
+fn the_git_setting_stays_until_the_last_app_of_the_address_goes() {
+    let claude = sample_plan();
+    let (_, mut codex) = plans()
+        .into_iter()
+        .find(|(name, _)| name == "codex-skills-plugins-macos.json")
+        .expect("a Codex plan");
+    let url =
+        "https://archestra:another-secret@archestra.example/v1/skills/git/archestra-skills.git";
+    let mut name = None;
+    for step in &mut codex.steps {
+        if let Action::CodexMarketplace(marketplace) = &mut step.action {
+            marketplace.clone_url = url.to_owned();
+            name = Some(marketplace.name.clone());
+        }
+    }
+    let computer = Computer::for_plan(&claude, false);
+    computer.name_marketplace(url, &name.expect("the marketplace of the Codex plan"));
+    if !computer.use_real_git() {
+        return;
+    }
+    let config = computer.home().join(".gitconfig");
+    let own = "[user]\n\tname = Ada\n";
+    std::fs::write(&config, own).expect("the config of the user");
+    let before = computer.tree();
+    let text = || std::fs::read_to_string(&config).expect("the git config");
+    let with_setting = format!("{own}{SAMPLE_GIT_SETTING}");
+
+    let run = Run::new(&computer, true);
+    for plan in [&claude, &codex] {
+        run.connect(plan)
+            .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+        assert_eq!(text(), with_setting, "{}", plan.client_id);
+    }
+    Run::new(&computer, false).disconnect(&codex.client_id);
+    assert_eq!(
+        text(),
+        with_setting,
+        "Claude Code still has the marketplace"
+    );
+    Run::new(&computer, false).disconnect(&claude.client_id);
+    assert_eq!(text(), own);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// A run that fails takes the setting of git out again with the rest.
+#[cfg(unix)]
+#[test]
+fn a_failed_run_takes_the_git_setting_out_again() {
+    let plan = sample_plan();
+    let computer = Computer::for_plan(&plan, false);
+    if !computer.use_real_git() {
+        return;
+    }
+    let before = computer.tree();
+    let mut run = Run::new(&computer, true);
+    run.options.hooks.fault = Some(Stop {
+        step: plan.steps.len() - 1,
+        at: StopAt::AfterChange,
+    });
+    let error = run.connect(&plan).expect_err("fault");
+    assert!(matches!(error, ConnectError::Failed { .. }), "{error}");
+    // The run did write it.
+    assert!(
+        run.progress
+            .text()
+            .contains("Set your git config to keep the credential"),
+        "{}",
+        run.progress.text()
+    );
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
 }
 
 #[test]

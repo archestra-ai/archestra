@@ -16,7 +16,7 @@ catalog:
   ai: ^6.0.193
   # GHSA-965c-763c-88jm and GHSA-r4xp-prcw-77qf require Better Auth 1.7.7.
   # Keep core/OAuth contexts aligned; SSO retains its OAuth-only patch below.
-  better-auth: 1.7.7
+  better-auth: 1.7.16
   "@better-auth/core": 1.7.7
   "@better-auth/oauth-provider": 1.7.7
   "@better-auth/sso": 1.6.22

@@ -604,12 +604,13 @@ struct BoundBattery {
 /// `[externals.jev]` profile names inside the battery's own credential prefix: the
 /// runtime sends that key to the jev endpoint alone.
 fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
-    let base = battery_document(battery, &battery.policy)?;
-    let target = battery
+    let (base, asks_base) = hosted_annotators(battery_document(battery, &battery.policy)?);
+    let (target, asks_target) = battery
         .target
         .as_deref()
-        .map(|target| battery_document(battery, target))
-        .transpose()?;
+        .map(|target| battery_document(battery, target).map(hosted_annotators))
+        .transpose()?
+        .unzip();
     let jev_key = target
         .iter()
         .chain([&base])
@@ -619,9 +620,20 @@ fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
                 .is_ok_and(|name| name.credential_prefix().owns(variable))
         });
     let Some(binding) = &battery.helpers else {
+        // The author's own text, unless a model annotator was rebound.
+        let text = |document: toml::Table, rebound: bool, written: &str| {
+            if rebound {
+                toml::to_string(&document).map_err(|error| error.to_string())
+            } else {
+                Ok(written.to_owned())
+            }
+        };
         return Ok(BoundBattery {
-            base: battery.policy.clone(),
-            target: battery.target.clone(),
+            base: text(base, asks_base, &battery.policy)?,
+            target: target
+                .zip(battery.target.as_deref())
+                .map(|(target, written)| text(target, asks_target == Some(true), written))
+                .transpose()?,
             token_env: jev_key.into_iter().collect(),
         });
     };
@@ -634,6 +646,26 @@ fn bind_helpers(battery: &ResolvedBattery) -> Result<BoundBattery, String> {
             .chain(jev_key)
             .collect(),
     })
+}
+
+/// A battery names `builtin = "claude-code"` for an annotator a model answers: a
+/// person's own Claude Code answers it with a local process. No such process runs
+/// here, so the deployment's annotator model answers in its place. Whether any was.
+fn hosted_annotators(mut document: toml::Table) -> (toml::Table, bool) {
+    let mut rebound = false;
+    let annotators = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("annotator"))
+        .and_then(toml::Value::as_array_mut);
+    for annotator in annotators.into_iter().flatten() {
+        if let Some(builtin) = annotator.get_mut("builtin")
+            && builtin.as_str() == Some("claude-code")
+        {
+            *builtin = toml::Value::String("archestra".to_owned());
+            rebound = true;
+        }
+    }
+    (document, rebound)
 }
 
 fn battery_document(battery: &ResolvedBattery, text: &str) -> Result<toml::Table, String> {
@@ -1438,6 +1470,31 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             ..battery()
         };
         assert!(compose(&root, &[unbound]).is_err());
+    }
+
+    #[test]
+    fn a_batterys_model_annotator_asks_the_hosts_annotator_model() {
+        let judged = |name: &str| {
+            format!(
+                "[policy]\nversion = 2\n[[policy.annotator]]\nname = '{name}'\nbuiltin = 'claude-code'\nhint = 'Judge the statement.'\nranks = ['suspicious', 'trusted']\naudiences = []\nmarks = []\neffects = []\n[[policy.tool]]\nname = 'mcp/shop/{tool}'\nannotator = '{name}'\n",
+                tool = name.replace("shop.", "")
+            )
+        };
+        let battery = ResolvedBattery {
+            entry: format!("batteries/shop@sha256-{}/appa.toml", "0".repeat(64)),
+            name: "shop".into(),
+            policy: judged("shop.report"),
+            target: Some(judged("shop.search")),
+            helpers: None,
+        };
+        let bound = bind_helpers(&battery).unwrap();
+        for text in [bound.base, bound.target.unwrap()] {
+            let document: toml::Table = toml::from_str(&text).unwrap();
+            assert_eq!(
+                policy_entries(&document, "annotator")[0]["builtin"].as_str(),
+                Some("archestra")
+            );
+        }
     }
 
     #[test]

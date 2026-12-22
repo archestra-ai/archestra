@@ -26,6 +26,7 @@ mod peer;
 mod policy;
 pub mod remedy;
 mod replay;
+mod repository_batteries;
 mod retained_refusal;
 mod sealed;
 mod session;

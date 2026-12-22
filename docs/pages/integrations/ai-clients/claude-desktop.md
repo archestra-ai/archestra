@@ -7,61 +7,99 @@ order: 2
 <!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
 <!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
 
-Claude Desktop uses a downloadable setup helper or a terminal command. The setup script supports macOS, Windows, and Linux. Linux requires Anthropic's official Desktop beta.
+A small setup helper connects Claude Desktop to Archestra. It routes Desktop's model requests through the [LLM Proxy](/docs/llm-proxy), connects your MCP Gateway, and installs the skills and plugins you pick. Setup works on macOS, Windows, and Linux; on Linux, use Anthropic's official Desktop beta.
+
+Before you start, know one thing: routing models through the LLM Proxy switches Desktop to third-party inference mode. That mode keeps its own conversation history, so your Claude.ai conversations do not show up there at first. You can [import them](#import-conversations), and you can [switch back](#revert) at any time. If you connect only the tools, Desktop stays in its normal mode.
 
 ## Requirements
 
-Install Claude Desktop. The downloadable installer uses Desktop’s built-in runtime. You do not need Node.js, Python, or Claude Code. Subscription access requires your existing Claude subscription.
+- Claude Desktop. The installer uses Desktop's built-in runtime, so you do not need Node.js, Python, or Claude Code.
+- An existing Claude subscription, unless your admin set up [API-key inference](#api-key-inference).
+- HTTPS for the MCP Gateway sign-in, also for local deployments. For development, put a trusted local HTTPS reverse proxy in front of Archestra. Inference alone also works over HTTP on `localhost` and loopback IP addresses.
+- An Anthropic proxy that forwards to Anthropic, without a Vertex AI endpoint override.
 
-MCP sign-in requires HTTPS, including local deployments. Use a trusted local HTTPS reverse proxy for development. Inference alone supports HTTP on localhost and loopback IP addresses. The Anthropic proxy must forward to Anthropic, without a Vertex AI endpoint override.
+## Set Up Claude Desktop
 
-## Setup
+Finish any active Desktop tasks first: setup closes Desktop.
 
-Connecting the LLM Proxy switches Desktop to third-party inference mode. That mode keeps its own conversation history, so your Claude.ai conversations do not appear there at first. See [Import Conversations](#import-conversations) to bring them over, and [Revert](#revert) before switching. Tools-only setup does not require third-party inference.
+1. Open **Connect** and select **Claude Desktop**. To pick another gateway or leave parts out, use **Choose what to include**.
+2. On the computer you are setting up, click **Download installer**.
+3. In Claude Desktop, open **Settings → Extensions** and install the downloaded `.mcpb` file.
+4. The setup helper opens your browser. Sign in and confirm the restart.
+5. After Desktop restarts, [sign in to the gateway](#tools-and-skills).
 
-Open **Connect** and select **Claude Desktop**. Use **Choose what to include** to pick another gateway or leave parts out. Download the installer on the computer you set up. Finish active Desktop tasks before installing, because setup closes Desktop. Click **Download installer**, then open **Settings → Extensions** in standard Claude Desktop and install the downloaded .MCPB file. The setup helper opens your browser for sign-in and restart confirmation. You can remove the helper from Desktop’s Extensions settings afterward.
+You can remove the setup helper from Desktop's Extensions settings afterward. Removing it does not revert your inference settings.
 
-The **Use terminal setup** option requires Python 3.9+ and Claude Code for subscription sign-in. It remains available for existing third-party profiles that cannot install Desktop extensions. To set up another computer, switch between the Windows and the macOS / Linux command. Terminal setup never forces Desktop to quit. On Windows, it asks you to choose **Exit** from the Claude icon in the system tray, and stops without changes if Desktop still runs after two minutes.
+What the installer does:
 
-The installer checks inference before changing your configuration. It backs up changed files, preserves manually created profiles, and restarts Desktop. Rerunning setup replaces the installer-managed connection, including its gateway, skills, and plugins. Installing from another deployment replaces the previous managed connection. If macOS rejects automatic quitting, the installer waits for you to quit from Desktop’s menu. On Windows, the setup helper also closes Desktop in the system tray, the way Windows closes apps before an update. If Desktop has not quit after about 20 seconds, the setup helper forces it to quit. You do not download or import a profile manually. Keep the download and generated command private; they contain an expiring setup ticket. Installation redeems the ticket once. The installer and the command expire after 15 minutes. Download a new installer, or click **Regenerate** for a new command.
+- It checks inference before it changes your configuration.
+- It backs up each configuration file it changes with a `.before-archestra` suffix, and leaves profiles you created yourself alone.
+- It quits and restarts Desktop. If macOS refuses to quit Desktop automatically, the installer waits for you to quit it from Desktop's menu. On Windows, it also closes Desktop in the system tray, the way Windows closes apps before an update, and forces Desktop to quit if it is still running after about 20 seconds.
+- Running setup again replaces the connection it manages, including its gateway, skills, and plugins. Installing from another Archestra deployment replaces the previous one.
 
-## Subscription Inference
+Keep the installer private: it holds a setup ticket. The ticket works once and expires after 15 minutes. If it expires, download a new installer.
 
-Subscription setup opens Claude’s browser authorization page. Its consent screen names the subscription connection “Claude Code”. The CLI does not need to be installed. Only inference access is requested. The resulting token stays on your computer. You do not copy it into Archestra. Valid existing tokens are reused when you rerun setup. Rerun setup if subscription authorization expires or is revoked.
+### Terminal Setup
 
-Model access and usage limits depend on your Anthropic account. Send a message and check **Logs → LLM Proxy** for its response and billing mode. Subscription credentials are recorded with subscription billing mode.
+Choose **Use terminal setup** if Desktop cannot install extensions, for example with an existing third-party profile. It needs Python 3.9 or newer, and Claude Code for subscription sign-in. To set up another computer, switch between the Windows and the macOS / Linux command.
 
-## API-Key Inference
+Terminal setup never forces Desktop to quit. On Windows, it asks you to choose **Exit** from the Claude icon in the system tray, and stops without changes if Desktop is still running after two minutes. Keep the command private too: it holds the same kind of setup ticket and expires after 15 minutes. Click **Regenerate** for a new one.
 
-Your admin decides which one Desktop uses. When an admin picks provider keys for Claude Desktop under **Settings → Connect Page**, setup uses a personal Archestra virtual key backed by those keys, if you hold [`llmVirtualKey:create`](/docs/reference/permissions#llmVirtualKey:create). The installer applies it without a Claude subscription sign-in. Otherwise setup uses your Claude subscription.
+## Model Access
+
+Your admin decides whether Desktop uses your Claude subscription or an API key.
+
+### Subscription Inference
+
+By default, setup uses your Claude subscription. Setup opens Claude's browser authorization page, which names the connection "Claude Code". You do not need the Claude Code CLI installed.
+
+- Setup asks only for inference access.
+- The token stays on your computer; you never copy it into Archestra.
+- Running setup again reuses a valid token. If authorization expires or is revoked, run setup again.
+
+Model access and usage limits come from your Anthropic account.
+
+### API-Key Inference
+
+When an admin picks provider keys for Claude Desktop under **Settings → Connect Page**, setup uses a personal Archestra virtual key backed by those keys instead. You need [`llmVirtualKey:create`](/docs/reference/permissions#llmVirtualKey:create). The installer applies the key without a Claude subscription sign-in.
 
 <span id="tools-and-skills"></span>
 
 ## Tools, Skills, and Plugins
 
-After Desktop restarts, open **Settings → Connectors**, select the gateway's connector, and sign in. It is named **archestra** for your personal gateway, or after the gateway you picked. In each conversation, enable it under **+ → Connectors**. After you download the installer or copy the command, **Connect** lists these steps with a starter prompt for your first conversation. A connected checkmark in Settings confirms the connection, not its selection for your conversation.
+1. After Desktop restarts, open **Settings → Connectors** and select the gateway's connector. It is named **archestra** for your personal gateway, or after the gateway you picked.
+2. Sign in.
+3. In each conversation, turn the connector on under **+ → Connectors**. A checkmark in Settings means the connector is connected, not that the conversation uses it.
+4. Ask Claude to list the gateway's tools.
 
-Ask Claude to list the gateway's tools to verify availability. When [Guardrails](/docs/agents/guardrails) are enabled, Desktop's **Code** and **Cowork** sessions need this connector enabled to receive remedy plans and approval reviews.
+After you download the installer or copy the command, **Connect** shows these steps with a starter prompt for your first conversation.
 
-The skills and [plugins](/docs/agents/plugins) selected on **Connect** install automatically after Desktop restarts, and plugins show under **Customize → Plugins**. Setup pins the selected snapshot; rerun **Connect** to install an updated snapshot.
+When [Guardrails](/docs/agents/guardrails) are on, Desktop's **Code** and **Cowork** sessions need this connector turned on to receive remedy plans and approval reviews.
 
-## Import Conversations
-
-Setup turns on **Settings → Import** in Desktop. Desktop also offers an import when you start a new chat or task. Sign in to Claude.ai there to copy your chats and projects. You can also import a Claude.ai data export, or earlier Cowork and Code sessions from this computer.
-
-Import is a one-time copy, not a sync. Rerun it any time to add newer conversations — it skips the ones already imported. New messages in an already imported conversation are not copied. Conversations you start in third-party mode stay on this computer and never appear on Claude.ai.
-
-Importing from Claude.ai needs network access to `claude.ai`, `api.anthropic.com`, and `storage.googleapis.com`. Claude.ai can refuse or delay an export — when your organization disables data export, for example.
-
-## Revert
-
-To return to standard Claude Desktop, choose Anthropic sign-in on Desktop's sign-in screen. Sign in with your original Claude account to access its conversations. Setup and import delete nothing, so your original Claude.ai history is still there. This is [Anthropic's documented return path](https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup). If your Desktop version does not expose that option, contact your administrator or Anthropic support. Organization policy can hide Claude sign-in.
-
-Keep the `Claude-3p` application data directory. Deleting it can remove conversations created in third-party mode. Removing the setup extension alone does not revert your inference settings.
-
-To use another third-party profile, select it in **Configure Third-Party Inference** and restart Desktop. To return to another deployment, run its installer again. The installer keeps `.before-archestra` backups of existing configuration files it changes. These backups do not include conversation history.
-
+The skills and [plugins](/docs/agents/plugins) you selected on **Connect** install automatically after Desktop restarts. Plugins show under **Customize → Plugins**. Setup pins the selected snapshot; set up again from **Connect** to install an updated one.
 
 ## Verify the Connection
 
-Send `Reply with connection verified.` In **Logs**, pick the **LLM Proxy** type and filter the client apps to **Claude Desktop** to review its requests. Claude Code has a separate filter. Older requests with generic Claude attribution appear as **Claude Code**.
+Send `Reply with connection verified.` In **Logs**, pick the **LLM Proxy** type and filter the client apps to **Claude Desktop**. The request shows its response and billing mode; subscription requests show subscription billing. Claude Code has a separate filter, and older requests with generic Claude attribution appear as **Claude Code**.
+
+## Import Conversations
+
+Setup turns on **Settings → Import** in Desktop. Desktop also offers an import when you start a new chat or task. You can import:
+
+- Your Claude.ai chats and projects, after you sign in to Claude.ai there.
+- A Claude.ai data export.
+- Earlier Cowork and Code sessions from this computer.
+
+Import is a one-time copy, not a sync. Run it again any time to add newer conversations; it skips the ones already imported. New messages in a conversation you already imported are not copied. Conversations you start in third-party mode stay on this computer and never appear on Claude.ai.
+
+Importing from Claude.ai needs network access to `claude.ai`, `api.anthropic.com`, and `storage.googleapis.com`. Claude.ai can refuse or delay an export, for example when your organization turns off data export.
+
+## Revert
+
+To return to standard Claude Desktop, choose Anthropic sign-in on Desktop's sign-in screen and sign in with your original Claude account. Setup and import delete nothing, so your Claude.ai history is still there. This is [Anthropic's documented return path](https://claude.com/docs/third-party/claude-desktop/installation#single-machine-setup). If your Desktop version does not show that option, or your organization's policy hides Claude sign-in, contact your administrator or Anthropic support.
+
+- Keep the `Claude-3p` application data directory. Deleting it can remove conversations you created in third-party mode.
+- Removing the setup extension alone does not revert your inference settings.
+- To use another third-party profile, select it in **Configure Third-Party Inference** and restart Desktop.
+- To return to another Archestra deployment, run its installer again.
+- The `.before-archestra` backups hold your earlier configuration files, not your conversation history.

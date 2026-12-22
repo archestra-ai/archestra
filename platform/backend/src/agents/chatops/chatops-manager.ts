@@ -129,6 +129,7 @@ import {
   CHATOPS_SUPERSEDED_RUN_SETTLE_TIMEOUT_MS,
   JIRA_THREAD_MUTE_HINT,
   SLACK_DEFAULT_CONNECTION_MODE,
+  SLACK_RUNTIME_RUN_HINT,
   SLACK_THREAD_MUTE_HINT,
   THREAD_MUTE_HINT,
 } from "./constants";
@@ -3424,11 +3425,24 @@ export class ChatOpsManager {
                         hint:
                           includeAnchor &&
                           message.metadata?.conversationType !== "personal"
-                            ? this.threadMuteHint(provider)
+                            ? SLACK_RUNTIME_RUN_HINT
                             : undefined,
                         bestEffort: true,
                       }),
                   });
+                  // The run may take hours. Once the thread links to it, the
+                  // thread stops showing an answer in progress (and its Stop
+                  // button): the run's page and later posts show progress, and
+                  // a mute cancels it. The finished run replies as usual.
+                  if (nativeConversation) {
+                    await provider
+                      .clearTypingStatus?.(
+                        message.channelId,
+                        message.threadId ?? message.messageId,
+                        message.metadata,
+                      )
+                      .catch(() => {});
+                  }
                 },
               });
               acknowledgementDelivery = acknowledgement.delivery;

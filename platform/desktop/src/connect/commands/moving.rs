@@ -341,10 +341,9 @@ pub(super) fn reconnect(
     let request = ConnectRequest {
         off,
         base_url: remote.base_url().to_owned(),
-        adopted: match &on_disk {
-            Some(_) => Vec::new(),
-            None => legacy::taken_over(id, engine.env, true, &plan),
-        },
+        // Beside a receipt there is no listed setup of before, only what an
+        // installer left in the way of this plan and no receipt holds.
+        adopted: legacy::taken_over(id, engine.env, on_disk.is_none(), &plan),
     };
     // With the plan and the lock in hand, and nothing changed yet.
     let room = match make_room(id, client.label, engine) {

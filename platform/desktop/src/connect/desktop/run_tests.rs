@@ -648,6 +648,97 @@ fn a_plan_that_only_says_what_it_needs_leaves_the_installers_setup() {
     assert_eq!(run.files(), before);
 }
 
+/// The plan that only said what its parts need left a receipt, beside the
+/// installer's setup that it did not touch. The first plan that sets
+/// something up takes the installer's setup over all the same: with a
+/// receipt that holds nothing of it, Desktop would stay on the installer's
+/// profile for good.
+#[test]
+fn the_installers_setup_is_taken_over_by_the_first_plan_that_sets_something_up() {
+    let run = Run::new();
+    run.installers_setup(PROFILE_ID);
+    run.connect_taking_over(&plan("no-grant-subscription-macos"))
+        .expect("the plan that only says what it needs");
+    assert_eq!(
+        run.json("configLibrary/_meta.json")["appliedId"],
+        PROFILE_ID
+    );
+
+    // The program is signed in now, and the setup has no LLM proxy.
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the plan with the tools");
+    let meta = run.json("configLibrary/_meta.json");
+    assert_eq!(meta.get("appliedId"), None, "{meta}");
+    assert_eq!(
+        run.json("claude_desktop_config.json"),
+        json!({ "preferences": { "theme": "dark" } })
+    );
+    assert!(run.nowhere(INSTALLER));
+    assert_eq!(
+        run.standard_json()["mcpServers"]["prod_gateway"],
+        run.local_server()
+    );
+    let parts = run.parts();
+    assert_eq!(
+        (parts[0].0.as_str(), parts[0].1.as_str()),
+        ("tools", "done"),
+        "{parts:?}"
+    );
+}
+
+/// The person had Claude Desktop in a third-party mode of their own, and
+/// the setup put its profile over it. With the LLM proxy off, the setup's
+/// profile goes after the new setup is in place, and the person's own is
+/// applied again: Desktop reads no local server there. The tools say so,
+/// by what is so at the end of the run, not while its steps ran.
+#[test]
+fn the_tools_say_what_they_need_once_desktop_is_back_in_the_persons_own_mode() {
+    let run = Run::new();
+    run.write(
+        "configLibrary/_meta.json",
+        &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
+    );
+    run.write(
+        &format!("configLibrary/{MINE}.json"),
+        &json!({ "inferenceProvider": "bedrock" }),
+    );
+    run.write(
+        "claude_desktop_config.json",
+        &json!({ "deploymentMode": "3p" }),
+    );
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&plan("all-macos")).expect("connect");
+    assert_eq!(
+        run.json("configLibrary/_meta.json")["appliedId"],
+        PROFILE_ID
+    );
+
+    run.connect(&plan("all-macos").without_parts(&[Part::Proxy]))
+        .expect("the LLM proxy off");
+    assert_eq!(run.json("configLibrary/_meta.json")["appliedId"], MINE);
+    assert_eq!(
+        run.json("claude_desktop_config.json")["deploymentMode"],
+        "3p"
+    );
+    let tools = run
+        .parts()
+        .into_iter()
+        .find(|(part, _, _)| part == "tools")
+        .expect("the tools");
+    assert_eq!(tools.1, "needs_step", "{tools:?}");
+    assert!(
+        tools
+            .2
+            .as_deref()
+            .is_some_and(|text| text.contains("third-party mode with a profile of your own")),
+        "{tools:?}"
+    );
+}
+
 /// The first installers named their profile by an address of the setup,
 /// not by the id that the setup has now. Such a profile is the installer's
 /// as much: a connect takes Desktop off it, and it goes as a whole, with

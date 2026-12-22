@@ -1023,9 +1023,22 @@ impl AppSession<'_, '_> {
         }
         plan.check(&self.app, &request.base_url)?;
         let old_receipt = receipt::load(&home, &id)?;
-        let old_entries = old_receipt
+        // The entries of the setup of before: the receipt's, and what the
+        // run takes over of a setup that no receipt holds. A receipt can be
+        // there beside such a setup: its plan set nothing up in those
+        // places (it only said what its parts need), so the receipt has no
+        // entry for them, and the first plan that does takes them over.
+        let mut old_entries = old_receipt
             .as_ref()
-            .map_or_else(|| request.adopted.clone(), |old| old.undo.clone());
+            .map_or_else(Vec::new, |old| old.undo.clone());
+        let held: Vec<Target> = old_entries.iter().map(UndoEntry::target).collect();
+        old_entries.extend(
+            request
+                .adopted
+                .iter()
+                .filter(|entry| !held.contains(&entry.target()))
+                .cloned(),
+        );
         let (earlier, swept) = self.earlier_setup(plan, old_receipt.as_ref(), &old_entries);
         let wide;
         let plan = if swept.is_empty() {
@@ -1109,10 +1122,13 @@ impl AppSession<'_, '_> {
         let applied = self.apply(plan, &run, &old_entries, &mut writer, &swept);
         // A command that failed with a warning keeps no change of this run:
         // no entry of its slot has a state to put back.
-        let warned: Vec<Warned> = (0..plan.steps.len())
-            .filter_map(|index| warned_at(plan, index, &writer, self.engine.env))
-            .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
-            .collect();
+        let warned_now = |writer: &JournalWriter<'_>| -> Vec<Warned> {
+            (0..plan.steps.len())
+                .filter_map(|index| warned_at(plan, index, writer, self.engine.env))
+                .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
+                .collect()
+        };
+        let mut warned = warned_now(&writer);
         let slots = writer.entries();
         // What the run took over of a part that is off goes with the
         // leftovers, once the new setup is in place.
@@ -1287,6 +1303,30 @@ impl AppSession<'_, '_> {
             left_alone = replayed.left_alone;
             kept = remaining_entries(&leftovers, &done);
             receipt.undo = kept.iter().chain(&entries).cloned().collect();
+            // What went can change what a part needs: with the profile of
+            // the setup of before gone, Claude Desktop can be back in a
+            // third-party mode of the person's own, where it does not read
+            // the local server that the plan wrote. The parts say what is
+            // so now, not what was so while the steps ran.
+            let late: Vec<Warned> = warned_now(&writer)
+                .into_iter()
+                .filter(|now| !warned.iter().any(|before| before.step == now.step))
+                .collect();
+            for now in &late {
+                self.say(Line::Warn(now.text.clone()));
+                if let Some(part) = now.part {
+                    self.part_event(part, PartState::NeedsStep, Some(now.text.clone()));
+                }
+            }
+            if !late.is_empty() {
+                warned.extend(late);
+                receipt.parts = part_statuses(plan, &warned)
+                    .into_iter()
+                    .filter(|status| {
+                        Part::from_name(&status.part).is_none_or(|part| !swept.contains(&part))
+                    })
+                    .collect();
+            }
             if let Err(error) = receipt.save(&home) {
                 self.say(Line::Warn(error.to_string()));
             }

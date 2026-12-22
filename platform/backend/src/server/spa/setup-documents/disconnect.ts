@@ -439,12 +439,7 @@ function claudeDesktopInstructions(
         inventory: programSteps({ target, client: "claude-desktop" }).inventory,
         remove: `### If the archestra program lists it
 
-First remove by hand what an installer of before left and the program does not know, when
-step 1 found it: the allow rules that claude-appa-permissions.json records, with that
-record, and the Cowork plugin archestra-appa-permissions. The two steps by hand below
-that name them say how. Do nothing else by hand.
-
-Then the program removes the rest. Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
+Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
 changes anything, and a command that you start can end with the app. Ask the user to
 finish active tasks, and then to run this in a terminal outside Claude Desktop (Terminal
 on macOS):
@@ -457,8 +452,14 @@ revokes this computer's setup on ${target.origin}, and opens Claude Desktop agai
 other computers stay connected. It keeps their sign-in to their Claude subscription on
 this computer for a later connect; with --forget at its end, it removes that too.
 
-That command is all that is left to do: end your report with it, and do not go on to
-step 3. The rest of this step is for a setup that the program does not list.`,
+The command removes what the program set up. An installer of before may have left more,
+which the program does not know: do not remove it now, with the program's setup still in
+place. Ask the user to send you this prompt once more when Claude Desktop is open again
+after the command. The program then lists no setup, and these instructions go by what
+is still there.
+
+That is all you do now: end your report with the command and with that request, and do
+not go on to step 3. The rest of this step is for a setup that the program does not list.`,
       }
     : null;
   return instructions({

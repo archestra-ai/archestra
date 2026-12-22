@@ -13,7 +13,7 @@
 //! A file no agent loads (a script, a config) has neither limit: only its anchors are checked.
 //!
 //! Tokens, not lines: a line is free to be as long as a paragraph, a token is not. A proposal's
-//! deletions pay for its own growth only: separate proposals become separate pull requests, so
+//! deletions pay for its own growth only (those of its other files as `freed`): separate proposals become separate pull requests, so
 //! the batch sums each proposal's positive growth, never a signed net. The batch keeps raw
 //! scalars and rounds the sum once, so small proposals cannot each round to nothing.
 
@@ -41,6 +41,8 @@ pub enum Limits {
         /// `max(B)` over the insights of the batch, for all its proposals together.
         batch: TokenBudget,
         pressure: GrowthPressure,
+        /// The load the proposal takes out of other files, less what it adds in them.
+        freed: f64,
     },
 }
 
@@ -111,7 +113,7 @@ pub enum FitRejection {
     #[error("{changed} changed tokens, the cap is {cap}")]
     ChangedOverCap { changed: u32, cap: u32 },
     #[error(
-        "the file grows by {net} tokens, {allowed} allowed: tighten the lines this change is about, never unrelated guidance, or propose less"
+        "the file grows by {net} tokens, {allowed} allowed, with what the skill's description and references cost: tighten the lines this change is about, propose less, or take dead or repeated guidance out (removals)"
     )]
     GrowthOverCap { net: u32, allowed: u32 },
     #[error("the batch changes {changed} tokens of this file, the cap is {cap}")]
@@ -258,13 +260,14 @@ impl TargetLedger {
                 budget,
                 batch,
                 pressure,
+                freed,
             } => {
                 let cap = budget.0;
                 if changed > cap {
                     return Err(FitRejection::ChangedOverCap { changed, cap });
                 }
                 let growth = positive(net);
-                let allowed = pressure.allowed_growth(budget, base_tokens);
+                let allowed = pressure.allowed_growth(budget, base_tokens, freed);
                 if growth > allowed {
                     return Err(FitRejection::GrowthOverCap {
                         net: growth,
@@ -279,7 +282,7 @@ impl TargetLedger {
                     });
                 }
                 let batch_grown = growth_tokens(self.base_chars, spent.grown_chars as usize);
-                let batch_allowed = pressure.allowed_growth(batch, base_tokens);
+                let batch_allowed = pressure.allowed_growth(batch, base_tokens, freed);
                 if batch_grown > batch_allowed {
                     return Err(FitRejection::BatchGrowthOverCap {
                         net: batch_grown,
@@ -628,6 +631,7 @@ pub fn remaining(limits: Limits, base_chars: usize, spent: Spent) -> Remaining {
         budget,
         batch,
         pressure,
+        freed,
     } = limits
     else {
         return Remaining {
@@ -638,8 +642,8 @@ pub fn remaining(limits: Limits, base_chars: usize, spent: Spent) -> Remaining {
     let base = tokens(base_chars);
     let batch_changed = tokens(spent.changed_chars as usize);
     let batch_grown = growth_tokens(base_chars, spent.grown_chars as usize);
-    let own = pressure.allowed_growth(budget, base);
-    let shared = pressure.allowed_growth(batch, base);
+    let own = pressure.allowed_growth(budget, base, freed);
+    let shared = pressure.allowed_growth(batch, base, freed);
     Remaining {
         budget_tokens: Some(budget.0.min(batch.0.saturating_sub(batch_changed))),
         growth_tokens: Some(own.min(shared.saturating_sub(batch_grown))),
@@ -774,6 +778,7 @@ mod tests {
             budget: TokenBudget(budget),
             batch: TokenBudget(batch),
             pressure,
+            freed: 0.0,
         }
     }
 

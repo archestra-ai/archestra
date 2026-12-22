@@ -39,6 +39,7 @@ import { type ScopeCheckout, shallowCommits, trackedFiles } from "./checkout";
 import { runFacts, windowStart, writeEvidence } from "./evidence";
 import { revalidateScopes } from "./feedback";
 import { type LedgerWrites, ScopeHost } from "./host";
+import { pinPending } from "./pending";
 import { planScopes } from "./plan";
 import {
   type CuratorProgress,
@@ -327,9 +328,10 @@ async function openTrajectory(
           targetId: from.targetId,
         })),
       ),
-      proposalIds: (state.curator?.scopes ?? []).flatMap((each) =>
-        each.landed.map((item) => item.proposalId),
-      ),
+      proposalIds: (state.curator?.scopes ?? []).flatMap((each) => [
+        ...each.landed.map((item) => item.proposalId),
+        ...(each.pending ?? []).map((item) => item.wire.proposal_id),
+      ]),
     });
   } catch (error) {
     logger.warn(
@@ -356,7 +358,16 @@ async function runScopeAgent(
       : null;
   }
   const contextWindow = scope.contextWindow;
-  // A landed proposal taken back while the agent runs starts the scope over
+  if (scope.pending === undefined) {
+    await pinPending({ ...params, repo });
+    await params.save();
+  }
+  if (scope.insights.length === 0) {
+    scope.outcome = { kind: "done", skipped: [] };
+    await params.save();
+    return;
+  }
+  // A quoted proposal taken back while the agent runs starts the scope over
   // without it: each start has one fewer, so this ends.
   for (;;) {
     const { host, result } = await startScopeAgent(params, repo, contextWindow);
@@ -393,6 +404,7 @@ async function startScopeAgent(
       rejected_feedback: scope.rejected.map((item) => item.wire),
       merged_proposals: scope.landed.map((item) => item.wire),
       run_proposals: scope.runProposals ?? [],
+      pending_proposals: (scope.pending ?? []).map((item) => item.wire),
       // A repository scope's brief is shared: only a person's own brief
       // names the repository skills they uploaded.
       repo_skill_names: scope.owner

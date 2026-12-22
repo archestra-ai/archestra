@@ -256,6 +256,7 @@ impl ScopeOutcome {
             key: self.scope.clone(),
             insights: self.insights.iter().cloned().map(InsightId).collect(),
             receipts: self.receipts.clone(),
+            pending: Vec::new(),
             outcome: Some(match &self.failure {
                 Some(reason) => outcome::ScopeOutcome::Failed {
                     reason: reason.clone(),
@@ -836,6 +837,8 @@ impl<L: Llm> Curation<'_, L> {
                         let category = category.map(|c| name_of(&c));
                         store.set_no_change(&insight_id.0, &NoChange { reason, category })?;
                     }
+                    // The agent is told of no open proposal here, so it withdraws none.
+                    Decision::Withdraw { .. } => {}
                 }
             }
             store.put_proposals(t.writer.run_id(), &changes)?;
@@ -1386,6 +1389,7 @@ impl<L: Llm> Curation<'_, L> {
             dismissed_insight_keys: input.dismissed_insight_keys,
             merged_proposals: merged,
             run_proposals,
+            pending_proposals: Vec::new(),
             repo_skill_names,
             org_instructions,
             personal_instructions,

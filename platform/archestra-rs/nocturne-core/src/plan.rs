@@ -666,6 +666,7 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
         checkout: None,
         personal: BTreeMap::new(),
         documented: BTreeSet::new(),
+        mentioned: BTreeSet::new(),
         frozen: Vec::new(),
     };
     ScopePlan {

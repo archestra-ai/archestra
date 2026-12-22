@@ -14,6 +14,7 @@ use nocturne_core::feedback::{self, Label};
 use nocturne_core::host_tools::{self, ToolRequest};
 use nocturne_core::lanes::LaneError;
 use nocturne_core::outcome;
+use nocturne_core::pending::{self, PendingRequest};
 use nocturne_core::person::PersonAlias;
 use nocturne_core::plan::{PlanRequest, plan};
 use nocturne_core::run::{self, RunError};
@@ -327,6 +328,16 @@ pub fn run_proposals(request_json: String) -> napi::Result<String> {
             (owner, told)
         });
         to_json(&told.collect::<BTreeMap<_, _>>())
+    })
+}
+
+/// The `PendingSettled` JSON of a `PendingRequest` JSON: which of a scope's insights their open
+/// proposals still answer, and which of those the scope's agent is told of.
+#[napi]
+pub fn settle_pending(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: PendingRequest = parse(&request_json, "pending request")?;
+        to_json(&pending::settle(&request))
     })
 }
 

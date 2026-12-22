@@ -384,16 +384,13 @@ class NocturneRunModel {
       });
       const stored = await existingInsights(tx, [
         ...new Set(
-          decisions.flatMap((decision) => {
-            switch (decision.kind) {
-              case "change":
-                return decision.insightIds;
-              case "no_change":
-                return [decision.insightId];
-              case "withdraw":
-                return [];
-            }
-          }),
+          decisions.flatMap((decision) =>
+            decision.kind === "change"
+              ? decision.insightIds
+              : decision.kind === "no_change"
+                ? [decision.insightId]
+                : [],
+          ),
         ),
       ]);
       const storedInsight = (id: string) => (stored.has(id) ? [id] : []);

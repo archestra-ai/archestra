@@ -116,19 +116,17 @@ function stateOf(insights: string[]): CuratorStage {
     evidence: {},
     refs: {},
     entries: [],
-    insights: insights.map(
-      (id): Wire.RunInsight => ({
-        id,
-        kind: "problem",
-        what: "w",
-        description: "d",
-        quotes: [],
-        entries: [`e-${id}`],
-        existing: true,
-        added: [],
-        revised: false,
-      }),
-    ),
+    insights: insights.map((id): Wire.RunInsight => ({
+      id,
+      kind: "problem",
+      what: "w",
+      description: "d",
+      quotes: [],
+      entries: [`e-${id}`],
+      existing: true,
+      added: [],
+      revised: false,
+    })),
   } as Partial<CuratorStage> as CuratorStage;
 }
 

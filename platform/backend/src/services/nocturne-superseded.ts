@@ -61,10 +61,7 @@ export function supersededAmong(
     if (identity.fingerprint !== null)
       note(`${group}\nfingerprint\n${identity.fingerprint}`, identity.runSeq);
     for (const insight of identity.insightIds) {
-      note(
-        `${recipientsOf(identity)}\ninsight\n${insight}`,
-        identity.runSeq,
-      );
+      note(`${recipientsOf(identity)}\ninsight\n${insight}`, identity.runSeq);
     }
     for (const piece of keysOf(evidence[index])) {
       const key = `${group}\n${piece}`;

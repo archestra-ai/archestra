@@ -1,5 +1,5 @@
+import { describe, expect, test } from "vitest";
 import type { NocturneProposalIdentity } from "@/models/nocturne-proposal";
-import { describe, expect, test } from "@/test";
 import { supersededAmong } from "./nocturne-superseded";
 
 const APP = "github.com/acme/app";

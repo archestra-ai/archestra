@@ -112,9 +112,9 @@ describe.skipIf(!powershellAvailable)(
         secret: "archestra_mkt_fixture",
       },
       {
-        url: "https://example.test/skills/m/c/archestra_mkt_fixture/marketplace.git",
-        masked:
-          "https://example.test/skills/m/c/archestra_mkt_***/marketplace.git",
+        // The credential alone, as a client can print it outside a URL.
+        url: "archestra_mkt_fixture",
+        masked: "archestra_mkt_***",
         secret: "archestra_mkt_fixture",
       },
       {

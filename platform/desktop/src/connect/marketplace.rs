@@ -106,7 +106,6 @@ pub(crate) fn apply(
                 Some(Undo::ClaudeCodeMarketplace(before)) => &before.no_helper,
                 _ => &[],
             },
-            had_setup: old.is_some() || cx.earlier.found(step.part),
         },
         cx,
     );
@@ -177,19 +176,19 @@ pub(crate) fn apply(
         State::Replace => {
             (cx.edit.before_change)()?;
             updating();
-            let _ = run_app(cx, &remove, &secrets);
-            run_app(cx, &add, &secrets)
+            let _ = run_app(cx, &remove, &secrets, &marketplace.clone_url);
+            run_app(cx, &add, &secrets, &marketplace.clone_url)
                 .and_then(succeeded)
                 .map_err(failure)?;
         }
         State::Add => {
             (cx.edit.before_change)()?;
-            match run_app(cx, &add, &secrets) {
+            match run_app(cx, &add, &secrets, &marketplace.clone_url) {
                 Ok(output) if output.success => {}
                 Ok(output) if output.output.contains(SOURCE_DIFFERS) => {
                     updating();
-                    let _ = run_app(cx, &remove, &secrets);
-                    run_app(cx, &add, &secrets)
+                    let _ = run_app(cx, &remove, &secrets, &marketplace.clone_url);
+                    run_app(cx, &add, &secrets, &marketplace.clone_url)
                         .and_then(succeeded)
                         .map_err(failure)?;
                 }
@@ -238,7 +237,12 @@ pub(crate) fn apply(
 
 /// Runs the app's command with `args`, prints its output with the secrets
 /// replaced, and returns how it ended. `Err`: why it did not run.
-fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<CommandOutput, String> {
+fn run_app(
+    cx: &StepCx<'_>,
+    args: &[&str],
+    secrets: &[String],
+    clone_url: &str,
+) -> Result<CommandOutput, String> {
     let command = &cx.app.command;
     let program = cx
         .runner
@@ -247,7 +251,7 @@ fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<Command
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     // The clone URL carries a credential: git keeps it out of the
     // credential helpers of the user (the Keychain on macOS).
-    let env = super::git_credentials::without_credential_store(cx.command_env);
+    let env = super::git_credentials::without_credential_store(cx.command_env, &[clone_url]);
     let output = cx
         .runner
         .run(&program, &args, &env)
@@ -284,6 +288,16 @@ pub(crate) fn undo(entry: &MarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, 
     // its undo failed.
     super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
     Ok(undone)
+}
+
+/// The address that the marketplace of `entry` is registered at now, as
+/// git's setting names it.
+pub(crate) fn registered_address(entry: &MarketplaceEntry) -> Option<String> {
+    let settings = read_settings(&settings_path(&entry.claude_config_dir))?;
+    let url = declaration(&settings, &entry.name)?
+        .get("source")
+        .and_then(source_url)?;
+    super::git_credentials::address(&url)
 }
 
 /// The source of the setup that the marketplace is registered with after
@@ -403,7 +417,10 @@ fn register_again(
         .ok_or_else(not_again)?;
     // `marketplace add` clones the earlier source, whose URL carries its
     // credential too.
-    let env = super::git_credentials::without_credential_store(cx.command_env);
+    let env = super::git_credentials::without_credential_store(
+        cx.command_env,
+        &[previous.as_str(), restore.current.as_str()],
+    );
     let run = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         cx.runner
@@ -816,9 +833,15 @@ mod tests {
             let text = settings(json!({"source": "git", "url": url})).to_string();
             std::fs::write(settings_path(dir.path()), text).expect("settings");
         };
+        assert_eq!(registered_address(&entry(None)), None);
         // It was there before the setup, and a disconnect leaves it.
         register(URL);
         assert_eq!(source_that_stays(&entry(None)).as_deref(), Some(URL));
+        // What the refresh after an exit gives git its setting for.
+        assert_eq!(
+            registered_address(&entry(None)).as_deref(),
+            Some("https://archestra.example/skills/abc/repo.git")
+        );
         // A rollback could not register the earlier source again.
         assert_eq!(
             source_that_stays(&entry(Some(restore()))).as_deref(),

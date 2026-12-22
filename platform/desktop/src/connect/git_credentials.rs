@@ -7,22 +7,24 @@
 //! keychain where there is none, as in a home of its own). The URL already
 //! holds the credential, so the program keeps it out of every helper.
 //!
-//! Two settings do it, both the empty `credential.helper`, which clears
-//! the list of helpers:
+//! One setting does it, in two places: `credential.<address>.helper` empty,
+//! which clears the list of helpers for the address of the marketplace and
+//! for no other repository.
 //!
-//! - In the environment of each command of the program that makes a client
+//! - In the environment of the commands of the program that make a client
 //!   clone or fetch the marketplace ([`without_credential_store`]): the
 //!   registration of a connect, the registration that a rollback makes
 //!   again, and the refresh after the client exits
 //!   ([`keep_from_credential_store`]). It reaches only the git that those
 //!   commands start.
-//! - In the git config of the user, for the address of the marketplace only
-//!   (`credential.<address>.helper`, [`settle`]). It reaches what a client
-//!   runs by itself: a setup turns on the automatic update of the
-//!   marketplace, and Claude Code then checks it in the background of each
-//!   session with the helpers of the user. A connect writes it through
-//!   `git config --global`, and the undo of the marketplace takes it out
-//!   again when the marketplace is gone ([`give_back`]).
+//! - In the git config of the user ([`settle`]). It reaches what a client
+//!   runs by itself, and the other commands of a setup (a client can fetch
+//!   its marketplace again before it installs from it): a setup turns on
+//!   the automatic update of the marketplace, and Claude Code then checks
+//!   it in the background of each session with the helpers of the user. A
+//!   connect writes it through `git config --global`, and the undo of the
+//!   marketplace takes it out again when the marketplace is gone
+//!   ([`give_back`]).
 //!
 //! The setting of the config is the user's to change: a value that is
 //! there is left as it is, and an undo takes out only the value that a
@@ -39,30 +41,63 @@ use super::edit::StepError;
 use super::progress::Line;
 use super::receipt;
 use super::steps::StepCx;
-use super::undo::{NoHelper, UndoCx};
+use super::undo::{NoHelper, Undo, UndoCx, UndoEntry};
 
-/// The environment of a command that runs git for a client: `env`, and an
-/// empty `credential.helper` for each git it starts. The setting goes after
-/// those that the command already gives git in its environment (its own,
-/// else those of this process), which stay as they are.
-pub(crate) fn without_credential_store(env: &CommandEnv) -> CommandEnv {
+/// The environment of a command that makes a client run git for the
+/// marketplaces of `clone_urls`: `env`, and for the address of each an
+/// empty `credential.<address>.helper`. The settings go after those that
+/// the command already gives git in its environment (its own, else those
+/// of this process), which stay as they are.
+pub(crate) fn without_credential_store(env: &CommandEnv, clone_urls: &[&str]) -> CommandEnv {
+    let mut addresses: Vec<String> = Vec::new();
+    for address in clone_urls.iter().filter_map(|url| address(url)) {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
     let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
-    after_settings(env, inherited.as_deref())
+    after_settings(env, inherited.as_deref(), &addresses)
 }
 
 /// The same for a command that starts with the environment of this
-/// process.
-pub(crate) fn keep_from_credential_store(command: &mut Command) {
-    for (name, value) in without_credential_store(&CommandEnv::default()).set {
+/// process, for the marketplaces at `addresses`.
+pub(crate) fn keep_from_credential_store(command: &mut Command, addresses: &[String]) {
+    let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
+    for (name, value) in after_settings(&CommandEnv::default(), inherited.as_deref(), addresses).set
+    {
         command.env(name, value);
     }
 }
 
-/// As [`without_credential_store`], with the `GIT_CONFIG_COUNT` that the
-/// command inherits given.
-fn after_settings(env: &CommandEnv, inherited_count: Option<&str>) -> CommandEnv {
+/// The addresses that the marketplaces of a receipt's entries are
+/// registered at now, as the client's own files say.
+pub(crate) fn registered_addresses(entries: &[UndoEntry]) -> Vec<String> {
+    let mut addresses = Vec::new();
+    for entry in entries {
+        let address = match &entry.undo {
+            Undo::ClaudeCodeMarketplace(entry) => super::marketplace::registered_address(entry),
+            Undo::CodexMarketplace(entry) => super::codex_marketplace::registered_address(entry),
+            _ => None,
+        };
+        if let Some(address) = address.filter(|address| !addresses.contains(address)) {
+            addresses.push(address);
+        }
+    }
+    addresses
+}
+
+/// `env` with the setting for each address, given the `GIT_CONFIG_COUNT`
+/// that the command inherits.
+fn after_settings(
+    env: &CommandEnv,
+    inherited_count: Option<&str>,
+    addresses: &[String],
+) -> CommandEnv {
     const COUNT: &str = "GIT_CONFIG_COUNT";
     let mut env = env.clone();
+    if addresses.is_empty() {
+        return env;
+    }
     let own = env
         .set
         .iter()
@@ -71,21 +106,30 @@ fn after_settings(env: &CommandEnv, inherited_count: Option<&str>) -> CommandEnv
         .map(|(_, value)| value.to_string_lossy().into_owned());
     let removed = env.remove.iter().any(|name| name == COUNT);
     // A count that git cannot read makes it fail anyway: the settings
-    // start again with this one.
+    // start again with these.
     let count = own
         .or_else(|| inherited_count.filter(|_| !removed).map(str::to_owned))
         .and_then(|count| count.trim().parse::<usize>().ok())
         .unwrap_or(0);
-    let key = format!("GIT_CONFIG_KEY_{count}");
-    let value = format!("GIT_CONFIG_VALUE_{count}");
-    let ours = |name: &str| name == COUNT || name == key || name == value;
+    let settings: Vec<(String, std::ffi::OsString)> = addresses
+        .iter()
+        .enumerate()
+        .flat_map(|(index, address)| {
+            let at = count + index;
+            [
+                (format!("GIT_CONFIG_KEY_{at}"), key(address).into()),
+                (format!("GIT_CONFIG_VALUE_{at}"), "".into()),
+            ]
+        })
+        .collect();
+    let ours = |name: &str| name == COUNT || settings.iter().any(|(set, _)| set == name);
     env.set.retain(|(name, _)| !ours(name));
     env.remove.retain(|name| !ours(name));
-    env.set.extend([
-        (COUNT.to_owned(), (count + 1).to_string().into()),
-        (key, "credential.helper".into()),
-        (value, "".into()),
-    ]);
+    env.set.push((
+        COUNT.to_owned(),
+        (count + addresses.len()).to_string().into(),
+    ));
+    env.set.extend(settings);
     env
 }
 
@@ -149,13 +193,19 @@ impl<'a> Git<'a> {
     }
 
     /// `None`: git did not say. Any answer but the three that git gives is
-    /// taken as none, so that nothing is changed on it.
+    /// taken as none, so that nothing is changed on it. The answer has what
+    /// git wrote to stderr too: its warnings are no values.
     fn held(&self, key: &str) -> Option<Held> {
         let answer = self.config(&["--get-all", key])?;
-        match (answer.code, answer.output.as_str()) {
-            (Some(1), "") => Some(Held::Nothing),
-            (Some(0), "\n" | "\r\n") => Some(Held::Setting),
-            (Some(0), values) if !values.trim().is_empty() => Some(Held::Other),
+        let values: Vec<&str> = answer
+            .output
+            .lines()
+            .filter(|line| !(line.starts_with("warning:") || line.starts_with("hint:")))
+            .collect();
+        match (answer.code, values.as_slice()) {
+            (Some(1), []) => Some(Held::Nothing),
+            (Some(0), [""]) => Some(Held::Setting),
+            (Some(0), values) if values.iter().any(|value| !value.is_empty()) => Some(Held::Other),
             _ => None,
         }
     }
@@ -187,11 +237,6 @@ pub(crate) struct Known<'a> {
     pub old: &'a [NoHelper],
     /// What the step wrote before in this run, when it runs again.
     pub wrote: &'a [NoHelper],
-    /// The app had the marketplace from a setup before this run (an old
-    /// receipt has it, or an earlier setup that no receipt keeps): a
-    /// setting in place that no receipt has is that setup's, not the
-    /// user's.
-    pub had_setup: bool,
 }
 
 /// Looks at the git config of the user for the marketplace of `clone_url`,
@@ -255,7 +300,9 @@ fn settle_with<'a>(
             settled.writes = Some(wrote.clone());
         }
         // In place, and the old receipt does not have it: the setting of
-        // another connected app or of a setup before, or else the user's.
+        // another connected app, or else the user's. A setting that no
+        // receipt has is never taken for a setup's: an undo that kept a
+        // source registered can leave one, and it then stays.
         (Some(Held::Setting), None) if recorded.is_none() => {
             let written = others(&address)
                 .settings
@@ -263,7 +310,7 @@ fn settle_with<'a>(
                 .find(|setting| !setting.was_present);
             keep(NoHelper {
                 address,
-                was_present: written.is_none() && !known.had_setup,
+                was_present: written.is_none(),
                 file: written.and_then(|setting| setting.file),
             });
         }
@@ -292,10 +339,10 @@ impl Settled<'_> {
                 "Set your git config to keep the credential of the \"{name}\" marketplace out of git's credential helpers."
             )));
         } else {
-            tracing::info!(
-                marketplace = name,
-                "git did not take the setting that keeps the credential from its helpers"
-            );
+            cx.progress.line(Line::Info(format!(
+                "Could not set your git config for the \"{name}\" marketplace. git can hand its credential to your credential helpers when {} updates the marketplace by itself.",
+                cx.app.command
+            )));
         }
         Ok(())
     }
@@ -545,11 +592,7 @@ mod tests {
 
     /// The first run of an app that had no setup, with `old` in its receipt.
     fn known(old: &[NoHelper]) -> Known<'_> {
-        Known {
-            old,
-            wrote: &[],
-            had_setup: false,
-        }
+        Known { old, wrote: &[] }
     }
 
     fn written(file: Option<PathBuf>) -> NoHelper {
@@ -664,7 +707,6 @@ mod tests {
             let known = Known {
                 old: &[],
                 wrote: std::slice::from_ref(&wrote),
-                had_setup: false,
             };
             let settled = home.settle_known(&known, &no_others);
             assert_eq!(settled.writes.as_ref(), Some(&wrote));
@@ -679,25 +721,18 @@ mod tests {
         assert_eq!(home.held(), Some(Held::Setting));
     }
 
-    /// A setting in place that no receipt has, where the app had the
-    /// marketplace from a setup before (a rollback that kept this run's
-    /// source left it): that setup's, so a disconnect takes it out.
+    /// A setting in place that no receipt has is the user's, also for an
+    /// app that had a setup before: no undo takes it out.
     #[test]
-    fn a_setting_that_no_receipt_has_is_that_of_the_setup_before() {
+    fn a_setting_that_no_receipt_has_is_never_taken_out() {
         let Some(home) = Home::new() else { return };
         assert!(home.settle(&[], &no_others).set());
-        let known = Known {
-            old: &[],
-            wrote: &[],
-            had_setup: true,
-        };
-        let settled = home.settle_known(&known, &no_others);
+        let text = home.text();
+        let settled = home.settle(&[], &no_others);
         assert_eq!(settled.writes, None);
-        assert_eq!(settled.kept, [written(None)]);
-        // A helper of the user for the address is never a setup's.
-        let text = format!("[credential \"{ADDRESS}\"]\n\thelper = store\n");
-        std::fs::write(home.config(), text).expect("config");
-        assert!(home.settle_known(&known, &no_others).kept[0].was_present);
+        assert!(settled.kept[0].was_present);
+        home.give_back(&settled.kept, false);
+        assert_eq!(home.text(), text);
     }
 
     #[test]
@@ -730,14 +765,11 @@ mod tests {
         assert_eq!(settled.kept, [earlier, written(Some(home.config()))]);
     }
 
-    /// git itself: with the setting, a credential of the marketplace that
-    /// worked goes to no helper, and one of another address still does.
+    /// A helper of the user that only logs what git asks of it, named in
+    /// the config of the home folder. Returns its log.
     #[cfg(unix)]
-    #[test]
-    fn git_hands_the_credential_of_the_address_to_no_helper() {
-        use std::io::Write;
+    fn logging_helper(home: &Home) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let Some(home) = Home::new() else { return };
         let log = home.dir.path().join("log");
         let helper = home.dir.path().join("helper");
         std::fs::write(
@@ -754,26 +786,66 @@ mod tests {
             format!("[credential]\n\thelper = {}\n", helper.display()),
         )
         .expect("config");
+        log
+    }
+
+    /// Tells git, with `env`, that the credential of `url` worked: git then
+    /// hands it to the helpers.
+    #[cfg(unix)]
+    fn approve(env: &CommandEnv, url: &str) {
+        use std::io::Write;
+        let mut git = Command::new("git");
+        git.args(["credential", "approve"])
+            .stdin(std::process::Stdio::piped());
+        for name in &env.remove {
+            git.env_remove(name);
+        }
+        git.envs(env.set.iter().map(|(name, value)| (name, value)));
+        let mut child = git.spawn().expect("git");
+        let mut stdin = child.stdin.take().expect("stdin");
+        writeln!(stdin, "url={url}\n").expect("write");
+        drop(stdin);
+        assert!(child.wait().expect("wait").success());
+    }
+
+    #[cfg(unix)]
+    const ELSEWHERE: &str = "https://user:password@archestra.example/other/repo.git";
+
+    /// git itself: with the setting in the config, a credential of the
+    /// marketplace that worked goes to no helper, and one of another
+    /// repository of the host still does.
+    #[cfg(unix)]
+    #[test]
+    fn git_hands_the_credential_of_the_address_to_no_helper() {
+        let Some(home) = Home::new() else { return };
+        let log = logging_helper(&home);
         assert!(home.settle(&[], &no_others).set());
-        let approve = |url: &str| {
-            let mut git = Command::new("git");
-            git.args(["credential", "approve"])
-                .env("HOME", home.dir.path())
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env_remove("GIT_CONFIG_GLOBAL")
-                .env_remove("XDG_CONFIG_HOME")
-                .env_remove("GIT_CONFIG_COUNT")
-                .stdin(std::process::Stdio::piped());
-            let mut child = git.spawn().expect("git");
-            let mut stdin = child.stdin.take().expect("stdin");
-            writeln!(stdin, "url={url}\n").expect("write");
-            drop(stdin);
-            assert!(child.wait().expect("wait").success());
-        };
-        approve(URL);
+        approve(&home.env, URL);
         assert!(!log.exists(), "the helper got the marketplace credential");
-        approve("https://user:password@archestra.example/other/repo.git");
+        approve(&home.env, ELSEWHERE);
         assert_eq!(std::fs::read_to_string(&log).expect("log"), "store\n");
+    }
+
+    /// The same with the setting in the environment of a command of the
+    /// program, and none in the config.
+    #[cfg(unix)]
+    #[test]
+    fn git_takes_the_setting_of_the_address_from_the_environment() {
+        let Some(home) = Home::new() else { return };
+        let log = logging_helper(&home);
+        let mut env = home.env.clone();
+        env.remove.retain(|name| name != "GIT_CONFIG_COUNT");
+        let env = after_settings(&env, None, &addresses());
+        approve(&env, URL);
+        assert!(!log.exists(), "the helper got the marketplace credential");
+        approve(&env, ELSEWHERE);
+        assert_eq!(std::fs::read_to_string(&log).expect("log"), "store\n");
+        // Without the setting, the helper gets it.
+        approve(&home.env, URL);
+        assert_eq!(
+            std::fs::read_to_string(&log).expect("log"),
+            "store\nstore\n"
+        );
     }
 
     /// A program that is not git (the stand-in of a test, a wrapper that
@@ -874,6 +946,46 @@ mod tests {
         assert!(of_other_apps(ADDRESS, home, "claude-code").in_use());
     }
 
+    /// git writes its warnings to stderr, which the answer has too: they
+    /// are no values.
+    #[test]
+    fn the_warnings_of_git_are_no_values() {
+        struct Warns(Option<i32>, String);
+        impl CommandRunner for Warns {
+            fn find(&self, name: &str, _env: &CommandEnv) -> Option<PathBuf> {
+                Some(PathBuf::from(name))
+            }
+            fn run(
+                &self,
+                _program: &Path,
+                _args: &[String],
+                _env: &CommandEnv,
+            ) -> std::io::Result<CommandOutput> {
+                Ok(CommandOutput {
+                    success: self.0 == Some(0),
+                    code: self.0,
+                    output: self.1.clone(),
+                })
+            }
+        }
+        let env = CommandEnv::default();
+        let warning = "warning: unable to access '/home/.config/git/config': Permission denied\n";
+        for (code, output, held) in [
+            (Some(1), warning.to_owned(), Held::Nothing),
+            (Some(0), format!("\n{warning}"), Held::Setting),
+            (Some(0), format!("{warning}\n"), Held::Setting),
+            (
+                Some(0),
+                format!("store\n{warning}hint: see the manual\n"),
+                Held::Other,
+            ),
+        ] {
+            let says = Warns(code, output);
+            let git = Git::find(&says, &env).expect("found");
+            assert_eq!(git.held(&key(ADDRESS)), Some(held));
+        }
+    }
+
     #[test]
     fn the_file_that_git_makes_follows_the_rule_of_git() {
         let dir = tempfile::tempdir().expect("folder");
@@ -906,8 +1018,20 @@ mod tests {
         assert_eq!(file_to_make(&env(&[])), None);
     }
 
+    fn value_of(env: &CommandEnv, name: &str) -> Option<std::ffi::OsString> {
+        env.set
+            .iter()
+            .rev()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn addresses() -> Vec<String> {
+        vec![ADDRESS.to_owned()]
+    }
+
     #[test]
-    fn the_command_clears_the_credential_helpers_of_git() {
+    fn the_command_clears_the_helpers_of_the_address_only() {
         let env = CommandEnv {
             set: vec![
                 ("GIT_CONFIG_COUNT".to_owned(), "1".into()),
@@ -916,22 +1040,30 @@ mod tests {
             ],
             ..CommandEnv::default()
         };
-        let cleared = after_settings(&env, Some("3"));
+        let cleared = after_settings(&env, Some("3"), &addresses());
         let value = |name: &str| value_of(&cleared, name);
         // The command's own setting stays, and the helper goes after it.
         assert_eq!(value("GIT_CONFIG_COUNT"), Some("2".into()));
         assert_eq!(value("GIT_CONFIG_KEY_0"), Some("user.name".into()));
-        assert_eq!(value("GIT_CONFIG_KEY_1"), Some("credential.helper".into()));
+        assert_eq!(value("GIT_CONFIG_KEY_1"), Some(key(ADDRESS).into()));
         assert_eq!(value("GIT_CONFIG_VALUE_1"), Some("".into()));
         assert_eq!(value("HTTPS_PROXY"), Some("http://proxy".into()));
-    }
-
-    fn value_of(env: &CommandEnv, name: &str) -> Option<std::ffi::OsString> {
-        env.set
+        // A clone URL with no credential, or no marketplace: the
+        // environment stays as it is.
+        assert_eq!(after_settings(&env, Some("3"), &[]), env);
+        assert_eq!(
+            without_credential_store(&env, &["https://archestra.example/skills/m/t/repo.git"]),
+            env
+        );
+        // Two sources of one address give one setting.
+        let other = "https://token:other@archestra.example/skills/marketplace.git";
+        let both = without_credential_store(&CommandEnv::default(), &[URL, other]);
+        let keys = both
+            .set
             .iter()
-            .rev()
-            .find(|(set, _)| set == name)
-            .map(|(_, value)| value.clone())
+            .filter(|(name, _)| name.starts_with("GIT_CONFIG_KEY_"))
+            .count();
+        assert_eq!(keys, 1);
     }
 
     /// Settings that the user gives git in the environment of this process
@@ -945,8 +1077,12 @@ mod tests {
             )],
             ..CommandEnv::default()
         };
-        let cleared = after_settings(&env, Some("2"));
-        assert_eq!(value_of(&cleared, "GIT_CONFIG_COUNT"), Some("3".into()));
+        let two = vec![
+            ADDRESS.to_owned(),
+            "http://localhost:3000/skills/marketplace.git".to_owned(),
+        ];
+        let cleared = after_settings(&env, Some("2"), &two);
+        assert_eq!(value_of(&cleared, "GIT_CONFIG_COUNT"), Some("4".into()));
         assert_eq!(
             value_of(&cleared, "GIT_CONFIG_KEY_0"),
             None,
@@ -954,7 +1090,11 @@ mod tests {
         );
         assert_eq!(
             value_of(&cleared, "GIT_CONFIG_KEY_2"),
-            Some("credential.helper".into())
+            Some(key(ADDRESS).into())
+        );
+        assert_eq!(
+            value_of(&cleared, "GIT_CONFIG_KEY_3"),
+            Some(key(&two[1]).into())
         );
         assert_eq!(
             value_of(&cleared, "GIT_CONFIG_GLOBAL"),
@@ -972,59 +1112,13 @@ mod tests {
                 Some("4"),
             ),
         ] {
-            let cleared = after_settings(&env, inherited);
+            let cleared = after_settings(&env, inherited, &addresses());
             assert_eq!(value_of(&cleared, "GIT_CONFIG_COUNT"), Some("1".into()));
             assert_eq!(
                 value_of(&cleared, "GIT_CONFIG_KEY_0"),
-                Some("credential.helper".into())
+                Some(key(ADDRESS).into())
             );
             assert!(cleared.remove.is_empty());
         }
-    }
-
-    /// git itself reads the setting from the environment as no helper: a
-    /// credential that worked goes to no helper of the user.
-    #[test]
-    fn git_takes_the_empty_helper_from_the_environment() {
-        let folder = tempfile::tempdir().expect("folder");
-        let git = |env: &[(&str, &str)]| {
-            std::process::Command::new("git")
-                .args(["config", "--get-all", "credential.helper"])
-                .current_dir(folder.path())
-                .env("HOME", folder.path())
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .envs(env.iter().copied())
-                .output()
-        };
-        // A helper of the user, as `osxkeychain` is in the config of Xcode.
-        std::fs::write(
-            folder.path().join(".gitconfig"),
-            "[credential]
-	helper = osxkeychain
-",
-        )
-        .expect("the config of the user");
-        let last = |env: &[(&str, &str)]| {
-            git(env).ok().map(|out| {
-                String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .last()
-                    .map(str::to_owned)
-            })
-        };
-        let Some(before) = last(&[]) else {
-            return; // No git on this computer.
-        };
-        assert_eq!(before.as_deref(), Some("osxkeychain"));
-        assert_eq!(
-            last(&[
-                ("GIT_CONFIG_COUNT", "1"),
-                ("GIT_CONFIG_KEY_0", "credential.helper"),
-                ("GIT_CONFIG_VALUE_0", ""),
-            ])
-            .flatten()
-            .as_deref(),
-            Some("")
-        );
     }
 }

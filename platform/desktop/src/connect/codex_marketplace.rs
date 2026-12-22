@@ -137,7 +137,6 @@ pub(crate) fn apply(
                 Some(Undo::CodexMarketplace(before)) => &before.no_helper,
                 _ => &[],
             },
-            had_setup: old.is_some() || cx.earlier.found(step.part),
         },
         cx,
     );
@@ -198,20 +197,20 @@ pub(crate) fn apply(
         State::Replace(_) => {
             (cx.edit.before_change)()?;
             updating();
-            let _ = run_app(cx, &remove, &secrets);
-            run_app(cx, &add, &secrets)
+            let _ = run_app(cx, &remove, &secrets, &marketplace.clone_url);
+            run_app(cx, &add, &secrets, &marketplace.clone_url)
                 .and_then(succeeded)
                 .map_err(failure)?;
         }
         State::Add => {
             (cx.edit.before_change)()?;
-            match run_app(cx, &add, &secrets) {
+            match run_app(cx, &add, &secrets, &marketplace.clone_url) {
                 Ok(output) if output.success => {}
                 // A clone folder of that name with no entry in the config.
                 Ok(output) if output.output.contains(SOURCE_DIFFERS) => {
                     updating();
-                    let _ = run_app(cx, &remove, &secrets);
-                    run_app(cx, &add, &secrets)
+                    let _ = run_app(cx, &remove, &secrets, &marketplace.clone_url);
+                    run_app(cx, &add, &secrets, &marketplace.clone_url)
                         .and_then(succeeded)
                         .map_err(failure)?;
                 }
@@ -226,7 +225,12 @@ pub(crate) fn apply(
 
 /// Runs the app's command with `args`, prints its output with the secrets
 /// replaced, and returns how it ended. `Err`: why it did not run.
-fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<CommandOutput, String> {
+fn run_app(
+    cx: &StepCx<'_>,
+    args: &[&str],
+    secrets: &[String],
+    clone_url: &str,
+) -> Result<CommandOutput, String> {
     let command = &cx.app.command;
     let program = cx
         .runner
@@ -235,7 +239,7 @@ fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<Command
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     // The clone URL carries a credential: git keeps it out of the
     // credential helpers of the user (the Keychain on macOS).
-    let env = super::git_credentials::without_credential_store(cx.command_env);
+    let env = super::git_credentials::without_credential_store(cx.command_env, &[clone_url]);
     let output = cx
         .runner
         .run(&program, &args, &env)
@@ -263,6 +267,12 @@ pub(crate) fn undo(
     // gone, and not when its undo failed.
     super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
     Ok(undone)
+}
+
+/// The address that the marketplace of `entry` is registered at now, as
+/// git's setting names it.
+pub(crate) fn registered_address(entry: &CodexMarketplaceEntry) -> Option<String> {
+    super::git_credentials::address(&recorded(&entry.codex_home, &entry.name)??)
 }
 
 /// The source of the setup that the marketplace is registered with after
@@ -348,7 +358,10 @@ fn register_again(
         .ok_or_else(not_again)?;
     // `marketplace add` clones the earlier source, whose URL carries its
     // credential too.
-    let env = super::git_credentials::without_credential_store(cx.command_env);
+    let env = super::git_credentials::without_credential_store(
+        cx.command_env,
+        &[previous.as_str(), restore.current.as_str()],
+    );
     let run = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         cx.runner

@@ -66,9 +66,16 @@ pub fn commands(refresh: &Refresh) -> Vec<Vec<String>> {
 /// within `limit` in all. Writes the stamp when every command succeeded.
 ///
 /// The commands make the app fetch the marketplace, whose URL carries a
-/// credential: git keeps it out of the credential helpers of the user, as
-/// in a connect ([`crate::connect::git_credentials`]).
-pub fn run(program: &Path, refresh: &Refresh, stamp: &Path, limit: Duration) -> bool {
+/// credential: git keeps the credential of each of `addresses` out of the
+/// credential helpers of the user, as in a connect
+/// ([`crate::connect::git_credentials`]).
+pub fn run(
+    program: &Path,
+    refresh: &Refresh,
+    addresses: &[String],
+    stamp: &Path,
+    limit: Duration,
+) -> bool {
     let started = now_seconds();
     let deadline = Instant::now() + limit;
     for arguments in commands(refresh) {
@@ -78,7 +85,7 @@ pub fn run(program: &Path, refresh: &Refresh, stamp: &Path, limit: Duration) -> 
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        crate::connect::git_credentials::keep_from_credential_store(&mut command);
+        crate::connect::git_credentials::keep_from_credential_store(&mut command, addresses);
         crate::bridge::process_tree::share_console(&mut command);
         let child = command.spawn();
         let Ok(child) = child else {
@@ -195,7 +202,7 @@ mod tests {
         let log = dir.path().join("log");
         let stamp = dir.path().join("state").join("claude-code.refresh");
         let ok = stand_in(dir.path(), &format!("echo \"$*\" >> {}", log.display()));
-        assert!(run(&ok, &refresh(), &stamp, REFRESH_TIMEOUT));
+        assert!(run(&ok, &refresh(), &[], &stamp, REFRESH_TIMEOUT));
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
             "plugin marketplace update acme\nplugin update -y acme@acme\nplugin update -y tools@acme\n"
@@ -204,7 +211,13 @@ mod tests {
 
         std::fs::remove_file(&log).unwrap();
         let codex_stamp = dir.path().join("state").join("codex.refresh");
-        assert!(run(&ok, &codex_refresh(), &codex_stamp, REFRESH_TIMEOUT));
+        assert!(run(
+            &ok,
+            &codex_refresh(),
+            &[],
+            &codex_stamp,
+            REFRESH_TIMEOUT
+        ));
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
             "plugin marketplace upgrade acme\nplugin remove tools@acme\nplugin add tools@acme\n"
@@ -215,12 +228,13 @@ mod tests {
         std::fs::create_dir(&failing).unwrap();
         let bad = stand_in(&failing, "exit 1");
         let stamp_two = dir.path().join("state").join("other.refresh");
-        assert!(!run(&bad, &refresh(), &stamp_two, REFRESH_TIMEOUT));
+        assert!(!run(&bad, &refresh(), &[], &stamp_two, REFRESH_TIMEOUT));
         assert!(!stamp_two.exists());
     }
 
-    /// Each command gets the empty `credential.helper` as the last setting
-    /// that git reads from its environment.
+    /// Each command gets the empty helper of the marketplace's address as
+    /// the last setting that git reads from its environment, and no
+    /// setting when no address is known.
     #[cfg(unix)]
     #[test]
     fn each_command_keeps_git_from_the_credential_helpers() {
@@ -228,16 +242,26 @@ mod tests {
         let log = dir.path().join("log");
         let stamp = dir.path().join("claude-code.refresh");
         let body = format!(
-            r#"last=$((GIT_CONFIG_COUNT - 1))
-eval "key=\$GIT_CONFIG_KEY_$last value=\$GIT_CONFIG_VALUE_$last"
+            r#"last=$((${{GIT_CONFIG_COUNT:-0}} - 1))
+eval "key=\${{GIT_CONFIG_KEY_$last:-none}} value=\${{GIT_CONFIG_VALUE_$last:-}}"
 echo "$1 $2 $key=[$value]" >> {}"#,
             log.display()
         );
         let program = stand_in(dir.path(), &body);
-        assert!(run(&program, &refresh(), &stamp, REFRESH_TIMEOUT));
+        let address = "https://archestra.example/skills/marketplace.git".to_owned();
+        assert!(run(
+            &program,
+            &refresh(),
+            std::slice::from_ref(&address),
+            &stamp,
+            REFRESH_TIMEOUT
+        ));
+        let setting = format!("credential.{address}.helper=[]");
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
-            "plugin marketplace credential.helper=[]\nplugin update credential.helper=[]\nplugin update credential.helper=[]\n"
+            format!(
+                "plugin marketplace {setting}\nplugin update {setting}\nplugin update {setting}\n"
+            )
         );
     }
 
@@ -248,7 +272,13 @@ echo "$1 $2 $key=[$value]" >> {}"#,
         let slow = stand_in(dir.path(), "exec sleep 30");
         let stamp = dir.path().join("claude-code.refresh");
         let started = Instant::now();
-        assert!(!run(&slow, &refresh(), &stamp, Duration::from_millis(300)));
+        assert!(!run(
+            &slow,
+            &refresh(),
+            &[],
+            &stamp,
+            Duration::from_millis(300)
+        ));
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(!stamp.exists());
     }

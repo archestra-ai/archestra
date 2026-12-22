@@ -21,6 +21,8 @@ import { AgentIcon } from "@/components/agent-icon";
 import { AgentSelector } from "@/components/agent-selector";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { FormDialog } from "@/components/form-dialog";
+import { KebabItem } from "@/components/kebab-item";
+import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import { SlackBotEditDialog } from "@/components/slack-bot-edit-dialog";
 import { SlackSetupDialog } from "@/components/slack-setup-dialog";
@@ -66,6 +68,10 @@ import {
 import { useAllChatOpsBindings } from "@/lib/chatops/chatops.query";
 import { getFrontendDocsUrl } from "@/lib/docs/docs";
 import { useAppName } from "@/lib/hooks/use-app-name";
+import {
+  iacManagedLockReason,
+  useIacManagedLabel,
+} from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { ChannelAdvanced, ChannelSettingRow } from "../_parts/channel-advanced";
@@ -210,6 +216,7 @@ export function SlackAgentBotsSection({
       addTeam: Boolean(userId) && bot.createdBy?.id === userId,
     });
 
+  const iacManagedLabel = useIacManagedLabel();
   const openFinish = (bot: AgentBot) =>
     setFinishBot({
       id: bot.agentId,
@@ -322,6 +329,12 @@ export function SlackAgentBotsSection({
                       const health = botHealth(bot);
                       const needsSetup =
                         !bot.installed || bot.needsAppLevelToken;
+                      // Managed as code: its setup and removal are locked;
+                      // its channels are not.
+                      const lockedReason = iacManagedLockReason(
+                        bot.labels,
+                        iacManagedLabel,
+                      );
                       const notes =
                         bot.identitySyncError ||
                         (bot.installed && bot.reinstallUrl);
@@ -344,17 +357,18 @@ export function SlackAgentBotsSection({
                                   <UnstyledButton
                                     className="max-w-full truncate text-left font-medium hover:underline"
                                     onClick={() =>
-                                      needsSetup
+                                      needsSetup && !lockedReason
                                         ? openFinish(bot)
                                         : setEditBot(bot)
                                     }
                                   >
                                     @{handle}
                                   </UnstyledButton>
+                                  <LabelTags labels={bot.labels} />
                                   {health.problem ? (
                                     <span className="text-xs text-amber-800 dark:text-amber-300">
                                       {health.label}
-                                      {needsSetup && (
+                                      {needsSetup && !lockedReason && (
                                         <span>
                                           {" · "}
                                           <UnstyledButton
@@ -413,15 +427,20 @@ export function SlackAgentBotsSection({
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">
-                                    <DropdownMenuItem
+                                    <KebabItem
+                                      icon={null}
+                                      label={
+                                        needsSetup ? "Finish setup" : "Edit"
+                                      }
+                                      reason={
+                                        needsSetup ? lockedReason : undefined
+                                      }
                                       onSelect={() =>
                                         needsSetup
                                           ? openFinish(bot)
                                           : setEditBot(bot)
                                       }
-                                    >
-                                      {needsSetup ? "Finish setup" : "Edit"}
-                                    </DropdownMenuItem>
+                                    />
                                     <DropdownMenuItem asChild>
                                       <a
                                         href={`https://api.slack.com/apps/${bot.appId}`}
@@ -451,8 +470,11 @@ export function SlackAgentBotsSection({
                                           to add you in Slack
                                         </DropdownMenuItem>
                                       )}
-                                    <DropdownMenuItem
+                                    <KebabItem
                                       variant="destructive"
+                                      icon={null}
+                                      label="Remove bot"
+                                      reason={lockedReason}
                                       onSelect={() =>
                                         setRemoveBot({
                                           id: bot.agentId,
@@ -460,9 +482,7 @@ export function SlackAgentBotsSection({
                                           handle,
                                         })
                                       }
-                                    >
-                                      Remove bot
-                                    </DropdownMenuItem>
+                                    />
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               </div>

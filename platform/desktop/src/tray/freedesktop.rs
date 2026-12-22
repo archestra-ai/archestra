@@ -257,7 +257,8 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
         .iter()
         .map(|(position, subtitle, entry)| match entry {
             // The desktop draws the menu in a font that this program cannot
-            // measure: a line of counts keeps no room, and is a note.
+            // measure: a line of counts keeps no room, and is a note. A
+            // detail is whole for the same reason.
             Entry::Note(text) | Entry::Counts { text, .. } => {
                 // By place: its text changes with the state. The second line
                 // of an item is by the place of its item.
@@ -335,7 +336,6 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 detail,
                 icon,
                 entries,
-                ..
             } => {
                 // By place when its label says a state: the line of the
                 // connection keeps its id when the state changes. A label
@@ -453,7 +453,7 @@ fn action_key(action: &Action) -> String {
 /// The line of a submenu with its detail: after a tab, which the menus of
 /// Qt put at the right edge as Windows does.
 fn submenu_label(label: &str, detail: Option<&str>) -> String {
-    match detail {
+    match detail.filter(|detail| !detail.is_empty()) {
         Some(detail) => format!("{label}\t{detail}"),
         None => label.to_owned(),
     }
@@ -1077,7 +1077,6 @@ mod tests {
         let app = |label: &str, app: &'static str, gateway: &str| Entry::Submenu {
             label: label.to_owned(),
             detail: None,
-            room: &[],
             icon: None,
             entries: vec![
                 Entry::Switch {

@@ -73,10 +73,9 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(2);
 /// The size of a picture before a line of the menu or a row of a status
 /// window, in points.
 const LINE_PICTURE: f64 = 16.0;
-/// Where the detail of a line of the menu ends, from its left edge, in
-/// points: it is right-aligned there. A line that keeps the room of a
-/// detail is as wide with none, so the menu is as wide either way.
-const DETAIL_EDGE: f64 = 260.0;
+/// The least room between the label of a line of the menu and its detail,
+/// in points.
+const DETAIL_GAP: f64 = 8.0;
 
 /// The four-character codes of the Apple events of an app.
 const fn code(text: &[u8; 4]) -> u32 {
@@ -158,6 +157,18 @@ struct Tray {
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static CONTROLLER: RefCell<Option<Retained<Controller>>> = const { RefCell::new(None) };
+    /// The edges of the lines of the menu that was measured last
+    /// ([`edges`]).
+    static EDGES: RefCell<Option<Measured>> = const { RefCell::new(None) };
+}
+
+/// The edges of the lines of a menu that must not make it wider, and what
+/// they were measured for: the lines of the menu without what is cut, in a
+/// font of the menu of this size.
+struct Measured {
+    lines: Vec<Entry>,
+    font: f64,
+    edges: Vec<Option<f64>>,
 }
 
 define_class!(
@@ -862,9 +873,11 @@ fn sync_entries(
     actions: &mut Vec<Action>,
     controller: &Controller,
 ) {
+    let edges = edges(mtm, entries, controller);
     for (index, entry) in entries.iter().enumerate() {
         let at = index as isize;
-        let fresh = line_of(mtm, entry, actions, controller);
+        let edge = edges.get(index).copied().flatten();
+        let fresh = line_of(mtm, entry, edge, actions, controller);
         let existing = (at < menu.numberOfItems())
             .then(|| menu.itemAtIndex(at))
             .flatten();
@@ -970,12 +983,121 @@ fn copy_line(from: &NSMenuItem, to: &NSMenuItem) {
     to.setState(from.state());
 }
 
+/// Where the title of each line of `entries` that must not make the menu
+/// wider ends, from its left edge, in points: a line with a detail, whose
+/// detail ends there, and a line that comes and goes with a count
+/// ([`model::comes_and_goes`]), whose label ends there at the latest. The
+/// menu is as wide as its lines are without those details and that label.
+/// `None`: another line. Empty: no line of the menu is one of them.
+///
+/// AppKit says how wide a menu is, not how wide the title of a line may be
+/// in it. A menu that is never shown, of the same lines without what is
+/// cut, says the first; the same menu with the title of one line as wide
+/// as that says, in what it is wider by, what the menu draws around that
+/// title: the margins, a picture, the arrow of a submenu. Each one is a
+/// menu of its own: a menu whose lines changed does not always say its new
+/// width. The lines are measured again only when one of them changed.
+fn edges(mtm: MainThreadMarker, entries: &[Entry], controller: &Controller) -> Vec<Option<f64>> {
+    let is_cut = |entry: &Entry| {
+        model::comes_and_goes(entry)
+            || matches!(
+                entry,
+                Entry::Submenu {
+                    detail: Some(_),
+                    ..
+                }
+            )
+    };
+    if !entries.iter().any(is_cut) {
+        return Vec::new();
+    }
+    // The lines as the menu has them without what is cut: with no detail,
+    // and with no label on a line that comes and goes. What is behind a
+    // line does not make its menu wider.
+    let lines: Vec<Entry> = entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Submenu { label, icon, .. } => Entry::Submenu {
+                label: label.clone(),
+                detail: None,
+                icon: *icon,
+                entries: Vec::new(),
+            },
+            entry => {
+                let mut line = entry.clone();
+                if let Entry::Item { label, .. } = &mut line
+                    && model::comes_and_goes(entry)
+                {
+                    label.clear();
+                }
+                line
+            }
+        })
+        .collect();
+    let font = NSFont::menuFontOfSize(0.0).pointSize();
+    let known = EDGES.with_borrow(|measured| {
+        measured
+            .as_ref()
+            .filter(|measured| measured.lines == lines && measured.font == font)
+            .map(|measured| measured.edges.clone())
+    });
+    known.unwrap_or_else(|| {
+        let width = menu_width(mtm, &lines, None, controller);
+        let edges: Vec<Option<f64>> = (0..lines.len())
+            .map(|index| {
+                is_cut(&entries[index]).then(|| {
+                    let around = menu_width(mtm, &lines, Some((index, width)), controller) - width;
+                    // A point less: AppKit says the widths in whole
+                    // points, and the title must not make its line the
+                    // widest of the menu by a part of one.
+                    width - around - 1.0
+                })
+            })
+            .collect();
+        EDGES.set(Some(Measured {
+            lines,
+            font,
+            edges: edges.clone(),
+        }));
+        edges
+    })
+}
+
+/// How wide a menu of `lines` is, in points. `wide`: with the title of the
+/// line at this place as wide as this, whatever its label is.
+fn menu_width(
+    mtm: MainThreadMarker,
+    lines: &[Entry],
+    wide: Option<(usize, f64)>,
+    controller: &Controller,
+) -> f64 {
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    for (index, entry) in lines.iter().enumerate() {
+        let line = line_of(mtm, entry, None, &mut Vec::new(), controller);
+        if matches!(entry, Entry::Submenu { .. }) {
+            // The arrow of a line that opens more lines.
+            line.setSubmenu(Some(&NSMenu::new(mtm)));
+        }
+        if let Some((_, width)) = wide.filter(|(at, _)| *at == index)
+            && let Entry::Submenu { label, .. } | Entry::Item { label, .. } = entry
+        {
+            line.setAttributedTitle(Some(&with_detail(label, "", width)));
+        }
+        menu.addItem(&line);
+    }
+    menu.size().width
+}
+
 /// The line of `entry`, without the lines of its submenu: [`sync_entries`]
 /// adds them. The tag of a line with an action is its place in `actions`,
-/// plus 1.
+/// plus 1. `edge`: where the title of a line that must not make the menu
+/// wider ends ([`edges`]); with none, such a line shows no detail, and its
+/// whole label.
 fn line_of(
     mtm: MainThreadMarker,
     entry: &Entry,
+    edge: Option<f64>,
     actions: &mut Vec<Action>,
     controller: &Controller,
 ) -> Retained<NSMenuItem> {
@@ -987,6 +1109,9 @@ fn line_of(
             item
         }
         Entry::Counts { text, room } => {
+            // The same kind of title with the counts and with what is in
+            // their place: a styled title is some two points wider in a
+            // menu than a plain one of the same text.
             let item = titled(mtm, text);
             item.setAttributedTitle(Some(&with_room(text, room)));
             item.setEnabled(false);
@@ -1000,6 +1125,13 @@ fn line_of(
             icon,
             help,
         } => {
+            // A line that comes and goes with a count shows as much of its
+            // label as the menu has room for: the menu is no wider with
+            // the line than without it.
+            let cut = edge
+                .filter(|_| model::comes_and_goes(entry))
+                .and_then(|edge| model::cut(label, |part| text_width(part) <= edge));
+            let label = cut.as_ref().unwrap_or(label);
             let item = titled(mtm, label);
             if let Some(subtitle) = subtitle {
                 set_subtitle(&item, label, subtitle);
@@ -1044,16 +1176,24 @@ fn line_of(
         Entry::Submenu {
             label,
             detail,
-            room,
             icon,
             ..
         } => {
             let item = titled(mtm, label);
-            // A line that keeps the room of a detail has the same title
-            // with none: its text ends at the same edge.
-            if detail.is_some() || !room.is_empty() {
-                let detail = detail.as_deref().unwrap_or_default();
-                item.setAttributedTitle(Some(&with_detail(label, detail)));
+            // As much of the detail as the menu has room for after the
+            // label: the title ends at the edge, and the menu is no wider
+            // for it. With room for none of it, and with an empty detail,
+            // the title is the same with nothing after the label: a title
+            // that changes its kind while the menu is open makes the menu
+            // wider. A label that itself ends past the edge is a plain
+            // title.
+            if let Some((detail, edge)) = detail.as_deref().zip(edge)
+                && text_width(label) <= edge
+            {
+                let room = edge - text_width(label) - DETAIL_GAP;
+                let shown = model::fitted(detail, |part| text_width(part) <= room);
+                let title = with_detail(label, shown.as_deref().unwrap_or_default(), edge);
+                item.setAttributedTitle(Some(&title));
             }
             if let Some(picture) = icon.and_then(line_picture) {
                 item.setImage(Some(&picture));
@@ -1157,12 +1297,16 @@ fn coloured(text: &str, colour: &NSColor) -> Retained<objc2_foundation::NSAttrib
     Retained::into_super(string)
 }
 
-/// A title with its detail at the right edge, in the secondary colour. With
-/// an empty detail the title is as wide: the tab before the detail ends at
-/// the same edge.
-fn with_detail(label: &str, detail: &str) -> Retained<objc2_foundation::NSAttributedString> {
+/// A title with its detail in the secondary colour, right-aligned at
+/// `edge`, in points from the left edge of the title. The title is as wide
+/// as that, whatever the detail is, while the label and the detail fit.
+fn with_detail(
+    label: &str,
+    detail: &str,
+    edge: f64,
+) -> Retained<objc2_foundation::NSAttributedString> {
     let string = objc2_foundation::NSMutableAttributedString::new();
-    let style = ends_at(DETAIL_EDGE);
+    let style = ends_at(edge);
     append(&string, label, Some(&NSColor::labelColor()), Some(&style));
     append(
         &string,
@@ -1173,13 +1317,14 @@ fn with_detail(label: &str, detail: &str) -> Retained<objc2_foundation::NSAttrib
     Retained::into_super(string)
 }
 
-/// The title of a line of counts, as wide as `room` is whatever the counts
-/// are: a tab after the text ends where the room does. A text wider than
-/// the room has no tab, and its own width. It has no colour of its own: the
-/// menu draws it grey as the other lines that only say something.
+/// The title of a line that says `text` in the room of `room`, the counts
+/// that it says at other times: as wide as they are, with a tab after the
+/// text that ends where `room` does. A text as wide as that or wider has no
+/// tab, and its own width. It has no colour of its own: the menu draws it
+/// grey as the other lines that only say something.
 fn with_room(text: &str, room: &str) -> Retained<objc2_foundation::NSAttributedString> {
     let string = objc2_foundation::NSMutableAttributedString::new();
-    let edge = model::room_width(&[room], text_width);
+    let edge = text_width(room);
     if text_width(text) < edge {
         append(&string, &format!("{text}\t"), None, Some(&ends_at(edge)));
     } else {
@@ -1497,45 +1642,29 @@ pub(super) fn tell(text: &str) {
 mod tests {
     use objc2_app_kit::NSAttributedStringNSStringDrawing as _;
 
-    use super::{DETAIL_EDGE, text_width, with_detail, with_room};
+    use super::{text_width, with_detail, with_room};
 
-    /// The menu is as wide as its widest title: a title that keeps room is
-    /// as wide whatever it says.
+    /// The menu measures the title of a line to know how wide it is: a
+    /// title with a detail is as wide as its edge, so a detail that fits
+    /// makes no menu wider.
     #[test]
-    fn a_line_is_as_wide_with_a_detail_as_with_none() {
-        for detail in ["", "1 new", "68 new", "9999 new", "Uploading"] {
-            let width = with_detail("Upload sessions", detail).size().width;
-            assert!((width - DETAIL_EDGE).abs() < 0.01, "{detail}: {width}");
+    fn a_title_with_a_detail_is_as_wide_as_its_edge_whatever_the_detail_is() {
+        for detail in ["", "7", "68", "9 new"] {
+            let width = with_detail("Upload sessions", detail, 146.0).size().width;
+            assert!((width - 146.0).abs() < 0.01, "{detail}: {width}");
         }
     }
 
     #[test]
-    fn a_line_of_counts_is_as_wide_whatever_the_counts_are() {
-        let room = "000 new · 0000 uploaded · 000 left out";
-        let width = |text: &str| with_room(text, room).size().width;
-        // The digits of the font of the menu are not all as wide: the room
-        // is the one of the widest.
-        let widest = ('0'..='9')
-            .map(|digit| text_width(&room.replace('0', &digit.to_string())))
-            .fold(0.0, f64::max);
-        assert!(widest > text_width(&room.replace('0', "1")));
-        for text in [
-            "0 new · 0 uploaded · 0 left out",
-            "68 new · 31 uploaded · 2 left out",
-            "111 new · 1111 uploaded · 111 left out",
-            "444 new · 4444 uploaded · 444 left out",
-            "4444 new · 44444 uploaded · 4 left out",
-        ] {
-            assert!(
-                (width(text) - widest).abs() < 0.01,
-                "{text}: {}",
-                width(text)
-            );
+    fn a_line_in_the_place_of_another_is_as_wide_as_that_one() {
+        let counts = "68 new · 31 uploaded · 2 left out";
+        for text in ["Uploading", "Uploading 2 of 68", counts] {
+            let width = with_room(text, counts).size().width;
+            assert!((width - text_width(counts)).abs() < 0.01, "{text}: {width}");
         }
-        // More digits than the room is made for: the line is as wide as its
-        // own text.
-        let wide = "44444 new · 44444 uploaded · 444 left out";
-        assert!((width(wide) - text_width(wide)).abs() < 0.01);
-        assert!(width(wide) > widest);
+        // A text wider than the line it stands for is as wide as itself.
+        let wide = "Uploading 1234 of 5678";
+        let width = with_room(wide, "0 new").size().width;
+        assert!((width - text_width(wide)).abs() < 0.01, "{width}");
     }
 }

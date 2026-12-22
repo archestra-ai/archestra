@@ -361,11 +361,32 @@ fn fits(open: HMENU, fresh: HMENU, measure: &Measure) -> bool {
     }
     // The menu is as wide as its widest label plus its widest text after a
     // tab: each new text must fit in those two columns. The spaces that
-    // keep room after a text are room of the open menu, and need none in
-    // the new one: one text is padded a pixel or two wider than another.
+    // keep room after a text ([`Measure::padded`]) are room of the open
+    // menu, and need none in the new one: such a text may be a pixel or
+    // two wider with them than the line that it stands for.
     let (label, after) = measure.columns(open, count, false);
     let (fresh_label, fresh_after) = measure.columns(fresh, count, true);
     fresh_label <= label && fresh_after <= after
+}
+
+/// The place of the last line of `menu`.
+pub(super) fn last(menu: HMENU) -> i32 {
+    // SAFETY: plain call on a valid menu.
+    unsafe { GetMenuItemCount(menu) - 1 }
+}
+
+/// Gives the line at `index` of `menu` the text `text`.
+pub(super) fn set_text(menu: HMENU, index: i32, text: &str) {
+    let mut text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_STRING,
+        dwTypeData: text.as_mut_ptr(),
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is valid; the structure holds the text, which ends
+    // with a zero and lives for the call (the menu copies it).
+    unsafe { SetMenuItemInfoW(menu, index as u32, TRUE, &item) };
 }
 
 /// The text of a line. `None`: a line with no text, or no line.
@@ -443,15 +464,38 @@ impl Measure {
         size.cx
     }
 
-    /// `text` with spaces after it until it is as wide as the widest of
-    /// `room` ([`model::padding`]): the line keeps that room in its column
-    /// of the menu, whatever its text is.
-    pub(super) fn padded(&self, text: &str, room: &[&str]) -> String {
-        let width = |text: &str| {
-            let text: Vec<u16> = text.encode_utf16().collect();
-            f64::from(self.width(&text))
-        };
-        format!("{text}{}", " ".repeat(model::padding(text, room, width)))
+    /// How wide `text` is.
+    fn of(&self, text: &str) -> f64 {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        f64::from(self.width(&text))
+    }
+
+    /// `text` with spaces after it until it is as wide as `room`
+    /// ([`model::padding`]): the line keeps the room of that text in the
+    /// menu.
+    pub(super) fn padded(&self, text: &str, room: &str) -> String {
+        let spaces = model::padding(text, room, |text| self.of(text));
+        format!("{text}{}", " ".repeat(spaces))
+    }
+
+    /// `label` with as much of `detail` as fits at the right end of
+    /// `room`, the width of the labels of its menu ([`model::spaced`]).
+    pub(super) fn spaced(&self, label: &str, detail: &str, room: i32) -> String {
+        model::spaced(label, detail, f64::from(room), |text| self.of(text))
+    }
+
+    /// As much of `label` as fits in `room` ([`model::cut`]). With room
+    /// for none of it, the whole label: a line says what it does.
+    pub(super) fn cut(&self, label: &str, room: i32) -> String {
+        model::cut(label, |part| self.of(part) <= f64::from(room))
+            .unwrap_or_else(|| label.to_owned())
+    }
+
+    /// How wide the widest label of the lines of `menu` is.
+    pub(super) fn labels(&self, menu: HMENU) -> i32 {
+        // SAFETY: plain call on a valid menu.
+        let count = unsafe { GetMenuItemCount(menu) };
+        self.columns(menu, count, false).0
     }
 
     /// The widest label of the `count` lines of `menu`, and the widest text

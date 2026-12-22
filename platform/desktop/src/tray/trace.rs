@@ -121,13 +121,13 @@ fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
                 detail,
                 icon,
                 entries,
-                ..
             } => {
                 let picture = icon.map_or_else(String::new, |icon| {
                     picture(icon.app, icon.sign.map(|sign| format!("{sign:?}")))
                 });
                 let detail = detail
                     .as_ref()
+                    .filter(|detail| !detail.is_empty())
                     .map(|detail| format!(" | {detail}"))
                     .unwrap_or_default();
                 lines.push(format!("{indent}{picture}{label}{detail} >"));

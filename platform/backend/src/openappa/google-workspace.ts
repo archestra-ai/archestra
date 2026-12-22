@@ -25,11 +25,17 @@ import {
   createPrivately,
   type DriveAnswer,
   driveReceipt,
+  readAsViewer,
+} from "./google-drive-calls";
+import { parseLabelRules } from "./google-drive-labels";
+import {
   driveReach,
+  judgedMark,
+  readAnnotation,
   recheckReach,
   rememberReach,
   writeAnnotation,
-} from "./google-drive-writes";
+} from "./google-drive-reach";
 import {
   verifyDriveAccount,
   workspaceAudience,
@@ -111,17 +117,18 @@ export async function consultWorkspace(params: {
     const install = await workspaceInstall(params.organizationId);
     if (!install || install.id !== params.installId)
       return { kind: "not_found" };
-    const request: unknown = JSON.parse(params.request);
+    const consult: unknown = JSON.parse(params.request);
     if (params.externalName === WORKSPACE_BATTERY) {
-      const answer = await workspaceAudience(install, request);
+      const answer = await workspaceAudience(install, consult);
       return { kind: "answered", answer: { version: 1, answer } };
     }
     const check = DriveCheck.safeParse(params.externalName);
     if (!check.success) return { kind: "not_found" };
     const {
       name,
+      declaration: { hint },
       artifact: { args },
-    } = Annotation.parse(request);
+    } = Annotation.parse(consult);
     if (name !== check.data) return { kind: "not_found" };
     const { prefix, rules } = await requireDriveCatalog(
       install.organizationId,
@@ -148,36 +155,38 @@ export async function consultWorkspace(params: {
       member &&
       member.email === params.principal &&
       (await personalGrant(install, member));
-    if (name === DRIVE_READERS && member && grant) {
-      const { accessToken } = await freshGrant(
-        install,
-        member,
-        grant,
-        params.refreshGrant,
-      );
-      const write = {
-        install,
-        email: member.email,
-        tool,
-        args: args.arguments,
-      };
-      const reach = await driveReach({ ...write, accessToken });
-      await rememberReach(write, reach);
+    if (!member || !grant)
       return {
         kind: "answered",
-        answer: { version: 1, answer: writeAnnotation(reach) },
+        answer: {
+          version: 1,
+          answer: {
+            delta: name === DRIVE_ACCOUNT ? { audience: ["self"] } : {},
+            requires: { history: [], attention: ["blocked"] },
+            emits: [],
+          },
+        },
       };
-    }
+    const { accessToken } = await freshGrant(
+      install,
+      member,
+      grant,
+      params.refreshGrant,
+    );
+    const request = {
+      install,
+      email: member.email,
+      tool,
+      args: args.arguments,
+      labels: parseLabelRules(hint),
+    };
+    const reach = await driveReach({ ...request, accessToken });
+    await rememberReach(request, reach);
+    const annotation =
+      name === DRIVE_ACCOUNT ? readAnnotation : writeAnnotation;
     return {
       kind: "answered",
-      answer: {
-        version: 1,
-        answer: {
-          delta: name === DRIVE_ACCOUNT ? { audience: ["self"] } : {},
-          requires: { history: [], attention: grant ? [] : ["blocked"] },
-          emits: [],
-        },
-      },
+      answer: { version: 1, answer: annotation(reach) },
     };
   } catch {
     return {
@@ -189,16 +198,17 @@ export async function consultWorkspace(params: {
 }
 
 /**
- * What the host adds to a denied Drive call when the caller has no verified
- * connection. The runtime sees only the `blocked` mark, so its ruling says that
- * nothing can unblock the call, but the person can: they connect Drive again.
+ * What the host adds to a denied Drive call. The runtime sees only the
+ * `blocked` mark, so its ruling does not say why. A caller with no verified
+ * connection can fix that; nobody but an administrator can change a label rule.
  */
-export async function unverifiedDriveNote(params: {
+export async function driveDenialNote(params: {
   organizationId: string;
   userId: string | undefined;
   tool: string;
+  args: unknown;
 }): Promise<string | null> {
-  const { organizationId, userId, tool } = params;
+  const { organizationId, userId, tool, args } = params;
   const { serverName, toolName } = parseFullToolName(tool);
   if (!userId || !serverName) return null;
   const install = await workspaceInstall(organizationId);
@@ -209,8 +219,13 @@ export async function unverifiedDriveNote(params: {
   );
   if (serverName !== prefix || !rules.has(toolName)) return null;
   const member = await MemberModel.findByIdOrEmail(userId, organizationId);
-  if (!member || member.id !== userId || (await personalGrant(install, member)))
-    return null;
+  if (!member || member.id !== userId) return null;
+  if (await personalGrant(install, member)) {
+    const call = { install, email: member.email, tool: toolName, args };
+    return (await judgedMark(call)) === "blocked"
+      ? "\n\n[appa] The organization blocks this Google Drive file because of its sensitivity label. Tell the user that, and that an administrator sets the rule."
+      : null;
+  }
   return `\n\n[appa] The user has no verified Google Drive connection, and only they can fix that. Give them these steps, and tell them to ask again afterwards: ${CONNECT_STEPS}`;
 }
 
@@ -308,17 +323,20 @@ export async function driveCallGuard(
       )
     )
       return false;
-    if (rule.annotator === DRIVE_ACCOUNT) return {};
-    const write = {
+    const request = {
       install: current,
       email: member.email,
       accessToken: grant.accessToken,
       tool: toolName,
       args: call.arguments,
     };
-    const { folder } = await recheckReach(write);
+    const { folder, asViewer } = await recheckReach(request);
+    if (rule.annotator === DRIVE_ACCOUNT)
+      return asViewer
+        ? { run: (signal) => readAsViewer({ ...request, signal }) }
+        : {};
     return folder
-      ? { run: (signal) => createPrivately({ ...write, folder, signal }) }
+      ? { run: (signal) => createPrivately({ ...request, folder, signal }) }
       : { receipt: driveReceipt };
   };
 }
@@ -394,6 +412,7 @@ const Annotation = z.object({
   version: z.literal(1),
   kind: z.literal("annotation"),
   name: DriveCheck,
+  declaration: z.object({ hint: z.string().optional() }),
   artifact: z.object({
     args: z.object({
       name: z.string(),

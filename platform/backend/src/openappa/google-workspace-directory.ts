@@ -107,6 +107,8 @@ export async function workspaceAudience(
         if (!user.suspended && !user.archived) members.add(user.primaryEmail);
       }
     }
+    // No readers would pass every check on who may see a company file.
+    if (!members.size) throw new Error("The Directory lists no active user");
   } else {
     const group = z.email().parse(artifact.selector.slice("group/".length));
     // Set iteration visits newly added groups once, even for a cycle.

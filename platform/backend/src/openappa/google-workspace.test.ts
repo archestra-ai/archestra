@@ -39,7 +39,7 @@ import {
   WORKSPACE_DIRECTORY,
 } from "./battery-target";
 import { openappaDeclarations } from "./declarations";
-import { unverifiedDriveNote } from "./google-workspace";
+import { driveDenialNote } from "./google-workspace";
 
 const issuer = "https://accounts.google.com";
 const tokenUrl = "https://oauth2.googleapis.com/token";
@@ -118,31 +118,70 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
   const calls: string[] = [];
   let revoked = false;
   let suspended = false;
+  let staffed = true;
   let permission = "alice-permission";
   const subjects: unknown[] = [];
   const created: unknown[] = [];
-  const reader = (emailAddress: string) => ({ type: "user", emailAddress });
+  const reader = (emailAddress: string, role = "reader") => ({
+    type: "user",
+    role,
+    emailAddress,
+  });
+  const domain = (role = "reader") => ({
+    type: "domain",
+    role,
+    domain: "Corp.example",
+  });
   // Who can read each Drive file. A status is Drive's refusal to list them.
   const sharing: Record<string, object[] | number> = {
     mine: [reader("Alice@corp.example")],
     coworker: [reader(alice.email), reader(bob.email)],
     staff: [
       reader(alice.email),
-      { type: "group", emailAddress: "staff@corp.example" },
+      { type: "group", role: "writer", emailAddress: "staff@corp.example" },
     ],
-    company: [{ type: "domain", domain: "corp.example" }],
-    guests: [{ type: "group", emailAddress: "team@corp.example" }],
+    company: [domain()],
+    commented: [domain("commenter")],
+    wiki: [domain("writer")],
+    locked: [domain("commenter")],
+    shortcut: [domain()],
+    guests: [
+      { type: "group", role: "reader", emailAddress: "team@corp.example" },
+    ],
     outside: [reader(alice.email), reader("guest@outside.example")],
-    "other-company": [{ type: "domain", domain: "outside.example" }],
-    link: [reader(alice.email), { type: "anyone" }],
-    published: [reader(alice.email), { type: "anyone", view: "published" }],
+    "other-company": [
+      { type: "domain", role: "reader", domain: "outside.example" },
+    ],
+    link: [
+      reader(alice.email),
+      { type: "anyone", role: "reader", allowFileDiscovery: false },
+    ],
+    website: [{ type: "anyone", role: "reader", allowFileDiscovery: true }],
+    published: [
+      reader(alice.email),
+      { type: "anyone", role: "reader", view: "published" },
+    ],
     left: [
       reader(alice.email),
       { ...reader("guest@outside.example"), deleted: true },
     ],
     hidden: 403,
     missing: 404,
+    F: [reader(alice.email)],
+    G: [reader(bob.email)],
   };
+  // The choices each file's labels hold. A file outside this list has none;
+  // null is a file whose labels Drive does not show to Alice.
+  const labels: Record<string, string[] | null> = {
+    company: ["General"],
+    salaries: ["Confidential"],
+    plans: ["General", "Restricted"],
+    merger: ["Restricted", "Secret"],
+    unlabelled: null,
+    supplier: null,
+  };
+  for (const file of Object.keys(labels)) sharing[file] = [domain()];
+  const owners: Record<string, string> = { supplier: "x@outside.example" };
   server.use(
     http.get(`${issuer}/.well-known/oauth-authorization-server`, () =>
       HttpResponse.json({
@@ -186,6 +225,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       const query = new URL(request.url).searchParams;
       if (query.get("customer") !== "C123")
         return new HttpResponse(null, { status: 403 });
+      if (!staffed) return HttpResponse.json({ kind: "admin#directory#users" });
       const active = { customerId: "C123", suspended: false };
       return HttpResponse.json({
         kind: "admin#directory#users",
@@ -256,22 +296,50 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     }),
     http.get(`${driveApi}/files/:id/permissions`, ({ params, request }) => {
       // The check runs before the executor, so it renews Alice's grant itself.
-      if (request.headers.get("authorization") !== "Bearer alice-refreshed")
+      const bearer = request.headers.get("authorization");
+      if (bearer !== "Bearer alice-refreshed" && bearer !== "Bearer bob")
         return new HttpResponse(null, { status: 401 });
       const permissions = sharing[String(params.id)] ?? 404;
       return typeof permissions === "number"
         ? new HttpResponse(null, { status: permissions })
         : HttpResponse.json({ kind: "drive#permissionList", permissions });
     }),
-    http.get(`${driveApi}/files/:id`, ({ params }) =>
-      HttpResponse.json(
-        params.id === "mine"
-          ? { parents: ["coworker"] }
-          : params.id === "link"
-            ? { parents: ["company"] }
-            : { capabilities: { canAddChildren: params.id === "coworker" } },
-      ),
+    http.get(`${driveApi}/files/:id/listLabels`, ({ params, request }) => {
+      const choices = labels[String(params.id)] ?? [];
+      // One label on each page: a rule must not miss the later ones.
+      const at = Number(new URL(request.url).searchParams.get("pageToken"));
+      return HttpResponse.json({
+        kind: "drive#labelList",
+        ...(at + 1 < choices.length && { nextPageToken: String(at + 1) }),
+        labels: choices.slice(at, at + 1).map((choice) => ({
+          id: choice === "Secret" ? "Secrecy" : "Level",
+          fields: { F1: { valueType: "selection", selection: [choice] } },
+        })),
+      });
+    }),
+    http.get(`${driveApi}/files/:id/export`, ({ params, request }) =>
+      request.headers.get("authorization") === "Bearer alice-refreshed" &&
+      new URL(request.url).searchParams.get("mimeType") === "text/plain"
+        ? HttpResponse.text(`\uFEFFWhat viewers of ${params.id} see`)
+        : new HttpResponse(null, { status: 400 }),
     ),
+    http.get(`${driveApi}/files/:id`, ({ params }) => {
+      const id = String(params.id);
+      if (sharing[id] === 404 || !sharing[id])
+        return new HttpResponse(null, { status: 404 });
+      return HttpResponse.json({
+        mimeType: `application/vnd.google-apps.${id === "shortcut" ? id : "document"}`,
+        name: `Title of ${id}`,
+        webViewLink: `https://docs.google.com/${id}`,
+        copyRequiresWriterPermission: id === "locked",
+        owners: [{ emailAddress: owners[id] ?? alice.email }],
+        parents: { mine: ["coworker"], link: ["company"] }[id],
+        capabilities: {
+          canAddChildren: id === "coworker",
+          canReadLabels: labels[id] !== null,
+        },
+      });
+    }),
     ...[
       "https://www.googleapis.com/upload/drive/v3/files",
       `${driveApi}/files`,
@@ -384,6 +452,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     name: string,
     artifact: object,
     principal?: string,
+    hint?: string,
   ) => {
     const response = await app.inject({
       method: "POST",
@@ -396,7 +465,10 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
         version: 1,
         kind: name === WORKSPACE_BATTERY ? "audience" : "annotation",
         name,
-        declaration: { templates: ["full-members", "group/<group-address>"] },
+        declaration: {
+          templates: ["full-members", "group/<group-address>"],
+          ...(hint && { hint }),
+        },
         artifact,
       },
     });
@@ -419,11 +491,25 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     tool: string,
     args: object,
     principal: string | undefined = alice.email,
+    hint?: string,
   ) =>
     consult(
       DRIVE_READERS,
       { args: { name: `mcp/drive_prod/${tool}`, arguments: args } },
       principal,
+      hint,
+    );
+  const reading = (
+    tool: string,
+    args: object,
+    hint?: string,
+    principal = alice.email,
+  ) =>
+    consult(
+      DRIVE_ACCOUNT,
+      { args: { name: `mcp/drive_prod/${tool}`, arguments: args } },
+      principal,
+      hint,
     );
 
   try {
@@ -440,14 +526,19 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     const read = tools.find((t) => t.rawName === "read_file_content");
     const write = tools.find((t) => t.rawName === "trash_file");
     const checked = tools.filter((t) =>
-      ["create_file", "copy_file", "update_file"].includes(t.rawName ?? ""),
+      ["create_file", "copy_file", "update_file", "search_files"].includes(
+        t.rawName ?? "",
+      ),
     );
-    if (!read || !write || checked.length !== 3)
+    if (!read || !write || checked.length !== 4)
       throw new Error("Incomplete Drive catalog");
     for (const tool of [read, write, ...checked])
       await AgentToolModel.create(agent.id, tool.id);
-    const note = (userId: string | undefined, tool = read.name) =>
-      unverifiedDriveNote({ organizationId, userId, tool });
+    const note = (
+      userId: string | undefined,
+      tool = read.name,
+      args: object = { fileId: "F" },
+    ) => driveDenialNote({ organizationId, userId, tool, args });
     expect(await note(alice.id)).toMatch(
       /already connected there, uninstall it\. Then select Connect my account/,
     );
@@ -493,6 +584,12 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     expect(
       await consult(WORKSPACE_BATTERY, { selector: "full-members" }),
     ).toEqual({ members: [alice.email, bob.email] });
+    // An empty company would let private data into every company folder.
+    staffed = false;
+    await expect(
+      consult(WORKSPACE_BATTERY, { selector: "full-members" }),
+    ).rejects.toThrow("could not verify");
+    staffed = true;
     expect(
       await consult(WORKSPACE_BATTERY, { selector: "group/team@corp.example" }),
     ).toEqual({ members: [alice.email, "guest@outside.example"] });
@@ -504,7 +601,9 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       },
     ]);
     // Only a target that Alice alone reads takes data that is private or untrusted.
-    const needs = (audience: "self" | "internal" | "public") => ({
+    // `internal` names the members of Archestra, who can be fewer than the company.
+    const company = "@google-workspace:full-members";
+    const needs = (audience: "self" | typeof company | "public") => ({
       ...(audience !== "self" && { trust: "trusted" }),
       audience: { contains: audience === "public" ? audience : [audience] },
       history: [],
@@ -513,9 +612,9 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     for (const [target, audience] of [
       ["mine", "self"],
       ["left", "self"],
-      ["coworker", "internal"],
-      ["staff", "internal"],
-      ["company", "internal"],
+      ["coworker", company],
+      ["staff", company],
+      ["company", company],
       ["guests", "public"],
       ["outside", "public"],
       ["other-company", "public"],
@@ -542,18 +641,135 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     expect(
       await readers("update_file", { fileId: "mine", parentId: "company" }),
     ).toMatchObject({
-      requires: needs("internal"),
+      requires: needs(company),
       forwards: { audience: ["self"] },
     });
+    // Those who can edit the folder also see the comments, which viewers of the file do not.
+    for (const [parentId, source] of [
+      ["company", company],
+      ["wiki", "self"],
+    ])
+      expect(
+        (await readers("update_file", { fileId: "company", parentId }))
+          .forwards,
+      ).toEqual({ audience: [source] });
     // A copy with no folder lands beside the original, or in My Drive when Alice cannot write there.
     expect(await readers("copy_file", { fileId: "mine" })).toMatchObject({
-      requires: needs("internal"),
+      requires: needs(company),
       forwards: { audience: ["self"] },
     });
     expect(await readers("copy_file", { fileId: "link" })).toMatchObject({
       requires: needs("self"),
-      forwards: { audience: "public" },
+      forwards: { audience: [company] },
     });
+    // A read enters at the people who can already open the file.
+    for (const [fileId, audience] of [
+      ["mine", ["self"]],
+      ["coworker", ["self"]],
+      ["staff", ["self"]],
+      ["company", [company]],
+      ["link", [company]],
+      ["website", "public"],
+      ["other-company", ["self"]],
+      ["published", ["self"]],
+      // Drive lists a file's sharing to its editors only.
+      ["hidden", ["self"]],
+      ["missing", ["self"]],
+      ["shortcut", ["self"]],
+      // Its owner lets only editors copy it.
+      ["locked", ["self"]],
+    ] as const)
+      for (const tool of ["read_file_content", "download_file_content"])
+        expect(await reading(tool, { fileId }), `${tool} ${fileId}`).toEqual({
+          delta: { audience },
+          requires: { history: [], attention: [] },
+          emits: [],
+        });
+    for (const [tool, args, audience] of [
+      // Viewers do not see comments, and only editors open an old revision.
+      ["read_file_content", { includeComments: true }, ["self"]],
+      ["read_file_content", { includeComments: false }, [company]],
+      ["download_file_content", { revisionId: "1" }, ["self"]],
+      // Viewers do not see pending suggestions, which some formats include.
+      ["download_file_content", { exportMimeType: "text/html" }, [company]],
+      ["download_file_content", { exportMimeType: "text/markdown" }, ["self"]],
+      ["get_file_metadata", {}, ["self"]],
+      ["get_file_permissions", {}, ["self"]],
+      ["list_file_revisions", {}, ["self"]],
+    ] as const)
+      expect(
+        (await reading(tool, { fileId: "company", ...args })).delta,
+        tool,
+      ).toEqual({ audience });
+    expect(
+      (
+        await reading("read_file_content", {
+          fileId: "commented",
+          includeComments: true,
+        })
+      ).delta,
+    ).toEqual({ audience: [company] });
+    expect((await reading("search_files", { query: "x" })).delta).toEqual({
+      audience: ["self"],
+    });
+
+    // The organization's label rules only make those answers stricter.
+    const rules = `
+      label Level/General: company
+      label Level/Confidential: self
+      label Level/Restricted: review
+      label Secrecy: blocked
+    `;
+    const review = "google-workspace-review";
+    for (const [fileId, audience, attention] of [
+      ["mine", ["self"], []],
+      ["company", [company], []],
+      ["website", "public", []],
+      ["salaries", ["self"], []],
+      ["plans", ["self"], [review]],
+      ["merger", ["self"], ["blocked"]],
+      // Alice's own company could have put any label on this one.
+      ["unlabelled", ["self"], ["blocked"]],
+      ["supplier", ["self"], []],
+    ] as const)
+      expect(
+        await reading("read_file_content", { fileId }, rules),
+        fileId,
+      ).toEqual({
+        delta: { audience },
+        requires: { history: [], attention },
+        emits: [],
+      });
+    // A label follows its file into every tool that names it.
+    expect(
+      (await reading("get_file_metadata", { fileId: "merger" }, rules)).requires
+        .attention,
+    ).toEqual(["blocked"]);
+    expect(
+      await readers(
+        "copy_file",
+        { fileId: "salaries", parentId: "company" },
+        alice.email,
+        rules,
+      ),
+    ).toMatchObject({
+      requires: needs(company),
+      forwards: { audience: ["self"] },
+    });
+    expect(
+      (
+        await readers(
+          "update_file",
+          { fileId: "plans", title: "T" },
+          alice.email,
+          rules,
+        )
+      ).requires.attention,
+    ).toEqual([review]);
+    expect(await note(alice.id, read.name, { fileId: "merger" })).toMatch(
+      /blocks this Google Drive file because of its sensitivity label/,
+    );
+    expect(await note(alice.id, read.name, { fileId: "company" })).toBeNull();
     // The check answers only for its own tools, their known arguments and a member.
     for (const answer of [
       await readers("read_file_content", { fileId: "mine" }),
@@ -614,6 +830,7 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       sessionId: `user:${bob.id}|external`,
       calls: { lookup: lookup("F"), own: lookup("G") },
     });
+    await reading("read_file_content", { fileId: "G" }, undefined, bob.email);
     expect((await call(alice, read.name, "another-file")).isError).toBe(true);
     const first = await call(alice);
     expect(first.content).toEqual([{ type: "text", text: "private file F" }]);
@@ -711,6 +928,64 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
     const unchecked = await released("create_file", { title: "Unchecked" });
     expect(textOf(unchecked)).toContain("Too much time passed");
     expect(created).toHaveLength(2);
+    // A read that Guardrails labelled for the company must still be the company's.
+    const handbook = { fileId: "company" };
+    const unread = async (
+      tool: string,
+      args: Record<string, unknown>,
+      before?: () => void,
+    ) => {
+      const refused = await released(tool, args, before);
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toContain("Nothing was read.");
+      return textOf(refused);
+    };
+    await reading("read_file_content", handbook);
+    const published = sharing.company;
+    expect(
+      await unread("read_file_content", handbook, () => {
+        sharing.company = [reader(alice.email)];
+      }),
+    ).toContain("The people who can");
+    // A later check that finds the file private cannot vouch for that release.
+    await reading("read_file_content", handbook);
+    await unread("read_file_content", handbook);
+    sharing.company = published;
+    // The company gets what its viewers see. Drive MCP would add pending suggestions.
+    const viewed = {
+      fileContent: "What viewers of company see",
+      title: "Title of company",
+      viewUrl: "https://docs.google.com/company",
+    };
+    const before = calls.length;
+    expect(await released("read_file_content", handbook)).toMatchObject({
+      isError: false,
+      content: [{ type: "text", text: JSON.stringify(viewed) }],
+      structuredContent: viewed,
+    });
+    expect(calls).toHaveLength(before);
+    // Commenters see suggestions too, so Drive MCP can answer.
+    await reading("read_file_content", { fileId: "commented" });
+    await released("read_file_content", { fileId: "commented" });
+    expect(calls).toHaveLength(before + 1);
+    await reading("read_file_content", { fileId: "coworker" }, rules);
+    expect(
+      await unread("read_file_content", { fileId: "coworker" }, () => {
+        labels.coworker = ["Restricted"];
+      }),
+    ).toContain("The label on");
+    // A list quotes files without a check of each label, so it shows no text.
+    const search = { query: "merger" };
+    await reading("search_files", search, rules);
+    expect(await unread("search_files", search)).toContain(
+      "Set excludeContentSnippets to true",
+    );
+    const titles = { ...search, excludeContentSnippets: true };
+    await reading("search_files", titles, rules);
+    await released("search_files", titles);
+    expect(
+      await unread("read_file_content", { fileId: "unchecked" }),
+    ).toContain("Too much time passed");
     suspended = true;
     expect((await call(alice)).isError).toBe(true);
     suspended = false;
@@ -754,6 +1029,8 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       "read_file_content(F): Bearer alice-refreshed",
       "read_file_content(F): Bearer bob",
       "update_file(mine): Bearer alice-refreshed",
+      "read_file_content(commented): Bearer alice-refreshed",
+      "search_files(undefined): Bearer alice-refreshed",
       "read_file_content(G): Bearer bob",
     ]);
   } finally {

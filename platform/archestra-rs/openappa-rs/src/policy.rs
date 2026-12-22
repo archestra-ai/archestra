@@ -105,6 +105,9 @@ const DRIVE_CHECKS: [&str; 2] = [
     "google-workspace.drive-readers",
 ];
 
+/// What a `review` label rule requires before a call runs.
+const LABEL_REVIEW: &str = "google-workspace-review";
+
 /// Only the install id comes from the document. The process chooses the entire
 /// destination, including the port. A lookalike URL never receives a principal.
 fn drive_check_url(base: &str, check: &str, url: &str) -> Option<String> {
@@ -321,25 +324,29 @@ pub(crate) fn compose_with_rosters(
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 fn serves_drive(batteries: &[ResolvedBattery]) -> bool {
+    workspace_target(batteries).is_some()
+}
+
+fn workspace_target(batteries: &[ResolvedBattery]) -> Option<&str> {
     batteries
         .iter()
-        .any(|battery| battery.entry == WORKSPACE_ENTRY && battery.target.is_some())
+        .find(|battery| battery.entry == WORKSPACE_ENTRY)?
+        .target
+        .as_deref()
 }
 
 /// Keep the Drive checks host-owned and scope the starter's approver only
 /// while Drive reads are present. The engine rejects exceptions for absent tags.
-fn prepare_workspace_root(document: &mut toml::Table) -> Result<(), String> {
+fn prepare_workspace_root(document: &mut toml::Table, target: Option<&str>) -> Result<(), String> {
     for check in DRIVE_CHECKS {
-        if policy_entries(document, "annotator")
+        if external_bindings(document)
             .iter()
-            .any(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(check))
-            || external_bindings(document)
-                .iter()
-                .any(|&(section, name, _)| section == "annotators" && name == check)
+            .any(|&(section, name, _)| section == "annotators" && name == check)
         {
             return Err(format!("Leave {check} to the Google Workspace battery."));
         }
     }
+    share_label_rules(document, target.unwrap_or_default())?;
     let Some(authorities) = document
         .get_mut("policy")
         .and_then(|policy| policy.get_mut("authority"))
@@ -369,6 +376,103 @@ fn prepare_workspace_root(document: &mut toml::Table) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A root may repeat the battery's account check to give it a `hint`: the
+/// organization's rules for sensitivity labels, with the mark that a `review`
+/// rule asks for. The other check gets both, so a rule covers a file however
+/// Claude touches it.
+fn share_label_rules(document: &mut toml::Table, target: &str) -> Result<(), String> {
+    let [account, readers] = DRIVE_CHECKS;
+    let named = |entry: &toml::Value, name: &str| {
+        entry.get("name").and_then(toml::Value::as_str) == Some(name)
+    };
+    let authored = policy_entries(document, "annotator");
+    if authored.iter().any(|entry| named(entry, readers)) {
+        return Err(format!(
+            "Leave {readers} to the Google Workspace battery. It follows the label rules on {account}."
+        ));
+    }
+    let Some(rules) = authored.iter().find(|entry| named(entry, account)) else {
+        return Ok(());
+    };
+    let target: toml::Table = toml::from_str(target).map_err(|error| error.to_string())?;
+    let shipped = |name: &str| {
+        policy_entries(&target, "annotator")
+            .iter()
+            .find(|entry| named(entry, name))
+            .and_then(toml::Value::as_table)
+            .cloned()
+            .ok_or(format!("the Google Workspace battery has no {name}"))
+    };
+    let mut mandate = rules.as_table().cloned().unwrap_or_default();
+    let hint = mandate.remove("hint");
+    let mut follower = shipped(readers)?;
+    let marks = mandate
+        .get_mut("marks")
+        .and_then(toml::Value::as_array_mut)
+        .ok_or(format!("Add the battery's marks to {account}."))?;
+    let reviews = marks.iter().any(|mark| mark.as_str() == Some(LABEL_REVIEW));
+    marks.retain(|mark| mark.as_str() != Some(LABEL_REVIEW));
+    if mandate != shipped(account)? {
+        return Err(format!(
+            "On {account}, copy every field from the Google Workspace battery. Add only a hint, and {LABEL_REVIEW} to marks."
+        ));
+    }
+    let hint = hint
+        .as_ref()
+        .and_then(toml::Value::as_str)
+        .ok_or(format!("Add the label rules to {account} as its hint."))?
+        .to_owned();
+    for line in hint.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if !is_label_rule(line) {
+            return Err(format!(
+                "Write each label rule on {account} as \"label <label ID>/<choice ID>: self\", or with company, review or blocked in place of self. This line is not one: {line}"
+            ));
+        }
+    }
+    if !reviews && hint.lines().any(|line| line.trim().ends_with(": review")) {
+        return Err(format!(
+            "Add {LABEL_REVIEW} to marks on {account}, because a label rule asks for a review."
+        ));
+    }
+    if reviews
+        && let Some(marks) = follower
+            .get_mut("marks")
+            .and_then(toml::Value::as_array_mut)
+    {
+        marks.push(LABEL_REVIEW.into());
+    }
+    follower.insert("hint".into(), hint.into());
+    if let Some(entries) = document
+        .get_mut("policy")
+        .and_then(|policy| policy.get_mut("annotator"))
+        .and_then(toml::Value::as_array_mut)
+    {
+        entries.push(follower.into());
+    }
+    Ok(())
+}
+
+/// `label <label id>[/<choice id>]: self | company | review | blocked`, as the
+/// backend's `parseLabelRules` reads it.
+fn is_label_rule(line: &str) -> bool {
+    let id = |text: &str, extra: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    };
+    line.strip_prefix("label ")
+        .and_then(|rule| rule.split_once(": "))
+        .is_some_and(|(label, action)| {
+            let (label, choice) = label
+                .split_once('/')
+                .map_or((label, None), |(label, choice)| (label, Some(choice)));
+            id(label, "")
+                && choice.is_none_or(|choice| id(choice, "_"))
+                && matches!(action, "self" | "company" | "review" | "blocked")
+        })
 }
 
 fn check_workspace_policy(document: &toml::Table, config: &Config) -> Result<(), String> {
@@ -461,7 +565,7 @@ fn hosted_config(
     let scoped;
     let root = if serves_drive(batteries) {
         let mut edited = document.clone();
-        prepare_workspace_root(&mut edited)?;
+        prepare_workspace_root(&mut edited, workspace_target(batteries))?;
         scoped = toml::to_string(&edited).map_err(|error| error.to_string())?;
         &scoped
     } else {
@@ -1620,6 +1724,63 @@ permits = {{ audience_missing = ["public"] }}
             );
             assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(name)));
         }
+
+        // The organization may add label rules, which both checks then carry.
+        let mut account = workspace.multi_user.as_ref().unwrap().policy.clone();
+        account = account[account.find("[[policy.annotator]]").unwrap()..].to_owned();
+        account.truncate(account.find("\n\n").unwrap());
+        assert!(account.contains(DRIVE_CHECKS[0]), "{account}");
+        let unreviewed = account.clone();
+        account = account.replace("\"blocked\"", "\"blocked\", \"google-workspace-review\"");
+        assert_ne!(account, unreviewed);
+        let ruled = |hint: &str| format!("{root}{account}\nhint = \"\"\"\n{hint}\"\"\"\n");
+        let rules = "label AbC1/x_2: self\nlabel AbC1: review\n";
+        let labelled = compose(&ruled(rules), &batteries).unwrap().content;
+        let labelled: toml::Table = toml::from_str(&labelled).unwrap();
+        for name in DRIVE_CHECKS {
+            let checks: Vec<_> = policy_entries(&labelled, "annotator")
+                .iter()
+                .filter(|entry| entry["name"].as_str() == Some(name))
+                .collect();
+            assert_eq!(checks.len(), 1, "{name}");
+            assert_eq!(checks[0]["hint"].as_str(), Some(rules), "{name}");
+            assert_eq!(checks[0]["marks"].as_array().unwrap().len(), 2, "{name}");
+        }
+        let without = |hint: &str| {
+            compose(
+                &format!("{root}{unreviewed}\nhint = \"{hint}\"\n"),
+                &batteries,
+            )
+        };
+        assert!(without("label A: blocked").is_ok());
+        assert!(without("label A: review").is_err_and(|error| error.contains("to marks")));
+        for bad in [
+            "label AbC1: private",
+            "label Confidential: self please",
+            "AbC1: self",
+        ] {
+            assert!(
+                compose(&ruled(bad), &batteries).is_err_and(|error| error.contains(bad)),
+                "{bad}"
+            );
+        }
+        for wider in [
+            account.replace("\"self\"", "\"self\", \"internal\""),
+            account.replace("ranks = []", "ranks = [\"trusted\"]"),
+        ] {
+            assert!(
+                compose(
+                    &format!("{root}{wider}\nhint = \"label A: self\"\n"),
+                    &batteries
+                )
+                .is_err_and(|error| error.contains("Add only a hint"))
+            );
+        }
+        let readers = account.replace(DRIVE_CHECKS[0], DRIVE_CHECKS[1]);
+        assert!(
+            compose(&format!("{root}{readers}\n"), &batteries)
+                .is_err_and(|error| error.contains(DRIVE_CHECKS[1]))
+        );
 
         // A caller's read receipt is useful only if release kept the private label.
         let shadow = format!(

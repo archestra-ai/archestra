@@ -59,7 +59,7 @@ import {
   verifyDelegatedPrompt,
 } from "@/openappa/delegation";
 import { openappaEncryptedChat } from "@/openappa/encrypted-chat";
-import { unverifiedDriveNote } from "@/openappa/google-workspace";
+import { driveDenialNote } from "@/openappa/google-workspace";
 import {
   GrokChildResumeRefusal,
   grokChildResumeSuffix,
@@ -2409,7 +2409,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       const noPlan = action?.kind === "refuse" && action.why !== "unstated";
       if (noPlan) {
         clarification +=
-          (await unverifiedDriveNote({
+          (await driveDenialNote({
             organizationId: session.organization_id,
             userId: callerUserId(session.caller_id),
             // A dispatch target is already canonical; a direct call still
@@ -2417,9 +2417,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             tool: identity.dispatch
               ? identity.name
               : this.canonicalize(binding, call),
+            args: argumentRecordOf(identity.arguments),
           }).catch((err) => {
             // Ancillary prose must not interrupt a ruled batch or its cancellation.
-            logger.warn({ err }, "OpenAPPA could not check a Drive connection");
+            logger.warn({ err }, "OpenAPPA could not explain a Drive denial");
             return null;
           })) ?? "";
       }

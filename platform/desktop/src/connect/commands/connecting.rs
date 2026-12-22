@@ -389,6 +389,16 @@ fn run(
     // their approval starts from.
     let mut wanted: Vec<(String, Wanted)> = Vec::new();
     let mut stopped = false;
+    // A client that this run asked for by name fails when the deployment
+    // refuses it. One of a run over several stays as it was, and the others
+    // go on.
+    let refused = |id: &str, reason: String| {
+        if whole || !ids.iter().any(|asked| asked == id) {
+            Ended::Refused(reason)
+        } else {
+            Ended::Failed(reason)
+        }
+    };
     // What the deployment connected again on its way in.
     for moved in made.on {
         let Some(row) = rows.iter().find(|row| row.app.id == moved.app.id) else {
@@ -408,6 +418,9 @@ fn run(
             Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
                 moving::say_needs_approval(&engine, &row.app.id, &row.app.label);
                 ended.push((row, Ended::NeedsApproval));
+            }
+            Reconnected::Refused(reason) => {
+                ended.push((row, refused(&row.app.id, reason)));
             }
             Reconnected::Failed(reason) => ended.push((row, Ended::Failed(reason))),
         }
@@ -452,6 +465,7 @@ fn run(
             spec,
             turn_on: args.parts.clone(),
             turn_off: parts_off.to_vec(),
+            as_it_was: false,
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -476,6 +490,15 @@ fn run(
             Reconnected::NeedsParts(parts) => {
                 wanted.push((row.app.id.clone(), parts));
                 first.push((*row, None));
+            }
+            Reconnected::Refused(reason) => {
+                let refused = refused(id, reason.clone());
+                let state = match &refused {
+                    Ended::Failed(_) => AppState::Failed,
+                    _ => AppState::Unchanged,
+                };
+                progress.event(&Event::ended(id, state, Some(reason)));
+                ended.push((*row, refused));
             }
             Reconnected::Failed(reason) => {
                 progress.event(&Event::ended(id, AppState::Failed, Some(reason.clone())));
@@ -2125,7 +2148,7 @@ enum Ended {
     /// The person took the app off the approval.
     NotApproved,
     /// The deployment builds no setup of the app for this computer's
-    /// sign-in: why.
+    /// sign-in, or none without a part that is off: why.
     Refused(String),
     /// The deployment no longer gives the setup that this computer kept,
     /// and the run asks for no approval: the app is as it was.

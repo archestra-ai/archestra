@@ -41,6 +41,8 @@ struct Inner {
     /// The body of each request for setups of a signed-in computer, with no
     /// token.
     prepares: Vec<Value>,
+    /// Why the deployment makes no setup for a signed-in computer.
+    prepare_refusal: Option<String>,
     /// The `redirectUri`, `codeChallenge` and `state` of each start.
     loopbacks: Vec<(String, String, String)>,
     /// How long the browser takes to come back with the decision.
@@ -119,6 +121,7 @@ impl Default for Inner {
             before_the_program: false,
             starts: Vec::new(),
             prepares: Vec::new(),
+            prepare_refusal: None,
             loopbacks: Vec::new(),
             decision_delay: std::time::Duration::ZERO,
             decision: "approved".to_owned(),
@@ -331,6 +334,12 @@ impl MockDeployment {
     /// The query of each request for an icon, in order.
     pub fn icon_requests(&self) -> Vec<String> {
         self.lock().icon_requests.clone()
+    }
+
+    /// The deployment makes no setup for a signed-in computer from now on.
+    #[cfg(target_os = "macos")]
+    pub fn refuse_prepares(&self, reason: &str) {
+        self.lock().prepare_refusal = Some(reason.to_owned());
     }
 
     /// The deployment still has the setup.
@@ -835,9 +844,13 @@ async fn prepare(State(inner): State<Shared>, Json(mut body): Json<Value>) -> Re
         return error(StatusCode::UNAUTHORIZED, "Unauthorized");
     }
     inner.prepares.push(body.clone());
-    let mut setups = Vec::new();
+    let (mut setups, mut refused) = (Vec::new(), Vec::new());
     for client in body["clients"].as_array().into_iter().flatten() {
         let id = client["clientId"].as_str().unwrap_or_default().to_owned();
+        if let Some(reason) = &inner.prepare_refusal {
+            refused.push(json!({ "clientId": id, "reason": reason }));
+            continue;
+        }
         let left_out = |part: &str| {
             client["exclude"]
                 .as_array()
@@ -852,7 +865,7 @@ async fn prepare(State(inner): State<Shared>, Json(mut body): Json<Value>) -> Re
             .insert(kept_for_the_grant(&setup), (id.clone(), setup.clone()));
         setups.push(json!({ "clientId": id, "setupId": setup }));
     }
-    Json(json!({ "setups": setups, "refused": [] })).into_response()
+    Json(json!({ "setups": setups, "refused": refused })).into_response()
 }
 
 /// `POST /api/desktop-devices/grant`: the device of the grant, with no key.

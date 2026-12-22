@@ -70,6 +70,9 @@ pub(super) struct Client<'c> {
     /// parts depend on the one that goes off
     /// ([`crate::connect::apps::App::fits_its_parts`]).
     pub turn_off: Vec<Part>,
+    /// The run takes itself back: the client gets the setup that it had,
+    /// never a new one in its place.
+    pub as_it_was: bool,
 }
 
 impl Client<'static> {
@@ -80,6 +83,7 @@ impl Client<'static> {
             spec: app.spec(),
             turn_on: Vec::new(),
             turn_off: Vec::new(),
+            as_it_was: false,
         }
     }
 }
@@ -106,6 +110,10 @@ pub(super) enum Reconnected {
     /// client is first time, and needs the approval. The id of the setup
     /// that the deployment refused.
     FirstTime(Option<String>),
+    /// The deployment gives the kept setup, and makes none without a part
+    /// that is off and that the kept one cannot leave out. The client is as
+    /// it was.
+    Refused(String),
     /// The client is as it was.
     Failed(String),
 }
@@ -342,20 +350,26 @@ pub(super) fn reconnect(
     // The shared skills are off, and they come in the plugin of the tools:
     // the kept setup cannot leave them out. Signed in, another one with none
     // is made from its choices, and takes its place.
-    let skills_go = carries_skills && off.contains(&Part::Skills) && !off.contains(&Part::Tools);
-    let (plan, replaced) =
-        if skills_go && crate::grant::signed_in(&home, remote.base_url()).is_some() {
-            let exclude = without(&|part| gives(part) && !off.contains(part));
-            match made_anew(engine, reporter, id, &setup_id, exclude) {
-                Ok(anew) => (anew, Some(plan.revoke_token)),
-                Err(reason) => {
-                    stays_off(&plan.revoke_token);
-                    return Reconnected::Failed(reason);
-                }
+    let skills_go = !client.as_it_was
+        && carries_skills
+        && off.contains(&Part::Skills)
+        && !off.contains(&Part::Tools);
+    let (plan, replaced) = if skills_go
+        && crate::grant::signed_in(&home, remote.base_url()).is_some()
+    {
+        let exclude = without(&|part| gives(part) && !off.contains(part));
+        match made_anew(engine, reporter, id, &setup_id, exclude) {
+            Ok(anew) => (anew, Some(plan.revoke_token)),
+            Err(reason) => {
+                stays_off(&plan.revoke_token);
+                return Reconnected::Refused(format!(
+                    "it could not get a setup without the shared skills, which are off: {reason}"
+                ));
             }
-        } else {
-            (plan, None)
-        };
+        }
+    } else {
+        (plan, None)
+    };
     // The kept setup stays, as it was, when the client does not connect. One
     // that was made for this run goes.
     let not_connected = |token: &str| match &replaced {
@@ -793,12 +807,16 @@ fn put_on_again(
         runtime,
         details: Cell::new(details),
     };
-    match reconnect(engine, &reporter, &Client::of(app), context, None) {
+    let client = Client {
+        as_it_was: true,
+        ..Client::of(app)
+    };
+    match reconnect(engine, &reporter, &client, context, None) {
         Reconnected::Connected(_) => Ok(()),
         Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
             Err("its deployment no longer gives its setup".to_owned())
         }
-        Reconnected::Failed(reason) => Err(reason),
+        Reconnected::Refused(reason) | Reconnected::Failed(reason) => Err(reason),
     }
 }
 
@@ -1099,6 +1117,15 @@ pub(super) fn make_connected(
                 });
             }
             Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {}
+            // One client that the deployment refuses does not keep the
+            // others from it.
+            Reconnected::Refused(reason) => {
+                engine.progress.event(&Event::ended(
+                    app.id,
+                    AppState::Unchanged,
+                    Some(reason.clone()),
+                ));
+            }
             Reconnected::Failed(reason) => {
                 engine.progress.event(&Event::ended(
                     app.id,
@@ -1146,6 +1173,7 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
                 Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
                     needs_approval_line(moved.app.id)
                 }
+                Reconnected::Refused(reason) => format!("stays disconnected: {reason}"),
                 Reconnected::Failed(reason) => format!("failed: {reason}"),
             },
         ));

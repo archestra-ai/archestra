@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   WebhookTriggerDelivery,
@@ -11,7 +21,10 @@ import TaskModel from "./task";
 
 const table = schema.webhookTriggerDeliveriesTable;
 
-/** Statuses that count as a run for the cooldown: started, or about to. */
+/**
+ * Statuses that count as a run for the cooldown: started, or about to. A
+ * failed delivery counts too when its run had begun.
+ */
 const RUN_STATUSES: WebhookTriggerDeliveryStatus[] = [
   "queued",
   "dispatching",
@@ -99,7 +112,10 @@ class WebhookTriggerDeliveryModel {
             and(
               eq(table.triggerId, params.triggerId),
               eq(table.groupKey, params.groupKey),
-              inArray(table.status, RUN_STATUSES),
+              or(
+                inArray(table.status, RUN_STATUSES),
+                isNotNull(table.startedAt),
+              ),
               gt(
                 table.createdAt,
                 sql`now() - make_interval(secs => ${params.cooldownSeconds})`,
@@ -206,6 +222,7 @@ class WebhookTriggerDeliveryModel {
       .update(table)
       .set({
         status: params.status,
+        ...(params.status === "started" ? { startedAt: sql`now()` } : {}),
         ...(params.taskId ? { taskId: params.taskId } : {}),
         error: params.error ?? null,
       })

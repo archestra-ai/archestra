@@ -146,6 +146,8 @@ export const webhookTriggerDeliveriesTable = pgTable(
     error: text("error"),
     /** When a worker took the delivery to start its run. */
     claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
+    /** When its run began; kept if the run then fails. */
+    startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),

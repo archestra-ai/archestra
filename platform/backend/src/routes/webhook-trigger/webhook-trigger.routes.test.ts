@@ -586,4 +586,37 @@ describe("webhook trigger routes", () => {
     const disabled = await patch({ enabled: false });
     expect(disabled.statusCode, disabled.body).toBe(200);
   });
+
+  test("a run that began and then failed still holds its group's cooldown", async () => {
+    mockExecuteA2AMessage.mockRejectedValue(new Error("model unavailable"));
+    const trigger = await createTrigger({ cooldownSeconds: 3600 });
+    const event = (run: number) =>
+      JSON.stringify({
+        action: "completed",
+        workflow_run: { id: run },
+        repository: { full_name: "acme/app" },
+      });
+    const queued = await deliver(
+      trigger.id,
+      event(1),
+      signedHeaders(event(1), SECRET),
+    );
+    const { deliveryId } = queued.json() as { deliveryId: string };
+    await handleWebhookTriggerDelivery({ deliveryId });
+    const [failed] = await WebhookTriggerDeliveryModel.listForTrigger({
+      triggerId: trigger.id,
+      limit: 50,
+    });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "model unavailable",
+    });
+
+    const next = await deliver(
+      trigger.id,
+      event(2),
+      signedHeaders(event(2), SECRET),
+    );
+    expect(next.json()).toMatchObject({ status: "ignored" });
+  });
 });

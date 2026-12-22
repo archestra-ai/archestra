@@ -136,8 +136,9 @@ export function WebhookTriggerDialog({
           body: {
             ...changedValues(config, trigger),
             ...(schemeChanged ? { signatureScheme: form.signatureScheme } : {}),
-            ...(secret
-              ? { secret, previousSecretValidSeconds: grace.value }
+            ...(secret ? { secret } : {}),
+            ...(secret && !schemeChanged
+              ? { previousSecretValidSeconds: grace.value }
               : {}),
           },
         });
@@ -252,20 +253,24 @@ export function WebhookTriggerDialog({
         />
       </div>
 
-      {isEditing && form.secret.trim() && trigger.hasSecret && (
-        <div className="space-y-2">
-          <Label htmlFor="webhook-trigger-grace">
-            Keep the old secret working for (minutes)
-          </Label>
-          <Input
-            id="webhook-trigger-grace"
-            inputMode="numeric"
-            value={form.previousSecretMinutes}
-            onChange={(e) => patch({ previousSecretMinutes: e.target.value })}
-            placeholder="0"
-          />
-        </div>
-      )}
+      {/* A replaced secret cannot outlive a scheme change: its sender signs the old way. */}
+      {isEditing &&
+        form.secret.trim() &&
+        trigger.hasSecret &&
+        !schemeChanged && (
+          <div className="space-y-2">
+            <Label htmlFor="webhook-trigger-grace">
+              Keep the old secret working for (minutes)
+            </Label>
+            <Input
+              id="webhook-trigger-grace"
+              inputMode="numeric"
+              value={form.previousSecretMinutes}
+              onChange={(e) => patch({ previousSecretMinutes: e.target.value })}
+              placeholder="0"
+            />
+          </div>
+        )}
 
       {trigger?.serviceAccountId ? (
         <RunAsSummary serviceAccountId={trigger.serviceAccountId} />

@@ -74,7 +74,12 @@ describe("buildClaudeDesktopPlan", () => {
         { ...(s.ifOn && { ifOn: s.ifOn }), ...(s.ifOff && { ifOff: s.ifOff }) },
       ]),
     ).toEqual([
-      ["claude-desktop.proxy.credential", "claudeDesktopCredential", "proxy", {}],
+      [
+        "claude-desktop.proxy.credential",
+        "claudeDesktopCredential",
+        "proxy",
+        {},
+      ],
       // Desktop reads the profile only with the LLM proxy: it is its step.
       ["claude-desktop.profile", "claudeDesktopProfile", "proxy", {}],
       ["claude-desktop.proxy.stale-key", "jsonRemove", "proxy", {}],
@@ -102,7 +107,9 @@ describe("buildClaudeDesktopPlan", () => {
       needsGit: false,
       ending: { signIn: null, launch: null },
     });
-    expect(step(built, "claude-desktop.profile", "claudeDesktopProfile")).toMatchObject({
+    expect(
+      step(built, "claude-desktop.profile", "claudeDesktopProfile"),
+    ).toMatchObject({
       profileId: CLAUDE_DESKTOP_PROFILE_ID,
       name: "Archestra Desktop",
     });
@@ -131,10 +138,12 @@ describe("buildClaudeDesktopPlan", () => {
       },
     });
     expect(credential).not.toHaveProperty("key");
-    expect(step(built, "claude-desktop.proxy.credential-kind", "jsonSet").value).toBe(
-      "helper-script",
-    );
-    expect(step(built, "claude-desktop.proxy.stale-key", "jsonRemove")).toMatchObject({
+    expect(
+      step(built, "claude-desktop.proxy.credential-kind", "jsonSet").value,
+    ).toBe("helper-script");
+    expect(
+      step(built, "claude-desktop.proxy.stale-key", "jsonRemove"),
+    ).toMatchObject({
       file: PROFILE,
       at: ["inferenceGatewayApiKey"],
       owned: true,
@@ -145,8 +154,13 @@ describe("buildClaudeDesktopPlan", () => {
     const built = plan(context({ proxy: VIRTUAL_KEY }));
     expect(
       step(built, "claude-desktop.proxy.credential", "claudeDesktopCredential"),
-    ).toMatchObject({ key: "arch_virtual_key_value", model: "claude-sonnet-5" });
-    expect(step(built, "claude-desktop.proxy.headers", "jsonSet").value).toEqual({
+    ).toMatchObject({
+      key: "arch_virtual_key_value",
+      model: "claude-sonnet-5",
+    });
+    expect(
+      step(built, "claude-desktop.proxy.headers", "jsonSet").value,
+    ).toEqual({
       [EXTERNAL_AGENT_ID_HEADER]: CLAUDE_DESKTOP_CLIENT_ID,
     });
     for (const proxy of [SUBSCRIPTION, VIRTUAL_KEY]) {
@@ -190,9 +204,9 @@ describe("buildClaudeDesktopPlan", () => {
       ],
       ifOn: ["proxy"],
     });
-    expect(step(built, "claude-desktop.permissions", "jsonListAdd").values).toContain(
-      "mcp__prod_gateway__archestra__run_tool",
-    );
+    expect(
+      step(built, "claude-desktop.permissions", "jsonListAdd").values,
+    ).toContain("mcp__prod_gateway__archestra__run_tool");
     expect(step(built, "claude-desktop.mcp.connect", "note")).toMatchObject({
       part: "tools",
       ifOn: ["proxy"],
@@ -242,9 +256,9 @@ describe("buildClaudeDesktopPlan", () => {
       byHand: true,
       text: expect.stringContaining("Turn the LLM proxy on"),
     });
-    expect(
-      built.steps.some((s) => s.type === "claudeDesktopMarketplace"),
-    ).toBe(false);
+    expect(built.steps.some((s) => s.type === "claudeDesktopMarketplace")).toBe(
+      false,
+    );
   });
 
   test("without the LLM proxy and without the program's sign-in, the tools say what they need", () => {

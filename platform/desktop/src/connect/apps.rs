@@ -138,6 +138,11 @@ pub const APPS: &[App] = &[
             // It has no command: its setup changes its files only.
             None,
             &[
+                // The app, then the folder of its data.
+                Probe::App {
+                    rel: "Claude.app",
+                    os: &["macos"],
+                },
                 Probe::Home {
                     rel: "Library/Application Support/Claude",
                     os: &["macos"],
@@ -589,15 +594,22 @@ mod tests {
     #[test]
     fn an_app_is_found_by_the_probes_of_this_system() {
         let home = tempfile::tempdir().expect("temp home");
-        let env = Environment::new(home.path().to_path_buf()).with("PATH", "");
+        let system = tempfile::tempdir().expect("system apps");
+        let env = Environment::new(home.path().to_path_buf())
+            .with("PATH", "")
+            .with_system_applications(system.path());
         let runner = crate::connect::SystemRunner;
         let desktop = find("claude-desktop").expect("Claude Desktop");
         assert!(!desktop.is_found(&env, &runner));
-        // The folder of the macOS app counts on macOS only.
+        // The folder of data that a removed app left is not the app.
         let folder = home.path().join("Library/Application Support/Claude");
         std::fs::create_dir_all(&folder).expect("folder");
+        assert!(!desktop.is_found(&env, &runner));
+        // The app itself counts, on macOS only.
+        std::fs::create_dir_all(home.path().join("Applications/Claude.app/Contents/MacOS"))
+            .expect("app");
         assert_eq!(desktop.is_found(&env, &runner), cfg!(target_os = "macos"));
-        assert_eq!(desktop.probes("macos").len(), 1);
+        assert_eq!(desktop.probes("macos").len(), 2);
         assert_eq!(desktop.probes("linux").len(), 0);
         // Windows has the desktop apps as packages of the Store too: each
         // is found by the folder of its package.

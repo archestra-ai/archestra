@@ -720,8 +720,7 @@ export function connectContextFileName(origin: string): string {
  * every computer (`uuid5(NAMESPACE_URL, "archestra-desktop:managed")`), as
  * Archestra's installer named it.
  */
-export const CLAUDE_DESKTOP_PROFILE_ID =
-  "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
+export const CLAUDE_DESKTOP_PROFILE_ID = "aa157426-f6a9-5ac5-8471-3b30b42bbe8f";
 
 /**
  * The setup revision of each app's plan. Same rules as
@@ -904,6 +903,8 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
     ),
   ],
   "claude-desktop": [
+    // The app, then the folder of its data.
+    path("applications", "Claude.app", ["macos"]),
     path("home", "Library/Application Support/Claude", ["macos"]),
     // Windows: the folder of the installer of before, then the app as a
     // package: the name of its program and its folder.
@@ -1010,7 +1011,6 @@ export const CONNECT_APP_FOOTPRINT: Partial<
     footprint("claudeConfigDir", "settings.json", claudeCodeLocks()),
   ],
 };
-
 
 /** Whether setting the app up closes it first. */
 export const CONNECT_APP_QUITS: Partial<Record<InstallerClientId, boolean>> = {

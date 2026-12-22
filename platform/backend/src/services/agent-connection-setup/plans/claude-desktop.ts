@@ -249,7 +249,9 @@ const CLAUDE_CODE_SETTINGS: ConnectPathRef = {
 };
 
 function subscription(proxy: SetupScriptProxySection): boolean {
-  return proxy.authMode === "provider-key" || proxy.authMode === "native-session";
+  return (
+    proxy.authMode === "provider-key" || proxy.authMode === "native-session"
+  );
 }
 
 /** The headers Desktop sends with each model request: none is a secret. */

@@ -2,7 +2,7 @@
 
 The `archestra` program on users' computers: one Rust binary that is the CLI, the tray app (`Archestra.app` on macOS) and the MCP bridge.
 
-- **Connect:** `archestra connect` sets up Claude Code, Codex and the ChatGPT desktop app for an Archestra deployment; `disconnect` undoes it.
+- **Connect:** `archestra connect` sets up Claude Code, Codex, the ChatGPT desktop app and Claude Desktop for an Archestra deployment; `disconnect` undoes it.
 - **MCP bridge:** lets agents in Archestra use MCP servers that only run on this computer. The computer polls Archestra; Archestra never connects in.
 - **Tray:** status, hosts and clients, session upload.
 
@@ -15,6 +15,7 @@ User docs: [`docs/pages/reference/archestra-cli.md`](../../docs/pages/reference/
 | `src/main.rs`, `src/cli.rs` | Commands |
 | `src/contexts/` | Deployments the computer knows (`contexts.json`) |
 | `src/connect/` | `connect` / `disconnect` / `setup`: plans, steps, undo |
+| `src/connect/desktop/` | Claude Desktop: its profile, credential and gateway steps, the app's quit and start, and `archestra mcp-gateway` |
 | `src/bridge/` | MCP bridge and its per-OS autostart |
 | `src/tray/` | Tray app: shared model in `model.rs`, one backend per OS (`macos.rs`, `windows.rs`, `linux.rs`) |
 | `src/sessions/`, `src/nocturne/` | Claude Code session upload and Nocturne proposals |

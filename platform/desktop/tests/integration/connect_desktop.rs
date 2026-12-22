@@ -80,6 +80,14 @@ fn world() -> (World, Arc<Claude>) {
         serde_json::from_str(&plan).expect("plan JSON"),
     );
     std::fs::create_dir_all(world.computer.home().join("claude-desktop-is-here")).expect("the app");
+    // The program counts the app itself, as for every app of the desktop.
+    std::fs::create_dir_all(
+        world
+            .computer
+            .home()
+            .join("Applications/Claude.app/Contents/MacOS"),
+    )
+    .expect("the Claude app");
     // The sign-in of the program to the deployment is in a file here, so
     // Claude Desktop's credential is too: no test writes the system store.
     archestra_desktop::grant::sign_in_for_tests(

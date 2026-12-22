@@ -1,11 +1,19 @@
 import {
+  createDecipheriv,
   constants as cryptoConstants,
+  decapsulate,
   generateKeyPairSync,
+  hkdfSync,
+  type KeyObject,
   privateDecrypt,
   randomBytes,
 } from "node:crypto";
 import { beforeEach, describe, expect, test } from "vitest";
 import config from "@/config";
+import {
+  type EncryptedChatEscrowBlob,
+  EncryptedChatEscrowBlobSchema,
+} from "@/types";
 import { isContentEnvelope } from "@/utils/crypto";
 import {
   decryptEncryptedChatMessageRow,
@@ -18,6 +26,7 @@ import {
   parseEncryptedChatDekHeader,
 } from "./encrypted-chat";
 import {
+  ESCROW_V2_HKDF_INFO_PREFIX,
   isEncryptedChatEscrowConfigured,
   verifyEncryptedChatConfig,
   wrapEncryptedChatDek,
@@ -317,5 +326,94 @@ kt2mqWURg9/ZzdQ7GwIDAQAB
       Buffer.from(blob.wrappedDek, "base64"),
     );
     expect(recovered.equals(dek)).toBe(true);
+  });
+
+  describe("ML-KEM-1024 escrow key", () => {
+    const mlKem = generateKeyPairSync("ml-kem-1024");
+
+    beforeEach(() => {
+      config.encryptedChat.escrowPublicKey = mlKem.publicKey.export({
+        type: "spki",
+        format: "pem",
+      }) as string;
+    });
+
+    /** The v2 offline recovery contract, written out step by step. */
+    function recoverV2(blob: EncryptedChatEscrowBlob, key: KeyObject): Buffer {
+      if (blob.v !== 2) throw new Error("expected a v2 blob");
+      const sharedKey = decapsulate(
+        key,
+        Buffer.from(blob.kemCiphertext, "base64"),
+      );
+      const kek = Buffer.from(
+        hkdfSync(
+          "sha384",
+          sharedKey,
+          Buffer.alloc(0),
+          ESCROW_V2_HKDF_INFO_PREFIX + blob.escrowKeyFingerprint,
+          32,
+        ),
+      );
+      const decipher = createDecipheriv(
+        "aes-256-gcm",
+        kek,
+        Buffer.from(blob.iv, "base64"),
+      );
+      decipher.setAuthTag(Buffer.from(blob.tag, "base64"));
+      return Buffer.concat([
+        decipher.update(Buffer.from(blob.wrappedDek, "base64")),
+        decipher.final(),
+      ]);
+    }
+
+    test("boot guard accepts ML-KEM-1024 and rejects weaker ML-KEM sizes", () => {
+      expect(() => verifyEncryptedChatConfig()).not.toThrow();
+      expect(isEncryptedChatEscrowConfigured()).toBe(true);
+
+      const mlKem768 = generateKeyPairSync("ml-kem-768");
+      config.encryptedChat.escrowPublicKey = mlKem768.publicKey.export({
+        type: "spki",
+        format: "pem",
+      }) as string;
+      expect(() => verifyEncryptedChatConfig()).toThrow(
+        /must be an RSA or ML-KEM-1024/,
+      );
+    });
+
+    test("escrow wrap is independently recoverable with the private key", () => {
+      const dek = randomBytes(32);
+      const blob = wrapEncryptedChatDek(dek);
+
+      expect(EncryptedChatEscrowBlobSchema.parse(blob)).toEqual(blob);
+      expect(blob.v).toBe(2);
+      expect(blob.alg).toBe("ML-KEM-1024+HKDF-SHA384+A256GCM");
+      expect(recoverV2(blob, mlKem.privateKey).equals(dek)).toBe(true);
+    });
+
+    test("every wrap uses a fresh encapsulation, and tampering is detected", () => {
+      const dek = randomBytes(32);
+      const first = wrapEncryptedChatDek(dek);
+      const second = wrapEncryptedChatDek(dek);
+      if (first.v !== 2 || second.v !== 2) throw new Error("expected v2");
+      expect(second.kemCiphertext).not.toBe(first.kemCiphertext);
+      expect(second.wrappedDek).not.toBe(first.wrappedDek);
+
+      const flipped = Buffer.from(first.tag, "base64");
+      flipped[0] ^= 1;
+      expect(() =>
+        recoverV2(
+          { ...first, tag: flipped.toString("base64") },
+          mlKem.privateKey,
+        ),
+      ).toThrow();
+    });
+
+    test("a different ML-KEM private key cannot recover the DEK", () => {
+      const blob = wrapEncryptedChatDek(randomBytes(32));
+      const other = generateKeyPairSync("ml-kem-1024");
+      // ML-KEM decapsulation with the wrong key yields a different secret
+      // (implicit rejection) rather than throwing; GCM then rejects it.
+      expect(() => recoverV2(blob, other.privateKey)).toThrow();
+    });
   });
 });

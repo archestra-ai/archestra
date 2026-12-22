@@ -619,7 +619,9 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     asked_apps = None;
                     woke = true;
                 }
-                super::Waited::Due => woke = false,
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
                 super::Waited::Ended => return,
             }
         }

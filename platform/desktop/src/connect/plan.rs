@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 13] = [
+const STEP_TYPES: [&str; 14] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -35,6 +35,7 @@ const STEP_TYPES: [&str; 13] = [
     "profileBlock",
     "claudeCodeMarketplace",
     "codexMarketplace",
+    "codexModelCatalog",
     "note",
 ];
 
@@ -156,6 +157,7 @@ pub enum Action {
     ProfileBlock(ProfileBlock),
     ClaudeCodeMarketplace(Marketplace),
     CodexMarketplace(Marketplace),
+    CodexModelCatalog(ModelCatalog),
     Note(Note),
 }
 
@@ -433,6 +435,16 @@ impl fmt::Debug for Marketplace {
             .field("auto_update", &self.auto_update)
             .finish_non_exhaustive()
     }
+}
+
+/// Writes Codex's model catalog with direct tool calls for every model
+/// (`codexModelCatalog`): the catalog that Codex last downloaded, else the
+/// one the app's own command came with. An app whose `config.toml` names
+/// the file then calls each MCP tool itself, so the LLM proxy sees every
+/// call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCatalog {
+    pub path: PathRef,
 }
 
 /// Prints one line. It has no undo.
@@ -838,6 +850,7 @@ impl Place {
                 removal: true,
             }],
             Action::FileWrite(write) => vec![Self::File(write.path.clone())],
+            Action::CodexModelCatalog(catalog) => vec![Self::File(catalog.path.clone())],
             Action::ProfileBlock(profile) => vec![Self::Block(profile.block.clone())],
             // The marketplace's declaration in Claude Code's settings.
             Action::ClaudeCodeMarketplace(marketplace) => vec![
@@ -1029,7 +1042,12 @@ impl Step {
                     .map(|_| ())
                     .map_err(|_| "its clone URL is not a URL".to_owned())
             }
-            Action::FileWrite(_) | Action::Note(_) => Ok(()),
+            // The catalog comes from the app's own command.
+            Action::CodexModelCatalog(_) if app.command.is_empty() => Err(format!(
+                "it reads the model catalog with the app's own command, and {} has none",
+                app.client_id
+            )),
+            Action::FileWrite(_) | Action::CodexModelCatalog(_) | Action::Note(_) => Ok(()),
         }
     }
 }
@@ -1039,6 +1057,7 @@ impl Action {
     pub(crate) fn visit_paths(&self, visit: &mut dyn FnMut(&PathRef)) {
         match self {
             Self::FileWrite(step) => visit(&step.path),
+            Self::CodexModelCatalog(step) => visit(&step.path),
             Self::JsonSet(step) | Self::TomlSet(step) => visit(&step.file),
             Self::JsonSetProgramCommand(step) => visit(&step.file),
             Self::JsonRemove(step) | Self::TomlRemove(step) => visit(&step.file),

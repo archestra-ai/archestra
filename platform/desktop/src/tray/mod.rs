@@ -645,16 +645,26 @@ enum Waited {
     /// that ended: the agent was asked to ask Archestra again, and the next
     /// check asks Archestra and the apps itself.
     Woken,
+    /// An app was installed or removed: the check comes now, so that a new
+    /// app connects in seconds rather than at the next check.
+    AppsChanged,
     /// The tray icon ends.
     Ended,
 }
 
-/// Waits for the next check after `looked`: for its wait, until the tray
-/// icon is woken, or until the agent found something else at the Archestra
-/// at `base_url` than it had then. So the menu follows the agent in
-/// seconds, and what comes after a check (the connect of an app that
-/// waits, the sweep, the start from an updated program) runs about once a
-/// minute as before, and when something changed.
+/// How often the tray icon looks for an app that came or went while it
+/// waits for its next check: a few file checks each time.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const APPS_WATCH: Duration = Duration::from_secs(3);
+
+/// Waits for the next check after `looked`: for its wait, or less. The
+/// wait ends when the tray icon is woken, when the agent found something
+/// else at the Archestra at `base_url` than it had then, or when an app
+/// came or went on this computer ([`found_apps`]). So the menu follows the
+/// agent in seconds, a new app connects in seconds, and what comes after a
+/// check (the connect of an app that waits, the sweep, the start from an
+/// updated program) runs about once a minute as before, and when something
+/// changed.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn wait_for_the_next_check(
     home: &Path,
@@ -662,10 +672,13 @@ fn wait_for_the_next_check(
     looked: &Looked,
     base_url: Option<&str>,
 ) -> Waited {
-    wait_for_the_next_check_every(home, woken, looked, AGENT_LOOK_EVERY, base_url)
+    wait_for_the_next_check_every(home, woken, looked, AGENT_LOOK_EVERY, base_url, &|| {
+        found_apps(home)
+    })
 }
 
-/// [`wait_for_the_next_check`], with a look at the agent each `every`.
+/// [`wait_for_the_next_check`], with a look at the agent each `every`, and
+/// the apps that `found` gives.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn wait_for_the_next_check_every(
     home: &Path,
@@ -673,17 +686,24 @@ fn wait_for_the_next_check_every(
     looked: &Looked,
     every: std::time::Duration,
     base_url: Option<&str>,
+    found: &dyn Fn() -> Vec<&'static str>,
 ) -> Waited {
     use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
 
     let had = looked.agent.as_ref().and_then(Option::as_ref);
-    let until = std::time::Instant::now() + looked.wait;
+    let apps_before = found();
+    let started = Instant::now();
+    let until = started + looked.wait;
+    let mut agent_at = started + every;
+    let mut apps_at = started + APPS_WATCH;
     loop {
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
+        let now = Instant::now();
+        if now >= until {
             return Waited::Due;
         }
-        match woken.recv_timeout(left.min(every)) {
+        let next = until.min(agent_at).min(apps_at);
+        match woken.recv_timeout(next.saturating_duration_since(now)) {
             Ok(()) => {
                 while woken.try_recv().is_ok() {}
                 // What woke it (a switch, a run that ended) may have
@@ -694,13 +714,23 @@ fn wait_for_the_next_check_every(
             Err(RecvTimeoutError::Disconnected) => return Waited::Ended,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        // An agent that found nothing there yet, or that no longer
-        // answers, is no change: the menu keeps what it shows.
-        if let Some(base_url) = base_url
-            && let Some(Some(found)) = from_agent(home, base_url)
-            && had != Some(&found)
-        {
-            return Waited::Due;
+        let now = Instant::now();
+        if now >= apps_at {
+            if found() != apps_before {
+                return Waited::AppsChanged;
+            }
+            apps_at = now + APPS_WATCH;
+        }
+        if now >= agent_at {
+            // An agent that found nothing there yet, or that no longer
+            // answers, is no change: the menu keeps what it shows.
+            if let Some(base_url) = base_url
+                && let Some(Some(found)) = from_agent(home, base_url)
+                && had != Some(&found)
+            {
+                return Waited::Due;
+            }
+            agent_at = now + every;
         }
     }
 }
@@ -760,6 +790,18 @@ pub(super) fn auto_connect_due(
     let env = crate::connect::paths::Environment::of_this_process(home);
     let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
     (!waiting.is_empty()).then(|| check.clone())
+}
+
+/// The apps of the built-in list that are on this computer, by their
+/// probes.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn found_apps(home: &Path) -> Vec<&'static str> {
+    let env = crate::connect::paths::Environment::of_this_process(home);
+    crate::connect::apps::APPS
+        .iter()
+        .filter(|app| app.is_found(&env, &crate::connect::SystemRunner))
+        .map(|app| app.id)
+        .collect()
 }
 
 /// After a check of the current deployment: the check, when the MCP bridge
@@ -1118,7 +1160,10 @@ mod tests {
         };
         let wait_after = |looked: &Looked| {
             let started = std::time::Instant::now();
-            let waited = wait_for_the_next_check_every(home, &woken, looked, EVERY, Some(base_url));
+            let waited =
+                wait_for_the_next_check_every(home, &woken, looked, EVERY, Some(base_url), &|| {
+                    Vec::new()
+                });
             (waited, started.elapsed())
         };
         let lasts = |looked: &Looked| {
@@ -1174,6 +1219,66 @@ mod tests {
         );
     }
     use std::cell::Cell;
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_check_comes_at_once_when_an_app_is_installed() {
+        let home = tempfile::tempdir().expect("home");
+        let (send, woken) = std::sync::mpsc::channel::<()>();
+        // No agent answers here: the wait looks at the apps only.
+        let wait_for_check = |woken: &std::sync::mpsc::Receiver<()>,
+                              wait: Duration,
+                              found: &dyn Fn() -> Vec<&'static str>| {
+            let looked = Looked {
+                check: None,
+                agent: None,
+                wait,
+            };
+            wait_for_the_next_check_every(
+                home.path(),
+                woken,
+                &looked,
+                AGENT_LOOK_EVERY,
+                None,
+                found,
+            )
+        };
+        // Nothing changes: the wait is the whole wait.
+        let started = std::time::Instant::now();
+        let none = || Vec::new();
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_millis(200), &none),
+            Waited::Due
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        // A wake ends it at once.
+        send.send(()).expect("wake");
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &none),
+            Waited::Woken
+        );
+        // An app that comes during a long wait ends it at its next look.
+        let looks = Cell::new(0);
+        let found = || {
+            looks.set(looks.get() + 1);
+            if looks.get() > 1 {
+                vec!["chatgpt"]
+            } else {
+                Vec::new()
+            }
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &found),
+            Waited::AppsChanged
+        );
+        assert!(started.elapsed() < APPS_WATCH * 2);
+        drop(send);
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &none),
+            Waited::Ended
+        );
+    }
 
     #[test]
     fn a_start_takes_the_lock_and_leaves_the_start_at_login_of_before() {

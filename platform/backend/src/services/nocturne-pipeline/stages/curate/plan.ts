@@ -400,10 +400,9 @@ async function pin(params: {
           (a, b) =>
             b.weight - a.weight || a.insight_id.localeCompare(b.insight_id),
         ),
-      budgets: {
-        batch_budget_tokens: budget,
-        team_people: params.teamPeople,
-      },
+      // The cap over one file's proposals stays with the sink: read here, it
+      // passes for a budget of the whole scope.
+      budgets: { team_people: params.teamPeople },
       dismissed_insight_keys: fed.dismissedInsights,
       org_instructions: params.steering.organization,
       // A repository scope's brief is shared with its team, whoever's

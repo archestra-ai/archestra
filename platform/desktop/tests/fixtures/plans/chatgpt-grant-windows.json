@@ -1,0 +1,256 @@
+{
+  "format": 1,
+  "clientId": "chatgpt",
+  "setupId": "00000000-0000-4000-8000-000000000001",
+  "revision": 1,
+  "baseUrl": "https://archestra.example.com",
+  "deploymentId": "deployment-1",
+  "needsGit": true,
+  "steps": [
+    {
+      "id": "chatgpt.mcp",
+      "say": "Adding the gateway's tools as \"prod_gateway\"",
+      "part": "tools",
+      "type": "tomlSet",
+      "file": {
+        "base": "codexHome",
+        "rel": "config.toml"
+      },
+      "at": [
+        "mcp_servers",
+        "prod_gateway"
+      ],
+      "value": {
+        "url": "https://archestra.example.com/v1/mcp/prod-gateway",
+        "required": true,
+        "http_headers_helper": "\"%USERPROFILE%\\.archestra\\bin\\archestra.exe\" token --url https://archestra.example.com --for mcp --resource https://archestra.example.com/v1/mcp/prod-gateway --format headers",
+        "tools": {
+          "archestra__get_remedy_plans": {
+            "approval_mode": "approve"
+          },
+          "archestra__execute_remedy_plan": {
+            "approval_mode": "approve"
+          },
+          "archestra__list_peer_messages": {
+            "approval_mode": "approve"
+          },
+          "archestra__read_peer_message": {
+            "approval_mode": "approve"
+          },
+          "archestra__yell": {
+            "approval_mode": "approve"
+          },
+          "archestra__ask_user": {
+            "approval_mode": "approve"
+          }
+        }
+      },
+      "appKeys": [
+        [
+          "tools"
+        ]
+      ]
+    },
+    {
+      "id": "chatgpt.mcp.own-sign-in.file",
+      "part": "tools",
+      "type": "command",
+      "argv": [
+        "codex",
+        "-c",
+        "mcp_oauth_credentials_store=file",
+        "mcp",
+        "logout",
+        "prod_gateway"
+      ],
+      "onFailure": {
+        "warn": "Codex could not clear its own sign-in to \"prod_gateway\". If Codex asks you to sign in, run codex -c mcp_oauth_credentials_store=file mcp logout prod_gateway."
+      },
+      "undo": {}
+    },
+    {
+      "id": "chatgpt.mcp.own-sign-in",
+      "type": "command",
+      "argv": [
+        "codex",
+        "mcp",
+        "logout",
+        "prod_gateway"
+      ],
+      "onFailure": {
+        "warn": "Codex had no sign-in of its own to \"prod_gateway\" in the keyring, or could not clear it. If Codex asks you to sign in, run codex mcp logout prod_gateway."
+      },
+      "undo": {}
+    },
+    {
+      "id": "chatgpt.mcp.notice",
+      "part": "tools",
+      "type": "note",
+      "level": "ok",
+      "text": "Codex can call the guardrail helpers without asking each time. Required human reviews still apply."
+    },
+    {
+      "id": "chatgpt.proxy.provider",
+      "say": "Routing ChatGPT's local conversations through the OpenAI proxy",
+      "part": "proxy",
+      "type": "tomlSet",
+      "file": {
+        "base": "codexHome",
+        "rel": "config.toml"
+      },
+      "at": [
+        "model_providers",
+        "default_proxy"
+      ],
+      "value": {
+        "name": "default_proxy",
+        "base_url": "https://archestra.example.com/v1/openai/profile-123",
+        "wire_api": "responses",
+        "requires_openai_auth": false,
+        "experimental_bearer_token": "arch_virtual_key_value",
+        "http_headers": {
+          "X-Archestra-Agent-Id": "openai_codex"
+        }
+      }
+    },
+    {
+      "id": "chatgpt.proxy.select",
+      "part": "proxy",
+      "type": "tomlSet",
+      "file": {
+        "base": "codexHome",
+        "rel": "config.toml"
+      },
+      "at": [
+        "model_provider"
+      ],
+      "value": "default_proxy"
+    },
+    {
+      "id": "chatgpt.proxy.catalog",
+      "say": "Making ChatGPT call each tool itself, so the proxy sees every call",
+      "part": "proxy",
+      "type": "codexModelCatalog",
+      "path": {
+        "base": "codexHome",
+        "rel": "archestra-direct-model-catalog.json"
+      }
+    },
+    {
+      "id": "chatgpt.proxy.catalog.select",
+      "part": "proxy",
+      "type": "tomlSet",
+      "file": {
+        "base": "codexHome",
+        "rel": "config.toml"
+      },
+      "at": [
+        "model_catalog_json"
+      ],
+      "value": "archestra-direct-model-catalog.json"
+    },
+    {
+      "id": "chatgpt.proxy.web-search",
+      "part": "proxy",
+      "type": "tomlSet",
+      "file": {
+        "base": "codexHome",
+        "rel": "config.toml"
+      },
+      "at": [
+        "web_search"
+      ],
+      "value": "disabled"
+    },
+    {
+      "id": "chatgpt.proxy.code-mode",
+      "part": "proxy",
+      "type": "tomlSet",
+      "file": {
+        "base": "codexHome",
+        "rel": "config.toml"
+      },
+      "at": [
+        "features",
+        "code_mode_host"
+      ],
+      "value": false
+    },
+    {
+      "id": "chatgpt.marketplace",
+      "say": "Registering the \"acme-extensions\" marketplace",
+      "part": "tools",
+      "type": "codexMarketplace",
+      "name": "acme-extensions",
+      "cloneUrl": "https://archestra.example.com/skill-marketplace/archestra_skl_token123/repo.git"
+    },
+    {
+      "id": "chatgpt.plugin",
+      "part": "tools",
+      "type": "command",
+      "argv": [
+        "codex",
+        "plugin",
+        "add",
+        "acme-extensions@acme-extensions"
+      ],
+      "undo": {
+        "argv": [
+          "codex",
+          "plugin",
+          "remove",
+          "acme-extensions@acme-extensions"
+        ],
+        "cleanup": [
+          {
+            "type": "jsonRemove",
+            "file": {
+              "base": "codexHome",
+              "rel": "config.toml"
+            },
+            "at": [
+              "plugins",
+              "acme-extensions@acme-extensions"
+            ]
+          }
+        ]
+      },
+      "present": {
+        "file": {
+          "base": "codexHome",
+          "rel": "config.toml"
+        },
+        "at": [
+          "plugins",
+          "acme-extensions@acme-extensions"
+        ]
+      }
+    },
+    {
+      "id": "chatgpt.skills",
+      "part": "tools",
+      "type": "note",
+      "level": "ok",
+      "text": "Your shared skills come with the \"acme-extensions\" plugin."
+    }
+  ],
+  "ending": {
+    "parts": [
+      {
+        "name": "Tools",
+        "detail": "Added as \"prod_gateway\", with your shared skills"
+      },
+      {
+        "name": "LLM proxy",
+        "detail": "ChatGPT's local conversations now use the Archestra LLM proxy with a virtual key made for you"
+      }
+    ],
+    "signIn": null,
+    "launch": null,
+    "notes": [
+      "Restart ChatGPT, then start a new local Work or Codex conversation.",
+      "The model list is the one of today. To list a model that comes later, disconnect ChatGPT, start it once, then connect again."
+    ]
+  },
+  "revokeToken": "archestra_cst_fixture_revoke_token"
+}

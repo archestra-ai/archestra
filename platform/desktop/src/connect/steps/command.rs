@@ -67,12 +67,15 @@ pub(super) fn apply(
     (cx.edit.before_change)()?;
 
     let shown = redact_all(&command.argv, &command.redact).join(" ");
+    // A client can fetch its marketplace again before it installs from it:
+    // git keeps the credential out of the credential helpers of the user.
+    let env = crate::connect::git_credentials::without_credential_store(cx.command_env);
     let failure = match cx.runner.find(&command.argv[0], cx.command_env) {
         None => Some(format!(
             "archestra could not find `{}` on the PATH",
             command.argv[0]
         )),
-        Some(program) => match cx.runner.run(&program, &command.argv[1..], cx.command_env) {
+        Some(program) => match cx.runner.run(&program, &command.argv[1..], &env) {
             Err(error) => Some(format!("`{shown}` could not start: {error}")),
             Ok(output) => {
                 show_output(cx.progress, &output.output, &command.redact);

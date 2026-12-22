@@ -614,6 +614,14 @@ impl UndoEntry {
         }
     }
 
+    pub(crate) fn no_helper_mut(&mut self) -> Option<&mut Vec<NoHelper>> {
+        match &mut self.undo {
+            Undo::ClaudeCodeMarketplace(e) => Some(&mut e.no_helper),
+            Undo::CodexMarketplace(e) => Some(&mut e.no_helper),
+            _ => None,
+        }
+    }
+
     /// Commands and the marketplace: undone after the file-level entries
     /// in a disconnect.
     pub fn is_command(&self) -> bool {

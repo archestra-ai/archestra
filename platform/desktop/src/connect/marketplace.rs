@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::connect::command::CommandOutput;
 use crate::connect::edit::{self, JsonChange, StepError};
+use crate::connect::git_credentials::Known;
 use crate::connect::journal::JournalEntry;
 use crate::connect::json_text::Document;
 use crate::connect::paths::Base;
@@ -99,7 +100,14 @@ pub(crate) fn apply(
     // the user, also when Claude Code updates the marketplace by itself.
     let no_helper = super::git_credentials::settle(
         &marketplace.clone_url,
-        old.map_or(&[], |old| old.no_helper.as_slice()),
+        &Known {
+            old: old.map_or(&[], |old| old.no_helper.as_slice()),
+            wrote: match cx.changed_before(&Target::Marketplace(name.clone())) {
+                Some(Undo::ClaudeCodeMarketplace(before)) => &before.no_helper,
+                _ => &[],
+            },
+            had_setup: old.is_some() || cx.earlier.found(step.part),
+        },
         cx,
     );
     let before = MarketplaceEntry {
@@ -271,7 +279,30 @@ pub(crate) fn holds(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
 /// there before is left registered; when the run replaced its source, the
 /// earlier source is registered again.
 pub(crate) fn undo(entry: &MarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
-    super::git_credentials::give_back(&entry.no_helper, cx);
+    let undone = undo_registration(entry, cx)?;
+    // The setting of git goes once the marketplace is gone, and not when
+    // its undo failed.
+    super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
+    Ok(undone)
+}
+
+/// The source of the setup that the marketplace is registered with after
+/// its undo: one that was there before the setup and stays, or this run's
+/// when a rollback could not register the earlier one again. `None`: the
+/// marketplace is gone, or a rollback registered its earlier source again.
+fn source_that_stays(entry: &MarketplaceEntry) -> Option<String> {
+    let settings = read_settings(&settings_path(&entry.claude_config_dir))?;
+    if let Some(restore) = &entry.restore
+        && decide(Some(&settings), &entry.name, &restore.current) != State::Matching
+    {
+        return None;
+    }
+    declaration(&settings, &entry.name)?
+        .get("source")
+        .and_then(source_url)
+}
+
+fn undo_registration(entry: &MarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
     if let Some(restore) = &entry.restore {
         return register_again(entry, restore, cx);
     }
@@ -757,6 +788,45 @@ mod tests {
 
     fn settings(source: Value) -> Value {
         json!({"extraKnownMarketplaces": {"org": {"source": source}}})
+    }
+
+    /// What the setting of git stays with after an undo: a source that
+    /// stays registered, but not the earlier one that a rollback registered
+    /// again.
+    #[test]
+    fn the_source_that_stays_after_an_undo() {
+        let dir = tempfile::tempdir().expect("folder");
+        let entry = |restore: Option<MarketplaceRestore>| MarketplaceEntry {
+            name: "org".to_owned(),
+            was_present: restore.is_none(),
+            claude_config_dir: dir.path().to_path_buf(),
+            restore,
+            no_helper: Vec::new(),
+        };
+        let earlier = "https://user:before@archestra.example/skills/abc/repo.git";
+        let restore = || MarketplaceRestore {
+            previous: Some(earlier.to_owned()),
+            current: URL.to_owned(),
+            extras: serde_json::Map::new(),
+            plugins: serde_json::Map::new(),
+        };
+        // The marketplace is gone.
+        assert_eq!(source_that_stays(&entry(None)), None);
+        let register = |url: &str| {
+            let text = settings(json!({"source": "git", "url": url})).to_string();
+            std::fs::write(settings_path(dir.path()), text).expect("settings");
+        };
+        // It was there before the setup, and a disconnect leaves it.
+        register(URL);
+        assert_eq!(source_that_stays(&entry(None)).as_deref(), Some(URL));
+        // A rollback could not register the earlier source again.
+        assert_eq!(
+            source_that_stays(&entry(Some(restore()))).as_deref(),
+            Some(URL)
+        );
+        // A rollback registered the earlier source again.
+        register(earlier);
+        assert_eq!(source_that_stays(&entry(Some(restore()))), None);
     }
 
     #[test]

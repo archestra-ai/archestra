@@ -131,7 +131,14 @@ pub(crate) fn apply(
     // credential helper of the user.
     let no_helper = super::git_credentials::settle(
         &marketplace.clone_url,
-        old.map_or(&[], |old| old.no_helper.as_slice()),
+        &super::git_credentials::Known {
+            old: old.map_or(&[], |old| old.no_helper.as_slice()),
+            wrote: match cx.changed_before(&Target::Marketplace(format!("codex:{name}"))) {
+                Some(Undo::CodexMarketplace(before)) => &before.no_helper,
+                _ => &[],
+            },
+            had_setup: old.is_some() || cx.earlier.found(step.part),
+        },
         cx,
     );
     let before = CodexMarketplaceEntry {
@@ -251,7 +258,24 @@ pub(crate) fn undo(
     _mode: crate::connect::undo::Mode,
     cx: &UndoCx<'_>,
 ) -> Result<Undone, StepError> {
-    super::git_credentials::give_back(&entry.no_helper, cx);
+    let undone = undo_registration(entry, cx)?;
+    // As for Claude Code: the setting of git goes once the marketplace is
+    // gone, and not when its undo failed.
+    super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
+    Ok(undone)
+}
+
+/// The source of the setup that the marketplace is registered with after
+/// its undo ([`super::marketplace`] has the same for Claude Code).
+fn source_that_stays(entry: &CodexMarketplaceEntry) -> Option<String> {
+    let source = recorded(&entry.codex_home, &entry.name)??;
+    match &entry.restore {
+        Some(restore) if source != restore.current => None,
+        _ => Some(source),
+    }
+}
+
+fn undo_registration(entry: &CodexMarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
     if let Some(restore) = &entry.restore {
         return register_again(entry, restore, cx);
     }

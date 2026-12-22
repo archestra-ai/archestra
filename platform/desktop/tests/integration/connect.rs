@@ -1015,6 +1015,69 @@ fn the_git_setting_stays_until_the_last_app_of_the_address_goes() {
     assert!(now == before, "{}", differences(&before, &now));
 }
 
+/// A marketplace step that runs a second time in one run, because another
+/// program wrote the settings without the marketplace meanwhile: the
+/// setting that the run wrote stays the setup's, and the disconnect takes
+/// it out with its file.
+#[cfg(unix)]
+#[test]
+fn a_marketplace_step_that_runs_again_keeps_the_git_setting_the_setup_s() {
+    let plan = sample_plan();
+    let (index, name) = plan
+        .steps
+        .iter()
+        .enumerate()
+        .find_map(|(index, step)| match &step.action {
+            Action::ClaudeCodeMarketplace(marketplace) => Some((index, marketplace.name.clone())),
+            _ => None,
+        })
+        .expect("the marketplace step");
+    let computer = Computer::for_plan(&plan, false);
+    if !computer.use_real_git() {
+        return;
+    }
+    let before = computer.tree();
+    let mut run = Run::new(&computer, true);
+    let (claude, home) = (computer.bin().join("claude"), computer.home());
+    run.options.hooks.after_step = Some(std::sync::Arc::new(move |step| {
+        if step == index {
+            let removed = std::process::Command::new(&claude)
+                .args(["plugin", "marketplace", "remove", "--scope", "user", &name])
+                .env("HOME", &home)
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .status()
+                .expect("the stand-in");
+            assert!(removed.success());
+        }
+    }));
+    let outcome = run
+        .connect(&plan)
+        .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+    assert!(
+        run.progress.text().contains("archestra makes it again"),
+        "{}",
+        run.progress.text()
+    );
+    let receipt = serde_json::to_value(&outcome.receipt).expect("receipt");
+    let setting = receipt["undo"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find_map(|entry| entry.get("noHelper"))
+        .expect("the setting of git")[0]
+        .clone();
+    assert_eq!(setting["wasPresent"], json!(false), "{setting}");
+    assert_eq!(
+        setting["file"],
+        json!(computer.home().join(".gitconfig")),
+        "{setting}"
+    );
+
+    Run::new(&computer, false).disconnect(&plan.client_id);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
 /// A run that fails takes the setting of git out again with the rest.
 #[cfg(unix)]
 #[test]

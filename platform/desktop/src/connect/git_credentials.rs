@@ -22,7 +22,7 @@
 //!   marketplace, and Claude Code then checks it in the background of each
 //!   session with the helpers of the user. A connect writes it through
 //!   `git config --global`, and the undo of the marketplace takes it out
-//!   again ([`give_back`]).
+//!   again when the marketplace is gone ([`give_back`]).
 //!
 //! The setting of the config is the user's to change: a value that is
 //! there is left as it is, and an undo takes out only the value that a
@@ -176,14 +176,28 @@ pub(crate) struct Settled<'a> {
     /// For the receipt: the settings of the setup, those of its earlier
     /// runs first.
     pub kept: Vec<NoHelper>,
-    /// The setting that this run writes: a rollback takes it out.
+    /// The setting that this run writes, or wrote before when the step
+    /// runs again: a rollback takes it out.
     pub writes: Option<NoHelper>,
 }
 
+/// What a marketplace step knows of the setting before it looks.
+pub(crate) struct Known<'a> {
+    /// The settings in the old receipt's entry of the marketplace.
+    pub old: &'a [NoHelper],
+    /// What the step wrote before in this run, when it runs again.
+    pub wrote: &'a [NoHelper],
+    /// The app had the marketplace from a setup before this run (an old
+    /// receipt has it, or an earlier setup that no receipt keeps): a
+    /// setting in place that no receipt has is that setup's, not the
+    /// user's.
+    pub had_setup: bool,
+}
+
 /// Looks at the git config of the user for the marketplace of `clone_url`,
-/// and changes nothing. `old`: the settings in the old receipt's entry.
-pub(crate) fn settle<'a>(clone_url: &str, old: &[NoHelper], cx: &'a StepCx<'_>) -> Settled<'a> {
-    settle_with(clone_url, old, cx.runner, cx.command_env, &|address| {
+/// and changes nothing.
+pub(crate) fn settle<'a>(clone_url: &str, known: &Known<'_>, cx: &'a StepCx<'_>) -> Settled<'a> {
+    settle_with(clone_url, known, cx.runner, cx.command_env, &|address| {
         cx.paths
             .home()
             .map(|home| of_other_apps(address, home, &cx.app.client_id))
@@ -193,14 +207,14 @@ pub(crate) fn settle<'a>(clone_url: &str, old: &[NoHelper], cx: &'a StepCx<'_>) 
 
 fn settle_with<'a>(
     clone_url: &str,
-    old: &[NoHelper],
+    known: &Known<'_>,
     runner: &'a dyn CommandRunner,
     env: &'a CommandEnv,
     others: &dyn Fn(&str) -> Others,
 ) -> Settled<'a> {
     let mut settled = Settled {
         git: None,
-        kept: old.to_vec(),
+        kept: known.old.to_vec(),
         writes: None,
     };
     let Some(address) = address(clone_url) else {
@@ -209,38 +223,51 @@ fn settle_with<'a>(
     let Some(git) = Git::find(runner, env) else {
         return settled;
     };
-    let known = settled
+    let wrote = known
+        .wrote
+        .iter()
+        .find(|setting| setting.address == address);
+    let recorded = settled
         .kept
         .iter()
         .position(|setting| setting.address == address);
-    match (git.held(&key(&address)), known) {
+    let mut keep = |setting: NoHelper| match recorded {
+        Some(index) => settled.kept[index] = setting,
+        None => settled.kept.push(setting),
+    };
+    match (git.held(&key(&address)), wrote) {
         (Some(Held::Nothing), _) => {
             let setting = NoHelper {
                 address,
                 was_present: false,
-                file: file_to_make(env),
+                file: wrote
+                    .and_then(|wrote| wrote.file.clone())
+                    .or_else(|| file_to_make(env)),
             };
-            match known {
-                Some(index) => settled.kept[index] = setting.clone(),
-                None => settled.kept.push(setting.clone()),
-            }
+            keep(setting.clone());
             settled.writes = Some(setting);
             settled.git = Some(git);
         }
-        // In place at the first run of this app: the setting of another
-        // connected app, or else the user's own.
-        (Some(Held::Setting), None) => {
+        // The step runs again, and what it wrote is in place: it stays this
+        // run's, for the rollback and for the receipt.
+        (Some(Held::Setting), Some(wrote)) => {
+            keep(wrote.clone());
+            settled.writes = Some(wrote.clone());
+        }
+        // In place, and the old receipt does not have it: the setting of
+        // another connected app or of a setup before, or else the user's.
+        (Some(Held::Setting), None) if recorded.is_none() => {
             let written = others(&address)
                 .settings
                 .into_iter()
                 .find(|setting| !setting.was_present);
-            settled.kept.push(NoHelper {
+            keep(NoHelper {
                 address,
-                was_present: written.is_none(),
+                was_present: written.is_none() && !known.had_setup,
                 file: written.and_then(|setting| setting.file),
             });
         }
-        (Some(Held::Other), None) => settled.kept.push(NoHelper {
+        (Some(Held::Other), _) if recorded.is_none() => keep(NoHelper {
             address,
             was_present: true,
             file: None,
@@ -282,16 +309,32 @@ impl Settled<'_> {
     }
 }
 
-/// The undo: takes out each setting that the setup wrote, when the config
-/// still has it as written and no other connected app has a marketplace at
-/// its address. The config file goes with it when the setup made it and
-/// nothing is left in it.
-pub(crate) fn give_back(settings: &[NoHelper], cx: &UndoCx<'_>) {
-    give_back_with(settings, cx.runner, cx.command_env, &|address| {
+/// The undo, after that of the marketplace: takes out each setting that the
+/// setup wrote, when the config still has it as written and no other
+/// connected app has a marketplace at its address. The config file goes
+/// with it when the setup made it and nothing is left in it.
+///
+/// `registered`: the source that the marketplace stays registered with,
+/// when the undo left one of the setup in place. The setting of its
+/// address stays with it.
+pub(crate) fn give_back(settings: &[NoHelper], registered: Option<&str>, cx: &UndoCx<'_>) {
+    let gone = that_go(settings, registered);
+    give_back_with(&gone, cx.runner, cx.command_env, &|address| {
         cx.paths
             .home()
             .is_none_or(|home| of_other_apps(address, home, cx.client_id).in_use())
     });
+}
+
+/// The settings that go with an undo: all but that of the address of the
+/// source that stays registered.
+fn that_go(settings: &[NoHelper], registered: Option<&str>) -> Vec<NoHelper> {
+    let stays = registered.and_then(address);
+    settings
+        .iter()
+        .filter(|setting| Some(&setting.address) != stays.as_ref())
+        .cloned()
+        .collect()
 }
 
 fn give_back_with(
@@ -484,7 +527,11 @@ mod tests {
         }
 
         fn settle(&self, old: &[NoHelper], others: &dyn Fn(&str) -> Others) -> Settled<'_> {
-            settle_with(URL, old, &SystemRunner, &self.env, others)
+            self.settle_known(&known(old), others)
+        }
+
+        fn settle_known(&self, known: &Known<'_>, others: &dyn Fn(&str) -> Others) -> Settled<'_> {
+            settle_with(URL, known, &SystemRunner, &self.env, others)
         }
 
         fn give_back(&self, settings: &[NoHelper], in_use: bool) {
@@ -494,6 +541,15 @@ mod tests {
 
     fn no_others(_: &str) -> Others {
         Others::default()
+    }
+
+    /// The first run of an app that had no setup, with `old` in its receipt.
+    fn known(old: &[NoHelper]) -> Known<'_> {
+        Known {
+            old,
+            wrote: &[],
+            had_setup: false,
+        }
     }
 
     fn written(file: Option<PathBuf>) -> NoHelper {
@@ -596,6 +652,70 @@ mod tests {
         assert_eq!(again.kept.len(), 1);
     }
 
+    /// A step that runs again in one run finds what it wrote: that stays
+    /// this run's, so that a rollback and a disconnect take it out.
+    #[test]
+    fn a_step_that_runs_again_keeps_what_it_wrote() {
+        let Some(home) = Home::new() else { return };
+        let first = home.settle(&[], &no_others);
+        assert!(first.set());
+        let wrote = first.writes.clone().expect("written");
+        let again = |home: &Home| {
+            let known = Known {
+                old: &[],
+                wrote: std::slice::from_ref(&wrote),
+                had_setup: false,
+            };
+            let settled = home.settle_known(&known, &no_others);
+            assert_eq!(settled.writes.as_ref(), Some(&wrote));
+            assert_eq!(settled.kept, std::slice::from_ref(&wrote));
+            settled.set()
+        };
+        assert!(!again(&home), "in place: nothing is written again");
+        // Gone again, with the file that the run made: written again.
+        home.give_back(std::slice::from_ref(&wrote), false);
+        assert!(!home.config().exists());
+        assert!(again(&home));
+        assert_eq!(home.held(), Some(Held::Setting));
+    }
+
+    /// A setting in place that no receipt has, where the app had the
+    /// marketplace from a setup before (a rollback that kept this run's
+    /// source left it): that setup's, so a disconnect takes it out.
+    #[test]
+    fn a_setting_that_no_receipt_has_is_that_of_the_setup_before() {
+        let Some(home) = Home::new() else { return };
+        assert!(home.settle(&[], &no_others).set());
+        let known = Known {
+            old: &[],
+            wrote: &[],
+            had_setup: true,
+        };
+        let settled = home.settle_known(&known, &no_others);
+        assert_eq!(settled.writes, None);
+        assert_eq!(settled.kept, [written(None)]);
+        // A helper of the user for the address is never a setup's.
+        let text = format!("[credential \"{ADDRESS}\"]\n\thelper = store\n");
+        std::fs::write(home.config(), text).expect("config");
+        assert!(home.settle_known(&known, &no_others).kept[0].was_present);
+    }
+
+    #[test]
+    fn the_setting_of_a_source_that_stays_registered_stays() {
+        let other = NoHelper {
+            address: "http://localhost:3000/skills/marketplace.git".to_owned(),
+            was_present: false,
+            file: None,
+        };
+        let settings = [written(None), other.clone()];
+        assert_eq!(that_go(&settings, Some(URL)), std::slice::from_ref(&other));
+        assert_eq!(that_go(&settings, None), settings);
+        assert_eq!(
+            that_go(&settings, Some("https://u:p@elsewhere.example/x.git")),
+            settings
+        );
+    }
+
     /// The setting of an address that the marketplace had before stays in
     /// the receipt, so that a disconnect takes it out too.
     #[test]
@@ -686,7 +806,7 @@ mod tests {
             Says(None, ""),
             Says(Some(0), "\n\n"),
         ] {
-            let settled = settle_with(URL, &[], &says, &env, &no_others);
+            let settled = settle_with(URL, &known(&[]), &says, &env, &no_others);
             assert_eq!(settled.writes, None);
             assert!(settled.kept.is_empty());
             give_back_with(&[written(None)], &says, &env, &|_| false);

@@ -354,7 +354,9 @@ test("one Directory and two personal Drive grants stay separate through OAuth, p
       await AgentToolModel.create(agent.id, tool.id);
     const note = (userId: string | undefined, tool = read.name) =>
       unverifiedDriveNote({ organizationId, userId, tool });
-    expect(await note(alice.id)).toMatch(/connect .*or to reconnect it/);
+    expect(await note(alice.id)).toMatch(
+      /already connected there, uninstall it\. Then select Connect my account/,
+    );
     // Reconnecting cannot lift a write, another server's tool, or a caller with no account.
     expect(await note(alice.id, write.name)).toBeNull();
     expect(await note(alice.id, "other__read_file_content")).toBeNull();

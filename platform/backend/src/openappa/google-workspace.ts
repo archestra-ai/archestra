@@ -57,7 +57,7 @@ export async function bindDriveAccount(params: {
   ) {
     throw new ApiError(
       409,
-      "Reconnect your existing personal Google Drive connection. Keep only one personal connection.",
+      "You already have a personal Google Drive connection. Uninstall it in MCP Registry, then connect again.",
     );
   }
   const scopes = tokens.scope?.split(/\s+/);
@@ -151,7 +151,7 @@ export async function consultWorkspace(params: {
 /**
  * What the host adds to a denied Drive read when the caller has no verified
  * connection. The runtime sees only the `blocked` mark, so its ruling says that
- * nothing can unblock the call, but the person can: they reconnect Drive.
+ * nothing can unblock the call, but the person can: they connect Drive again.
  */
 export async function unverifiedDriveNote(params: {
   organizationId: string;
@@ -171,7 +171,7 @@ export async function unverifiedDriveNote(params: {
   const member = await MemberModel.findByIdOrEmail(userId, organizationId);
   if (!member || member.id !== userId || (await personalGrant(install, member)))
     return null;
-  return "\n\n[appa] The user has no verified Google Drive connection, and only they can fix that. Tell them to connect their personal Google Drive account with their primary work email, or to reconnect it if it is already connected, and then ask again.";
+  return `\n\n[appa] The user has no verified Google Drive connection, and only they can fix that. Give them these steps, and tell them to ask again afterwards: ${CONNECT_STEPS}`;
 }
 
 /**
@@ -185,7 +185,7 @@ export async function driveReadGuard(
 ) {
   const { organizationId, id: catalogId, serverUrl } = catalog;
   if (serverUrl !== GOOGLE_DRIVE_MCP_URL && !savedBinding) return null;
-  if (!organizationId) throw reconnect();
+  if (!organizationId) throw unverified();
   const install = await workspaceInstall(organizationId);
   if (!install && !savedBinding) return null;
   const binding = Binding.safeParse(savedBinding);
@@ -197,7 +197,7 @@ export async function driveReadGuard(
     (call && call.userId !== binding.data.userId) ||
     install.id !== binding.data.installId
   )
-    throw reconnect();
+    throw unverified();
   if (!call) throw await unreleased();
   const { userId, serverId } = call;
   const { toolName, serverName } = parseFullToolName(call.toolName);
@@ -412,6 +412,20 @@ async function unreleased() {
   );
 }
 
+// A connection made before the battery was attached still works, so MCP Registry
+// offers no Re-authenticate on it. Uninstalling it first is the only way back in.
+const CONNECT_STEPS =
+  "In MCP Registry, open the Google Drive server. If your account is already connected there, uninstall it. Then select Connect my account and sign in with your primary work email.";
+
+/** A call on a connection that was never verified, or no longer is. */
+function unverified() {
+  return new ApiError(
+    403,
+    `Your Google Drive connection is not verified. ${CONNECT_STEPS}`,
+  );
+}
+
+/** The account offered while connecting is not the member's own. */
 function reconnect() {
   return new ApiError(
     403,

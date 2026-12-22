@@ -9509,6 +9509,9 @@ describe("rendering runtime text for this client", () => {
         (call) => JSON.parse(String(call.arguments)).ruling as string,
       );
       expect(read).toContain("no verified Google Drive connection");
+      expect(read).toContain(
+        "If your account is already connected there, uninstall it.",
+      );
       expect(write).not.toContain("Google Drive connection");
     } finally {
       evaluateToolCalls.mockRestore();

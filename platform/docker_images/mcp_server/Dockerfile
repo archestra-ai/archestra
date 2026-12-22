@@ -56,8 +56,8 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 # picomatch CVE-2026-33671, sigstore CVE-2026-48815, and undici CVE-2026-12151
 # (bundle ships 6.27.0, which previously required a manual bundle swap on 11.17.0).
 # npm 11.18.0 was published 2026-06-29 and has cleared the 7-day release-age practice.
-# Four of npm's OWN bundled dependencies carry CVEs requiring bundle swaps,
-# so all four are swapped in place. 11.19.0 bundles the same vulnerable
+# Five of npm's OWN bundled dependencies need bundle swaps,
+# so all five are swapped in place. 11.19.0 bundles the same vulnerable
 # versions of all three, and 12.x requires Node >=22 while this stage is node:20-alpine,
 # so upgrading npm is not the way out. Every swap stays within the same major and
 # satisfies the bundled consumers' ranges, and this is also what the final stage ships
@@ -75,6 +75,8 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 #     bundle ships 10.2.0 via socks 2.8.9, which asks ^10.1.1; 10.3.1 is in range and
 #     declares `node: >= 12`. The package.json override next to this file only governs
 #     the /opt/node-deps tree, so it cannot reach this copy.
+#   http-cache-semantics  The bundle ships 4.2.0 via make-fetch-happen, which asks
+#     ^4.1.1; 4.3.0 is in range and has no dependencies.
 #   tar  CVE-2026-73566 (uncontrolled recursion in mapHas/filesFilter, an uncatchable
 #     stack-overflow DoS, affects <=7.5.20). The bundle ships 7.5.19, reached by npm
 #     itself plus libnpmdiff/node-gyp/pacote, whose ranges are all ^7.5.x; 7.5.22 is the
@@ -104,6 +106,11 @@ RUN npm install -g npm@11.18.0 && \
     tar -xzf ip-address-10.3.1.tgz && \
     mv package ip-address && \
     rm ip-address-10.3.1.tgz && \
+    npm pack http-cache-semantics@4.3.0 && \
+    rm -rf http-cache-semantics && \
+    tar -xzf http-cache-semantics-4.3.0.tgz && \
+    mv package http-cache-semantics && \
+    rm http-cache-semantics-4.3.0.tgz && \
     npm pack tar@7.5.22 && \
     rm -rf tar && \
     tar -xzf tar-7.5.22.tgz && \

@@ -386,9 +386,21 @@ describe("agent detail", () => {
       data: { data: partialRows },
     },
     {
-      kind: "paginated list whose rows carry no tools",
+      // A snapshot an older release persisted can be restored after a deploy.
+      kind: "restored paginated list whose rows carry no tools",
       queryKey: ["agents", { limit: 20 }],
       data: { data: partialRows },
+    },
+    {
+      kind: "pinned agents' ids and icons",
+      queryKey: ["agents", "pinned-identities"],
+      data: [{ id: "agent-1", icon: "🌻" }],
+    },
+    {
+      // Fetched without tools, so every row carries an empty tools array.
+      kind: "catalog's all-matching rows",
+      queryKey: ["agents", "catalog", "all-matching", { name: "Agent" }],
+      data: [{ id: "agent-1", name: "Only a name", tools: [] }],
     },
     {
       // Tool rows, not agents: one carries the agent's id, so the scan must
@@ -446,6 +458,31 @@ describe("agent detail", () => {
     const { result } = setup(() => useProfile("agent-1"), queryClient);
     expect(result.current.data).toEqual(agent);
     expect(sdk.getAgent).not.toHaveBeenCalled();
+  });
+
+  it("opens a pinned agent without its pin's id and icon standing in for it", async () => {
+    sdk.getAgents.mockResolvedValue({
+      data: { data: [{ id: "agent-1", icon: "🌻" }] },
+      error: undefined,
+    } as never);
+    sdk.getMemberDefaultAgent.mockResolvedValue({
+      data: { defaultAgentId: null, personalChatAgentId: null },
+      error: undefined,
+    } as never);
+    sdk.getOrganization.mockResolvedValue({
+      data: { defaultAgentId: null },
+      error: undefined,
+    } as never);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const pins = setup(() => usePinnedAgentIds(), queryClient);
+    await waitFor(() => expect(pins.result.current.data).toEqual(["agent-1"]));
+
+    sdk.getAgent.mockImplementation(() => new Promise<never>(() => {}));
+    const { result } = setup(() => useProfile("agent-1"), queryClient);
+    expect(result.current.data).toBeUndefined();
+    expect(sdk.getAgent).toHaveBeenCalled();
   });
 });
 

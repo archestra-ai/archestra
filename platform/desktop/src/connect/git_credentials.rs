@@ -9,8 +9,16 @@
 //!
 //! [`without_credential_store`]: the command that clones gets the setting
 //! `credential.helper` empty, which clears the list of helpers for each git
-//! that it runs. It does not reach what the client runs later by itself
-//! (Claude Code updates a marketplace with a new clone of its own).
+//! that it runs. Each command of the program that makes a client clone or
+//! fetch the marketplace gets it: the registration of a connect, the
+//! registration that a rollback makes again, and the refresh after the
+//! client exits ([`keep_from_credential_store`]).
+//!
+//! It does not reach what the client runs by itself: a setup turns on the
+//! automatic update of the marketplace, and Claude Code then fetches it at
+//! launch with the helpers of the user.
+
+use std::process::Command;
 
 use super::command::CommandEnv;
 
@@ -21,6 +29,14 @@ use super::command::CommandEnv;
 pub(crate) fn without_credential_store(env: &CommandEnv) -> CommandEnv {
     let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
     after_settings(env, inherited.as_deref())
+}
+
+/// The same for a command that starts with the environment of this
+/// process.
+pub(crate) fn keep_from_credential_store(command: &mut Command) {
+    for (name, value) in without_credential_store(&CommandEnv::default()).set {
+        command.env(name, value);
+    }
 }
 
 /// As [`without_credential_store`], with the `GIT_CONFIG_COUNT` that the

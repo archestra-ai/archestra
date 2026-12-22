@@ -64,6 +64,10 @@ pub fn commands(refresh: &Refresh) -> Vec<Vec<String>> {
 
 /// Runs the commands with `program`, stdin closed and output discarded,
 /// within `limit` in all. Writes the stamp when every command succeeded.
+///
+/// The commands make the app fetch the marketplace, whose URL carries a
+/// credential: git keeps it out of the credential helpers of the user, as
+/// in a connect ([`crate::connect::git_credentials`]).
 pub fn run(program: &Path, refresh: &Refresh, stamp: &Path, limit: Duration) -> bool {
     let started = now_seconds();
     let deadline = Instant::now() + limit;
@@ -74,6 +78,7 @@ pub fn run(program: &Path, refresh: &Refresh, stamp: &Path, limit: Duration) -> 
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        crate::connect::git_credentials::keep_from_credential_store(&mut command);
         crate::bridge::process_tree::share_console(&mut command);
         let child = command.spawn();
         let Ok(child) = child else {
@@ -212,6 +217,28 @@ mod tests {
         let stamp_two = dir.path().join("state").join("other.refresh");
         assert!(!run(&bad, &refresh(), &stamp_two, REFRESH_TIMEOUT));
         assert!(!stamp_two.exists());
+    }
+
+    /// Each command gets the empty `credential.helper` as the last setting
+    /// that git reads from its environment.
+    #[cfg(unix)]
+    #[test]
+    fn each_command_keeps_git_from_the_credential_helpers() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let stamp = dir.path().join("claude-code.refresh");
+        let body = format!(
+            r#"last=$((GIT_CONFIG_COUNT - 1))
+eval "key=\$GIT_CONFIG_KEY_$last value=\$GIT_CONFIG_VALUE_$last"
+echo "$1 $2 $key=[$value]" >> {}"#,
+            log.display()
+        );
+        let program = stand_in(dir.path(), &body);
+        assert!(run(&program, &refresh(), &stamp, REFRESH_TIMEOUT));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "plugin marketplace credential.helper=[]\nplugin update credential.helper=[]\nplugin update credential.helper=[]\n"
+        );
     }
 
     #[cfg(unix)]

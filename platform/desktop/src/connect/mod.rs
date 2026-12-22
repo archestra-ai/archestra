@@ -54,7 +54,7 @@ mod earlier;
 mod edit;
 pub mod events;
 pub(crate) mod files;
-mod git_credentials;
+pub(crate) mod git_credentials;
 pub mod install;
 pub mod journal;
 pub mod json_text;

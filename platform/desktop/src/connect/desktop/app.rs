@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 use super::Location;
 
-/// How long the app has to quit.
-const QUIT_WAIT: Duration = Duration::from_secs(30);
+/// How long the app has to quit: it asks the person about work that is not
+/// saved, and ends the sessions it runs.
+const QUIT_WAIT: Duration = Duration::from_secs(120);
 
 const STILL_OPEN: &str =
     "Claude Desktop did not quit. Finish what runs there, quit Claude Desktop, then try again";
@@ -52,23 +53,29 @@ mod system {
 
     const BUNDLE: &str = "com.anthropic.claudefordesktop";
 
-    /// The main program of the app; `pgrep` reads the processes as they are
-    /// now, which AppKit does only on a main run loop.
+    /// The main program of the app, as the path of a process ends.
     const PROGRAM: &str = "/Claude.app/Contents/MacOS/Claude";
 
+    /// A process of this user runs the app's program. `ps` reads the
+    /// processes as they are now, which AppKit does only on a main run
+    /// loop. It is asked for the program file of each process, not for its
+    /// arguments: a shell, an editor or a search that only names the app is
+    /// not the app, and Claude Code (`claude`) is another program.
     pub(super) fn is_running(_: &Location<'_>) -> bool {
-        Command::new("/usr/bin/pgrep")
-            .args([
-                "-f",
-                "-U",
-                &rustix::process::getuid().as_raw().to_string(),
-                PROGRAM,
-            ])
+        Command::new("/bin/ps")
+            .args(["-x", "-o", "comm="])
+            .env_clear()
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+            .output()
+            .is_ok_and(|listed| runs_the_app(&String::from_utf8_lossy(&listed.stdout)))
+    }
+
+    /// One of the program files that `ps` listed is the app's.
+    pub(super) fn runs_the_app(programs: &str) -> bool {
+        programs
+            .lines()
+            .any(|program| program.trim_end().ends_with(PROGRAM))
     }
 
     pub(super) fn quit(at: &Location<'_>) -> Result<(), String> {
@@ -285,4 +292,27 @@ pub(super) fn quit(at: &Location<'_>) -> Result<(), String> {
 /// starts behind them where the system can do that (macOS).
 pub(super) fn open(at: &Location<'_>, front: bool) -> Result<(), String> {
     system::open(at, front)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::system::runs_the_app;
+
+    #[test]
+    fn only_a_process_of_the_apps_own_program_counts_as_the_app() {
+        assert!(runs_the_app(
+            "/sbin/launchd\n/Applications/Claude.app/Contents/MacOS/Claude\n/bin/zsh\n"
+        ));
+        assert!(runs_the_app(
+            "/Users/ada/Applications/Claude.app/Contents/MacOS/Claude\n"
+        ));
+        // Its helpers, Claude Code and a program that is only named so.
+        assert!(!runs_the_app(
+            "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper\n\
+             /Users/ada/Library/Application Support/Claude-3p/claude-code/2.1.354/claude.app/Contents/MacOS/claude\n\
+             /Applications/Claude.app/Contents/Helpers/disclaimer\n\
+             /bin/zsh\n"
+        ));
+        assert!(!runs_the_app(""));
+    }
 }

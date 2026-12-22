@@ -796,14 +796,15 @@ impl AppSession<'_, '_> {
         self.say(Line::Say(
             "Closing Claude Desktop to change its settings".to_owned(),
         ));
+        // Asked to quit: it opens again at the end of the run, also when it
+        // quit too late for this run to go on.
+        self.closed.set(true);
         services.quit(&at).map_err(|reason| {
             StepError::Failed(format!(
                 "{}. Nothing of Claude Desktop was changed",
                 reason.trim_end_matches('.')
             ))
-        })?;
-        self.closed.set(true);
-        Ok(())
+        })
     }
 
     /// Opens the app again that this run closed.
@@ -1137,6 +1138,7 @@ impl AppSession<'_, '_> {
         // Nothing of the app changes while it runs: a disconnect has no
         // network to wait for, so it closes the app first.
         if let Err(error) = self.close_app() {
+            self.open_app();
             return Err(DisconnectError::Failed {
                 message: error.to_string(),
                 put_back: Rollback::default(),

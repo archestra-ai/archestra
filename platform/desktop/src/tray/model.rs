@@ -523,6 +523,14 @@ pub enum Mark {
 pub enum Entry {
     /// A line that only says something.
     Note(String),
+    /// A line that only says counts, or how far a run is: its numbers
+    /// change while the menu is open. The menu keeps the room of `room`,
+    /// the line with the most digits it is made for ([`room_width`]): it is
+    /// as wide whatever the numbers are.
+    Counts {
+        text: String,
+        room: &'static str,
+    },
     Separator,
     Item {
         label: String,
@@ -548,6 +556,11 @@ pub enum Entry {
     Submenu {
         label: String,
         detail: Option<String>,
+        /// The widest details the line says ([`room_width`]). It keeps
+        /// their room at its right edge with a narrower detail and with
+        /// none: the menu is as wide whatever the detail says. Empty: the
+        /// line keeps no room.
+        room: &'static [&'static str],
         icon: Option<Icon>,
         entries: Vec<Entry>,
     },
@@ -717,6 +730,7 @@ fn lines(state: &State) -> Vec<Entry> {
         entries.push(Entry::Submenu {
             label: CHOOSE.to_owned(),
             detail: None,
+            room: &[],
             icon: None,
             entries: choose_entries(state),
         });
@@ -755,10 +769,13 @@ fn lines(state: &State) -> Vec<Entry> {
             entries.push(Entry::Submenu {
                 label: UPLOAD_SESSIONS.to_owned(),
                 detail: match (&sessions.uploading, sessions.waiting) {
-                    (Some(_), _) => Some("Uploading".to_owned()),
+                    (Some(_), _) => Some(UPLOADING.to_owned()),
                     (None, 0) => None,
                     (None, waiting) => Some(format!("{waiting} new")),
                 },
+                // With nothing new the line says nothing there, and the
+                // menu is as wide as with a count or an upload in work.
+                room: UPLOAD_ROOM,
                 icon: None,
                 entries: sessions_entries(sessions),
             });
@@ -769,6 +786,7 @@ fn lines(state: &State) -> Vec<Entry> {
             entries.push(Entry::Submenu {
                 label: NOCTURNE_PROPOSALS.to_owned(),
                 detail: Some(state.proposals.len().to_string()),
+                room: &[],
                 icon: None,
                 entries: state
                     .proposals
@@ -1147,6 +1165,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
                 format!("{} · {words}", context.shown())
             },
             detail: None,
+            room: &[],
             icon: state.signs.then_some(Icon::sign(sign)),
             entries,
         };
@@ -1169,6 +1188,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
                 format!("{} · {words}", context.shown())
             },
             detail: None,
+            room: &[],
             icon: state.signs.then_some(Icon::sign(sign)),
             entries,
         };
@@ -1321,6 +1341,32 @@ fn host_connect(context: &ContextLine) -> Action {
 /// run) is, as a line with no picture is.
 pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
     action.is_none() && !icon.is_some_and(|icon| icon.sign.is_some())
+}
+
+/// How wide the widest of `room` is, as `width` measures a text. A 0 of a
+/// room stands for any digit, and a font may give each digit a width of
+/// its own: each room is measured with every digit in the place of its
+/// zeros. A desktop that draws the menu in a font of its own (Linux)
+/// cannot measure a text, and keeps no room.
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn room_width(room: &[&str], width: impl Fn(&str) -> f64) -> f64 {
+    room.iter()
+        .flat_map(|room| ('0'..='9').map(move |digit| room.replace('0', &digit.to_string())))
+        .map(|text| width(&text))
+        .fold(0.0, f64::max)
+}
+
+/// How many spaces after `text` make it as wide as the widest of `room`,
+/// for a menu that has no other way to keep room (Windows): the fewest
+/// that leave none of the room out, so less than one space too many.
+#[cfg(any(windows, test))]
+pub fn padding(text: &str, room: &[&str], width: impl Fn(&str) -> f64) -> usize {
+    let missing = room_width(room, &width) - width(text);
+    let space = width(" ");
+    if missing <= 0.0 || space <= 0.0 {
+        return 0;
+    }
+    (missing / space).ceil() as usize
 }
 
 /// The words before the name of a host in its line, on a menu with
@@ -2051,24 +2097,37 @@ pub const EDIT_PRIVACY_PROMPT: &str = "Edit privacy prompt…";
 pub const CHECK_FAILED: &str = "Last check failed · Open log";
 /// The line of the personal Nocturne proposals not applied yet.
 pub const NOCTURNE_PROPOSALS: &str = "Nocturne proposals";
+/// What "Upload sessions" says at its right edge while an upload runs.
+const UPLOADING: &str = "Uploading";
+/// The widest details of "Upload sessions": an upload in work, and up to
+/// 9999 new sessions.
+const UPLOAD_ROOM: &[&str] = &[UPLOADING, "0000 new"];
+/// The counts of the sessions with ten digits in all, for example 999 new,
+/// 9999 uploaded and 999 left out. With more digits the line gets wider.
+const COUNTS_ROOM: &str = "000 new · 0000 uploaded · 000 left out";
 
 /// "Upload sessions": the upload, the filter and the periodic upload.
 fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
-    let mut entries = vec![Entry::Note(format!(
-        "{} new · {} uploaded · {} left out",
-        sessions.waiting, sessions.uploaded, sessions.left_out
-    ))];
-    match &sessions.uploading {
-        Some(how_far) => {
-            entries.push(Entry::Note(how_far.clone()));
-            entries.push(item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None));
-        }
-        None => entries.push(item(
-            UPLOAD_ALL.to_owned(),
-            Action::UploadSessions,
-            Mark::None,
-        )),
-    }
+    // One line says where the sessions are, and the line under it starts
+    // the upload or stops it: an upload that starts or ends moves no line
+    // under the pointer of an open menu. While it runs, how far it is takes
+    // the place of the counts, which are the ones of before it.
+    let mut entries = vec![
+        Entry::Counts {
+            text: match &sessions.uploading {
+                Some(how_far) => how_far.clone(),
+                None => format!(
+                    "{} new · {} uploaded · {} left out",
+                    sessions.waiting, sessions.uploaded, sessions.left_out
+                ),
+            },
+            room: COUNTS_ROOM,
+        },
+        match &sessions.uploading {
+            Some(_) => item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None),
+            None => item(UPLOAD_ALL.to_owned(), Action::UploadSessions, Mark::None),
+        },
+    ];
     entries.push(item(
         FILTER_SESSIONS.to_owned(),
         Action::FilterSessions,
@@ -2284,7 +2343,9 @@ mod tests {
     fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
         for entry in entries {
             match entry {
-                Entry::Note(text) => lines.push(format!("{indent}{text}")),
+                Entry::Note(text) | Entry::Counts { text, .. } => {
+                    lines.push(format!("{indent}{text}"));
+                }
                 Entry::Separator => lines.push(format!("{indent}---")),
                 Entry::Item {
                     label,
@@ -2325,13 +2386,17 @@ mod tests {
                 Entry::Submenu {
                     label,
                     detail,
+                    room,
                     icon,
                     entries,
                 } => {
-                    let detail = detail
-                        .as_ref()
-                        .map(|detail| format!(" | {detail}"))
-                        .unwrap_or_default();
+                    // " |" alone: the line keeps the room of a detail, and
+                    // has none now.
+                    let detail = match detail {
+                        Some(detail) => format!(" | {detail}"),
+                        None if !room.is_empty() => " |".to_owned(),
+                        None => String::new(),
+                    };
                     // The logo, then the sign: "[codex] ", "[On] ",
                     // "[codex On] ".
                     let icon = icon
@@ -2528,6 +2593,162 @@ mod tests {
             .filter(|line| line.contains("Upload"))
             .collect();
         assert_eq!(lines, ["Upload sessions | 12 new >"]);
+    }
+
+    /// A font whose digits are not all as wide, as the font of the menu of
+    /// macOS: here 0 is the narrowest and 9 the widest.
+    fn uneven(text: &str) -> f64 {
+        text.chars()
+            .map(|character| match character.to_digit(10) {
+                Some(digit) => 5.0 + f64::from(digit) / 4.0,
+                None => 6.0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_room_is_as_wide_as_its_widest_text_with_the_widest_digits() {
+        assert_eq!(room_width(&[], uneven), 0.0);
+        // Not as wide as with its zeros: as with the digit that the font
+        // draws widest.
+        assert_eq!(room_width(&["0000 new"], uneven), uneven("9999 new"));
+        assert_eq!(
+            room_width(&["00", "Uploading", "0"], uneven),
+            uneven("Uploading")
+        );
+    }
+
+    #[test]
+    fn spaces_after_a_text_keep_the_room_of_its_line_and_no_more() {
+        let room = ["Uploading", "0000 new"];
+        let wanted = room_width(&room, uneven);
+        for text in ["", "1 new", "68 new", "9999 new", "Uploading"] {
+            let padded = format!("{text}{}", " ".repeat(padding(text, &room, uneven)));
+            assert!(uneven(&padded) >= wanted, "{text}");
+            assert!(uneven(&padded) < wanted + uneven(" "), "{text}");
+        }
+        // A text wider than the room, and a line that keeps none, get no
+        // space.
+        assert_eq!(padding("1234567 new", &room, uneven), 0);
+        assert_eq!(padding("7", &[], uneven), 0);
+        // A font that cannot be measured gives no space, and no endless
+        // line.
+        assert_eq!(padding("7", &room, |_| 0.0), 0);
+    }
+
+    #[test]
+    fn upload_sessions_keeps_the_room_of_its_detail_whatever_is_new() {
+        let line = |sessions: SessionsLine| {
+            let mut state = state();
+            state.sessions = Some(sessions);
+            menu(&state)
+                .into_iter()
+                .find_map(|entry| match entry {
+                    Entry::Submenu {
+                        label,
+                        detail,
+                        room,
+                        ..
+                    } if label == UPLOAD_SESSIONS => Some((detail, room)),
+                    _ => None,
+                })
+                .expect("the line of the upload")
+        };
+        let waiting = |waiting| SessionsLine {
+            waiting,
+            ..SessionsLine::default()
+        };
+        // Nothing new: the line says nothing at its right edge, and keeps
+        // the room of what it says there at other times.
+        let (detail, room) = line(waiting(0));
+        assert_eq!(detail, None);
+        assert!(!room.is_empty());
+        let mut nothing_new = state();
+        nothing_new.sessions = Some(waiting(0));
+        nothing_new.account = Account::SignedIn("ada@example.com".to_owned());
+        assert!(top(&nothing_new).contains(&"Upload sessions | >".to_owned()));
+        // Each detail fits in that room, whatever its digits are.
+        for sessions in [
+            waiting(1),
+            waiting(68),
+            waiting(9999),
+            SessionsLine {
+                uploading: Some("Uploading 2 of 68".to_owned()),
+                ..waiting(68)
+            },
+        ] {
+            let (detail, of_line) = line(sessions);
+            assert_eq!(of_line, room);
+            let detail = detail.expect("a detail");
+            assert!(uneven(&detail) <= room_width(room, uneven), "{detail}");
+        }
+        // A line with no detail at any time keeps no room.
+        assert!(top(&nothing_new).contains(&format!("{CHOOSE} >")));
+    }
+
+    #[test]
+    fn the_counts_of_the_sessions_keep_the_room_of_ten_digits() {
+        let counts = |waiting, uploaded, left_out| {
+            let sessions = SessionsLine {
+                waiting,
+                uploaded,
+                left_out,
+                ..SessionsLine::default()
+            };
+            match sessions_entries(&sessions).swap_remove(0) {
+                Entry::Counts { text, room } => (text, room),
+                other => panic!("the first line is the counts: {other:?}"),
+            }
+        };
+        let (text, room) = counts(0, 0, 0);
+        assert_eq!(text, "0 new · 0 uploaded · 0 left out");
+        for (text, of_line) in [
+            counts(68, 31, 2),
+            counts(999, 9999, 999),
+            counts(9999, 99999, 9),
+        ] {
+            assert_eq!(of_line, room);
+            assert!(uneven(&text) <= room_width(&[room], uneven), "{text}");
+        }
+        // More digits than the line is made for: it is wider than its room.
+        let (text, room) = counts(99999, 99999, 999);
+        assert!(uneven(&text) > room_width(&[room], uneven), "{text}");
+    }
+
+    #[test]
+    fn an_upload_that_starts_or_ends_moves_no_line_under_upload_sessions() {
+        let idle = SessionsLine {
+            waiting: 3,
+            uploaded: 31,
+            left_out: 2,
+            ..SessionsLine::default()
+        };
+        let uploading = SessionsLine {
+            uploading: Some("Uploading 1 of 3".to_owned()),
+            ..idle.clone()
+        };
+        let lines = |sessions: &SessionsLine| drawn(&sessions_entries(sessions));
+        assert_eq!(
+            lines(&idle)[..2],
+            [
+                "3 new · 31 uploaded · 2 left out",
+                "Upload all -> UploadSessions"
+            ]
+        );
+        // How far the upload is takes the place of the counts, and Stop the
+        // place of the upload: every other line is where it was.
+        assert_eq!(
+            lines(&uploading)[..2],
+            ["Uploading 1 of 3", "Stop upload -> StopUpload"]
+        );
+        assert_eq!(lines(&uploading)[2..], lines(&idle)[2..]);
+        // The line keeps the same room for both, so the menu is as wide.
+        let room = |sessions: &SessionsLine| match &sessions_entries(sessions)[0] {
+            Entry::Counts { room, .. } => *room,
+            other => panic!("the first line is the counts: {other:?}"),
+        };
+        assert_eq!(room(&uploading), room(&idle));
+        assert!(uneven("Uploading 9999 of 9999") <= room_width(&[room(&idle)], uneven));
     }
 
     #[test]

@@ -1950,6 +1950,7 @@ mod tests {
                 match entry {
                     Entry::Separator => lines.push(format!("{pad}---")),
                     Entry::Note(label)
+                    | Entry::Counts { text: label, .. }
                     | Entry::Item { label, .. }
                     | Entry::Stated { label, .. }
                     | Entry::Switch { label, .. }

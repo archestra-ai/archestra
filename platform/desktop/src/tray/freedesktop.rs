@@ -256,7 +256,9 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
     lines
         .iter()
         .map(|(position, subtitle, entry)| match entry {
-            Entry::Note(text) => {
+            // The desktop draws the menu in a font that this program cannot
+            // measure: a line of counts keeps no room, and is a note.
+            Entry::Note(text) | Entry::Counts { text, .. } => {
                 // By place: its text changes with the state. The second line
                 // of an item is by the place of its item.
                 let place = if *subtitle { "subtitle" } else { "note" };
@@ -333,6 +335,7 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 detail,
                 icon,
                 entries,
+                ..
             } => {
                 // By place when its label says a state: the line of the
                 // connection keeps its id when the state changes. A label
@@ -1074,6 +1077,7 @@ mod tests {
         let app = |label: &str, app: &'static str, gateway: &str| Entry::Submenu {
             label: label.to_owned(),
             detail: None,
+            room: &[],
             icon: None,
             entries: vec![
                 Entry::Switch {

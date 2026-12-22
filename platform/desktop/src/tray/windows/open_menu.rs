@@ -37,7 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::menu_icons::MenuIcons;
-use crate::tray::model::{Action, Entry};
+use crate::tray::model::{self, Action, Entry};
 
 /// The class of the windows of a popup menu.
 const MENU_CLASS: &str = "#32768";
@@ -360,9 +360,11 @@ fn fits(open: HMENU, fresh: HMENU, measure: &Measure) -> bool {
         return false;
     }
     // The menu is as wide as its widest label plus its widest text after a
-    // tab: each new text must fit in those two columns.
-    let (label, after) = measure.columns(open, count);
-    let (fresh_label, fresh_after) = measure.columns(fresh, count);
+    // tab: each new text must fit in those two columns. The spaces that
+    // keep room after a text are room of the open menu, and need none in
+    // the new one: one text is padded a pixel or two wider than another.
+    let (label, after) = measure.columns(open, count, false);
+    let (fresh_label, fresh_after) = measure.columns(fresh, count, true);
     fresh_label <= label && fresh_after <= after
 }
 
@@ -390,7 +392,7 @@ fn text_of(menu: HMENU, index: i32) -> Option<Vec<u16>> {
 }
 
 /// Measures the texts of lines in the font of menus, at a scale.
-struct Measure {
+pub(super) struct Measure {
     context: HDC,
     font: HFONT,
     before: *mut core::ffi::c_void,
@@ -398,7 +400,7 @@ struct Measure {
 
 impl Measure {
     /// The font of menus at the scale `dpi`. `None`: it cannot be read.
-    fn at(dpi: u32) -> Option<Self> {
+    pub(super) fn at(dpi: u32) -> Option<Self> {
         let mut metrics = NONCLIENTMETRICSW {
             cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
             ..NONCLIENTMETRICSW::default()
@@ -441,10 +443,33 @@ impl Measure {
         size.cx
     }
 
+    /// `text` with spaces after it until it is as wide as the widest of
+    /// `room` ([`model::padding`]): the line keeps that room in its column
+    /// of the menu, whatever its text is.
+    pub(super) fn padded(&self, text: &str, room: &[&str]) -> String {
+        let width = |text: &str| {
+            let text: Vec<u16> = text.encode_utf16().collect();
+            f64::from(self.width(&text))
+        };
+        format!("{text}{}", " ".repeat(model::padding(text, room, width)))
+    }
+
     /// The widest label of the `count` lines of `menu`, and the widest text
-    /// after a tab.
-    fn columns(&self, menu: HMENU, count: i32) -> (i32, i32) {
+    /// after a tab. `shown`: of what each text shows alone, without the
+    /// spaces at its end that keep room ([`Self::padded`]).
+    fn columns(&self, menu: HMENU, count: i32, shown: bool) -> (i32, i32) {
         let tab = u16::from(b'\t');
+        let space = u16::from(b' ');
+        let width = |text: &[u16]| {
+            let end = match shown {
+                true => text
+                    .iter()
+                    .rposition(|&c| c != space)
+                    .map_or(0, |at| at + 1),
+                false => text.len(),
+            };
+            self.width(&text[..end])
+        };
         (0..count)
             .filter_map(|index| text_of(menu, index))
             .fold((0, 0), |(label, after), text| {
@@ -452,7 +477,7 @@ impl Measure {
                     Some(at) => (&text[..at], &text[at + 1..]),
                     None => (&text[..], &text[..0]),
                 };
-                (label.max(self.width(left)), after.max(self.width(right)))
+                (label.max(width(left)), after.max(width(right)))
             })
     }
 }

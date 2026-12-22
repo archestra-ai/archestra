@@ -783,7 +783,14 @@ fn menu_changed(window: HWND) {
     let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-        let menu = build_menu(entries, &mut actions, &mut icons, &mut stated)?;
+        let measure = open_menu::Measure::at(tray_dpi(window));
+        let menu = build_menu(
+            entries,
+            &mut actions,
+            &mut icons,
+            &mut stated,
+            measure.as_ref(),
+        )?;
         Some((menu, actions, icons))
     });
     if let Some(actions) = changed {
@@ -866,7 +873,17 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
     let mut stated = Vec::new();
-    let Some(menu) = build_menu(&entries, &mut actions, &mut icons, &mut stated) else {
+    let menu = {
+        let measure = open_menu::Measure::at(tray_dpi(window));
+        build_menu(
+            &entries,
+            &mut actions,
+            &mut icons,
+            &mut stated,
+            measure.as_ref(),
+        )
+    };
+    let Some(menu) = menu else {
         return open_menu::Closed::Nothing;
     };
     menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
@@ -913,12 +930,14 @@ const STATED_IDS: usize = 0x4000;
 /// A menu of the entries, its submenus included. The id of an item is its
 /// place in `actions`, plus 1. The line of an app has its logo before its
 /// label, from `icons`. `stated` gets the help text of each line of a
-/// state that has one, with the id of the line.
+/// state that has one, with the id of the line. `measure`: the font of
+/// the menu, for the lines that keep room; with none, they keep none.
 fn build_menu(
     entries: &[Entry],
     actions: &mut Vec<Action>,
     icons: &mut menu_icons::MenuIcons,
     stated: &mut Vec<(u32, String)>,
+    measure: Option<&open_menu::Measure>,
 ) -> Option<HMENU> {
     // SAFETY: plain call; null is the failure.
     let menu = unsafe { CreatePopupMenu() };
@@ -935,6 +954,15 @@ fn build_menu(
         };
         match entry {
             Entry::Note(text) => append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(text))),
+            Entry::Counts { text, room } => {
+                // Spaces after the counts keep the room of the widest ones:
+                // an open menu cannot get wider when a count gets a digit.
+                let text = measure.map_or_else(
+                    || text.clone(),
+                    |measure| measure.padded(text, std::slice::from_ref(room)),
+                );
+                append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(&text)));
+            }
             Entry::Separator => append(MF_SEPARATOR, 0, None),
             Entry::Item {
                 label,
@@ -986,15 +1014,25 @@ fn build_menu(
             Entry::Submenu {
                 label,
                 detail,
+                room,
                 icon,
                 entries,
             } => {
-                let Some(submenu) = build_menu(entries, actions, icons, stated) else {
+                let Some(submenu) = build_menu(entries, actions, icons, stated, measure) else {
                     continue;
+                };
+                // A line that keeps the room of a detail has spaces after a
+                // narrower one, and in the place of none: the menu is as
+                // wide whatever the detail says.
+                let detail = match measure {
+                    Some(measure) if !room.is_empty() => {
+                        Some(measure.padded(detail.as_deref().unwrap_or_default(), room))
+                    }
+                    _ => detail.clone(),
                 };
                 let text = match detail {
                     // A tab puts the detail at the right edge.
-                    Some(detail) => format!("{}\t{}", menu_text(label), menu_text(detail)),
+                    Some(detail) => format!("{}\t{}", menu_text(label), menu_text(&detail)),
                     None => menu_text(label),
                 };
                 append(MF_STRING | MF_POPUP, submenu as usize, Some(&text));

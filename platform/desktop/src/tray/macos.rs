@@ -74,7 +74,8 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(2);
 /// window, in points.
 const LINE_PICTURE: f64 = 16.0;
 /// Where the detail of a line of the menu ends, from its left edge, in
-/// points: it is right-aligned there.
+/// points: it is right-aligned there. A line that keeps the room of a
+/// detail is as wide with none, so the menu is as wide either way.
 const DETAIL_EDGE: f64 = 260.0;
 
 /// The four-character codes of the Apple events of an app.
@@ -939,11 +940,11 @@ fn set_subtitle(item: &NSMenuItem, label: &str, subtitle: &str) {
         return;
     }
     let string = objc2_foundation::NSMutableAttributedString::new();
-    append(&string, label, &NSColor::labelColor(), None);
+    append(&string, label, Some(&NSColor::labelColor()), None);
     append(
         &string,
         &format!("\n{subtitle}"),
-        &NSColor::secondaryLabelColor(),
+        Some(&NSColor::secondaryLabelColor()),
         None,
     );
     item.setAttributedTitle(Some(&string));
@@ -982,6 +983,12 @@ fn line_of(
         Entry::Separator => NSMenuItem::separatorItem(mtm),
         Entry::Note(text) => {
             let item = titled(mtm, text);
+            item.setEnabled(false);
+            item
+        }
+        Entry::Counts { text, room } => {
+            let item = titled(mtm, text);
+            item.setAttributedTitle(Some(&with_room(text, room)));
             item.setEnabled(false);
             item
         }
@@ -1037,11 +1044,15 @@ fn line_of(
         Entry::Submenu {
             label,
             detail,
+            room,
             icon,
             ..
         } => {
             let item = titled(mtm, label);
-            if let Some(detail) = detail {
+            // A line that keeps the room of a detail has the same title
+            // with none: its text ends at the same edge.
+            if detail.is_some() || !room.is_empty() {
+                let detail = detail.as_deref().unwrap_or_default();
                 item.setAttributedTitle(Some(&with_detail(label, detail)));
             }
             if let Some(picture) = icon.and_then(line_picture) {
@@ -1142,39 +1153,73 @@ fn titled(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
 /// A title in the font of the menu, in `colour`.
 fn coloured(text: &str, colour: &NSColor) -> Retained<objc2_foundation::NSAttributedString> {
     let string = objc2_foundation::NSMutableAttributedString::new();
-    append(&string, text, colour, None);
+    append(&string, text, Some(colour), None);
     Retained::into_super(string)
 }
 
-/// A title with its detail at the right edge, in the secondary colour.
+/// A title with its detail at the right edge, in the secondary colour. With
+/// an empty detail the title is as wide: the tab before the detail ends at
+/// the same edge.
 fn with_detail(label: &str, detail: &str) -> Retained<objc2_foundation::NSAttributedString> {
     let string = objc2_foundation::NSMutableAttributedString::new();
-    // SAFETY: a tab with no options: the dictionary is empty.
-    let tab = unsafe {
-        objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
-            objc2_app_kit::NSTextTab::alloc(),
-            objc2_app_kit::NSTextAlignment::Right,
-            DETAIL_EDGE,
-            &objc2_foundation::NSDictionary::new(),
-        )
-    };
-    let style = objc2_app_kit::NSMutableParagraphStyle::new();
-    style.setTabStops(Some(&NSArray::from_retained_slice(&[tab])));
-    append(&string, label, &NSColor::labelColor(), Some(&style));
+    let style = ends_at(DETAIL_EDGE);
+    append(&string, label, Some(&NSColor::labelColor()), Some(&style));
     append(
         &string,
         &format!("\t{detail}"),
-        &NSColor::secondaryLabelColor(),
+        Some(&NSColor::secondaryLabelColor()),
         Some(&style),
     );
     Retained::into_super(string)
 }
 
-/// Adds `text` in the font of the menu and in `colour` to `string`.
+/// The title of a line of counts, as wide as `room` is whatever the counts
+/// are: a tab after the text ends where the room does. A text wider than
+/// the room has no tab, and its own width. It has no colour of its own: the
+/// menu draws it grey as the other lines that only say something.
+fn with_room(text: &str, room: &str) -> Retained<objc2_foundation::NSAttributedString> {
+    let string = objc2_foundation::NSMutableAttributedString::new();
+    let edge = model::room_width(&[room], text_width);
+    if text_width(text) < edge {
+        append(&string, &format!("{text}\t"), None, Some(&ends_at(edge)));
+    } else {
+        append(&string, text, None, None);
+    }
+    Retained::into_super(string)
+}
+
+/// How wide `text` is in the font of the menu, in points.
+fn text_width(text: &str) -> f64 {
+    use objc2_app_kit::NSAttributedStringNSStringDrawing as _;
+    let string = objc2_foundation::NSMutableAttributedString::new();
+    append(&string, text, None, None);
+    string.size().width
+}
+
+/// The style of a title whose tab ends at `edge`, in points from the left
+/// edge of the title: what follows the tab is right-aligned there.
+fn ends_at(edge: f64) -> Retained<objc2_app_kit::NSMutableParagraphStyle> {
+    // SAFETY: a tab with no options: the dictionary is empty.
+    let tab = unsafe {
+        objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
+            objc2_app_kit::NSTextTab::alloc(),
+            objc2_app_kit::NSTextAlignment::Right,
+            edge,
+            &objc2_foundation::NSDictionary::new(),
+        )
+    };
+    let style = objc2_app_kit::NSMutableParagraphStyle::new();
+    style.setTabStops(Some(&NSArray::from_retained_slice(&[tab])));
+    style
+}
+
+/// Adds `text` in the font of the menu and in `colour` to `string`. With no
+/// colour the menu draws the text as it draws a plain title: in the colour
+/// of a line, white on a selected one, grey on a disabled one.
 fn append(
     string: &objc2_foundation::NSMutableAttributedString,
     text: &str,
-    colour: &NSColor,
+    colour: Option<&NSColor>,
     style: Option<&objc2_app_kit::NSParagraphStyle>,
 ) {
     let font = NSFont::menuFontOfSize(0.0);
@@ -1185,8 +1230,10 @@ fn append(
     unsafe {
         keys.push(objc2_app_kit::NSFontAttributeName);
         values.push(&font);
-        keys.push(objc2_app_kit::NSForegroundColorAttributeName);
-        values.push(colour);
+        if let Some(colour) = colour {
+            keys.push(objc2_app_kit::NSForegroundColorAttributeName);
+            values.push(colour);
+        }
         if let Some(style) = style {
             keys.push(objc2_app_kit::NSParagraphStyleAttributeName);
             values.push(style);
@@ -1444,4 +1491,51 @@ pub(super) fn tell(text: &str) {
     };
     application(mtm);
     alert(mtm, PRODUCT, text, &["OK"], None, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2_app_kit::NSAttributedStringNSStringDrawing as _;
+
+    use super::{DETAIL_EDGE, text_width, with_detail, with_room};
+
+    /// The menu is as wide as its widest title: a title that keeps room is
+    /// as wide whatever it says.
+    #[test]
+    fn a_line_is_as_wide_with_a_detail_as_with_none() {
+        for detail in ["", "1 new", "68 new", "9999 new", "Uploading"] {
+            let width = with_detail("Upload sessions", detail).size().width;
+            assert!((width - DETAIL_EDGE).abs() < 0.01, "{detail}: {width}");
+        }
+    }
+
+    #[test]
+    fn a_line_of_counts_is_as_wide_whatever_the_counts_are() {
+        let room = "000 new · 0000 uploaded · 000 left out";
+        let width = |text: &str| with_room(text, room).size().width;
+        // The digits of the font of the menu are not all as wide: the room
+        // is the one of the widest.
+        let widest = ('0'..='9')
+            .map(|digit| text_width(&room.replace('0', &digit.to_string())))
+            .fold(0.0, f64::max);
+        assert!(widest > text_width(&room.replace('0', "1")));
+        for text in [
+            "0 new · 0 uploaded · 0 left out",
+            "68 new · 31 uploaded · 2 left out",
+            "111 new · 1111 uploaded · 111 left out",
+            "444 new · 4444 uploaded · 444 left out",
+            "4444 new · 44444 uploaded · 4 left out",
+        ] {
+            assert!(
+                (width(text) - widest).abs() < 0.01,
+                "{text}: {}",
+                width(text)
+            );
+        }
+        // More digits than the room is made for: the line is as wide as its
+        // own text.
+        let wide = "44444 new · 44444 uploaded · 444 left out";
+        assert!((width(wide) - text_width(wide)).abs() < 0.01);
+        assert!(width(wide) > widest);
+    }
 }

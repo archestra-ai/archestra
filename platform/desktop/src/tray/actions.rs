@@ -186,7 +186,7 @@ pub trait Desktop {
     /// An app whose setup closes it runs now ([`App::closed_for_its_setup`]):
     /// the person may work in it.
     fn app_runs(&self, app: &App, env: &Environment) -> bool {
-        app.closed_for_its_setup() && crate::connect::desktop::runs(env)
+        open_now(app, env)
     }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens, with the step that waits for the person (the code to
@@ -650,7 +650,7 @@ impl Runs {
 
     pub(super) fn note_wait(&self, base_url: &str, id: &'static str, why: Waits) {
         let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
-        waits.retain(|(_, app, _)| *app != id);
+        waits.retain(|(of, app, _)| *app != id || !same_address(of, base_url));
         waits.push((base_url.to_owned(), id, why));
     }
 
@@ -1136,9 +1136,10 @@ fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
 /// not finish is not tried again at every check.
 #[derive(Debug, Default)]
 pub struct AutoConnect {
-    /// The apps whose connect did not finish, each with when it is tried
-    /// again.
-    tried: Mutex<Vec<(&'static str, NextTry)>>,
+    /// The apps whose connect did not finish, each with the deployment (its
+    /// address) and when it is tried again. Another deployment may set the
+    /// app up in another way: what one refused holds nothing there.
+    tried: Mutex<Vec<(String, &'static str, NextTry)>>,
     /// The deployment whose MCP bridge the tray icon last tried to link
     /// ([`auto_link_bridge`]), and when.
     bridge_tried: Mutex<Option<(String, Instant)>>,
@@ -1227,9 +1228,9 @@ pub fn waiting_apps(
 /// setup back, or where the other is set up. A setup of the other mostly
 /// does for both. Where it does not ([`SharedSetup::ToolCallsUnseen`]), the
 /// app connects and its setup, which does for both, takes the place of the
-/// other's: but not of one at another deployment, and not of one with a
-/// part that the person turned off for that app alone, which would come
-/// back on.
+/// other's: but not of one at another deployment, and not where the other
+/// app would lose or get back something by it
+/// ([`apps::change_for_codex`]).
 fn other_holds_the_settings(
     app: &apps::App,
     home: &Path,
@@ -1245,30 +1246,56 @@ fn other_holds_the_settings(
     match receipt::load(home, other.id) {
         Ok(None) => crate::connect::legacy::find(other.id, env).is_some(),
         Ok(Some(receipt)) => {
-            let off_for_all = crate::connect::choice::off(home);
             apps::shared_setup(app.id, &receipt) == SharedSetup::Whole
                 || !same_address(&receipt.base_url, &context.base_url)
-                || receipt.off.iter().any(|part| !off_for_all.contains(part))
+                || apps::change_for_codex(&receipt, &crate::connect::choice::off(home)).is_some()
         }
         Err(_) => true,
     }
 }
 
-/// Connects the [`waiting_apps`] with the sign-in, with no question and no
+/// The [`waiting_apps`] that connect at this check: not one whose connect
+/// failed lately, and not one that must be closed for its setup and runs,
+/// because nothing closes an app under the person's hands on its own. The
+/// line of such an app says that it waits. The tray icon asks this before
+/// it starts a worker: a worker with nothing to do would keep the tray icon
+/// from being quiet at each check, and so from its updates.
+pub fn ready_apps(
+    env: &Environment,
+    runner: &dyn CommandRunner,
+    check: &Check,
+    memory: &AutoConnect,
+    runs: &Runs,
+    app_runs: &dyn Fn(&App) -> bool,
+) -> Vec<&'static str> {
+    let (open, ready): (Vec<&'static str>, Vec<&'static str>) = waiting_apps(env, runner, check)
+        .into_iter()
+        .filter(|id| memory.due(&check.base_url, id))
+        .partition(|id| apps::find(id).is_some_and(app_runs));
+    for id in open {
+        runs.note_wait(&check.base_url, id, Waits::Closed);
+    }
+    ready
+}
+
+/// Whether an app that must be closed for its setup runs now
+/// ([`App::closed_for_its_setup`]): the person may work in it.
+pub(super) fn open_now(app: &App, env: &Environment) -> bool {
+    app.closed_for_its_setup() && crate::connect::desktop::runs(env)
+}
+
+/// Connects the [`ready_apps`] with the sign-in, with no question and no
 /// approval, when no run is in work. `true`: it ran.
 pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> bool {
-    let runs_now =
-        |id: &str| apps::find(id).is_some_and(|app| seams.desktop.app_runs(app, seams.env));
-    // The setup of an app that must be closed for it waits while the app
-    // runs: nothing closes an app under the person's hands on its own.
-    let (open, waiting): (Vec<&'static str>, Vec<&'static str>) =
-        waiting_apps(seams.env, seams.runner, check)
-            .into_iter()
-            .filter(|id| memory.due(id))
-            .partition(|id| runs_now(id));
-    for id in open {
-        seams.runs.note_wait(&check.base_url, id, Waits::Closed);
-    }
+    let runs_now = |app: &App| seams.desktop.app_runs(app, seams.env);
+    let waiting = ready_apps(
+        seams.env,
+        seams.runner,
+        check,
+        memory,
+        seams.runs,
+        &runs_now,
+    );
     // The caller dispatches it only while the tray icon is quiet: here no
     // run of its own may have started since.
     if waiting.is_empty() || !seams.runs.idle() {
@@ -1305,7 +1332,7 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             ],
             &cancel,
         );
-        memory.settle(id, None);
+        memory.settle(&check.base_url, id, None);
         if !one.succeeded() {
             let said = one.failure().unwrap_or_default();
             let needs_sign_in = one
@@ -1314,7 +1341,7 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
                 .any(|line| line.text.contains(NEEDS_CLAUDE_SIGN_IN));
             let (next, why) = if needs_sign_in {
                 (Some(NextTry::ByThePerson), Waits::ClaudeSignIn)
-            } else if runs_now(id) {
+            } else if apps::find(id).is_some_and(runs_now) {
                 // The person opened it meanwhile: it waits as before.
                 (None, Waits::Closed)
             } else if took_a_place && apps::shared_settings_in_use(id, seams.env).is_none() {
@@ -1324,7 +1351,7 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             } else {
                 (Some(NextTry::After(Instant::now())), Waits::Failed(said))
             };
-            memory.settle(id, next);
+            memory.settle(&check.base_url, id, next);
             seams.runs.note_wait(&check.base_url, id, why);
         }
         // The first run that failed is the one the notice tells about.
@@ -1365,24 +1392,26 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
 }
 
 impl AutoConnect {
-    /// The app `id` may be tried now: no connect of it failed lately.
-    fn due(&self, id: &str) -> bool {
+    /// The app `id` may be tried now at the deployment of `base_url`: no
+    /// connect of it failed there lately.
+    fn due(&self, base_url: &str, id: &str) -> bool {
         self.tried
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .find(|(app, _)| *app == id)
-            .is_none_or(|(_, next)| match next {
+            .find(|(of, app, _)| *app == id && same_address(of, base_url))
+            .is_none_or(|(_, _, next)| match next {
                 NextTry::After(at) => at.elapsed() >= AUTO_CONNECT_RETRY,
                 NextTry::ByThePerson => false,
             })
     }
 
-    /// Keeps when the app `id` is tried again. `None`: at the next check.
-    fn settle(&self, id: &'static str, next: Option<NextTry>) {
+    /// Keeps when the app `id` is tried again at the deployment of
+    /// `base_url`. `None`: at the next check.
+    fn settle(&self, base_url: &str, id: &'static str, next: Option<NextTry>) {
         let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
-        tried.retain(|(app, _)| *app != id);
-        tried.extend(next.map(|next| (id, next)));
+        tried.retain(|(of, app, _)| *app != id || !same_address(of, base_url));
+        tried.extend(next.map(|next| (base_url.to_owned(), id, next)));
     }
 
     /// The link of the MCP bridge of `base_url` may be tried now: no try
@@ -3737,10 +3766,77 @@ mod tests {
         assert_eq!(program.runs().len(), 2);
     }
 
+    /// A client that cannot connect now starts no worker: the tray icon
+    /// stays quiet, and starts again for an update. What holds a client at
+    /// one deployment does not hold it at another.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_client_that_waits_keeps_nothing_else_waiting() {
+        const ACME: &str = "https://acme.example.com";
+        const OTHER: &str = "https://other.example.com";
+        let home = home();
+        std::fs::create_dir_all(home.path().join("Applications/Claude.app/Contents/MacOS"))
+            .expect("the app");
+        let test = Test::new(home.path());
+        for url in [ACME, OTHER] {
+            crate::grant::sign_in_for_tests(home.path(), url, "ada@example.com");
+        }
+        let check = |base_url: &str| Check {
+            base_url: base_url.to_owned(),
+            offered: Some(vec!["claude-desktop".to_owned()]),
+            ..signing_in_check()
+        };
+        let runner = crate::connect::SystemRunner;
+        let memory = AutoConnect::default();
+        let ready = |base_url: &str, open: bool| {
+            let check = check(base_url);
+            assert_eq!(
+                waiting_apps(&test.env, &runner, &check),
+                ["claude-desktop"],
+                "{base_url}"
+            );
+            ready_apps(&test.env, &runner, &check, &memory, &test.runs, &|_| open)
+        };
+        let wait = |base_url: &str| test.runs.wait_of(base_url, "claude-desktop");
+
+        // Open: it waits, and says so.
+        assert!(ready(ACME, true).is_empty());
+        assert_eq!(wait(ACME), Some(Waits::Closed));
+        assert!(test.runs.quiet());
+        assert_eq!(ready(ACME, false), ["claude-desktop"]);
+
+        // Held for the person at this deployment.
+        memory.settle(ACME, "claude-desktop", Some(NextTry::ByThePerson));
+        test.runs
+            .note_wait(ACME, "claude-desktop", Waits::ClaudeSignIn);
+        for open in [true, false] {
+            assert!(ready(ACME, open).is_empty());
+            assert_eq!(wait(ACME), Some(Waits::ClaudeSignIn));
+        }
+        assert!(test.runs.quiet());
+
+        // Another deployment is the connected one now.
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.current.clone();
+        contexts.current = Some(contexts.add(OTHER, Some("other")));
+        contexts::save(home.path(), &contexts).expect("saved");
+        assert_eq!(wait(OTHER), None);
+        assert_eq!(ready(OTHER, false), ["claude-desktop"]);
+        memory.settle(OTHER, "claude-desktop", None);
+
+        // And back: the first one holds it still.
+        contexts.current = acme;
+        contexts::save(home.path(), &contexts).expect("saved");
+        assert!(ready(ACME, false).is_empty());
+        assert_eq!(wait(ACME), Some(Waits::ClaudeSignIn));
+    }
+
     /// With the LLM proxy, the setup of Codex does not do for ChatGPT, and
     /// the one of ChatGPT does for both: a ChatGPT that is new connects, and
     /// takes the place of Codex's setup. Not of a setup with a part that the
-    /// person turned off for Codex alone, nor of one at another deployment.
+    /// person turned off for Codex alone or left out, nor of one with
+    /// plugins, which ChatGPT's does not have, nor of one at another
+    /// deployment.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_new_chatgpt_takes_the_place_of_a_codex_that_does_not_do_for_it() {
@@ -3755,21 +3851,26 @@ mod tests {
         let codex = FindsOnly("codex", home.path().join("bin/codex"));
         std::fs::create_dir_all(home.path().join("Applications/ChatGPT.app/Contents/MacOS"))
             .expect("app");
-        fn set_up(home: &Path, base_url: &str, off: &[Part]) {
+        const PARTS: [Part; 3] = [Part::Tools, Part::Proxy, Part::Skills];
+        fn set_up_with(home: &Path, base_url: &str, parts: &[Part], off: &[Part]) {
             write_receipt(home, "codex", base_url, "setup");
             let mut receipt = receipt::load(home, "codex")
                 .expect("a receipt")
                 .expect("a receipt");
-            receipt.parts = [Part::Tools, Part::Proxy, Part::Skills]
+            receipt.parts = parts
+                .iter()
                 .map(|part| receipt::PartStatus {
                     part: part.name().to_owned(),
                     label: part.label().to_owned(),
                     state: receipt::PART_DONE.to_owned(),
                     detail: None,
                 })
-                .to_vec();
+                .collect();
             receipt.turn_off(off);
             receipt.save(home).expect("saved");
+        }
+        fn set_up(home: &Path, base_url: &str, off: &[Part]) {
+            set_up_with(home, base_url, &PARTS, off);
         }
         let acme = "https://acme.example.com";
         let waiting = || waiting_apps(&test.env, &codex, &both);
@@ -3786,6 +3887,17 @@ mod tests {
         assert!(waiting().is_empty());
         crate::connect::choice::set(home.path(), Part::Skills, false).expect("chosen");
         assert_eq!(waiting(), ["chatgpt"]);
+        // The plugins of Codex would go, and tools that it was set up
+        // without would come. Plugins that are off are not there to lose.
+        let with_plugins = [PARTS.as_slice(), &[Part::Plugins]].concat();
+        set_up_with(home.path(), acme, &with_plugins, &[]);
+        assert!(waiting().is_empty());
+        crate::connect::choice::set(home.path(), Part::Plugins, false).expect("chosen");
+        set_up_with(home.path(), acme, &with_plugins, &[Part::Plugins]);
+        assert_eq!(waiting(), ["chatgpt"]);
+        set_up_with(home.path(), acme, &[Part::Proxy], &[]);
+        assert!(waiting().is_empty());
+        set_up(home.path(), acme, &[]);
 
         // The connect took Codex's setup out and then failed. Codex connects
         // again, and ChatGPT does not take its place a second time.

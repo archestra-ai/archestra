@@ -779,19 +779,27 @@ fn prepare(
     Ok(Some(lock))
 }
 
-/// After a check of the current deployment: the check, when the apps that
-/// wait for a connect with the sign-in are there and the tray icon is quiet
-/// ([`actions::auto_connect`] connects them on a worker).
+/// After a check of the current deployment: the check, when there are apps
+/// to connect with the sign-in now ([`actions::ready_apps`]) and the tray
+/// icon is quiet ([`actions::auto_connect`] connects them on a worker).
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(super) fn auto_connect_due(
     home: &Path,
     check: Option<&snapshot::Check>,
-    quiet: bool,
+    runs: &actions::Runs,
+    memory: &actions::AutoConnect,
 ) -> Option<snapshot::Check> {
-    let check = check.filter(|check| quiet && check.reachable && check.sign_in)?;
+    let check = check.filter(|check| runs.quiet() && check.reachable && check.sign_in)?;
     let env = crate::connect::paths::Environment::of_this_process(home);
-    let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
-    (!waiting.is_empty()).then(|| check.clone())
+    let ready = actions::ready_apps(
+        &env,
+        &crate::connect::SystemRunner,
+        check,
+        memory,
+        runs,
+        &|app| actions::open_now(app, &env),
+    );
+    (!ready.is_empty()).then(|| check.clone())
 }
 
 /// The apps of the built-in list that are on this computer, by their

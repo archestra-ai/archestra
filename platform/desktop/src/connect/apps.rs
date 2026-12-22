@@ -320,6 +320,34 @@ pub fn shared_setup(id: &str, receipt: &super::receipt::Receipt) -> SharedSetup 
     }
 }
 
+/// The first Codex that gets the gateway's token from the program at each
+/// connection (`http_headers_helper`): `CODEX_HEADERS_HELPER_MIN_VERSION`
+/// of the deployment's Codex plan.
+pub const CODEX_WITH_HEADERS_HELPER: &str = "0.152.0";
+
+/// Whether the Codex of app `id` is too old for the gateway in `receipt`,
+/// the setup of the app that shares its settings. The deployment made that
+/// setup for the Codex of the other app: ChatGPT may carry a newer one than
+/// the person's own `codex`. A version that cannot be read is new enough,
+/// as for the deployment.
+///
+/// It runs `codex --version`: not for the thread of the menu.
+pub fn too_old_for_the_tools(
+    id: &str,
+    receipt: &super::receipt::Receipt,
+    env: &Environment,
+    runner: &dyn CommandRunner,
+) -> bool {
+    // A gateway with no sign-in of its own is one with the helper.
+    let helper = receipt.sign_in.is_none()
+        && receipt
+            .part_switches()
+            .contains(&(super::plan::Part::Tools, true));
+    helper
+        && version_of(id, env, runner)
+            .is_some_and(|own| manifest::is_older(&own, CODEX_WITH_HEADERS_HELPER))
+}
+
 /// Codex's folder as the setup of app `id` changes it: the one its receipt
 /// keeps, when it is set up. Else, for an app of the desktop, Codex's own
 /// folder in the home folder: the system starts that app, not a shell, so
@@ -847,6 +875,49 @@ mod tests {
                 Some("codex")
             );
         }
+    }
+
+    /// A receipt from before the parts says by its undo entries that it has
+    /// the LLM proxy.
+    #[test]
+    fn the_proxy_of_a_receipt_with_no_parts_is_in_its_undo_entries() {
+        use crate::connect::plan::Part;
+        use crate::connect::receipt::Receipt;
+
+        let receipt = |undo: serde_json::Value| -> Receipt {
+            serde_json::from_value(serde_json::json!({
+                "format": crate::connect::receipt::RECEIPT_FORMAT,
+                "clientId": "codex",
+                "baseUrl": "https://acme.example.com",
+                "setupId": "setup",
+                "revision": 1,
+                "connectedAt": "2026-12-11T12:00:00Z",
+                "programVersion": "1.0.0",
+                "paths": {},
+                "undo": undo,
+                "revokeToken": "token",
+            }))
+            .expect("a receipt")
+        };
+        let entry = |part: Part| {
+            serde_json::json!([{
+                "stepId": "codex.step",
+                "part": part.name(),
+                "kind": "file",
+                "path": "/home/u/.codex/config.toml",
+                "replaced": { "absent": true },
+                "wrote": null,
+            }])
+        };
+        let with_proxy = receipt(entry(Part::Proxy));
+        assert!(with_proxy.parts.is_empty());
+        assert_eq!(
+            shared_setup("chatgpt", &with_proxy),
+            SharedSetup::ToolCallsUnseen
+        );
+        assert_eq!(shared_setup("codex", &with_proxy), SharedSetup::Whole);
+        let tools_only = receipt(entry(Part::Tools));
+        assert_eq!(shared_setup("chatgpt", &tools_only), SharedSetup::Whole);
     }
 
     #[test]

@@ -502,6 +502,42 @@ mod tests {
         written.messages()
     }
 
+    /// As [`relayed`], with an app that closes its end only once `id` has its
+    /// answer: Windows takes about two seconds to refuse a connection, as
+    /// long as the server waits for an answer after the app closed.
+    async fn relayed_until_answered(
+        url: String,
+        tokens: Tokens,
+        lines: &[Value],
+        id: &Value,
+    ) -> Vec<Value> {
+        let written = Written::default();
+        let relay = Rc::new(Relay::new(
+            reqwest::Client::new(),
+            url,
+            tokens,
+            Box::new(written.clone()),
+        ));
+        let (sender, receiver) = mpsc::unbounded_channel();
+        for line in lines {
+            sender.send(line.to_string()).expect("send");
+        }
+        let app = async {
+            // With no answer the test fails on what was written.
+            let _ = tokio::time::timeout(Duration::from_secs(30), async {
+                while !written.messages().iter().any(|said| answers(said, id)) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            drop(sender);
+        };
+        tokio::task::LocalSet::new()
+            .run_until(async { tokio::join!(relay.serve(receiver), app) })
+            .await;
+        written.messages()
+    }
+
     fn signed_in() -> Tokens {
         Box::new(|| Box::pin(async { Ok("cli_at_token".to_owned()) }))
     }
@@ -629,13 +665,14 @@ mod tests {
             ]
         );
 
-        let written = relayed(
+        let written = relayed_until_answered(
             "http://127.0.0.1:9/v1/mcp/g".to_owned(),
             signed_in(),
             &[
                 json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
                 json!("not a message"),
             ],
+            &json!(1),
         )
         .await;
         let text = written.iter().map(Value::to_string).collect::<String>();

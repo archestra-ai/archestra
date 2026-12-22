@@ -1113,12 +1113,14 @@ fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
     run.connect(&plan("all-macos")).expect("connect");
     let copy = |run: &Run, address: &str| {
         let id = super::uuid5_of_url(&format!("archestra-desktop:{address}"));
-        let file = format!("configLibrary/{id}.json.before-archestra");
+        let name = format!("{id}.json.before-archestra");
         run.write(
-            &file,
+            &format!("configLibrary/{name}"),
             &json!({ "inferenceGatewayBaseUrl": address, "inferenceGatewayApiKey": INSTALLER }),
         );
-        run.desktop_dir().join(file)
+        // Joined folder by folder: the program prints this path, on Windows
+        // with backslashes alone.
+        run.desktop_dir().join("configLibrary").join(name)
     };
     // The LLM proxy of the deployment has a host of its own.
     let mut receipt = crate::connect::receipt::load(run.env.home(), super::CLIENT_ID)

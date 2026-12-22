@@ -496,7 +496,7 @@
     "searchText": "get project details by id, project metadata, instructions.md, custom instructions, system prompt guidance, project files list, file refs, linked apps, load project context into chat session, workspace overview"
   },
   "get_remedy_plans": {
-    "definitionHash": "5e44fbe220501a55266dcf7f5b043d4046e1a28451549f608864988957bafbce",
+    "definitionHash": "5b4d67f80977e58a1039ab9fd3c9250e98e640be2fed337eb4876d31c7706f77",
     "searchText": "explain blocked tool call guardrails policy ruling, list remedy plans offers, why was my tool call denied, security policy violation reason, offer_id plan, unblock tool access, retry blocked call after approval, permission restriction, session scope narrowing"
   },
   "get_resource_permissions": {

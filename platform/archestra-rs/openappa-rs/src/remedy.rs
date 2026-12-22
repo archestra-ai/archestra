@@ -1133,7 +1133,10 @@ pub(crate) fn authoritative_unexecuted_response(decision: Value) -> napi::Result
 /// Appended to every ruling a model reads in place of a blocked call's result,
 /// in Chat and in every proxied client alike, so it is the one place to state
 /// what to do after a block. The ruling counts readers rather than naming
-/// them, and a model left to fill the gap invents who they are. Clients spell
+/// them, and a model left to fill the gap invents who they are. Nor can it know
+/// whether the person the user wants to send to is one of them, and asking the
+/// user first hands them a question that the policy answers at the send, so an
+/// unknown recipient does not make a plan unfit. Clients spell
 /// tool names differently, so tools are named generically, ask_user by the
 /// short name every spelling keeps. Which question tool to use follows
 /// ask_user's own description: the client's own first. A plan is carried out
@@ -1141,7 +1144,7 @@ pub(crate) fn authoritative_unexecuted_response(decision: Value) -> napi::Result
 /// redispatch plan names another tool to run first). The hint says what to do
 /// and who decides; provider safety classifiers refused requests that told the
 /// model to skip the user.
-const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next. Apply a fitting plan with the exact call that the ruling shows for it. When the policy requires approval, that call asks the user itself, so do not ask first. If no plan fits, ask the user with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user, and say which part of their request the plan would prevent. In questions and replies, describe the block and any plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. If the ruling offers no plan, explain the ruling to the user.";
+const UNEXECUTED_CALL_HINT: &str = "The tool did not run. A plan fits unless the narrower session could no longer do what the user asked for or will clearly ask next. If you cannot tell whether a recipient is among the readers, the plan fits: the policy checks the recipient when you make that call. Apply a fitting plan with the exact call that the ruling shows for it. When the policy requires approval, that call asks the user itself, so do not ask first. If no plan fits, ask the user with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user, and say which part of their request the plan would prevent. In questions and replies, describe the block and any plan in the ruling's own words, and do not guess who the readers are beyond the audiences the ruling names. If the ruling offers no plan, explain the ruling to the user.";
 
 /// A result for a call this session never released. The code tells the proxy
 /// that nothing ran on the runtime's side: a remedy the gateway never ran

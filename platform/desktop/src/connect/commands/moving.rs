@@ -342,8 +342,9 @@ pub(super) fn reconnect(
         off,
         base_url: remote.base_url().to_owned(),
         // Beside a receipt there is no listed setup of before, only what an
-        // installer left in the way of this plan and no receipt holds.
-        adopted: legacy::taken_over(id, engine.env, on_disk.is_none(), &plan),
+        // installer left in the way of this plan where the receipt has no
+        // setup.
+        adopted: legacy::taken_over(id, engine.env, on_disk.is_none(), &plan, on_disk.as_ref()),
     };
     // With the plan and the lock in hand, and nothing changed yet.
     let room = match make_room(id, client.label, engine) {

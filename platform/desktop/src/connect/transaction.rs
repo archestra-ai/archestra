@@ -328,22 +328,23 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> 
     }
 }
 
-/// No test stop: the `before_change` of undos.
 /// The step at `index`, when its part needs a step by hand after it: a
 /// note that says so, or a command that failed with a warning. A command
 /// that failed so keeps no change of this run, so no entry of its slot has
-/// a state to put back.
+/// a state to put back. `going`: the entries of the setup of before that
+/// the run still takes out.
 fn warned_at(
     plan: &Plan,
     index: usize,
     writer: &JournalWriter<'_>,
     env: &Environment,
+    going: &[UndoEntry],
 ) -> Option<Warned> {
     let step = plan.steps.get(index)?;
     // A local server that Claude Desktop does not read in the mode that
     // the person keeps it in.
     if let Action::ClaudeDesktopLocalGateway(_) = &step.action {
-        return super::desktop::local_gateway::not_read(env).map(|text| Warned {
+        return super::desktop::local_gateway::not_read(env, going).map(|text| Warned {
             step: step.id.clone(),
             part: step.part,
             text,
@@ -408,6 +409,7 @@ pub fn part_statuses(plan: &Plan, warned: &[Warned]) -> Vec<PartStatus> {
         .collect()
 }
 
+/// No test stop: the `before_change` of undos.
 fn go_on() -> Result<(), StepError> {
     Ok(())
 }
@@ -756,7 +758,7 @@ impl AppSession<'_, '_> {
                 .and_then(|()| self.checkpoint(index, StopAt::AfterChange))
                 .map_err(|error| (index, error))?;
             if let Some(part) = step.part {
-                if let Some(warned) = warned_at(plan, index, writer, self.engine.env) {
+                if let Some(warned) = warned_at(plan, index, writer, self.engine.env, old) {
                     by_hand.push((part, warned.text));
                 }
                 if last_step_of(part) == Some(index) && shown(part) {
@@ -1122,13 +1124,13 @@ impl AppSession<'_, '_> {
         let applied = self.apply(plan, &run, &old_entries, &mut writer, &swept);
         // A command that failed with a warning keeps no change of this run:
         // no entry of its slot has a state to put back.
-        let warned_now = |writer: &JournalWriter<'_>| -> Vec<Warned> {
+        let warned_now = |writer: &JournalWriter<'_>, going: &[UndoEntry]| -> Vec<Warned> {
             (0..plan.steps.len())
-                .filter_map(|index| warned_at(plan, index, writer, self.engine.env))
+                .filter_map(|index| warned_at(plan, index, writer, self.engine.env, going))
                 .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
                 .collect()
         };
-        let mut warned = warned_now(&writer);
+        let mut warned = warned_now(&writer, &old_entries);
         let slots = writer.entries();
         // What the run took over of a part that is off goes with the
         // leftovers, once the new setup is in place.
@@ -1308,18 +1310,30 @@ impl AppSession<'_, '_> {
             // third-party mode of the person's own, where it does not read
             // the local server that the plan wrote. The parts say what is
             // so now, not what was so while the steps ran.
-            let late: Vec<Warned> = warned_now(&writer)
-                .into_iter()
-                .filter(|now| !warned.iter().any(|before| before.step == now.step))
-                .collect();
-            for now in &late {
-                self.say(Line::Warn(now.text.clone()));
-                if let Some(part) = now.part {
-                    self.part_event(part, PartState::NeedsStep, Some(now.text.clone()));
+            let now = warned_now(&writer, &kept);
+            let not_in = |others: &[Warned], one: &Warned| {
+                !others.iter().any(|other| other.step == one.step)
+            };
+            let late: Vec<&Warned> = now.iter().filter(|one| not_in(&warned, one)).collect();
+            for one in &late {
+                self.say(Line::Warn(one.text.clone()));
+                if let Some(part) = one.part {
+                    self.part_event(part, PartState::NeedsStep, Some(one.text.clone()));
                 }
             }
-            if !late.is_empty() {
-                warned.extend(late);
+            // The other way round too: with the mode of the setup of before
+            // gone, Desktop reads the local server again.
+            let over: Vec<Part> = warned
+                .iter()
+                .filter(|one| not_in(&now, one))
+                .filter_map(|one| one.part)
+                .filter(|part| now.iter().all(|one| one.part != Some(*part)))
+                .collect();
+            for part in &over {
+                self.part_event(*part, PartState::Done, plan.detail_of(*part));
+            }
+            if !late.is_empty() || warned.len() != now.len() {
+                warned = now;
                 receipt.parts = part_statuses(plan, &warned)
                     .into_iter()
                     .filter(|status| {

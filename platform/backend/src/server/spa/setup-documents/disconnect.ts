@@ -453,12 +453,24 @@ other computers stay connected. It keeps their sign-in to their Claude subscript
 this computer for a later connect; with --forget at its end, it removes that too.
 
 The command removes what the program set up. An installer of before may have left more,
-which the program does not know: do not remove it now, with the program's setup still in
-place. Ask the user to send you this prompt once more when Claude Desktop is open again
-after the command. The program then lists no setup, and these instructions go by what
-is still there.
+which the program does not know. Look for it now, while the setup still names the
+gateway, and change nothing. SERVER_NAME is the key of the gateway in the profile's
+managedMcpServers, or of its mcpServers entry (step 1 names both files).
+- Allow rules: the rules under SERVER_NAME in claude-appa-permissions.json. Skip them when
+  Claude Code on this computer uses that gateway too (claude mcp list names it): they
+  are also its rules.
+- The Cowork plugin archestra-appa-permissions.
+- An installer's profile: configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json has
+  inferenceGatewayApiKey. Never print its value.
 
-That is all you do now: end your report with the command and with that request, and do
+If you found any, the user removes it after the command: Claude Desktop must be closed
+for that, and you run in it. Give them the steps for what you found and nothing else,
+taken from the steps by hand below, with the full paths, SERVER_NAME and the rules of
+this computer: quit Claude Desktop, do them, and open it again. The steps for the profile,
+its entry in _meta.json and deploymentMode hold only if that profile file is still there
+after the command. Tell the user so: without the file, deploymentMode is their own.
+
+That is all you do now: end your report with the command, and those steps if any, and do
 not go on to step 3. The rest of this step is for a setup that the program does not list.`,
       }
     : null;

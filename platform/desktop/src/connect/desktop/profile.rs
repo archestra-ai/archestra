@@ -134,9 +134,9 @@ pub(crate) fn of_an_earlier_setup(
 /// profile in the clear, and what holds Desktop in its third-party mode
 /// (the profile as the applied one, and the mode).
 ///
-/// A connect of an app with no receipt takes them over. A plan with the
-/// LLM proxy has a step for each place. A plan without it has none: the
-/// entries then go once the new setup is in place, or Desktop would stay
+/// A connect takes them over when no receipt has a setup of Desktop
+/// ([`is_set_up_by`]). A plan with the LLM proxy has a step for each
+/// place. A plan without it has none: the entries then go once the new setup is in place, or Desktop would stay
 /// on the installer's profile, send its credential, and never read the
 /// local server that such a plan writes.
 ///
@@ -170,16 +170,39 @@ fn applied_of_archestra(library: &std::path::Path) -> Option<String> {
         })
 }
 
-/// Claude Desktop is in its third-party mode with a profile of the
-/// person's own: the mode is on, and the applied profile is none of
-/// Archestra's. A connect leaves that mode as it is, and Desktop then
-/// reads its third-party folder, not the local servers of its own file.
-pub(crate) fn third_party_of_the_persons_own(env: &Environment) -> bool {
+/// Claude Desktop is in its third-party mode with a profile that is not
+/// of the setup: the mode is on, and the applied profile is none that
+/// `going` (the entries of the setup of before, which the run takes out)
+/// has. It is the person's own, or what an installer put over the setup
+/// later. A connect leaves that mode as it is, and Desktop then reads its
+/// third-party folder, not the local servers of its own file.
+pub(crate) fn third_party_with_another_profile(env: &Environment, going: &[UndoEntry]) -> bool {
     let dir = env.resolve(Base::ClaudeDesktopDir);
     let on = read(&dir.join(APP_CONFIG)).is_some_and(|document| {
         document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
     });
-    on && applied_of_archestra(&dir.join(LIBRARY)).is_none()
+    let applied = read(&dir.join(LIBRARY).join("_meta.json")).and_then(|document| {
+        document
+            .get(&key(APPLIED))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    on && !going.iter().any(|entry| match &entry.undo {
+        Undo::ClaudeDesktopProfile(profile) => applied.as_deref() == Some(profile.id.as_str()),
+        _ => false,
+    })
+}
+
+/// `entries` (those of a receipt) set Claude Desktop up: its profile, or
+/// the local server in its own file. What an installer applied beside such
+/// a setup came later, by the person's choice, and can be of another
+/// deployment: a refresh of the setup does not take it out.
+pub(crate) fn is_set_up_by(entries: &[UndoEntry]) -> bool {
+    entries.iter().any(|entry| match &entry.undo {
+        Undo::ClaudeDesktopProfile(_) => true,
+        Undo::JsonKey(key) => key.at.first().is_some_and(|name| name == "mcpServers"),
+        _ => false,
+    })
 }
 
 pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {

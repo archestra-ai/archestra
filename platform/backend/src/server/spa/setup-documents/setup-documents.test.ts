@@ -95,13 +95,15 @@ describe("setup documents and the archestra program", () => {
     expect(program).toContain(
       "Do not run the command yourself. It closes Claude Desktop, the app you run in,",
     );
-    // What an installer left beside the program's setup is for a second
-    // run of the prompt, once the program lists no setup: the agent is gone
-    // when the user runs the command, and it removes nothing by hand
-    // before.
+    // What an installer left beside the program's setup: the agent only
+    // looks, and the user gets the steps for after the command. No second
+    // run of the prompt, which the command can leave without a model.
+    expect(program).toContain("Look for it now");
+    expect(program).toContain("the user removes it after the command");
     expect(program).toContain(
-      "Ask the user to send you this prompt once more when Claude Desktop is open again",
+      "hold only if that profile file is still there\nafter the command",
     );
+    expect(program).not.toContain("once more");
     expect(program).not.toContain("Run archestra disconnect claude-desktop");
     expect(program).toContain("\n\narchestra disconnect claude-desktop\n\n");
     // Desktop has no startup check, and the program keeps the sign-in to

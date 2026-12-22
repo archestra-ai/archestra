@@ -246,6 +246,9 @@ impl Run {
                         &self.env,
                         true,
                         plan,
+                        crate::connect::receipt::load(self.env.home(), super::CLIENT_ID)
+                            .expect("receipt")
+                            .as_ref(),
                     ),
                     ..ConnectRequest::default()
                 },
@@ -734,8 +737,99 @@ fn the_tools_say_what_they_need_once_desktop_is_back_in_the_persons_own_mode() {
         tools
             .2
             .as_deref()
-            .is_some_and(|text| text.contains("third-party mode with a profile of your own")),
+            .is_some_and(|text| text.contains("third-party mode with another profile")),
         "{tools:?}"
+    );
+}
+
+/// The person ran an installer of another deployment after this setup was
+/// in place, and its profile is the applied one. A refresh of the setup
+/// does not take that choice out: not the profile, its line in the list or
+/// the mode. The tools say that Desktop does not read them there.
+#[test]
+fn an_installer_that_ran_after_the_setup_keeps_its_profile() {
+    const OTHER: &str = "https://other.example.com/v1/anthropic/profile-9";
+    let others = super::uuid5_of_url(&format!("archestra-desktop:{OTHER}"));
+    let file = format!("configLibrary/{others}.json");
+    let installed_after = |run: &Run| {
+        let mut entries = vec![json!({ "id": MINE, "name": "Mine" })];
+        if run.desktop_dir().join("configLibrary/_meta.json").exists() {
+            entries.push(json!({ "id": PROFILE_ID, "name": "Archestra Desktop" }));
+        }
+        entries.push(json!({ "id": others, "name": "Other" }));
+        run.write(
+            "configLibrary/_meta.json",
+            &json!({ "appliedId": others, "entries": entries }),
+        );
+        run.write(
+            &file,
+            &json!({ "inferenceProvider": "gateway", "inferenceGatewayBaseUrl": OTHER }),
+        );
+        run.write(
+            "claude_desktop_config.json",
+            &json!({ "deploymentMode": "3p" }),
+        );
+    };
+    let listed = |run: &Run| {
+        run.json("configLibrary/_meta.json")["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .any(|entry| entry["id"] == others.as_str())
+    };
+
+    // The setup has only the local server.
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    installed_after(&run);
+    let before = run.files();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the refresh");
+    assert_eq!(run.files(), before);
+    let parts = run.parts();
+    assert_eq!(
+        (parts[0].0.as_str(), parts[0].1.as_str()),
+        ("tools", "needs_step"),
+        "{parts:?}"
+    );
+
+    // The setup has a profile: it is applied again, and the other one stays
+    // whole, its file with its line, also once the LLM proxy is off.
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("connect");
+    installed_after(&run);
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("the refresh");
+    assert_eq!(
+        run.json("configLibrary/_meta.json")["appliedId"],
+        PROFILE_ID
+    );
+    assert!(listed(&run) && run.desktop_dir().join(&file).exists());
+    installed_after(&run);
+    run.connect_taking_over(&plan("all-macos").without_parts(&[Part::Proxy]))
+        .expect("the LLM proxy off");
+    assert!(listed(&run) && run.desktop_dir().join(&file).exists());
+    // The mode was this setup's, and it went after the tools were written:
+    // Desktop reads them now, and their part says so.
+    // (The setup made the file that held it.)
+    assert!(
+        !run.desktop_dir()
+            .join("claude_desktop_config.json")
+            .exists()
+    );
+    let parts = run.parts();
+    assert!(
+        parts
+            .iter()
+            .any(|(part, state, _)| part == "tools" && state == "done"),
+        "{parts:?}"
     );
 }
 
@@ -871,7 +965,7 @@ fn a_third_party_mode_of_the_persons_own_stays() {
         parts[0]
             .2
             .as_deref()
-            .is_some_and(|text| text.contains("third-party mode with a profile of your own")),
+            .is_some_and(|text| text.contains("third-party mode with another profile")),
         "{parts:?}"
     );
     assert!(run.nowhere(INSTALLER));

@@ -19,7 +19,7 @@ pub mod codex;
 use super::paths::Environment;
 use super::plan::Plan;
 use super::profile::Os;
-use super::receipt;
+use super::receipt::{self, Receipt};
 use super::undo::UndoEntry;
 
 /// An app's setup from before receipts.
@@ -53,32 +53,48 @@ pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<Lega
 }
 
 /// What an installer left of an app that [`find`] has no list for, and
-/// that would keep the app from reading the setup of `plan`: a connect of
-/// an app with no receipt takes these entries over with the rest
-/// ([`taken_over`]). No line shows them, and no disconnect takes them out
-/// by themselves. A plan that sets nothing up in their place leaves them:
+/// that would keep the app from reading the setup of `plan`: a connect
+/// takes these entries over with the rest ([`taken_over`]) when `receipt`
+/// has no setup of the app in their place (there is none, or its plan only
+/// said what its parts need). No line shows them, and no disconnect takes
+/// them out by themselves. A plan that sets nothing up in their place leaves them:
 /// the installer's setup goes on working until one does.
-fn in_the_way(client_id: &str, env: &Environment, plan: &Plan) -> Vec<UndoEntry> {
+fn in_the_way(
+    client_id: &str,
+    env: &Environment,
+    plan: &Plan,
+    receipt: Option<&Receipt>,
+) -> Vec<UndoEntry> {
+    use super::desktop::profile;
     match client_id {
-        super::desktop::CLIENT_ID if super::desktop::profile::has_a_setup_for(plan) => {
-            super::desktop::profile::of_installer(env)
+        super::desktop::CLIENT_ID
+            if profile::has_a_setup_for(plan)
+                && !receipt.is_some_and(|receipt| profile::is_set_up_by(&receipt.undo)) =>
+        {
+            profile::of_installer(env)
         }
         _ => Vec::new(),
     }
 }
 
-/// The entries that a connect of an app with no receipt takes over: the
+/// The entries that a connect takes over beside those of `receipt`: the
 /// setup from before receipts as it is now (`listed`: the app shows as set
 /// up by an earlier version), and what an installer left in the way of the
 /// setup of `plan` (the plan as the run applies it). What the plan does
 /// not take over goes once the new setup is in place.
-pub fn taken_over(client_id: &str, env: &Environment, listed: bool, plan: &Plan) -> Vec<UndoEntry> {
+pub fn taken_over(
+    client_id: &str,
+    env: &Environment,
+    listed: bool,
+    plan: &Plan,
+    receipt: Option<&Receipt>,
+) -> Vec<UndoEntry> {
     let mut entries = listed
         .then(|| find(client_id, env))
         .flatten()
         .map(|setup| setup.entries)
         .unwrap_or_default();
-    entries.extend(in_the_way(client_id, env, plan));
+    entries.extend(in_the_way(client_id, env, plan, receipt));
     entries
 }
 

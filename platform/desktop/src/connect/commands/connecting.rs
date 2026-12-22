@@ -2280,7 +2280,13 @@ fn apply(
         // The setup an earlier version wrote, as it is now (its startup
         // check may have refreshed while the person approved): what the plan
         // does not take over goes once the new setup is in place.
-        adopted: legacy::taken_over(id, engine.env, row.legacy.is_some(), &plan),
+        adopted: legacy::taken_over(
+            id,
+            engine.env,
+            row.legacy.is_some(),
+            &plan,
+            receipt::load(&home, id).ok().flatten().as_ref(),
+        ),
     };
     // With the plan and the lock in hand, and nothing changed yet.
     let room = match moving::make_room(id, &row.app.label, engine) {

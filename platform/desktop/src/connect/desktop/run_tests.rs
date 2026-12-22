@@ -1057,7 +1057,7 @@ fn what_an_installer_wrote_over_a_setup_with_the_llm_proxy_goes_with_it() {
 
 /// A setup with only the local server, and an installer that ran after it:
 /// the installer's setup is not this program's. A disconnect leaves it as
-/// it is and says so, with what to follow.
+/// it is and says so, with what to delete.
 #[test]
 fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
     let run = Run::new();
@@ -1076,15 +1076,14 @@ fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
         .expect("only notes");
     let after: Vec<Value> = names.iter().map(|name| run.json(name)).collect();
     assert_eq!(after, before);
-    assert!(!run.progress.text().contains("disconnect.md"));
+    assert!(!run.progress.text().contains("An installer of Archestra"));
 
     run.disconnect();
     let after: Vec<Value> = names.iter().map(|name| run.json(name)).collect();
     assert_eq!(after, before);
     let said = run.progress.text();
     assert!(
-        said.contains(&format!("{PROFILE_ID}.json"))
-            && said.contains("/disconnect.md?client=claude-desktop"),
+        said.contains(&format!("{PROFILE_ID}.json")) && said.contains("An installer of Archestra"),
         "{said}"
     );
     assert!(!said.contains(INSTALLER) && !said.contains(PASSED_ON));
@@ -1094,99 +1093,7 @@ fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
     run.connect_taking_over(&plan("mcp-only-macos"))
         .expect("connect");
     run.disconnect();
-    assert!(!run.progress.text().contains("disconnect.md"));
-}
-
-/// The person had Desktop on a profile of their own, and an installer ran
-/// over it. The setup that takes the installer's place gives the person's
-/// profile and mode back when it goes, by the installer's own copies.
-#[test]
-fn what_the_person_had_before_an_installer_comes_back() {
-    let run = Run::new();
-    run.installers_setup(PROFILE_ID);
-    run.write(
-        &format!("configLibrary/{MINE}.json"),
-        &json!({ "inferenceProvider": "bedrock" }),
-    );
-    run.write(
-        "configLibrary/_meta.json.before-archestra",
-        &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
-    );
-    run.write(
-        "claude_desktop_config.json.before-archestra",
-        &json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } }),
-    );
-    let back = |run: &Run| {
-        assert_eq!(
-            run.json("configLibrary/_meta.json"),
-            json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] })
-        );
-        assert_eq!(
-            run.json("claude_desktop_config.json"),
-            json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } })
-        );
-        assert!(run.nowhere(INSTALLER));
-    };
-    let installed = run.files();
-
-    run.fake
-        .accepted
-        .lock()
-        .expect("accepted")
-        .push(FRESH.to_owned());
-    run.connect_taking_over(&plan("all-macos"))
-        .expect("connect");
-    run.disconnect();
-    back(&run);
-
-    for (name, bytes) in &installed {
-        let path = run.home.path().join(name);
-        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
-        std::fs::write(path, bytes).expect("write");
-    }
-    run.connect_taking_over(&plan("mcp-only-macos"))
-        .expect("the tools alone");
-    back(&run);
-    assert_eq!(run.parts()[0].1, "needs_step");
-
-    // Copies of a run long before the last one say what the person gave up
-    // since, and a profile that the list has no more cannot come back:
-    // Desktop leaves the third-party mode, and reads the tools.
-    let installed_again = |run: &Run| {
-        run.disconnect();
-        for (name, bytes) in &installed {
-            std::fs::write(run.home.path().join(name), bytes).expect("write");
-        }
-    };
-    let out = |run: &Run| {
-        run.connect_taking_over(&plan("mcp-only-macos"))
-            .expect("the tools alone");
-        assert_eq!(run.json("configLibrary/_meta.json").get("appliedId"), None);
-        assert_eq!(
-            run.json("claude_desktop_config.json").get("deploymentMode"),
-            None
-        );
-        assert_eq!(run.parts()[0].1, "done");
-    };
-    installed_again(&run);
-    for name in ["configLibrary/_meta.json", "claude_desktop_config.json"] {
-        std::fs::File::options()
-            .write(true)
-            .open(run.desktop_dir().join(format!("{name}.before-archestra")))
-            .and_then(|file| {
-                file.set_modified(
-                    std::time::SystemTime::now() - std::time::Duration::from_secs(86_400),
-                )
-            })
-            .expect("long ago");
-    }
-    out(&run);
-
-    installed_again(&run);
-    let mut meta = run.json("configLibrary/_meta.json");
-    meta["entries"] = json!([{ "id": PROFILE_ID, "name": "Archestra Desktop" }]);
-    run.write("configLibrary/_meta.json", &meta);
-    out(&run);
+    assert!(!run.progress.text().contains("An installer of Archestra"));
 }
 
 /// An installer's copy of a profile under an id of before goes with the
@@ -1225,13 +1132,8 @@ fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
     let others = copy(&run, "https://other.example.com/v1/anthropic/p");
     run.disconnect();
     assert!(!own.exists() && others.exists());
-    assert!(
-        run.progress
-            .text()
-            .contains("(https://other.example.com/disconnect.md?client=claude-desktop)"),
-        "{}",
-        run.progress.text()
-    );
+    let said = run.progress.text();
+    assert!(said.contains(&*others.to_string_lossy()), "{said}");
 }
 
 /// With only some parts going, the receipt gets no entry for what an

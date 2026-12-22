@@ -1181,7 +1181,7 @@ impl AppSession<'_, '_> {
                 })
                 .collect(),
             off: request.off.clone(),
-            origins: super::earlier::Earlier::of(plan).origins(),
+            origins: super::desktop::profile::origins_of(plan),
             // The command runs the sign-in after the commit, and records
             // how it ended.
             sign_in: plan.ending.sign_in.as_ref().map(|sign_in| SignInStatus {
@@ -1418,20 +1418,14 @@ impl AppSession<'_, '_> {
         if let Some(before) = before
             && !receipt::receipt_path(self.home(), &self.app.client_id).exists()
         {
-            let guides: Vec<String> = super::desktop::profile::what_stays(self.engine.env, &before)
-                .into_iter()
-                .map(|(file, deployment)| {
-                    format!(
-                        "{} ({}/disconnect.md?client=claude-desktop)",
-                        file.display(),
-                        deployment.trim_end_matches('/')
-                    )
-                })
+            let files: Vec<String> = super::desktop::profile::what_stays(self.engine.env, &before)
+                .iter()
+                .map(|file| file.display().to_string())
                 .collect();
-            if !guides.is_empty() {
+            if !files.is_empty() {
                 self.say(Line::Warn(format!(
-                    "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is. Each file, with the page that says how to remove it: {}.",
-                    guides.join(", ")
+                    "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is. To remove it, quit Claude Desktop, delete what follows, and take the same ids out of _meta.json in that folder: {}.",
+                    files.join(", ")
                 )));
             }
         }

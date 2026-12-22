@@ -17,7 +17,7 @@ MCP sign-in requires HTTPS, including local deployments. Use a trusted local HTT
 
 ## Setup
 
-Connecting the LLM Proxy switches Desktop to third-party inference mode. That mode keeps its own conversation history, so your Claude.ai conversations do not appear there at first. See [Import Conversations](#import-conversations) to bring them over, and [Revert](#revert) before switching. Tools-only setup does not require third-party inference.
+Connecting the LLM Proxy keeps new conversations on one computer. They do not sync with Claude.ai, the Claude mobile app, or your other computers. The LLM Proxy needs Desktop's third-party inference mode, and that mode does not sync with Claude.ai, as Anthropic's [feature comparison](https://claude.com/docs/third-party/claude-desktop/feature-matrix) shows. To keep sync, turn off the **LLM proxy** in **Choose what to include**. A tools-only setup does not use third-party inference. Your earlier conversations stay on Claude.ai. See [Import Conversations](#import-conversations) to copy them into Desktop, and read [Revert](#revert) before you switch.
 
 Open **Connect** and select **Claude Desktop**. Use **Choose what to include** to pick another gateway or leave parts out. Download the installer on the computer you set up. Finish active Desktop tasks before installing, because setup closes Desktop. Click **Download installer**, then open **Settings → Extensions** in standard Claude Desktop and install the downloaded .MCPB file. The setup helper opens your browser for sign-in and restart confirmation. You can remove the helper from Desktop’s Extensions settings afterward.
 

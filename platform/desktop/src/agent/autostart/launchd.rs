@@ -38,8 +38,12 @@ const OLDER_LABEL: &str = "ai.archestra.mcp-bridge";
 /// What holds the paths, for the error of a path that is not UTF-8.
 const ENTRY: &str = "a LaunchAgent";
 
-/// How long [`start_now`] tries, and the pause between two tries.
-const START_WAIT: Duration = Duration::from_secs(3);
+/// How long [`start_now`] tries, and the pause between two tries. launchd
+/// takes no new job until the process of the old one is gone, and
+/// `bootout` does not wait for that. An agent that was asked to stop ends
+/// in at most 2.5 seconds, when it lets an apply of a Nocturne proposal end
+/// ([`crate::background`]).
+const START_WAIT: Duration = Duration::from_secs(6);
 const START_RETRY_PAUSE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, thiserror::Error)]

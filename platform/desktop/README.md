@@ -3,7 +3,8 @@
 The `archestra` program on users' computers: one Rust binary that is the CLI, the tray app (`Archestra.app` on macOS) and the MCP bridge.
 
 - **Connect:** `archestra connect` sets up Claude Code, Codex and the ChatGPT desktop app for an Archestra deployment; `disconnect` undoes it.
-- **MCP bridge:** lets agents in Archestra use MCP servers that only run on this computer. The computer polls Archestra; Archestra never connects in.
+- **Agent:** `archestra background`, started now and at each login. It updates the program and is the one process that asks Archestra; the tray icon reads what it found from its local API.
+- **MCP bridge:** lets agents in Archestra use MCP servers that only run on this computer. The agent runs it while it is on. The computer polls Archestra; Archestra never connects in.
 - **Tray:** status, hosts and clients, session upload.
 
 User docs: [`docs/pages/reference/archestra-cli.md`](../../docs/pages/reference/archestra-cli.md).
@@ -15,7 +16,9 @@ User docs: [`docs/pages/reference/archestra-cli.md`](../../docs/pages/reference/
 | `src/main.rs`, `src/cli.rs` | Commands |
 | `src/contexts/` | Deployments the computer knows (`contexts.json`) |
 | `src/connect/` | `connect` / `disconnect` / `setup`: plans, steps, undo |
-| `src/bridge/` | MCP bridge and its per-OS autostart |
+| `src/agent/` | The agent (`archestra background`): its start by the OS now and at login, its lock, its watch of the current Archestra, and its local API for the tray icon |
+| `src/bridge/` | MCP bridge: one part that the agent runs while it is on |
+| `src/local_socket.rs` | The local channel between two processes of the user: the tray's hand-over and the agent's API |
 | `src/tray/` | Tray app: shared model in `model.rs`, one backend per OS (`macos.rs`, `windows.rs`, `linux.rs`) |
 | `src/sessions/`, `src/nocturne/` | Claude Code session upload and Nocturne proposals |
 | `src/rooms/` | Rooms |

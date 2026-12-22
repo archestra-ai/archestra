@@ -16,7 +16,6 @@ assert.deepEqual(esmKeys, cjsKeys, "every CJS export is a named ESM export");
 // JSON refuse a non-JSON argument with the coded error.
 const infallible = {
   defaultThresholds: [],
-  sinkLedgerNew: [],
   pipelineVersion: [],
   minerVersion: [],
   decisionSpec: [],
@@ -24,18 +23,21 @@ const infallible = {
   frozenTargetHash: ["text"],
   sinkPath: ["a", false],
   personAlias: ["user"],
-  readClaudeCodeSession: ["s1", Buffer.from("")],
-  parseMinerAnswer: [
+  excerpt: ["text"],
+  minerAnswer: [
+    1,
     '{"tasks": []}',
     JSON.stringify({ id: "s1", cwd: "", title: "", start: null, end: null, prompts: 0, events: [] }),
     JSON.stringify({ from: 0, to: 0 }),
   ],
 };
 // A fallible export whose later arguments are no strings gets only its JSON.
-const jsonOnly = new Set(["lanesPlan"]);
+const jsonOnly = new Set(["runAdvance"]);
 // Exports whose invalid-input test needs non-string argument types (e.g. Buffer).
 const customFail = {
   readClaudeCodeGzipPieces: ["s1", Buffer.from("not gzip")],
+  curatorTool: ["not json", 2],
+  curatorPlan: ["not json", 2],
 };
 for (const name of esmKeys) {
   const fn = mod[name];

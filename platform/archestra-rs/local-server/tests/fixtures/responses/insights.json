@@ -1,9 +1,9 @@
 [
   {
-    "id": "00000000-0000-4000-8000-000000000004",
-    "what": "tests need strict mode",
+    "id": "00000000-0000-4000-8000-000000000005",
+    "what": "strict mode is set by hand",
     "kind": "problem",
-    "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
+    "description": "Each rerun sets the strict flag by hand.",
     "scope": "personal",
     "repo": null,
     "createdRunId": "00000000-0000-4000-8000-000000000001",
@@ -21,10 +21,10 @@
     "skipReason": null
   },
   {
-    "id": "00000000-0000-4000-8000-000000000005",
-    "what": "strict mode is set by hand",
+    "id": "00000000-0000-4000-8000-000000000004",
+    "what": "tests need strict mode",
     "kind": "problem",
-    "description": "Each rerun sets the strict flag by hand.",
+    "description": "The suite passes without strict mode; strict mode finds the flaky mocks.",
     "scope": "personal",
     "repo": null,
     "createdRunId": "00000000-0000-4000-8000-000000000001",

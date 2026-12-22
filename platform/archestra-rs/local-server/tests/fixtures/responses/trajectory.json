@@ -1,9 +1,9 @@
 {
-  "id": "00000000-0000-4000-8000-000000000009",
-  "scopeKey": "personal:me",
-  "turnCount": 3,
-  "inputTokens": 300,
-  "outputTokens": 30,
+  "id": "00000000-0000-4000-8000-000000000008",
+  "scopeKey": "repo:github.com/acme/nocturne-demo",
+  "turnCount": 5,
+  "inputTokens": 500,
+  "outputTokens": 50,
   "outcome": {
     "kind": "done",
     "skipped": []
@@ -12,13 +12,13 @@
   "runId": "00000000-0000-4000-8000-000000000001",
   "turns": [
     {
-      "id": "00000000-0000-4000-8000-000000000010",
+      "id": "00000000-0000-4000-8000-000000000009",
       "ordinal": 1,
       "purpose": "agent",
       "input": [
         {
           "role": "user",
-          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": null,\n  \"commit_sha\": null,\n  \"repo_checkout\": false,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"I002\",\n      \"evidence_lines\": 18,\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/I002.md\",\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"personal\"\n    }\n  ],\n  \"budgets\": {\n    \"batch_budget_tokens\": 645,\n    \"max_tokens\": 1500,\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": [],\n  \"run_proposals\": [\n    {\n      \"repo\": \"github.com/acme/nocturne-demo\",\n      \"change\": \"rule\",\n      \"target\": \"AGENTS.md\",\n      \"rationale_excerpt\": \"Both sessions reran the suite in strict mode by hand.\"\n    }\n  ]\n}\n```"
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"fb91772280d01974776b856d420d88340f9414c8\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"229f7d97-e6a2-4600-8ea7-5e6382762a20\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/229f7d97-e6a2-4600-8ea7-5e6382762a20.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"c8c7dae7-16f5-423e-84c0-b9a6b6e5d8e6\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/c8c7dae7-16f5-423e-84c0-b9a6b6e5d8e6.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
         }
       ],
       "output": {
@@ -26,15 +26,16 @@
         "content": "",
         "toolCalls": [
           {
-            "id": "p1",
+            "id": "r1",
             "name": "resolve_target",
             "arguments": {
               "target": {
-                "kind": "personal_rule"
+                "kind": "repo_file",
+                "rel_path": "AGENTS.md"
               },
               "citations": [
-                "nocturne-demo-a",
-                "nocturne-demo-b"
+                "f90a4f8af6e81d7e",
+                "9d3875a61ead2bcb"
               ]
             }
           }
@@ -46,32 +47,31 @@
       },
       "hostResults": [
         {
-          "callId": "p1",
+          "callId": "r1",
           "tool": "resolve_target",
           "result": {
             "status": "resolved",
-            "destination": "personal:me:~/.claude/CLAUDE.md",
-            "base_text": "# Notes\n",
-            "base_hash": "365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee",
-            "base_tokens": 2,
+            "destination": "repo:github.com/acme/nocturne-demo:AGENTS.md",
+            "base_text": "# Demo\n\n- Use pnpm.\n",
+            "base_hash": "0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a",
+            "base_tokens": 5,
             "remaining_budget_tokens": 645,
-            "remaining_growth_tokens": 161,
-            "base_mtime": "2026-12-18T09:00:00.000Z"
+            "remaining_growth_tokens": 160
           }
         }
       ],
       "createdAt": "2026-12-18T09:00:00.000Z"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000011",
+      "id": "00000000-0000-4000-8000-000000000010",
       "ordinal": 2,
       "purpose": "agent",
       "input": [
         {
           "role": "tool",
-          "toolCallId": "p1",
+          "toolCallId": "r1",
           "name": "resolve_target",
-          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"personal:me:~/.claude/CLAUDE.md\",\n  \"base_text\": \"# Notes\\n\",\n  \"base_hash\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n  \"base_tokens\": 2,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 161,\n  \"base_mtime\": \"2025-12-06T05:46:40.000Z\"\n}",
+          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"repo:github.com/acme/nocturne-demo:AGENTS.md\",\n  \"base_text\": \"# Demo\\n\\n- Use pnpm.\\n\",\n  \"base_hash\": \"0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a\",\n  \"base_tokens\": 5,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 160\n}",
           "isError": false
         }
       ],
@@ -80,25 +80,26 @@
         "content": "",
         "toolCalls": [
           {
-            "id": "p2",
+            "id": "r2",
             "name": "submit_proposal",
             "arguments": {
               "insight_ids": [
-                "I002"
+                "00000000-0000-4000-8000-000000000004"
               ],
               "change": "rule",
               "target": {
-                "kind": "personal_rule"
+                "kind": "repo_file",
+                "rel_path": "AGENTS.md"
               },
               "edits": [
                 {
                   "old": "",
-                  "new": "- Before a rerun, set `DEMO_STRICT_MODE=1` in your shell.\n"
+                  "new": "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.\n"
                 }
               ],
               "citations": [
-                "nocturne-demo-a",
-                "nocturne-demo-b"
+                "f90a4f8af6e81d7e",
+                "9d3875a61ead2bcb"
               ],
               "grounding": [
                 {
@@ -117,19 +118,19 @@
       },
       "hostResults": [
         {
-          "callId": "p2",
+          "callId": "r2",
           "tool": "submit_proposal",
           "result": {
             "status": "accepted",
-            "proposal_ref": "a41b22ed8805"
+            "proposal_ref": "4c18d4d6ad95"
           }
         }
       ],
       "createdAt": "2026-12-18T09:00:00.000Z"
     },
     {
-      "id": "00000000-0000-4000-8000-000000000012",
-      "ordinal": 3,
+      "id": "00000000-0000-4000-8000-000000000011",
+      "ordinal": 5,
       "purpose": "agent",
       "input": [
         {
@@ -145,7 +146,7 @@
         "content": "",
         "toolCalls": [
           {
-            "id": "p3",
+            "id": "done",
             "name": "finish_curation",
             "arguments": {
               "skipped": []

@@ -654,7 +654,7 @@ function requestHash(request: Wire.ChatTurnRequest): string {
  * sorted keys: a store that does not keep key order (jsonb) then gives a
  * resumed agent the same text, so its conversation hashes the same.
  */
-export function sortedKeys<T>(value: T): T {
+function sortedKeys<T>(value: T): T {
   if (Array.isArray(value)) return value.map(sortedKeys) as T;
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(

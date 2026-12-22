@@ -231,6 +231,16 @@ pub enum ChangeKind {
     Handoff,
 }
 
+impl ChangeKind {
+    pub const ALL: [Self; 5] = [
+        Self::Rule,
+        Self::SkillEdit,
+        Self::NewSkill,
+        Self::Setup,
+        Self::Handoff,
+    ];
+}
+
 /// Where a change would land, as the agent names it; the host fills `repo` from the scope's
 /// checkout and `owner` from the scope's person. Paths are untrusted text until `resolve`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +298,7 @@ pub enum GroundingKind {
 /// A concrete fact of the repo or tool the proposal rests on; the sink verifies each one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct Grounding {
     pub kind: GroundingKind,
     pub value: String,
@@ -296,6 +307,7 @@ pub struct Grounding {
 /// One `references/<file>` of a new skill: detail the compact `SKILL.md` routes to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct SkillReference {
     /// `<name>.md`, placed in the new skill's `references/` folder.
     pub file: String,
@@ -346,6 +358,7 @@ pub enum HandoffOwner {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
 pub struct HandoffBrief {
     pub title: String,
     pub owner: HandoffOwner,
@@ -437,6 +450,14 @@ pub struct DismissedHandoff {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PromptHash(pub String);
+
+impl PromptHash {
+    /// A prompt of `user_id`: two people may both upload a session, so their equal prompts hash
+    /// alike, and are not the same evidence.
+    pub fn of(user_id: &str, hash: &str) -> Self {
+        Self(format!("{user_id}:{hash}"))
+    }
+}
 
 /// The scope's checkout at the pinned commit, as the host indexed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,6 +677,8 @@ pub enum Base {
     /// The file does not exist yet: an empty base.
     New,
     Existing {
+        /// A kept resolve has none: it is read again.
+        #[serde(default)]
         text: String,
         hash: ContentHash,
     },
@@ -1542,7 +1565,7 @@ fn cited_prompts(
 
 /// D25: the Jaccard index of the cited and the dismissed evidence is at least 1/2. The host's
 /// `sameIntent` is the same rule.
-fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
+pub(crate) fn same_intent<T: Ord>(cited: &BTreeSet<T>, dismissed: &BTreeSet<T>) -> bool {
     let inter = dismissed.intersection(cited).count();
     let union = cited.len() + dismissed.len() - inter;
     union > 0 && 2 * inter >= union

@@ -1,6 +1,7 @@
 import * as napi from "@archestra/nocturne-rs";
 import type * as Wire from "@archestra/nocturne-rs/wire";
 import type { AnswersParse } from "@/decisions/transport";
+import type { NocturnePromptHash } from "@/types/nocturne";
 
 /**
  * A session piece as the core reads it, encoded once for every call about
@@ -8,11 +9,10 @@ import type { AnswersParse } from "@/decisions/transport";
  */
 export type EncodedPiece = string & { readonly __brand: "EncodedPiece" };
 
-/** The lane plan's input, but which pass it is. */
-type LanesInput = Omit<Wire.LanesRequest, "embeddings">;
-
-/** A pool item's vector, as the embedding model gave it. */
-export type ItemVector = { id: Wire.PoolId; vector: Float32Array };
+/** A piece of a session file with what the host keeps of it. */
+export type SessionPiece = Wire.SessionPiece & {
+  meta: { prompt_hashes: NocturnePromptHash[] };
+};
 
 /**
  * The nocturne core (`@archestra/nocturne-rs`) typed by its generated wire
@@ -24,7 +24,7 @@ export const nocturneCore = {
   readSessionGzip: (sessionId: string, gzip: Buffer) => {
     const json = napi.readClaudeCodeGzipPieces(sessionId, gzip);
     return {
-      pieces: parsed<Wire.Session[]>(json),
+      pieces: parsed<SessionPiece[]>(json),
       bytes: Buffer.byteLength(json, "utf8"),
     };
   },
@@ -56,16 +56,18 @@ export const nocturneCore = {
         prev ? JSON.stringify(prev) : undefined,
       ),
     ),
-  /** Throws when the answer holds no JSON object. */
-  parseMinerAnswer: (
+  /** The Miner's `asked`th answer to a part; throws when the last one holds no JSON object. */
+  minerAnswer: (
+    asked: number,
     answer: string,
     piece: EncodedPiece,
     part: Wire.Part,
     prev: Wire.Record | null,
     idFloor: Wire.NextIds | null,
   ) =>
-    parsed<Wire.MinerOutcome>(
-      napi.parseMinerAnswer(
+    parsed<Wire.MinerAnswer>(
+      napi.minerAnswer(
+        asked,
         answer,
         piece,
         JSON.stringify(part),
@@ -73,89 +75,56 @@ export const nocturneCore = {
         idFloor ? JSON.stringify(idFloor) : undefined,
       ),
     ),
-  recordEntries: (record: Wire.Record, origin: Wire.EntryOrigin) =>
-    parsed<Wire.Entry[]>(
-      napi.recordEntries(JSON.stringify(record), JSON.stringify(origin)),
-    ),
   /**
-   * Throws `ARCHESTRA_NOCTURNE_LANE_TOO_LARGE` for an item too large for a call alone. The
-   * final pass's vectors go packed in one `Float32Array` beside the JSON: as JSON numbers,
-   * a run's vectors would outgrow the longest string V8 builds.
+   * One step of a run (`nocturne_core::run`): what the job just did, on the run and the
+   * attempt's memo the step before gave, both kept as the core's JSON. An `embedded` event's
+   * vectors go packed in one `Float32Array` beside the JSON: as JSON numbers, a run's
+   * vectors would outgrow the longest string V8 builds.
    */
-  lanesPlan: (input: LanesInput, embeddings: "pending" | ItemVector[]) => {
-    if (embeddings === "pending") {
-      return parsed<Wire.LanesOutcome>(napi.lanesPlan(JSON.stringify(input)));
-    }
-    const values = new Float32Array(
-      embeddings.reduce((sum, { vector }) => sum + vector.length, 0),
+  runAdvance: (
+    event: Wire.RunEvent,
+    held: { run: string | null; memo?: string },
+    vectors?: Float32Array,
+  ) => {
+    const step = napi.runAdvance(
+      JSON.stringify(event),
+      held.run ?? undefined,
+      held.memo,
+      vectors,
     );
-    let offset = 0;
-    for (const { vector } of embeddings) {
-      values.set(vector, offset);
-      offset += vector.length;
-    }
-    const request: Wire.LanesRequest = {
-      ...input,
-      embeddings: {
-        final: embeddings.map(({ id, vector }) => ({ id, len: vector.length })),
-      },
+    return {
+      run: step.run ?? null,
+      memo: step.memo,
+      commands: parsed<Wire.RunCommand[]>(step.commands),
     };
-    return parsed<Wire.LanesOutcome>(
-      napi.lanesPlan(JSON.stringify(request), values),
-    );
   },
-  /** A lane's core state stays the core's JSON string: the run stores it as is. */
-  grouperStart: (input: Wire.GrouperLaneInput): string =>
-    napi.grouperStart(JSON.stringify(input)),
-  grouperNextCall: (state: string) =>
-    parsed<Wire.Call | null>(napi.grouperNextCall(state)),
-  grouperApply: napi.grouperApply,
-  grouperFinish: (state: string) =>
-    parsed<Wire.GrouperLaneOutput>(napi.grouperFinish(state)),
-  grouperConsolidateCall: (insights: Wire.ConsolidateInsight[]) =>
-    parsed<Wire.Call | null>(
-      napi.grouperConsolidateCall(JSON.stringify(insights)),
+  curatorPlan: (request: Wire.PlanRequest, teamPeople: number) =>
+    parsed<Wire.Plan>(napi.curatorPlan(JSON.stringify(request), teamPeople)),
+  /** What still stands of a restored scope's feedback, given every label. */
+  standingFeedback: (labels: Wire.Label[], held: Wire.ScopeFeedback) =>
+    parsed<Wire.ScopeFeedback>(
+      napi.standingFeedback(JSON.stringify(labels), JSON.stringify(held)),
     ),
-  grouperConsolidateApply: (
-    insights: Wire.ConsolidateInsight[],
-    answer: string,
-  ) =>
-    parsed<Wire.ConsolidateMerge[]>(
-      napi.grouperConsolidateApply(JSON.stringify(insights), answer),
+  scopeEvidence: (request: Wire.ScopeEvidenceRequest) =>
+    parsed<Wire.ScopeEvidence>(napi.scopeEvidence(JSON.stringify(request))),
+  runSeen: (request: Wire.SeenRequest) =>
+    parsed<string[]>(napi.runSeen(JSON.stringify(request))),
+  /** What each person's own scope is told the run already proposed. */
+  runProposals: (request: Wire.RunProposalsRequest) =>
+    parsed<Record<string, Wire.CuratorRunProposal[]>>(
+      napi.runProposals(JSON.stringify(request)),
     ),
-  lanesReconcile: (
-    plan: Wire.LanePlan,
-    outputs: Wire.GrouperLaneOutput[],
-    thresholds: Wire.Thresholds,
-  ) =>
-    parsed<Wire.GroupedInsight[]>(
-      napi.lanesReconcile(
-        JSON.stringify(plan),
-        JSON.stringify(outputs),
-        JSON.stringify(thresholds),
-      ),
-    ),
-  corpusEvaluate: (input: Wire.CorpusRequest) =>
-    parsed<Wire.CorpusAnswer[]>(napi.corpusEvaluate(JSON.stringify(input))),
-  weigh: (input: Wire.WeightInputs) =>
-    parsed<Wire.WeighAnswer>(napi.weigh(JSON.stringify(input))),
-  eligibility: (input: Wire.EligibilityRequest) =>
-    parsed<Wire.Eligibility>(napi.eligibility(JSON.stringify(input))),
-  evidenceFiles: (input: Wire.EvidenceInput) =>
-    parsed<Wire.EvidenceOutput>(napi.evidenceFiles(JSON.stringify(input))),
+  /** A rationale as a brief quotes it: one line, cut short. */
+  excerpt: napi.excerpt,
+  curatorDecisions: (request: Wire.DecisionsRequest) =>
+    parsed<Wire.Decision[]>(napi.curatorDecisions(JSON.stringify(request))),
   checkoutIndex: (input: Wire.CheckoutIndexRequest) =>
     parsed<Wire.CheckoutIndex>(napi.checkoutIndex(JSON.stringify(input))),
-  checkoutBasePath: (input: Wire.CheckoutBasePathRequest) =>
-    parsed<Wire.RepoPath | null>(napi.checkoutBasePath(JSON.stringify(input))),
-  groundingLookups: (grounding: Wire.Grounding[]) =>
-    parsed<Wire.Lookup[]>(napi.groundingLookups(JSON.stringify(grounding))),
-  sinkLedgerNew: () => parsed<Wire.SinkLedger>(napi.sinkLedgerNew()),
-  sinkResolve: (input: Wire.SinkResolveRequest) =>
-    parsed<Wire.SinkResolveOutcome>(napi.sinkResolve(JSON.stringify(input))),
-  sinkSubmit: (input: Wire.SinkSubmitRequest) =>
-    parsed<Wire.SinkSubmitAnswer>(napi.sinkSubmit(JSON.stringify(input))),
-  laterEditCheck: (input: Wire.BlameCheck) =>
-    parsed<Wire.Rejected | null>(napi.laterEditCheck(JSON.stringify(input))),
+  /** One step of a Curator tool call: its answer, or the facts it needs first. */
+  curatorTool: (request: Wire.ToolRequest, teamPeople: number) =>
+    parsed<Wire.ToolStep>(
+      napi.curatorTool(JSON.stringify(request), teamPeople),
+    ),
   canonicalRepo: (input: Wire.CanonicalRepoRequest) =>
     parsed<Wire.CanonicalRepo | null>(
       napi.canonicalRepo(JSON.stringify(input)),
@@ -171,6 +140,9 @@ export const nocturneCore = {
     parsed<Wire.AnswersOutcome>(
       napi.parseDecisionAnswers(JSON.stringify(input)),
     ),
+  /** How a run ends once its Curator's scopes have. */
+  curatorEnd: (scopes: Wire.ScopeEnd[]) =>
+    parsed<Wire.CuratorEnd>(napi.curatorEnd(JSON.stringify(scopes))),
   triagePlan: (input: Wire.TriageRequest) =>
     parsed<Wire.TriagePlan>(napi.triagePlan(JSON.stringify(input))),
   triageSettle: (input: Wire.TriageSettle) =>

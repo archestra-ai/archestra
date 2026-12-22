@@ -31,6 +31,7 @@ pub mod install;
 pub mod layout;
 pub mod links;
 pub mod local;
+pub(crate) mod local_socket;
 pub mod loopback;
 pub mod nocturne;
 pub(crate) mod pipes;

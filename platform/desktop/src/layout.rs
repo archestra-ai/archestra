@@ -15,6 +15,8 @@
 //! ~/.archestra/agent/agent.log.1           the log file before it, put aside when it grew large
 //! ~/.archestra/agent/agent.lock            held by the agent while it runs (Windows, and Linux with no systemd)
 //! ~/.archestra/agent/agent.pid             its process id
+//! ~/.archestra/agent/agent.sock            the local API of the agent, which the tray icon reads (other systems than Windows; also agent.sock.lock, held by the agent that answers there)
+//! ~/.archestra/agent/agent.address         the local API of the agent (Windows: the name of its pipe; also agent.address.lock)
 //! ~/.archestra/mcp-bridge/stopped         there while `archestra bridge stop` keeps the MCP bridge off
 //! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`; the skip list of the session upload
 //! ~/.archestra/url                         the address of the Archestra that the program comes from
@@ -27,8 +29,12 @@
 //! ~/.archestra/connect/locks/<app>.lock.owner  the process id of that run
 //! ~/.archestra/tray/tray.lock              held by the tray icon while it runs
 //! ~/.archestra/tray/tray.pid               its process id
+//! ~/.archestra/tray/tray.follows-agent     its process id again, from a tray icon that leaves the Nocturne proposals to an agent with the local API
 //! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
-//! ~/.archestra/tray/tray.sock              where it takes links (other systems)
+//! ~/.archestra/tray/tray.sock              where it takes links (other systems; also tray.sock.lock, and on Windows tray.address.lock, held by the tray icon that listens there)
+//! ~/.archestra/nocturne/history/           the git repository of the files that Nocturne proposals changed here
+//! ~/.archestra/nocturne/watch.lock         held by the one process that waits for the Nocturne proposals to apply here
+//! ~/.archestra/nocturne/handled.json       the proposals that were applied or undone here, by their click, so that none is written twice
 //! ~/.archestra/tray/tray.log               the log file of the tray icon
 //! ~/.archestra/local/nocturne.db           the local app (macOS, Linux): its one SQLite database (runs, insights, proposals, settings)
 //! ~/.archestra/local/nocturne/openrouter.key  its model key; mode 0600, never in the database
@@ -181,10 +187,28 @@ pub fn tray_program_path(home: &Path) -> PathBuf {
     tray_dir(home).join("tray.program")
 }
 
+/// The process id of a tray icon that leaves the Nocturne proposals to an
+/// agent with the local API (`crate::tray::watches_nocturne_itself`).
+pub fn tray_follows_agent_path(home: &Path) -> PathBuf {
+    tray_dir(home).join("tray.follows-agent")
+}
+
 /// The git repository of the files that Nocturne proposals changed here
 /// (`crate::nocturne::history`).
 pub fn nocturne_history_dir(home: &Path) -> PathBuf {
     archestra_dir(home).join("nocturne").join("history")
+}
+
+/// The lock of the one process that waits for the Nocturne proposals whose
+/// Apply button was clicked (`crate::nocturne::WatchLock`).
+pub fn nocturne_watch_lock_path(home: &Path) -> PathBuf {
+    archestra_dir(home).join("nocturne").join("watch.lock")
+}
+
+/// What was applied or undone here for the Nocturne proposals that waited
+/// (`crate::nocturne::Handled`).
+pub fn nocturne_handled_path(home: &Path) -> PathBuf {
+    archestra_dir(home).join("nocturne").join("handled.json")
 }
 
 /// The folder of the local app: its database, its model key and the debug

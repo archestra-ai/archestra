@@ -656,7 +656,8 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
 /// after each check keeps `archestra` in the background, the updater,
 /// running and starts again from a program that an update installed
 /// meanwhile ([`super::follow_updates`]). The badge
@@ -666,10 +667,12 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
@@ -715,10 +718,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 asked_apps = Some(Instant::now());
             }
             shared.changed();
-            let home = shared.home.clone();
-            match super::wait_for_check(&woken, wait, &|| super::found_apps(&home)) {
-                super::Waited::Woken => asked_apps = None,
-                super::Waited::Due | super::Waited::AppsChanged => {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
+                    asked_apps = None;
+                    woke = true;
+                }
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
                 super::Waited::Ended => return,
             }
         }

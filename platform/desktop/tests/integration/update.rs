@@ -62,7 +62,7 @@ fn run_auto_update_with(
     };
     tokio::spawn(async move {
         let in_flight = AtomicUsize::new(0);
-        auto_update_loop(Some(&auto_update), &in_flight).await;
+        auto_update_loop(Some(&auto_update), &[&in_flight]).await;
     })
 }
 
@@ -195,6 +195,44 @@ async fn a_device_with_no_mcp_bridge_installs_an_update_when_archestra_allows_it
     );
     // The question needed no device key: the mock has no device here.
     assert_eq!(mock.metadata_calls(), 0);
+    update.abort();
+}
+
+/// An update waits for the work that its install would cut off: a tool
+/// call of the MCP bridge, or an apply of a Nocturne proposal, each with a
+/// count of its own.
+#[tokio::test]
+async fn an_update_waits_for_the_work_that_is_counted() {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    let mock = MockControlPlane::start().await;
+    serve_new_program(&mock, true);
+    let home = tempfile::tempdir().expect("temp home");
+    save_archestra_url(home.path(), &mock.base_url).expect("save the address");
+    static HOUR: [Duration; 1] = [Duration::from_secs(3600)];
+    let auto_update = AutoUpdate {
+        home: home.path().to_owned(),
+        install: note_the_install,
+        interval: Duration::from_millis(50),
+        retry_waits: &HOUR,
+    };
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let applying = Arc::new(AtomicUsize::new(1));
+    let update = tokio::spawn({
+        let (tool_calls, applying) = (Arc::clone(&tool_calls), Arc::clone(&applying));
+        async move {
+            auto_update_loop(Some(&auto_update), &[&tool_calls, &applying]).await;
+        }
+    });
+
+    // An apply is in work: nothing is downloaded, nothing installs.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(mock.program_downloads().is_empty());
+    assert!(!installed_note(home.path()).exists());
+
+    applying.store(0, Ordering::Relaxed);
+    wait_for("the install", || installed_note(home.path()).exists()).await;
     update.abort();
 }
 

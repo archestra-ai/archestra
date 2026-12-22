@@ -8,15 +8,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nocturne_core::checkout::{self, CheckoutIndex, TrackedFile};
+use nocturne_core::checkout::{self, TrackedFile};
 use nocturne_core::corpus::Day;
-use nocturne_core::fit::LineRange;
+use nocturne_core::evidence::base_session;
+use nocturne_core::host_tools::{GitCall, GitRun, PinnedCheckout};
 use nocturne_core::later_edit::CommitId;
 use nocturne_core::sink::{
-    self, ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath,
-    RepoPath, SkillName,
+    ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath, RepoPath,
+    SkillName,
 };
-use nocturne_core::{CanonicalRepo, Role, Session, canonical_repo};
+use nocturne_core::{CanonicalRepo, PieceMeta, Session, canonical_repo};
 use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -205,21 +206,10 @@ pub fn sessions_written_since(
 pub struct LocalPiece {
     pub session: Session,
     pub day: Day,
+    pub meta: PieceMeta,
     /// The raw origin remote of the folder it ran in, or "".
     pub remote: String,
     pub canonical: Option<CanonicalRepo>,
-}
-
-impl LocalPiece {
-    pub fn count(&self, role: Role) -> u32 {
-        let n = self
-            .session
-            .events
-            .iter()
-            .filter(|e| e.role == role)
-            .count();
-        u32::try_from(n).unwrap_or(u32::MAX)
-    }
 }
 
 pub struct SessionSet {
@@ -251,12 +241,8 @@ pub fn read_sessions_where(
             .or_insert_with(|| repos.remote_of(&session.cwd))
             .clone();
         for piece in session.pieces() {
-            let day = piece
-                .end
-                .as_deref()
-                .and_then(|end| end.get(..10))
-                .and_then(|d| Day::try_from(d).ok());
-            let Some(day) = day else {
+            let meta = piece.meta(base_session(&piece.id));
+            let Some(day) = meta.day else {
                 undated += 1;
                 continue;
             };
@@ -264,6 +250,7 @@ pub fn read_sessions_where(
                 canonical: canonical_repo(&remote),
                 remote: remote.clone(),
                 day,
+                meta,
                 session: piece,
             });
         }
@@ -538,14 +525,8 @@ fn origin_default(repo: &Path) -> Result<String, InputError> {
 /// Removed with its temp dir.
 pub struct Snapshot {
     pub root: PathBuf,
-    pub commit: String,
     pub pin: Pin,
-    pub index: sink::Checkout,
-    /// Markdown docs: README files, docs folders, skills and rule files.
-    doc_paths: Vec<RepoPath>,
-    /// The commits at the clone's shallow boundary: blame stops there, so their dates are not
-    /// when a line changed. Empty for a full history, `None` when they could not be read.
-    pub shallow: Option<Vec<CommitId>>,
+    pub checkout: PinnedCheckout,
     _dir: tempfile::TempDir,
 }
 
@@ -598,36 +579,36 @@ impl Snapshot {
                 text,
             });
         }
-        let CheckoutIndex { checkout, docs, .. } =
-            checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
-            index: checkout,
-            shallow: shallow_commits(&root),
+            checkout: PinnedCheckout {
+                commit,
+                index: checkout::index(repo.canonical.clone(), &tracked),
+                shallow: shallow_commits(&root),
+            },
             root,
-            commit,
             pin,
-            doc_paths: docs,
             _dir: dir,
         })
     }
 
-    /// `git blame --line-porcelain` of `lines` of `path` at the pinned commit; `None` when blame
-    /// fails, runs past its time or its output past its bound: those lines are unknown.
-    pub fn blame(&self, path: &RepoPath, lines: LineRange) -> Option<String> {
-        let range = lines.to_string();
-        bounded_git(
-            &self.root,
-            &[
-                "blame",
-                "--line-porcelain",
-                "--root",
-                "-L",
-                &range,
-                &self.commit,
-                "--",
-                path.as_str(),
-            ],
-        )
+    /// Runs `call` in the checkout; no code when it could not run, printed more than its bound or
+    /// ran past its time, killed then.
+    pub fn git(
+        &self,
+        GitCall {
+            args,
+            timeout_ms,
+            max_bytes,
+        }: GitCall,
+    ) -> GitRun {
+        let timeout = Duration::from_millis(timeout_ms.into());
+        let ran = bounded_git(&self.root, &args, timeout, max_bytes as usize);
+        let (code, stdout) = ran.unzip();
+        GitRun {
+            args,
+            code,
+            stdout: stdout.unwrap_or_default(),
+        }
     }
 
     /// The text of a tracked file at the commit as a target's base: `None` for a missing file,
@@ -640,30 +621,15 @@ impl Snapshot {
         }
         Some(checkout::base_text(std::fs::read(&file).ok()?))
     }
-
-    /// Whether `value` occurs verbatim in a tracked file, and in a doc file.
-    pub fn occurrences(&self, value: &str) -> (bool, bool) {
-        let found = |pathspecs: &[&str]| {
-            let mut args = vec!["grep", "-q", "-F", "-I", "-e", value, "--"];
-            args.extend_from_slice(pathspecs);
-            git(&self.root, &args).is_ok()
-        };
-        let in_repo = found(&[]);
-        let docs: Vec<&str> = self.doc_paths.iter().map(RepoPath::as_str).collect();
-        // A long doc list would overflow argv; chunk it.
-        let in_docs = in_repo && docs.chunks(500).any(found);
-        (in_repo, in_docs)
-    }
 }
 
-/// The most a blame may print or take: a range of a base no larger than a base may be is far
-/// below either.
-const BLAME_MAX_BYTES: usize = 8 << 20;
-const BLAME_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Local git's stdout, or `None` when it fails, prints more than [`BLAME_MAX_BYTES`] or runs past
-/// [`BLAME_TIMEOUT`]; then it is killed.
-fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
+/// Local git's exit code and stdout.
+fn bounded_git(
+    dir: &Path,
+    args: &[String],
+    timeout: Duration,
+    max_bytes: usize,
+) -> Option<(i32, String)> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -684,13 +650,13 @@ fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
         loop {
             match stdout.read(&mut chunk) {
                 Ok(0) => return Some(out),
-                Ok(n) if out.len() <= BLAME_MAX_BYTES => out.extend_from_slice(&chunk[..n]),
+                Ok(n) if out.len() <= max_bytes => out.extend_from_slice(&chunk[..n]),
                 Ok(_) => {}
                 Err(_) => return None,
             }
         }
     });
-    let deadline = Instant::now() + BLAME_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -706,12 +672,8 @@ fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
     };
     // Killed or exited, the child closed its end: the reader ends too.
     let out = reader.join().ok()??;
-    match status {
-        Some(status) if status.success() && out.len() <= BLAME_MAX_BYTES => {
-            String::from_utf8(out).ok()
-        }
-        _ => None,
-    }
+    let code = status?.code()?;
+    (out.len() <= max_bytes).then_some((code, String::from_utf8(out).ok()?))
 }
 
 /// The commits listed as the repository's shallow boundary: none for a full clone (no shallow
@@ -767,7 +729,7 @@ pub fn personal_setup(home: &Path) -> PersonalSetup {
             protected: Vec::new(),
         });
         if let Some(at) = at {
-            modified.insert(path.clone(), utc_iso(at));
+            modified.insert(path.as_str().to_owned(), utc_iso(at));
         }
     };
     let claude = home.join(".claude");
@@ -840,7 +802,7 @@ pub struct PersonalSetup {
     pub frozen: Vec<FrozenTarget>,
     /// When each pinned file last changed, as ISO 8601: a hint for the Curator that the person
     /// may have changed it after the evidence.
-    pub modified: BTreeMap<PersonalPath, String>,
+    pub modified: BTreeMap<String, String>,
 }
 
 /// A file's text and when it last changed, both of one open handle: the time is read after the
@@ -951,7 +913,7 @@ mod tests {
         let r = repos();
         let snapshot = Snapshot::take(&r.local, &RepoRef::OriginDefault).unwrap();
         assert_eq!(snapshot.pin.reference, "origin/trunk");
-        assert_eq!(snapshot.commit, r.trunk);
+        assert_eq!(snapshot.checkout.commit, r.trunk);
         assert_eq!(run(&snapshot.root, &["rev-parse", "HEAD"]), r.trunk);
         assert!(snapshot.root.join("README.md").is_file());
         assert!(!snapshot.root.join("NOTES.md").exists());
@@ -1044,12 +1006,14 @@ mod tests {
 
     /// A piece of session `id` that ran in `cwd`, of no repository yet.
     fn piece(id: &str, cwd: &Path) -> LocalPiece {
+        let session = Session {
+            id: id.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            ..Session::default()
+        };
         LocalPiece {
-            session: Session {
-                id: id.to_owned(),
-                cwd: cwd.to_string_lossy().into_owned(),
-                ..Session::default()
-            },
+            meta: session.meta(id),
+            session,
             day: Day::try_from("2026-12-01").unwrap(),
             remote: String::new(),
             canonical: None,
@@ -1146,14 +1110,23 @@ mod tests {
         let r = repos();
         let snapshot = Snapshot::take(&r.local, &RepoRef::OriginDefault).unwrap();
         let scripts: Vec<&String> = snapshot
+            .checkout
             .index
+            .checkout
             .packages
             .values()
             .flat_map(|p| &p.scripts)
             .collect();
         assert_eq!(scripts, ["check"]);
         let agents = RepoPath::parse("AGENTS.md").unwrap();
-        assert!(snapshot.index.doc_lines.contains_key(&agents));
+        assert!(
+            snapshot
+                .checkout
+                .index
+                .checkout
+                .doc_lines
+                .contains_key(&agents)
+        );
     }
 
     /// Commits `text` as `AGENTS.md` with its committer date at `date`.
@@ -1185,11 +1158,14 @@ mod tests {
     fn later_than(snapshot: &Snapshot, line: u32, evidence: &str) -> bool {
         let at = std::num::NonZeroU32::new(line).unwrap();
         let path = RepoPath::parse("AGENTS.md").unwrap();
-        let porcelain = snapshot.blame(&path, LineRange { start: at, end: at });
-        assert!(porcelain.is_some());
+        let range = nocturne_core::fit::LineRange { start: at, end: at };
+        let commit = &snapshot.checkout.commit;
+        let run = snapshot.git(nocturne_core::host_tools::blame_call(commit, &path, &range));
+        assert_eq!(run.code, Some(0));
+        let porcelain = Some(run.stdout);
         nocturne_core::later_edit::check(&nocturne_core::later_edit::BlameCheck {
             evidence_day: Day::try_from(evidence).unwrap(),
-            shallow: snapshot.shallow.clone().unwrap(),
+            shallow: snapshot.checkout.shallow.clone().unwrap(),
             blames: vec![nocturne_core::later_edit::RangeBlame { path, porcelain }],
         })
         .is_err()
@@ -1206,7 +1182,7 @@ mod tests {
         commit_at(&seed, "# Agents\nnew rule\n", "2026-03-01T23:30:00-01:00");
 
         let full = snapshot_of(&seed);
-        assert_eq!(full.shallow, Some(Vec::new()));
+        assert_eq!(full.checkout.shallow, Some(Vec::new()));
         assert!(later_than(&full, 2, "2026-03-01"));
         assert!(!later_than(&full, 2, "2026-03-02"));
         // The first commit is a root of the history, not a boundary: its date is known.
@@ -1226,7 +1202,7 @@ mod tests {
             ],
         );
         let cut = snapshot_of(&shallow);
-        assert_eq!(cut.shallow.as_ref().map(Vec::len), Some(1));
+        assert_eq!(cut.checkout.shallow.as_ref().map(Vec::len), Some(1));
         // Every line blames to the boundary commit, whose date is not the line's.
         assert!(!later_than(&cut, 2, "2026-01-01"));
     }

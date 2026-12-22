@@ -7,8 +7,19 @@
 //! It is the one updater of the program, and it does not depend on the MCP
 //! bridge.
 //!
-//! It runs two parts side by side, until the OS stops it:
+//! It runs these parts side by side, until the OS stops it:
 //!
+//! - The watch of the current Archestra ([`crate::agent::watch`]): its
+//!   manifest and the person's Nocturne proposals, about once a minute, which
+//!   the tray icon reads from the local API ([`crate::agent::api`]).
+//! - The proposals of Nocturne that wait for this computer
+//!   ([`crate::nocturne::watch_in_agent`]), applied as they come, on a
+//!   thread of its own. An update and the end of the agent wait for an
+//!   apply that is in work.
+//!
+//!   These two run only in the agent that answers the local API. A second
+//!   `archestra background` of the same user does not get it, and leaves
+//!   both to the first.
 //! - The update of the program ([`crate::update::auto_update_loop`]): it
 //!   asks Archestra for its program at the start and then about every
 //!   three minutes ([`crate::update::CHECK_INTERVAL`], with jitter), and
@@ -31,7 +42,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tracing::{error, info};
@@ -44,6 +55,21 @@ const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// The wait after the MCP bridge stopped with an error, before it starts
 /// again.
 const RESTART_DELAY: Duration = Duration::from_secs(60);
+/// How long the agent that was asked to stop lets an apply of a Nocturne
+/// proposal end: its files, and the record of it. No other apply begins
+/// meanwhile ([`crate::nocturne::Applies`]). A report that this cuts off is
+/// sent again by the next agent, which knows what was written
+/// ([`crate::nocturne::Handled`]).
+///
+/// With [`RUNTIME_END_WAIT`] it stays well below the time that a start or
+/// a stop waits for the agent that ran before: launchd takes no new job
+/// until the old process is gone, and a start tries for 6 seconds
+/// ([`crate::agent::autostart`]); an install on Linux and Windows waits 10
+/// seconds for the lock of the agent.
+const APPLY_END_WAIT: Duration = Duration::from_secs(2);
+/// How long the end of the agent waits for a thread that still asks the
+/// credential store of the system.
+const RUNTIME_END_WAIT: Duration = Duration::from_millis(500);
 
 /// The options of `archestra background`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -115,13 +141,65 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     if auto_update.is_none() {
         info!("this copy of the program is not the installed one: it does not update itself");
     }
+    // What the agent finds at the current Archestra, and its local API,
+    // where the tray icon reads it. Without the API (another agent of this
+    // user answers there) this one watches nothing: the tray icon could not
+    // read it, and one process waits for the Nocturne proposals.
+    let watch = Arc::new(crate::agent::watch::Watch::default());
+    let api_runs = match crate::agent::api::serve(&home, Arc::clone(&watch)) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "the local API of the agent does not run");
+            false
+        }
+    };
+    // The applies of Nocturne proposals. The watch of the proposals runs
+    // on a thread of its own, and tells the agent whether it waits for
+    // them: the tray icon reads that from the local API.
+    let applies = Arc::new(crate::nocturne::Applies::default());
+    if api_runs {
+        let (sees, waits, asked) = (Arc::clone(&watch), Arc::clone(&watch), Arc::clone(&watch));
+        let started = crate::nocturne::watch_in_agent(
+            &home,
+            Arc::clone(&applies),
+            crate::nocturne::AgentWatch {
+                sees_archestra: move || sees.sees_archestra(crate::agent::api::FRESH_FOR),
+                waits: move |waits_now| waits.set_waits_for_proposals(waits_now),
+                applied: move || asked.ask_again(),
+            },
+        );
+        if let Err(error) = started {
+            tracing::warn!(%error, "the agent does not wait for Nocturne proposals");
+        }
+    }
+    // A task of its own: the parts below share one, and one of them that
+    // waits (the MCP bridge reads the credential store of the system) must
+    // not hold the watch that the tray icon reads.
+    if api_runs {
+        runtime.spawn(crate::agent::watch::run(home.clone(), Arc::clone(&watch)));
+    }
     runtime.block_on(async {
+        let busy = [in_flight.as_ref(), applies.in_work()];
         tokio::select! {
-            () = update::auto_update_loop(auto_update.as_ref(), &in_flight) => {}
+            () = update::auto_update_loop(auto_update.as_ref(), &busy) => {}
             () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
             () = shutdown.wait() => info!("stopping"),
         }
+        // No apply begins from now on, and one that is in work ends first:
+        // its files are written whole.
+        applies.end();
+        let until = tokio::time::Instant::now() + APPLY_END_WAIT;
+        while applies.in_work().load(Ordering::SeqCst) > 0 {
+            if tokio::time::Instant::now() >= until {
+                tracing::warn!("an apply of a Nocturne proposal did not end in time");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     });
+    // Not a plain drop: it would wait for a thread that the credential
+    // store holds, and the agent would not end.
+    runtime.shutdown_timeout(RUNTIME_END_WAIT);
     #[cfg(any(target_os = "linux", windows))]
     drop(instance);
     Ok(ExitCode::SUCCESS)

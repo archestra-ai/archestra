@@ -361,8 +361,17 @@ mod tests {
         // A process id that no process has.
         fs::write(layout::agent_pid_path(home.path()), "999999999").expect("write");
 
-        assert_eq!(running_pid(&Place::agent(home.path())).expect("look"), None);
-        assert!(!stop_running(home.path(), Duration::from_secs(1)).expect("stop"));
+        // Each look takes the lock for a moment, and a process that another
+        // test starts in that moment holds it until its `exec`: look again
+        // for that short time.
+        let place = Place::agent(home.path());
+        let none_runs = wait_until(Duration::from_secs(10), POLL_INTERVAL, || {
+            let none = running_pid(&place).is_ok_and(|pid| pid.is_none())
+                && stop_running(home.path(), Duration::from_secs(1)).is_ok_and(|ran| !ran);
+            Ok::<_, io::Error>(none.then_some(()))
+        })
+        .expect("look");
+        assert!(none_runs.is_some(), "the id of the file is no agent");
     }
 
     /// A process that holds the lock as the MCP bridge does, and ends at

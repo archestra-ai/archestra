@@ -1,23 +1,17 @@
 //! What a run writes to its store as each stage ends: the records after mining, the insights
 //! after grouping, each scope's proposals and trajectory as the scope ends. A run cut short keeps
-//! what it finished. The run's own ids (`s0:p0`, `I001`) become the stored rows' ids here.
+//! what it finished.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nocturne_core::Audience;
-use nocturne_core::fit::Edit;
-use nocturne_core::sink::{ChangeKind, Destination};
-use serde_json::{Value, json};
-
-use crate::host::Proposal;
-use crate::local::OWNER;
 use crate::store::types::{
-    Citation, EntryRef, InsightQuote, NewInsight, NewProposal, NewRecord, NoChange, StoredProblem,
-    StoredTask,
+    EntryRef, InsightQuote, MinerState, NewInsight, NewRecord, StoredProblem, StoredTask,
 };
 use crate::store::{Store, StoreError};
 use nocturne_core::decisions::Triage;
+use nocturne_core::run::{Base, RunInsight};
+use nocturne_core::{MinerCheckpoint, PieceMeta};
 
 /// The store a run writes to, and the run's row in it.
 #[derive(Clone)]
@@ -31,10 +25,6 @@ pub(crate) struct Writer {
     target: RunStore,
     /// A mined piece's record, by the piece's index in the run.
     records: BTreeMap<usize, String>,
-    /// A cited piece's record, by its key (the session id).
-    pieces: BTreeMap<String, String>,
-    /// A stored insight's id, by the run's id (`I001`).
-    insights: BTreeMap<String, String>,
 }
 
 /// One mined piece as the writer stores it.
@@ -44,34 +34,17 @@ pub(crate) struct MinedRecord<'a> {
     pub record: &'a nocturne_core::Record,
     pub remote: &'a str,
     pub canonical: Option<&'a str>,
+    pub checkpoint: &'a MinerCheckpoint,
     pub day: String,
-    pub title: &'a str,
-    pub prompts_reviewed: u32,
-    pub friction: u32,
+    pub meta: &'a PieceMeta,
+    pub prompts_reviewed: usize,
     pub triage: Option<&'a Triage>,
     /// The hash of each prompt of the piece, by its position in the session.
     pub prompt_hashes: &'a BTreeMap<u32, String>,
 }
 
-/// One insight of the run as the writer stores it: its entries by the run's entry ids.
-pub(crate) struct RunInsight<'a> {
-    pub id: &'a str,
-    pub kind: &'a str,
-    pub what: &'a str,
-    pub description: &'a str,
-    pub quotes: &'a [nocturne_core::InsightQuote],
-    /// `s<piece index>:<entry id>`.
-    pub entries: &'a [String],
-}
-
 fn optional(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_owned())
-}
-
-/// `s3:p0` as the piece index and the entry's id in its record.
-fn split_entry(id: &str) -> Option<(usize, &str)> {
-    let (piece, entry) = id.split_once(':')?;
-    Some((piece.strip_prefix('s')?.parse().ok()?, entry))
 }
 
 impl Writer {
@@ -79,8 +52,6 @@ impl Writer {
         Self {
             target,
             records: BTreeMap::new(),
-            pieces: BTreeMap::new(),
-            insights: BTreeMap::new(),
         }
     }
 
@@ -92,222 +63,101 @@ impl Writer {
         &self.target.run_id
     }
 
-    pub fn records(&mut self, mined: &[MinedRecord<'_>]) -> Result<(), StoreError> {
-        let rows: Vec<NewRecord> = mined
-            .iter()
-            .map(|m| NewRecord {
-                session_id: m.key.to_owned(),
-                repo: m.canonical.unwrap_or(m.remote).to_owned(),
-                project: nocturne_core::project(m.remote),
-                day: m.day.clone(),
-                title: m.title.to_owned(),
-                prompts_reviewed: i64::from(m.prompts_reviewed),
-                miner_version: nocturne_core::MINER_VERSION.to_owned(),
-                tasks: m
-                    .record
-                    .tasks
-                    .iter()
-                    .map(|t| StoredTask {
-                        id: t.id.clone(),
-                        did: t.did.clone(),
-                        skill: optional(&t.skill),
-                        steps: t.steps.clone(),
-                        prompt_hashes: hashes_of(m.prompt_hashes, &t.prompts),
-                    })
-                    .collect(),
-                problems: m
-                    .record
-                    .problems
-                    .iter()
-                    .map(|p| StoredProblem {
-                        id: p.id.clone(),
-                        what: p.what.clone(),
-                        quote: optional(&p.quote),
-                        skill: optional(&p.skill),
-                        needed: optional(&p.needed),
-                        prompt_hashes: hashes_of(m.prompt_hashes, &p.prompts),
-                    })
-                    .collect(),
-                friction: i64::from(m.friction),
-                triage: m.triage.cloned(),
-            })
-            .collect();
-        let ids = self.target.store.put_records(&rows)?;
-        for (m, id) in mined.iter().zip(ids) {
-            self.records.insert(m.index, id.clone());
-            self.pieces.insert(m.key.to_owned(), id);
-        }
+    pub fn record(&mut self, m: &MinedRecord<'_>) -> Result<(), StoreError> {
+        let row = NewRecord {
+            session_id: m.key.to_owned(),
+            repo: m.canonical.unwrap_or(m.remote).to_owned(),
+            project: nocturne_core::project(m.remote),
+            day: m.day.clone(),
+            title: m.meta.title.clone(),
+            prompts_reviewed: m.prompts_reviewed as i64,
+            miner_version: nocturne_core::MINER_VERSION.to_owned(),
+            tasks: (m.record.tasks.iter())
+                .map(|t| StoredTask {
+                    id: t.id.clone(),
+                    did: t.did.clone(),
+                    skill: optional(&t.skill),
+                    steps: t.steps.clone(),
+                    prompt_hashes: hashes_of(m.prompt_hashes, &t.prompts),
+                })
+                .collect(),
+            problems: (m.record.problems.iter())
+                .map(|p| StoredProblem {
+                    id: p.id.clone(),
+                    what: p.what.clone(),
+                    quote: optional(&p.quote),
+                    skill: optional(&p.skill),
+                    needed: optional(&p.needed),
+                    prompt_hashes: hashes_of(m.prompt_hashes, &p.prompts),
+                })
+                .collect(),
+            friction: i64::from(m.meta.friction),
+            triage: m.triage.cloned(),
+            miner_state: MinerState {
+                checkpoint: m.checkpoint.clone(),
+                record: m.record.clone(),
+            },
+        };
+        let stored = self.target.store.put_records(&[row])?;
+        self.records
+            .extend(stored.into_iter().map(|id| (m.index, id)));
         Ok(())
     }
 
-    pub fn withdraw_private(&self, piece_key: &str) -> Result<(), StoreError> {
-        self.target.store.withdraw_piece(piece_key, "skipped")
+    /// The piece's record goes; with a `reason`, for good.
+    pub fn withdraw(&self, piece_key: &str, reason: Option<&str>) -> Result<(), StoreError> {
+        self.target.store.withdraw_piece(piece_key, reason)
     }
 
-    fn entry_ref(&self, id: &str) -> Option<EntryRef> {
-        let (piece, entry) = split_entry(id)?;
-        Some(EntryRef {
-            record_id: self.records.get(&piece)?.clone(),
-            entry_id: entry.to_owned(),
-        })
+    /// The stored id of the record of the piece at `index` in the run.
+    pub fn record_id(&self, index: usize) -> Option<&str> {
+        self.records.get(&index).map(String::as_str)
     }
 
-    pub fn insights(&mut self, insights: &[RunInsight<'_>]) -> Result<(), StoreError> {
+    /// Stores the insights the Grouper left, by the record entries `base` names: an earlier
+    /// insight gets only the entries this run added to it.
+    pub fn insights(&self, base: &Base, insights: &[RunInsight]) -> Result<(), StoreError> {
         let rows: Vec<NewInsight> = insights
             .iter()
             .map(|i| NewInsight {
-                what: i.what.to_owned(),
-                kind: i.kind.to_owned(),
-                description: i.description.to_owned(),
+                id: i.id.0.clone(),
+                existing: i.existing,
+                revised: i.revised,
+                what: i.what.clone(),
+                kind: name_of(&i.kind),
+                description: i.description.clone(),
                 quotes: i
                     .quotes
                     .iter()
                     .filter_map(|q| {
-                        let at = self.entry_ref(&q.entry)?;
+                        let at = base.refs.get(&q.entry)?;
                         Some(InsightQuote {
-                            record_id: at.record_id,
-                            entry_id: at.entry_id,
+                            record_id: at.record_id.clone(),
+                            entry_id: at.entry_id.clone(),
                             text: q.text.clone(),
                         })
                     })
                     .collect(),
-                entries: i.entries.iter().filter_map(|e| self.entry_ref(e)).collect(),
+                entries: if i.existing { &i.added } else { &i.entries }
+                    .iter()
+                    .filter_map(|e| base.refs.get(e))
+                    .map(|at| EntryRef {
+                        record_id: at.record_id.clone(),
+                        entry_id: at.entry_id.clone(),
+                    })
+                    .collect(),
             })
             .collect();
-        let ids = self.target.store.put_insights(&self.target.run_id, &rows)?;
-        for (i, id) in insights.iter().zip(ids) {
-            self.insights.insert(i.id.to_owned(), id);
-        }
-        Ok(())
-    }
-
-    /// The stored id of a run's insight, or the run's id when it was not stored.
-    pub fn insight_id(&self, run_id: &str) -> String {
-        self.insights
-            .get(run_id)
-            .cloned()
-            .unwrap_or_else(|| run_id.to_owned())
-    }
-
-    pub fn proposals(&self, proposals: &[Proposal]) -> Result<(), StoreError> {
-        let rows: Vec<NewProposal> = proposals.iter().map(|p| self.proposal(p)).collect();
-        self.target
-            .store
-            .put_proposals(&self.target.run_id, &rows)
-            .map(drop)
-    }
-
-    fn proposal(&self, p: &Proposal) -> NewProposal {
-        let r = &p.routed;
-        NewProposal {
-            change_kind: change_name(r.change).to_owned(),
-            scope: audience_name(r.audience).to_owned(),
-            repo: r.canonical_repo.as_ref().map(|c| c.as_str().to_owned()),
-            target: r.destination.target(),
-            body: body_of(p),
-            sessions_n: i64::try_from(r.support.supporting).unwrap_or(i64::MAX),
-            sessions_m: i64::try_from(r.support.eligible).unwrap_or(i64::MAX),
-            citations: r
-                .citations
-                .iter()
-                .map(|c| Citation {
-                    piece_key: c.piece_key.0.clone(),
-                    user_id: c.owner.0.clone(),
-                    canonical_repo: c.canonical_repo.as_ref().map(|r| r.as_str().to_owned()),
-                    day: c.day.to_string(),
-                    record_id: self.pieces.get(&c.piece_key.0).cloned(),
-                })
-                .collect(),
-            fingerprint: r.fingerprint.0.clone(),
-            intent_key: r.intent_key.0.clone(),
-            insight_ids: r
-                .insight_ids
-                .iter()
-                .filter_map(|i| self.insights.get(&i.0).cloned())
-                .collect(),
-        }
-    }
-
-    pub fn no_change(&self, run_insight: &str, why: &NoChange) -> Result<(), StoreError> {
-        match self.insights.get(run_insight) {
-            Some(id) => self.target.store.set_no_change(id, why),
-            None => Ok(()),
-        }
+        self.target.store.put_insights(&self.target.run_id, &rows)
     }
 }
 
-/// The scope key a trajectory is stored under: `repo:<host/owner/repo>` or `personal:<owner>`.
-pub(crate) fn scope_key(repo: Option<&nocturne_core::CanonicalRepo>) -> String {
-    repo.map_or_else(
-        || format!("personal:{OWNER}"),
-        |r| format!("repo:{}", r.as_str()),
-    )
-}
-
-pub(crate) fn change_name(change: ChangeKind) -> &'static str {
-    match change {
-        ChangeKind::Rule => "rule",
-        ChangeKind::SkillEdit => "skill_edit",
-        ChangeKind::NewSkill => "new_skill",
-        ChangeKind::Setup => "setup",
-        ChangeKind::Handoff => "handoff",
+/// How serde names a unit variant: a stored column's value.
+pub(crate) fn name_of(value: &impl serde::Serialize) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        other => unreachable!("only a unit variant has a name: {other:?}"),
     }
-}
-
-fn audience_name(audience: Audience) -> &'static str {
-    match audience {
-        Audience::Personal => "personal",
-        Audience::Team => "team",
-    }
-}
-
-/// The file a destination is; none for a handoff's scope.
-fn path_of(destination: &Destination) -> Option<String> {
-    match destination {
-        Destination::Repo { path, .. } => Some(path.as_str().to_owned()),
-        Destination::Personal { path, .. } => Some(path.as_str().to_owned()),
-        Destination::RepoScope { .. } | Destination::PersonalScope { .. } => None,
-    }
-}
-
-fn edit_of(edit: &Edit) -> Value {
-    match edit {
-        Edit::Append { text } => json!({"old": "", "new": text}),
-        Edit::Replace { anchor, with } => json!({"old": anchor, "new": with}),
-    }
-}
-
-/// `NocturneProposalBodySchema`, as the cloud's publish step writes it.
-fn body_of(p: &Proposal) -> Value {
-    let r = &p.routed;
-    let mut body = json!({
-        "rationale": r.rationale,
-        "to": {
-            "scope": audience_name(r.audience),
-            "path": path_of(&r.destination),
-            "destination": r.destination.to_string(),
-        },
-        "edits": r.edits.iter().map(edit_of).collect::<Vec<_>>(),
-        "additional_files": r.additional_files.iter().map(|f| json!({
-            "path": f.destination.target(),
-            "destination": f.destination.to_string(),
-            "edits": f.edits.iter().map(edit_of).collect::<Vec<_>>(),
-            "fit": f.fit,
-        })).collect::<Vec<_>>(),
-        "grounding": r.grounding,
-        "weight": r.weight.value(),
-        "budget_tokens": r.budget_tokens,
-        "fit": r.fit,
-        "handoff": r.handoff,
-        "new_skill": (r.change == ChangeKind::NewSkill).then(|| json!({
-            "name": r.skill,
-            "references": r.references,
-        })),
-    });
-    if let (Some(score), Value::Object(body)) = (&p.decision_score, &mut body) {
-        body.insert("decision_score".into(), json!(score));
-    }
-    body
 }
 
 /// The hashes of the prompts at `positions`, sorted; empty unless each is known, so an entry
@@ -318,17 +168,4 @@ pub(crate) fn hashes_of(hashes: &BTreeMap<u32, String>, positions: &[u32]) -> Ve
     found
         .map(|f| f.into_iter().cloned().collect())
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_entry_id_names_its_piece_and_its_id_in_the_record() {
-        assert_eq!(split_entry("s12:p3"), Some((12, "p3")));
-        for bad in ["12:p3", "s:p3", "sx:p3", "p3"] {
-            assert_eq!(split_entry(bad), None, "{bad}");
-        }
-    }
 }

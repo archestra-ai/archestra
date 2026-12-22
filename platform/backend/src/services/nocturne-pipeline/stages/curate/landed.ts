@@ -8,6 +8,7 @@ import {
   nocturnePullRequestSink,
   pullRequestMergedAtOf,
 } from "@/services/nocturne-pull-request-sink";
+import { nocturneCore } from "../../core";
 import type { LandedProposal, ScopeProgress } from "./progress";
 
 /**
@@ -63,7 +64,7 @@ export async function landedProposals(params: {
           change: row.changeKind,
           path: row.body.to.path,
           merged_at: at,
-          rationale_excerpt: excerpt(row.body.rationale),
+          rationale_excerpt: nocturneCore.excerpt(row.body.rationale),
         },
         proposalId,
         recordIds: row.recordIds,
@@ -102,18 +103,7 @@ export async function standingLanded(
   });
 }
 
-/** A rationale as a brief quotes it: one line, cut short. */
-export function excerpt(text: string): string {
-  // By code point, so a cut never splits a surrogate pair.
-  const flat = [...text.replace(/\s+/g, " ").trim()];
-  return flat.length <= EXCERPT_CHARS
-    ? flat.join("")
-    : `${flat.slice(0, EXCERPT_CHARS - 1).join("")}…`;
-}
-
 // === internal ===
-
-const EXCERPT_CHARS = 300;
 
 async function doneOfScope(params: {
   organizationId: string;

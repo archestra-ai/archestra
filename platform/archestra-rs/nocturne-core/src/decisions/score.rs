@@ -102,7 +102,7 @@ pub struct ScoreAsk {
     pub state: ScoreState,
 }
 
-/// The call that scores `routed`; `insights` holds those it cites (others are ignored, a missing
+/// The call that scores `routed`; `insights` holds the run's (those it does not cite are ignored, a missing
 /// one is left out).
 pub fn score_ask(routed: &Routed, insights: &[CitedInsight]) -> ScoreAsk {
     let cut = |text: String| head_chars(&text, SCORE_MAX_FIELD_CHARS).to_owned();

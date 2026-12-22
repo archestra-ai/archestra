@@ -11,8 +11,8 @@ import { errorName } from "../../nocturne-run-support";
 import { nocturneDecisionSpec, nocturneCore } from "../core";
 import type { RunContext } from "../run/context";
 import { pool, sharedLimit } from "../run/pool";
-import type { CuratorStage, RunInsight } from "../run/state";
-import type { RoutedProposal } from "./publish";
+import type { CuratorStage } from "../run/state";
+import type { ScopeProgress } from "./curate/progress";
 
 /**
  * Scores the proposals the Curator's scopes routed, each scope's before it
@@ -27,9 +27,8 @@ export function proposalScorer(params: {
   state: CuratorStage;
   /** Keeps the state, after every write asked for before. */
   save: () => Promise<void>;
-}): (proposals: RoutedProposal[], signal: AbortSignal) => Promise<void> {
+}): (scope: ScopeProgress, signal: AbortSignal) => Promise<void> {
   const { run, state, save } = params;
-  const insights = new Map(state.insights.map((i) => [i.id, i]));
   const limit = nocturneDecisionSpec().score_concurrency;
   const turn = sharedLimit(limit);
   // Read once, when a scope first has a proposal to score.
@@ -46,7 +45,8 @@ export function proposalScorer(params: {
       client: decisions.kind === "enabled" ? decisions.client : null,
     };
   };
-  return async (proposals, signal) => {
+  return async (scope, signal) => {
+    const proposals = routedProposals(scope);
     if (proposals.length === 0) return;
     opened ??= open();
     const { scores, client } = await opened;
@@ -61,7 +61,9 @@ export function proposalScorer(params: {
           const answer = await scoreOne({
             client,
             routed,
-            insights,
+            insights: state.insights.filter(({ id }) =>
+              routed.insight_ids.includes(id),
+            ),
             run,
             signal: itemSignal,
           });
@@ -82,28 +84,26 @@ type Scoring = {
   client: NocturneDecisionClient | null;
 };
 
+/**
+ * The proposals the scope routed, keyed by the scope and the call that
+ * submitted it: the key the core publishes its score by.
+ */
+function routedProposals({ key, receipts }: ScopeProgress) {
+  return receipts.flatMap((receipt) =>
+    receipt.tool === "submit_proposal" && receipt.routed
+      ? [{ key: `${key}:${receipt.callId}`, routed: receipt.routed }]
+      : [],
+  );
+}
+
 async function scoreOne(params: {
   client: NocturneDecisionClient;
   routed: Wire.Routed;
-  insights: ReadonlyMap<string, RunInsight>;
+  insights: Wire.CitedInsight[];
   run: RunContext;
   signal: AbortSignal;
 }): Promise<NocturneDecisionScore | null> {
-  const { client, routed } = params;
-  // Only the insights it cites, and only what a score reads of them.
-  const insights = routed.insight_ids.flatMap((id) => {
-    const insight = params.insights.get(id);
-    return insight
-      ? [
-          {
-            id,
-            kind: insight.kind,
-            what: insight.what,
-            description: insight.description,
-          },
-        ]
-      : [];
-  });
+  const { client, routed, insights } = params;
   let ask: Wire.ScoreAsk;
   try {
     ask = nocturneCore.scoreAsk({ routed, insights });

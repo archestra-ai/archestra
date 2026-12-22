@@ -1010,9 +1010,13 @@ pub fn jittered(wait: Duration, chance: f64) -> Duration {
 
 /// Checks for a new program now and then about each `interval`, and installs it
 /// when Archestra allows it. It does not return. With no `auto_update` it
-/// does nothing. `in_flight`: the tool calls of the MCP bridge that are in
-/// work; an update waits for none.
-pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &AtomicUsize) {
+/// does nothing. `busy`: the counts of the work that an install would cut
+/// off, as the tool calls of the MCP bridge that are in work and an apply
+/// of a Nocturne proposal. An update waits until all are zero before its
+/// download. It does not wait again before its install: the lock of the
+/// update is held then, and the agent that the install stops lets an apply
+/// end ([`crate::background`]).
+pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, busy: &[&AtomicUsize]) {
     let Some(auto_update) = auto_update else {
         return std::future::pending().await;
     };
@@ -1024,7 +1028,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                 // schedule, in this run: no new start is needed.
                 let wanted = update.auto && try_due(home, &update.sha256, auto_update.retry_waits);
                 if wanted {
-                    wait_until_idle(in_flight).await;
+                    wait_until_idle(busy).await;
                     match UpdateLock::try_acquire(home) {
                         // The tray icon or `archestra update` updates now.
                         Ok(None) => info!("another update is in work"),
@@ -1116,9 +1120,11 @@ pub fn trusted_source(home: &Path, base_url: &str) -> bool {
             .is_some_and(|context| context.is_linked(home) && same(&context.base_url))
 }
 
-async fn wait_until_idle(in_flight: &AtomicUsize) {
+async fn wait_until_idle(busy: &[&AtomicUsize]) {
     let deadline = tokio::time::Instant::now() + IDLE_WAIT_MAX;
-    while in_flight.load(Ordering::Relaxed) > 0 && tokio::time::Instant::now() < deadline {
+    while busy.iter().any(|count| count.load(Ordering::Relaxed) > 0)
+        && tokio::time::Instant::now() < deadline
+    {
         tokio::time::sleep(IDLE_CHECK_INTERVAL).await;
     }
 }
@@ -1782,11 +1788,15 @@ mod tests {
                 .is_none()
         );
         drop(first);
-        assert!(
-            UpdateLock::try_acquire(home.path())
-                .expect("lock")
-                .is_some()
-        );
+        // A process that another test starts just now holds the lock until
+        // its `exec`: try for that short time.
+        let again = crate::bridge::wait::wait_until(
+            Duration::from_secs(10),
+            Duration::from_millis(20),
+            || UpdateLock::try_acquire(home.path()),
+        )
+        .expect("lock");
+        assert!(again.is_some());
     }
 
     #[test]

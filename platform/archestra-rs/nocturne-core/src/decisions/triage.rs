@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Answers, DecisionCost, DecisionProvider, Questions, exceeds_chars, noul};
-use crate::sha256_hex;
+use crate::{MinerOutcome, NextIds, Record, SkipReason, sha256_hex};
 
 /// Bumped whenever a triage question or the way its answers are read changes.
 pub const TRIAGE_SPEC_VERSION: &str = "nocturne-triage/1";
@@ -153,24 +153,26 @@ pub struct Triage {
     pub cost: Option<DecisionCost>,
 }
 
-/// What the triage decides for one review of a piece:
-/// - `private`: skipped as the Miner skips a private piece; nothing of it is kept.
-/// - `low_signal`: no Miner call; the piece gets an empty record, still part of the corpus.
-/// - `mine`: the Miner reviews it, as without triage.
-///
-/// `asked` is false when a kept triage was the answer again, so it need not be saved again.
+/// What the triage decides for one review of a piece.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub enum PieceTriage {
-    Private,
-    LowSignal { triage: Triage, asked: bool },
+    /// No Miner call: the piece ends as if the Miner had answered `outcome`. A private one is
+    /// skipped and keeps no triage; one of low signal gets an empty record, still part of the
+    /// corpus.
+    Settled {
+        outcome: MinerOutcome,
+        triage: Option<Triage>,
+    },
+    /// The Miner reviews it, as without triage. `asked` is false when a kept triage was the
+    /// answer again, so it need not be saved again.
     Mine { triage: Triage, asked: bool },
 }
 
 /// A piece to triage: `rendered` is the Miner's user prompt for it. `kept` is the triage of an
-/// earlier review, if any. With `may_leave_empty` false (the piece has findings an empty record
-/// would erase), low signal mines too.
+/// earlier review, if any. `empty` is where an empty record of it goes on numbering; with none (the
+/// piece has findings an empty record would erase), low signal mines too.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TriageRequest {
@@ -179,7 +181,7 @@ pub struct TriageRequest {
     pub render_version: String,
     pub rendered: String,
     pub kept: Option<Triage>,
-    pub may_leave_empty: bool,
+    pub empty: Option<NextIds>,
 }
 
 /// Whether a triage needs a call: decided without one (a kept triage of the same identity, or a
@@ -208,7 +210,7 @@ pub fn plan_triage(request: TriageRequest) -> TriagePlan {
         content_hash: sha256_hex(request.rendered.as_bytes()),
     };
     let decided = |triage, asked| TriagePlan::Decided {
-        piece: settle(triage, asked, request.may_leave_empty),
+        piece: settle(triage, asked, request.empty),
     };
     match request.kept {
         Some(kept) if kept.identity == identity => decided(kept, false),
@@ -248,7 +250,7 @@ pub enum TriageAnswer {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TriageSettle {
     pub identity: TriageIdentity,
-    pub may_leave_empty: bool,
+    pub empty: Option<NextIds>,
     pub answer: TriageAnswer,
 }
 
@@ -257,7 +259,7 @@ pub struct TriageSettle {
 pub fn settle_triage(request: TriageSettle) -> PieceTriage {
     let TriageSettle {
         identity,
-        may_leave_empty,
+        empty,
         answer,
     } = request;
     let unanswered = |identity, call| Triage {
@@ -269,7 +271,7 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
     let (answers, cost) = match answer {
         TriageAnswer::Answered { answers, cost } => (answers, cost),
         TriageAnswer::Unanswered(call) => {
-            return settle(unanswered(identity, call), true, may_leave_empty);
+            return settle(unanswered(identity, call), true, empty);
         }
     };
     let (Some(friction), Some(chore), Some(sensitive)) = (
@@ -280,7 +282,7 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
         return settle(
             unanswered(identity, UnansweredCall::invalid_response()),
             true,
-            may_leave_empty,
+            empty,
         );
     };
     let probabilities = TriageProbabilities {
@@ -289,7 +291,12 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
         sensitive,
     };
     let outcome = match triage_verdict(probabilities, identity.skip_threshold) {
-        TriageVerdict::Private => return PieceTriage::Private,
+        TriageVerdict::Private => {
+            return PieceTriage::Settled {
+                outcome: MinerOutcome::Skip(SkipReason::Private),
+                triage: None,
+            };
+        }
         TriageVerdict::LowSignal => TriageOutcome::LowSignal,
         TriageVerdict::Mine => TriageOutcome::Mine,
     };
@@ -299,20 +306,26 @@ pub fn settle_triage(request: TriageSettle) -> PieceTriage {
         probabilities: Some(probabilities),
         cost: Some(cost),
     };
-    settle(triage, true, may_leave_empty)
+    settle(triage, true, empty)
 }
 
-fn settle(triage: Triage, asked: bool, may_leave_empty: bool) -> PieceTriage {
-    match triage.outcome {
-        TriageOutcome::LowSignal if may_leave_empty => PieceTriage::LowSignal { triage, asked },
-        TriageOutcome::LowSignal => PieceTriage::Mine {
+fn settle(triage: Triage, asked: bool, empty: Option<NextIds>) -> PieceTriage {
+    match (&triage.outcome, empty) {
+        (TriageOutcome::LowSignal, Some(next_ids)) => PieceTriage::Settled {
+            outcome: MinerOutcome::Record(Record {
+                next_ids,
+                ..Record::default()
+            }),
+            triage: Some(triage),
+        },
+        (TriageOutcome::LowSignal, None) => PieceTriage::Mine {
             triage: Triage {
                 outcome: TriageOutcome::Mine,
                 ..triage
             },
             asked,
         },
-        TriageOutcome::Mine | TriageOutcome::Oversized | TriageOutcome::Unanswered(_) => {
+        (TriageOutcome::Mine | TriageOutcome::Oversized | TriageOutcome::Unanswered(_), _) => {
             PieceTriage::Mine { triage, asked }
         }
     }
@@ -323,14 +336,30 @@ mod tests {
     use super::super::Answer;
     use super::*;
 
-    fn request(rendered: &str, may_leave_empty: bool) -> TriageRequest {
+    /// Where an empty record goes on numbering.
+    const EMPTY: Option<NextIds> = Some(NextIds {
+        task: 3,
+        problem: 1,
+    });
+
+    fn low_signal(triage: Triage) -> PieceTriage {
+        PieceTriage::Settled {
+            outcome: MinerOutcome::Record(Record {
+                next_ids: EMPTY.unwrap(),
+                ..Record::default()
+            }),
+            triage: Some(triage),
+        }
+    }
+
+    fn request(rendered: &str, empty: Option<NextIds>) -> TriageRequest {
         TriageRequest {
             provider: DecisionProvider::Jev,
             model: "jev-1.16.0".into(),
             render_version: "r1".into(),
             rendered: rendered.into(),
             kept: None,
-            may_leave_empty,
+            empty,
         }
     }
 
@@ -369,12 +398,22 @@ mod tests {
         }
     }
 
-    fn settled(may_leave_empty: bool, answer: TriageAnswer) -> PieceTriage {
+    fn settled(empty: Option<NextIds>, answer: TriageAnswer) -> PieceTriage {
         settle_triage(TriageSettle {
-            identity: identity_of(plan_triage(request("user: hi", may_leave_empty))),
-            may_leave_empty,
+            identity: identity_of(plan_triage(request("user: hi", empty))),
+            empty,
             answer,
         })
+    }
+
+    fn low_signal_triage() -> Triage {
+        match settled(EMPTY, answered(0.1, 0.1, 0.0)) {
+            PieceTriage::Settled {
+                triage: Some(triage),
+                ..
+            } => triage,
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -393,18 +432,21 @@ mod tests {
             };
             assert_eq!(triage_verdict(p, 0.25), verdict, "{p:?}");
         }
-        assert_eq!(settled(true, answered(0.0, 0.0, 0.9)), PieceTriage::Private);
+        assert_eq!(
+            settled(EMPTY, answered(0.0, 0.0, 0.9)),
+            PieceTriage::Settled {
+                outcome: MinerOutcome::Skip(SkipReason::Private),
+                triage: None,
+            }
+        );
     }
 
     #[test]
     fn low_signal_mines_when_the_piece_may_not_be_left_empty() {
-        let PieceTriage::LowSignal { triage, asked } = settled(true, answered(0.1, 0.1, 0.0))
-        else {
-            panic!("low signal");
-        };
-        assert!(asked);
+        let triage = low_signal_triage();
         assert_eq!(triage.cost.map(|c| c.latency_ms), Some(5));
-        let PieceTriage::Mine { triage, .. } = settled(false, answered(0.1, 0.1, 0.0)) else {
+        assert_eq!(settled(EMPTY, answered(0.1, 0.1, 0.0)), low_signal(triage));
+        let PieceTriage::Mine { triage, .. } = settled(None, answered(0.1, 0.1, 0.0)) else {
             panic!("mined");
         };
         assert_eq!(triage.outcome, TriageOutcome::Mine);
@@ -418,7 +460,7 @@ mod tests {
             status: Some(404),
             detail: Some("No such model".into()),
         };
-        let failed = settled(true, TriageAnswer::Unanswered(call.clone()));
+        let failed = settled(EMPTY, TriageAnswer::Unanswered(call.clone()));
         let PieceTriage::Mine { triage, .. } = failed else {
             panic!("{failed:?}");
         };
@@ -442,7 +484,7 @@ mod tests {
                 cost_usd: None,
             },
         };
-        let PieceTriage::Mine { triage, .. } = settled(true, partial) else {
+        let PieceTriage::Mine { triage, .. } = settled(EMPTY, partial) else {
             panic!("mined");
         };
         assert_eq!(triage.probabilities, None);
@@ -451,8 +493,8 @@ mod tests {
     #[test]
     fn a_text_past_the_limit_is_mined_unasked() {
         let at_limit = "ł".repeat(TRIAGE_MAX_CHARS);
-        identity_of(plan_triage(request(&at_limit, true)));
-        let past = plan_triage(request(&format!("{at_limit}x"), true));
+        identity_of(plan_triage(request(&at_limit, EMPTY)));
+        let past = plan_triage(request(&format!("{at_limit}x"), EMPTY));
         let TriagePlan::Decided {
             piece: PieceTriage::Mine { triage, asked },
         } = past
@@ -465,26 +507,20 @@ mod tests {
 
     #[test]
     fn a_kept_triage_of_the_same_identity_is_reused_and_another_asks_again() {
-        let PieceTriage::LowSignal { triage: kept, .. } = settled(true, answered(0.1, 0.1, 0.0))
-        else {
-            panic!("low signal");
-        };
+        let kept = low_signal_triage();
         let again = TriageRequest {
             kept: Some(kept.clone()),
-            ..request("user: hi", true)
+            ..request("user: hi", EMPTY)
         };
         assert_eq!(
             plan_triage(again.clone()),
             TriagePlan::Decided {
-                piece: PieceTriage::LowSignal {
-                    triage: kept.clone(),
-                    asked: false
-                }
+                piece: low_signal(kept)
             }
         );
         // A kept low signal still may not erase findings.
         let full = plan_triage(TriageRequest {
-            may_leave_empty: false,
+            empty: None,
             ..again.clone()
         });
         assert!(matches!(
@@ -502,9 +538,7 @@ mod tests {
 
     #[test]
     fn a_triage_reads_as_the_cloud_stores_it() {
-        let PieceTriage::LowSignal { triage, .. } = settled(true, answered(0.1, 0.1, 0.0)) else {
-            panic!("low signal");
-        };
+        let triage = low_signal_triage();
         let stored = serde_json::to_value(&triage).unwrap();
         assert_eq!(stored["specVersion"], TRIAGE_SPEC_VERSION);
         assert_eq!(stored["outcome"], serde_json::json!({"kind": "low_signal"}));

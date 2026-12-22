@@ -201,7 +201,6 @@ class NocturneRecordModel {
       select r.session_id as "pieceKey", r.user_id as "userId", r.day::text as day,
         ${canonicalRepoSql(sql`r.repo`)} as "canonicalRepo",
         false as skipped,
-        jsonb_array_length(r.problems) = 0 as "taskOnly",
         r.friction,
         array(
           select distinct entry ->> 'skill'
@@ -220,7 +219,7 @@ class NocturneRecordModel {
         })}
       union all
       select p.key, cs.user_id, (cs.ended_at at time zone 'UTC')::date::text,
-        ${canonicalRepoSql(sql`cs.repo`)}, true, false, 0, '{}'::text[]
+        ${canonicalRepoSql(sql`cs.repo`)}, true, 0, '{}'::text[]
       from coding_sessions cs
       cross join lateral jsonb_each(
         case when jsonb_typeof(cs.miner_state -> 'pieces') = 'object'
@@ -250,8 +249,6 @@ export type NocturneCorpusPiece = {
   canonicalRepo: CanonicalRepo | null;
   /** Skipped as private: counted in no denominator. */
   skipped: boolean;
-  /** Tasks but no problems: still part of the work done. */
-  taskOnly: boolean;
   /** `tool_errors + 2 * interruptions`; 0 for a skipped piece. */
   friction: number;
   /** The skills its tasks and problems name, each once. */

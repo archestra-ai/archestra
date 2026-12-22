@@ -75,6 +75,7 @@ import {
   // SPDX-SnippetEnd
 } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
+// SPDX-SnippetEnd
 import {
   AgentIdentityBindingModel,
   AgentModel,
@@ -85,11 +86,13 @@ import {
   McpServerModel,
   McpToolCallModel,
   PlaywrightRuntimeModel,
+  ServiceAccountModel,
   TeamModel,
   ToolModel,
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
+import { driveReadGuard } from "@/openappa/google-workspace";
 import {
   discoverOAuthEndpoints,
   refreshOAuthToken,
@@ -148,12 +151,20 @@ import {
   waitForMcpServerWake,
 } from "@/services/mcp-server-wake.ee";
 // SPDX-SnippetEnd
+import {
+  resolveCallerReplicaId,
+  SharedEnvironmentReplicaUnavailableError,
+} from "@/services/mcp-shared-environment-replicas";
 import { mcpToolListChangedSync } from "@/services/mcp-tools-list-changed";
 import {
   classifyThrownRefreshError,
   type OAuthRefreshOutcome,
   refreshFailureToServerFields,
 } from "@/services/oauth-refresh-classification";
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+import { resolveDelegatedUserId } from "@/services/service-account-delegation";
 import { workloadGrantMcpAuth } from "@/services/workload-grant/workload-grant-mcp-auth";
 import type {
   Tool as CatalogTool,
@@ -474,7 +485,11 @@ export type TargetInstallCaller = InstallCallerContext &
   Partial<
     Pick<
       TokenAuthContext,
-      "tokenId" | "isOrganizationToken" | "isExternalIdp" | "oauthClientId"
+      | "tokenId"
+      | "isOrganizationToken"
+      | "isExternalIdp"
+      | "oauthClientId"
+      | "organizationId"
     >
   >;
 
@@ -497,7 +512,8 @@ export type TargetInstallRefusal =
   | "missing_token_auth"
   | "missing_catalog_id"
   | "organization_token"
-  | "no_install";
+  | "no_install"
+  | "environment_replica_unavailable";
 
 /**
  * Identity fields attached to every persisted tool call and returned result:
@@ -564,9 +580,14 @@ export type UpstreamHttpCall = (params: {
   toolName: string;
   /** Stable for one installation of one catalog item. */
   installKey: string;
-  /** Which environment's egress policy governs addresses the server names. */
+  /**
+   * Whose egress policies govern addresses the server names: the server's own
+   * environment and, for a caller that reaches it through a share, the
+   * caller's environment as well.
+   */
   networkPolicyScope: {
     environmentId: string | null;
+    callerEnvironmentId: string | null;
     organizationId: string | null | undefined;
   };
   /** Bounded by the tool-call timeout and the caller's abort signal. */
@@ -751,6 +772,68 @@ class McpClient {
     Promise<Record<string, unknown>>
   >();
 
+  /**
+   * The caller's environment when it reaches this remote server through a
+   * share, and null when it is in the server's own environment or the server
+   * is not a shared remote one. Costs nothing for a server that is not shared.
+   */
+  private async sharedCallerEnvironmentId(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+  }): Promise<string | null> {
+    const { catalogItem, owner } = params;
+    if (
+      catalogItem.serverType !== "remote" ||
+      catalogItem.sharedEnvironmentIds.length === 0
+    )
+      return null;
+    const callerEnvironmentId = await this.ownerEnvironmentId(owner);
+    return callerEnvironmentId !== null &&
+      catalogItem.sharedEnvironmentIds.includes(callerEnvironmentId)
+      ? callerEnvironmentId
+      : null;
+  }
+
+  /**
+   * Network-policy gate for a remote server reached from an environment it is
+   * shared with. The transport check holds every connection to the server's
+   * home environment's policy; a caller in a shared environment is held to
+   * its own environment's policy as well, each time the backend connects for
+   * it (a tool call, a resource read, a resource or prompt listing), so
+   * sharing a server never opens a host that environment blocks, also when
+   * the policy is tightened after the server was shared. Returns the refusal,
+   * or null.
+   *
+   * A self-hosted server's egress is its home namespace's NetworkPolicy and
+   * nothing here: the pod, not the backend, makes its outbound connections.
+   */
+  private async sharedEnvironmentEgressRefusal(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "serverUrl" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+    organizationId: string | null | undefined;
+  }): Promise<string | null> {
+    const { catalogItem, owner, organizationId } = params;
+    if (!organizationId) return null;
+    const callerEnvironmentId = await this.sharedCallerEnvironmentId({
+      catalogItem,
+      owner,
+    });
+    if (callerEnvironmentId === null) return null;
+    const verdict = await evaluateRemoteServerUrlAgainstNetworkPolicy({
+      serverType: "remote",
+      serverUrl: catalogItem.serverUrl,
+      environmentId: callerEnvironmentId,
+      organizationId,
+    });
+    return verdict.allowed ? null : verdict.message;
+  }
+
   /** Close an agent's Environment-bound Playwright session. */
   async closeAgentSession(params: {
     catalogId: string;
@@ -887,6 +970,23 @@ class McpClient {
         owner,
         error: "Playwright requires an authenticated caller identity",
         mcpServerName: catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner,
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) {
+      return this.createErrorResult({
+        toolCall,
+        owner,
+        error: sharedEnvironmentRefusal,
+        mcpServerName: tool.catalogName || catalogItem.name,
         authInfo,
         encryptedChatContent,
         startedAt,
@@ -1192,6 +1292,53 @@ class McpClient {
       const { secrets, secretId, serverState, oauthRefreshErrorRecorded } =
         secretsResult;
 
+      // SPDX-SnippetBegin
+      // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+      // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+      const driveRefusal = () =>
+        this.createErrorResult({
+          toolCall,
+          owner,
+          authInfo,
+          mcpServerName,
+          encryptedChatContent,
+          startedAt,
+          error:
+            "Google Drive needs a private read with your verified personal connection. Check your connection and try again.",
+        });
+      let checkDrive: Awaited<ReturnType<typeof driveReadGuard>>;
+      try {
+        checkDrive = await driveReadGuard(
+          catalogItem,
+          secrets.openappaDrive,
+          owner.type === "agent" &&
+            tokenAuth?.userId &&
+            tokenAuth.llmSessionId &&
+            tokenAuth.llmToolCallId &&
+            tokenAuth.organizationId === catalogItem.organizationId &&
+            !tokenAuth.serviceAccountId &&
+            !tokenAuth.teamId &&
+            !tokenAuth.isOrganizationToken &&
+            !tokenAuth.oauthClientId &&
+            !enterpriseTransportCredential &&
+            !upstreamHttp &&
+            !getSyntheticResourceToolUri(tool.meta)
+            ? {
+                userId: tokenAuth.userId,
+                serverId: targetMcpServerId,
+                sessionId: tokenAuth.llmSessionId,
+                callId: tokenAuth.llmToolCallId,
+                external: tokenAuth.source === "api",
+                toolName: toolCall.name,
+                arguments: toolCall.arguments,
+              }
+            : undefined,
+        );
+      } catch {
+        return driveRefusal();
+      }
+      // SPDX-SnippetEnd
+
       // A call that succeeds with the current credential disproves a recorded
       // refresh failure (e.g. a proactive refresh failed but the existing
       // token still works): the connection demonstrably operates, so the
@@ -1388,6 +1535,10 @@ class McpClient {
               installKey: `${catalogItem.id}:${targetMcpServerId}`,
               networkPolicyScope: {
                 environmentId: catalogItem.environmentId,
+                callerEnvironmentId: await this.sharedCallerEnvironmentId({
+                  catalogItem,
+                  owner,
+                }),
                 organizationId:
                   catalogItem.organizationId ?? tokenAuth?.organizationId,
               },
@@ -1518,6 +1669,21 @@ class McpClient {
             ),
           );
 
+          // SPDX-SnippetBegin
+          // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+          // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+          // Verify the transport that won the pool lookup, not the candidate
+          // built from cached secrets. A retry can have a different bearer.
+          if (checkDrive) {
+            const target =
+              client.transport instanceof UpstreamHttpTransport
+                ? client.transport.httpTarget
+                : undefined;
+            if (!(await checkDrive(target, targetToolName).catch(() => false)))
+              return await driveRefusal();
+          }
+          // SPDX-SnippetEnd
+
           // A detached task answers its client immediately, so the
           // synchronous patience window no longer applies — the task TTL
           // does. Without this, a task outliving the sync timeout dies at
@@ -1551,6 +1717,7 @@ class McpClient {
                       ? client.transport.httpTarget
                       : undefined;
                   if (
+                    checkDrive ||
                     !elicitationHandler ||
                     !httpTarget ||
                     !isMissingElicitationCapability(error)
@@ -2867,6 +3034,12 @@ class McpClient {
       }).then((error) => ({ error }));
 
     switch (resolution.refusal) {
+      case "environment_replica_unavailable":
+        return refuse(
+          new SharedEnvironmentReplicaUnavailableError(
+            tool.catalogName || catalogItem.name,
+          ).message,
+        );
       case "browser_runtime_unavailable":
         return refuse(
           "The browser runtime is not available for this Environment.",
@@ -2929,7 +3102,42 @@ class McpClient {
    * installation qualifies; {@link determineTargetMcpServerIdForCatalogItem}
    * turns it into the recorded error result.
    */
-  private async resolveTargetInstall({
+  private async resolveTargetInstall(
+    params: Parameters<McpClient["resolveHomeTargetInstall"]>[0],
+  ): Promise<TargetInstall | { refusal: TargetInstallRefusal }> {
+    const resolution = await this.resolveHomeTargetInstall(params);
+    if ("refusal" in resolution) return resolution;
+    // A self-hosted server shared into the caller's environment runs a copy
+    // there: the call goes to that copy, under that environment's rules. The
+    // install stays the identity the call ran as.
+    try {
+      const replicaId = await resolveCallerReplicaId({
+        catalogItem: params.catalogItem,
+        mcpServerId: resolution.targetMcpServerId,
+        callerEnvironmentId: await this.ownerEnvironmentId(params.owner),
+      });
+      return replicaId
+        ? { ...resolution, targetMcpServerId: replicaId }
+        : resolution;
+    } catch (error) {
+      if (error instanceof SharedEnvironmentReplicaUnavailableError) {
+        return { refusal: "environment_replica_unavailable" };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The environment of the agent or app a call is made for. Null for the
+   * Default environment.
+   */
+  private async ownerEnvironmentId(owner: ToolOwner): Promise<string | null> {
+    return owner.type === "agent"
+      ? await AgentModel.findEnvironmentId(owner.id)
+      : await AppModel.findEnvironmentId(owner.id);
+  }
+
+  private async resolveHomeTargetInstall({
     tool,
     toolName,
     owner,
@@ -3124,7 +3332,7 @@ class McpClient {
     // account (above) overrides this to force one connection for every caller.
     const resolvedServer = await this.pickInstallForCaller(
       allServers,
-      tokenAuth,
+      await delegatedCaller(tokenAuth, owner),
       serverLookup,
     );
     if (resolvedServer) {
@@ -4206,7 +4414,7 @@ class McpClient {
     staleAccessToken: unknown;
     catalogId: string;
     connectionKey: string;
-    targetMcpServerId: string;
+    targetMcpServerId: string | undefined;
   }): Promise<{
     refreshed: boolean;
     updatedSecret: Record<string, unknown> | null;
@@ -4247,10 +4455,12 @@ class McpClient {
         storedSecret.access_token !== staleAccessToken &&
         !shouldProactivelyRefreshOAuthToken(storedSecret)
       ) {
-        this.secretsCache.set(targetMcpServerId, {
-          secrets: storedSecret,
-          secretId,
-        });
+        if (targetMcpServerId) {
+          this.secretsCache.set(targetMcpServerId, {
+            secrets: storedSecret,
+            secretId,
+          });
+        }
         return {
           refreshed: true,
           updatedSecret: storedSecret,
@@ -4294,10 +4504,12 @@ class McpClient {
         };
       }
 
-      this.secretsCache.set(targetMcpServerId, {
-        secrets: updatedSecret.secret,
-        secretId,
-      });
+      if (targetMcpServerId) {
+        this.secretsCache.set(targetMcpServerId, {
+          secrets: updatedSecret.secret,
+          secretId,
+        });
+      }
 
       return { refreshed: true, updatedSecret: updatedSecret.secret, outcome };
     })()
@@ -4334,14 +4546,18 @@ class McpClient {
     staleSecrets: Record<string, unknown>;
   }): Promise<Record<string, unknown> | null> {
     const { catalogItem, mcpServerId, secretId, staleSecrets } = params;
+    // Validation has a grant to refresh, but no installation to cache or update yet.
+    const installationId =
+      mcpServerId === "validation" ? undefined : mcpServerId;
     const refreshResult = await this.refreshOAuthTokenWithLock({
       secretId,
       staleAccessToken: staleSecrets.access_token,
       catalogId: catalogItem.id,
       connectionKey: `${catalogItem.id}:${mcpServerId}`,
-      targetMcpServerId: mcpServerId,
+      targetMcpServerId: installationId,
       organizationId: catalogItem.organizationId ?? undefined,
     });
+    if (!installationId) return refreshResult.updatedSecret;
 
     if (!refreshResult.refreshed || !refreshResult.updatedSecret) {
       logger.warn(
@@ -4729,9 +4945,34 @@ class McpClient {
       }
     }
 
-    return resolvedServer
-      ? await this.describeInstallCredential(resolvedServer)
-      : null;
+    if (!resolvedServer) {
+      return null;
+    }
+    const executedAs = await this.describeInstallCredential(resolvedServer);
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // A service account reaches a person's own connection only by acting on
+    // their behalf, so the record names both, like "Admin via client-calls".
+    if (
+      executedAs.kind === "personal" &&
+      tokenAuth?.serviceAccountId &&
+      tokenAuth.organizationId
+    ) {
+      const names = await ServiceAccountModel.getNamesByIds(
+        [tokenAuth.serviceAccountId],
+        tokenAuth.organizationId,
+      );
+      return {
+        ...executedAs,
+        viaServiceAccount: {
+          id: tokenAuth.serviceAccountId,
+          name: names.get(tokenAuth.serviceAccountId) ?? null,
+        },
+      };
+    }
+    // SPDX-SnippetEnd
+    return executedAs;
   }
 
   /**
@@ -5361,6 +5602,8 @@ class McpClient {
     } = params;
 
     const runInspection = async (): Promise<unknown> => {
+      if (method === "tools/call")
+        await driveReadGuard(catalogItem, secrets.openappaDrive);
       const transport = await this.getTransport(
         params.caller,
         catalogItem,
@@ -5534,6 +5777,7 @@ class McpClient {
         id: mcpServerId,
         secretId: server.secretId,
       });
+      await driveReadGuard(catalogItem, secrets.openappaDrive);
       const enterpriseTransportCredential =
         options?.enterpriseTransportCredential ??
         (options?.owner
@@ -6207,7 +6451,13 @@ class McpClient {
       const installs = await McpServerModel.findByCatalogId(catalogItem.id);
       // A valid service-account pin routes every caller through one install.
       if (pinnedId && installs.some((server) => server.id === pinnedId)) {
-        return pinnedId;
+        return (
+          (await resolveCallerReplicaId({
+            catalogItem,
+            mcpServerId: pinnedId,
+            callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+          })) ?? pinnedId
+        );
       }
       // Enterprise-managed credentials resolve the runtime install by their own
       // mechanism (an explicit pin or the first install), which can diverge from
@@ -6282,7 +6532,19 @@ class McpClient {
         // personal install of a shared catalog, whose secrets this read would
         // otherwise connect with. Fail closed when the caller has no accessible
         // install rather than falling back to an arbitrary one.
-        const server = await this.pickInstallForCaller(servers, tokenAuth);
+        const install = await this.pickInstallForCaller(servers, tokenAuth);
+        // In an environment the server is shared with, read from the copy
+        // running there, as a tool call does.
+        const replicaId = install
+          ? await resolveCallerReplicaId({
+              catalogItem,
+              mcpServerId: install.id,
+              callerEnvironmentId: await AgentModel.findEnvironmentId(agentId),
+            })
+          : null;
+        const server = replicaId
+          ? await McpServerModel.findById(replicaId)
+          : install;
         if (server) {
           logger.info(
             { uri, agentId, serverId: server.id, serverName: catalogItem.name },
@@ -6318,6 +6580,13 @@ class McpClient {
   ): Promise<ResourceContents> {
     const { server, catalogItem } = mcpServer;
 
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner: agentOwner(agentId),
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) throw new Error(sharedEnvironmentRefusal);
+
     const readFromServer = async (): Promise<ResourceContents> => {
       const secretResult = await this.getSecretsForMcpServer({
         targetMcpServerId: server.id,
@@ -6329,6 +6598,7 @@ class McpClient {
         throw new Error(`Secret resolution failed: ${secretResult.error}`);
       }
       const { secrets, secretId } = secretResult;
+      await driveReadGuard(catalogItem, secrets.openappaDrive);
 
       // Resource reads hit the same upstream as tool calls, so they must carry
       // the same enterprise-managed credential. Without it the transport falls
@@ -6571,6 +6841,17 @@ class McpClient {
         // Hosted apps serve their launch tools and UI resources in-process.
         // They have no upstream transport or deployment to list.
         if (!catalogItem || catalogItem.serverType === "app") continue;
+        // A listing connects to the server as a call does, so it is held to
+        // the same policy.
+        if (
+          await this.sharedEnvironmentEgressRefusal({
+            catalogItem,
+            owner: agentOwner(agentId),
+            organizationId:
+              catalogItem.organizationId ?? tokenAuth?.organizationId,
+          })
+        )
+          continue;
 
         const targetResult =
           await this.determineTargetMcpServerIdForCatalogItem({
@@ -7871,5 +8152,37 @@ function requireAgentSignInIdentity(
     );
   }
   return identity === "platform" ? null : identity.agentId;
+}
+// SPDX-SnippetEnd
+
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/**
+ * The caller whose connections a call resolved at call time uses. A service
+ * account acting on behalf of a person, through an approved delegation that
+ * covers this agent, resolves the person's, as if the person had made the
+ * call; anything else resolves its own. Asked on every call, so a revoked or
+ * paused delegation stops at the next one.
+ */
+async function delegatedCaller(
+  tokenAuth: TargetInstallCaller,
+  owner: ToolOwner,
+): Promise<TargetInstallCaller> {
+  if (
+    !tokenAuth.serviceAccountId ||
+    !tokenAuth.organizationId ||
+    owner.type !== "agent"
+  ) {
+    return tokenAuth;
+  }
+  const userId = await resolveDelegatedUserId({
+    serviceAccountId: tokenAuth.serviceAccountId,
+    agentId: owner.id,
+    organizationId: tokenAuth.organizationId,
+  });
+  return userId
+    ? { userId, organizationId: tokenAuth.organizationId }
+    : tokenAuth;
 }
 // SPDX-SnippetEnd

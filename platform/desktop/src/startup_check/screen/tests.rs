@@ -422,22 +422,25 @@ fn the_mark_shows_the_product_name_and_the_tagline() {
     assert!(first.contains("Secure access to your AI tools"));
 }
 
+/// A deployment that names a product of its own in the descriptor: the
+/// screen still shows the mark and says Archestra.
 #[test]
-fn a_white_label_name_shows_no_mark() {
+fn the_name_of_a_deployment_shows_archestra() {
     let run = Case {
         app_name: "Acme AI",
         ..Case::new()
     }
     .run();
     let first = &run.terminal.screens[0];
-    assert!(first.starts_with("Acme AI\n"), "{first}");
+    assert!(first.contains(MARK[0].trim_end_matches('⠀')), "{first}");
+    assert!(first.contains("Archestra"), "{first}");
+    assert!(run.terminal.saw("Disconnect Claude Code from Archestra"));
     assert!(
         !run.terminal
             .screens
             .iter()
-            .any(|screen| screen.contains('⣿'))
+            .any(|screen| screen.contains("Acme AI"))
     );
-    assert!(run.terminal.saw("Disconnect Claude Code from Acme AI"));
 }
 
 #[test]

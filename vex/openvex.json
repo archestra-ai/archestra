@@ -3,8 +3,8 @@
   "@id": "https://github.com/archestra-ai/archestra/blob/main/vex/openvex.json",
   "author": "Archestra (https://archestra.ai)",
   "role": "Document Creator",
-  "timestamp": "2026-12-14T08:47:02Z",
-  "version": 704,
+  "timestamp": "2026-12-21T09:42:22Z",
+  "version": 726,
   "statements": [
     {
       "vulnerability": {
@@ -220,6 +220,330 @@
       "timestamp": "2026-11-21T04:11:48Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The flaw is in Git for Windows: its HTTP transport answers a server's NTLM challenge with the signed-in Windows user's credentials (SSPI), so a malicious server can capture their NTLM hash (GHSA-hv9c-4jm9-jh3x, fixed in Git for Windows 2.53.0(2)). These images ship Alpine Linux's git, a Linux build with no SSPI and no Windows credentials to send."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-69720"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libncursesw6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in the infocmp program (progs/infocmp.c). This package ships only a shared library, not infocmp."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-69720"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libtinfo6@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in the infocmp program (progs/infocmp.c). This package ships only a shared library, not infocmp."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-69720"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-base@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in the infocmp program (progs/infocmp.c). This package ships only terminfo data files, not infocmp."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-69720"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/ncurses-term@6.5%2B20250216-2%2Bdeb13u0%2Bdhi6?upstream=ncurses"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in the infocmp program (progs/infocmp.c). This package ships only terminfo data files, not infocmp."
     },
     {
       "vulnerability": {
@@ -3316,6 +3640,156 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-106553"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the openssh-client package is installed (/usr/bin/ssh); the image has no /usr/sbin/sshd, and this flaw is in sshd, which the image does not ship."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-106555"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the openssh-client package is installed (/usr/bin/ssh); the image has no /usr/sbin/sshd, and this flaw is in sshd, which the image does not ship."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-107493"
       },
       "products": [
@@ -3909,6 +4383,306 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-115488"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships only libmbedcrypto.so.16, the cryptographic primitives library of Mbed TLS 3.6.6. The flaw is in the TLS stack (mbedtls_ssl_*), which is in the separate libmbedtls and libmbedx509 libraries; the image has neither, and libmbedcrypto exports no mbedtls_ssl_* or mbedtls_x509_* symbol."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-115489"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:22Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships only libmbedcrypto.so.16, the cryptographic primitives library of Mbed TLS 3.6.6. The flaw is in the X.509 certificate code (mbedtls_x509_*), which is in the separate libmbedtls and libmbedx509 libraries; the image has neither, and libmbedcrypto exports no mbedtls_ssl_* or mbedtls_x509_* symbol."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-115490"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships only libmbedcrypto.so.16, the cryptographic primitives library of Mbed TLS 3.6.6. The flaw is in the TLS stack (mbedtls_ssl_*), which is in the separate libmbedtls and libmbedx509 libraries; the image has neither, and libmbedcrypto exports no mbedtls_ssl_* or mbedtls_x509_* symbol."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-115491"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships only libmbedcrypto.so.16, the cryptographic primitives library of Mbed TLS 3.6.6. The flaw is in the TLS stack (mbedtls_ssl_*), which is in the separate libmbedtls and libmbedx509 libraries; the image has neither, and libmbedcrypto exports no mbedtls_ssl_* or mbedtls_x509_* symbol."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-116375"
       },
       "products": [
@@ -3984,6 +4758,81 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-116375"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:22Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships only libmbedcrypto.so.16, the cryptographic primitives library of Mbed TLS 3.6.6. The flaw is in the TLS stack (mbedtls_ssl_*), which is in the separate libmbedtls and libmbedx509 libraries; the image has neither, and libmbedcrypto exports no mbedtls_ssl_* or mbedtls_x509_* symbol."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-116462"
       },
       "products": [
@@ -4056,6 +4905,81 @@
       "timestamp": "2026-12-14T08:45:54Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The flaw is in Mbed TLS's X.509 CRL revocation check (issuer name comparison), which lives in libmbedx509. These images ship only libmbedcrypto16 (libmbedcrypto.so.16, the crypto primitives, loaded by librist); libmbedcrypto exports no mbedtls_x509_ function (nm -D), and neither libmbedx509 nor libmbedtls is in the image."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116462"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libmbedcrypto16@3.6.6-0.1~deb13u1%2Bdhi2?upstream=mbedtls"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:22Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The image ships only libmbedcrypto.so.16, the cryptographic primitives library of Mbed TLS 3.6.6. The flaw is in the X.509 certificate code (mbedtls_x509_*), which is in the separate libmbedtls and libmbedx509 libraries; the image has neither, and libmbedcrypto exports no mbedtls_ssl_* or mbedtls_x509_* symbol."
     },
     {
       "vulnerability": {
@@ -4376,6 +5300,89 @@
       "timestamp": "2026-11-30T17:30:39Z",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The overflow is in sqlite3changeset_apply() of SQLite's session extension and needs a crafted changeset passed to it. The only program in the image that links Alpine's libsqlite3.so is Python's _sqlite3 module, which imports no session or changeset function (readelf --dyn-syms) and offers no changeset API; node carries its own SQLite."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-119586"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libsqlite3-0@3.46.1-7%2Bdeb13u2%2Bdhi8?upstream=sqlite3"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the libsqlite3-0 library is installed; the image has no sqlite3 command-line shell (no /usr/bin/sqlite3), and this flaw is in the shell's .recover command."
     },
     {
       "vulnerability": {
@@ -15055,6 +16062,375 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-151128"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-19T12:00:43Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "Module::Load's load_remote/autoload_remote only run attacker-chosen names as code; the only shipped callers (Module::Load::Conditional, used by IPC::Cmd and File::Fetch) pass literal module names and never set autoload, and the image entrypoint is node, not perl."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-151129"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libperl5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-base@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl-modules-5.40@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            },
+            {
+              "@id": "pkg:deb/dhi/perl@5.40.1-6%2Bdeb13u1%2Bdhi6"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-19T12:00:43Z",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "Module::Load's load/autoload only load attacker-chosen module names as files; the shipped callers (Module::Load::Conditional via IPC::Cmd and File::Fetch) pass literal module names, and the image entrypoint is node, not perl."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-16554"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcjson1@1.7.18-3.1%2Bdeb13u1%2Bdhi2?upstream=cjson"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:21Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is an integer overflow of a 32-bit size_t, so it affects 32-bit platforms only; the image and its libcjson are linux/amd64 (64-bit)."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-18924"
       },
       "products": [
@@ -15884,6 +17260,89 @@
     },
     {
       "vulnerability": {
+        "name": "CVE-2026-24882"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/sandbox-base",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/gpgv@2.4.7-21%2Bdeb13u1%2Bdhi5?upstream=gnupg2"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only gpgv, the signature verifier, is installed; the image has no tpm2daemon binary, and this flaw is in tpm2daemon's PKDECRYPT handling."
+    },
+    {
+      "vulnerability": {
         "name": "CVE-2026-3441"
       },
       "products": [
@@ -16144,6 +17603,156 @@
       "timestamp": "2026-11-20T02:54:17Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The overflow is in psa_export_public_key() for FFDH keys, which Mbed TLS added in 3.5.0. These images ship Debian's unpatched upstream 2.28.3 libmbedcrypto, whose PSA core has no FFDH key type at all (no PSA_KEY_TYPE_DH handling in library/*.c, no ffdh symbol or string in libmbedcrypto.so.2.28.3)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34980"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the libcups2t64 client library is installed; the image has no cupsd (no /usr/sbin/cupsd), and this flaw is in the cupsd scheduler."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34990"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libcups2t64@2.4.10-3%2Bdeb13u2%2Bdhi9?upstream=cups"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the libcups2t64 client library is installed; the image has no cupsd (no /usr/sbin/cupsd), and this flaw is in the cupsd scheduler."
     },
     {
       "vulnerability": {
@@ -16541,6 +18150,231 @@
       "timestamp": "2026-11-23T08:58:18Z",
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The underread is in clean_metalink_string() in src/metalink.c, which wget compiles only with libmetalink. Alpine's /usr/bin/wget in this image is built without it: its built-in feature list reads -metalink (wget --version) and it links no libmetalink (readelf -d)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-59999"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the openssh-client package is installed (/usr/bin/ssh); the image has no /usr/sbin/sshd, and this flaw is in sshd, which the image does not ship."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-60000"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/openssh-client@1%3A10.0p1-7%2Bdeb13u4%2Bdhi3?upstream=openssh"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:20Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "Only the openssh-client package is installed (/usr/bin/ssh); the image has no /usr/sbin/sshd, and this flaw is in sshd, which the image does not ship."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-74860"
+      },
+      "products": [
+        {
+          "@id": "pkg:oci/agent-claude-code",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-codex",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-copilot",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-grok",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-hermes",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-kimi",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-openclaw",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:oci/agent-opencode",
+          "subcomponents": [
+            {
+              "@id": "pkg:deb/dhi/libxml2@2.12.7%2Bdfsg%2Breally2.9.14-2.1%2Bdeb13u3%2Bdhi5"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "timestamp": "2026-12-21T09:42:22Z",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The flaw is in libxml2's Python bindings. The image ships only the libxml2 C library: it has no libxml2mod Python module and no python3-libxml2 package."
     },
     {
       "vulnerability": {

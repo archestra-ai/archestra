@@ -12,7 +12,11 @@ import type {
   AzureBlobProviderConfig,
   AzureBlobProviderCredentials,
 } from "@/types/blob-provider";
-import { BlobProvider, describeBlobProviderError } from "./blob-provider";
+import {
+  type BlobObject,
+  BlobProvider,
+  describeBlobProviderError,
+} from "./blob-provider";
 
 /**
  * An Azure Blob Storage container, with the default Azure credential, a
@@ -79,10 +83,23 @@ export class AzureBlobProvider extends BlobProvider {
     return describeBlobProviderError(error);
   }
 
+  protected isAlreadyExists(error: unknown): boolean {
+    const e = error as {
+      code?: string;
+      details?: { errorCode?: string };
+    } | null;
+    // An `If-None-Match: *` write over an existing blob is answered with
+    // ConditionNotMet (412); BlobAlreadyExists comes from other create paths.
+    // Only asked about a write that sent that one condition.
+    const code = e?.details?.errorCode ?? e?.code;
+    return code === "ConditionNotMet" || code === "BlobAlreadyExists";
+  }
+
   protected async putObject(params: {
     key: string;
     body: Buffer | string;
     contentType: string;
+    ifAbsent: boolean;
   }): Promise<void> {
     const body =
       typeof params.body === "string" ? Buffer.from(params.body) : params.body;
@@ -90,7 +107,24 @@ export class AzureBlobProvider extends BlobProvider {
       .getBlockBlobClient(params.key)
       .upload(body, body.byteLength, {
         blobHTTPHeaders: { blobContentType: params.contentType },
+        ...(params.ifAbsent ? { conditions: { ifNoneMatch: "*" } } : {}),
       });
+  }
+
+  protected async listObjects(prefix: string): Promise<BlobObject[]> {
+    const objects: BlobObject[] = [];
+    for await (const item of this.container.listBlobsByHierarchy("/", {
+      prefix,
+    })) {
+      // Virtual folders come back as prefixes; only blobs are files.
+      if (item.kind !== "blob" || item.name === prefix) continue;
+      objects.push({
+        key: item.name,
+        size: item.properties.contentLength ?? 0,
+        modifiedAt: item.properties.lastModified,
+      });
+    }
+    return objects;
   }
 
   protected async getObject(key: string): Promise<Buffer> {

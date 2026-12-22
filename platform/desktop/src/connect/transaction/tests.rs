@@ -2939,3 +2939,107 @@ fn entries_of_an_earlier_build_still_read() {
         serde_json::from_value(json!({"value": "x", "index": 2})).expect("element");
     assert_eq!(item.index, 2);
 }
+
+/// The gateway entry of a grant setup: the entry with the helper line that
+/// fetches its token.
+fn gateway_with_helper() -> Value {
+    json!([{"id": "claude-code.mcp", "type": "jsonSetProgramCommand", "part": "tools",
+        "file": claude_json(), "at": ["mcpServers", "archestra"],
+        "args": ["token", "--for", "mcp"],
+        "within": {"value": {"type": "http", "url": "https://archestra.example/v1/mcp/g"},
+                   "key": "headersHelper"}}])
+}
+
+/// An earlier setup of the same gateway, with no helper line, that no
+/// receipt keeps any more: the setup takes it as its own, and a disconnect
+/// does not bring the gateway back.
+#[test]
+fn the_same_gateway_without_its_helper_is_not_put_back() {
+    let home = Home::new();
+    let earlier = json!({"type": "http", "url": "https://archestra.example/v1/mcp/g"});
+    home.edit_json(
+        ".claude.json",
+        &["mcpServers"],
+        Some(json!({"archestra": earlier})),
+    );
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(gateway_with_helper())).expect("connect");
+    let entry = &home.json(".claude.json")["mcpServers"]["archestra"];
+    assert!(entry["headersHelper"].is_string(), "{entry}");
+    run.disconnect().expect("disconnect");
+    let servers = &home.json(".claude.json")["mcpServers"];
+    assert_eq!(servers.get("archestra"), None, "{servers}");
+}
+
+/// A server of another address in the place stays the person's: a
+/// disconnect puts it back. (Another gateway of the same deployment is an
+/// earlier setup's, and goes.)
+#[test]
+fn another_server_in_the_place_is_put_back() {
+    let home = Home::new();
+    let theirs = json!({"type": "http", "url": "https://mcp.internal.example/v1/mcp/other"});
+    home.edit_json(
+        ".claude.json",
+        &["mcpServers"],
+        Some(json!({"archestra": theirs.clone()})),
+    );
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(gateway_with_helper())).expect("connect");
+    run.disconnect().expect("disconnect");
+    assert_eq!(home.json(".claude.json")["mcpServers"]["archestra"], theirs);
+}
+
+/// A marketplace that the new plan has under another name, at the same
+/// address: its entry takes over the setting of git, and the entry that
+/// goes gives none back.
+#[test]
+fn a_marketplace_under_a_new_name_takes_over_the_setting_of_git() {
+    use crate::connect::undo::{MarketplaceEntry, NoHelper};
+
+    let setting = |address: &str, was_present: bool, file: Option<&str>| NoHelper {
+        address: address.to_owned(),
+        was_present,
+        file: file.map(PathBuf::from),
+    };
+    let entry = |name: &str, no_helper: Vec<NoHelper>| UndoEntry {
+        step_id: "marketplace".to_owned(),
+        part: None,
+        undo: Undo::ClaudeCodeMarketplace(MarketplaceEntry {
+            name: name.to_owned(),
+            was_present: false,
+            claude_config_dir: PathBuf::from("/claude"),
+            restore: None,
+            no_helper,
+        }),
+    };
+    let here = "https://archestra.example/skills/marketplace.git";
+    let before = "http://localhost:3000/skills/marketplace.git";
+    let mut gone = entry(
+        "old-name",
+        vec![
+            setting(here, false, Some("/home/.gitconfig")),
+            setting(before, false, None),
+        ],
+    );
+    // The step of the new name found the setting in place, with no entry
+    // of its own in the old receipt.
+    let mut entries = vec![entry("new-name", vec![setting(here, true, None)])];
+    take_over_no_helper(&mut gone, &mut entries);
+    assert_eq!(
+        entries[0].no_helper(),
+        [setting(here, false, Some("/home/.gitconfig"))]
+    );
+    // The setting of an address that the new plan does not have goes with
+    // the entry.
+    assert_eq!(gone.no_helper(), [setting(before, false, None)]);
+
+    // The setting was the user's own, and the new step wrote none: it
+    // stays the user's.
+    let mut gone = entry("old-name", vec![setting(here, true, None)]);
+    let mut entries = vec![entry("new-name", vec![setting(here, true, None)])];
+    take_over_no_helper(&mut gone, &mut entries);
+    assert_eq!(entries[0].no_helper(), [setting(here, true, None)]);
+    assert!(gone.no_helper().is_empty());
+}

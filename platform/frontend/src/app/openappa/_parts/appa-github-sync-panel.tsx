@@ -80,7 +80,7 @@ import {
 } from "./github-sync-setup-dialog";
 import { SelfServiceSetupDialog } from "./self-service-setup-dialog";
 
-type Source = NonNullable<
+export type Source = NonNullable<
   archestraApiTypes.GetAppaGithubSyncResponses["200"]["source"]
 >;
 
@@ -381,7 +381,7 @@ export function AppaGithubSyncPanel() {
   );
 }
 
-type Protection = NonNullable<
+export type Protection = NonNullable<
   archestraApiTypes.GetAppaRepositoryProtectionResponses["200"]
 >;
 
@@ -581,7 +581,7 @@ function AutoMergeStatus({
  * since GitHub takes a moment to honour it. A refusal past all of that has
  * no explanation on the page, and shows as a plain sentence.
  */
-function useShownFailures(
+export function useShownFailures(
   source: Source | null | undefined,
   pieces: ReturnType<typeof useFinishSetupPieces>,
 ): { syncError: string | null; refusalHeld: boolean } {
@@ -650,7 +650,7 @@ function SelfServiceDocsLink() {
 }
 
 /** A folder beside the policy file, as a repository path. */
-function policyFolderOf(policyPath: string, folder: string): string {
+export function policyFolderOf(policyPath: string, folder: string): string {
   const slash = policyPath.lastIndexOf("/");
   return slash < 0 ? folder : `${policyPath.slice(0, slash)}/${folder}`;
 }
@@ -662,9 +662,9 @@ function policyFolderOf(policyPath: string, folder: string): string {
  * setup notice lists; `complete` once the ruleset holds and the include is
  * merged.
  */
-type SetupState = "unread" | "unfinished" | "complete";
+export type SetupState = "unread" | "unfinished" | "complete";
 
-function setupState(data: Protection | null): SetupState {
+export function setupState(data: Protection | null): SetupState {
   if (!data) return "unread";
   const { branchRules, include } = data;
   if (
@@ -686,7 +686,7 @@ function setupState(data: Protection | null): SetupState {
  * rule that holds pull requests and the include's pull request. Unread:
  * what could not be read.
  */
-function RepositoryState({
+export function RepositoryState({
   data,
   state,
   policyPath,
@@ -761,7 +761,10 @@ function includeSentence(
 }
 
 /** A link into the repository on its host, or the text alone without one. */
-function hostLink(href: string | null | undefined, text: string): ReactNode {
+export function hostLink(
+  href: string | null | undefined,
+  text: string,
+): ReactNode {
   return href ? (
     <a
       href={href}

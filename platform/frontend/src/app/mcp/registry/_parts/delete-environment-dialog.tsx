@@ -52,9 +52,12 @@ type Destination = {
 export function DeleteEnvironmentDialog({
   target,
   onClose,
+  onDeleted,
 }: {
   target: EnvironmentWithAssignedCount;
   onClose: () => void;
+  /** After the environment is gone, before `onClose` (its page leaves). */
+  onDeleted?: () => void;
 }) {
   const deleteMutation = useDeleteEnvironment();
   const [destinationId, setDestinationId] = useState("");
@@ -123,7 +126,12 @@ export function DeleteEnvironmentDialog({
         onConfirm={() =>
           deleteMutation.mutate(
             { id: target.id },
-            { onSuccess: () => onClose() },
+            {
+              onSuccess: () => {
+                onDeleted?.();
+                onClose();
+              },
+            },
           )
         }
       />
@@ -259,7 +267,12 @@ export function DeleteEnvironmentDialog({
               id: target.id,
               targetEnvironmentId: destinationId,
             },
-            { onSuccess: () => onClose() },
+            {
+              onSuccess: () => {
+                onDeleted?.();
+                onClose();
+              },
+            },
           ),
       }}
     />

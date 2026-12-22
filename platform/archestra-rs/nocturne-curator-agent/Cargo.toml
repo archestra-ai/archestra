@@ -1,0 +1,34 @@
+[package]
+name = "nocturne-curator-agent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+eyre = "0.6"
+glob = "0.3"
+# >= 0.7.0 for Tool::exclusive(), which serializes submit_proposal.
+nitpicker-agent = "0.8"
+nocturne_core = { path = "../nocturne-core" }
+regex = "1"
+rig-core = "0.47"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ts-rs = { version = "12", optional = true, features = ["no-serde-warnings", "serde-json-impl"] }
+walkdir = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "time"] }
+
+# The `claude` feature's: the tools over MCP on loopback HTTP, for Claude Code.
+axum = { version = "0.8", optional = true, default-features = false, features = ["http1", "json", "tokio"] }
+getrandom = { version = "0.3", optional = true }
+
+[features]
+# TypeScript declarations of the wire types, for the `wire.ts` of `nocturne_rs`.
+ts = ["dep:ts-rs", "nocturne_core/ts"]
+# The Curator run by Claude Code (`claude -p`) on a subscription, its tools served over MCP:
+# the local app's; the backend's addon leaves it out.
+claude = ["dep:axum", "dep:getrandom", "tokio/sync"]
+
+[dev-dependencies]
+tempfile = "3"

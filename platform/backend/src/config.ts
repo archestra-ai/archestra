@@ -39,6 +39,7 @@ import {
   type ReleaseImageDigests,
   type SupportedProvider,
   SupportedProviders,
+  FILESYSTEM_BLOB_PROVIDER_VOLUME,
 } from "@archestra/shared";
 import {
   isAnalyticsEnabled,
@@ -56,6 +57,10 @@ import {
   EmailProviderTypeSchema,
 } from "@/types/email-provider-type";
 import { isValidCidr } from "@/utils/network";
+import {
+  type PrivateDestinationAllowlist,
+  parsePrivateDestinationAllowlist,
+} from "@/utils/private-destination-allowlist";
 
 type ProcessType = "web" | "worker" | "all";
 type FileStorageProviderType = "db" | "filesystem" | "s3";
@@ -1549,13 +1554,20 @@ export function parseFileStorageProvider(
   return "db";
 }
 
-/** @public — exported for testability */
-export function parseFileStorageFilesystemRoot(params: {
+/**
+ * The directory filesystem blob providers store files in: the fixed volume
+ * path, or the deprecated ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT while
+ * ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem, validated (required + absolute)
+ * so a misconfigured deployment fails boot loudly.
+ *
+ * @public — exported for testability
+ */
+export function parseFilesystemBlobProviderVolume(params: {
   provider: FileStorageProviderType;
   value: string | undefined;
 }): string {
+  if (params.provider !== "filesystem") return FILESYSTEM_BLOB_PROVIDER_VOLUME;
   const root = params.value?.trim() ?? "";
-  if (params.provider !== "filesystem") return root;
   if (!root) {
     throw new Error(
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is required when ARCHESTRA_FILE_STORAGE_PROVIDER=filesystem",
@@ -1566,7 +1578,7 @@ export function parseFileStorageFilesystemRoot(params: {
       "ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT must be an absolute path",
     );
   }
-  return root;
+  return path.resolve(root);
 }
 
 /** @public — exported for testability */
@@ -1629,19 +1641,19 @@ export function parseConnectorSyncMaxDuration(
 }
 
 /**
- * How the Dreamer's curator agent is confined. `process`: an env-scrubbed
+ * How the Nocturne's curator agent is confined. `process`: an env-scrubbed
  * child whose only way out is the relay socket. `sandbox`: the same inside
  * bubblewrap (Linux), which must work or the run fails. A typo must not
  * quietly weaken the confinement, so other values stop startup.
  * @public — exported for testability
  */
-export function parseDreamerCuratorIsolation(
+export function parseNocturneCuratorIsolation(
   value: string | undefined,
 ): "process" | "sandbox" {
   const normalized = value?.trim().toLowerCase() || "process";
   if (normalized === "process" || normalized === "sandbox") return normalized;
   throw new Error(
-    `ARCHESTRA_DREAMER_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
+    `ARCHESTRA_NOCTURNE_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
   );
 }
 
@@ -2061,6 +2073,27 @@ export const parseOptionalNamespace = (
     return undefined;
   }
   return namespace;
+};
+
+/**
+ * Private hosts and CIDRs that MCP OAuth may reach while
+ * ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION is on. Bad entries are
+ * dropped loudly; the rest still apply.
+ *
+ * @public — exported for testability
+ */
+export const parseMcpOAuthAllowedPrivateDestinations = (
+  envValue: string | undefined,
+): PrivateDestinationAllowlist => {
+  const { allowlist, invalid } = parsePrivateDestinationAllowlist(
+    parseCommaSeparatedList(envValue ?? ""),
+  );
+  if (invalid.length > 0) {
+    logger.error(
+      `ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS ignoring entries that are not a hostname, *.domain or CIDR: ${invalid.join(", ")}`,
+    );
+  }
+  return allowlist;
 };
 
 /**
@@ -2516,15 +2549,11 @@ const codeRuntimeEnabled = isCodeRuntimeEnabled({
   orchestratorEnabledEnv: process.env.ARCHESTRA_ORCHESTRATOR_ENABLED,
 });
 
-// persistent "My Files" byte storage backend; the root is validated (required +
-// absolute) eagerly so a misconfigured filesystem provider fails boot loudly.
+// Deprecated ARCHESTRA_FILE_STORAGE_* selection, read only to create a blob
+// provider from it at startup.
 const fileStorageProvider = parseFileStorageProvider(
   process.env.ARCHESTRA_FILE_STORAGE_PROVIDER,
 );
-const fileStorageFilesystemRoot = parseFileStorageFilesystemRoot({
-  provider: fileStorageProvider,
-  value: process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT,
-});
 const fileStorageS3Config = parseFileStorageS3Config({
   provider: fileStorageProvider,
   env: {
@@ -2676,6 +2705,10 @@ const config = {
     // Deployment-operator opt-in; compatibility must remain the default.
     enforceOutboundValidation:
       process.env.ARCHESTRA_MCP_OAUTH_ENFORCE_OUTBOUND_VALIDATION === "true",
+    // Private destinations the enforced mode may still reach; unused without it.
+    allowedPrivateDestinations: parseMcpOAuthAllowedPrivateDestinations(
+      process.env.ARCHESTRA_MCP_OAUTH_ALLOWED_PRIVATE_DESTINATIONS,
+    ),
   },
   mcpGateway: {
     endpoint: "/v1/mcp",
@@ -2752,6 +2785,16 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
+    /**
+     * Serve the newest `archestra-desktop-v*` release on GitHub instead of
+     * the one the image pins, as soon as it is published. For an internal
+     * deployment that tracks main (staging); a customer deployment keeps the
+     * pinned release, which works without GitHub. A release older than the
+     * pinned one is never served.
+     */
+    followLatestRelease:
+      process.env.ARCHESTRA_CLI_FOLLOW_LATEST_RELEASE?.trim().toLowerCase() ===
+      "true",
   },
   mcpServer: {
     /**
@@ -3893,16 +3936,27 @@ const config = {
       "ARCHESTRA_CODE_RUNTIME_NODE_SELECTOR",
     ),
   },
+  blobProviders: {
+    /**
+     * The directory filesystem blob providers store files in: where the
+     * deployment mounts a volume. Fixed, so no admin can point Archestra at
+     * other files on the pod. While the deprecated
+     * ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT is set it takes its place, so a
+     * volume mounted elsewhere keeps working until it is removed in 1.7.0.
+     */
+    filesystemVolume: parseFilesystemBlobProviderVolume({
+      provider: fileStorageProvider,
+      value: process.env.ARCHESTRA_FILE_STORAGE_FILESYSTEM_ROOT,
+    }),
+  },
   /**
-   * Persistent "My Files" byte storage backend. `db` (Postgres bytea, the
-   * default) and `filesystem` (a mounted volume / PVC) are co-equal: the active
-   * provider is used for new writes while reads dispatch per row, so a
-   * deployment can hold a mix. `filesystemRoot` is the absolute mount path,
-   * required + validated when `provider === "filesystem"`.
+   * @deprecated Removed in 1.7.0. Uploaded files are stored in the blob
+   * provider an organization picks in its settings. At startup a deployment
+   * that sets these variables gets a blob provider created from them
+   * (`migrateFileStorageEnvToBlobProvider`); nothing else reads them.
    */
   fileStorage: {
     provider: fileStorageProvider,
-    filesystemRoot: fileStorageFilesystemRoot,
     s3: fileStorageS3Config,
   },
   vault: {
@@ -4345,8 +4399,8 @@ const config = {
      * platform/Dockerfile). The backend serves the install script and the
      * connector form's download from it, with no GitHub dependency. The
      * default matches where the image puts it; deployments running outside
-     * the image (dev stacks) simply have no such directory and fall back to
-     * the newest add-on release.
+     * the image (dev stacks) have no such directory, and the installer then
+     * compiles the add-on from source.
      */
     mfilesVafAddOnPackageDir:
       process.env.ARCHESTRA_KNOWLEDGE_BASE_MFILES_VAF_ADD_ON_PACKAGE_DIR?.trim() ||
@@ -4472,39 +4526,37 @@ const config = {
   /**
    * Rooms: feeds of messages and files that coding sessions of several people
    * share, read and written through `/api/rooms` by a client on each machine.
-   * Off unless the deployment turns it on. Files are held as Postgres bytea,
+   * Files are held as Postgres bytea,
    * so the cap bounds a single request's memory as well as row size.
    */
   rooms: {
-    enabled: process.env.ARCHESTRA_ROOMS_ENABLED === "true",
     maxFileBytes: parsePositiveInt(
       process.env.ARCHESTRA_ROOMS_MAX_FILE_BYTES,
       25 * 1024 * 1024,
     ),
   },
   /**
-   * Dreamer: each person's CLI sends a record of each of their coding
-   * sessions to `/api/dreamer`, and people read and rate what the dreamer job
-   * finds in them. Off unless the deployment turns it on.
+   * Nocturne: each person's CLI sends a record of each of their coding
+   * sessions to `/api/nocturne`, and people read and rate what the nocturne job
+   * finds in them.
    */
-  dreamer: {
-    enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
+  nocturne: {
     /**
      * The emails of the people who see every insight and proposal, with all
      * their entries, as if each were shared. Comma separated.
      */
-    admins: (process.env.ARCHESTRA_DREAMER_ADMIN ?? "")
+    admins: (process.env.ARCHESTRA_NOCTURNE_ADMIN ?? "")
       .split(",")
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
-    curatorIsolation: parseDreamerCuratorIsolation(
-      process.env.ARCHESTRA_DREAMER_CURATOR_ISOLATION,
+    curatorIsolation: parseNocturneCuratorIsolation(
+      process.env.ARCHESTRA_NOCTURNE_CURATOR_ISOLATION,
     ),
     /**
      * Where the curator's read-only repository checkouts are cached, one per
      * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
      */
-    repoCacheDir: path.join(tmpdir(), "archestra-dreamer-repos"),
+    repoCacheDir: path.join(tmpdir(), "archestra-nocturne-repos"),
     /**
      * The most bytes the cached checkouts may hold. Past it, the least
      * recently used checkouts no scope is reading are removed.

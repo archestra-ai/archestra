@@ -150,6 +150,15 @@ impl Computer {
         let mut list = computer.log().into_os_string();
         list.push(".marketplaces.json");
         std::fs::write(list, serde_json::to_string(&names).expect("names")).expect("names file");
+        // The ChatGPT app reads Codex's own folder in the home folder, also
+        // where the person's shell names another one: it has the person's
+        // settings too.
+        if let (true, Some(dir)) = (plan.client_id == "chatgpt", &computer.config_dir) {
+            let own = computer.home().join(".codex");
+            std::fs::create_dir_all(&own).expect("Codex's own folder");
+            std::fs::copy(dir.join("config.toml"), own.join("config.toml"))
+                .expect("Codex's own settings");
+        }
         computer
     }
 
@@ -295,6 +304,50 @@ impl Computer {
                 std::fs::write(self.bin().join(name), text).expect("shim");
             }
         }
+    }
+
+    /// Puts a real git in place of the shim, with the home folder of this
+    /// computer and no config of the real one. `false`: there is no git
+    /// here, or the tests run where a git config of the real computer
+    /// would be the one that git writes to.
+    #[cfg(unix)]
+    fn use_real_git(&self) -> bool {
+        self.use_real_git_with("")
+    }
+
+    /// As [`Self::use_real_git`], with `variables` (`NAME=value ` words of
+    /// a shell) for git.
+    #[cfg(unix)]
+    fn use_real_git_with(&self, variables: &str) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        // The program and git find the config of the user by these: a file
+        // that they name is one of this computer, not of the scratch home.
+        if std::env::var_os("GIT_CONFIG_GLOBAL").is_some()
+            || std::env::var_os("XDG_CONFIG_HOME")
+                .is_some_and(|folder| Path::new(&folder).join("git").join("config").exists())
+        {
+            return false;
+        }
+        let Some(git) = find_program(
+            "git",
+            &CommandEnv {
+                path: std::env::var_os("PATH"),
+                ..CommandEnv::default()
+            },
+        ) else {
+            return false;
+        };
+        let shim = self.bin().join("git");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nGIT_CONFIG_NOSYSTEM=1 {variables}exec '{}' \"$@\"\n",
+                git.display()
+            ),
+        )
+        .expect("shim");
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        true
     }
 
     /// The environment of a terminal on this computer. With a config
@@ -468,7 +521,8 @@ pub(crate) fn app() -> AppSpec {
 pub(crate) fn app_for(client_id: &str) -> AppSpec {
     let command = match client_id {
         "claude-code" => "claude",
-        "codex" => "codex",
+        // The ChatGPT desktop app's setup runs Codex's command.
+        "codex" | "chatgpt" => "codex",
         other => panic!("no stand-in for {other}"),
     };
     AppSpec {
@@ -665,6 +719,9 @@ fn plugin_calls(plan: &Plan) -> (Vec<String>, Vec<String>) {
                 ));
                 undo.push(format!("plugin marketplace remove {name}"));
             }
+            // The stand-in has no download of its own: the catalog is the
+            // one it came with. A disconnect only removes the file.
+            Some("codexModelCatalog") => connect.push("debug models --bundled".to_owned()),
             Some("command") => {
                 let words = |argv: &Value| {
                     argv.as_array().expect("argv")[1..]
@@ -694,10 +751,7 @@ fn connect_and_disconnect(with_config_dir: bool) {
         let computer = Computer::for_plan(&plan, with_config_dir);
         let before = computer.tree();
         let run = Run::new(&computer, true);
-        let expected_dir = computer
-            .config_dir
-            .as_ref()
-            .map(|dir| dir.display().to_string());
+        let expected_dir = command_config_dir(&computer, &plan);
         let (connect_calls, undo_calls) = plugin_calls(&plan);
 
         // Connect.
@@ -751,12 +805,14 @@ fn connect_and_disconnect(with_config_dir: bool) {
             );
         }
         let config_base = match plan.client_id.as_str() {
-            "codex" => archestra_desktop::connect::Base::CodexHome,
+            "codex" | "chatgpt" => archestra_desktop::connect::Base::CodexHome,
             _ => archestra_desktop::connect::Base::ClaudeConfigDir,
         };
         let config_home = match (plan.client_id.as_str(), &computer.config_dir) {
             ("codex", Some(dir)) => dir.clone(),
-            ("codex", None) => computer.home().join(".codex"),
+            // The system starts the ChatGPT app, not a shell: it never has
+            // the `CODEX_HOME` of the person's shell.
+            ("codex" | "chatgpt", _) => computer.home().join(".codex"),
             _ => computer.claude_dir(),
         };
         assert_eq!(
@@ -852,6 +908,280 @@ fn each_plan_connects_and_disconnects_exactly_with_a_config_folder() {
     connect_and_disconnect(true);
 }
 
+/// The sample plan: its marketplace has its credential in the user part of
+/// the clone URL.
+#[cfg(unix)]
+fn sample_plan() -> Plan {
+    plans()
+        .into_iter()
+        .find(|(name, _)| name == SAMPLE)
+        .expect("the sample plan")
+        .1
+}
+
+/// The setting of git for the marketplace of the sample plan.
+#[cfg(unix)]
+const SAMPLE_GIT_SETTING: &str =
+    "[credential \"https://archestra.example/v1/skills/git/archestra-skills.git\"]\n\thelper = \n";
+
+/// With a real git, a connect writes the setting that keeps the credential
+/// of the marketplace from git's credential helpers into the git config of
+/// the home folder, and a disconnect takes the setting and the file out.
+#[cfg(unix)]
+#[test]
+fn the_git_setting_of_a_marketplace_comes_and_goes_with_its_setup() {
+    let plan = sample_plan();
+    let computer = Computer::for_plan(&plan, false);
+    if !computer.use_real_git() {
+        return;
+    }
+    // The stand-in of Claude Code also logs the last setting that git gets
+    // from the environment of each command.
+    let settings_log = computer.bin().join("git-settings.log");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let (shim, stand_in) = (
+            computer.bin().join("claude"),
+            computer.bin().join("claude-stand-in"),
+        );
+        std::fs::rename(&shim, &stand_in).expect("the stand-in");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nlast=$((${{GIT_CONFIG_COUNT:-0}} - 1))\neval \"key=\\${{GIT_CONFIG_KEY_$last:-none}}\"\necho \"$1 $2 $key\" >> '{}'\nexec '{}' \"$@\"\n",
+                settings_log.display(),
+                stand_in.display()
+            ),
+        )
+        .expect("shim");
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+    let config = computer.home().join(".gitconfig");
+    let before = computer.tree();
+    let run = Run::new(&computer, true);
+    let outcome = run
+        .connect(&plan)
+        .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+    assert_eq!(
+        std::fs::read_to_string(&config).expect("the git config"),
+        SAMPLE_GIT_SETTING
+    );
+    // Every command of the run has the setting of the marketplace's
+    // address in its environment too: the registration and the installs.
+    let commands = std::fs::read_to_string(&settings_log).expect("the log");
+    assert!(commands.lines().count() > 1, "{commands}");
+    for command in commands.lines() {
+        assert!(
+            command.ends_with(
+                " credential.https://archestra.example/v1/skills/git/archestra-skills.git.helper"
+            ),
+            "{commands}"
+        );
+    }
+    assert!(
+        run.progress.text().contains(
+            "Set your git config to keep the credential of the \"archestra-skills\" marketplace"
+        ),
+        "{}",
+        run.progress.text()
+    );
+    let receipt_key = format!(".archestra/connections/{}.json", plan.client_id);
+    let receipt = std::fs::read_to_string(computer.home().join(&receipt_key)).expect("receipt");
+    assert!(receipt.contains("\"noHelper\""), "{receipt}");
+    for secret in secrets_of(&plan) {
+        assert!(!receipt.contains(&secret), "the receipt has a secret");
+    }
+
+    // Connect again: the setting is the setup's, and nothing changes.
+    let after = computer.tree();
+    let again = run.connect(&plan).expect("connect again");
+    let mut same = again.receipt.clone();
+    same.connected_at.clone_from(&outcome.receipt.connected_at);
+    assert_eq!(same, outcome.receipt);
+    let mut now = computer.tree();
+    now.insert(receipt_key.clone(), after[&receipt_key].clone());
+    assert!(now == after, "{}", differences(&after, &now));
+
+    Run::new(&computer, false).disconnect(&plan.client_id);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// Two apps with a marketplace at one address: the setting stays until
+/// the last of them is disconnected. A config file of the user stays, with
+/// what the user has in it.
+#[cfg(unix)]
+#[test]
+fn the_git_setting_stays_until_the_last_app_of_the_address_goes() {
+    let claude = sample_plan();
+    let (_, mut codex) = plans()
+        .into_iter()
+        .find(|(name, _)| name == "codex-skills-plugins-macos.json")
+        .expect("a Codex plan");
+    let url =
+        "https://archestra:another-secret@archestra.example/v1/skills/git/archestra-skills.git";
+    let mut name = None;
+    for step in &mut codex.steps {
+        if let Action::CodexMarketplace(marketplace) = &mut step.action {
+            marketplace.clone_url = url.to_owned();
+            name = Some(marketplace.name.clone());
+        }
+    }
+    let computer = Computer::for_plan(&claude, false);
+    computer.name_marketplace(url, &name.expect("the marketplace of the Codex plan"));
+    if !computer.use_real_git() {
+        return;
+    }
+    let config = computer.home().join(".gitconfig");
+    let own = "[user]\n\tname = Ada\n";
+    std::fs::write(&config, own).expect("the config of the user");
+    let before = computer.tree();
+    let text = || std::fs::read_to_string(&config).expect("the git config");
+    let with_setting = format!("{own}{SAMPLE_GIT_SETTING}");
+
+    let run = Run::new(&computer, true);
+    for plan in [&claude, &codex] {
+        run.connect(plan)
+            .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+        assert_eq!(text(), with_setting, "{}", plan.client_id);
+    }
+    Run::new(&computer, false).disconnect(&codex.client_id);
+    assert_eq!(
+        text(),
+        with_setting,
+        "Claude Code still has the marketplace"
+    );
+    Run::new(&computer, false).disconnect(&claude.client_id);
+    assert_eq!(text(), own);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// A marketplace step that runs a second time in one run, because another
+/// program wrote the settings without the marketplace meanwhile: the
+/// setting that the run wrote stays the setup's, and the disconnect takes
+/// it out with its file.
+#[cfg(unix)]
+#[test]
+fn a_marketplace_step_that_runs_again_keeps_the_git_setting_the_setup_s() {
+    let plan = sample_plan();
+    let (index, name) = plan
+        .steps
+        .iter()
+        .enumerate()
+        .find_map(|(index, step)| match &step.action {
+            Action::ClaudeCodeMarketplace(marketplace) => Some((index, marketplace.name.clone())),
+            _ => None,
+        })
+        .expect("the marketplace step");
+    let computer = Computer::for_plan(&plan, false);
+    if !computer.use_real_git() {
+        return;
+    }
+    let before = computer.tree();
+    let mut run = Run::new(&computer, true);
+    let (claude, home) = (computer.bin().join("claude"), computer.home());
+    run.options.hooks.after_step = Some(std::sync::Arc::new(move |step| {
+        if step == index {
+            let removed = std::process::Command::new(&claude)
+                .args(["plugin", "marketplace", "remove", "--scope", "user", &name])
+                .env("HOME", &home)
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .status()
+                .expect("the stand-in");
+            assert!(removed.success());
+        }
+    }));
+    let outcome = run
+        .connect(&plan)
+        .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+    assert!(
+        run.progress.text().contains("archestra makes it again"),
+        "{}",
+        run.progress.text()
+    );
+    let receipt = serde_json::to_value(&outcome.receipt).expect("receipt");
+    let setting = receipt["undo"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find_map(|entry| entry.get("noHelper"))
+        .expect("the setting of git")[0]
+        .clone();
+    assert_eq!(setting["wasPresent"], json!(false), "{setting}");
+    assert_eq!(
+        setting["file"],
+        json!(computer.home().join(".gitconfig")),
+        "{setting}"
+    );
+
+    Run::new(&computer, false).disconnect(&plan.client_id);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// A git config that git cannot write: the connect goes on and says so,
+/// and the receipt has no setting, so that one the person writes later is
+/// theirs.
+#[cfg(unix)]
+#[test]
+fn a_git_config_that_cannot_be_written_leaves_no_setting_in_the_receipt() {
+    let plan = sample_plan();
+    let computer = Computer::for_plan(&plan, false);
+    let missing = computer.bin().join("no-such-folder").join("config");
+    if !computer.use_real_git_with(&format!("GIT_CONFIG_GLOBAL='{}' ", missing.display())) {
+        return;
+    }
+    let before = computer.tree();
+    let run = Run::new(&computer, true);
+    run.connect(&plan)
+        .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+    assert!(
+        run.progress
+            .text()
+            .contains("Could not set your git config for the \"archestra-skills\" marketplace"),
+        "{}",
+        run.progress.text()
+    );
+    let receipt_key = format!(".archestra/connections/{}.json", plan.client_id);
+    let receipt = std::fs::read_to_string(computer.home().join(&receipt_key)).expect("receipt");
+    assert!(!receipt.contains("noHelper"), "{receipt}");
+    assert!(!computer.home().join(".gitconfig").exists());
+
+    Run::new(&computer, false).disconnect(&plan.client_id);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// A run that fails takes the setting of git out again with the rest.
+#[cfg(unix)]
+#[test]
+fn a_failed_run_takes_the_git_setting_out_again() {
+    let plan = sample_plan();
+    let computer = Computer::for_plan(&plan, false);
+    if !computer.use_real_git() {
+        return;
+    }
+    let before = computer.tree();
+    let mut run = Run::new(&computer, true);
+    run.options.hooks.fault = Some(Stop {
+        step: plan.steps.len() - 1,
+        at: StopAt::AfterChange,
+    });
+    let error = run.connect(&plan).expect_err("fault");
+    assert!(matches!(error, ConnectError::Failed { .. }), "{error}");
+    // The run did write it.
+    assert!(
+        run.progress
+            .text()
+            .contains("Set your git config to keep the credential"),
+        "{}",
+        run.progress.text()
+    );
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
 #[test]
 fn a_failed_step_rolls_back_through_the_stand_in() {
     for (name, plan) in plans() {
@@ -936,16 +1266,191 @@ fn crash_and_recover(name: &str, plan: &Plan, step: usize) {
     );
     drop(session);
     let calls = computer.calls();
-    assert!(calls.iter().all(|call| {
-        call.1
-            == computer
-                .config_dir
-                .as_ref()
-                .map(|dir| dir.display().to_string())
-    }));
+    let expected_dir = command_config_dir(&computer, plan);
+    assert!(calls.iter().all(|call| call.1 == expected_dir));
     assert_eq!(
         computer.tree(),
         before,
         "{name}: the recovery left a change"
     );
+}
+
+/// What of the setup of `plan` is still in the files of the app: each key
+/// it sets and each plugin it installs that does not hold what the person
+/// had `before`, and each line that names the deployment, the program, the
+/// marketplace, or a value the plan adds to a list or a text. The launch
+/// check (the profile files and `.archestra`) aside.
+fn marks_left(
+    computer: &Computer,
+    plan: &Plan,
+    before: &BTreeMap<String, Option<Vec<u8>>>,
+) -> Vec<String> {
+    let host = reqwest::Url::parse(&plan.base_url)
+        .expect("the address of the plan")
+        .host_str()
+        .expect("a host")
+        .to_owned();
+    let mut marks = vec![host, ".archestra/bin/archestra".to_owned()];
+    for step in &plan.steps {
+        match &step.action {
+            Action::ClaudeCodeMarketplace(marketplace) | Action::CodexMarketplace(marketplace) => {
+                marks.push(format!("@{}", marketplace.name))
+            }
+            Action::JsonListAdd(list) => marks.extend(list.values.iter().cloned()),
+            Action::JsonStringLines(lines) => marks.extend(lines.lines.iter().cloned()),
+            _ => {}
+        }
+    }
+    let mut hits = Vec::new();
+    let file_of = |file: &archestra_desktop::connect::plan::PathRef| {
+        use archestra_desktop::connect::Base;
+        let home = computer.home();
+        let base = match file.base {
+            Base::Home | Base::ClaudeConfigHome => home,
+            Base::ArchestraDir => home.join(".archestra"),
+            Base::ClaudeConfigDir => home.join(".claude"),
+            Base::CodexHome => home.join(".codex"),
+        };
+        base.join(&file.rel)
+    };
+    for step in &plan.steps {
+        let (file, at) = match &step.action {
+            Action::JsonSet(set) | Action::TomlSet(set) => (&set.file, &set.at),
+            Action::JsonSetProgramCommand(set) => (&set.file, &set.at),
+            Action::Command(command) => match &command.present {
+                Some(present) => (&present.file, &present.at),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let path = file_of(file);
+        let name = path
+            .strip_prefix(computer.home())
+            .expect("inside")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let now = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| parse_at(&path, &bytes, at));
+        let had = before
+            .get(&name)
+            .and_then(Option::as_ref)
+            .and_then(|bytes| parse_at(&path, bytes, at));
+        if let Some(now) = now.filter(|now| Some(now) != had.as_ref()) {
+            hits.push(format!("{name}: {} = {now}", at.join(".")));
+        }
+    }
+    for (path, bytes) in computer.tree() {
+        let Some(bytes) = bytes else { continue };
+        if path.starts_with(".archestra/")
+            || [".bashrc", ".profile", ".zshrc"].contains(&path.as_str())
+            || path.ends_with(".ps1")
+        {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for line in text.lines() {
+            if marks.iter().any(|mark| line.contains(mark.as_str())) {
+                hits.push(format!("{path}: {}", line.trim()));
+            }
+        }
+        if path.contains("/marketplaces/") {
+            hits.push(format!("{path}: (marketplace file)"));
+        }
+    }
+    hits
+}
+
+/// The config folder that the commands of the plan's app run with: the
+/// one of the test computer, when it has one. The ChatGPT app is started
+/// by the system and never has the `CODEX_HOME` of the person's shell, so
+/// its commands run on Codex's own folder.
+fn command_config_dir(computer: &Computer, plan: &Plan) -> Option<String> {
+    computer
+        .config_dir
+        .as_ref()
+        .filter(|_| plan.client_id != "chatgpt")
+        .map(|dir| dir.display().to_string())
+}
+
+/// The value at `at` in a JSON or TOML file.
+fn parse_at(path: &Path, bytes: &[u8], at: &[String]) -> Option<Value> {
+    if path
+        .extension()
+        .is_some_and(|extension| extension == "toml")
+    {
+        return archestra_desktop::connect::toml_text::TomlDoc::parse(bytes)
+            .ok()?
+            .get(at);
+    }
+    let value: Value = serde_json::from_slice(bytes).ok()?;
+    at.iter()
+        .try_fold(&value, |value, key| value.get(key))
+        .cloned()
+}
+
+/// An earlier setup that no receipt keeps (its receipt is gone): a connect
+/// takes it over, and the disconnect leaves nothing of either, in every
+/// part of every plan.
+#[test]
+fn an_earlier_setup_that_no_receipt_keeps_goes_with_the_disconnect() {
+    let mut failures = String::new();
+    for (name, plan) in plans() {
+        let computer = Computer::for_plan(&plan, false);
+        let before = computer.tree();
+        let run = Run::new(&computer, true);
+        run.connect(&plan)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        std::fs::remove_file(
+            computer
+                .home()
+                .join(format!(".archestra/connections/{}.json", plan.client_id)),
+        )
+        .expect("receipt");
+        run.connect(&plan)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        run.disconnect(&plan.client_id);
+        let hits = marks_left(&computer, &plan, &before);
+        if !hits.is_empty() {
+            failures.push_str(&format!("===== {name}\n{}\n", hits.join("\n")));
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// An earlier setup that no receipt keeps, and a connect with every part
+/// the person chooses off: the connect takes out what that setup left of
+/// them.
+#[test]
+fn an_earlier_setup_of_the_parts_that_are_off_goes_with_a_connect() {
+    use archestra_desktop::connect::plan::Part;
+    let off = vec![Part::Proxy, Part::Tools, Part::Skills, Part::Plugins];
+    let mut failures = String::new();
+    for (name, plan) in plans() {
+        let receipt = format!(".archestra/connections/{}.json", plan.client_id);
+        let computer = Computer::for_plan(&plan, false);
+        let before = computer.tree();
+        let run = Run::new(&computer, true);
+        run.connect(&plan)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        std::fs::remove_file(computer.home().join(&receipt)).expect("receipt");
+        let engine = run.engine();
+        let mut session = engine.open(app_for(&plan.client_id)).expect("open");
+        session
+            .connect(
+                &plan.without_parts(&off),
+                &ConnectRequest {
+                    base_url: plan.base_url.clone(),
+                    adopted: Vec::new(),
+                    off: off.clone(),
+                },
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        drop(session);
+        let hits = marks_left(&computer, &plan, &before);
+        if !hits.is_empty() {
+            failures.push_str(&format!("===== {name}\n{}\n", hits.join("\n")));
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
 }

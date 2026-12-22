@@ -63,7 +63,7 @@ pub(crate) async fn sync(
     let update = update_of(metadata.program, Own::this_program().as_ref());
     // A file that is missing or not valid is not up to date: the sync
     // writes it again.
-    let current = Config::load(config_path).ok().flatten();
+    let current = Config::load_with_key(config_path).ok().flatten();
     Ok(match current {
         Some(current) if is_up_to_date(&current, &fresh) => Synced {
             config: current,

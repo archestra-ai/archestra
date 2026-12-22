@@ -6,7 +6,7 @@ packages:
   - "archestra-rs/napi-loader"
   - "archestra-rs/openappa-rs"
   - "archestra-rs/app-runtime-rs"
-  - "archestra-rs/dreamer-rs"
+  - "archestra-rs/nocturne-rs"
   - "archestra-rs/image-rs"
   - "archestra-rs/router-rs"
   - "e2e-tests"

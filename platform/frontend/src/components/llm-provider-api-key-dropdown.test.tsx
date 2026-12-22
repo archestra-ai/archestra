@@ -445,6 +445,65 @@ describe("LlmProviderApiKeyDropdown", () => {
   });
 });
 
+describe("LlmProviderApiKeyDropdown kit variant", () => {
+  it("lists pools and keys as kit select options and routes each pick", async () => {
+    const user = userEvent.setup();
+    const onSelectKey = vi.fn();
+    const onSelectPool = vi.fn();
+    const onAddApiKey = vi.fn();
+    renderDropdown({
+      triggerVariant: "kit",
+      triggerAriaLabel: "Provider key",
+      availableKeys: [
+        { id: "key-1", name: "OpenAI prod", provider: "openai" },
+        { id: "key-2", name: "Claude", provider: "anthropic" },
+      ] as LlmProviderApiKey[],
+      selectedApiKeyId: "key-1",
+      onSelectKey,
+      onAddApiKey,
+      pools: [
+        { id: "pool-1", name: "Fast pool", providers: ["openai"] },
+      ] as unknown as ComponentProps<typeof LlmProviderApiKeyDropdown>["pools"],
+      onSelectPool,
+    });
+    const trigger = screen.getByRole("combobox", { name: "Provider key" });
+    expect(trigger).toHaveTextContent("OpenAI prod");
+    await user.click(trigger);
+    await user.click(screen.getByRole("option", { name: "Fast pool" }));
+    expect(onSelectPool).toHaveBeenCalledWith("pool-1");
+    await user.click(trigger);
+    await user.click(screen.getByRole("option", { name: "Claude" }));
+    expect(onSelectKey).toHaveBeenCalledWith("key-2");
+    await user.click(trigger);
+    await user.click(screen.getByRole("option", { name: "Add provider key" }));
+    expect(onAddApiKey).toHaveBeenCalledOnce();
+  });
+
+  it("picks the organization default", async () => {
+    const user = userEvent.setup();
+    const onSelectOrganizationDefault = vi.fn();
+    renderDropdown({
+      triggerVariant: "kit",
+      triggerAriaLabel: "Provider key",
+      availableKeys: [
+        { id: "key-1", name: "OpenAI prod", provider: "openai" },
+      ] as LlmProviderApiKey[],
+      selectedApiKeyId: null,
+      onSelectKey: () => {},
+      allowOrganizationDefault: true,
+      organizationDefaultSelected: true,
+      onSelectOrganizationDefault,
+    });
+    const trigger = screen.getByRole("combobox", { name: "Provider key" });
+    expect(trigger).toHaveTextContent("Organization default");
+    await user.click(trigger);
+    await user.click(
+      screen.getByRole("option", { name: /Organization default/ }),
+    );
+    expect(onSelectOrganizationDefault).toHaveBeenCalledOnce();
+  });
+});
+
 function renderDropdown(
   props: Omit<
     ComponentProps<typeof LlmProviderApiKeyDropdown>,

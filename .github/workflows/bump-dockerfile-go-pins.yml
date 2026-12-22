@@ -53,6 +53,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read # Check out the base branch.
+      id-token: write # Mints the GitHub App token through workload federation.
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -94,13 +95,12 @@ jobs:
           fi
 
       # The App token makes the push and the new PR trigger ordinary CI.
-      - name: Generate releaser token
+      - name: Generate automation token
         if: steps.bump.outputs.changed == 'true'
         id: token
-        uses: archestra-ai/.github/actions/github-app-token@v1.50.0
+        uses: archestra-ai/.github/actions/github-app-token@v1.54.0
         with:
-          app-id: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_ID }}
-          private-key: ${{ secrets.ARCHESTRA_RELEASER_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.ARCHESTRA_AUTOMATION_BOT_GITHUB_APP_CLIENT_ID }}
           permission-contents: write
           permission-pull-requests: write
 

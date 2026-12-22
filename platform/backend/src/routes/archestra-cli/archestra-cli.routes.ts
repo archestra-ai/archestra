@@ -12,10 +12,10 @@ import { CacheKey } from "@/cache-manager";
 import OrganizationModel from "@/models/organization";
 import { getPublicRequestOrigin } from "@/routes/request-origin";
 import { ARCHESTRA_CLI_DOWNLOAD_PREFIX } from "@/routes/route-paths";
-import { brandIconService } from "@/services/archestra-cli/brand-icon";
 import {
   buildConnectContextFile,
   buildConnectManifest,
+  programVersionOfUserAgent,
 } from "@/services/archestra-cli/connect-manifest";
 import {
   INSTALL_PS1,
@@ -38,9 +38,8 @@ import {
  * command of the MCP bridge setup dialog runs to download and start it, the
  * install commands run to download and install it, what the program asks to
  * update itself, the context file that the Connect page saves beside a
- * downloaded program, and the brand icon that the program's tray icon shows.
- * Public: neither the program, the scripts, the context file nor the icon
- * are secret, and a device with no sign-in (rooms only) updates too.
+ * downloaded program. Public: neither the program, the scripts nor the
+ * context file are secret, and a device with no sign-in (rooms only) updates too.
  */
 const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
   // Before `/:target`: a fixed path wins over a parameter in Fastify, and
@@ -88,6 +87,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
       const manifest = await buildConnectManifest({
         platform: request.query.platform,
         target: request.query.target ?? null,
+        callerVersion: programVersionOfUserAgent(request.headers["user-agent"]),
       });
       return reply.header("Cache-Control", "no-store").send(manifest);
     },
@@ -155,39 +155,6 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
         .header("X-Content-Type-Options", "nosniff")
         .type("application/json; charset=utf-8")
         .send(contextFile);
-    },
-  );
-
-  fastify.get(
-    `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/icon`,
-    {
-      schema: {
-        operationId: RouteId.GetArchestraCliIcon,
-        description:
-          "The brand icon of this deployment as an .ico file, which the tray icon of the archestra program shows in place of its own: the organization's icon logo, else its favicon. With theme=dark, the icon logo for dark mode when the organization has one. 404 when the organization has neither an icon logo nor a favicon. The connect manifest has the SHA-256 of each file.",
-        // white-label-ok: names the `archestra` program, which keeps its name in every deployment
-        tags: ["Archestra CLI"],
-        querystring: z.object({
-          theme: z.enum(["light", "dark"]).optional(),
-        }),
-        // No response schema: the answer is an icon file, not JSON.
-      },
-    },
-    async (request, reply) => {
-      await rateLimit({ ip: request.ip, action: "icon", maxRequests: 60 });
-      const icon = await brandIconService.file(
-        await OrganizationModel.getFirst(),
-        request.query.theme ?? "light",
-      );
-      if (!icon) {
-        throw new ApiError(404, "This deployment has no brand icon.");
-      }
-      return reply
-        .header("Cache-Control", "no-store")
-        .header("Content-Length", icon.file.length)
-        .header("X-Content-Type-Options", "nosniff")
-        .type("image/x-icon")
-        .send(icon.file);
     },
   );
 

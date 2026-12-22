@@ -16,12 +16,13 @@ import { resolveCredentialValue } from "@/services/credentials";
 import { skillRootPath } from "@/skills-sandbox/runtime-image";
 import { shellQuote } from "@/utils/shell-quote";
 import { archestraAudience } from "./archestra-audience";
-import { deployedFromRow } from "./battery-target";
+import { deployedFromRow, WORKSPACE_BATTERY } from "./battery-target";
 import { boundGithubApiUrl } from "./bound-github-api-url";
 import { servedHelperSource } from "./composition-view";
 import { openappaDeclarations } from "./declarations";
 import { draftHelperSource } from "./draft-helper-sources";
 import { bundledGithubContextNoop } from "./github-context-noop";
+import { consultWorkspace } from "./google-workspace";
 import { HelperSlots } from "./helper-slots";
 
 /**
@@ -69,6 +70,13 @@ export type HelperFailureCause =
 /** What a consult learned on its way, for its metrics. */
 type ConsultProbe = { cohort: HelperCohort; skipped: boolean };
 
+type HelperRequest = {
+  installId: string;
+  externalName: string;
+  request: string;
+  principal?: string;
+};
+
 /**
  * Runs a battery's helper script for one consult: the install named in the
  * URL supplies the organization, the credential bindings and the battery whose
@@ -80,11 +88,7 @@ type ConsultProbe = { cohort: HelperCohort; skipped: boolean };
 class OpenAppaHelperBridge {
   private readonly slots = new HelperSlots(helperConsultCap);
 
-  async consult(params: {
-    installId: string;
-    externalName: string;
-    request: string;
-  }): Promise<HelperConsultOutcome> {
+  async consult(params: HelperRequest): Promise<HelperConsultOutcome> {
     const startedAt = Date.now();
     const context = {
       installId: params.installId,
@@ -150,16 +154,29 @@ class OpenAppaHelperBridge {
   }
 
   private async run(
-    params: {
-      installId: string;
-      externalName: string;
-      request: string;
-    },
+    params: HelperRequest,
     deadline: number,
     probe: ConsultProbe,
   ): Promise<HelperConsultOutcome> {
     const install = await this.helperSource(params.installId);
     if (!install) return { kind: "not_found" };
+    // SPDX-SnippetBegin
+    // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+    // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+    // Neither the Directory key nor the session principal belongs in a sandbox.
+    if (
+      install.batteryName === WORKSPACE_BATTERY &&
+      install.packageHash === null
+    ) {
+      if (install.target !== "multi-user") return { kind: "not_found" };
+      probe.cohort =
+        params.externalName === WORKSPACE_BATTERY ? "audience" : "other";
+      return consultWorkspace({
+        ...params,
+        organizationId: install.organizationId,
+      });
+    }
+    // SPDX-SnippetEnd
     const battery = await openappaDeclarations.resolveInstalled({
       organizationId: install.organizationId,
       name: install.batteryName,

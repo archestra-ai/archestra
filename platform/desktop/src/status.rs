@@ -52,7 +52,7 @@ pub fn run(json: bool) -> Result<ExitCode, String> {
 /// The overview as text: one line per line of the menu, indented as its
 /// submenus are.
 pub fn text(overview: &Overview, colours: bool) -> String {
-    let mut out = vec![overview.product.clone()];
+    let mut out = vec![overview.product.to_owned()];
     if let Some(problem) = &overview.problem {
         out.push(problem.clone());
         return out.join("\n");
@@ -123,10 +123,11 @@ fn sign(sign: Sign, colours: bool) -> String {
     let (character, colour) = match sign {
         Sign::On => ('●', "32"),
         Sign::Off => ('○', "2"),
-        Sign::Reached => ('○', "32"),
+        Sign::Reached => ('○', "2"),
         Sign::Working => ('◐', "34"),
         Sign::Needs => ('!', "33"),
         Sign::Failed => ('✕', "31"),
+        Sign::ConnectFailed => ('○', "31"),
         Sign::Missing => ('-', "2"),
     };
     if colours {
@@ -158,7 +159,7 @@ mod tests {
             ..line(label, state, sign, Vec::new())
         };
         let overview = Overview {
-            product: "Acme AI".to_owned(),
+            product: "Archestra",
             deployment: Some(line("acme.example.com", "Connected", Sign::On, Vec::new())),
             clients: Some(line(
                 "Clients",
@@ -190,7 +191,7 @@ mod tests {
         assert_eq!(
             text(&overview, false),
             "\
-Acme AI
+Archestra
 ● acme.example.com                    Connected
 ● Clients                             1 connected
     ● Claude Code (claude-code)       Connected
@@ -212,7 +213,7 @@ Turn a part on or off: `archestra connect <app> --part <part>`, `archestra disco
     #[test]
     fn with_no_deployment_the_text_says_so() {
         let overview = Overview {
-            product: "Archestra".to_owned(),
+            product: "Archestra",
             deployment: None,
             clients: None,
             bridge: None,

@@ -9,12 +9,14 @@ import {
   eq,
   ilike,
   inArray,
+  isNotNull,
   isNull,
   or,
   type SQLWrapper,
+  sql,
 } from "drizzle-orm";
-import db, { schema } from "@/database";
-import type { AclEntry } from "@/types";
+import db, { schema, type Transaction } from "@/database";
+import type { AclEntry, StoredBytes } from "@/types";
 import type { KnowledgeFileVisibility } from "@/types/knowledge-file";
 import CreatedByModel from "./created-by";
 import ResourcePermissionPolicyModel from "./resource-permission-policy";
@@ -162,13 +164,15 @@ class KbFileModel {
   }
 
   static async create(params: {
+    /** Chosen before the insert: the bytes are stored under it first. */
+    id: string;
     organizationId: string;
     directoryId: string | null;
     filename: string;
     mimeType: string;
     sizeBytes: number;
     contentHash: string;
-    data: Buffer;
+    bytes: StoredBytes;
     uploadedBy: string;
     /**
      * Who else can read the file. The uploader always gets full access;
@@ -182,14 +186,14 @@ class KbFileModel {
         .values(
           await CreatedByModel.forInsert({
             data: {
+              id: params.id,
               organizationId: params.organizationId,
               directoryId: params.directoryId,
               filename: params.filename,
               mimeType: params.mimeType,
               sizeBytes: params.sizeBytes,
               contentHash: params.contentHash,
-              storageProvider: "db",
-              data: params.data,
+              ...params.bytes,
               uploadedBy: params.uploadedBy,
             },
             userIdField: "uploadedBy",
@@ -214,14 +218,20 @@ class KbFileModel {
     });
   }
 
-  /** Client-chosen UUID makes external uploads retryable without filename matching. */
+  /**
+   * Client-chosen UUID makes external uploads retryable without filename
+   * matching. Null when a file with this id exists and the uploader may not
+   * replace it. Otherwise the file, and where the content it replaced was
+   * stored, for the caller to remove once this is committed.
+   */
   static async upsertContent(params: {
     id: string;
     organizationId: string;
     uploadedBy: string;
     filename: string;
     mimeType: string;
-    data: Buffer;
+    sizeBytes: number;
+    bytes: StoredBytes;
     contentHash: string;
   }) {
     const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
@@ -231,13 +241,20 @@ class KbFileModel {
     const content = {
       filename: params.filename,
       mimeType: params.mimeType,
-      data: params.data,
-      sizeBytes: params.data.byteLength,
+      sizeBytes: params.sizeBytes,
       contentHash: params.contentHash,
-      storageProvider: "db" as const,
-      objectKey: null,
+      ...params.bytes,
     };
     return db.transaction(async (tx) => {
+      // Upserts of one id run one at a time, so each sees the content the
+      // other wrote and no replaced bytes go unremoved.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`kb_file_content:${params.id}`}, 0))`,
+      );
+      const [previous] = await tx
+        .select(storedBytesColumns)
+        .from(schema.kbFilesTable)
+        .where(eq(schema.kbFilesTable.id, params.id));
       const [file] = await tx
         .insert(schema.kbFilesTable)
         .values(
@@ -258,7 +275,6 @@ class KbFileModel {
           setWhere: and(
             eq(schema.kbFilesTable.organizationId, params.organizationId),
             eq(schema.kbFilesTable.uploadedBy, params.uploadedBy),
-            eq(schema.kbFilesTable.storageProvider, "db"),
             KbFileModel.hasGrant(principal, "update"),
           ),
         })
@@ -285,7 +301,7 @@ class KbFileModel {
           authorId: params.uploadedBy,
           grants: [],
         });
-      return file;
+      return { file, previous: previous ?? null };
     });
   }
 
@@ -891,10 +907,33 @@ class KbFileModel {
       .onConflictDoNothing();
   }
 
+  /**
+   * Delete an organization's files held in a blob provider. Returns where
+   * their bytes are, for the caller to remove.
+   */
+  static async deleteHeldByBlobProviders(
+    organizationId: string,
+    tx: Transaction,
+  ): Promise<KbFileStoredBytes[]> {
+    return tx
+      .delete(schema.kbFilesTable)
+      .where(
+        and(
+          eq(schema.kbFilesTable.organizationId, organizationId),
+          isNotNull(schema.kbFilesTable.blobProviderId),
+        ),
+      )
+      .returning(storedBytesColumns);
+  }
+
+  /**
+   * Delete a file's row. Returns where its bytes were, for the caller to
+   * remove once the delete is committed, or null when there was no file.
+   */
   static async delete(params: {
     id: string;
     organizationId: string;
-  }): Promise<boolean> {
+  }): Promise<KbFileStoredBytes | null> {
     return db.transaction(async (tx) => {
       const documentIds = (
         await tx
@@ -910,8 +949,8 @@ class KbFileModel {
             eq(schema.kbFilesTable.organizationId, params.organizationId),
           ),
         )
-        .returning({ id: schema.kbFilesTable.id });
-      if (!deleted) return false;
+        .returning(storedBytesColumns);
+      if (!deleted) return null;
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -926,7 +965,7 @@ class KbFileModel {
           .delete(schema.kbDocumentsTable)
           .where(inArray(schema.kbDocumentsTable.id, documentIds));
       }
-      return true;
+      return deleted;
     });
   }
 
@@ -1047,3 +1086,20 @@ class KbFileModel {
 }
 
 export default KbFileModel;
+
+// === internal ===
+
+/** The columns that say where a knowledge file's bytes are. */
+const storedBytesColumns = {
+  organizationId: schema.kbFilesTable.organizationId,
+  storageProvider: schema.kbFilesTable.storageProvider,
+  objectKey: schema.kbFilesTable.objectKey,
+  blobProviderId: schema.kbFilesTable.blobProviderId,
+};
+
+type KbFileStoredBytes = {
+  organizationId: string;
+  storageProvider: (typeof schema.kbFilesTable.$inferSelect)["storageProvider"];
+  objectKey: string | null;
+  blobProviderId: string | null;
+};

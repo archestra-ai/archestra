@@ -1,0 +1,168 @@
+{
+  "id": "00000000-0000-4000-8000-000000000008",
+  "scopeKey": "repo:github.com/acme/nocturne-demo",
+  "turnCount": 5,
+  "inputTokens": 500,
+  "outputTokens": 50,
+  "outcome": {
+    "kind": "done",
+    "skipped": []
+  },
+  "createdAt": "2026-12-18T09:00:00.000Z",
+  "runId": "00000000-0000-4000-8000-000000000001",
+  "turns": [
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "ordinal": 1,
+      "lane": "main",
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "user",
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"c1a78725d97fec0fa5701e5f5a1f5a937d6aa12e\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"81f3432f-527a-4b7d-86c5-9278ca868b95\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/81f3432f-527a-4b7d-86c5-9278ca868b95.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"901d3b5c-aeaf-428d-8613-40d3deb47e1e\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/901d3b5c-aeaf-428d-8613-40d3deb47e1e.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "r1",
+            "name": "resolve_target",
+            "arguments": {
+              "target": {
+                "kind": "repo_file",
+                "rel_path": "AGENTS.md"
+              },
+              "citations": [
+                "f90a4f8af6e81d7e",
+                "9d3875a61ead2bcb"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10
+        }
+      },
+      "hostResults": [
+        {
+          "callId": "r1",
+          "tool": "resolve_target",
+          "result": {
+            "status": "resolved",
+            "destination": "repo:github.com/acme/nocturne-demo:AGENTS.md",
+            "base_text": "# Demo\n\n- Use pnpm.\n",
+            "base_hash": "0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a",
+            "base_tokens": 5,
+            "remaining_budget_tokens": 1290,
+            "remaining_growth_tokens": 160
+          }
+        }
+      ],
+      "createdAt": "2026-12-18T09:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "ordinal": 2,
+      "lane": "main",
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "tool",
+          "toolCallId": "r1",
+          "name": "resolve_target",
+          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"repo:github.com/acme/nocturne-demo:AGENTS.md\",\n  \"base_text\": \"# Demo\\n\\n- Use pnpm.\\n\",\n  \"base_hash\": \"0ee3aa37130423c3b747dd8dd7bed311707474d537d6fc28d4bc3e7ca0e67d7a\",\n  \"base_tokens\": 5,\n  \"remaining_budget_tokens\": 1290,\n  \"remaining_growth_tokens\": 160\n}",
+          "isError": false
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "r2",
+            "name": "submit_proposal",
+            "arguments": {
+              "insight_ids": [
+                "00000000-0000-4000-8000-000000000004"
+              ],
+              "change": "rule",
+              "target": {
+                "kind": "repo_file",
+                "rel_path": "AGENTS.md"
+              },
+              "edits": [
+                {
+                  "old": "",
+                  "new": "- Run the suite with `DEMO_STRICT_MODE=1`: it fails fast on flaky mocks.\n"
+                }
+              ],
+              "citations": [
+                "f90a4f8af6e81d7e",
+                "9d3875a61ead2bcb"
+              ],
+              "grounding": [
+                {
+                  "kind": "env",
+                  "value": "DEMO_STRICT_MODE"
+                }
+              ],
+              "rationale": "Both sessions reran the suite in strict mode by hand."
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10
+        }
+      },
+      "hostResults": [
+        {
+          "callId": "r2",
+          "tool": "submit_proposal",
+          "result": {
+            "status": "accepted",
+            "proposal_ref": "4c18d4d6ad95"
+          }
+        }
+      ],
+      "createdAt": "2026-12-18T09:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000011",
+      "ordinal": 5,
+      "lane": "main",
+      "purpose": "agent",
+      "input": [
+        {
+          "role": "tool",
+          "toolCallId": "p2",
+          "name": "submit_proposal",
+          "content": "{\n  \"status\": \"accepted\",\n  \"proposal_ref\": \"a41b22ed8805\"\n}",
+          "isError": false
+        }
+      ],
+      "output": {
+        "kind": "answered",
+        "content": "",
+        "toolCalls": [
+          {
+            "id": "done",
+            "name": "finish_curation",
+            "arguments": {
+              "skipped": []
+            }
+          }
+        ],
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 10
+        }
+      },
+      "hostResults": [],
+      "createdAt": "2026-12-18T09:00:00.000Z"
+    }
+  ]
+}

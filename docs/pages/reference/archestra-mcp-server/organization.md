@@ -225,6 +225,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 |-----------|------|----------|-------------|
 | `playwrightMcpEnabled` | `boolean` | No |  |
 | `allowChatFileUploads` | `boolean` | No |  |
+| `fileStorageBlobProviderId` | `string \| null` | No | The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are. |
 | `allowUnauthenticatedLlmProxyRequests` | `boolean` | No |  |
 | `keepMediaInLogs` | `boolean` | No |  |
 | `blockUnpricedModels` | `boolean` | No | Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price. |
@@ -1129,7 +1130,7 @@ Required RBAC permission: [`auditLog:read`](/docs/reference/permissions#auditLog
 | `start_date` | `string` | No | Filter events on or after this date (ISO 8601) |
 | `end_date` | `string` | No | Filter events on or before this date (ISO 8601) |
 | `actor_id` | `string` | No | Filter by actor ID |
-| `action` | `"resourcePermissions.updated" \| "hook.created" \| "hook.updated" \| "hook.deleted" \| "agent.created" \| "agent.updated" \| "agent.deleted" \| "agent.restored" \| "agent.imported" \| "agent.purged" \| "agent.bulk_deleted" \| "agentRun.created" \| "agentRun.canceled" \| "agentRun.updated" \| "agentRun.deleted" \| "agentRun.bulk_canceled" \| "agentRun.bulk_deleted" \| "agentRun.bulk_files_deleted" \| "agentRun.reviewDecided" \| "agentRun.terminal_attached" \| "agentRun.terminal_detached" \| "agentRun.terminal_interrupted" \| "blobProvider.created" \| "blobProvider.updated" \| "blobProvider.deleted" \| "blobProvider.tested" \| "browserStorageState.deleted" \| "costExport.created" \| "costExport.updated" \| "costExport.deleted" \| "costExport.run" \| "credential.created" \| "credential.updated" \| "credential.deleted" \| "agentTool.created" \| "agentTool.updated" \| "agentTool.deleted" \| "agentTool.bulk_assigned" \| "agentTool.bulk_removed" \| "agentTool.bulk_updated" \| "apiKey.created" \| "apiKey.deleted" \| "apiKey.bulk_deleted" \| "app.created" \| "app.updated" \| "app.deleted" \| "app.bulk_deleted" \| "chatOpsBinding.created" \| "chatOpsBinding.updated" \| "chatOpsBinding.deleted" \| "chatOpsBinding.refreshed" \| "chatOpsConfig.updated" \| "plugin.created" \| "plugin.updated" \| "plugin.deleted" \| "plugin.restored" \| "plugin.purged" \| "plugin.syncTriggered" \| "clientConnection.updated" \| "clientPrivacy.updated" \| "connectedClient.disconnected" \| "desktopDeviceSignIn.updated" \| "desktopDevice.updated" \| "desktopDevice.deleted" \| "connector.created" \| "connector.updated" \| "connector.deleted" \| "connector.restored" \| "connector.purged" \| "connector.bulk_updated" \| "connector.bulk_deleted" \| "connector.permission_sync_triggered" \| "connector.synced" \| "defaultUserLimit.created" \| "defaultUserLimit.updated" \| "defaultUserLimit.deleted" \| "environment.created" \| "environment.updated" \| "environment.deleted" \| "environment.bulk_deleted" \| "identityProvider.created" \| "identityProvider.updated" \| "identityProvider.deleted" \| "workloadIdentityProvider.created" \| "workloadIdentityProvider.updated" \| "workloadIdentityProvider.deleted" \| "internalMcpCatalog.created" \| "internalMcpCatalog.updated" \| "internalMcpCatalog.deleted" \| "internalMcpCatalog.restored" \| "internalMcpCatalog.reinstalled" \| "invitation.created" \| "invitation.deleted" \| "knowledgeBase.created" \| "knowledgeBase.updated" \| "knowledgeBase.deleted" \| "knowledgeBase.restored" \| "knowledgeBase.purged" \| "knowledgeBase.bulk_deleted" \| "knowledgeDirectory.created" \| "knowledgeDirectory.updated" \| "knowledgeDirectory.deleted" \| "knowledgeDirectory.bulk_deleted" \| "knowledgeFile.created" \| "knowledgeFile.updated" \| "knowledgeFile.content_upserted" \| "knowledgeFile.deleted" \| "knowledgeFile.bulk_deleted" \| "limit.created" \| "limit.updated" \| "limit.reset" \| "limit.deleted" \| "limit.bulk_deleted" \| "llmModel.updated" \| "llmModel.deleted" \| "llmModel.synced" \| "llmModel.bulk_updated" \| "llmModel.cost_backfill_started" \| "modelPool.created" \| "modelPool.updated" \| "modelPool.deleted" \| "autoRouter.created" \| "autoRouter.updated" \| "autoRouter.deleted" \| "oauthClient.created" \| "oauthClient.updated" \| "oauthClient.deleted" \| "oauthClient.rotated" \| "oauthClient.bulk_deleted" \| "oauthClient.token_exchanged" \| "oauthClientFederatedCredential.created" \| "oauthClientFederatedCredential.updated" \| "oauthClientFederatedCredential.deleted" \| "oauthClientFederatedCredential.agent_removed" \| "llmProviderApiKey.created" \| "llmProviderApiKey.updated" \| "llmProviderApiKey.deleted" \| "llmProxy.updated" \| "llmProviderApiKey.bulk_deleted" \| "mcpServer.created" \| "mcpServer.updated" \| "mcpServer.deleted" \| "mcpServer.restored" \| "mcpServer.reinstalled" \| "mcpServer.hardReset" \| "mcpServer.bulk_deleted" \| "member.bulk_deleted" \| "member.provisioning_updated" \| "member.soft_deleted" \| "member.created" \| "member.role_updated" \| "member.deleted" \| "organization.updated" \| "project.created" \| "project.updated" \| "project.deleted" \| "project.restored" \| "project.purged" \| "project.bulk_deleted" \| "role.created" \| "role.updated" \| "role.deleted" \| "role.bulk_deleted" \| "scheduleTrigger.created" \| "scheduleTrigger.updated" \| "scheduleTrigger.deleted" \| "scheduleTrigger.triggered" \| "serviceAccount.created" \| "serviceAccount.updated" \| "serviceAccount.deleted" \| "serviceAccount.bulk_deleted" \| "serviceAccount.bulk_updated" \| "serviceAccount.token_exchanged" \| "serviceAccountFederatedCredential.created" \| "serviceAccountFederatedCredential.updated" \| "serviceAccountFederatedCredential.deleted" \| "skill.created" \| "skill.updated" \| "skill.deleted" \| "skill.bulk_deleted" \| "skill.restored" \| "skill.bulk_restored" \| "skill.purged" \| "skill.bulk_purged" \| "skill.imported" \| "skillShareLink.created" \| "skillShareLink.rotated" \| "skillShareLink.revoked" \| "team.created" \| "team.updated" \| "team.deleted" \| "team.bulk_deleted" \| "guardrailsPolicy.updated" \| "openappaYell.updated" \| "openappaBatteryInstall.created" \| "openappaBatteryInstall.updated" \| "openappaBatteryInstall.deleted" \| "openappaBatteryPackage.updated" \| "openappaBatteryPackage.deleted" \| "openappaCredentialBinding.updated" \| "user.password_reset" \| "userToken.rotated" \| "userLimitUsage.reset" \| "virtualApiKey.created" \| "virtualApiKey.updated" \| "virtualApiKey.deleted" \| "virtualApiKey.bulk_deleted" \| "auth.impersonation_started" \| "auth.impersonation_stopped" \| "auth.signed_in" \| "auth.signed_out" \| "auth.signed_up" \| "auth.sso_callback" \| "auth.sessions_revoked" \| "unknown.created" \| "unknown.updated" \| "unknown.deleted"` | No | Filter by action type (dotted name, e.g. agent.created) |
+| `action` | `"resourcePermissions.updated" \| "hook.created" \| "hook.updated" \| "hook.deleted" \| "agent.created" \| "agent.updated" \| "agent.deleted" \| "agent.restored" \| "agent.imported" \| "agent.purged" \| "agent.bulk_deleted" \| "agentRun.created" \| "agentRun.canceled" \| "agentRun.updated" \| "agentRun.deleted" \| "agentRun.bulk_canceled" \| "agentRun.bulk_deleted" \| "agentRun.bulk_files_deleted" \| "agentRun.reviewDecided" \| "agentRun.terminal_attached" \| "agentRun.terminal_detached" \| "agentRun.terminal_interrupted" \| "blobProvider.created" \| "blobProvider.updated" \| "blobProvider.deleted" \| "blobProvider.tested" \| "browserStorageState.deleted" \| "costExport.created" \| "costExport.updated" \| "costExport.deleted" \| "costExport.run" \| "credential.created" \| "credential.updated" \| "credential.deleted" \| "agentTool.created" \| "agentTool.updated" \| "agentTool.deleted" \| "agentTool.bulk_assigned" \| "agentTool.bulk_removed" \| "agentTool.bulk_updated" \| "apiKey.created" \| "apiKey.deleted" \| "apiKey.bulk_deleted" \| "app.created" \| "app.updated" \| "app.deleted" \| "app.bulk_deleted" \| "chatOpsBinding.created" \| "chatOpsBinding.updated" \| "chatOpsBinding.deleted" \| "chatOpsBinding.refreshed" \| "chatOpsConfig.updated" \| "plugin.created" \| "plugin.updated" \| "plugin.deleted" \| "plugin.restored" \| "plugin.purged" \| "plugin.syncTriggered" \| "clientConnection.updated" \| "clientPrivacy.updated" \| "connectedClient.disconnected" \| "desktopDeviceSignIn.updated" \| "desktopDevice.updated" \| "desktopDevice.deleted" \| "connector.created" \| "connector.updated" \| "connector.deleted" \| "connector.restored" \| "connector.purged" \| "connector.bulk_updated" \| "connector.bulk_deleted" \| "connector.permission_sync_triggered" \| "connector.synced" \| "defaultUserLimit.created" \| "defaultUserLimit.updated" \| "defaultUserLimit.deleted" \| "environment.created" \| "environment.updated" \| "environment.deleted" \| "environment.bulk_deleted" \| "identityProvider.created" \| "identityProvider.updated" \| "identityProvider.deleted" \| "workloadIdentityProvider.created" \| "workloadIdentityProvider.updated" \| "workloadIdentityProvider.deleted" \| "internalMcpCatalog.created" \| "internalMcpCatalog.updated" \| "internalMcpCatalog.deleted" \| "internalMcpCatalog.restored" \| "internalMcpCatalog.reinstalled" \| "invitation.created" \| "invitation.deleted" \| "knowledgeBase.created" \| "knowledgeBase.updated" \| "knowledgeBase.deleted" \| "knowledgeBase.restored" \| "knowledgeBase.purged" \| "knowledgeBase.bulk_deleted" \| "knowledgeDirectory.created" \| "knowledgeDirectory.updated" \| "knowledgeDirectory.deleted" \| "knowledgeDirectory.bulk_deleted" \| "knowledgeFile.created" \| "knowledgeFile.updated" \| "knowledgeFile.content_upserted" \| "knowledgeFile.deleted" \| "knowledgeFile.bulk_deleted" \| "limit.created" \| "limit.updated" \| "limit.reset" \| "limit.deleted" \| "limit.bulk_deleted" \| "llmModel.updated" \| "llmModel.deleted" \| "llmModel.synced" \| "llmModel.bulk_updated" \| "llmModel.cost_backfill_started" \| "modelPool.created" \| "modelPool.updated" \| "modelPool.deleted" \| "autoRouter.created" \| "autoRouter.updated" \| "autoRouter.deleted" \| "oauthClient.created" \| "oauthClient.updated" \| "oauthClient.deleted" \| "oauthClient.rotated" \| "oauthClient.bulk_deleted" \| "oauthClient.token_exchanged" \| "oauthClientFederatedCredential.created" \| "oauthClientFederatedCredential.updated" \| "oauthClientFederatedCredential.deleted" \| "oauthClientFederatedCredential.agent_removed" \| "llmProviderApiKey.created" \| "llmProviderApiKey.updated" \| "llmProviderApiKey.deleted" \| "llmProxy.updated" \| "llmProviderApiKey.bulk_deleted" \| "mcpServer.created" \| "mcpServer.updated" \| "mcpServer.deleted" \| "mcpServer.restored" \| "mcpServer.reinstalled" \| "mcpServer.hardReset" \| "mcpServer.bulk_deleted" \| "member.bulk_deleted" \| "member.provisioning_updated" \| "member.soft_deleted" \| "member.created" \| "member.role_updated" \| "member.deleted" \| "organization.updated" \| "project.created" \| "project.updated" \| "project.deleted" \| "project.restored" \| "project.purged" \| "project.bulk_deleted" \| "role.created" \| "role.updated" \| "role.deleted" \| "role.bulk_deleted" \| "scheduleTrigger.created" \| "scheduleTrigger.updated" \| "scheduleTrigger.deleted" \| "scheduleTrigger.triggered" \| "serviceAccount.created" \| "serviceAccount.updated" \| "serviceAccount.deleted" \| "serviceAccount.bulk_deleted" \| "serviceAccount.bulk_updated" \| "serviceAccount.token_exchanged" \| "serviceAccount.delegation_approved" \| "serviceAccount.delegation_revoked" \| "serviceAccountFederatedCredential.created" \| "serviceAccountFederatedCredential.updated" \| "serviceAccountFederatedCredential.deleted" \| "skill.created" \| "skill.updated" \| "skill.deleted" \| "skill.bulk_deleted" \| "skill.restored" \| "skill.bulk_restored" \| "skill.purged" \| "skill.bulk_purged" \| "skill.imported" \| "skillShareLink.created" \| "skillShareLink.rotated" \| "skillShareLink.revoked" \| "team.created" \| "team.updated" \| "team.deleted" \| "team.bulk_deleted" \| "guardrailsPolicy.updated" \| "openappaYell.updated" \| "openappaBatteryInstall.created" \| "openappaBatteryInstall.updated" \| "openappaBatteryInstall.deleted" \| "openappaBatteryPackage.updated" \| "openappaBatteryPackage.deleted" \| "openappaCredentialBinding.updated" \| "user.password_reset" \| "userToken.rotated" \| "userLimitUsage.reset" \| "virtualApiKey.created" \| "virtualApiKey.updated" \| "virtualApiKey.deleted" \| "virtualApiKey.bulk_deleted" \| "auth.impersonation_started" \| "auth.impersonation_stopped" \| "auth.signed_in" \| "auth.signed_out" \| "auth.signed_up" \| "auth.sso_callback" \| "auth.sessions_revoked" \| "unknown.created" \| "unknown.updated" \| "unknown.deleted"` | No | Filter by action type (dotted name, e.g. agent.created) |
 | `outcome` | `"success" \| "failure" \| "denied"` | No | Filter by outcome (success, failure, or denied) |
 | `actor_type` | `"user" \| "api_key" \| "service_account" \| "system" \| "sso"` | No | Filter by actor type (user, api_key, sso, or system) |
 | `resource_type` | `string` | No | Filter by resource type (e.g. agent, role); a comma-separated list matches any of them |
@@ -1564,7 +1565,7 @@ Required RBAC permission: [`team:read`](/docs/reference/permissions#team:read)
 | [`list_service_accounts`](#list_service_accounts) | List the service accounts you can read: the non-human identities automations authenticate as. | None |
 | [`get_service_account`](#get_service_account) | Read one service account by ID. | None |
 | [`create_service_account`](#create_service_account) | Create a service account with a role. | [`serviceAccount:create`](/docs/reference/permissions#serviceAccount:create) |
-| [`update_service_account`](#update_service_account) | Change a service account's name, description, roles, team, labels, or disable it. | None |
+| [`update_service_account`](#update_service_account) | Change a service account's name, description, roles, team, labels, who it acts on behalf of, or disable it. | None |
 | [`delete_service_account`](#delete_service_account) | Delete a service account. | None |
 
 † This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
@@ -1814,6 +1815,13 @@ This tool takes no arguments.
 | `serviceAccounts[].lastUsedAt` | `string \| null` | Yes |  |
 | `serviceAccounts[].createdAt` | `string` | Yes |  |
 | `serviceAccounts[].updatedAt` | `string` | Yes |  |
+| `serviceAccounts[].onBehalfOf` | `object \| null` | No | Who the account acts on behalf of, for which agents, and whether that person approved it. Left out of lists. |
+| `serviceAccounts[].onBehalfOf.userId` | `string` | Yes |  |
+| `serviceAccounts[].onBehalfOf.userName` | `string \| null` | Yes |  |
+| `serviceAccounts[].onBehalfOf.agentIds` | `string[]` | Yes |  |
+| `serviceAccounts[].onBehalfOf.status` | `"pending_approval" \| "active" \| "paused"` | Yes |  |
+| `serviceAccounts[].onBehalfOf.pausedReasons` | `string[]` | Yes |  |
+| `serviceAccounts[].onBehalfOf.approvedAt` | `string \| null` | Yes |  |
 
 ### get_service_account
 
@@ -1843,6 +1851,13 @@ Required RBAC permission: None
 | `lastUsedAt` | `string \| null` | Yes |  |
 | `createdAt` | `string` | Yes |  |
 | `updatedAt` | `string` | Yes |  |
+| `onBehalfOf` | `object \| null` | No | Who the account acts on behalf of, for which agents, and whether that person approved it. Left out of lists. |
+| `onBehalfOf.userId` | `string` | Yes |  |
+| `onBehalfOf.userName` | `string \| null` | Yes |  |
+| `onBehalfOf.agentIds` | `string[]` | Yes |  |
+| `onBehalfOf.status` | `"pending_approval" \| "active" \| "paused"` | Yes |  |
+| `onBehalfOf.pausedReasons` | `string[]` | Yes |  |
+| `onBehalfOf.approvedAt` | `string \| null` | Yes |  |
 
 ### create_service_account
 
@@ -1859,6 +1874,9 @@ Required RBAC permission: [`serviceAccount:create`](/docs/reference/permissions#
 | `labels` | `object[]` | No | Labels as key and value pairs. They replace the current labels. |
 | `labels[].key` | `string` | Yes |  |
 | `labels[].value` | `string` | Yes |  |
+| `on_behalf_of` | `object \| null` | No | Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it, signed in as themselves. Null removes it. |
+| `on_behalf_of.userId` | `string` | Yes | The person whose connections the account may use. |
+| `on_behalf_of.agentIds` | `string[]` | Yes | The only agents whose runs by this account may use them. Other agents the account runs use its own connections. |
 
 #### Output
 
@@ -1878,6 +1896,13 @@ Required RBAC permission: [`serviceAccount:create`](/docs/reference/permissions#
 | `lastUsedAt` | `string \| null` | Yes |  |
 | `createdAt` | `string` | Yes |  |
 | `updatedAt` | `string` | Yes |  |
+| `onBehalfOf` | `object \| null` | No | Who the account acts on behalf of, for which agents, and whether that person approved it. Left out of lists. |
+| `onBehalfOf.userId` | `string` | Yes |  |
+| `onBehalfOf.userName` | `string \| null` | Yes |  |
+| `onBehalfOf.agentIds` | `string[]` | Yes |  |
+| `onBehalfOf.status` | `"pending_approval" \| "active" \| "paused"` | Yes |  |
+| `onBehalfOf.pausedReasons` | `string[]` | Yes |  |
+| `onBehalfOf.approvedAt` | `string \| null` | Yes |  |
 
 ### update_service_account
 
@@ -1896,6 +1921,9 @@ Required RBAC permission: None
 | `labels` | `object[]` | No | Labels as key and value pairs. They replace the current labels. |
 | `labels[].key` | `string` | Yes |  |
 | `labels[].value` | `string` | Yes |  |
+| `on_behalf_of` | `object \| null` | No | Act on behalf of a person: the account's runs of these agents use the person's connections, once the person approves it, signed in as themselves. Null removes it. |
+| `on_behalf_of.userId` | `string` | Yes | The person whose connections the account may use. |
+| `on_behalf_of.agentIds` | `string[]` | Yes | The only agents whose runs by this account may use them. Other agents the account runs use its own connections. |
 
 #### Output
 
@@ -1915,6 +1943,13 @@ Required RBAC permission: None
 | `lastUsedAt` | `string \| null` | Yes |  |
 | `createdAt` | `string` | Yes |  |
 | `updatedAt` | `string` | Yes |  |
+| `onBehalfOf` | `object \| null` | No | Who the account acts on behalf of, for which agents, and whether that person approved it. Left out of lists. |
+| `onBehalfOf.userId` | `string` | Yes |  |
+| `onBehalfOf.userName` | `string \| null` | Yes |  |
+| `onBehalfOf.agentIds` | `string[]` | Yes |  |
+| `onBehalfOf.status` | `"pending_approval" \| "active" \| "paused"` | Yes |  |
+| `onBehalfOf.pausedReasons` | `string[]` | Yes |  |
+| `onBehalfOf.approvedAt` | `string \| null` | Yes |  |
 
 ### delete_service_account
 

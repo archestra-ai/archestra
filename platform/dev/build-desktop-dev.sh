@@ -28,6 +28,25 @@ esac
 # The target folder of this workspace, also when Tilt points cargo at a shared
 # one: the script must know where the program is.
 CARGO_TARGET_DIR="$PWD/target" cargo build --release --locked
+program=target/release/archestra
+# On a Mac: signed with the Apple Development certificate of this Mac, when
+# it has one, the program keeps its sign-in in the Keychain as the release
+# does; else in a file (desktop/scripts/sign-macos-dev.sh). A copy is signed,
+# once for each program that cargo links: a new signature has a new signing
+# time, so new bytes, and every device linked to the local Archestra would
+# take the same program as an update.
+if [ "$system" = darwin ]; then
+  signed=target/dev-signed
+  linked="$(shasum -a 256 "$program" | cut -d ' ' -f 1)"
+  if [ "$(cat "$signed/linked.sha256" 2>/dev/null)" != "$linked" ] ||
+    ! codesign --verify --strict -R='identifier "ai.archestra.cli.dev" and anchor apple generic' "$signed/archestra" 2>/dev/null; then
+    mkdir -p "$signed"
+    cp "$program" "$signed/archestra"
+    sh scripts/sign-macos-dev.sh "$signed/archestra"
+    echo "$linked" > "$signed/linked.sha256"
+  fi
+  program="$signed/archestra"
+fi
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
 if [ -z "$version" ]; then
@@ -41,7 +60,7 @@ place() {
   cp "$1" "$out/.$2.tmp"
   mv "$out/.$2.tmp" "$out/$2"
 }
-place target/release/archestra "archestra-$system-$cpu"
+place "$program" "archestra-$system-$cpu"
 printf '{ "version": "%s-dev" }\n' "$version" > "$out/manifest.json"
 echo "archestra $version-dev for $system-$cpu is in $out"
 
@@ -49,7 +68,8 @@ echo "archestra $version-dev for $system-$cpu is in $out"
 # install command run on the Mac, so also build the program for macOS on the
 # VM's CPU. It needs a macOS SDK at $SDKROOT or the path below, clang, and lld.
 # The dev VM (dev-vm/) has no SDK, so there,
-# as on any other Linux computer, this is skipped.
+# as on any other Linux computer, this is skipped. This build is not signed
+# by a team, so on the Mac it keeps its sign-in in a file.
 sdk="${SDKROOT:-$HOME/.local/share/macos-sdk/MacOSX.sdk}"
 if [ "$system" = linux ] && [ -d "$sdk" ]; then
   case "$cpu" in

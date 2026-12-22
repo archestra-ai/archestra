@@ -9,7 +9,7 @@ FROM dhi.io/golang:1.27.5-alpine3.23@sha256:463bf70c684e049303816eff854e743af30b
 FROM ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4 AS uv-bin
 
 # The hardened Node runtime bundles its own Brotli.
-FROM dhi.io/node:24.22.3-alpine3.23@sha256:056085462c7ee6d47db4e10ab26a9ff63c6cb4c1b88473096ec9c3660345cb54 AS node-runtime
+FROM dhi.io/node:24.24.0-alpine3.23@sha256:bf95aad83c6e0a405fb18c2fd523f7d3e5f81e18b0a5341753d64ea2bc8b0bae AS node-runtime
 
 # Multi-stage build for minimal final image
 # Alpine is pinned to 3.23 (not the floating `-alpine`): 3.24's git and musl
@@ -56,8 +56,8 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 # picomatch CVE-2026-33671, sigstore CVE-2026-48815, and undici CVE-2026-12151
 # (bundle ships 6.27.0, which previously required a manual bundle swap on 11.17.0).
 # npm 11.18.0 was published 2026-06-29 and has cleared the 7-day release-age practice.
-# Four of npm's OWN bundled dependencies carry CVEs requiring bundle swaps,
-# so all four are swapped in place. 11.19.0 bundles the same vulnerable
+# Five of npm's OWN bundled dependencies carry CVEs requiring bundle swaps,
+# so all five are swapped in place. 11.19.0 bundles the same vulnerable
 # versions of all three, and 12.x requires Node >=22 while this stage is node:20-alpine,
 # so upgrading npm is not the way out. Every swap stays within the same major and
 # satisfies the bundled consumers' ranges, and this is also what the final stage ships
@@ -75,12 +75,17 @@ ENV NPM_CONFIG_PREFIX=/usr/local
 #     bundle ships 10.2.0 via socks 2.8.9, which asks ^10.1.1; 10.3.1 is in range and
 #     declares `node: >= 12`. The package.json override next to this file only governs
 #     the /opt/node-deps tree, so it cannot reach this copy.
+#   http-cache-semantics  The bundle ships 4.2.0 via make-fetch-happen, which asks
+#     ^4.1.1; 4.3.0 is in range and has no dependencies.
 #   tar  CVE-2026-73566 (uncontrolled recursion in mapHas/filesFilter, an uncatchable
 #     stack-overflow DoS, affects <=7.5.20). The bundle ships 7.5.19, reached by npm
 #     itself plus libnpmdiff/node-gyp/pacote, whose ranges are all ^7.5.x; 7.5.22 is the
 #     newest patch (7.5.21 carries the fix), keeps 7.5.19's dependency ranges — all
 #     satisfied by the bundled chownr 3.0.0, yallist 5.0.0, minipass 7.1.3,
 #     minizlib 3.1.0 and @isaacs/fs-minipass 4.0.1 — and declares `node: >=18`.
+#   http-cache-semantics  routine upgrade. The bundle ships 4.2.0 via make-fetch-happen,
+#     which asks ^4.1.1; 4.3.0 is in range, has no dependencies and has cleared the
+#     seven-day age window.
 #
 # Each `npm pack` must run BEFORE its old copy is removed: npm reaches these packages
 # through minimatch/glob, socks and pacote respectively, so deleting first can leave npm
@@ -104,6 +109,11 @@ RUN npm install -g npm@11.18.0 && \
     tar -xzf ip-address-10.3.1.tgz && \
     mv package ip-address && \
     rm ip-address-10.3.1.tgz && \
+    npm pack http-cache-semantics@4.3.0 && \
+    rm -rf http-cache-semantics && \
+    tar -xzf http-cache-semantics-4.3.0.tgz && \
+    mv package http-cache-semantics && \
+    rm http-cache-semantics-4.3.0.tgz && \
     npm pack tar@7.5.22 && \
     rm -rf tar && \
     tar -xzf tar-7.5.22.tgz && \
@@ -124,7 +134,7 @@ FROM dhi.io/python:3.12.16-alpine3.23-dev@sha256:f793c0ab5bd573e0640a0b58bf928ea
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-17
+ARG OS_PACKAGES_REFRESHED=2026-12-21
 
 # Install runtime dependencies only (npm copied from node-builder stage to avoid Alpine CVE)
 RUN apk add --no-cache \

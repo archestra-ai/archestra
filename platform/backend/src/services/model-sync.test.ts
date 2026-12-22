@@ -306,6 +306,27 @@ describe("ModelSyncService", () => {
     expect(model.contextLength).toBe(131_072);
     expect(model.outputLength).toBe(65_536);
   });
+  test("syncs Gemini Helium as a thinking text model with its documented limits", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-helium" }],
+      modelsDevData: {},
+    });
+
+    expect(model.description).toBe("Gemini Helium");
+    expect(model.inputModalities).toEqual([
+      "text",
+      "image",
+      "audio",
+      "video",
+      "pdf",
+    ]);
+    expect(model.outputModalities).toEqual(["text"]);
+    expect(model.supportsToolCalling).toBe(true);
+    expect(model.supportsReasoningEffort).toBe(true);
+    expect(model.contextLength).toBe(1_048_576);
+    expect(model.outputLength).toBe(65_536);
+  });
   const originalOpenAiFetcher = modelFetchers.openai;
   const originalAzureFetcher = modelFetchers.azure;
   const originalGeminiFetcher = modelFetchers.gemini;
@@ -1572,7 +1593,7 @@ describe("ModelSyncService", () => {
       apiKeyValue: "jev-key",
     });
 
-    expect(count).toBe(1);
+    expect(count).toBe(2);
     const model = await ModelModel.findByProviderAndModelId(
       "jev",
       "jev-1.13.0",

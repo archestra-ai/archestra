@@ -464,16 +464,13 @@ describe("JevSessionSource", () => {
       const ctx = { organizationId: org.id, apiKeyId: key.id };
       let authorization: string | null = null;
       server.use(
-        http.post(
-          "https://openrouter.ai/api/alpha/decisions",
-          ({ request }) => {
-            authorization = request.headers.get("authorization");
-            return HttpResponse.json({
-              ...ANSWERS,
-              usage: { ...ANSWERS.usage, cost: 0.00002 },
-            });
-          },
-        ),
+        http.post("https://openrouter.ai/api/v1/decisions", ({ request }) => {
+          authorization = request.headers.get("authorization");
+          return HttpResponse.json({
+            ...ANSWERS,
+            usage: { ...ANSWERS.usage, cost: 0.00002 },
+          });
+        }),
       );
 
       const result = await new JevSessionSource({

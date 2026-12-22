@@ -16,9 +16,8 @@ name: Close External Pull Requests
 #
 # Scheduled polling instead of `pull_request_target`: the privileged trigger runs
 # in the base repository security context for untrusted PR events and is a common
-# source of Actions incidents (see random-issue-pr-assignee.yml for the same
-# reasoning). Polling runs only from the default branch and never consumes
-# PR-controlled code.
+# source of Actions incidents. Polling runs only from the default branch and
+# never consumes PR-controlled code.
 
 on:
   schedule:
@@ -30,7 +29,7 @@ permissions: {}
 env:
   # Bots that open PRs as part of automated processes (release-please, dependabot,
   # backports, task envs) are never closed by this workflow.
-  EXEMPT_BOT_LOGINS: '["archestra-automation-prs[bot]","archestra-releaser[bot]","dependabot[bot]","archestra-task-envs[bot]"]'
+  EXEMPT_BOT_LOGINS: '["archestra-automation-prs[bot]","archestra-platform-releaser[bot]","archestra-automation-bot[bot]","archestra-backport-bot[bot]","archestra-desktop-releaser[bot]","dependabot[bot]","archestra-task-envs[bot]"]'
   CLOSE_MARKER: "<!-- archestra-close-external-prs -->"
   CLOSE_COMMENT: |
     We take contributions as human-written text, not code — see https://www.archestra.ai/docs/contributing.

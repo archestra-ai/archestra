@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 use thiserror::Error;
 
 use super::command::{CommandEnv, CommandRunner};
+use super::earlier::{Earlier, Group};
 use super::edit::{EditCx, StepError};
 use super::events::{Event, PartState};
 use super::journal::{
@@ -24,7 +25,7 @@ use super::journal::{
 use super::lock::{AppLock, LockError, LockStats};
 use super::paths::{Base, CLAUDE_CONFIG_DIR, CODEX_HOME, Environment, Paths};
 use super::plan::{Action, AppSpec, PROGRAM_VERSION, Part, Plan, PlanError};
-use super::progress::{Line, Progress};
+use super::progress::{Line, Progress, Quiet};
 use super::receipt::{
     self, PART_DONE, PART_NEEDS_STEP, PartStatus, RECEIPT_FORMAT, Receipt, ReceiptError,
     SIGN_IN_NEEDED, SignInStatus,
@@ -287,9 +288,11 @@ fn now() -> String {
     crate::bridge::timestamp::format(SystemTime::now())
 }
 
-/// What the commands of a setup start with: its home folder, Claude
-/// Code's config folder and Codex's, and the `PATH` of the environment.
-pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
+/// What the commands of the setup of app `client_id` start with: its home
+/// folder, Claude Code's config folder and Codex's, and the `PATH` of the
+/// environment, after the folder of a command that the app carries
+/// ([`super::apps::command_path`]).
+pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> CommandEnv {
     let mut set = Vec::new();
     let mut remove = Vec::new();
     if let Some(home) = paths.home() {
@@ -314,7 +317,7 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
         }
     }
     CommandEnv {
-        path: env.var("PATH").map(ToOwned::to_owned),
+        path: super::apps::command_path(client_id, env),
         pathext: env.var("PATHEXT").map(ToOwned::to_owned),
         set,
         remove,
@@ -381,17 +384,20 @@ struct RunCx<'r, 'a> {
     paths: Paths,
     command_env: CommandEnv,
     stats: Arc<LockStats>,
+    /// What names the setup of the run, and where an earlier one is.
+    earlier: Earlier,
 }
 
 impl<'r, 'a> RunCx<'r, 'a> {
     fn new(engine: &'r Engine<'a>, app: &'r AppSpec, paths: Paths) -> Self {
-        let command_env = command_env(engine.env, &paths);
+        let command_env = command_env(engine.env, &paths, &app.client_id);
         Self {
             engine,
             app,
             paths,
             command_env,
             stats: Arc::default(),
+            earlier: Earlier::default(),
         }
     }
 
@@ -419,6 +425,8 @@ impl<'r, 'a> RunCx<'r, 'a> {
             command_env: &self.command_env,
             app: self.app,
             old,
+            again: &[],
+            earlier: &self.earlier,
         }
     }
 
@@ -430,6 +438,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             progress: self.engine.progress,
             command_env: &self.command_env,
             app_command: &self.app.command,
+            client_id: &self.app.client_id,
         }
     }
 }
@@ -446,6 +455,19 @@ impl AppSession<'_, '_> {
 
     fn home(&self) -> &std::path::Path {
         self.engine.env.home()
+    }
+
+    /// The environment that the app's own folders are found in. The system
+    /// starts an app of the desktop (ChatGPT), not a shell: a `CODEX_HOME`
+    /// of the shell that runs this program is not the app's, which reads
+    /// Codex's own folder in the home folder.
+    fn env_of_the_app(&self) -> Environment {
+        let env = self.engine.env.clone();
+        match super::apps::find(&self.app.client_id) {
+            // The same folder as [`super::apps::settings_folder`].
+            Some(app) if app.desktop.is_some() => env.without(CODEX_HOME),
+            _ => env,
+        }
     }
 
     fn say(&self, line: Line) {
@@ -595,6 +617,7 @@ impl AppSession<'_, '_> {
         run: &RunCx<'_, '_>,
         old: &[UndoEntry],
         writer: &mut JournalWriter<'_>,
+        quiet: bool,
     ) -> Result<(), StepError> {
         let stopped = Cell::new(false);
         let before_change = || {
@@ -603,7 +626,15 @@ impl AppSession<'_, '_> {
             }
             self.checkpoint(index, StopAt::BeforeChange)
         };
-        let cx = run.step_cx(old, &before_change);
+        let again = writer.slot(index).to_vec();
+        let mut cx = run.step_cx(old, &before_change);
+        cx.again = &again;
+        // A part that is off: what it takes out of an earlier setup is not
+        // shown as a setup.
+        if quiet {
+            cx.progress = &Quiet;
+            cx.edit.progress = &Quiet;
+        }
         steps::apply(step, &cx, &mut |entries| {
             writer
                 .set(index, entries.to_vec())
@@ -630,8 +661,13 @@ impl AppSession<'_, '_> {
         run: &RunCx<'_, '_>,
         old: &[UndoEntry],
         writer: &mut JournalWriter<'_>,
+        quiet: &[Part],
     ) -> Result<(), (usize, StepError)> {
         let last_step_of = |part: Part| plan.steps.iter().rposition(|step| step.part == Some(part));
+        // The parts that are off, whose earlier setup the run takes out:
+        // nothing is said of them.
+        let shown = |part: Part| !quiet.contains(&part);
+        let shown_step = |step: &super::plan::Step| step.part.is_none_or(shown);
         let mut started = Vec::new();
         let mut by_hand: Vec<(Part, String)> = Vec::new();
         for (index, step) in plan.steps.iter().enumerate() {
@@ -639,19 +675,21 @@ impl AppSession<'_, '_> {
                 && !started.contains(&part)
             {
                 started.push(part);
-                self.part_event(part, PartState::Working, None);
+                if shown(part) {
+                    self.part_event(part, PartState::Working, None);
+                }
             }
             if let Some(say) = &step.say {
                 self.say(Line::Say(say.clone()));
             }
-            self.run_step(index, step, run, old, writer)
+            self.run_step(index, step, run, old, writer, !shown_step(step))
                 .and_then(|()| self.checkpoint(index, StopAt::AfterChange))
                 .map_err(|error| (index, error))?;
             if let Some(part) = step.part {
                 if let Some(warned) = warned_at(plan, index, writer) {
                     by_hand.push((part, warned.text));
                 }
-                if last_step_of(part) == Some(index) {
+                if last_step_of(part) == Some(index) && shown(part) {
                     let texts: Vec<&str> = by_hand
                         .iter()
                         .filter(|(of, _)| *of == part)
@@ -675,11 +713,63 @@ impl AppSession<'_, '_> {
                     "The change of step \"{}\" is gone. archestra makes it again.",
                     step.id
                 )));
-                self.run_step(index, step, run, old, writer)
+                self.run_step(index, step, run, old, writer, !shown_step(step))
                     .map_err(|error| (index, error))?;
             }
         }
         Ok(())
+    }
+
+    /// What names the setup of `plan`, with the groups where an earlier
+    /// setup that no receipt keeps is in place, and the parts that are off
+    /// whose earlier setup the run takes out.
+    fn earlier_setup(
+        &self,
+        plan: &Plan,
+        old_receipt: Option<&Receipt>,
+        old_entries: &[UndoEntry],
+    ) -> (Earlier, Vec<Part>) {
+        let mut earlier = Earlier::of(plan);
+        let bases = Plan {
+            steps: plan.all_steps().to_vec(),
+            set_aside: None,
+            ..plan.clone()
+        }
+        .bases();
+        let mut probe = RunCx::new(
+            self.engine,
+            &self.app,
+            Paths::resolve(
+                bases,
+                &self.env_of_the_app(),
+                old_receipt.map(|old| &old.paths),
+            ),
+        );
+        probe.earlier = earlier.clone();
+        let cx = probe.step_cx(old_entries, &go_on);
+        let found: Vec<Group> = plan
+            .all_steps()
+            .iter()
+            .filter(|step| steps::earlier_setup_in_place(step, &cx))
+            .filter_map(|step| Group::of(step.part))
+            .collect();
+        for group in found {
+            earlier.set_found(group);
+        }
+        let swept = plan
+            .set_aside
+            .as_ref()
+            .map(|aside| {
+                aside
+                    .off
+                    .iter()
+                    .copied()
+                    .filter(|part| earlier.found(Some(*part)))
+                    .filter(|part| aside.steps.iter().any(|step| step.part == Some(*part)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        (earlier, swept)
     }
 
     /// Carries out a plan for the app, all or nothing.
@@ -744,6 +834,18 @@ impl AppSession<'_, '_> {
         }
         plan.check(&self.app, &request.base_url)?;
         let old_receipt = receipt::load(&home, &id)?;
+        let old_entries = old_receipt
+            .as_ref()
+            .map_or_else(|| request.adopted.clone(), |old| old.undo.clone());
+        let (earlier, swept) = self.earlier_setup(plan, old_receipt.as_ref(), &old_entries);
+        let wide;
+        let plan = if swept.is_empty() {
+            plan
+        } else {
+            wide = with_swept(plan, &swept);
+            wide.check(&self.app, &request.base_url)?;
+            &wide
+        };
         let bases = plan.bases();
         if bases.contains(&Base::ClaudeConfigDir)
             && let Some(connected) = old_receipt
@@ -760,18 +862,30 @@ impl AppSession<'_, '_> {
         }
         let paths = Paths::resolve(
             bases,
-            self.engine.env,
+            &self.env_of_the_app(),
             old_receipt.as_ref().map(|old| &old.paths),
         );
-        let run = RunCx::new(self.engine, &self.app, paths.clone());
+        let mut run = RunCx::new(self.engine, &self.app, paths.clone());
+        run.earlier = earlier;
+        // Every command of the run can make the app fetch a marketplace of
+        // the plan: git keeps the credential of each out of the credential
+        // helpers of the user.
+        let marketplaces: Vec<&str> = plan
+            .steps
+            .iter()
+            .filter_map(|step| match &step.action {
+                Action::ClaudeCodeMarketplace(marketplace)
+                | Action::CodexMarketplace(marketplace) => Some(marketplace.clone_url.as_str()),
+                _ => None,
+            })
+            .collect();
+        run.command_env =
+            super::git_credentials::without_credential_store(&run.command_env, &marketplaces);
         if plan.needs_git && self.engine.runner.find("git", &run.command_env).is_none() {
             return Err(ConnectError::GitMissing {
                 revoke_token: plan.revoke_token.clone(),
             });
         }
-        let old_entries = old_receipt
-            .as_ref()
-            .map_or_else(|| request.adopted.clone(), |old| old.undo.clone());
         let journal = Journal {
             format: journal::JOURNAL_FORMAT,
             client_id: id.clone(),
@@ -793,15 +907,20 @@ impl AppSession<'_, '_> {
                 }
             })?;
 
-        let applied = self.apply(plan, &run, &old_entries, &mut writer);
+        let applied = self.apply(plan, &run, &old_entries, &mut writer, &swept);
         // A command that failed with a warning keeps no change of this run:
         // no entry of its slot has a state to put back.
         let warned: Vec<Warned> = (0..plan.steps.len())
             .filter_map(|index| warned_at(plan, index, &writer))
+            .filter(|warned| warned.part.is_none_or(|part| !swept.contains(&part)))
             .collect();
         let slots = writer.entries();
-        let mut entries: Vec<UndoEntry> =
-            slots.iter().filter_map(|slot| slot.entry.clone()).collect();
+        // What the run took over of a part that is off goes with the
+        // leftovers, once the new setup is in place.
+        let (mut entries, swept_entries): (Vec<UndoEntry>, Vec<UndoEntry>) = slots
+            .iter()
+            .filter_map(|slot| slot.entry.clone())
+            .partition(|entry| entry.part.is_none_or(|part| !swept.contains(&part)));
         // Entries of the earlier setup that a step settled in place are
         // done with, as are those the new entries take over.
         let settled: Vec<UndoEntry> = slots
@@ -810,10 +929,11 @@ impl AppSession<'_, '_> {
             .collect();
         let taken: Vec<Target> = entries
             .iter()
+            .chain(&swept_entries)
             .chain(&settled)
             .map(UndoEntry::target)
             .collect();
-        let leftovers: Vec<UndoEntry> = old_entries
+        let mut leftovers: Vec<UndoEntry> = old_entries
             .iter()
             .filter(|entry| !taken.contains(&entry.target()))
             .cloned()
@@ -821,6 +941,10 @@ impl AppSession<'_, '_> {
         for gone in leftovers.iter().chain(&settled) {
             take_over_made(gone, &mut entries);
         }
+        for gone in &mut leftovers {
+            take_over_no_helper(gone, &mut entries);
+        }
+        leftovers.extend(swept_entries);
         let mut receipt = Receipt {
             format: RECEIPT_FORMAT,
             client_id: id.clone(),
@@ -833,7 +957,12 @@ impl AppSession<'_, '_> {
             paths,
             undo: leftovers.iter().chain(&entries).cloned().collect(),
             revoke_token: plan.revoke_token.clone(),
-            parts: part_statuses(plan, &warned),
+            parts: part_statuses(plan, &warned)
+                .into_iter()
+                .filter(|status| {
+                    Part::from_name(&status.part).is_none_or(|part| !swept.contains(&part))
+                })
+                .collect(),
             off: request.off.clone(),
             // The command runs the sign-in after the commit, and records
             // how it ended.
@@ -1282,6 +1411,66 @@ fn made_by(undo: &Undo) -> Option<Made> {
 /// Hands what an entry that goes away made to the new entries in the same
 /// file that live inside it, so that a disconnect still removes it (an
 /// `"env": {}` the earlier setup made, for one).
+/// The plan with the steps of the parts in `swept` (off, with an earlier
+/// setup in place) back in their places, saying nothing: the run takes over
+/// what that setup left, and takes it out after the commit.
+fn with_swept(plan: &Plan, swept: &[Part]) -> Plan {
+    let Some(aside) = &plan.set_aside else {
+        return plan.clone();
+    };
+    let steps = aside
+        .steps
+        .iter()
+        .filter(|step| {
+            step.part
+                .is_none_or(|part| !aside.off.contains(&part) || swept.contains(&part))
+        })
+        .filter(|step| {
+            !(step.part.is_some_and(|part| swept.contains(&part))
+                && matches!(step.action, Action::Note(_)))
+        })
+        .map(|step| {
+            let mut step = step.clone();
+            if step.part.is_some_and(|part| swept.contains(&part)) {
+                step.say = None;
+            }
+            step
+        })
+        .collect();
+    Plan {
+        steps,
+        ..plan.clone()
+    }
+}
+
+/// A marketplace that the new plan has under another name: its entry takes
+/// over the setting of git for an address that the entry which goes had,
+/// and that entry then gives none back
+/// ([`super::git_credentials`]).
+fn take_over_no_helper(gone: &mut UndoEntry, entries: &mut [UndoEntry]) {
+    let Some(old) = gone.no_helper_mut() else {
+        return;
+    };
+    old.retain(|setting| {
+        let mut taken = false;
+        for new in entries
+            .iter_mut()
+            .filter_map(UndoEntry::no_helper_mut)
+            .flatten()
+        {
+            if new.address == setting.address {
+                // Written by a setup, in this run or before it: the setup's.
+                new.was_present = new.was_present && setting.was_present;
+                if new.file.is_none() {
+                    new.file.clone_from(&setting.file);
+                }
+                taken = true;
+            }
+        }
+        !taken
+    });
+}
+
 fn take_over_made(gone: &UndoEntry, entries: &mut [UndoEntry]) {
     // A profile file that the earlier setup made (`~/.bash_profile` with
     // only its block): the new block in it is the last thing in it, and the

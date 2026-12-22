@@ -32,8 +32,9 @@ pub struct Image {
 }
 
 /// The pictures of the item for `health`, one for each scale, on a menu
-/// bar that is dark (`dark`) or light.
-pub fn images(health: Health, dark: bool) -> Vec<Image> {
+/// bar that is dark (`dark`) or light, in the faded frame of the pulse of
+/// its badge (`faded`) or not.
+pub fn images(health: Health, dark: bool, faded: bool) -> Vec<Image> {
     let ink = if dark { 255 } else { 0 };
     marks()
         .into_iter()
@@ -42,7 +43,7 @@ pub fn images(health: Health, dark: bool) -> Vec<Image> {
             for alpha in alpha {
                 rgba.extend_from_slice(&[ink, ink, ink, alpha]);
             }
-            badge::draw(&mut rgba, size, health);
+            badge::draw(&mut rgba, size, health, faded);
             Image { size, rgba }
         })
         .collect()
@@ -113,7 +114,7 @@ mod tests {
         for dark in [false, true] {
             let ink = if dark { 255 } else { 0 };
             for health in [Health::Connected, Health::Failed] {
-                let images = images(health, dark);
+                let images = images(health, dark, false);
                 assert_eq!(images.len(), 2);
                 for image in &images {
                     assert_eq!(image.rgba.len(), image.size * image.size * 4);
@@ -127,16 +128,21 @@ mod tests {
                             }
                         }
                     }
-                    let near = image.size - image.size / 5;
-                    let [r, g, b, a] = pixel(image, near, near);
-                    assert_eq!(a, 255);
-                    // The dot is shaded: near its colour, never the ink.
+                    // The badge, in the lower right corner: some of it in
+                    // full, in its colour, never the ink.
                     let colour = badge::badge(health).colour;
-                    let near_colour = [r, g, b]
-                        .iter()
-                        .zip(colour)
-                        .all(|(of, to)| of.abs_diff(to) <= 48);
-                    assert!(near_colour, "{health:?}: {:?}", [r, g, b]);
+                    let corner = image.size * 11 / 20;
+                    let in_colour = (corner..image.size).any(|y| {
+                        (corner..image.size).any(|x| {
+                            let [r, g, b, a] = pixel(image, x, y);
+                            a == 255
+                                && [r, g, b]
+                                    .iter()
+                                    .zip(colour)
+                                    .all(|(of, to)| of.abs_diff(to) <= 48)
+                        })
+                    });
+                    assert!(in_colour, "{health:?} {}", image.size);
                 }
             }
         }

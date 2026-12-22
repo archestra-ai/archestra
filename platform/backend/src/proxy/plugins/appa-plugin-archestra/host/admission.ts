@@ -1,5 +1,6 @@
 import { APPA_SESSION_HEADER } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
+import { serviceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import logger from "@/logging";
 import { ConversationModel } from "@/models";
@@ -209,6 +210,7 @@ export async function admitOpenappaRequest(params: {
     authenticatedApp,
     virtualKeyId,
     passthroughVirtualKeyId,
+    serviceAccountId,
   } = principal;
   const { connectionProcedureBypass } = params;
   const isInternalChat = chatSource !== undefined;
@@ -401,7 +403,12 @@ export async function admitOpenappaRequest(params: {
         ? `app:${authenticatedApp.id}`
         : virtualKeyId
           ? `virtual-key:${virtualKeyId}`
-          : undefined;
+          : // An in-process run as a service account (A2A, schedules) acts
+            // under the account's synthetic user id, which is the caller the
+            // gateway checks this session's runtime proofs against.
+            isInternalRequest && serviceAccountId
+            ? `user:${serviceAccountUserId(serviceAccountId)}`
+            : undefined;
   // A platform request over loopback that brings no credential of its own.
   // Only such a request may name an unscoped session in the header.
   const platformLoopback =
@@ -815,6 +822,8 @@ type OpenappaPrincipal = {
   passthroughVirtualKeyId: string | undefined;
   /** The user the request is attributed to, which a header may name. */
   userId: string | undefined;
+  /** The service account a platform credential or in-process proof names. */
+  serviceAccountId: string | undefined;
 };
 
 type OpenappaDeployment = {

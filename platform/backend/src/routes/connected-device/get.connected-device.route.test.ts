@@ -1,12 +1,19 @@
+import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import ArchestraCliGrantModel from "@/models/archestra-cli-grant";
 import DesktopDeviceModel from "@/models/desktop-device";
-import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
+import {
+  archestraCliAccount,
+  archestraCliGrantOrganizationId,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { connectTestDevice } from "@/test/desktop-mcp";
 import type { User } from "@/types";
 import {
   buildConnectedDeviceTestApp,
   signInTestApp,
+  signInWithNoApp,
 } from "./connected-device.test-helpers";
 
 describe("GET /api/connected-devices", () => {
@@ -55,7 +62,9 @@ describe("GET /api/connected-devices", () => {
           id: laptop.grantId,
           name: "work-laptop",
           platform: "macos",
-          online: false,
+          // Just signed in: it holds a live token of its sign-in, with no
+          // MCP bridge.
+          online: true,
           agents: [
             { clientId: "claude-code", name: "Claude Code" },
             { clientId: "codex", name: "Codex" },
@@ -78,6 +87,58 @@ describe("GET /api/connected-devices", () => {
       expect(device).not.toHaveProperty("grantId");
       expect(device).not.toHaveProperty("desktopDeviceId");
     }
+  });
+
+  test("shows a computer online while it holds a live token of its sign-in, with no MCP bridge", async () => {
+    await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    expect((await read())[0]).toMatchObject({ online: true });
+
+    // Its newest token has expired: nothing on it used the sign-in since.
+    vi.useFakeTimers({ now: Date.now() + 16 * 60_000, toFake: ["Date"] });
+    try {
+      const [device] = await read();
+      expect(device).toMatchObject({ online: false });
+      expect(device.lastActiveAt).toEqual(expect.any(String));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("lists a live sign-in that has no row of its own, and gives it one from its setups", async () => {
+    // Issued by a backend copy from before the table, during a rolling deploy.
+    const { grantId } = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    await ArchestraCliGrantModel.delete(grantId);
+
+    const [device] = await read();
+
+    expect(device).toMatchObject({ id: grantId, name: "work-laptop" });
+    expect(await ArchestraCliGrantModel.findByGrantId(grantId)).toMatchObject({
+      userId: user.id,
+      organizationId,
+      deviceName: "work-laptop",
+    });
+  });
+
+  test("a sign-in with no row still names its account", async () => {
+    const { grantId } = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    await ArchestraCliGrantModel.delete(grantId);
+
+    expect(await archestraCliAccount(grantId)).toMatchObject({
+      email: user.email,
+    });
+    expect(await archestraCliGrantOrganizationId(grantId)).toBe(organizationId);
   });
 
   test("makes one device of a computer's sign-in and what its app reports", async () => {
@@ -127,6 +188,27 @@ describe("GET /api/connected-devices", () => {
     expect(
       devices.find((entry: { id: string }) => entry.id === device.id),
     ).toMatchObject({ name: "old-mini", agents: [] });
+  });
+
+  // The computer's one login: it signs in also with no app to connect, and
+  // its program registers the device with that sign-in.
+  test("lists a computer with nothing set up, with the device its sign-in registered", async () => {
+    const { grantId } = await signInWithNoApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "old-mini",
+    });
+
+    const devices = await read();
+
+    expect(devices).toEqual([
+      expect.objectContaining({
+        id: grantId,
+        name: "old-mini",
+        platform: "linux",
+        agents: [],
+      }),
+    ]);
   });
 
   test("lists no device of the caller's from another organization", async ({

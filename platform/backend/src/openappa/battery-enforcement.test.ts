@@ -39,6 +39,7 @@ import {
   deployGithubWithRoster,
   GITHUB_ROSTER_ROOT,
 } from "@/test/openappa-github-roster";
+import { syncDriveCatalog } from "@/test/openappa-google-drive";
 import { GitHubUserIdSchema, type User } from "@/types";
 import { openappaBatteriesService } from "./batteries";
 import { bundledEntry, openappaDeclarations } from "./declarations";
@@ -114,6 +115,15 @@ describe("a deployed battery's composition reaches enforcement", () => {
         ].map((namespace, index) => [namespace, `served${index}_prod`]),
       );
       for (const server of servers.values()) {
+        // Drive activation checks the full synced catalog, not only its prefix.
+        if (battery.name === "google-workspace") {
+          await syncDriveCatalog({
+            organizationId,
+            makeInternalMcpCatalog,
+            server,
+          });
+          continue;
+        }
         const catalog = await makeInternalMcpCatalog({
           organizationId,
           name: server.replace(/_prod$/, " prod"),
@@ -1219,9 +1229,8 @@ function modelBuiltins(policy: string): string[] {
 }
 
 /**
- * The battery helper or model a rule's annotator asks, which nothing answers
- * here, and the call arguments its audience templates read; null for a
- * rule decided without one.
+ * No helper, model or host annotator answers here. Supply the arguments
+ * needed to reach it, including the tool's own required parameters.
  */
 function ruleHelper(
   policies: string[],
@@ -1235,9 +1244,9 @@ function ruleHelper(
     (policy) =>
       parsePolicyToml(policy) as {
         policy?: {
+          tool?: { name: string; parameters?: { required?: string[] } }[];
           annotator?: {
             name?: unknown;
-            builtin?: unknown;
             audiences?: unknown;
           }[];
         };
@@ -1250,12 +1259,13 @@ function ruleHelper(
         Array.isArray(
           declaration?.externals?.annotators?.[annotator]?.command,
         ) ||
-        declaration?.policy?.annotator?.some(
-          ({ name, builtin }) => name === annotator && builtin !== undefined,
-        ),
+        declaration?.policy?.annotator?.some(({ name }) => name === annotator),
     )
   )
     return null;
+  const tool = declarations
+    .flatMap((d) => d?.policy?.tool ?? [])
+    .find(({ name }) => name === rule);
   const audiences = declarations.flatMap(
     (declaration) =>
       declaration?.policy?.annotator?.flatMap(({ name, audiences }) =>
@@ -1265,6 +1275,7 @@ function ruleHelper(
   return {
     name: annotator,
     reads: [
+      ...(tool?.parameters?.required ?? []),
       ...new Set(
         audiences.flatMap((audience) =>
           typeof audience === "string"
@@ -1434,17 +1445,17 @@ function governedCalls(policies: string[], rules: string[]) {
     const rule = `mcp/${call.namespace}/${call.tool}`;
     return unpatterned.has(rule) ? rule : null;
   };
-  const helperReads = Object.fromEntries(
-    parsed
-      .flatMap(({ rule }) => ruleHelper(policies, rule)?.reads ?? [])
-      .map((read) => [read, `some-${read}`]),
-  );
   const matching = parsed.map((call) => ({
     label: `${call.rule} [matching]`,
     namespace: call.namespace,
     tool: call.tool,
     arguments: {
-      ...helperReads,
+      ...Object.fromEntries(
+        (ruleHelper(policies, call.rule)?.reads ?? []).map((read) => [
+          read,
+          `some-${read}`,
+        ]),
+      ),
       ...Object.fromEntries(
         call.pattern.map(([key, value]) => [
           key,

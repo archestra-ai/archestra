@@ -11,6 +11,7 @@ import {
   UserTokenModel,
 } from "@/models";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { createKnowledgeFile } from "@/services/knowledge-file-bytes";
 import { describe, expect, test } from "@/test";
 import { removeMemberTarget } from "./member-removal";
 
@@ -294,7 +295,7 @@ describe("removeMemberTarget", () => {
       knowledgeBase.id,
       organization.id,
     );
-    const file = await KbFileModel.create({
+    const file = await createKnowledgeFile({
       organizationId: organization.id,
       uploadedBy: actor.id,
       filename: "handbook.txt",

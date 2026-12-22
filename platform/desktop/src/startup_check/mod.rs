@@ -133,6 +133,12 @@ pub trait Connection: Send {
     /// descriptor. Skips when another run holds the app's lock. `true`:
     /// something changed.
     fn sync_tool_prefix(&mut self, permissions: &Permissions, old: &str, new: &str) -> bool;
+    /// The addresses that the setup's marketplaces are registered at, for
+    /// the setting of git that the refresh gives its commands
+    /// ([`crate::connect::git_credentials`]).
+    fn marketplace_addresses(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The setup's LLM proxy is the Bedrock one. Its disconnect then leaves
     /// a note: a Bedrock key the person set in their own shell stays.
     fn proxy_is_bedrock(&self) -> bool {
@@ -481,7 +487,7 @@ pub fn warnings(
         if health.is_none_or(|health| health.is_down(resource)) {
             lines.push(format!(
                 "archestra: failed to connect to {} — {command} is configured to use it and may fail. Disconnect it from the {} /connection page, or run {command} interactively to be offered a disconnect.",
-                resource.fail_name, descriptor.app_name
+                resource.fail_name, screen::PRODUCT_NAME
             ));
         }
     }
@@ -491,7 +497,7 @@ pub fn warnings(
 /// Today's four lines when the deployment did not answer.
 pub fn unreachable_lines(descriptor: &Descriptor) -> [String; 4] {
     let (app, label, command) = (
-        &descriptor.app_name,
+        screen::PRODUCT_NAME,
         &descriptor.label,
         descriptor.command(),
     );
@@ -509,7 +515,13 @@ pub fn unreachable_lines(descriptor: &Descriptor) -> [String; 4] {
 pub fn after_exit(invocation: &Invocation, context: &Context, connection: &dyn Connection) {
     if let Some(due) = refresh_due(invocation, context, connection, refresh::now_seconds()) {
         let program = crate::bridge::command_line::program(&due.command);
-        refresh::run(&program, &due.refresh, &due.stamp, refresh::REFRESH_TIMEOUT);
+        refresh::run(
+            &program,
+            &due.refresh,
+            &connection.marketplace_addresses(),
+            &due.stamp,
+            refresh::REFRESH_TIMEOUT,
+        );
     }
 }
 

@@ -138,6 +138,43 @@ export function useUpdateReviewSummaryModel() {
   );
 }
 
+/**
+ * What the Guardrails settings page saves at once, from its save bar. Marks
+ * are a change to the list as saved now, not as the page last read it, so a
+ * mark saved elsewhere meanwhile is kept.
+ */
+export type GuardrailsSettingsChange = Omit<
+  DeploymentUpdate,
+  "enforcedMarks"
+> & { marks?: { add: string[]; remove: string[] } };
+
+/** Saves the Guardrails settings page's changes in one request. */
+export function useSaveGuardrailsSettings() {
+  return useUpdateDeployment(
+    async ({ marks, ...change }: GuardrailsSettingsChange) => {
+      if (!marks) return change;
+      const { data, error } = await archestraApiSdk.getGuardrailsDeployment();
+      throwOnApiError(error);
+      if (!data) throw new Error("Guardrails settings were not returned");
+      const kept = data.enforcedMarks.filter(
+        (mark) => !marks.remove.includes(mark),
+      );
+      const added = marks.add.filter((mark) => !kept.includes(mark));
+      if (kept.length + added.length > MAX_ENFORCED_MARKS) {
+        const message = `Up to ${MAX_ENFORCED_MARKS} enforced marks.`;
+        toast.error(message);
+        throw new Error(message);
+      }
+      return { ...change, enforcedMarks: [...kept, ...added] };
+    },
+    {
+      gatedSetting: "mode",
+      successToast: (saved, { mode }) =>
+        mode ? GUARDRAILS_MODE_TOAST[saved.mode] : "Guardrails settings saved",
+    },
+  );
+}
+
 // ===
 
 function mutationKeyOf(setting: GatedSetting) {
@@ -161,6 +198,7 @@ function useUpdateDeployment<TValue>(
   }: {
     successToast?: (
       saved: archestraApiTypes.UpdateGuardrailsDeploymentResponses[200],
+      value: TValue,
     ) => string;
     gatedSetting?: GatedSetting;
   } = {},
@@ -177,9 +215,9 @@ function useUpdateDeployment<TValue>(
       throwOnApiError(error);
       return data;
     },
-    onSuccess: (data) => {
+    onSuccess: (data, value) => {
       if (data) {
-        if (successToast) toast.success(successToast(data));
+        if (successToast) toast.success(successToast(data, value));
         for (const warning of data.warnings) toast.warning(warning);
       }
       // A refetch, not the response, so a slower save cannot roll the cache back.

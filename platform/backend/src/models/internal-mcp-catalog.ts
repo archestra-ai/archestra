@@ -26,6 +26,7 @@ import {
   or,
   type SQL,
   sql,
+  getTableColumns,
 } from "drizzle-orm";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -39,7 +40,10 @@ import {
 import logger from "@/logging";
 import { secretManager } from "@/secrets-manager";
 import { readConfig } from "@/services/config-cache";
-import { catalogInEnvironmentPredicate } from "@/services/environments/environment-isolation";
+import {
+  catalogInEnvironmentPredicate,
+  catalogRowInEnvironment,
+} from "@/services/environments/environment-isolation";
 import type {
   CatalogItemApprovalStatus,
   CatalogTeamInput,
@@ -57,6 +61,7 @@ import { ENTERPRISE_MANAGED_OVERRIDE_SECRET_FIELDS } from "@/types/enterprise-ma
 import { SERVABLE_ICON_TYPES } from "@/utils/servable-icon";
 import { escapeLikePattern } from "@/utils/sql-search";
 import CreatedByModel, { lookupCreator } from "./created-by";
+import InternalMcpCatalogSharedEnvironmentModel from "./internal-mcp-catalog-shared-environment";
 import LimitModel from "./limit";
 import McpCatalogLabelModel from "./mcp-catalog-label";
 import McpCatalogTeamModel from "./mcp-catalog-team";
@@ -343,7 +348,7 @@ class InternalMcpCatalogModel {
       inheritSecrets?: boolean;
     },
   ): Promise<InternalMcpCatalog> {
-    const { labels, teams, ...dbValues } = catalogItem;
+    const { labels, teams, sharedEnvironmentIds, ...dbValues } = catalogItem;
 
     // Multitenant catalogs own one shared K8s deployment; freeze its name at
     // creation (needs the id up front — supplying one is equivalent to the
@@ -422,6 +427,13 @@ class InternalMcpCatalogModel {
       await McpCatalogTeamModel.syncCatalogTeams(createdItem.id, teams);
     }
 
+    if (sharedEnvironmentIds && sharedEnvironmentIds.length > 0) {
+      await InternalMcpCatalogSharedEnvironmentModel.replace({
+        catalogId: createdItem.id,
+        environmentIds: sharedEnvironmentIds,
+      });
+    }
+
     const itemLabels = await McpCatalogLabelModel.getLabelsForCatalogItem(
       createdItem.id,
     );
@@ -447,6 +459,10 @@ class InternalMcpCatalogModel {
       ...createdItem,
       labels: itemLabels,
       teams: itemTeams,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
+          createdItem.id,
+        ),
     };
     await InternalMcpCatalogModel.populateGrantedScope([result]);
     await InternalMcpCatalogModel.populateAuthorNames([result]);
@@ -598,7 +614,13 @@ class InternalMcpCatalogModel {
     }
 
     const dbItems = await db
-      .select()
+      .select({
+        ...getTableColumns(catalog),
+        sharedEnvironmentIds:
+          InternalMcpCatalogSharedEnvironmentModel.environmentIdsColumn(
+            catalog.id,
+          ),
+      })
       .from(catalog)
       .where(inArray(catalog.id, ids));
     const position = new Map(ids.map((id, index) => [id, index]));
@@ -670,6 +692,8 @@ class InternalMcpCatalogModel {
       multitenant: boolean;
       dynamicConnectionMcpServerId: string | null;
       environmentId: string | null;
+      /** The further environments the item is shared with. */
+      sharedEnvironmentIds: string[];
       authorId: string | null;
       createdByServiceAccountId: string | null;
       authorName: string | null;
@@ -719,12 +743,17 @@ class InternalMcpCatalogModel {
       const creatorId = CreatedByModel.id(row, row.authorId);
       if (creatorId) creatorIds.add(creatorId);
     }
-    const creators =
+    const [creators, sharedEnvironmentIds] = await Promise.all([
       creatorIds.size > 0
-        ? await CreatedByModel.resolve([...creatorIds])
-        : new Map();
+        ? CreatedByModel.resolve([...creatorIds])
+        : Promise.resolve(new Map()),
+      InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIdsForCatalogs(
+        rows.map((row) => row.id),
+      ),
+    ]);
     return rows.map((row) => ({
       ...row,
+      sharedEnvironmentIds: sharedEnvironmentIds.get(row.id) ?? [],
       authorName:
         lookupCreator(creators, CreatedByModel.id(row, row.authorId))?.name ??
         null,
@@ -1011,6 +1040,10 @@ class InternalMcpCatalogModel {
       ...dbItem,
       labels,
       teams,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
+          dbItem.id,
+        ),
     };
 
     if (expandSecrets) {
@@ -1028,12 +1061,19 @@ class InternalMcpCatalogModel {
   /**
    * The catalog item a tool call runs against, with its secrets expanded.
    * Leaves out what only catalog pages show (labels, teams, granted scope,
-   * author), so `labels` and `teams` are empty.
+   * author), so `labels` and `teams` are empty. The shared environments are
+   * real: a call from one of them is held to that environment's network
+   * policy.
    */
   static async findForToolCall(id: string): Promise<InternalMcpCatalog | null> {
     const row = await readConfig(`tool-call-catalog\0${id}`, async () => {
       const [item] = await InternalMcpCatalogModel.byId.get().execute({ id });
-      return item ?? null;
+      if (!item) return null;
+      return {
+        ...item,
+        sharedEnvironmentIds:
+          await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(id),
+      };
     });
     if (!row) return null;
     const catalogItem: InternalMcpCatalog = { ...row, labels: [], teams: [] };
@@ -1102,6 +1142,10 @@ class InternalMcpCatalogModel {
       ...dbItem,
       labels,
       teams,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
+          dbItem.id,
+        ),
     };
 
     await InternalMcpCatalogModel.expandSecretsAndAlwaysResolveValues([
@@ -1113,7 +1157,8 @@ class InternalMcpCatalogModel {
 
   /**
    * The columns the name check needs, including the parent id the API type
-   * omits. Null when the catalog does not exist.
+   * omits, and the environments the server is shared with. Null when the
+   * catalog does not exist.
    */
   static async findNameCheckTarget(id: string): Promise<{
     id: string;
@@ -1121,6 +1166,7 @@ class InternalMcpCatalogModel {
     organizationId: string | null;
     authorId: string | null;
     environmentId: string | null;
+    sharedEnvironmentIds: string[];
     serverType: InternalMcpCatalogServerType;
     parentCatalogItemId: string | null;
     toolPrefix: string | null;
@@ -1144,7 +1190,12 @@ class InternalMcpCatalogModel {
         ),
       )
       .limit(1);
-    return row ?? null;
+    if (!row) return null;
+    return {
+      ...row,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(id),
+    };
   }
 
   /** Environment of each catalog id (null is Default). Unknown ids are absent. */
@@ -1307,7 +1358,15 @@ class InternalMcpCatalogModel {
       dbItem.id,
     );
     const teams = await McpCatalogTeamModel.getTeamDetailsForCatalog(dbItem.id);
-    return { ...dbItem, labels, teams };
+    return {
+      ...dbItem,
+      labels,
+      teams,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
+          dbItem.id,
+        ),
+    };
   }
 
   static async findByNameForAudit(
@@ -1406,7 +1465,8 @@ class InternalMcpCatalogModel {
   /**
    * A live root server that would carry the same tool prefix as `name` in
    * this environment. Two servers conflict when they are in the same
-   * environment (null is Default, a real peer), their tools would carry the
+   * environment (null is Default, a real peer; a server is in its home
+   * environment and in each one it is shared with), their tools would carry the
    * same prefix (same name slug, or one's allocated `toolPrefix` equals the
    * other's slug), and either both are shared with a team or the organization,
    * or both are personal servers of the same author. A personal server and a
@@ -1463,7 +1523,7 @@ class InternalMcpCatalogModel {
           notDeleted(schema.internalMcpCatalogTable),
           params.organizationWide
             ? undefined
-            : sql`${schema.internalMcpCatalogTable.environmentId} is not distinct from ${params.environmentId}`,
+            : catalogRowInEnvironment(params.environmentId),
         ),
       );
 
@@ -1522,25 +1582,37 @@ class InternalMcpCatalogModel {
    * 409 when this name is already taken under
    * {@link InternalMcpCatalogModel.findConflictingRootByName}. The message
    * names the environment and never a server the caller may not see.
+   * `sharedEnvironmentIds` are the environments the server is (or is about
+   * to be) shared with: its tools carry the same prefix there, so the name
+   * must be free in each of them as well as in `environmentId`.
    */
   static async assertRootNameAvailable(params: {
     name: string;
     organizationId: string;
     environmentId: string | null;
+    sharedEnvironmentIds?: string[];
     audience: CatalogNameAudience;
     excludeId?: string;
     toolPrefix?: string | null;
   }): Promise<void> {
-    const conflict =
-      await InternalMcpCatalogModel.findConflictingRootByName(params);
-    if (!conflict) return;
-    throw new ApiError(
-      409,
-      conflict.kind === "builtin"
-        ? `An MCP server named "${params.name}" would share its tool names with the built-in ${archestraMcpBranding.catalogName} tools. Rename it first.`
-        : `An MCP server named "${params.name}" already exists in ${await InternalMcpCatalogModel.environmentDisplayName(params)} environment. Rename it first.`,
-      "catalog_name_conflict",
-    );
+    const { sharedEnvironmentIds = [], ...check } = params;
+    for (const environmentId of new Set([
+      params.environmentId,
+      ...sharedEnvironmentIds,
+    ])) {
+      const conflict = await InternalMcpCatalogModel.findConflictingRootByName({
+        ...check,
+        environmentId,
+      });
+      if (!conflict) continue;
+      throw new ApiError(
+        409,
+        conflict.kind === "builtin"
+          ? `An MCP server named "${params.name}" would share its tool names with the built-in ${archestraMcpBranding.catalogName} tools. Rename it first.`
+          : `An MCP server named "${params.name}" already exists in ${await InternalMcpCatalogModel.environmentDisplayName({ organizationId: params.organizationId, environmentId })} environment. Rename it first.`,
+        "catalog_name_conflict",
+      );
+    }
   }
 
   /**
@@ -1791,7 +1863,13 @@ class InternalMcpCatalogModel {
       expectedEnvironmentId?: string | null;
     },
   ): Promise<InternalMcpCatalog | null> {
-    const { labels, teams, expectedEnvironmentId, ...dbValues } = catalogItem;
+    const {
+      labels,
+      teams,
+      sharedEnvironmentIds,
+      expectedEnvironmentId,
+      ...dbValues
+    } = catalogItem;
     const condition = and(
       eq(schema.internalMcpCatalogTable.id, id),
       expectedEnvironmentId === undefined
@@ -1934,12 +2012,28 @@ class InternalMcpCatalogModel {
       await McpCatalogTeamModel.syncCatalogTeams(id, teams);
     }
 
+    if (sharedEnvironmentIds !== undefined) {
+      await InternalMcpCatalogSharedEnvironmentModel.replace({
+        catalogId: id,
+        environmentIds: sharedEnvironmentIds,
+      });
+    } else if (dbValues.environmentId) {
+      // The home environment is never in its own shared set: a server that
+      // moves into an environment it was shared with stops being shared there.
+      await InternalMcpCatalogSharedEnvironmentModel.remove({
+        catalogId: id,
+        environmentId: dbValues.environmentId,
+      });
+    }
+
     const itemLabels = await McpCatalogLabelModel.getLabelsForCatalogItem(id);
     const itemTeams = await McpCatalogTeamModel.getTeamDetailsForCatalog(id);
     const result: InternalMcpCatalog = {
       ...dbItem,
       labels: itemLabels,
       teams: itemTeams,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(id),
     };
     await InternalMcpCatalogModel.populateGrantedScope([result]);
     await InternalMcpCatalogModel.populateAuthorNames([result]);
@@ -2045,10 +2139,15 @@ class InternalMcpCatalogModel {
         ),
       )
       .orderBy(desc(schema.internalMcpCatalogTable.updatedAt));
+    const sharedEnvironmentIds =
+      await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIdsForCatalogs(
+        rows.map((row) => row.id),
+      );
     const items: InternalMcpCatalog[] = rows.map((dbItem) => ({
       ...dbItem,
       labels: [],
       teams: [],
+      sharedEnvironmentIds: sharedEnvironmentIds.get(dbItem.id) ?? [],
     }));
     await InternalMcpCatalogModel.populateAuthorNames(items);
     return items;
@@ -2219,25 +2318,36 @@ class InternalMcpCatalogModel {
       | "name"
       | "organizationId"
       | "environmentId"
+      | "sharedEnvironmentIds"
       | "authorId"
       | "toolPrefix"
       | "serverType"
     >,
   ): Promise<string | null> {
     if (!catalog.organizationId) return null;
-    const conflict = await InternalMcpCatalogModel.findConflictingRootByName({
-      name: catalog.name,
-      organizationId: catalog.organizationId,
-      environmentId: catalog.environmentId,
-      audience: await catalogNameAudienceOf(catalog),
-      excludeId: catalog.id,
-      toolPrefix: catalog.toolPrefix,
-    });
-    if (conflict?.kind === "builtin") {
-      return `Cannot restore because "${catalog.name}" would share its tool names with the built-in ${archestraMcpBranding.catalogName} tools.`;
-    }
-    if (conflict) {
-      return "Cannot restore because another active catalog item already uses this name in this environment. Rename it first.";
+    const audience = await catalogNameAudienceOf(catalog);
+    // A restored server comes back into its home environment and into each
+    // one it was shared with, so the name must be free in all of them.
+    for (const environmentId of new Set([
+      catalog.environmentId,
+      ...catalog.sharedEnvironmentIds,
+    ])) {
+      const conflict = await InternalMcpCatalogModel.findConflictingRootByName({
+        name: catalog.name,
+        organizationId: catalog.organizationId,
+        environmentId,
+        audience,
+        excludeId: catalog.id,
+        toolPrefix: catalog.toolPrefix,
+      });
+      if (conflict?.kind === "builtin") {
+        return `Cannot restore because "${catalog.name}" would share its tool names with the built-in ${archestraMcpBranding.catalogName} tools.`;
+      }
+      if (conflict) {
+        return environmentId === catalog.environmentId
+          ? "Cannot restore because another active catalog item already uses this name in this environment. Rename it first."
+          : "Cannot restore because another active catalog item already uses this name in an environment this server is shared with. Rename it first.";
+      }
     }
     return null;
   }
@@ -2263,7 +2373,15 @@ class InternalMcpCatalogModel {
     if (!dbItem) return null;
     const labels = await McpCatalogLabelModel.getLabelsForCatalogItem(id);
     const teams = await McpCatalogTeamModel.getTeamDetailsForCatalog(id);
-    return { ...dbItem, labels, teams };
+    return {
+      ...dbItem,
+      labels,
+      teams,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
+          dbItem.id,
+        ),
+    };
   }
 
   // ===== Private methods =====
@@ -2593,25 +2711,42 @@ class InternalMcpCatalogModel {
    * Bulk-load list metadata for an array of DB rows and attach it.
    */
   private static async attachListMetadata(
-    dbItems: Array<typeof schema.internalMcpCatalogTable.$inferSelect>,
+    dbItems: Array<
+      typeof schema.internalMcpCatalogTable.$inferSelect & {
+        /** Read with the rows already; looked up here otherwise. */
+        sharedEnvironmentIds?: string[];
+      }
+    >,
   ): Promise<ListInternalMcpCatalog[]> {
     if (dbItems.length === 0) {
       return [];
     }
 
     const ids = dbItems.map((item) => item.id);
-    const [labelsMap, teamsMap, toolStatsMap, skillStatsMap] =
-      await Promise.all([
-        McpCatalogLabelModel.getLabelsForCatalogItems(ids),
-        McpCatalogTeamModel.getTeamDetailsForCatalogs(ids),
-        InternalMcpCatalogModel.getToolStats(ids),
-        InternalMcpCatalogModel.getSkillStats(ids),
-      ]);
+    const [
+      labelsMap,
+      teamsMap,
+      toolStatsMap,
+      skillStatsMap,
+      sharedEnvironmentIdsMap,
+    ] = await Promise.all([
+      McpCatalogLabelModel.getLabelsForCatalogItems(ids),
+      McpCatalogTeamModel.getTeamDetailsForCatalogs(ids),
+      InternalMcpCatalogModel.getToolStats(ids),
+      InternalMcpCatalogModel.getSkillStats(ids),
+      InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIdsForCatalogs(
+        dbItems
+          .filter((item) => item.sharedEnvironmentIds === undefined)
+          .map((item) => item.id),
+      ),
+    ]);
 
     const items = dbItems.map((item) => ({
       ...item,
       labels: labelsMap.get(item.id) || [],
       teams: teamsMap.get(item.id) || [],
+      sharedEnvironmentIds:
+        item.sharedEnvironmentIds ?? sharedEnvironmentIdsMap.get(item.id) ?? [],
       toolCount: toolStatsMap.get(item.id)?.toolCount ?? 0,
       providesUi: toolStatsMap.get(item.id)?.providesUi ?? false,
       skillCount: skillStatsMap.get(item.id) ?? 0,
@@ -2861,9 +2996,24 @@ class InternalMcpCatalogModel {
       );
     }
     if (filters.environmentIds) {
+      // A server is in its home environment and in each one it is shared with.
+      const shares = schema.internalMcpCatalogSharedEnvironmentsTable;
       const inEnvironments =
         filters.environmentIds.length > 0
-          ? inArray(catalog.environmentId, filters.environmentIds)
+          ? (or(
+              inArray(catalog.environmentId, filters.environmentIds),
+              exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(shares)
+                  .where(
+                    and(
+                      eq(shares.catalogId, catalog.id),
+                      inArray(shares.environmentId, filters.environmentIds),
+                    ),
+                  ),
+              ),
+            ) as SQL)
           : sql`false`;
       conditions.push(
         filters.includeDefaultEnvironment
@@ -3208,6 +3358,10 @@ class InternalMcpCatalogModel {
       organizationId: row.organizationId ?? null,
       authorId: row.authorId,
       multitenant: row.multitenant,
+      // Sorted, so the same set stored in another order is no change.
+      sharedEnvironmentIds: (
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(id)
+      ).sort(),
       serverUrl: row.serverUrl ?? null,
       docsUrl: row.docsUrl ?? null,
       requiresAuth: row.requiresAuth,

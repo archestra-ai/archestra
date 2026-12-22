@@ -123,7 +123,7 @@ export class EmbeddingConfigUnresolvableError extends KnowledgeBaseError {
 
 /**
  * The organization has no embedding model configured, for work that cannot
- * proceed without one (the Dreamer's grouping of an over-budget corpus).
+ * proceed without one (the Nocturne's grouping of an over-budget corpus).
  */
 export class EmbeddingModelNotConfigured extends KnowledgeBaseError {
   readonly userMessage =

@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::connect::command::CommandOutput;
 use crate::connect::edit::{self, JsonChange, StepError};
+use crate::connect::git_credentials::Known;
 use crate::connect::journal::JournalEntry;
 use crate::connect::json_text::Document;
 use crate::connect::paths::Base;
@@ -95,15 +96,34 @@ pub(crate) fn apply(
             plugins,
         }
     });
+    // git gives the credential of the clone URL to no credential helper of
+    // the user, also when Claude Code updates the marketplace by itself.
+    let no_helper = super::git_credentials::settle(
+        &marketplace.clone_url,
+        &Known {
+            old: old.map_or(&[], |old| old.no_helper.as_slice()),
+            wrote: match cx.changed_before(&Target::Marketplace(name.clone())) {
+                Some(Undo::ClaudeCodeMarketplace(before)) => &before.no_helper,
+                _ => &[],
+            },
+        },
+        cx,
+    );
     let before = MarketplaceEntry {
         name: name.clone(),
         was_present: state == State::Matching || old.is_some(),
         claude_config_dir: config_dir.clone(),
         restore,
+        no_helper: no_helper.writes.iter().cloned().collect(),
     };
     let entry = MarketplaceEntry {
-        was_present: old.map_or(state == State::Matching, |old| old.was_present),
+        // Registered by an earlier setup that no receipt keeps: the setup's.
+        was_present: old.map_or(
+            state == State::Matching && !cx.earlier.found(step.part),
+            |old| old.was_present,
+        ),
         restore: None,
+        no_helper: no_helper.kept.clone(),
         ..before.clone()
     };
     let mut entries = vec![journal_entry(
@@ -112,6 +132,10 @@ pub(crate) fn apply(
         Undo::ClaudeCodeMarketplace(entry),
     )];
     record(&entries)?;
+    if !no_helper.write(name, cx)? {
+        no_helper.forget(&mut entries);
+        record(&entries)?;
+    }
 
     let failure = |reason: String| {
         StepError::Failed(format!(
@@ -193,6 +217,7 @@ pub(crate) fn apply(
             &Value::Bool(true),
             true,
             true,
+            &|_| false,
             &mut |more| {
                 let mut all = first.clone();
                 all.extend_from_slice(more);
@@ -222,6 +247,9 @@ fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<Command
         .find(command, cx.command_env)
         .ok_or_else(|| format!("archestra could not find `{command}` on the PATH"))?;
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    // The clone URL carries a credential: the environment of the run keeps
+    // it out of the credential helpers of the user
+    // ([`super::git_credentials`]).
     let output = cx
         .runner
         .run(&program, &args, cx.command_env)
@@ -253,6 +281,36 @@ pub(crate) fn holds(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
 /// there before is left registered; when the run replaced its source, the
 /// earlier source is registered again.
 pub(crate) fn undo(entry: &MarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
+    let undone = undo_registration(entry, cx)?;
+    // The setting of git goes after the marketplace, and not when its undo
+    // failed.
+    super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
+    Ok(undone)
+}
+
+/// The address that the marketplace of `entry` is registered at now, as
+/// git's setting names it.
+pub(crate) fn registered_address(entry: &MarketplaceEntry) -> Option<String> {
+    let settings = read_settings(&settings_path(&entry.claude_config_dir))?;
+    let url = declaration(&settings, &entry.name)?
+        .get("source")
+        .and_then(source_url)?;
+    super::git_credentials::address(&url)
+}
+
+/// This run's source, when a rollback could not register the earlier one
+/// again and the marketplace stays registered with it. The setting of git
+/// that the run wrote stays with it. In every other undo the setting goes:
+/// a rollback is back where the run began, and a disconnect where the
+/// first setup began.
+fn source_that_stays(entry: &MarketplaceEntry) -> Option<String> {
+    let restore = entry.restore.as_ref()?;
+    let settings = read_settings(&settings_path(&entry.claude_config_dir));
+    (decide(settings.as_ref(), &entry.name, &restore.current) == State::Matching)
+        .then(|| restore.current.clone())
+}
+
+fn undo_registration(entry: &MarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
     if let Some(restore) = &entry.restore {
         return register_again(entry, restore, cx);
     }
@@ -351,10 +409,16 @@ fn register_again(
         .runner
         .find(cx.app_command, cx.command_env)
         .ok_or_else(not_again)?;
+    // `marketplace add` clones the earlier source, whose URL carries its
+    // credential too.
+    let env = super::git_credentials::without_credential_store(
+        cx.command_env,
+        &[previous.as_str(), restore.current.as_str()],
+    );
     let run = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         cx.runner
-            .run(&program, &args, cx.command_env)
+            .run(&program, &args, &env)
             .ok()
             .inspect(|output| show_output(cx.progress, &output.output, &secrets))
             .is_some_and(|output| output.success)
@@ -498,6 +562,30 @@ fn plugins_of(settings: &Value, name: &str) -> serde_json::Map<String, Value> {
         .filter(|(reference, _)| reference.ends_with(&suffix))
         .map(|(reference, value)| (reference.clone(), value.clone()))
         .collect()
+}
+
+/// An earlier setup registered the marketplace, and no entry of the old
+/// receipt keeps it: its source is the plan's own, or names an address of
+/// the setup. A fresh plan gives the marketplace a new credential, so the
+/// source of an earlier setup is the same only up to its credential.
+pub(crate) fn unkept_earlier(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
+    let Ok(config_dir) = config_dir(cx) else {
+        return false;
+    };
+    if cx
+        .old_entry(&Target::Marketplace(marketplace.name.clone()))
+        .is_some()
+    {
+        return false;
+    }
+    let settings = read_settings(&settings_path(&config_dir));
+    decide(settings.as_ref(), &marketplace.name, &marketplace.clone_url) == State::Matching
+        || settings
+            .as_ref()
+            .and_then(|settings| declaration(settings, &marketplace.name))
+            .and_then(|declared| declared.get("source"))
+            .and_then(|source| source.get("url"))
+            .is_some_and(|url| cx.earlier.names_setup(url))
 }
 
 fn read_settings(settings: &Path) -> Option<Value> {
@@ -711,6 +799,52 @@ mod tests {
 
     fn settings(source: Value) -> Value {
         json!({"extraKnownMarketplaces": {"org": {"source": source}}})
+    }
+
+    /// The setting of git stays with this run's source when a rollback had
+    /// to keep it, and in no other undo.
+    #[test]
+    fn the_source_that_stays_after_an_undo() {
+        let dir = tempfile::tempdir().expect("folder");
+        let entry = |restore: Option<MarketplaceRestore>| MarketplaceEntry {
+            name: "org".to_owned(),
+            was_present: true,
+            claude_config_dir: dir.path().to_path_buf(),
+            restore,
+            no_helper: Vec::new(),
+        };
+        let earlier = "https://user:before@archestra.example/skills/abc/repo.git";
+        let restore = || MarketplaceRestore {
+            previous: Some(earlier.to_owned()),
+            current: URL.to_owned(),
+            extras: serde_json::Map::new(),
+            plugins: serde_json::Map::new(),
+        };
+        let register = |url: &str| {
+            let text = settings(json!({"source": "git", "url": url})).to_string();
+            std::fs::write(settings_path(dir.path()), text).expect("settings");
+        };
+        // The marketplace is gone.
+        assert_eq!(source_that_stays(&entry(None)), None);
+        assert_eq!(source_that_stays(&entry(Some(restore()))), None);
+        assert_eq!(registered_address(&entry(None)), None);
+        // It was there before the run or the setup, and stays registered:
+        // the undo is back where that began, with no setting of the setup.
+        register(URL);
+        assert_eq!(source_that_stays(&entry(None)), None);
+        // A rollback could not register the earlier source again.
+        assert_eq!(
+            source_that_stays(&entry(Some(restore()))).as_deref(),
+            Some(URL)
+        );
+        // What the refresh after an exit gives git its setting for.
+        assert_eq!(
+            registered_address(&entry(None)).as_deref(),
+            Some("https://archestra.example/skills/abc/repo.git")
+        );
+        // A rollback registered the earlier source again.
+        register(earlier);
+        assert_eq!(source_that_stays(&entry(Some(restore()))), None);
     }
 
     #[test]

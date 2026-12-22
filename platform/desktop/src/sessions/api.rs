@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::store::FileHash;
+use crate::agent_files::inventory::Inventory;
 use crate::agent_files::setup::{ItemKind, SetupItem, SkillScope};
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
 use crate::connect::plan::PROGRAM_VERSION;
@@ -21,6 +22,9 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long the call with one file may take: a file can be a hundred
 /// megabytes.
 const FILE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long the inventory may take: it carries the files of the person's
+/// own skills.
+const INVENTORY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// The header with the SHA-256 of the file before its gzip.
 const SHA256_HEADER: &str = "x-archestra-sha256";
 /// The client the sessions come from, in the paths of the calls.
@@ -65,6 +69,17 @@ impl ApiError {
     /// A later try of the same call can work.
     pub(crate) fn is_transient(&self) -> bool {
         matches!(self, Self::Network { .. })
+    }
+
+    /// The Archestra is older than the route: it does not know it.
+    pub(crate) fn is_missing_route(&self) -> bool {
+        matches!(
+            self,
+            Self::Status {
+                status: 404 | 405,
+                ..
+            }
+        )
     }
 
     /// No later call of the same upload can work: the upload stops, and
@@ -130,6 +145,10 @@ struct SetupItemBody<'a> {
     sha256: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
+    /// When the file last changed, read with its text; an Archestra that
+    /// does not know it ignores it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mtime: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,13 +187,82 @@ impl Api {
         &self.base_url
     }
 
-    /// Whether this computer has a device key of the context.
+    /// Whether this computer has a device key of the context, as the config
+    /// file says: no secret is read.
     pub(crate) fn is_signed_in(&self) -> bool {
-        self.key().is_some()
+        super::device::has_key(&self.home, &self.base_url)
     }
 
-    fn key(&self) -> Option<String> {
-        super::device::key(&self.home, &self.base_url)
+    /// The bearer of a call: the device key, or, for a device of the CLI
+    /// grant, a `connect` token of the sign-in of `archestra login`. `None`:
+    /// this computer has no credential that works here (no device, a key gone
+    /// from the credential store, a sign-in that ended). A token that did not
+    /// come for another reason (no answer, a store that did not answer) is a
+    /// network error: the call can be tried again.
+    async fn key(&self) -> Result<Option<String>, ApiError> {
+        match self.device_auth()? {
+            None => Ok(None),
+            Some(super::device::DeviceAuth::Key(key)) => Ok(Some(key)),
+            Some(super::device::DeviceAuth::Grant) => {
+                self.grant_token(self.grant()?.connect_token().await)
+            }
+        }
+    }
+
+    /// The bearer after Archestra refused `refused`: the device key read
+    /// again (a sign-in of the MCP bridge since can have changed it), or a
+    /// new `connect` token of the grant. A grant that Archestra ended gives
+    /// none: the caller signs in again.
+    async fn key_after_refusal(&self, refused: &str) -> Result<Option<String>, ApiError> {
+        let fresh = match self.device_auth()? {
+            None => None,
+            Some(super::device::DeviceAuth::Key(key)) => Some(key),
+            Some(super::device::DeviceAuth::Grant) => {
+                let remote = self.grant()?;
+                let renewed =
+                    crate::grant::connect_token_after_refusal(&self.home, &remote, refused).await;
+                self.grant_token(renewed.map_err(|error| match error {
+                    crate::grant::GrantError::SignedOut(base_url) => {
+                        crate::connect::remote::RemoteError::SignedOut { base_url }
+                    }
+                    crate::grant::GrantError::Remote(error) => error,
+                    other => crate::connect::remote::RemoteError::Grant(other.to_string()),
+                }))?
+            }
+        };
+        Ok(fresh.filter(|fresh| fresh != refused))
+    }
+
+    /// How the device authenticates: a credential store that did not answer
+    /// is a network error, which a later try can get past.
+    fn device_auth(&self) -> Result<Option<super::device::DeviceAuth>, ApiError> {
+        super::device::auth(&self.home, &self.base_url).map_err(|reason| ApiError::Network {
+            base_url: self.base_url.clone(),
+            reason: format!("the credential store of the system did not answer: {reason}"),
+        })
+    }
+
+    /// A token of the grant, as [`Api::key`] takes it: a sign-in that ended
+    /// is no credential, and anything else that kept the token from coming is
+    /// a network error.
+    fn grant_token(
+        &self,
+        token: Result<String, crate::connect::remote::RemoteError>,
+    ) -> Result<Option<String>, ApiError> {
+        match token {
+            Ok(token) => Ok(Some(token)),
+            Err(crate::connect::remote::RemoteError::SignedOut { .. }) => Ok(None),
+            Err(error) => Err(ApiError::Network {
+                base_url: self.base_url.clone(),
+                reason: error.to_string(),
+            }),
+        }
+    }
+
+    fn grant(&self) -> Result<crate::connect::remote::Remote, ApiError> {
+        crate::connect::remote::Remote::new(&self.base_url)
+            .map(|remote| remote.with_home(&self.home))
+            .map_err(|error| ApiError::Client(error.to_string()))
     }
 
     pub(crate) async fn state(&self) -> Result<ServerState, ApiError> {
@@ -295,15 +383,62 @@ impl Api {
         Ok(self.read::<Missing>(&bytes)?.missing)
     }
 
-    /// The person's personal Dreamer proposals that this program applies
+    /// Replaces what Archestra has of this device's MCP servers and skills
+    /// for "My AI": `PUT /api/my-ai/inventory`. An Archestra without it
+    /// answers 404 or 405 ([`ApiError::is_missing_route`]).
+    pub(crate) async fn put_inventory(&self, inventory: &Inventory) -> Result<(), ApiError> {
+        let url = format!("{}/api/my-ai/inventory", self.base_url);
+        let json =
+            serde_json::to_vec(inventory).map_err(|error| ApiError::Client(error.to_string()))?;
+        self.call(|http, token| {
+            http.put(&url)
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(json.clone())
+                .timeout(INVENTORY_TIMEOUT)
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// The person's personal Nocturne proposals that this program applies
     /// to their own files and that are not applied yet:
-    /// `GET /api/dreamer-device/proposals`.
-    pub(crate) async fn dreamer_proposals(
+    /// `GET /api/nocturne-device/proposals`.
+    pub(crate) async fn nocturne_proposals(
         &self,
-    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
-        let url = format!("{}/api/dreamer-device/proposals", self.base_url);
+    ) -> Result<Vec<crate::nocturne::change::Proposal>, ApiError> {
+        let url = format!("{}/api/nocturne-device/proposals", self.base_url);
         let bytes = self
             .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
+            .await?;
+        self.read(&bytes)
+    }
+
+    /// The team's Nocturne proposals that are up for review, to show them:
+    /// `GET /api/nocturne-device/proposals/team`. An Archestra older than the
+    /// route answers 404.
+    pub(crate) async fn nocturne_team_proposals(
+        &self,
+    ) -> Result<Vec<crate::nocturne::change::Proposal>, ApiError> {
+        let url = format!("{}/api/nocturne-device/proposals/team", self.base_url);
+        let bytes = self
+            .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
+            .await?;
+        self.read(&bytes)
+    }
+
+    /// Has Archestra open the pull request of a team proposal, and returns
+    /// how that went: `PUT /api/nocturne-device/proposals/{id}/pull-request`.
+    pub(crate) async fn put_nocturne_pull_request(
+        &self,
+        id: &str,
+    ) -> Result<crate::nocturne::change::Apply, ApiError> {
+        let url = format!(
+            "{}/api/nocturne-device/proposals/{id}/pull-request",
+            self.base_url
+        );
+        let bytes = self
+            .call(|http, token| http.put(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
             .await?;
         self.read(&bytes)
     }
@@ -311,13 +446,13 @@ impl Api {
     /// The proposals whose Apply button was clicked and that wait for this
     /// computer, as soon as one does: a long poll of at most `wait`, which
     /// Archestra may hold for less. Empty when the wait ended with none:
-    /// `GET /api/dreamer-device/proposals/waiting`.
-    pub(crate) async fn dreamer_waiting(
+    /// `GET /api/nocturne-device/proposals/waiting`.
+    pub(crate) async fn nocturne_waiting(
         &self,
         wait: Duration,
-    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+    ) -> Result<Vec<crate::nocturne::change::Proposal>, ApiError> {
         let url = format!(
-            "{}/api/dreamer-device/proposals/waiting?timeout_ms={}",
+            "{}/api/nocturne-device/proposals/waiting?timeout_ms={}",
             self.base_url,
             wait.as_millis()
         );
@@ -332,30 +467,33 @@ impl Api {
     }
 
     /// Says how the apply of a proposal went: done, or failed with why.
-    pub(crate) async fn put_dreamer_apply(
+    pub(crate) async fn put_nocturne_apply(
         &self,
         id: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        self.put_dreamer_report(id, "apply", error).await
+        self.put_nocturne_report(id, "apply", error).await
     }
 
     /// Says how the undo of a proposal went: done, or failed with why.
-    pub(crate) async fn put_dreamer_undo(
+    pub(crate) async fn put_nocturne_undo(
         &self,
         id: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        self.put_dreamer_report(id, "undo", error).await
+        self.put_nocturne_report(id, "undo", error).await
     }
 
-    async fn put_dreamer_report(
+    async fn put_nocturne_report(
         &self,
         id: &str,
         what: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        let url = format!("{}/api/dreamer-device/proposals/{id}/{what}", self.base_url);
+        let url = format!(
+            "{}/api/nocturne-device/proposals/{id}/{what}",
+            self.base_url
+        );
         let json = serde_json::to_vec(&serde_json::json!({
             "state": if error.is_some() { "failed" } else { "done" },
             "error": error,
@@ -372,23 +510,25 @@ impl Api {
         Ok(())
     }
 
-    /// One call with the device key. A 401 reads the key again: a sign-in
-    /// of the MCP bridge since can have changed it, tried once.
+    /// One call with the device's credential ([`Api::key`]). A 401 gets it
+    /// again ([`Api::key_after_refusal`]), tried once.
     async fn call(
         &self,
         request: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<bytes::Bytes, ApiError> {
-        let Some(mut key) = self.key() else {
-            return Err(ApiError::NotSignedIn(self.base_url.clone()));
+        // The config names a device, and no credential works for it: as a
+        // refusal, so the caller signs in again.
+        let Some(mut key) = self.key().await? else {
+            return Err(ApiError::Refused(self.base_url.clone()));
         };
         let mut read_again = false;
         loop {
             match self.send(request(&self.http, &key)).await {
                 Err(ApiError::Status { status: 401, .. }) if !read_again => {
                     read_again = true;
-                    match self.key() {
-                        Some(fresh) if fresh != key => key = fresh,
-                        _ => return Err(ApiError::Refused(self.base_url.clone())),
+                    match self.key_after_refusal(&key).await? {
+                        Some(fresh) => key = fresh,
+                        None => return Err(ApiError::Refused(self.base_url.clone())),
                     }
                 }
                 Err(ApiError::Status { status: 401, .. }) => {
@@ -444,6 +584,7 @@ fn setup_body<'a>(item: &'a SetupItem, sha256: &'a str, with_text: bool) -> Setu
         description: &item.description,
         sha256,
         text: with_text.then_some(item.text.as_str()),
+        mtime: item.modified.as_deref(),
     }
 }
 

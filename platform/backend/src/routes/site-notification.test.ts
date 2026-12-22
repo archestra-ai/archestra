@@ -281,6 +281,68 @@ describe("site notification routes", () => {
     });
   });
 
+  test("stores the tone and link, info and no link by default", async () => {
+    const defaultResponse = await app.inject({
+      method: "POST",
+      url: "/api/site-notification",
+      payload: { content: "Plain announcement" },
+    });
+    expect(defaultResponse.json()).toMatchObject({
+      tone: "info",
+      linkText: null,
+      linkUrl: null,
+    });
+
+    const createResponse = await app.inject({
+      method: "POST",
+      url: "/api/site-notification",
+      payload: {
+        content: "Maintenance tonight",
+        tone: "warning",
+        linkText: "Details",
+        linkUrl: "https://status.example.com",
+      },
+    });
+    expect(createResponse.statusCode).toBe(200);
+    const id = createResponse.json().id;
+
+    const activeResponse = await app.inject({
+      method: "GET",
+      url: "/api/site-notification",
+    });
+    expect(activeResponse.json()).toMatchObject({
+      id,
+      tone: "warning",
+      linkText: "Details",
+      linkUrl: "https://status.example.com",
+    });
+
+    const updateResponse = await app.inject({
+      method: "PUT",
+      url: `/api/site-notification/${id}`,
+      payload: { tone: "critical", linkText: null, linkUrl: null },
+    });
+    expect(updateResponse.json()).toMatchObject({
+      content: "Maintenance tonight",
+      tone: "critical",
+      linkText: null,
+      linkUrl: null,
+    });
+  });
+
+  test("rejects a link that is not a web address", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/site-notification",
+      payload: {
+        content: "Click me",
+        linkText: "Open",
+        linkUrl: "javascript:alert(1)",
+      },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
   test("uses the standard error response when updating a missing notification", async () => {
     const response = await app.inject({
       method: "PUT",

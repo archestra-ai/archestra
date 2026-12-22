@@ -1,0 +1,44 @@
+{
+  "data": [
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "sessionId": "nocturne-demo-a",
+      "repo": "github.com/acme/nocturne-demo",
+      "project": "nocturne-demo",
+      "day": "2026-12-17",
+      "title": "run the tests",
+      "promptsReviewed": 2,
+      "minerVersion": "37fc67bc2337",
+      "userId": "me",
+      "userName": "You",
+      "createdAt": "2026-12-18T09:00:00.000Z",
+      "updatedAt": "2026-12-18T09:00:00.000Z",
+      "taskCount": 0,
+      "problemCount": 2
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "sessionId": "nocturne-demo-b",
+      "repo": "github.com/acme/nocturne-demo",
+      "project": "nocturne-demo",
+      "day": "2026-12-16",
+      "title": "run the tests",
+      "promptsReviewed": 2,
+      "minerVersion": "37fc67bc2337",
+      "userId": "me",
+      "userName": "You",
+      "createdAt": "2026-12-18T09:00:00.000Z",
+      "updatedAt": "2026-12-18T09:00:00.000Z",
+      "taskCount": 0,
+      "problemCount": 2
+    }
+  ],
+  "pagination": {
+    "currentPage": 1,
+    "limit": 20,
+    "total": 2,
+    "totalPages": 1,
+    "hasNext": false,
+    "hasPrev": false
+  }
+}

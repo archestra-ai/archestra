@@ -5,7 +5,6 @@ import { useState } from "react";
 import { RunStateIcon } from "@/components/chat/run-state-icon";
 import { LogConsole } from "@/components/log-console";
 import { StandardDialog } from "@/components/standard-dialog";
-import { Badge } from "@/components/ui/badge";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import {
   GLYPH_CLASS,
@@ -17,11 +16,13 @@ import { cn } from "@/lib/utils/tailwind";
 export function AgentRunState({
   compact = false,
   iconOnly = false,
+  detailsInteractive = true,
   statusReason,
   ...run
 }: RunStatusInput & {
   compact?: boolean;
   iconOnly?: boolean;
+  detailsInteractive?: boolean;
   statusReason?: string | null;
 }) {
   const marks = runStatusMarks(run);
@@ -50,70 +51,93 @@ export function AgentRunState({
 
   if (!marks.chip) return pill;
 
-  const chipClassName = cn(
-    "h-5 rounded-md px-1.5 text-[10px]",
-    CHIP_CLASS[marks.chip.tone],
-  );
+  // The attention state replaces the plain one rather than sitting beside it
+  // in a box: "Waiting for input" already says the run is running, and
+  // "Failed" that it ended. Plain text in the tone's colour, no badge.
+  // Screen readers still hear the plain state first.
+  const tone = marks.chip.tone;
   const chipLabel = marks.chip.label;
+  const toneText = (
+    <>
+      <span className="sr-only">{marks.label}</span>
+      <span
+        aria-hidden
+        className={cn("size-1.5 shrink-0 rounded-full", CHIP_DOT_CLASS[tone])}
+      />
+      <span>{chipLabel}</span>
+    </>
+  );
+  const textClassName = cn(
+    "inline-flex shrink-0 items-center gap-1.5 font-medium",
+    compact ? "text-[11px]" : "text-xs",
+    CHIP_TEXT_CLASS[tone],
+  );
 
-  if (marks.chip.tone !== "failed" || !statusReason) {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1.5">
-        {pill}
-        <Badge variant="outline" className={chipClassName}>
-          {chipLabel}
-        </Badge>
-      </span>
-    );
+  if (tone !== "failed" || !statusReason || !detailsInteractive) {
+    return <span className={textClassName}>{toneText}</span>;
   }
 
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      {pill}
-      <Badge
-        asChild
-        variant="outline"
+    <span className="inline-flex shrink-0 items-center">
+      <UnstyledButton
+        type="button"
+        aria-label={`View ${chipLabel.toLowerCase()} details`}
         className={cn(
-          chipClassName,
-          "cursor-pointer hover:border-destructive/30 hover:bg-destructive/10",
+          textClassName,
+          "rounded hover:underline focus-visible:outline-2 focus-visible:outline-ring",
         )}
+        title="View details"
+        onClick={() => setDetailsOpen(true)}
       >
-        <UnstyledButton
-          type="button"
-          aria-label={`View ${chipLabel.toLowerCase()} details`}
-          onClick={() => setDetailsOpen(true)}
-        >
-          <span>{chipLabel}</span>
-          <span aria-hidden className="h-2.5 w-px bg-border" />
-          <span className="text-[9px] font-normal text-muted-foreground">
-            Details
-          </span>
-          <ChevronRight className="size-2.5 text-muted-foreground/70" />
-        </UnstyledButton>
-      </Badge>
-      <StandardDialog
+        {toneText}
+        <ChevronRight aria-hidden className="-ml-1 size-3 opacity-70" />
+      </UnstyledButton>
+      <AgentRunStatusDetailsDialog
         open={detailsOpen}
         onOpenChange={setDetailsOpen}
-        title={`Run ${chipLabel.toLowerCase()}`}
-        description="The run reported this reason when it stopped."
-        size="medium"
-      >
-        <LogConsole
-          content={formatRunStatusReason(statusReason)}
-          contentTone="error"
-          copySuccessMessage="Run details copied to clipboard"
-          className="h-64"
-        />
-      </StandardDialog>
+        statusReason={statusReason}
+      />
     </span>
   );
 }
 
-const CHIP_CLASS = {
-  input: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300",
-  attention:
-    "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  failed: "border-destructive/20 bg-destructive/5 text-destructive",
+export function AgentRunStatusDetailsDialog({
+  open,
+  onOpenChange,
+  statusReason,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  statusReason: string;
+}) {
+  return (
+    <StandardDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Run failed"
+      description="The run reported this reason when it stopped."
+      size="medium"
+    >
+      <LogConsole
+        content={formatRunStatusReason(statusReason)}
+        contentTone="error"
+        copySuccessMessage="Run details copied to clipboard"
+        className="h-64"
+      />
+    </StandardDialog>
+  );
+}
+
+const CHIP_TEXT_CLASS = {
+  input: "text-blue-700 dark:text-blue-300",
+  attention: "text-amber-700 dark:text-amber-300",
+  failed: "text-destructive",
+};
+
+const CHIP_DOT_CLASS = {
+  input: "bg-blue-500",
+  attention: "bg-amber-500",
+  failed: "bg-destructive",
 };
 
 function formatRunStatusReason(reason: string): string {

@@ -6,9 +6,7 @@
 //!   ([`menu_icon`]);
 //! - the icon as the pixmaps of a StatusNotifierItem ([`pixmaps`]);
 //! - the dialogs of the desktop's own helper, `zenity` or `kdialog`
-//!   ([`Helper`]);
-//! - the terminals that a link opens where nothing else can ask
-//!   ([`TERMINALS`]).
+//!   ([`Helper`]).
 //!
 //! `linux` puts them on the session bus.
 
@@ -258,7 +256,10 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
     lines
         .iter()
         .map(|(position, subtitle, entry)| match entry {
-            Entry::Note(text) => {
+            // The desktop draws the menu in a font that this program cannot
+            // measure: a line of counts keeps no room, and is a note. A
+            // detail is whole for the same reason.
+            Entry::Note(text) | Entry::Counts { text, .. } => {
                 // By place: its text changes with the state. The second line
                 // of an item is by the place of its item.
                 let place = if *subtitle { "subtitle" } else { "note" };
@@ -343,22 +344,23 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 let named = label
                     .split_once(" · ")
                     .map_or(label.as_str(), |(name, _)| name);
-                // A host whose connect waits for the approval keeps the id of
-                // its line: the run's Cancel is behind it.
-                let waiting_host = entries.iter().any(|entry| {
-                    matches!(
-                        entry,
-                        Entry::Item {
-                            action: Some(Action::OpenApprovalPage),
-                            ..
-                        }
-                    ) || matches!(
-                        entry,
-                        Entry::Item {
-                            action: Some(Action::Cancel { app }),
-                            ..
-                        } if app.is_empty()
-                    )
+                // A host keeps the id of its line while a run's Cancel, the
+                // approval of a connect or the Try again of one that failed
+                // is behind it. The Cancel of the start of the MCP bridge
+                // is under Local MCPs, not under a host.
+                let waiting_host = entries.iter().any(|entry| match entry {
+                    Entry::Item {
+                        action: Some(action),
+                        ..
+                    } => match action {
+                        Action::OpenApprovalPage
+                        | Action::UseContext { .. }
+                        | Action::ConnectContext { .. }
+                        | Action::DisconnectContext { .. } => true,
+                        Action::Cancel { app } => *app != super::model::BRIDGE_KEY,
+                        _ => false,
+                    },
+                    _ => false,
                 });
                 let name = match detail {
                     _ if waiting_host => key(format!("{parent}/host {named}")),
@@ -451,7 +453,7 @@ fn action_key(action: &Action) -> String {
 /// The line of a submenu with its detail: after a tab, which the menus of
 /// Qt put at the right edge as Windows does.
 fn submenu_label(label: &str, detail: Option<&str>) -> String {
-    match detail {
+    match detail.filter(|detail| !detail.is_empty()) {
         Some(detail) => format!("{label}\t{detail}"),
         None => label.to_owned(),
     }
@@ -610,27 +612,6 @@ pub fn pixmaps(bytes: &[u8]) -> Option<Vec<Pixmap>> {
         });
     }
     (!images.is_empty()).then_some(images)
-}
-
-/// The images of an `.ico` file that are no PNG, as pixmaps, the smallest
-/// first: the icon of a deployment for a panel.
-pub fn ico_pixmaps(ico: &[u8]) -> Vec<Pixmap> {
-    let mut images: Vec<Pixmap> = super::ico_images(ico)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(_, image)| {
-            let (size, rgba) = super::badge::dib_rgba(image)?;
-            Some(Pixmap {
-                size: i32::try_from(size).ok()?,
-                argb: rgba
-                    .chunks_exact(4)
-                    .flat_map(|pixel| [pixel[3], pixel[0], pixel[1], pixel[2]])
-                    .collect(),
-            })
-        })
-        .collect();
-    images.sort_by_key(|image| image.size);
-    images
 }
 
 /// The dialog helper of a desktop: a program of its own, in the theme of
@@ -851,28 +832,12 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
     (!utf8).then_some("C.UTF-8")
 }
 
-/// The terminals a link opens where nothing else can show the run, in
-/// the order they are tried, with the words before the command.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub const TERMINALS: &[(&str, &[&str])] = &[
-    ("xdg-terminal-exec", &[]),
-    ("x-terminal-emulator", &["-e"]),
-    ("kgx", &["--"]),
-    ("gnome-terminal", &["--"]),
-    ("konsole", &["-e"]),
-    ("xfce4-terminal", &["-x"]),
-    ("mate-terminal", &["-x"]),
-    ("lxterminal", &["-e"]),
-    ("xterm", &["-e"]),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::connect::apps::listed_ids;
     use crate::tray::model::{
-        self, Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State,
-        Step,
+        self, Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Sign, State, Step,
     };
 
     fn state() -> State {
@@ -883,7 +848,6 @@ mod tests {
             connected: current,
         };
         State {
-            product: PRODUCT.to_owned(),
             contexts: Contexts::Ready(vec![context("prod", true), context("my_staging", false)]),
             reach: model::Reach::Reachable,
             apps: vec![
@@ -891,12 +855,13 @@ mod tests {
                     id: "claude-code",
                     label: "Claude Code",
                     status: AppStatus::Connecting,
+                    connected_here: false,
                     setup: None,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
                         state: "Working".to_owned(),
                         sign: Sign::Working,
-                        note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        note: Some("Open https://acme.example.com/a in the browser.".to_owned()),
                         part: None,
                     }],
                     part_run: None,
@@ -906,6 +871,7 @@ mod tests {
                     id: "codex",
                     label: "Codex",
                     status: AppStatus::NotConnected,
+                    connected_here: false,
                     setup: None,
                     run: Vec::new(),
                     part_run: None,
@@ -913,16 +879,23 @@ mod tests {
                 },
             ],
             bridge: Bridge::Stopped,
-            updating: false,
             switching: false,
             busy: false,
             sessions: None,
             account: Account::NotOffered,
+            knows_offer: true,
+            offers_now: true,
+            can_sign_in: true,
+            has_credential: false,
             chosen_off: Vec::new(),
             proposals: Vec::new(),
             host_run: None,
             signs: false,
             shared_cancel: false,
+            approval_waiting: false,
+            host_failure: None,
+            faded: false,
+            local: model::LocalApp::None,
         }
     }
 
@@ -960,7 +933,8 @@ mod tests {
     /// or disconnects, also when the name that its line shows is not the
     /// name of its context: the panel changes the line in place.
     /// A switch of "Choose what to connect" is in its submenu: the desktop
-    /// is asked to open that one again after the click.
+    /// is asked to open that one again after the click. A host is in the
+    /// menu of the icon itself, which no desktop opens on request.
     #[test]
     fn a_switch_names_the_menu_that_holds_it() {
         // No run in work: the switches have their actions.
@@ -990,6 +964,10 @@ mod tests {
             .expect("Choose what to connect");
         assert_eq!(tree.parent_of(skills), Some(choose.id));
         assert_eq!(tree.parent_of(ROOT), None);
+        let host = id_of(&Action::UseContext {
+            name: "my_staging".to_owned(),
+        });
+        assert_eq!(tree.parent_of(host), Some(ROOT));
     }
 
     #[test]
@@ -1029,8 +1007,8 @@ mod tests {
 
     /// A connect that waits for the approval turns the line of its host into
     /// the submenu of Approve and Cancel. The host keeps its id, and the
-    /// code that comes later, a line of its own here, moves no other line
-    /// to a new id.
+    /// approval line that comes once the run says its page moves no other
+    /// line to a new id.
     #[test]
     fn a_waiting_connect_keeps_the_ids_of_its_host_and_its_cancel() {
         let host = ContextLine {
@@ -1044,10 +1022,8 @@ mod tests {
         idle.apps[0].status = AppStatus::Connected;
         idle.apps[0].run = Vec::new();
         idle.account = model::Account::SignedOut;
-        let waiting = |code: Option<&str>| State {
-            account: model::Account::LoggingIn {
-                code: code.map(str::to_owned),
-            },
+        let waiting = |waiting: bool| State {
+            account: model::Account::LoggingIn { waiting },
             host_run: Some((
                 "http://127.0.0.1:3611".to_owned(),
                 model::HostRun::Connecting,
@@ -1071,37 +1047,30 @@ mod tests {
         };
 
         let before = tree(&idle);
-        let no_code = tree(&waiting(None));
-        let with_code = tree(&waiting(Some("ABCD-1234")));
+        let no_page = tree(&waiting(false));
+        let with_page = tree(&waiting(true));
         let after = tree(&idle);
         let host_id = |tree: &Node| tree.children[0].id;
-        assert_eq!(host_id(&no_code), host_id(&before));
-        assert_eq!(host_id(&with_code), host_id(&before));
+        assert_eq!(host_id(&no_page), host_id(&before));
+        assert_eq!(host_id(&with_page), host_id(&before));
         assert_eq!(host_id(&after), host_id(&before));
-        assert!(with_code.children[0].submenu);
-        let behind: Vec<&str> = with_code.children[0]
+        assert!(with_page.children[0].submenu);
+        let behind: Vec<&str> = with_page.children[0]
             .children
             .iter()
             .map(|node| node.label.as_str())
             .collect();
+        assert_eq!(behind, ["Approve connection in the browser", "Cancel"]);
+        // Cancel and Quit keep their ids when the approval line comes.
+        assert_eq!(find(&no_page, &cancel), find(&with_page, &cancel));
+        assert!(find(&no_page, &cancel).is_some());
         assert_eq!(
-            behind,
-            [
-                "Approve connection in the browser",
-                "Your connection code ABCD-1234",
-                "Cancel"
-            ]
-        );
-        // Cancel and Quit keep their ids when the code comes.
-        assert_eq!(find(&no_code, &cancel), find(&with_code, &cancel));
-        assert!(find(&no_code, &cancel).is_some());
-        assert_eq!(
-            find(&no_code, &Action::Quit),
-            find(&with_code, &Action::Quit)
+            find(&no_page, &Action::Quit),
+            find(&with_page, &Action::Quit)
         );
         assert_eq!(
             find(&before, &Action::Quit),
-            find(&with_code, &Action::Quit)
+            find(&with_page, &Action::Quit)
         );
     }
 
@@ -1178,36 +1147,35 @@ mod tests {
             lines,
             [
                 "0  [children-display=submenu]",
-                "  1 prod · Connected [enabled=false]",
-                "  2 my__staging · Disconnected [enabled=false]",
-                "  3 Manage hosts []",
-                "  4  [type=separator]",
-                "  5 Connect all [enabled=false]",
-                "  6  [type=separator]",
-                "  7 Claude Code · Connecting [icon-data=claude-code]",
-                "  8 Cancel []",
+                "  1 prod · Connected [children-display=submenu]",
+                "    2 Cancel []",
+                "  3 my__staging · Disconnected [enabled=false]",
+                "  4 Manage hosts []",
+                "  5  [type=separator]",
+                "  6 Connect all [enabled=false]",
+                "  7  [type=separator]",
+                "  8 Claude Code · Connecting [icon-data=claude-code]",
                 "  9 Codex · Not connected [icon-data=codex]",
                 "  10  [type=separator]",
-                "  11 Local MCPs [children-display=submenu]",
-                "    12 Stopped [enabled=false]",
-                "    13 Start []",
-                "  14  [type=separator]",
+                "  11 Start local MCPs []",
+                "  12  [type=separator]",
                 concat!(
-                    "  15 Version ",
+                    "  13 Version ",
                     env!("CARGO_PKG_VERSION"),
                     " [enabled=false]"
                 ),
-                "  16 Quit []",
+                "  14 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
-        // and the line of the app that the run works on; the hosts window
-        // opens all the same, and a click on another app opens it.
-        for id in [1, 2, 5, 7, 12] {
+        // and the line of the app that the run works on; the Cancel of the
+        // run is behind the current host, the hosts window opens all the
+        // same, and a click on another app opens it.
+        for id in [1, 3, 6, 8, 12] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
-            tree.find(8).and_then(|node| node.action.clone()),
+            tree.find(2).and_then(|node| node.action.clone()),
             Some(Action::Cancel { app: "claude-code" })
         );
         assert_eq!(
@@ -1215,7 +1183,7 @@ mod tests {
             Some(Action::Open { app: "codex" })
         );
         assert_eq!(
-            tree.find(3).and_then(|node| node.action.clone()),
+            tree.find(4).and_then(|node| node.action.clone()),
             Some(Action::ManageHosts)
         );
 
@@ -1372,8 +1340,10 @@ mod tests {
         }
         let mut found = Vec::new();
         pictures(&before, &mut found);
-        let working = Icon {
-            sign: Some(Sign::Working),
+        // A client in a run is off until the run connects it: only the
+        // line of the host says that a connection is in work.
+        let connecting = Icon {
+            sign: Some(Sign::Off),
             ..Icon::app("claude-code")
         };
         let off = Icon {
@@ -1389,22 +1359,18 @@ mod tests {
                 ("my__staging", Icon::sign(Sign::Off), true),
                 // An app's line says its state only: nothing to click,
                 // and not greyed, in a run too.
-                ("Claude Code", working, true),
+                ("Claude Code", connecting, true),
                 ("Codex", off, true),
+                // The MCP bridge that stopped: a click starts it.
+                ("Start local MCPs", Icon::sign(Sign::Off), true),
             ]
         );
 
         // Each sign is a PNG file of the size of a menu, and not the file
         // of another sign.
         let mut files = Vec::new();
-        for sign in [
-            Sign::On,
-            Sign::Off,
-            Sign::Reached,
-            Sign::Working,
-            Sign::Needs,
-            Sign::Failed,
-        ] {
+        // One sign for each colour ([`badge::sign_badge`]).
+        for sign in [Sign::On, Sign::Off, Sign::Working, Sign::Failed] {
             let file = menu_icon(Icon::sign(sign)).expect("a picture");
             let (size, pixels) = decoded(file);
             assert_eq!(size, MENU_ICON_SIZE);
@@ -1557,16 +1523,15 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let start_bridge = before
-            .find(13)
+            .find(11)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 16;
+        let quit = 14;
 
         let mut changed = state();
         changed.apps.remove(0);
-        changed.updating = true;
         let after = layout(&model::menu(&changed), &mut ids);
         let find = |action: &Action| {
             fn walk<'n>(node: &'n Node, action: &Action) -> Option<&'n Node> {
@@ -1577,18 +1542,10 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&start_bridge), Some(13));
+        assert_eq!(find(&start_bridge), Some(11));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
-        assert!(after.find(7).is_none());
-        // The line of the update that runs is a new item with a new id.
-        assert!(
-            after
-                .children
-                .iter()
-                .find(|node| node.label == "Updating")
-                .is_some_and(|node| node.id > quit)
-        );
+        assert!(after.find(8).is_none());
     }
 
     /// The items that stay get their new properties apart from the layout;
@@ -1617,9 +1574,9 @@ mod tests {
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
-        // The line of an app has no submenu; the Cancel of its run is a new
-        // line of the top, which is read again.
-        assert_eq!(parents, vec![0]);
+        // The line of an app has no submenu, and the Cancel of the run is
+        // behind the line of the host already: no submenu is read again.
+        assert_eq!(parents, Vec::<i32>::new());
         assert_eq!(changes(&before, &before), Changes::default());
     }
 
@@ -1627,14 +1584,20 @@ mod tests {
     /// a reading of every level leaves out none.
     #[test]
     fn the_submenus_that_a_reading_leaves_out() {
-        let tree = layout(&model::menu(&state()), &mut Ids::default());
+        let state = State {
+            sessions: Some(model::SessionsLine::default()),
+            ..state()
+        };
+        let tree = layout(&model::menu(&state), &mut Ids::default());
         let submenus: Vec<i32> = tree
             .children
             .iter()
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [11]);
+        // The host, with the Cancel of the run that works on Claude Code
+        // behind it, and Upload sessions.
+        assert_eq!(submenus.len(), 2, "{submenus:?}");
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
@@ -1721,21 +1684,6 @@ mod tests {
                 "Add from profile",
             ]
         );
-    }
-
-    #[test]
-    fn the_icon_of_a_deployment_gives_the_pixmaps_of_a_panel() {
-        let images = ico_pixmaps(crate::tray::ICON);
-        let sizes: Vec<i32> = images.iter().map(|image| image.size).collect();
-        assert_eq!(sizes, [16, 20, 24, 28, 32, 36, 40, 48, 56]);
-        for image in &images {
-            assert_eq!(image.argb.len(), (image.size * image.size * 4) as usize);
-        }
-        // The middle of the logo is opaque: alpha comes first.
-        let largest = images.last().expect("an image");
-        let middle = ((largest.size / 2) * largest.size + largest.size / 2) as usize * 4;
-        assert_eq!(largest.argb[middle], 0xff);
-        assert!(ico_pixmaps(b"not an icon").is_empty());
     }
 
     #[test]

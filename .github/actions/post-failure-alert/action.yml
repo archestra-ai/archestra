@@ -90,14 +90,14 @@ runs:
         if [[ "$TEST_ALERT" == "true" ]]; then
           message=":test_tube: Test of the ${WORKFLOW} failure alert; nothing ran, nothing to do. <$RUN_URL|View workflow run>"
         elif [[ -n "$DETAILS" ]]; then
-          message=":rotating_light: ${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"$DETAILS"
+          message="${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"$DETAILS"
         else
           # One line per failed job, with its first failed step.
           failures="$(gh api --paginate "$JOBS_URL?per_page=100" --jq '
             .jobs[] | select(.conclusion == "failure") |
             ([.steps[] | select(.conclusion == "failure") | .name][0] // "setup") as $step |
             "• <\(.html_url)|\(.name)>: failed at \($step)"')"
-          message=":rotating_light: ${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"${failures:-• No failed job was listed; check the run.}"
+          message="${SUMMARY} <$RUN_URL|View workflow run>"$'\n'"${failures:-• No failed job was listed; check the run.}"
         fi
         if [[ -z "$SLACK_CHANNEL" ]]; then
           jq -n --arg text "$message" '{text: $text}' |

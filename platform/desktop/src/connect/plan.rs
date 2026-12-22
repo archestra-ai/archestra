@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 13] = [
+const STEP_TYPES: [&str; 14] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -35,6 +35,7 @@ const STEP_TYPES: [&str; 13] = [
     "profileBlock",
     "claudeCodeMarketplace",
     "codexMarketplace",
+    "codexModelCatalog",
     "note",
 ];
 
@@ -57,6 +58,18 @@ pub struct Plan {
     /// The one secret of this setup: it revokes it (design §10.3), and it is
     /// what a run reports its result with.
     pub revoke_token: String,
+    /// The steps that [`Plan::without_parts`] left out, never sent or
+    /// kept: a connect takes out with them what an earlier setup left of
+    /// a part that is off.
+    #[serde(skip)]
+    pub set_aside: Option<SetAside>,
+}
+
+/// The parts that are off for a run, and the steps of the whole plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetAside {
+    pub off: Vec<Part>,
+    pub steps: Vec<Step>,
 }
 
 /// One step: what it does, its id (stable across revisions for the same
@@ -144,6 +157,7 @@ pub enum Action {
     ProfileBlock(ProfileBlock),
     ClaudeCodeMarketplace(Marketplace),
     CodexMarketplace(Marketplace),
+    CodexModelCatalog(ModelCatalog),
     Note(Note),
 }
 
@@ -240,6 +254,20 @@ impl JsonSetProgramCommand {
             }
             None => serde_json::Value::String(line),
         }
+    }
+
+    /// `value` is what an earlier setup of this step wrote, with no command
+    /// line or another one: the object around it, as it is. No receipt
+    /// may keep it any more (a setup made with no grant, or one whose
+    /// receipt is gone), yet it is not the person's own: a disconnect does
+    /// not put it back, or the app would stay connected.
+    pub fn is_earlier_setup(&self, value: &serde_json::Value) -> bool {
+        let (Some(within), Some(object)) = (&self.within, value.as_object()) else {
+            return false;
+        };
+        let mut rest = object.clone();
+        rest.remove(&within.key);
+        rest == within.value
     }
 }
 
@@ -409,6 +437,16 @@ impl fmt::Debug for Marketplace {
     }
 }
 
+/// Writes Codex's model catalog with direct tool calls for every model
+/// (`codexModelCatalog`): the catalog that Codex last downloaded, else the
+/// one the app's own command came with. An app whose `config.toml` names
+/// the file then calls each MCP tool itself, so the LLM proxy sees every
+/// call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCatalog {
+    pub path: PathRef,
+}
+
 /// Prints one line. It has no undo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
@@ -565,6 +603,30 @@ pub enum PlanError {
     OtherDeployment { found: String, expected: String },
 }
 
+/// The marketplace step of a part that is off belongs to the other part
+/// that installs from the marketplace, while that part is on: Skills and
+/// Plugins share it, and its removal takes the plugins installed from it.
+fn keep_the_marketplace(steps: &mut [Step], off: &[Part]) {
+    const SHARING: [Part; 2] = [Part::Skills, Part::Plugins];
+    let on: Vec<Part> = SHARING
+        .into_iter()
+        .filter(|part| !off.contains(part))
+        .filter(|part| steps.iter().any(|step| step.part == Some(*part)))
+        .collect();
+    for step in steps.iter_mut() {
+        let marketplace = matches!(
+            step.action,
+            Action::ClaudeCodeMarketplace(_) | Action::CodexMarketplace(_)
+        );
+        if let (true, Some(part), Some(other)) = (marketplace, step.part, on.first())
+            && SHARING.contains(&part)
+            && off.contains(&part)
+        {
+            step.part = Some(*other);
+        }
+    }
+}
+
 impl Plan {
     /// Reads a plan from JSON text and checks its shape: the format, the
     /// step types and the path bases.
@@ -690,12 +752,20 @@ impl Plan {
 
     /// The plan without the steps of `off`: the parts the person turned
     /// off on this computer. With Tools off, the sign-in to the MCP gateway
-    /// goes too. The ending keeps the lines of the parts that stay.
+    /// goes too. The ending keeps the lines of the parts that stay. The
+    /// marketplace stays while Skills or Plugins installs from it.
     pub fn without_parts(&self, off: &[Part]) -> Self {
         let mut plan = self.clone();
         if off.is_empty() {
             return plan;
         }
+        let mut steps = self.all_steps().to_vec();
+        keep_the_marketplace(&mut steps, off);
+        plan.steps = steps.clone();
+        plan.set_aside = Some(SetAside {
+            off: off.to_vec(),
+            steps,
+        });
         plan.steps
             .retain(|step| step.part.is_none_or(|part| !off.contains(&part)));
         if off.contains(&Part::Tools) {
@@ -706,6 +776,13 @@ impl Plan {
             named.is_empty() || named.iter().any(|part| !off.contains(part))
         });
         plan
+    }
+
+    /// The steps of the whole plan, with those of the parts that are off.
+    pub fn all_steps(&self) -> &[Step] {
+        self.set_aside
+            .as_ref()
+            .map_or(&self.steps, |aside| &aside.steps)
     }
 
     /// What the ending says of a part (for example `Added as "archestra"`).
@@ -773,6 +850,7 @@ impl Place {
                 removal: true,
             }],
             Action::FileWrite(write) => vec![Self::File(write.path.clone())],
+            Action::CodexModelCatalog(catalog) => vec![Self::File(catalog.path.clone())],
             Action::ProfileBlock(profile) => vec![Self::Block(profile.block.clone())],
             // The marketplace's declaration in Claude Code's settings.
             Action::ClaudeCodeMarketplace(marketplace) => vec![
@@ -964,7 +1042,12 @@ impl Step {
                     .map(|_| ())
                     .map_err(|_| "its clone URL is not a URL".to_owned())
             }
-            Action::FileWrite(_) | Action::Note(_) => Ok(()),
+            // The catalog comes from the app's own command.
+            Action::CodexModelCatalog(_) if app.command.is_empty() => Err(format!(
+                "it reads the model catalog with the app's own command, and {} has none",
+                app.client_id
+            )),
+            Action::FileWrite(_) | Action::CodexModelCatalog(_) | Action::Note(_) => Ok(()),
         }
     }
 }
@@ -974,6 +1057,7 @@ impl Action {
     pub(crate) fn visit_paths(&self, visit: &mut dyn FnMut(&PathRef)) {
         match self {
             Self::FileWrite(step) => visit(&step.path),
+            Self::CodexModelCatalog(step) => visit(&step.path),
             Self::JsonSet(step) | Self::TomlSet(step) => visit(&step.file),
             Self::JsonSetProgramCommand(step) => visit(&step.file),
             Self::JsonRemove(step) | Self::TomlRemove(step) => visit(&step.file),
@@ -1460,5 +1544,34 @@ mod tests {
         for steps in allowed {
             checked(steps.clone()).unwrap_or_else(|error| panic!("{steps}: {error}"));
         }
+    }
+
+    #[test]
+    fn an_earlier_setup_of_a_program_command_is_its_object_with_any_line() {
+        let step: JsonSetProgramCommand = serde_json::from_value(json!({
+            "file": {"base": "claudeConfigHome", "rel": ".claude.json"},
+            "at": ["mcpServers", "a"], "args": ["token"],
+            "within": {"value": {"type": "http", "url": "https://a.example/v1/mcp/g"}, "key": "headersHelper"}
+        }))
+        .expect("step");
+        let url = "https://a.example/v1/mcp/g";
+        assert!(step.is_earlier_setup(&json!({"type": "http", "url": url})));
+        assert!(step.is_earlier_setup(
+            &json!({"type": "http", "url": url, "headersHelper": "/old/archestra token"})
+        ));
+        assert!(
+            !step.is_earlier_setup(
+                &json!({"type": "http", "url": "https://a.example/v1/mcp/other"})
+            )
+        );
+        assert!(
+            !step.is_earlier_setup(&json!({"type": "http", "url": url, "headers": {"X": "1"}}))
+        );
+        assert!(!step.is_earlier_setup(&json!("text")));
+        let bare = JsonSetProgramCommand {
+            within: None,
+            ..step
+        };
+        assert!(!bare.is_earlier_setup(&json!("/old/archestra token")));
     }
 }

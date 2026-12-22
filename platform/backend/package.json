@@ -1,6 +1,6 @@
 {
   "name": "@backend",
-  "version": "1.6.0-rc.4",
+  "version": "1.6.0-rc.7",
   "description": "",
   "author": "",
   "private": true,
@@ -15,7 +15,7 @@
     "!src/database/migrations/meta/*_snapshot.json"
   ],
   "scripts": {
-    "build": "tsdown && pnpm run sentry:sourcemaps",
+    "build": "tsdown && pnpm run upload:sourcemaps",
     "start": "NODE_ENV=production node ./scripts/start-production.mjs",
     "dev": "tsdown --watch",
     "dev:debug": "DEBUG=1 tsdown --watch",
@@ -31,7 +31,8 @@
     "test:llm-limits:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json src/test/llm-limits/postgres.integration.ts",
     "test:model-cleanup:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/model-cleanup.postgres.ts",
     "test:agent-transcripts:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/agent-transcripts.postgres.ts",
-    "test:dreamer-locks:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/dreamer-evidence-locks.postgres.ts",
+    "test:nocturne-locks:postgres": "pnpm --filter @archestra/nocturne-rs build && tsx --tsconfig standalone-scripts.tsconfig.json --test src/test/nocturne-evidence-locks.postgres.ts",
+    "test:nocturne-reset:postgres": "tsx --tsconfig standalone-scripts.tsconfig.json --test --test-timeout=600000 src/test/nocturne-reset-migration.postgres.ts",
     "lint": "oxlint && oxfmt --check",
     "lint:fix": "oxlint --fix && oxfmt",
     "lint:fix:unsafe": "oxlint --fix --fix-suggestions --fix-dangerously && oxfmt",
@@ -44,6 +45,8 @@
     "update:openappa-template": "node scripts/update-openappa-template.mjs",
     "generate:grok-toml": "node scripts/generate-grok-toml.mjs",
     "check:migrations": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-drizzle-migration-journal.ts && TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/lint-drizzle-migrations.ts",
+    "check:azure-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-azure-catalog.ts",
+    "check:bedrock-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-bedrock-catalog.ts",
     "check:gemini-catalog": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/check-gemini-catalog.ts",
     "check:layers": "node scripts/check-layers.mjs",
     "check:layers:update": "node scripts/check-layers.mjs --update",
@@ -78,7 +81,7 @@
     "codegen:tool-search-texts": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-tool-search-texts.ts",
     "codegen:openapi": "TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-openapi.ts",
     "codegen": "pnpm codegen:appa-guide && TSX_TSCONFIG_PATH=standalone-scripts.tsconfig.json node --import tsx src/standalone-scripts/codegen-all.ts",
-    "sentry:sourcemaps": "if [ -n \"$SENTRY_AUTH_TOKEN\" ]; then sentry-cli --url https://de.sentry.io/ sourcemaps inject --org archestra --project archestra-platform-backend ./dist && sentry-cli --url https://de.sentry.io/ sourcemaps upload --org archestra --project archestra-platform-backend --release \"${VERSION:-dev}\" ./dist; else echo 'Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set)'; fi"
+    "upload:sourcemaps": "if [ -n \"$SENTRY_AUTH_TOKEN\" ]; then sentry-cli --url https://de.sentry.io/ sourcemaps inject --org archestra --project archestra-platform-backend ./dist && sentry-cli --url https://de.sentry.io/ sourcemaps upload --org archestra --project archestra-platform-backend --release \"${VERSION:-dev}\" ./dist; else echo 'Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set)'; fi"
   },
   "dependencies": {
     "@a2a-js/sdk": "1.1.0",
@@ -96,7 +99,7 @@
     "@anthropic-ai/sdk": "^0.78.0",
     "@anthropic-ai/tokenizer": "^0.0.4",
     "@archestra/app-runtime-rs": "workspace:*",
-    "@archestra/dreamer-rs": "workspace:*",
+    "@archestra/nocturne-rs": "workspace:*",
     "@archestra/image-rs": "workspace:*",
     "@archestra/openappa-rs": "workspace:*",
     "@archestra/router-rs": "workspace:*",
@@ -192,7 +195,7 @@
     "jwt-decode": "^4.0.0",
     "keyv": "^5.6.0",
     "lodash-es": "^4.18.1",
-    "mammoth": "^1.12.0",
+    "mammoth": "^1.12.3",
     "node-diff3": "^3.2.1",
     "node-vault": "^0.11.0",
     "ollama-ai-provider-v2": "3.6.0",

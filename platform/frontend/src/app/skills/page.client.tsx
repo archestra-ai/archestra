@@ -34,6 +34,7 @@ import {
   filterControlClass,
   filterSearchClass,
 } from "@/components/filter-bar";
+import { ResourceListActions } from "@/components/kit/access/resource-list-actions";
 import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
@@ -49,7 +50,6 @@ import {
   RESOURCE_ACCESS_FILTER_PARAMS,
   ResourceAccessFilter,
 } from "@/components/resource-access-filter";
-import { ResourceListActions } from "@/components/resource-list-actions";
 import {
   ActiveFilterBadges,
   ResourceDeletedStatusFilter,
@@ -694,7 +694,7 @@ function SkillsList() {
     !hasVisibleSkills &&
     !hasActiveFilters;
   // `showEmptyState` already says no MCP or plugin skill is visible and the
-  // list's own skills are empty. But the list opens on "Mine · Shared with
+  // list's own skills are empty. But the list opens on "Mine, Shared with
   // me", so that is not yet "no skills": the question is asked again without
   // the access filter. Only when the viewer can see no skill at all is there
   // nothing to list.

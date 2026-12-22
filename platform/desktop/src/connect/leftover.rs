@@ -99,7 +99,7 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
         engine.env,
         None,
     );
-    let command_env = command_env(engine.env, &paths);
+    let command_env = command_env(engine.env, &paths, &app.client_id);
     let stats = Arc::new(LockStats::default());
     let go_on = || Ok(());
     let mut timings = engine.options.timings.clone();
@@ -117,6 +117,7 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
         progress: engine.progress,
         command_env: &command_env,
         app_command: &app.command,
+        client_id: &app.client_id,
     };
     let mut taken_out = 0;
     let replayed = undo::replay(

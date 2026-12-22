@@ -3,6 +3,7 @@
 import { ChevronDown } from "lucide-react";
 import type * as React from "react";
 import { useState } from "react";
+import { DisclosureCard } from "@/components/kit/disclosure";
 import { Card } from "@/components/ui/card";
 import {
   Collapsible,
@@ -11,6 +12,7 @@ import {
 } from "@/components/ui/collapsible";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { cn } from "@/lib/utils/tailwind";
+import { useChannelVariant } from "./channel-variant.context";
 
 /**
  * A provider's rare settings, out of the way until someone needs them. A
@@ -26,6 +28,18 @@ export function ChannelAdvanced({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  if (useChannelVariant() === "kit") {
+    return (
+      <DisclosureCard
+        title="Advanced"
+        summary={summary}
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <div className="flex flex-col gap-6 p-4">{children}</div>
+      </DisclosureCard>
+    );
+  }
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} asChild>

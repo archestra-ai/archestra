@@ -138,6 +138,17 @@ export type AppaChildTrajectory = {
   };
 };
 
+/** A child launch the client made without a spawn call on the parent. */
+export type AppaHostLaunchedSpawn = {
+  tool: string;
+  arguments: Record<string, unknown>;
+  /**
+   * The native id of the subagent that launched the child, when a subagent
+   * did rather than the session's root.
+   */
+  spawnerNativeId?: string;
+};
+
 /**
  * The session a side review assesses, by native id: the agent that asked for
  * the review, and the root of that agent's tree. The proxy adds the caller
@@ -343,6 +354,15 @@ export type AppaClientAdapter = {
    * as its own `tool_result` arrives on the parent (e.g. Kimi `AgentSwarm`).
    */
   settlesFanOutOnResult?(name: string, namespace?: string): boolean;
+  /**
+   * The launch behind a child request whose subagent the client started
+   * without a spawn call on the parent (e.g. a Claude Code skill that sets
+   * `context: fork`): the tool the parent's policy rules it as, with its
+   * arguments. Undefined for any other request.
+   */
+  hostLaunchedSpawn?(
+    context: AppaMatchContext,
+  ): AppaHostLaunchedSpawn | undefined;
   /**
    * Classifies a native spawn launch result. A successful launch stays
    * pending until the child binds the prepared fork. A failed launch closes

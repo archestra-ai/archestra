@@ -106,6 +106,23 @@ fn change_locked(
     files::write_private(path, text.as_bytes())
 }
 
+/// Moves the tokens of the revokes that wait into the credential store of
+/// the system ([`crate::grant::keep_token`]): the file names them then. A
+/// revoke has no setup id, so its token is kept under a digest of itself.
+pub fn keep_tokens(home: &Path) -> io::Result<()> {
+    let moves = load(home)
+        .iter()
+        .any(|revoke| crate::grant::keep_token("", &revoke.token) != revoke.token);
+    if !moves {
+        return Ok(());
+    }
+    change(home, |revokes| {
+        for revoke in revokes {
+            revoke.token = crate::grant::keep_token("", &revoke.token);
+        }
+    })
+}
+
 /// Keeps a revoke for a later run.
 pub fn add(home: &Path, revoke: PendingRevoke) -> io::Result<()> {
     change(home, |revokes| {

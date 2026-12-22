@@ -519,6 +519,13 @@ export const UpdateAppearanceSettingsSchema = z.object({
 export const UpdateSecuritySettingsSchema = z.object({
   playwrightMcpEnabled: z.boolean().optional(),
   allowChatFileUploads: z.boolean().optional(),
+  fileStorageBlobProviderId: z
+    .uuid()
+    .nullable()
+    .optional()
+    .describe(
+      "The blob provider new uploaded files are written to. `null` stores them in the database. Files already stored stay where they are.",
+    ),
   allowUnauthenticatedLlmProxyRequests: z.boolean().optional(),
   keepMediaInLogs: z.boolean().optional(),
   blockUnpricedModels: z

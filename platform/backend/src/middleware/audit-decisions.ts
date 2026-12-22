@@ -188,79 +188,72 @@ export const AUDIT_DECISIONS = {
     reason:
       "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
   },
-  dreamerRecordsTable: {
+  myAiInventoriesTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
+      "the MCP servers and skills each person's archestra program finds on their computer; a report of their computer, not configuration",
   },
-  dreamerRunsTable: {
-    audited: false,
-    reason: "dreamer job runs; execution state, not configuration",
-  },
-  dreamerCuratorTrajectoriesTable: {
-    audited: false,
-    reason: "dreamer debugging log of a curator scope, written by runs",
-  },
-  dreamerCuratorTurnsTable: {
-    audited: false,
-    reason: "dreamer debugging log of a curator scope's model turns",
-  },
-  dreamerMinerBatchesTable: {
-    audited: false,
-    reason: "dreamer job bookkeeping of OpenRouter batches still to delete",
-  },
-  dreamerInsightsTable: {
-    audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
-  },
-  dreamerInsightEntriesTable: {
-    audited: false,
-    reason: "join: dreamer insight × record entry; dreamer is not audited",
-  },
-  dreamerLessonsTable: {
-    audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
-  },
-  dreamerLessonInsightsTable: {
-    audited: false,
-    reason: "join: dreamer lesson × insight; dreamer is not audited",
-  },
-  dreamerLessonEntriesTable: {
-    audited: false,
-    reason: "join: dreamer lesson × record entry; dreamer is not audited",
-  },
-  dreamerProposalsTable: {
-    audited: false,
-    reason: "dreamer job output; written by its runs, not by people",
-  },
-  dreamerProposalLessonsTable: {
-    audited: false,
-    reason: "join: dreamer proposal × lesson; dreamer is not audited",
-  },
-  dreamerTombstonesTable: {
+  nocturneRecordsTable: {
     audited: false,
     reason:
-      "dreamer bookkeeping of retracted session pieces, written by deletes and runs, not by people",
+      "internal nocturne, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
   },
-  dreamerLabelsTable: {
+  nocturneRunsTable: {
+    audited: false,
+    reason: "nocturne job runs; execution state, not configuration",
+  },
+  nocturneCuratorTrajectoriesTable: {
+    audited: false,
+    reason: "nocturne debugging log of a curator scope, written by runs",
+  },
+  nocturneCuratorTurnsTable: {
+    audited: false,
+    reason: "nocturne debugging log of a curator scope's model turns",
+  },
+  nocturneMinerBatchesTable: {
+    audited: false,
+    reason: "nocturne job bookkeeping of OpenRouter batches still to delete",
+  },
+  nocturneInsightsTable: {
+    audited: false,
+    reason: "nocturne job output; written by its runs, not by people",
+  },
+  nocturneInsightEntriesTable: {
+    audited: false,
+    reason: "join: nocturne insight × record entry; nocturne is not audited",
+  },
+  nocturneProposalsTable: {
+    audited: false,
+    reason: "nocturne job output; written by its runs, not by people",
+  },
+  nocturneProposalInsightsTable: {
+    audited: false,
+    reason: "join: nocturne proposal × insight; nocturne is not audited",
+  },
+  nocturneTombstonesTable: {
     audited: false,
     reason:
-      "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
+      "nocturne bookkeeping of retracted session pieces, written by deletes and runs, not by people",
   },
-  dreamerSettingsTable: {
+  nocturneLabelsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer; its repository-access columns are audited through the repo-access route",
+      "Good/Bad ratings of nocturne output, used to judge the job; not configuration",
   },
-  dreamerAppliesTable: {
+  nocturneUserSettingsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
+      "internal nocturne, off unless the deployment turns it on; a person's own steering for the Curator of their personal scope, written only by that person",
   },
-  dreamerSetupsTable: {
+  nocturneSettingsTable: {
     audited: false,
     reason:
-      "internal dreamer, no longer written; kept until a later release drops it",
+      "internal nocturne, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the nocturne; its repository-access columns are audited through the repo-access route",
+  },
+  nocturneAppliesTable: {
+    audited: false,
+    reason:
+      "internal nocturne, off unless the deployment turns it on; where each proposal's apply is (a pull request's link and state), not configuration",
   },
   runtimeCredentialDefinitionsTable: {
     audited: true,
@@ -459,6 +452,11 @@ export const AUDIT_DECISIONS = {
   mcpHttpSessionsTable: {
     audited: false,
     reason: "MCP session-level transport state",
+  },
+  archestraCliGrantsTable: {
+    audited: false,
+    reason:
+      "The sign-in of a user's own archestra program on one computer, written when its approval is redeemed; the approval (clientConnection.updated) and revoking the computer (desktopDevice.deleted) carry the audit signal",
   },
   desktopDevicesTable: {
     audited: false,
@@ -726,6 +724,11 @@ export const AUDIT_DECISIONS = {
   mcpCatalogTeamsTable: {
     audited: false,
     reason: "join: catalog × team; parent (catalog) audited",
+  },
+  internalMcpCatalogSharedEnvironmentsTable: {
+    audited: false,
+    reason:
+      "join: catalog × environment; parent (catalog) audited, and the catalog audit snapshot includes sharedEnvironmentIds",
   },
   agentUsersTable: {
     audited: false,
@@ -1175,6 +1178,11 @@ export const AUDIT_DECISIONS = {
   serviceAccountFederatedCredentialsTable: {
     audited: true,
     model: ServiceAccountFederatedCredentialModel,
+  },
+  serviceAccountDelegationsTable: {
+    audited: false,
+    reason:
+      "Child of a service account: proposing, approving and revoking are audited on the account",
   },
   oauthClientFederatedCredentialsTable: {
     audited: true,

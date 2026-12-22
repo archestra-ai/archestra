@@ -14,7 +14,6 @@ import chatOpsConfigModel from "@/models/chatops-config";
 import CostExportModel from "@/models/cost-export";
 import DesktopDeviceModel from "@/models/desktop-device";
 import DevFeedbackConfigModel from "@/models/dev-feedback-config";
-import DreamerSettingsModel from "@/models/dreamer-settings";
 import EnvironmentModel from "@/models/environment";
 import EnvironmentDefaultUserLimitModel from "@/models/environment-default-user-limit";
 import EnvironmentResourceDefaultModel from "@/models/environment-resource-default";
@@ -38,6 +37,7 @@ import MemberModel from "@/models/member";
 import ModelModel from "@/models/model";
 import ModelCostBackfillModel from "@/models/model-cost-backfill";
 import ModelPoolModel from "@/models/model-pool";
+import NocturneSettingsModel from "@/models/nocturne-settings";
 import OauthClientFederatedCredentialModel from "@/models/oauth-client-federated-credential";
 import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
@@ -124,12 +124,19 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, organizationId) =>
       OpenAppaYellModel.findByIdForAudit(id, organizationId),
   },
-  // Who the Dreamer's GitHub App may read for: audited like an org setting.
-  "/api/dreamer/settings/repo-access": {
+  // Who the Nocturne's GitHub App may read for: audited like an org setting.
+  "/api/nocturne/settings/repo-access": {
     resourceType: "organization",
     resourceIdSource: "organizationContext",
     action: "organization.updated",
-    fetchById: (id) => DreamerSettingsModel.findRepoAccessForAudit(id),
+    fetchById: (id) => NocturneSettingsModel.findRepoAccessForAudit(id),
+  },
+  // The steering and decision key of every run: audited like an org setting.
+  "/api/nocturne/settings/admin": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => NocturneSettingsModel.findAdminSettingsForAudit(id),
   },
   "/api/guardrails-policy": {
     resourceType: "guardrailsPolicy",
@@ -214,12 +221,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "clientPrivacy",
     action: "clientPrivacy.updated",
     onlyWhenChanged: true,
-  },
-  // A user approving or denying the sign-in of a tunnel client (the handler
-  // sets the snapshots).
-  "/api/desktop-devices/sign-in/:id/decision": {
-    resourceType: "desktopDeviceSignIn",
-    action: "desktopDeviceSignIn.updated",
   },
   // A user revoking one of their computers: the app's sign-in on it and its
   // device.
@@ -607,6 +608,20 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceIdParam: "credentialId",
     fetchById: (id, orgId) =>
       ServiceAccountFederatedCredentialModel.findByIdForAudit(id, orgId),
+  },
+  // A person allowing (or no longer allowing) the account to act on their
+  // behalf. `:id` is the account.
+  "/api/service-accounts/:id/on-behalf-of/approve": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_approved",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
+  },
+  "/api/service-accounts/:id/on-behalf-of/revoke": {
+    resourceType: "serviceAccount",
+    resourceIdParam: "id",
+    action: "serviceAccount.delegation_revoked",
+    fetchById: (id, orgId) => ServiceAccountModel.findByIdForAudit(id, orgId),
   },
   // SPDX-SnippetEnd
 

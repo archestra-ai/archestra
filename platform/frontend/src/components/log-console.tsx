@@ -35,6 +35,7 @@ export function LogConsole({
   contentTestId,
   errorTestId,
   contentRenderer,
+  footer = true,
 }: {
   /** The log text. Empty or absent renders `placeholder`, else `emptyMessage`. */
   content: string | null | undefined;
@@ -64,6 +65,8 @@ export function LogConsole({
   errorTestId?: string;
   /** Optional terminal-aware renderer for content that is a captured PTY. */
   contentRenderer?: (content: string) => React.ReactNode;
+  /** False drops the status and copy bar, for a caller that places them itself. */
+  footer?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -142,19 +145,21 @@ export function LogConsole({
           )}
         </div>
       )}
-      <div className="flex items-center justify-between border-t border-slate-800 px-3 py-2">
-        {status ?? <div />}
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={handleCopy}
-          disabled={!!error || !content}
-          className="text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-        >
-          <Copy className="mr-1 h-3 w-3" />
-          {copied ? "Copied!" : "Copy"}
-        </Button>
-      </div>
+      {footer && (
+        <div className="flex items-center justify-between border-t border-slate-800 px-3 py-2">
+          {status ?? <div />}
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={handleCopy}
+            disabled={!!error || !content}
+            className="text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          >
+            <Copy className="mr-1 h-3 w-3" />
+            {copied ? "Copied!" : "Copy"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

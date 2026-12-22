@@ -43,19 +43,22 @@
 
 pub mod approval;
 pub mod apps;
-mod base64;
+pub(crate) mod base64;
 pub mod cancel;
 pub mod choice;
 mod codex_marketplace;
 pub mod command;
 pub mod commands;
 pub mod config;
+mod earlier;
 mod edit;
 pub mod events;
 pub(crate) mod files;
+pub(crate) mod git_credentials;
 pub mod install;
 pub mod journal;
 pub mod json_text;
+pub mod kept;
 pub mod leftover;
 pub mod legacy;
 pub(crate) mod lock;

@@ -3,10 +3,22 @@
 //! Service on Linux, each under the service `ai.archestra.cli` and the
 //! origin of the deployment as the account.
 //!
-//! A Linux with no Secret Service (WSL, SSH, a server with no desktop) keeps
-//! it in the grant's own file of mode 0600 instead ([`Store::File`]), and so
-//! does a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`. Tests always
-//! use the file.
+//! A new sign-in goes to the grant's own file of mode 0600 instead
+//! ([`Store::File`]):
+//!
+//! - On a Linux with no Secret Service (WSL, SSH, a server with no desktop).
+//! - On a computer where `ARCHESTRA_CLI_CREDENTIAL_STORE=file`.
+//! - From a dev build ([`dev_build`]): a macOS program that no team signed,
+//!   such as a plain `cargo build`. The Keychain knows such a program by the
+//!   bytes of one build, so it would ask the person again after each build.
+//!   A dev build never calls the Keychain, keeps its sign-ins apart from the
+//!   release's (`grants/<key>.dev.json`), and asks for a fixed grant of one
+//!   hour ([`crate::grant`]). The release (Developer ID) and a dev build
+//!   signed with an Apple Development certificate use the Keychain.
+//!
+//! `~/Applications/Archestra.app` runs the installed program itself
+//! (`tray::launcher`): the Keychain knows it as that program.
+//! Tests always use the file.
 
 use thiserror::Error;
 
@@ -38,35 +50,136 @@ impl Store {
 #[error("the {SYSTEM_LABEL} did not answer: {0}")]
 pub struct SecretError(pub String);
 
-/// The store this computer uses for a new sign-in.
-pub fn preferred() -> Store {
-    if cfg!(test)
-        || std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
+/// Settles who signed this program at the start of the process, while the
+/// program on disk is still the one that runs: the check reads it, and an
+/// update that replaces it later would fail the check.
+pub fn settle() {
+    let _ = os::knows_this_program();
+}
+
+/// `ARCHESTRA_CLI_CREDENTIAL_STORE=file`: the person chose the file.
+pub fn file_chosen() -> bool {
+    std::env::var("ARCHESTRA_CLI_CREDENTIAL_STORE").is_ok_and(|value| value == "file")
+}
+
+/// A dev build: a macOS program that no team signed. It never calls the
+/// Keychain and keeps a fixed, one-hour sign-in in a file of its own.
+pub fn dev_build() -> bool {
+    #[cfg(test)]
+    return memory::dev_build_in_this_thread();
+    #[cfg(not(test))]
     {
+        cfg!(target_os = "macos") && !os::knows_this_program()
+    }
+}
+
+/// The store this computer uses for a new sign-in: the system store for a
+/// program that a team signed, where the system has one.
+pub fn preferred() -> Store {
+    #[cfg(test)]
+    return if memory::system_store_in_this_thread() {
+        Store::System
+    } else {
+        Store::File
+    };
+    #[cfg(not(test))]
+    if file_chosen() {
         return Store::File;
     }
-    if os::available() {
+    #[cfg(not(test))]
+    if os::knows_this_program() && os::available() {
         Store::System
     } else {
         Store::File
     }
 }
 
-/// The secret of `account` in the system store. `None`: there is none.
+/// The secret of `account` in the system store. `None`: there is none, or
+/// this is a dev build, which never calls the store.
 pub fn read(account: &str) -> Result<Option<String>, SecretError> {
+    if dev_build() {
+        return Ok(None);
+    }
+    #[cfg(test)]
+    return Ok(memory::items().get(account).cloned());
+    #[cfg(not(test))]
     os::read(account)
 }
 
 /// Keeps `secret` for `account` in the system store, in place of the one
-/// before.
+/// before. A dev build keeps it in a file instead.
 pub fn write(account: &str, secret: &str) -> Result<(), SecretError> {
+    if dev_build() {
+        return Err(SecretError(
+            "a dev build keeps the sign-in in a file".to_owned(),
+        ));
+    }
+    #[cfg(test)]
+    {
+        memory::items().insert(account.to_owned(), secret.to_owned());
+        Ok(())
+    }
+    #[cfg(not(test))]
     os::write(account, secret)
 }
 
 /// Removes the secret of `account` from the system store. One that is not
 /// there is removed already.
 pub fn delete(account: &str) -> Result<(), SecretError> {
+    if dev_build() {
+        return Ok(());
+    }
+    #[cfg(test)]
+    {
+        memory::items().remove(account);
+        Ok(())
+    }
+    #[cfg(not(test))]
     os::delete(account)
+}
+
+/// The system store of the unit tests: in memory, so that no test reads or
+/// writes the store of the computer it runs on. Each test uses accounts of
+/// its own.
+#[cfg(test)]
+pub(crate) mod memory {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+    thread_local! {
+        static SYSTEM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The test of this thread has a system store, the one in memory: what
+    /// keeps a secret keeps it there. The other tests use their files.
+    pub(crate) fn use_system_store_in_this_thread() {
+        SYSTEM.with(|system| system.set(true));
+    }
+
+    pub(super) fn system_store_in_this_thread() -> bool {
+        SYSTEM.with(std::cell::Cell::get)
+    }
+
+    thread_local! {
+        static DEV_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The test of this thread runs as a dev build ([`super::dev_build`]).
+    pub(crate) fn be_a_dev_build_in_this_thread() {
+        DEV_BUILD.with(|dev| dev.set(true));
+    }
+
+    pub(super) fn dev_build_in_this_thread() -> bool {
+        DEV_BUILD.with(std::cell::Cell::get)
+    }
+
+    pub(crate) fn items() -> MutexGuard<'static, HashMap<String, String>> {
+        static ITEMS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+        ITEMS
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -77,6 +190,8 @@ const SYSTEM_LABEL: &str = "Windows Credential Manager";
 const SYSTEM_LABEL: &str = "Secret Service of the desktop";
 
 #[cfg(target_os = "macos")]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
@@ -86,9 +201,41 @@ mod os {
 
     /// `errSecItemNotFound`.
     const NOT_FOUND: i32 = -25300;
+    /// A signature with a certificate that Apple issued to a team: the
+    /// Developer ID of the release, or an Apple Development certificate.
+    /// An ad-hoc or self-signed signature has no team.
+    const SIGNED_BY_A_TEAM: &str = "anchor apple generic";
 
     pub fn available() -> bool {
         true
+    }
+
+    /// Whether this program is signed by a team. The Keychain lets a program
+    /// read an item without asking only from the partition that the item
+    /// was kept in: `teamid:<team>` for a program signed by a team, the same
+    /// after each build and update; `cdhash:<hash>` for any other, the
+    /// bytes of that one build. The app in `~/Applications` runs the
+    /// installed program itself, under its signature.
+    pub fn knows_this_program() -> bool {
+        use std::sync::OnceLock;
+
+        use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
+
+        static SIGNED: OnceLock<bool> = OnceLock::new();
+        *SIGNED.get_or_init(|| {
+            let Ok(requirement) = SIGNED_BY_A_TEAM.parse::<SecRequirement>() else {
+                return false;
+            };
+            match SecCode::for_self(Flags::NONE)
+                .and_then(|code| code.check_validity(Flags::NONE, &requirement))
+            {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::info!(%error, "this program is not signed by a team");
+                    false
+                }
+            }
+        })
     }
 
     pub fn read(account: &str) -> Result<Option<String>, SecretError> {
@@ -116,6 +263,8 @@ mod os {
 }
 
 #[cfg(windows)]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     use std::ptr;
 
@@ -128,6 +277,11 @@ mod os {
     use super::{SERVICE, SecretError};
 
     pub fn available() -> bool {
+        true
+    }
+
+    /// The Credential Manager gives every program of the user its items.
+    pub fn knows_this_program() -> bool {
         true
     }
 
@@ -207,6 +361,8 @@ mod os {
 }
 
 #[cfg(target_os = "linux")]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     //! The Secret Service (`org.freedesktop.secrets`) over the session bus,
     //! with the `plain` algorithm: the bus is the user's own. Each call runs
@@ -239,6 +395,11 @@ mod os {
 
     /// `(session, parameters, value, content type)`.
     type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
+
+    /// The Secret Service gives every program of the user its items.
+    pub fn knows_this_program() -> bool {
+        true
+    }
 
     pub fn available() -> bool {
         on_own_runtime(CALL_WAIT, async {
@@ -464,10 +625,16 @@ mod os {
 
 /// A system with no store this program knows: the file only.
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+// The unit tests use the store in memory ([`memory`]).
+#[cfg_attr(test, allow(dead_code))]
 mod os {
     use super::SecretError;
 
     pub fn available() -> bool {
+        false
+    }
+
+    pub fn knows_this_program() -> bool {
         false
     }
 
@@ -481,5 +648,15 @@ mod os {
 
     pub fn delete(_: &str) -> Result<(), SecretError> {
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    /// A test binary is signed ad hoc, as a plain `cargo build` is: its new
+    /// sign-ins go to the file, never to the Keychain.
+    #[test]
+    fn a_build_no_team_signed_is_not_known_to_the_keychain() {
+        assert!(!super::os::knows_this_program());
     }
 }

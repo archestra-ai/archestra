@@ -7,7 +7,14 @@
  * skip the cascade (installed servers drift, no UI hint). Removing a
  * field is harmless — just loses the optimization.
  */
-export const METADATA_ONLY_CATALOG_FIELDS = ["description", "labels"] as const;
+export const METADATA_ONLY_CATALOG_FIELDS = [
+  "description",
+  "labels",
+  // Sharing with more environments starts or stops copies of the server in
+  // those environments (the environment-replica reconcile), never a restart
+  // of the server's own installs.
+  "sharedEnvironmentIds",
+] as const;
 
 /**
  * Keys ignored during comparison: DB-managed columns the caller didn't

@@ -38,7 +38,7 @@ import {
   stopChannelThreadReply,
 } from "./channel-activation";
 import { chatOpsManager } from "./chatops-manager";
-import { THREAD_MUTE_HINT } from "./constants";
+import { SLACK_RUNTIME_RUN_HINT, THREAD_MUTE_HINT } from "./constants";
 import MSTeamsProvider from "./ms-teams-provider";
 
 const THREAD_ID = "1700000000.000100";
@@ -195,6 +195,16 @@ test.each(["mention", "dm"] as const)(
         conversationUrl: `https://platform.example.test/chat/runs/${sessionId}`,
         originalMessage: { threadId: THREAD_ID },
       });
+      // The thread links to the run, so it no longer shows an answer in
+      // progress for the hours the run may take; a mute stops the run.
+      await expect
+        .poll(() => vi.mocked(provider.clearTypingStatus)?.mock.calls.length)
+        .toBe(1);
+      if (kind === "mention") {
+        expect(replies[0].hint).toBe(SLACK_RUNTIME_RUN_HINT);
+      } else {
+        expect(replies[0].hint).toBeUndefined();
+      }
       const response = await app.inject({
         method: "GET",
         url: `/api/agent-runs/${sessionId}`,
@@ -226,7 +236,8 @@ test.each(["mention", "dm"] as const)(
       expect((await A2ATaskModel.findById(run?.taskId ?? ""))?.state).toBe(
         "TASK_STATE_WORKING",
       );
-      expect(provider.clearTypingStatus).not.toHaveBeenCalled();
+      // A progress post does not put the answer back in progress.
+      expect(provider.clearTypingStatus).toHaveBeenCalledOnce();
       await chatOpsManager.processMessage({ message: incoming, provider });
       expect(replies).toHaveLength(2);
       expect(launch).toHaveBeenCalledOnce();

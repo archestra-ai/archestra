@@ -10,8 +10,20 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import config from "@/config";
 import logger from "@/logging";
-import { Azure, constructResponseSchema, OpenAi, UuidIdSchema } from "@/types";
-import { azureAdapterFactory, azureResponsesAdapterFactory } from "../adapters";
+import {
+  Azure,
+  constructResponseSchema,
+  Jev,
+  OpenAi,
+  UuidIdSchema,
+} from "@/types";
+import {
+  azureAdapterFactory,
+  azureDecisionsAdapterFactory,
+  azureParseAdapterFactory,
+  azureRerankAdapterFactory,
+  azureResponsesAdapterFactory,
+} from "../adapters";
 import { azureEmbeddingsAdapterFactory } from "../adapters/azure";
 import { azureImagesAdapterFactory } from "../adapters/azure-images";
 import { azureRealtimeAdapterFactory } from "../adapters/azure-realtime";
@@ -45,6 +57,12 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
   const RESPONSES_SUFFIX = "/responses";
   const EMBEDDINGS_SUFFIX = "/embeddings";
   const IMAGES_SUFFIX = "/images/generations";
+  // Foundry's path for Microsoft's decision models, on the resource root.
+  const DECISIONS_SUFFIX = "/providers/microsoft/v1/systemone";
+  // Foundry's path for Cohere rerank models, on the resource root.
+  const RERANK_SUFFIX = "/providers/cohere/v2/rerank";
+  // Foundry's path for Cohere parse models, on the resource root.
+  const PARSE_SUFFIX = "/providers/cohere/v2/parse";
 
   logger.debug("[UnifiedProxy] Registering unified Azure AI Foundry routes");
 
@@ -66,6 +84,9 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "/audio/speech",
           "/audio/transcriptions",
           "/audio/translations",
+          DECISIONS_SUFFIX,
+          RERANK_SUFFIX,
+          PARSE_SUFFIX,
         ],
         upstream: config.llm.azure.baseUrl,
         providerName: "Azure AI Foundry",
@@ -133,6 +154,78 @@ const azureProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
           reply,
           azureRealtimeAdapterFactory,
         ),
+    );
+  }
+
+  for (const withAgent of [false, true]) {
+    fastify.post(
+      `${API_PREFIX}${withAgent ? "/:agentId" : ""}${DECISIONS_SUFFIX}`,
+      {
+        bodyLimit: PROXY_BODY_LIMIT,
+        schema: {
+          operationId: withAgent
+            ? RouteId.AzureDecisionsWithAgent
+            : RouteId.AzureDecisionsWithDefaultAgent,
+          description:
+            "Ask a Microsoft decision model deployed in Azure AI Foundry (Microsoft Decision 1.1) yes/no, choice and score questions about a piece of state. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.",
+          tags: ["LLM Proxy"],
+          ...(withAgent ? { params: z.object({ agentId: UuidIdSchema }) } : {}),
+          body: Jev.API.DecisionsRequestSchema,
+          headers: Azure.API.ChatCompletionsHeadersSchema,
+          response: constructResponseSchema(Jev.API.DecisionsResponseSchema),
+        },
+      },
+      async (request, reply) =>
+        handleLLMProxy(
+          request.body,
+          request,
+          reply,
+          azureDecisionsAdapterFactory,
+        ),
+    );
+  }
+
+  for (const withAgent of [false, true]) {
+    fastify.post(
+      `${API_PREFIX}${withAgent ? "/:agentId" : ""}${RERANK_SUFFIX}`,
+      {
+        bodyLimit: PROXY_BODY_LIMIT,
+        schema: {
+          operationId: withAgent
+            ? RouteId.AzureRerankWithAgent
+            : RouteId.AzureRerankWithDefaultAgent,
+          description:
+            "Rank documents by relevance to a query with a Cohere rerank model deployed in Azure AI Foundry, using Cohere's v2 rerank format. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.",
+          tags: ["LLM Proxy"],
+          ...(withAgent ? { params: z.object({ agentId: UuidIdSchema }) } : {}),
+          body: Azure.API.RerankRequestSchema,
+          headers: Azure.API.ChatCompletionsHeadersSchema,
+          response: constructResponseSchema(Azure.API.RerankResponseSchema),
+        },
+      },
+      async (request, reply) =>
+        handleLLMProxy(request.body, request, reply, azureRerankAdapterFactory),
+    );
+
+    fastify.post(
+      `${API_PREFIX}${withAgent ? "/:agentId" : ""}${PARSE_SUFFIX}`,
+      {
+        bodyLimit: PROXY_BODY_LIMIT,
+        schema: {
+          operationId: withAgent
+            ? RouteId.AzureParseWithAgent
+            : RouteId.AzureParseWithDefaultAgent,
+          description:
+            "Read a document page image into markdown or layout blocks with a Cohere parse model deployed in Azure AI Foundry, using Cohere's v2 parse format. Uses the virtual key's Azure AI Foundry connection: its API key, or its Microsoft Entra ID identity. Streaming is unsupported.",
+          tags: ["LLM Proxy"],
+          ...(withAgent ? { params: z.object({ agentId: UuidIdSchema }) } : {}),
+          body: Azure.API.ParseRequestSchema,
+          headers: Azure.API.ChatCompletionsHeadersSchema,
+          response: constructResponseSchema(Azure.API.ParseResponseSchema),
+        },
+      },
+      async (request, reply) =>
+        handleLLMProxy(request.body, request, reply, azureParseAdapterFactory),
     );
   }
 

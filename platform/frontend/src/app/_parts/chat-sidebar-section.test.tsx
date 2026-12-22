@@ -12,7 +12,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { format } from "date-fns/format";
 import { subDays } from "date-fns/subDays";
 import { toast } from "sonner";
 import {
@@ -27,11 +26,11 @@ import {
 import { preloadConversationActionParts } from "@/components/chat/conversation-actions";
 
 // Mock ResizeObserver used by Radix UI components
-global.ResizeObserver = vi.fn().mockImplementation(() => ({
-  observe: vi.fn(),
-  unobserve: vi.fn(),
-  disconnect: vi.fn(),
-}));
+global.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 const mockRouterPush = vi.fn();
 const mockRouterPrefetch = vi.fn();
@@ -90,6 +89,7 @@ let mockConversations: Array<{
   projectName?: string | null;
   projectIcon?: string | null;
   unread?: boolean;
+  encryptedChat?: boolean;
   origin?: string;
   scheduledRun?: {
     id: string;
@@ -748,54 +748,69 @@ describe("ChatSidebarSection", () => {
     expect(mockRouterPrefetch).toHaveBeenCalledWith("/chat/policy-session");
   });
 
-  it("collapses pinned and date groups independently and restores their chats", () => {
+  it("lists pinned chats first with no heading, and folds each history group by its label", () => {
     mockConversations = [
       makeConv("pinned", "Pinned chat", { pinnedAt: new Date().toISOString() }),
       makeConv("today", "Today's chat"),
+      makeConv("week", "This week's chat", { lastMessageAt: daysAgo(3) }),
     ];
     render(<ChatSidebarSection fadeIn={fadeIn} />);
-    const pinned = screen.getByRole("button", { name: "Pinned" });
+    // The pin control already says what these are.
+    expect(screen.queryByRole("heading", { name: "Pinned" })).toBeNull();
+    const pinned = screen.getByRole("region", { name: "Pinned" });
+    expect(pinned).toHaveTextContent("Pinned chat");
     const today = screen.getByRole("button", { name: "Today" });
-    fireEvent.click(pinned);
-    expect(pinned).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Pinned chat")).not.toBeInTheDocument();
-    expect(screen.getByText("Today's chat")).toBeInTheDocument();
+    const week = screen.getByRole("button", { name: "Previous 7 days" });
     fireEvent.click(today);
-    expect(screen.queryByText("Today's chat")).not.toBeInTheDocument();
-    fireEvent.click(pinned);
-    expect(screen.getByText("Pinned chat")).toBeInTheDocument();
     expect(today).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Today's chat")).not.toBeInTheDocument();
+    expect(screen.getByText("This week's chat")).toBeInTheDocument();
+    expect(screen.getByText("Pinned chat")).toBeInTheDocument();
+    fireEvent.click(week);
+    expect(screen.queryByText("This week's chat")).not.toBeInTheDocument();
+    fireEvent.click(today);
+    expect(screen.getByText("Today's chat")).toBeInTheDocument();
   });
 
-  it.each([
-    { pinned: true, firstLabel: "Pinned" },
-    { pinned: false, firstLabel: "Today" },
-  ])(
-    "puts search on the first group label ($firstLabel) and opens the palette from it",
-    ({ pinned, firstLabel }) => {
-      mockConversations = [
-        ...(pinned
-          ? [makeConv("pinned", "Pinned chat", { pinnedAt: daysAgo(0) })]
-          : []),
-        makeConv("today", "Today's chat"),
-        makeConv("older", "Older chat", { lastMessageAt: daysAgo(3) }),
-      ];
-      const onOpen = vi.fn();
-      window.addEventListener("open-conversation-search", onOpen);
-      render(<ChatSidebarSection fadeIn={fadeIn} />);
+  it("starts a chat's title at the row's edge, with its marks after it", () => {
+    mockConversations = [
+      makeConv("plain", "Plain chat"),
+      { ...makeConv("locked", "Locked chat"), encryptedChat: true },
+      { ...makeConv("unread-chat", "Unread chat"), unread: true },
+    ];
+    render(<ChatSidebarSection fadeIn={fadeIn} />);
+    const contentOf = (title: string) =>
+      screen.getByText(title).closest("a")?.querySelector("span");
+    // No empty icon slot in front of the title.
+    expect(contentOf("Plain chat")?.firstElementChild).toHaveTextContent(
+      "Plain chat",
+    );
+    const locked = contentOf("Locked chat");
+    expect(locked?.firstElementChild).toHaveTextContent("Locked chat");
+    expect(
+      within(locked as HTMLElement).getByRole("img", { name: "Encrypted" }),
+    ).toBeInTheDocument();
+    // Unread is a neutral mark named in words, not an attention colour.
+    const unread = screen.getByRole("img", { name: "Unread" });
+    expect(unread.innerHTML).not.toMatch(/amber/);
+  });
 
-      const searchButtons = screen.getAllByRole("button", { name: "Search" });
-      expect(searchButtons).toHaveLength(1);
-      // The label button and search share the label row.
-      expect(
-        screen.getByRole("button", { name: firstLabel }).parentElement,
-      ).toContainElement(searchButtons[0]);
-
-      fireEvent.click(searchButtons[0]);
-      expect(onOpen).toHaveBeenCalledTimes(1);
-      window.removeEventListener("open-conversation-search", onOpen);
-    },
-  );
+  it("puts chat search on the history's first label", () => {
+    mockConversations = [makeConv("plain", "Plain chat")];
+    render(
+      <ChatSidebarSection
+        fadeIn={fadeIn}
+        searchAction={<button type="button">Search chats</button>}
+      />,
+    );
+    // Beside the "Today" label's fold button, on the same row.
+    const row = screen.getByRole("button", { name: "Search chats" })
+      .parentElement as HTMLElement;
+    expect(within(row).getByRole("button", { name: /^Today/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
 
   it.each([false, true])(
     "shows one task and opens its newest run (pinned: %s)",
@@ -1139,8 +1154,9 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
-    expect(screen.getByText("Pinned run")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toHaveTextContent(
+      "Pinned run",
+    );
     expect(screen.queryByText("Today")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
     expect(mockUpdateRunMutate).toHaveBeenCalledWith({
@@ -1192,9 +1208,9 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    // Section labels: recents render under a date bucket, not "Recents"
+    // Pinned rows have no label; recents render under an age bucket
     // (2026-01-02 is long past, so it lands in "Older").
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     expect(screen.getByText("Older")).toBeInTheDocument();
 
     // Pinned chats are not capped by the recents budget — all 3 show...
@@ -1246,7 +1262,7 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     expect(screen.getByText("Pinned A")).toBeInTheDocument();
     expect(screen.getByText("Pinned B")).toBeInTheDocument();
 
@@ -1256,23 +1272,24 @@ describe("ChatSidebarSection", () => {
     expect(screen.queryByText("More")).not.toBeInTheDocument();
   });
 
-  it("groups recents into per-day date sections by lastMessageAt", () => {
+  it("groups recents into Today, Previous 7 days, Previous 30 days and Older, not one label per day", () => {
     mockConversations = [
       makeConv("c1", "Today Chat", { lastMessageAt: daysAgo(0) }),
       makeConv("c2", "Yesterday Chat", { lastMessageAt: daysAgo(1) }),
       makeConv("c3", "This Week Chat", { lastMessageAt: daysAgo(3) }),
-      makeConv("c4", "Old Chat", { lastMessageAt: daysAgo(30) }),
+      makeConv("c5", "This Month Chat", { lastMessageAt: daysAgo(20) }),
+      makeConv("c4", "Old Chat", { lastMessageAt: daysAgo(60) }),
     ];
 
-    render(<ChatSidebarSection slots={4} fadeIn={fadeIn} />);
+    render(<ChatSidebarSection slots={5} fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Today")).toBeInTheDocument();
-    expect(screen.getByText("Yesterday")).toBeInTheDocument();
-    // Days 2-6 back get their own "Jul 14"-style section.
     expect(
-      screen.getByText(format(subDays(new Date(), 3), "MMM d")),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Older")).toBeInTheDocument();
+      screen
+        .getAllByRole("button", { expanded: true })
+        .map((label) => label.textContent),
+    ).toEqual(["Today", "Previous 7 days", "Previous 30 days", "Older"]);
+    expect(screen.queryByText("Yesterday")).not.toBeInTheDocument();
+    expect(screen.getByText("This Month Chat")).toBeInTheDocument();
 
     expect(screen.getByText("Today Chat")).toBeInTheDocument();
     expect(screen.getByText("Yesterday Chat")).toBeInTheDocument();
@@ -1396,7 +1413,7 @@ describe("ChatSidebarSection", () => {
 
     render(<ChatSidebarSection fadeIn={fadeIn} />);
 
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     expect(screen.getByText("Sprint Board")).toBeInTheDocument();
     expect(screen.getByText("Archestra PM / show_board")).toBeInTheDocument();
     expect(screen.queryByText("Unpinned App")).not.toBeInTheDocument();
@@ -1424,12 +1441,12 @@ describe("ChatSidebarSection", () => {
     const { rerender } = render(<ChatSidebarSection fadeIn={fadeIn} />);
     // Chats are in, apps are not: showing the chat now would push it down a
     // row as soon as the more recently pinned app lands.
-    expect(screen.queryByText("Pinned")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
     expect(screen.queryByText("Pinned chat")).not.toBeInTheDocument();
 
     mockAppsLoading = false;
     rerender(<ChatSidebarSection fadeIn={fadeIn} />);
-    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Pinned" })).toBeInTheDocument();
     const boardRow = screen.getByText("Sprint Board");
     const chatRow = screen.getByText("Pinned chat");
     expect(

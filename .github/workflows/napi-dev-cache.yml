@@ -91,7 +91,7 @@ jobs:
               corepack enable
               rustup show active-toolchain
               pnpm install --frozen-lockfile --filter "./archestra-rs/**"
-              pnpm --filter @archestra/app-runtime-rs --filter @archestra/dreamer-rs --filter @archestra/image-rs --filter @archestra/openappa-rs \
+              pnpm --filter @archestra/app-runtime-rs --filter @archestra/nocturne-rs --filter @archestra/image-rs --filter @archestra/openappa-rs \
                 --filter @archestra/router-rs build:dev
               node scripts/napi-prebuilt.mjs --pack /out
             '

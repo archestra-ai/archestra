@@ -1,9 +1,14 @@
 import { archestraApiSdk, type archestraApiTypes } from "@archestra/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  usePrefetchQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 
-const connectedDevicesQueryKey = ["connected-devices"] as const;
+export const connectedDevicesQueryKey = ["connected-devices"] as const;
 
 export type ConnectedDevice =
   archestraApiTypes.GetConnectedDevicesResponses["200"][number];
@@ -25,11 +30,18 @@ export function useConnectedDevices(options?: {
     refetchInterval: options?.soon
       ? CONNECTED_DEVICES_SOON_POLL_MS
       : CONNECTED_DEVICES_POLL_MS,
-    queryFn: async () => {
-      const { data, error } = await archestraApiSdk.getConnectedDevices();
-      throwOnApiError(error, { toastOnError: false });
-      return data ?? [];
-    },
+    queryFn: fetchConnectedDevices,
+  });
+}
+
+/**
+ * Starts reading the computers before anything lists them, so the list does
+ * not wait for the rest of the page first.
+ */
+export function usePrefetchConnectedDevices(): void {
+  usePrefetchQuery({
+    queryKey: connectedDevicesQueryKey,
+    queryFn: fetchConnectedDevices,
   });
 }
 
@@ -63,6 +75,12 @@ export function useRevokeConnectedDevice() {
 }
 
 // ===
+
+async function fetchConnectedDevices() {
+  const { data, error } = await archestraApiSdk.getConnectedDevices();
+  throwOnApiError(error, { toastOnError: false });
+  return data ?? [];
+}
 
 const CONNECTED_DEVICES_POLL_MS = 5_000;
 const CONNECTED_DEVICES_SOON_POLL_MS = 1_000;

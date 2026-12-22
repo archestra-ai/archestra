@@ -207,9 +207,9 @@ export function BatteryEditDialog({
  * as a server's editor through the agent while MCP Guardrails Self-Service is
  * on (attach and detach, for the servers they may edit), or not at all.
  */
-type BatteryChanges = "direct" | "agent" | "owner" | "none";
+export type BatteryChanges = "direct" | "agent" | "owner" | "none";
 
-function batteryChanges(params: {
+export function batteryChanges(params: {
   canManage: boolean | undefined;
   managedInGithub: boolean;
   selfService: boolean;
@@ -220,7 +220,7 @@ function batteryChanges(params: {
 }
 
 /** What the batteries, and one battery's dialog, are drawn from. */
-function useBatteryData() {
+export function useBatteryData() {
   const declarations = usePolicyDeclarations();
   const batteries = useBatteries();
   // Battery matching reads each entry's server URL and image, which only the
@@ -523,7 +523,7 @@ export function BatteriesPanel() {
   );
 }
 
-type BatteryTableRow = {
+export type BatteryTableRow = {
   name: string;
   summary: BatterySummary | null;
   included: PolicyBattery | null;
@@ -1055,7 +1055,7 @@ function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
  * has no entry of its own, so it gets the one an include would spell: the
  * same spelling the backend gives a bundled battery or an uploaded package.
  */
-function launchBattery(row: BatteryTableRow) {
+export function launchBattery(row: BatteryTableRow) {
   const hash =
     row.summary?.source === "upload" ? row.summary.contentHash : null;
   return {

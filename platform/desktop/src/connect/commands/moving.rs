@@ -21,6 +21,7 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tokio::runtime::Runtime;
 
@@ -32,18 +33,20 @@ use super::{
     Exit, Host, Stop, columns, failed, names, recover_interrupted, runtime, shell_word, usage,
 };
 use crate::connect::approval::{self, Fresh, PlanFetchError};
-use crate::connect::apps::App;
+use crate::connect::apps::{self, App};
 use crate::connect::choice;
 use crate::connect::events::{AppState, Event, SignInState};
+use crate::connect::lock::AppLock;
 use crate::connect::manifest::{self, Manifest};
 use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
+use crate::connect::progress::Line;
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote};
 use crate::connect::removal::{self, RevokeWait};
 use crate::connect::status::ask_app;
 use crate::connect::terminal::Terminal;
-use crate::connect::transaction::{ConnectError, ConnectRequest, Engine};
+use crate::connect::transaction::{ConnectError, ConnectRequest, Engine, lock_path};
 use crate::connect::{config, legacy, pending};
 use crate::contexts::{self, BridgeControl, Context, line, same_address};
 
@@ -98,6 +101,81 @@ pub(super) enum Reconnected {
     FirstTime(Option<String>),
     /// The client is as it was.
     Failed(String),
+}
+
+/// Before the setup of the client `id` goes in place: Codex and ChatGPT
+/// change the same settings ([`apps::shares_settings_with`]), so the setup
+/// of the other comes off this computer for good, and the setup that goes
+/// in place records what the person had. A run that fails later does not
+/// put the other back: the tray icon connects that app again where it
+/// waits.
+///
+/// What it gives holds the lock of the other app, until the setup is in
+/// place: of two runs that connect the two at one time, each holds its
+/// own app's lock, and the second finds this one taken. `None`: no app
+/// shares the settings of this one.
+pub(super) fn make_room(
+    id: &str,
+    label: &str,
+    engine: &Engine<'_>,
+) -> Result<Option<AppLock>, String> {
+    let Some(other) = apps::shares_settings_with(id, engine.env) else {
+        return Ok(None);
+    };
+    let home = engine.env.home();
+    if apps::shared_settings_in_use(id, engine.env).is_some() {
+        let stays = |reason: &str| {
+            format!(
+                "{} uses the same settings as {label}, and its setup could not be removed: {reason} Run `archestra disconnect {}`, then try again.",
+                other.label, other.id
+            )
+        };
+        // A setup from before receipts comes off by what it left in the
+        // files.
+        let adopted = match receipt::load(home, other.id) {
+            Ok(None) => legacy::find(other.id, engine.env).map(|setup| setup.entries),
+            _ => None,
+        };
+        let removed = removal::forget_app(
+            engine,
+            other.spec(),
+            adopted,
+            RevokeWait::COMMAND,
+            &mut || {},
+        )
+        .map_err(|error| stays(&format!("{error}.")))?;
+        if removed.outcome.receipt.is_some() || !removed.outcome.left_behind.is_empty() {
+            return Err(stays("some of it stays."));
+        }
+        engine.progress.line(Line::Info(format!(
+            "{label} and {} use the same settings, so the setup of {} was removed first.",
+            other.label, other.label
+        )));
+    }
+    let timings = &engine.options.timings;
+    AppLock::acquire(
+        &lock_path(engine.env, other.id),
+        Duration::ZERO,
+        timings.app_lock_stale,
+        timings.app_lock_refresh,
+    )
+    .map(Some)
+    .map_err(|_| {
+        format!(
+            "{} uses the same settings as {label}, and another run changes its setup now. Try again when that run is done.",
+            other.label
+        )
+    })
+}
+
+/// After the setup of the client `id` is in place: `context` forgets what
+/// it remembers of the client that shares its settings, so that one of the
+/// two is set up or kept, never both. Only after: a connect that fails
+/// leaves a client that the person turned off as it was.
+pub(super) fn forget_the_other(id: &str, engine: &Engine<'_>, context: Option<&Context>) {
+    if let (Some(other), Some(context)) = (apps::shares_settings_with(id, engine.env), context) {
+        removal::forget_remembered(engine.env.home(), context, other.id, RevokeWait::COMMAND);
+    }
 }
 
 /// Connects a client again with the setup that is kept for it: its fresh
@@ -259,12 +337,27 @@ pub(super) fn reconnect(
                 .unwrap_or_default(),
         },
     };
-    match session.connect(&plan, &request) {
+    // With the plan and the lock in hand, and nothing changed yet.
+    let room = match make_room(id, client.label, engine) {
+        Ok(room) => room,
+        Err(reason) => {
+            stays_off(&plan.revoke_token);
+            return Reconnected::Failed(reason);
+        }
+    };
+    let connected = session.connect(&plan, &request);
+    // Before the session ends: it takes the folder of the locks away.
+    drop(room);
+    if connected.is_ok() {
+        forget_the_other(id, engine, context);
+    }
+    match connected {
         Ok(mut outcome) => {
             // No sign-in runs: the app says whether it holds one.
             if let Some(sign_in) = outcome.receipt.sign_in.clone() {
                 let holds = sign_in.check.as_ref().is_some_and(|check| {
-                    ask_app(engine.env, engine.runner, &outcome.receipt.paths, check) == Some(true)
+                    ask_app(engine.env, engine.runner, id, &outcome.receipt.paths, check)
+                        == Some(true)
                 });
                 let (signed_in, state, detail) = if holds {
                     (SignedIn::Done, SignInState::Done, None)
@@ -877,7 +970,8 @@ pub(super) fn make_connected(
             ));
             continue;
         };
-        if !offered.is_found(engine.env, engine.runner) {
+        if !offered.is_found(engine.env, engine.runner) || !app.installed(engine.env, engine.runner)
+        {
             made.left.push((
                 app.label.to_owned(),
                 "it is not found on this computer".to_owned(),
@@ -888,6 +982,15 @@ pub(super) fn make_connected(
             made.left.push((
                 app.label.to_owned(),
                 "its setup needs a newer archestra".to_owned(),
+            ));
+            continue;
+        }
+        // An app of the desktop is found by its app, and its setup runs a
+        // command (ChatGPT runs Codex).
+        if app.desktop.is_some() && !app.command_found(engine.env, engine.runner) {
+            made.left.push((
+                app.label.to_owned(),
+                "its setup runs Codex, which is not found on this computer".to_owned(),
             ));
             continue;
         }
@@ -974,20 +1077,27 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
 pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     let exit = match connect_deployment(name, host) {
         // A deployment that signs this computer in: every app on it
-        // connects with the sign-in, or the sign-in comes first.
-        Ok((Exit::Done, Some(target))) => {
+        // connects with the sign-in, or the sign-in comes first. That
+        // connect links the MCP bridge when it can; the hint comes after it,
+        // when the bridge is still not linked.
+        Ok((Exit::Done, Some(target), bridge_stopped)) => {
             host.terminal.say("");
-            super::connecting::connect_within(
+            let exit = super::connecting::connect_within(
                 &ConnectArgs {
-                    context: Some(target),
+                    context: Some(target.clone()),
                     all: true,
                     yes: true,
                     ..ConnectArgs::default()
                 },
                 host,
-            )
+            );
+            if bridge_stopped && !connected_bridge_linked(host.env.home()) {
+                host.terminal.say("");
+                host.terminal.say(&bridge_stopped_line(&target));
+            }
+            exit
         }
-        Ok((exit, _)) => exit,
+        Ok((exit, _, _)) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
@@ -997,13 +1107,32 @@ pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     exit
 }
 
+/// The connected context has a linked MCP bridge.
+fn connected_bridge_linked(home: &Path) -> bool {
+    contexts::load(home).ready().ok().is_some_and(|contexts| {
+        contexts
+            .connected()
+            .is_some_and(|connected| connected.is_linked(home))
+    })
+}
+
+/// What a connect says of an MCP bridge that the switch stopped and that is
+/// not linked to the deployment `name`.
+fn bridge_stopped_line(name: &str) -> String {
+    format!(
+        "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
+    )
+}
+
 /// Connects the deployment and the apps it remembers. With it, the name of
 /// the context when the deployment signs this computer in, so that the
-/// other apps connect with the sign-in too.
+/// other apps connect with the sign-in too, and whether the switch stopped
+/// an MCP bridge that is not linked to it: [`connect_context`] says so
+/// after that connect, which may link it.
 fn connect_deployment(
     name: Option<&str>,
     host: &mut Host<'_>,
-) -> Result<(Exit, Option<String>), Stop> {
+) -> Result<(Exit, Option<String>, bool), Stop> {
     let engine = Engine {
         env: host.env,
         runner: host.runner,
@@ -1067,6 +1196,7 @@ fn connect_deployment(
             return Ok((
                 end_cancelled(&engine, &runtime, bridge, trail, terminal),
                 None,
+                false,
             ));
         }
         Ok(made) => made,
@@ -1077,7 +1207,7 @@ fn connect_deployment(
             for line in undone.lines() {
                 terminal.say(&line);
             }
-            return Ok((Exit::Failed, None));
+            return Ok((Exit::Failed, None, false));
         }
     };
     let signs_in = manifest
@@ -1087,7 +1217,7 @@ fn connect_deployment(
     let (name, address) = (&target.name, &target.base_url);
     if made.already {
         terminal.say(&format!("`{name}` (`{address}`) is connected already."));
-        return Ok((Exit::Done, signs_in));
+        return Ok((Exit::Done, signs_in, false));
     }
     for moved in &made.on {
         if matches!(moved.end, Reconnected::FirstTime(_)) {
@@ -1105,12 +1235,13 @@ fn connect_deployment(
     terminal.say(&format!(
         "Connected to `{name}` (`{address}`). Commands use it from now on."
     ));
-    if made.bridge_stopped {
-        terminal.say(&format!(
-            "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
-        ));
+    // With a connect of the apps after it, that connect may link the MCP
+    // bridge: the hint waits for its end.
+    if made.bridge_stopped && signs_in.is_none() {
+        terminal.say(&bridge_stopped_line(name));
     }
-    Ok((Exit::Done, signs_in))
+    let bridge_stopped = made.bridge_stopped;
+    Ok((Exit::Done, signs_in, bridge_stopped))
 }
 
 /// `archestra context disconnect [<name>]`: every client of the connected

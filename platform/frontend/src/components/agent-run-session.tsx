@@ -21,20 +21,31 @@ import {
   Trash2,
   Unplug,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { AgentIcon } from "@/components/agent-icon";
 import { runActionConfirmCopy } from "@/components/agent-pages/agent-run-actions-copy";
 import { AgentRunHeader } from "@/components/agent-run-header";
-import { AgentRunLiveness } from "@/components/agent-run-liveness";
+import {
+  AgentRunLiveness,
+  AgentRunLivenessSummary,
+} from "@/components/agent-run-liveness";
 import {
   AgentRunDownloadMenuItems,
   AgentRunLogs,
   type AgentRunLogsHandle,
 } from "@/components/agent-run-logs";
 import { AgentRunSchedulePanel } from "@/components/agent-run-schedule-panel";
-import { AgentRunState } from "@/components/agent-run-state";
+import {
+  AgentRunState,
+  AgentRunStatusDetailsDialog,
+} from "@/components/agent-run-state";
 import { AgentRunTerminal } from "@/components/agent-run-terminal";
+import {
+  MOBILE_HEADER_ACTIONS_CONTAINER_ID,
+  MOBILE_HEADER_TITLE_CONTAINER_ID,
+} from "@/components/chat/chat-help-link";
 import { ShareAgentRunDialog } from "@/components/chat/share-agent-run-dialog";
 import { CopyableCode } from "@/components/copyable-code";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
@@ -58,6 +69,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { WorkspaceRetention } from "@/components/workspace-retention";
+import { runStatusMarks } from "@/lib/agent-run-status-marks";
 import { useRuntimeClock } from "@/lib/agent-runtime-time";
 import {
   useCancelAgentRun,
@@ -71,11 +83,13 @@ import {
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useIsMobile } from "@/lib/hooks/use-mobile";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { llmSessionHref } from "@/lib/interactions/llm-log-links";
 import { useRouter } from "@/lib/navigation";
 import { useProject } from "@/lib/projects/projects.query";
 import { useScheduleTrigger } from "@/lib/schedule-trigger.query";
+import { cn } from "@/lib/utils/tailwind";
 
 export function AgentRunChatSession({
   taskId,
@@ -98,6 +112,21 @@ export function AgentRunChatSession({
   onDeleted?: () => void;
 }) {
   const router = useRouter();
+  const isMobile = useIsMobile();
+  const mobileRunHeader = !embedded && isMobile;
+  const [mobileTitleSlot, setMobileTitleSlot] = useState<HTMLElement | null>(
+    null,
+  );
+  const [mobileActionsSlot, setMobileActionsSlot] =
+    useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setMobileTitleSlot(
+      document.getElementById(MOBILE_HEADER_TITLE_CONTAINER_ID),
+    );
+    setMobileActionsSlot(
+      document.getElementById(MOBILE_HEADER_ACTIONS_CONTAINER_ID),
+    );
+  }, []);
   const logsRef = useRef<AgentRunLogsHandle>(null);
   const [resumedRun, setResumedRun] = useState<{
     sourceId: string;
@@ -125,6 +154,9 @@ export function AgentRunChatSession({
   const reattached = reattachedTaskId === taskId;
   const [showHistory, setShowHistory] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [failureDetailsTaskId, setFailureDetailsTaskId] = useState<
+    string | null
+  >(null);
   const [connectionDialogOpen, setConnectionDialogOpen] = useState(false);
   const [connectionCommand, setConnectionCommand] = useState<string | null>(
     null,
@@ -139,6 +171,9 @@ export function AgentRunChatSession({
   const scheduledRun = embedded ? null : (run?.scheduledRun ?? null);
   const schedule = useScheduleTrigger(scheduledRun?.triggerId ?? null);
   const showSchedule = !!scheduledRun && !!schedule.data;
+  useEffect(() => {
+    setFailureDetailsTaskId(null);
+  }, [activeTaskId, run?.taskId]);
 
   // The trace link opens the run's LLM session (`llmSessionId`). It is shown
   // to the owner only, and `log:read` lets them open it. `sessionId` stays
@@ -188,6 +223,8 @@ export function AgentRunChatSession({
         failed: run.state === "TASK_STATE_FAILED",
       })
     : null;
+
+  const failed = run ? runStatusMarks(run, now).chip?.tone === "failed" : false;
 
   const actions: {
     label: string;
@@ -253,34 +290,210 @@ export function AgentRunChatSession({
     });
   }
 
-  const headerActions = run ? (
-    <div
-      className={
-        embedded
-          ? "flex w-full items-center gap-1 @3xl:w-auto @3xl:row-start-1 @3xl:col-start-2 @3xl:self-center"
-          : "flex shrink-0 items-center gap-1"
-      }
-    >
-      {embedded && (
-        <div className="mr-2 min-w-0 flex-1 @3xl:hidden">{headerLeading}</div>
-      )}
-      {showSchedule && (
-        <Button
-          variant={scheduleOpen ? "secondary" : "ghost"}
-          size="sm"
-          className="hidden @3xl:inline-flex"
-          aria-expanded={scheduleOpen}
-          onClick={() => setScheduleOpen(!scheduleOpen)}
+  const runStatus = run ? (
+    <AgentRunState
+      state={run.state}
+      attentionState={run.attentionState}
+      statusReason={run.statusReason}
+      lastModelActivityAt={run.lastModelActivityAt}
+      startedAt={run.startedAt}
+      endedAt={run.endedAt}
+      hardDeadlineAt={run.hardDeadlineAt}
+      terminalRetained={run.terminalRetained}
+      workspace={run.workspace}
+      compact
+      detailsInteractive={!mobileRunHeader}
+    />
+  ) : null;
+
+  const actionsMenu = (mobile = false) => {
+    if (!run || !(canAttach || canManageAccess || !showLiveTerminal)) {
+      return null;
+    }
+    const menuActions = mobile
+      ? actions
+      : actions.filter((action) => !action.primary && !action.prominent);
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="More run actions">
+            {continuation.isPending ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <MoreHorizontal className="size-4" />
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className={mobile ? "max-w-[calc(100vw-1rem)]" : undefined}
         >
-          <CalendarClock />
-          <span>Runs</span>
-        </Button>
-      )}
-      {actions
-        .filter((action) => action.primary || action.prominent)
-        .map((action) => (
-          <span key={action.label} className="inline-flex shrink-0">
-            {(action.primary || action.prominent) && (
+          {mobile && (
+            <DropdownMenuLabel className="flex items-center gap-2 text-xs font-normal text-muted-foreground">
+              <span className="inline-flex text-xs [&_span]:text-xs">
+                {runStatus}
+              </span>
+            </DropdownMenuLabel>
+          )}
+          {mobile && failed && run.statusReason && (
+            <DropdownMenuItem
+              onSelect={() => setFailureDetailsTaskId(run.taskId)}
+            >
+              <Info className="size-4" />
+              <span>View failed details</span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            onSelect={() => {
+              void copyToClipboard(run.taskId).then(
+                () => toast.success("Run ID copied"),
+                () => toast.error("Could not copy run ID"),
+              );
+            }}
+          >
+            <Copy />
+            <span>Copy run ID</span>
+          </DropdownMenuItem>
+          <DropdownMenuLabel
+            className="text-xs font-normal text-muted-foreground"
+            title={new Date(run.startedAt).toLocaleString()}
+          >
+            Started{" "}
+            {formatDistance(new Date(run.startedAt), now, {
+              addSuffix: true,
+            })}
+          </DropdownMenuLabel>
+          {mobile && live && (
+            <DropdownMenuLabel className="max-w-64 whitespace-normal text-xs font-normal text-muted-foreground">
+              <AgentRunLivenessSummary run={run} />
+            </DropdownMenuLabel>
+          )}
+          {mobile && isOwner && !live && run.workspace && (
+            <DropdownMenuLabel className="max-w-64 whitespace-normal text-xs font-normal text-muted-foreground">
+              {workspaceNotice && (
+                <span className="block">{workspaceNotice}</span>
+              )}
+              {run.workspace.state !== "deleted" && (
+                <span className={cn("block", workspaceNotice && "mt-1")}>
+                  <WorkspaceRetention expiresAt={run.workspace.expiresAt} />
+                </span>
+              )}
+            </DropdownMenuLabel>
+          )}
+          <DropdownMenuSeparator />
+          {!showLiveTerminal && (
+            <>
+              <AgentRunDownloadMenuItems
+                onDownload={(kind) => logsRef.current?.download(kind)}
+                trajectoryDisabled={live}
+              />
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {menuActions.map((action) => (
+            <DropdownMenuItem
+              key={action.label}
+              disabled={action.disabled}
+              onSelect={action.onSelect}
+            >
+              <action.icon
+                className={action.disabled ? "size-4 animate-spin" : "size-4"}
+              />
+              <span>{action.label}</span>
+            </DropdownMenuItem>
+          ))}
+          {menuActions.length > 0 && isOwner && <DropdownMenuSeparator />}
+          {isOwner && (
+            <DropdownMenuItem onSelect={() => setShareDialogOpen(true)}>
+              <Share2 className="size-4" />
+              <span>Share</span>
+            </DropdownMenuItem>
+          )}
+          {(mobile || isOwner) && (
+            <DropdownMenuItem asChild>
+              <Link href={`/agents/${run.agent.id}?section=runs`}>
+                <Bot className="size-4" />
+                <span className={cn(mobile && "min-w-0 break-words")}>
+                  {mobile ? `View Agent: ${run.agent.name}` : "View Agent"}
+                </span>
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {isOwner && (
+            <>
+              {canReadLogs && run.llmSessionId ? (
+                <DropdownMenuItem asChild>
+                  <Link href={llmSessionHref(run.llmSessionId)}>
+                    <Activity className="size-4" />
+                    <span>View trace</span>
+                  </Link>
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem
+                disabled={!availableConnectionCommand}
+                onSelect={() => setConnectionDialogOpen(true)}
+              >
+                <TerminalSquare className="size-4" />
+                <span>View connection details</span>
+              </DropdownMenuItem>
+              {run.workspace &&
+                ["idle", "suspended", "deleting"].includes(
+                  run.workspace.state,
+                ) && (
+                  <DropdownMenuItem
+                    onSelect={() => setDeleteWorkspaceDialogOpen(true)}
+                  >
+                    <Trash2 className="size-4" />
+                    <span>Delete saved files</span>
+                  </DropdownMenuItem>
+                )}
+              {!live && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => setDeleteRunDialogOpen(true)}
+                  >
+                    <Trash2 className="size-4" />
+                    <span>Delete run</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
+  const headerActions =
+    run && !mobileRunHeader ? (
+      <div
+        className={
+          embedded
+            ? "flex w-full items-center gap-1 @3xl:w-auto @3xl:row-start-1 @3xl:col-start-2 @3xl:self-center"
+            : "flex shrink-0 items-center gap-1"
+        }
+      >
+        {embedded && (
+          <div className="mr-2 min-w-0 flex-1 @3xl:hidden">{headerLeading}</div>
+        )}
+        {showSchedule && (
+          <Button
+            variant={scheduleOpen ? "secondary" : "ghost"}
+            size="sm"
+            className="hidden @3xl:inline-flex"
+            aria-expanded={scheduleOpen}
+            onClick={() => setScheduleOpen(!scheduleOpen)}
+          >
+            <CalendarClock />
+            <span>Runs</span>
+          </Button>
+        )}
+        {actions
+          .filter((action) => action.primary || action.prominent)
+          .map((action) => (
+            <span key={action.label} className="inline-flex shrink-0">
               <Button
                 type="button"
                 size="icon-sm"
@@ -296,174 +509,75 @@ export function AgentRunChatSession({
                     action.disabled ? "size-3.5 animate-spin" : "size-3.5"
                   }
                 />
-              </Button>
-            )}{" "}
-            <Button
-              key={action.label}
-              size="sm"
-              className={
-                action.primary || action.prominent
-                  ? "hidden lg:inline-flex"
-                  : undefined
-              }
-              variant={action.primary ? "default" : "outline"}
-              disabled={action.disabled}
-              onClick={action.onSelect}
-            >
-              <action.icon
-                className={
-                  action.disabled ? "size-3.5 animate-spin" : "size-3.5"
-                }
-              />
-              <span>{action.label}</span>
-            </Button>{" "}
-          </span>
-        ))}
-      {(canAttach || canManageAccess || !showLiveTerminal) && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="More run actions"
-            >
-              {continuation.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <MoreHorizontal className="size-4" />
-              )}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              onSelect={() => {
-                void copyToClipboard(run.taskId).then(
-                  () => toast.success("Run ID copied"),
-                  () => toast.error("Could not copy run ID"),
-                );
-              }}
-            >
-              <Copy />
-              <span>Copy run ID</span>
-            </DropdownMenuItem>
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground sm:hidden">
-              Started{" "}
-              {formatDistance(new Date(run.startedAt), now, {
-                addSuffix: true,
-              })}
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {!showLiveTerminal && (
-              <>
-                <AgentRunDownloadMenuItems
-                  onDownload={(kind) => logsRef.current?.download(kind)}
-                  trajectoryDisabled={live}
+              </Button>{" "}
+              <Button
+                key={action.label}
+                size="sm"
+                className="hidden lg:inline-flex"
+                variant={action.primary ? "default" : "outline"}
+                disabled={action.disabled}
+                onClick={action.onSelect}
+              >
+                <action.icon
+                  className={
+                    action.disabled ? "size-3.5 animate-spin" : "size-3.5"
+                  }
                 />
-                <DropdownMenuSeparator />
-              </>
-            )}
-            {actions
-              .filter((action) => !action.primary && !action.prominent)
-              .map((action) => (
-                <DropdownMenuItem
-                  key={action.label}
-                  disabled={action.disabled}
-                  onSelect={action.onSelect}
-                >
-                  <action.icon
-                    className={
-                      action.disabled ? "size-4 animate-spin" : "size-4"
-                    }
-                  />
-                  <span>{action.label}</span>
-                </DropdownMenuItem>
-              ))}
-            {actions.some((action) => !action.primary && !action.prominent) &&
-              isOwner && <DropdownMenuSeparator />}
-            {isOwner && (
-              <>
-                <DropdownMenuItem onSelect={() => setShareDialogOpen(true)}>
-                  <Share2 className="size-4" />
-                  <span>Share</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href={`/agents/${run.agent.id}?section=runs`}>
-                    <Bot className="size-4" />
-                    <span>View Agent</span>
-                  </Link>
-                </DropdownMenuItem>
-                {canReadLogs && run.llmSessionId ? (
-                  <DropdownMenuItem asChild>
-                    <Link href={llmSessionHref(run.llmSessionId)}>
-                      <Activity className="size-4" />
-                      <span>View trace</span>
-                    </Link>
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuItem
-                  disabled={!availableConnectionCommand}
-                  onSelect={() => setConnectionDialogOpen(true)}
-                >
-                  <TerminalSquare className="size-4" />
-                  <span>View connection details</span>
-                </DropdownMenuItem>
-                {run.workspace &&
-                  ["idle", "suspended", "deleting"].includes(
-                    run.workspace.state,
-                  ) && (
-                    <DropdownMenuItem
-                      onSelect={() => setDeleteWorkspaceDialogOpen(true)}
-                    >
-                      <Trash2 className="size-4" />
-                      <span>Delete saved files</span>
-                    </DropdownMenuItem>
-                  )}
-                {!live && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onSelect={() => setDeleteRunDialogOpen(true)}
-                    >
-                      <Trash2 className="size-4" />
-                      <span>Delete run</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-      {embedded && (
-        <Button variant="ghost" size="icon-sm" asChild>
-          <Link href={`/chat/runs/${activeTaskId}`} aria-label="Open full view">
-            <Maximize2 />
-          </Link>
-        </Button>
-      )}
-      {embedded && (
-        <Button
-          variant={detailsOpen ? "secondary" : "ghost"}
-          size="icon-sm"
-          aria-label="Details"
-          title="Details"
-          aria-expanded={detailsOpen}
-          onClick={() => onDetailsOpenChange?.(!detailsOpen)}
-        >
-          <PanelRight />
-        </Button>
-      )}
-    </div>
-  ) : null;
+                <span>{action.label}</span>
+              </Button>{" "}
+            </span>
+          ))}
+        {actionsMenu()}
+        {embedded && (
+          <Button variant="ghost" size="icon-sm" asChild>
+            <Link
+              href={`/chat/runs/${activeTaskId}`}
+              aria-label="Open full view"
+            >
+              <Maximize2 />
+            </Link>
+          </Button>
+        )}
+        {embedded && (
+          <Button
+            variant={detailsOpen ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label="Details"
+            title="Details"
+            aria-expanded={detailsOpen}
+            onClick={() => onDetailsOpenChange?.(!detailsOpen)}
+          >
+            <PanelRight />
+          </Button>
+        )}
+      </div>
+    ) : null;
 
   return (
     <main className="@container flex h-full min-h-0 min-w-0 flex-col bg-background">
       {!embedded && <RunPageTitle title={run?.title ?? "Agent Runtime"} />}
+      {run && mobileRunHeader && (
+        <>
+          {mobileTitleSlot &&
+            createPortal(
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <h1
+                  className="min-w-0 truncate text-sm font-medium"
+                  title={run.title}
+                >
+                  {run.title}
+                </h1>
+              </div>,
+              mobileTitleSlot,
+            )}
+          {mobileActionsSlot &&
+            createPortal(actionsMenu(true), mobileActionsSlot)}
+        </>
+      )}
       {/* Keep this slot mounted while metadata loads so inserting the header
           cannot remount the terminal and restart its attach progress. */}
       <div className="contents">
-        {run ? (
+        {run && (embedded || !mobileRunHeader) ? (
           embedded ? (
             <header className="grid shrink-0 grid-cols-1 items-center gap-2 border-b px-4 py-3 @3xl:grid-cols-[minmax(0,1fr)_auto] @3xl:gap-x-4">
               <div className="flex min-w-0 items-center gap-3">
@@ -493,34 +607,58 @@ export function AgentRunChatSession({
           ) : (
             <AgentRunHeader
               title={run.title}
-              status={
-                <AgentRunState
-                  state={run.state}
-                  attentionState={run.attentionState}
-                  statusReason={run.statusReason}
-                  lastModelActivityAt={run.lastModelActivityAt}
-                  startedAt={run.startedAt}
-                  endedAt={run.endedAt}
-                  hardDeadlineAt={run.hardDeadlineAt}
-                  terminalRetained={run.terminalRetained}
-                  workspace={run.workspace}
-                  compact
-                />
-              }
+              status={runStatus}
               agentName={run.agent.name}
               agentHref={`/agents/${run.agent.id}?section=runs`}
               agentImage={<AgentIcon icon={run.agent.icon} size={20} />}
-              started={`Started ${formatDistance(new Date(run.startedAt), now, { addSuffix: true })}`}
-              startedTitle={new Date(run.startedAt).toLocaleString()}
               actions={headerActions}
             />
           )
         ) : null}
       </div>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6">
-          {run && live && <AgentRunLiveness run={run} />}
-          {isOwner && !live && run?.workspace && (
+        <section
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            mobileRunHeader
+              ? "gap-0 p-0"
+              : embedded
+                ? "gap-3 px-4 pt-3 pb-4 md:px-6 md:pb-6"
+                : // The page's version line sits right under the terminal:
+                  // its own padding is the gap there, the same as above.
+                  "gap-3 px-4 pt-3 pb-4 md:gap-4 md:px-6 md:pt-4 md:pb-0",
+          )}
+        >
+          {mobileRunHeader && run && failed && (
+            <InlineNotice
+              variant="error"
+              role="alert"
+              className="shrink-0"
+              action={
+                run.statusReason ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => setFailureDetailsTaskId(run.taskId)}
+                  >
+                    <span>View details</span>
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Info aria-hidden />
+              <span className="font-medium">Run failed</span>
+              <InlineNoticeText>
+                {run.statusReason
+                  ? "The run failed. Open Failed details for the reason."
+                  : "The run failed."}
+              </InlineNoticeText>
+            </InlineNotice>
+          )}
+          {run && live && (
+            <AgentRunLiveness run={run} urgentOnly={mobileRunHeader} />
+          )}
+          {isOwner && !live && run?.workspace && !mobileRunHeader && (
             <InlineNotice
               variant={run.state === "TASK_STATE_FAILED" ? "error" : "neutral"}
               role={run.state === "TASK_STATE_FAILED" ? "alert" : "status"}
@@ -543,7 +681,8 @@ export function AgentRunChatSession({
             <AgentRunTerminal
               taskId={run?.taskId ?? activeTaskId}
               active
-              title={live ? "Live terminal" : "Output"}
+              title=""
+              compactControls
               showManualCommand={false}
               showDisconnectedStatus={false}
               onCommandChange={setConnectionCommand}
@@ -561,7 +700,7 @@ export function AgentRunChatSession({
               ref={logsRef}
               key={run.taskId}
               run={run}
-              title={live ? "Live terminal" : "Output"}
+              compact={mobileRunHeader}
               sessionId={isOwner ? run.sessionId : undefined}
               actions={live && !canAttach ? <ReadOnlyTerminalBadge /> : null}
             />
@@ -689,6 +828,15 @@ export function AgentRunChatSession({
           });
         }}
       />
+      {run?.statusReason && (
+        <AgentRunStatusDetailsDialog
+          open={failureDetailsTaskId === run?.taskId}
+          onOpenChange={(open) =>
+            setFailureDetailsTaskId(open ? (run?.taskId ?? null) : null)
+          }
+          statusReason={run.statusReason}
+        />
+      )}
       <ShareAgentRunDialog
         taskId={run?.taskId ?? activeTaskId}
         open={shareDialogOpen}

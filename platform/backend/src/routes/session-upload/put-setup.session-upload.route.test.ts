@@ -47,6 +47,41 @@ describe("PUT /api/session-uploads/setup", () => {
     ]);
   });
 
+  test("keeps the device time an upload reads with each text, and none when an upload carries none", async ({
+    makeUser,
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { token } = await signedInDevice({
+      organizationId,
+      userId: (await makeUser()).id,
+    });
+    const deviceMtime = async () =>
+      (
+        await db
+          .select({ deviceMtime: schema.agentSetupItemsTable.deviceMtime })
+          .from(schema.agentSetupItemsTable)
+      ).map((item) => item.deviceMtime?.toISOString() ?? null);
+
+    await put(token, [
+      { ...rule("Answer briefly."), mtime: "2026-01-03T08:00:00Z" },
+    ]);
+    expect(await deviceMtime()).toEqual(["2026-01-03T08:00:00.000Z"]);
+
+    // The same text, touched later.
+    await put(token, [
+      {
+        ...withoutText(rule("Answer briefly.")),
+        mtime: "2026-01-05T09:00:00Z",
+      },
+    ]);
+    expect(await deviceMtime()).toEqual(["2026-01-05T09:00:00.000Z"]);
+
+    // A program that sends no time leaves the text with none.
+    await put(token, [rule("Answer at length.")]);
+    expect(await deviceMtime()).toEqual([null]);
+  });
+
   test("names a file sent without text that the deployment lacks, and then changes nothing", async ({
     makeUser,
     makeOrganization,

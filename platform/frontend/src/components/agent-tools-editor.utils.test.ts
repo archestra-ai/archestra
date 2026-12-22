@@ -473,6 +473,14 @@ describe("isCatalogInEnvironment", () => {
     expect(isCatalogInEnvironment(env("env-a", "builtin"), "env-b")).toBe(true);
     expect(isCatalogInEnvironment(env(null, "builtin"), "env-a")).toBe(true);
   });
+
+  it("matches an environment the catalog is shared with, and no other", () => {
+    const shared = { ...env("env-a"), sharedEnvironmentIds: ["env-b"] };
+    expect(isCatalogInEnvironment(shared, "env-b")).toBe(true);
+    expect(isCatalogInEnvironment(shared, "env-c")).toBe(false);
+    // Default is never a share target.
+    expect(isCatalogInEnvironment(shared, null)).toBe(false);
+  });
 });
 
 describe("isCatalogInAppEnvironment", () => {
@@ -492,6 +500,12 @@ describe("isCatalogInAppEnvironment", () => {
   it("still rejects a different non-default environment", () => {
     expect(isCatalogInAppEnvironment(env("env-a"), "env-b")).toBe(false);
     expect(isCatalogInAppEnvironment(env("env-a"), null)).toBe(false);
+  });
+
+  it("accepts a catalog shared with the app's environment only", () => {
+    const shared = { ...env("env-a"), sharedEnvironmentIds: ["env-b"] };
+    expect(isCatalogInAppEnvironment(shared, "env-b")).toBe(true);
+    expect(isCatalogInAppEnvironment(shared, "env-c")).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@
 import { DEFAULT_RESOURCE_ACCESS_RELATIONS } from "@archestra/shared";
 import { programAcceptsDeploymentUrl } from "@archestra/shared/connect";
 import { defaultConnectGatewayId } from "@archestra/shared/connect-defaults";
+import { INSTALLER_CLIENT_IDS } from "@archestra/shared/connection-setup";
 import { useMemo, useState } from "react";
 import { useDefaultMcpGateway } from "@/lib/agent.query";
 import {
@@ -21,8 +22,10 @@ import { useConnectedSignal } from "@/lib/connect-signal";
 import {
   type ConnectedClient,
   useConnectedClients,
+  useConnectedClientsLastSeen,
   useRefreshConnectedClients,
 } from "@/lib/connected-client.query";
+import { usePrefetchConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useOrganization } from "@/lib/organization.query";
 import { canUseAnyPlugin } from "@/lib/plugins/plugin-eligibility";
@@ -42,6 +45,11 @@ export type GuardrailsMode = "enforced" | "observe" | "off";
 /** One agent the reader connected, as the page shows it. */
 export interface ConnectedAgent extends ConnectedClient {
   client: ConnectClient;
+  /**
+   * When it was last active; null when not in the last 30 days. Undefined
+   * while that is not known: the page shows the agents before it is read.
+   */
+  lastSeenAt?: string | null;
 }
 
 export interface ConnectOverview {
@@ -75,8 +83,10 @@ export interface ConnectOverview {
   plugins: number | null;
   /** The app holds a sign-in of the reader's, on some computer. */
   appSignedIn: boolean;
-  /** The reader's connected agents, newest connect first. */
+  /** The reader's connected agents, in the order of the app's menu. */
   agents: ConnectedAgent[];
+  /** When the agents were last active is still being read. */
+  lastSeenLoading: boolean;
   /**
    * Asks again, for a while, whether the app signed in. `soon`: the person
    * just approved its sign-in, so the app connects its agents within
@@ -163,6 +173,8 @@ export function useConnectOverview(): ConnectOverview {
           : false,
   });
   const appSignedIn = connected.data?.appSignedIn === true;
+  // The lists below the skeleton show them: read with the page, not after it.
+  usePrefetchConnectedDevices();
   const refresh = useRefreshConnectedClients();
   // The tab that approves the app's sign-in tells this one.
   useConnectedSignal(true, refresh);
@@ -180,13 +192,21 @@ export function useConnectOverview(): ConnectOverview {
     ).filter((client) => offered?.has(client.id) ?? false);
   }, [manifest, org?.connectionShownClientIds, org?.connectionClientOrder]);
 
+  const listed = useMemo(
+    () => connectedAgents(connected.data?.clients),
+    [connected.data?.clients],
+  );
+  // Never part of `loading`: it can take seconds on a long history.
+  const lastSeen = useConnectedClientsLastSeen(
+    listed.map((agent) => agent.clientId),
+  );
   const agents = useMemo(
     () =>
-      (connected.data?.clients ?? [])
-        // One the app took off its computer is not connected.
-        .filter((record) => !record.disconnectedAt)
-        .map((record) => ({ ...record, client: clientOf(record) })),
-    [connected.data?.clients],
+      listed.map((agent) => ({
+        ...agent,
+        lastSeenAt: lastSeen.data?.[agent.clientId],
+      })),
+    [listed, lastSeen.data],
   );
 
   return {
@@ -219,6 +239,7 @@ export function useConnectOverview(): ConnectOverview {
     plugins: pluginsOn && plugins ? plugins.length : null,
     appSignedIn,
     agents,
+    lastSeenLoading: lastSeen.isFetching,
     watchForApp: (options) => {
       setWatchUntil(Date.now() + WATCH_FOR_MS);
       if (options?.soon) setSoonUntil(Date.now() + SOON_FOR_MS);
@@ -228,11 +249,29 @@ export function useConnectOverview(): ConnectOverview {
 }
 
 /**
+ * The agents connected now, in the order of the app's menu (the order of
+ * the apps it connects); one it does not connect comes last, newest
+ * connect first. One the app took off its computer is not connected.
+ */
+export function connectedAgents(
+  clients: ConnectedClient[] | undefined,
+): ConnectedAgent[] {
+  const place = (id: string) => {
+    const at = (INSTALLER_CLIENT_IDS as readonly string[]).indexOf(id);
+    return at === -1 ? INSTALLER_CLIENT_IDS.length : at;
+  };
+  return (clients ?? [])
+    .filter((record) => !record.disconnectedAt)
+    .map((record) => ({ ...record, client: clientOf(record) }))
+    .sort((a, b) => place(a.clientId) - place(b.clientId));
+}
+
+/**
  * The Connect app a connected agent is. One no app lists, known only from
  * its gateway sign-in, shows under the name it registered, with an initial
  * for its logo.
  */
-function clientOf(record: ConnectedClient): ConnectClient {
+export function clientOf(record: ConnectedClient): ConnectClient {
   const listed = CONNECT_CLIENTS.find((c) => c.id === record.clientId);
   if (listed) return listed;
   return {

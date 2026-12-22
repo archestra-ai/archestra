@@ -173,30 +173,33 @@ export const RouteId = {
   UploadRoomFile: "uploadRoomFile",
   GetRoomFile: "getRoomFile",
 
-  // Dreamer Routes
-  PostDreamerRecords: "postDreamerRecords",
-  GetDreamerRecords: "getDreamerRecords",
-  GetDreamerRecord: "getDreamerRecord",
-  StartDreamerRun: "startDreamerRun",
-  StopDreamerRun: "stopDreamerRun",
-  GetDreamerRuns: "getDreamerRuns",
-  GetDreamerRun: "getDreamerRun",
-  GetDreamerRunTrajectories: "getDreamerRunTrajectories",
-  GetDreamerTrajectory: "getDreamerTrajectory",
-  GetDreamerInsights: "getDreamerInsights",
-  GetDreamerInsight: "getDreamerInsight",
-  GetDreamerProposals: "getDreamerProposals",
-  GetDreamerProposal: "getDreamerProposal",
-  ApplyDreamerProposal: "applyDreamerProposal",
-  UndoDreamerProposal: "undoDreamerProposal",
-  PutDreamerLabel: "putDreamerLabel",
-  DeleteDreamerLabel: "deleteDreamerLabel",
-  DeleteDreamerRecord: "deleteDreamerRecord",
-  GetDreamerSettings: "getDreamerSettings",
-  GetDreamerPeople: "getDreamerPeople",
-  PutDreamerSettings: "putDreamerSettings",
-  GetDreamerRepoAccess: "getDreamerRepoAccess",
-  PutDreamerRepoAccess: "putDreamerRepoAccess",
+  // Nocturne Routes
+  GetNocturneRecords: "getNocturneRecords",
+  GetNocturneRecord: "getNocturneRecord",
+  StartNocturneRun: "startNocturneRun",
+  StopNocturneRun: "stopNocturneRun",
+  GetNocturneRuns: "getNocturneRuns",
+  GetNocturneRun: "getNocturneRun",
+  GetNocturneRunTrajectories: "getNocturneRunTrajectories",
+  GetNocturneTrajectory: "getNocturneTrajectory",
+  GetNocturneInsights: "getNocturneInsights",
+  GetNocturneInsight: "getNocturneInsight",
+  GetNocturneProposals: "getNocturneProposals",
+  GetNocturneProposal: "getNocturneProposal",
+  ApplyNocturneProposal: "applyNocturneProposal",
+  UndoNocturneProposal: "undoNocturneProposal",
+  PutNocturneLabel: "putNocturneLabel",
+  DeleteNocturneLabel: "deleteNocturneLabel",
+  DeleteNocturneRecord: "deleteNocturneRecord",
+  CleanNocturneData: "cleanNocturneData",
+  GetNocturneSettings: "getNocturneSettings",
+  GetNocturnePeople: "getNocturnePeople",
+  PutNocturneSettings: "putNocturneSettings",
+  GetNocturneRepoAccess: "getNocturneRepoAccess",
+  PutNocturneRepoAccess: "putNocturneRepoAccess",
+  PutNocturneAdminSettings: "putNocturneAdminSettings",
+  GetNocturneUserSettings: "getNocturneUserSettings",
+  PutNocturneUserSettings: "putNocturneUserSettings",
 
   // Config Routes
   GetConfig: "getConfig",
@@ -496,6 +499,10 @@ export const RouteId = {
     "bedrockConverseStreamWithDefaultAgent",
   BedrockConverseStreamWithAgent: "bedrockConverseStreamWithAgent",
   // AI SDK compatible routes (model ID in URL)
+  BedrockConverseWithDefaultAgentAndModel:
+    "bedrockConverseWithDefaultAgentAndModel",
+  BedrockConverseStreamWithDefaultAgentAndModel:
+    "bedrockConverseStreamWithDefaultAgentAndModel",
   BedrockConverseWithAgentAndModel: "bedrockConverseWithAgentAndModel",
   BedrockConverseStreamWithAgentAndModel:
     "bedrockConverseStreamWithAgentAndModel",
@@ -503,6 +510,11 @@ export const RouteId = {
   BedrockInvokeWithDefaultAgentAndModel:
     "bedrockInvokeWithDefaultAgentAndModel",
   BedrockInvokeWithAgentAndModel: "bedrockInvokeWithAgentAndModel",
+  BedrockEmbeddingsWithDefaultAgent: "bedrockEmbeddingsWithDefaultAgent",
+  BedrockEmbeddingsWithAgent: "bedrockEmbeddingsWithAgent",
+  BedrockCountTokensWithDefaultAgentAndModel:
+    "bedrockCountTokensWithDefaultAgentAndModel",
+  BedrockCountTokensWithAgentAndModel: "bedrockCountTokensWithAgentAndModel",
   BedrockInvokeStreamWithDefaultAgentAndModel:
     "bedrockInvokeStreamWithDefaultAgentAndModel",
   BedrockInvokeStreamWithAgentAndModel: "bedrockInvokeStreamWithAgentAndModel",
@@ -578,6 +590,12 @@ export const RouteId = {
   AzureRealtimeTurnWithAgent: "azureRealtimeTurnWithAgent",
   AzureImagesWithDefaultAgent: "azureImagesWithDefaultAgent",
   AzureImagesWithAgent: "azureImagesWithAgent",
+  AzureDecisionsWithDefaultAgent: "azureDecisionsWithDefaultAgent",
+  AzureDecisionsWithAgent: "azureDecisionsWithAgent",
+  AzureRerankWithDefaultAgent: "azureRerankWithDefaultAgent",
+  AzureRerankWithAgent: "azureRerankWithAgent",
+  AzureParseWithDefaultAgent: "azureParseWithDefaultAgent",
+  AzureParseWithAgent: "azureParseWithAgent",
   AzureImageEditsWithDefaultAgent: "azureImageEditsWithDefaultAgent",
   AzureImageEditsWithAgent: "azureImageEditsWithAgent",
   AzureCreateFile: "azureCreateFile",
@@ -673,6 +691,9 @@ export const RouteId = {
     "updateServiceAccountFederatedCredential",
   DeleteServiceAccountFederatedCredential:
     "deleteServiceAccountFederatedCredential",
+  GetMyServiceAccountDelegations: "getMyServiceAccountDelegations",
+  ApproveServiceAccountDelegation: "approveServiceAccountDelegation",
+  RevokeServiceAccountDelegation: "revokeServiceAccountDelegation",
   ExchangeWorkloadIdentityToken: "exchangeWorkloadIdentityToken",
   GetSpiffeDiscoveryDocument: "getSpiffeDiscoveryDocument",
   GetSpiffeJwks: "getSpiffeJwks",
@@ -1259,7 +1280,8 @@ export const RouteId = {
 
   // Connection Setup Routes
   StartClientConnection: "startClientConnection",
-  PollClientConnection: "pollClientConnection",
+  ExchangeClientConnectionCode: "exchangeClientConnectionCode",
+  RetiredClientConnectionPoll: "retiredClientConnectionPoll",
   GetClientConnection: "getClientConnection",
   DecideClientConnection: "decideClientConnection",
   RedeemClientConnectionGrant: "redeemClientConnectionGrant",
@@ -1276,17 +1298,30 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
-  // Personal Dreamer proposals the `archestra` program applies
-  GetDreamerDeviceProposals: "getDreamerDeviceProposals",
-  GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
-  PutDreamerDeviceApply: "putDreamerDeviceApply",
-  PutDreamerDeviceUndo: "putDreamerDeviceUndo",
+  // My AI: the MCP servers and skills the `archestra` program finds
+  PutMyAiInventory: "putMyAiInventory",
+  GetMyAi: "getMyAi",
+  // Nocturne proposals the `archestra` program shows and applies
+  GetNocturneDeviceProposals: "getNocturneDeviceProposals",
+  GetNocturneDeviceTeamProposals: "getNocturneDeviceTeamProposals",
+  PutNocturneDevicePullRequest: "putNocturneDevicePullRequest",
+  GetNocturneDeviceWaitingProposals: "getNocturneDeviceWaitingProposals",
+  PutNocturneDeviceApply: "putNocturneDeviceApply",
+  PutNocturneDeviceUndo: "putNocturneDeviceUndo",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",
   RestartDesktopDeviceServer: "restartDesktopDeviceServer",
   TestDesktopDeviceServer: "testDesktopDeviceServer",
   GetDesktopDeviceServerLog: "getDesktopDeviceServerLog",
+  // Agent bridge: coding harnesses run on a person's own computer
+  CreateAgentBridgeHostToken: "createAgentBridgeHostToken",
+  GetAgentBridgeHosts: "getAgentBridgeHosts",
+  GetAgentBridgeRuns: "getAgentBridgeRuns",
+  CreateAgentBridgeRun: "createAgentBridgeRun",
+  GetAgentBridgeRun: "getAgentBridgeRun",
+  SendAgentBridgeRunInput: "sendAgentBridgeRunInput",
+  StopAgentBridgeRun: "stopAgentBridgeRun",
   // white-label-ok: wire identifier of the `archestra` program's download, not copy
   DownloadArchestraCli: "downloadArchestraCli",
   // white-label-ok: wire identifier of the `archestra` program's macOS app download, not copy
@@ -1305,14 +1340,10 @@ export const RouteId = {
   // white-label-ok: wire identifier of the `archestra` program's context file, not copy
   GetArchestraCliContext: "getArchestraCliContext",
   // white-label-ok: wire identifier of the `archestra` program's brand icon, not copy
-  GetArchestraCliIcon: "getArchestraCliIcon",
-  StartDesktopDeviceSignIn: "startDesktopDeviceSignIn",
   RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
-  PollDesktopDeviceSignIn: "pollDesktopDeviceSignIn",
-  GetDesktopDeviceSignIn: "getDesktopDeviceSignIn",
-  DecideDesktopDeviceSignIn: "decideDesktopDeviceSignIn",
   CreateDesktopDeviceSetupCode: "createDesktopDeviceSetupCode",
-  GetDesktopDeviceSetupSignIn: "getDesktopDeviceSetupSignIn",
+  RetiredDesktopDeviceSignIn: "retiredDesktopDeviceSignIn",
+  RetiredDesktopDeviceSignInPoll: "retiredDesktopDeviceSignInPoll",
   // Tunnel endpoints the tunnel client calls (OpenAI tunnel-client wire protocol)
   GetDesktopTunnel: "getDesktopTunnel",
   PollDesktopTunnel: "pollDesktopTunnel",

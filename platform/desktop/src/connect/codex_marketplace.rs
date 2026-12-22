@@ -76,6 +76,22 @@ fn recorded(codex_home: &Path, name: &str) -> Option<Option<String>> {
     )
 }
 
+/// An earlier setup recorded the marketplace, and no entry of the old
+/// receipt keeps it: its source is the plan's own, or names an address of
+/// the setup (a fresh plan gives the marketplace a new credential).
+pub(crate) fn unkept_earlier(marketplace: &Marketplace, cx: &StepCx<'_>) -> bool {
+    let Ok(home) = codex_home(cx) else {
+        return false;
+    };
+    cx.old_entry(&Target::Marketplace(format!("codex:{}", marketplace.name)))
+        .is_none()
+        && match decide(&home, &marketplace.name, &marketplace.clone_url) {
+            State::Matching => true,
+            State::Replace(Some(source)) => cx.earlier.names_setup(&Value::String(source)),
+            State::Add | State::Replace(None) => false,
+        }
+}
+
 pub(crate) fn decide(codex_home: &Path, name: &str, clone_url: &str) -> State {
     match recorded(codex_home, name) {
         None => State::Add,
@@ -111,23 +127,46 @@ pub(crate) fn apply(
         }),
         _ => None,
     };
+    // As for Claude Code: git gives the credential of the clone URL to no
+    // credential helper of the user.
+    let no_helper = super::git_credentials::settle(
+        &marketplace.clone_url,
+        &super::git_credentials::Known {
+            old: old.map_or(&[], |old| old.no_helper.as_slice()),
+            wrote: match cx.changed_before(&Target::Marketplace(format!("codex:{name}"))) {
+                Some(Undo::CodexMarketplace(before)) => &before.no_helper,
+                _ => &[],
+            },
+        },
+        cx,
+    );
     let before = CodexMarketplaceEntry {
         name: name.clone(),
         was_present: state == State::Matching || old.is_some(),
         codex_home: home.clone(),
         restore,
+        no_helper: no_helper.writes.iter().cloned().collect(),
     };
     let entry = CodexMarketplaceEntry {
-        was_present: old.map_or(state == State::Matching, |old| old.was_present),
+        // Registered by an earlier setup that no receipt keeps: the setup's.
+        was_present: old.map_or(
+            state == State::Matching && !cx.earlier.found(step.part),
+            |old| old.was_present,
+        ),
         restore: None,
+        no_helper: no_helper.kept.clone(),
         ..before.clone()
     };
-    let entries = vec![journal_entry(
+    let mut entries = vec![journal_entry(
         step,
         Some(Undo::CodexMarketplace(before)),
         Undo::CodexMarketplace(entry),
     )];
     record(&entries)?;
+    if !no_helper.write(name, cx)? {
+        no_helper.forget(&mut entries);
+        record(&entries)?;
+    }
 
     let failure = |reason: String| {
         StepError::Failed(format!(
@@ -196,6 +235,9 @@ fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<Command
         .find(command, cx.command_env)
         .ok_or_else(|| format!("archestra could not find `{command}` on the PATH"))?;
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    // The clone URL carries a credential: the environment of the run keeps
+    // it out of the credential helpers of the user
+    // ([`super::git_credentials`]).
     let output = cx
         .runner
         .run(&program, &args, cx.command_env)
@@ -218,6 +260,27 @@ pub(crate) fn undo(
     _mode: crate::connect::undo::Mode,
     cx: &UndoCx<'_>,
 ) -> Result<Undone, StepError> {
+    let undone = undo_registration(entry, cx)?;
+    // As for Claude Code: the setting of git goes after the marketplace,
+    // and not when its undo failed.
+    super::git_credentials::give_back(&entry.no_helper, source_that_stays(entry).as_deref(), cx);
+    Ok(undone)
+}
+
+/// The address that the marketplace of `entry` is registered at now, as
+/// git's setting names it.
+pub(crate) fn registered_address(entry: &CodexMarketplaceEntry) -> Option<String> {
+    super::git_credentials::address(&recorded(&entry.codex_home, &entry.name)??)
+}
+
+/// This run's source, when a rollback had to keep it
+/// ([`super::marketplace`] has the same for Claude Code).
+fn source_that_stays(entry: &CodexMarketplaceEntry) -> Option<String> {
+    let restore = entry.restore.as_ref()?;
+    (recorded(&entry.codex_home, &entry.name)?? == restore.current).then(|| restore.current.clone())
+}
+
+fn undo_registration(entry: &CodexMarketplaceEntry, cx: &UndoCx<'_>) -> Result<Undone, StepError> {
     if let Some(restore) = &entry.restore {
         return register_again(entry, restore, cx);
     }
@@ -288,10 +351,16 @@ fn register_again(
         .runner
         .find(cx.app_command, cx.command_env)
         .ok_or_else(not_again)?;
+    // `marketplace add` clones the earlier source, whose URL carries its
+    // credential too.
+    let env = super::git_credentials::without_credential_store(
+        cx.command_env,
+        &[previous.as_str(), restore.current.as_str()],
+    );
     let run = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         cx.runner
-            .run(&program, &args, cx.command_env)
+            .run(&program, &args, &env)
             .ok()
             .inspect(|output| show_output(cx.progress, &output.output, &secrets))
             .is_some_and(|output| output.success)

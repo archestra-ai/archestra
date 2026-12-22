@@ -10,10 +10,12 @@
 mod command;
 mod file_write;
 mod json;
+pub(crate) mod model_catalog;
 mod profile_block;
 pub(crate) mod toml;
 
 use super::command::{CommandEnv, CommandRunner};
+use super::earlier::{Earlier, Group};
 use super::edit::{EditCx, StepError};
 use super::journal::JournalEntry;
 use super::paths::{Environment, PathError, Paths};
@@ -38,12 +40,27 @@ pub(crate) struct StepCx<'a> {
     pub app: &'a AppSpec,
     /// The old receipt's entries (or those of an adopted setup).
     pub old: &'a [UndoEntry],
+    /// What the step journaled before in this run, when it runs again
+    /// because its result was gone.
+    pub again: &'a [JournalEntry],
+    /// What names the setup, and where an earlier one is in place.
+    pub earlier: &'a Earlier,
 }
 
 impl StepCx<'_> {
     pub(crate) fn old_entry(&self, target: &Target) -> Option<&Undo> {
         self.old
             .iter()
+            .find(|entry| &entry.target() == target)
+            .map(|entry| &entry.undo)
+    }
+
+    /// What a rollback takes back for `target` by the entries that the
+    /// step journaled before in this run.
+    pub(crate) fn changed_before(&self, target: &Target) -> Option<&Undo> {
+        self.again
+            .iter()
+            .filter_map(|entry| entry.before.as_ref())
             .find(|entry| &entry.target() == target)
             .map(|entry| &entry.undo)
     }
@@ -105,6 +122,7 @@ pub(crate) fn apply(
                 &set.value,
                 set.if_absent,
                 false,
+                &|current| cx.earlier.owns(step.part, current, current == &set.value),
                 record,
             )
             .map(|outcome| outcome.entries)
@@ -112,8 +130,21 @@ pub(crate) fn apply(
         Action::JsonSetProgramCommand(set) => {
             let file = cx.path(&set.file)?;
             let value = set.value(program_command_line(cx, &set.args));
-            set_key(step, cx, &file, &set.at, &value, false, false, record)
-                .map(|outcome| outcome.entries)
+            set_key(
+                step,
+                cx,
+                &file,
+                &set.at,
+                &value,
+                false,
+                false,
+                &|current| {
+                    set.is_earlier_setup(current)
+                        || cx.earlier.owns(step.part, current, current == &value)
+                },
+                record,
+            )
+            .map(|outcome| outcome.entries)
         }
         Action::JsonRemove(remove) => json::remove(step, remove, cx, record),
         Action::JsonListAdd(list) => json::list_add(step, list, cx, record),
@@ -128,6 +159,7 @@ pub(crate) fn apply(
         Action::CodexMarketplace(marketplace) => {
             super::codex_marketplace::apply(step, marketplace, cx, record)
         }
+        Action::CodexModelCatalog(catalog) => model_catalog::apply(step, catalog, cx, record),
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -137,6 +169,33 @@ pub(crate) fn apply(
             });
             Ok(Vec::new())
         }
+    }
+}
+
+/// An earlier setup's value is in place where `step` writes, and no
+/// receipt keeps it: a value that names the setup, the marketplace
+/// registered from the setup, or a plugin installed from it.
+pub(crate) fn earlier_setup_in_place(step: &Step, cx: &StepCx<'_>) -> bool {
+    match &step.action {
+        Action::JsonSet(set) => json::unkept_value(cx, &set.file, &set.at)
+            .is_some_and(|current| cx.earlier.names_setup(&current)),
+        Action::JsonSetProgramCommand(set) => json::unkept_value(cx, &set.file, &set.at)
+            .is_some_and(|current| {
+                set.is_earlier_setup(&current) || cx.earlier.names_setup(&current)
+            }),
+        Action::TomlSet(set) => toml::unkept_value(cx, &set.file, &set.at)
+            .is_some_and(|current| cx.earlier.names_setup(&current)),
+        Action::ClaudeCodeMarketplace(marketplace) => {
+            super::marketplace::unkept_earlier(marketplace, cx)
+        }
+        Action::CodexMarketplace(marketplace) => {
+            super::codex_marketplace::unkept_earlier(marketplace, cx)
+        }
+        // A plugin of the setup's marketplace (its reference names it).
+        Action::Command(command) if Group::of(step.part) == Some(Group::Marketplace) => {
+            command::unkept_present(step, command, cx)
+        }
+        _ => false,
     }
 }
 
@@ -201,6 +260,9 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         Action::TomlSet(set) => toml::holds(set, cx),
         Action::TomlRemove(remove) => toml::removal_holds(remove, cx),
         Action::CodexMarketplace(marketplace) => super::codex_marketplace::holds(marketplace, cx),
+        Action::CodexModelCatalog(catalog) => cx
+            .path(&catalog.path)
+            .is_ok_and(|path| model_catalog::is_direct_catalog_file(&path)),
         Action::Note(_) => true,
     }
 }

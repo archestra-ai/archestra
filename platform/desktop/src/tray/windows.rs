@@ -35,7 +35,7 @@ use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -88,7 +88,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::badge;
-use super::brand;
 use super::child::ChildProgram;
 use super::handover::{Listener, Message};
 use super::look::{self, Look, Paint};
@@ -122,6 +121,8 @@ const REFRESH_MESSAGE: u32 = WM_APP + 7;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
+/// The timer of the beat of a pulse ([`super::pulse`]).
+const PULSE_TIMER_ID: usize = 2;
 /// How often the tooltip is brought up to date, and a switch of the
 /// context in a terminal is seen.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
@@ -191,10 +192,6 @@ impl Shared {
             .send(());
     }
 
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     fn icons(&self) -> MutexGuard<'_, TrayIcons> {
         self.icons.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -219,34 +216,29 @@ impl Shared {
 /// area. The handles are numbers, so the icons can move between threads.
 struct TrayIcons {
     dpi: u32,
-    /// The brand they are of ([`brand::follow`]), and whether they are the
-    /// ones for a dark taskbar.
-    revision: u64,
-    dark: bool,
     /// The one in the notification area, with the badge of each state of
-    /// the connection, in the order of [`HEALTHS`].
-    tray: [usize; HEALTHS.len()],
+    /// the connection, in the order of [`FACES`].
+    tray: [usize; FACES.len()],
 }
 
 impl TrayIcons {
-    /// The icons of the current deployment at `dpi`: from its stored icon
-    /// (the one for dark surfaces on a dark taskbar), else from the logo of
-    /// the program.
-    fn at(dpi: u32, revision: u64, dark: bool) -> Self {
-        let ico = brand::current().ico(dark);
+    /// The icons at `dpi`, from the logo of the program.
+    fn at(dpi: u32) -> Self {
         // SAFETY: plain call.
         let small = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) };
         Self {
             dpi,
-            revision,
-            dark,
-            tray: HEALTHS.map(|health| badged_icon(&ico, small, health) as usize),
+            tray: FACES
+                .map(|(health, faded)| badged_icon(super::ICON, small, health, faded) as usize),
         }
     }
 
     /// The icon that shows `health`.
-    fn tray(&self, health: Health) -> usize {
-        let index = HEALTHS.iter().position(|of| *of == health);
+    /// The icon that shows `health`, in the faded frame of its pulse or
+    /// not. Only connecting pulses.
+    fn tray(&self, health: Health, faded: bool) -> usize {
+        let face = (health, faded && health == Health::Connecting);
+        let index = FACES.iter().position(|of| *of == face);
         self.tray[index.unwrap_or_default()]
     }
 
@@ -261,11 +253,14 @@ impl TrayIcons {
 }
 
 /// The states of the connection that the icon shows.
-const HEALTHS: [Health; 4] = [
-    Health::NotConnected,
-    Health::Connecting,
-    Health::Connected,
-    Health::Failed,
+/// The faces of the icon: each state of the connection, and the faded
+/// frame of the pulse of connecting ([`super::pulse`]).
+const FACES: [(Health, bool); 5] = [
+    (Health::NotConnected, false),
+    (Health::Connecting, false),
+    (Health::Connected, false),
+    (Health::Failed, false),
+    (Health::Connecting, true),
 ];
 
 /// The scale of the notification area: that of the screen of the hidden
@@ -346,11 +341,7 @@ fn show(home: &Path) -> io::Result<()> {
     let shared = Arc::new(Shared {
         home: home.to_owned(),
         window: Window::of(window),
-        icons: Mutex::new(TrayIcons::at(
-            tray_dpi(window),
-            brand::follow(home),
-            theme::taskbar_is_dark(),
-        )),
+        icons: Mutex::new(TrayIcons::at(tray_dpi(window))),
         runs: Runs::default(),
         check: Mutex::new(None),
         program: std::env::current_exe()?,
@@ -384,9 +375,18 @@ fn show(home: &Path) -> io::Result<()> {
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || proposals.ask_again());
+    super::nocturne_watch::start(home, move || proposals.ask_again());
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
+    // SAFETY: as above, with the beat of a pulse.
+    unsafe {
+        SetTimer(
+            window,
+            PULSE_TIMER_ID,
+            super::pulse::BEAT.as_millis() as u32,
+            None,
+        )
+    };
     info!("the tray icon runs");
 
     let mut message = MSG::default();
@@ -425,63 +425,78 @@ fn listen(mut listener: Listener, inbox: Sender<Message>, window: Window) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
-/// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]), or installs the update
-/// that the check found ([`actions::update_due`]). The badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
+/// after each check keeps `archestra` in the background, the updater,
+/// running and starts again from a program that an update installed
+/// meanwhile ([`super::follow_updates`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            // A new app on this computer, signed in: it connects on its own.
-            if let Some(due) =
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
+            shared.runs.note_check(check.as_ref());
+            // A computer connected and signed in before a connect linked
+            // the MCP bridge: it links itself with the sign-in. First, so
+            // that an app that waits for its connect does not hold it back;
+            // it waits between its tries, and the connect comes then.
+            if let Some(due) = super::auto_link_due(
+                &shared.home,
+                check.as_ref(),
+                shared.runs.quiet(),
+                &shared.auto,
+            ) {
+                let worker = Arc::clone(&shared);
+                work(Arc::clone(&shared), move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
+            } else if let Some(due) =
                 super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
             {
+                // A new app on this computer, signed in: it connects on its
+                // own.
                 let worker = Arc::clone(&shared);
                 work(Arc::clone(&shared), move |seams| {
                     actions::auto_connect(&due, &worker.auto, seams);
                     After::Nothing
                 });
             }
-            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
-            // An update installed another program while the tray icon ran:
-            // it starts again from it once the tray icon is ready (no run,
-            // window or open menu holds it).
-            let ready = shared.runs.quiet();
-            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
-            // Else the program that the check found is installed now, by
-            // itself: the menu has no line that updates.
-            let update = !restarting
-                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
-            shared.runs.note_pending(
-                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
-            );
+            let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
             *shared.check.lock().unwrap_or_else(PoisonError::into_inner) = check;
             if restarting {
                 shared.window.post(RESTART_MESSAGE);
-            } else if update {
-                work(Arc::clone(&shared), actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
                     asked_apps = None;
+                    woke = true;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
+                super::Waited::Ended => return,
             }
         }
     });
@@ -554,7 +569,13 @@ unsafe extern "system" fn window_procedure(
         // The timer of the tooltip of a line of the menu, else the one
         // that brings the icon up to date.
         WM_TIMER => {
-            if !menu_tip::timer(wparam) {
+            // The beat of a pulse: the next frame of the badge, while a run
+            // that the menu shows is in work. Nothing pulses otherwise.
+            if wparam == PULSE_TIMER_ID {
+                if with_shared(|shared| shared.runs.busy()) == Some(true) {
+                    refresh();
+                }
+            } else if !menu_tip::timer(wparam) {
                 refresh();
                 menu_changed(window);
             }
@@ -632,23 +653,8 @@ fn refresh() {
     // The scale of the screen changed: the icons of the old one go once
     // the taskbar has the new one.
     let dpi = tray_dpi(shared.window.handle());
-    // Another deployment, another name or icon of this one, or a taskbar
-    // that went dark or light: the icons are made again too, and the
-    // entries of the desktop app in Windows follow the name and the icon.
-    let revision = brand::follow(&shared.home);
-    let dark = theme::taskbar_is_dark();
-    let (rescaled, rebranded) = {
-        let icons = shared.icons();
-        (
-            icons.dpi != dpi || icons.dark != dark,
-            icons.revision != revision,
-        )
-    };
-    let before = (rescaled || rebranded)
-        .then(|| std::mem::replace(&mut *shared.icons(), TrayIcons::at(dpi, revision, dark)));
-    if rebranded {
-        super::list_among_the_apps(&shared.home);
-    }
+    let rescaled = shared.icons().dpi != dpi;
+    let before = rescaled.then(|| std::mem::replace(&mut *shared.icons(), TrayIcons::at(dpi)));
     let change = TRAY.with_borrow_mut(|tray| {
         let tray = tray.as_mut()?;
         if tray.base_url != base_url {
@@ -684,8 +690,14 @@ fn face_now(shared: &Shared) -> Face {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let leaving = shared.runs.leaving();
-    snapshot::face(&shared.home, check.as_ref(), leaving.as_deref())
+    let host_run = shared.runs.host();
+    snapshot::face(
+        &shared.home,
+        check.as_ref(),
+        host_run
+            .as_ref()
+            .map(|(base_url, run)| (base_url.as_str(), *run)),
+    )
 }
 
 /// The messages that other runs sent.
@@ -715,7 +727,7 @@ fn take_messages() {
 /// Builds the menu from the state, shows it at the pointer, and does what
 /// the person picked. A menu whose lines changed while it was open opens
 /// again at the same point, and so does one whose switch turned with a
-/// click that [`open_menu`] did not take ([`Action::keeps_menu_open`]).
+/// click that [`open_menu`] did not take ([`Action::turns_mark`]).
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -726,7 +738,7 @@ fn show_menu(window: HWND) {
     let picked = loop {
         let entries = menu_entries(&shared);
         match popup(window, entries, at) {
-            open_menu::Closed::Picked(action, point) if action.keeps_menu_open() => {
+            open_menu::Closed::Picked(action, point) if action.turns_mark() => {
                 // The open menu shows the end of the run.
                 work(Arc::clone(&shared), move |seams| {
                     actions::perform(&action, seams)
@@ -750,8 +762,8 @@ fn show_menu(window: HWND) {
     }
 }
 
-/// A switch of the open menu turned ([`open_menu`]): its run starts, and
-/// the menu stays open.
+/// A switch of the open menu turned, or a host got its click
+/// ([`open_menu`]): its run starts, and the menu stays open.
 fn turned(action: Action) {
     if let Some(shared) = with_shared(Arc::clone) {
         work(shared, move |seams| actions::perform(&action, seams));
@@ -771,7 +783,14 @@ fn menu_changed(window: HWND) {
     let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-        let menu = build_menu(entries, &mut actions, &mut icons, &mut stated)?;
+        let measure = open_menu::Measure::at(tray_dpi(window));
+        let menu = build_menu(
+            entries,
+            &mut actions,
+            &mut icons,
+            &mut stated,
+            measure.as_ref(),
+        )?;
         Some((menu, actions, icons))
     });
     if let Some(actions) = changed {
@@ -803,9 +822,12 @@ fn menu_entries(shared: &Shared) -> Vec<Entry> {
 
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
+    // Counted before the thread starts: the check that dispatched it sees
+    // it at once, and no restart or update comes in between.
+    shared.runs.reserve();
     std::thread::spawn(move || {
         // The restart after an update waits for it ([`Runs::quiet`]).
-        let _working = shared.runs.work();
+        let _working = shared.runs.adopt();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = WinDesktop {
@@ -851,7 +873,17 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
     let mut stated = Vec::new();
-    let Some(menu) = build_menu(&entries, &mut actions, &mut icons, &mut stated) else {
+    let menu = {
+        let measure = open_menu::Measure::at(tray_dpi(window));
+        build_menu(
+            &entries,
+            &mut actions,
+            &mut icons,
+            &mut stated,
+            measure.as_ref(),
+        )
+    };
+    let Some(menu) = menu else {
         return open_menu::Closed::Nothing;
     };
     menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
@@ -898,18 +930,24 @@ const STATED_IDS: usize = 0x4000;
 /// A menu of the entries, its submenus included. The id of an item is its
 /// place in `actions`, plus 1. The line of an app has its logo before its
 /// label, from `icons`. `stated` gets the help text of each line of a
-/// state that has one, with the id of the line.
+/// state that has one, with the id of the line. `measure`: the font of
+/// the menu, for the room of a detail and of a line in the place of
+/// another; with none, a line shows no detail and keeps no room.
 fn build_menu(
     entries: &[Entry],
     actions: &mut Vec<Action>,
     icons: &mut menu_icons::MenuIcons,
     stated: &mut Vec<(u32, String)>,
+    measure: Option<&open_menu::Measure>,
 ) -> Option<HMENU> {
     // SAFETY: plain call; null is the failure.
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
         return None;
     }
+    // The lines that must not make the menu wider: their place, their
+    // label, and the detail of a line that has one.
+    let mut cut: Vec<(i32, &str, Option<&str>)> = Vec::new();
     for entry in entries {
         let append = |flags: u32, id: usize, text: Option<&str>| {
             let text = text.map(wide);
@@ -920,6 +958,14 @@ fn build_menu(
         };
         match entry {
             Entry::Note(text) => append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(text))),
+            Entry::Counts { text, room } => {
+                // Spaces after a text in the place of the counts keep
+                // their room: the menu is as wide with either, and an open
+                // menu, which cannot change its size, takes both.
+                let text =
+                    measure.map_or_else(|| text.clone(), |measure| measure.padded(text, room));
+                append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(&text)));
+            }
             Entry::Separator => append(MF_SEPARATOR, 0, None),
             Entry::Item {
                 label,
@@ -951,16 +997,30 @@ fn build_menu(
                 // A line with no action is greyed ("Log out" during a
                 // run), but not one with a sign (a host during a run):
                 // Windows 11 draws the bitmap of a greyed line in grey, and
-                // the sign is its colour. With no id, a click on it closes
-                // the menu and does nothing.
+                // the sign is its colour. A click on a line with no action
+                // closes the menu and does nothing, but for a line that
+                // leaves the menu open.
                 let greyed = if model::draws_disabled(action.as_ref(), *icon) {
                     MF_GRAYED
                 } else {
                     0
                 };
-                append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
+                // A line that comes and goes with a count gets its label
+                // once the menu has all its lines, cut to the room that
+                // they leave.
+                if measure.is_some() && model::comes_and_goes(entry) {
+                    append(MF_STRING | checked | greyed, id, Some(""));
+                    cut.push((open_menu::last(menu), label, None));
+                } else {
+                    append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
+                }
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                // A switch, or a host: the open menu takes the click on
+                // it, and stays open ([`open_menu`]).
+                if model::stays_open(entry) {
+                    open_menu::keep_last(menu);
                 }
                 // A Windows menu draws no second line under an item: it is
                 // a greyed line of its own.
@@ -974,17 +1034,21 @@ fn build_menu(
                 icon,
                 entries,
             } => {
-                let Some(submenu) = build_menu(entries, actions, icons, stated) else {
+                let Some(submenu) = build_menu(entries, actions, icons, stated, measure) else {
                     continue;
                 };
-                let text = match detail {
-                    // A tab puts the detail at the right edge.
-                    Some(detail) => format!("{}\t{}", menu_text(label), menu_text(detail)),
-                    None => menu_text(label),
-                };
-                append(MF_STRING | MF_POPUP, submenu as usize, Some(&text));
+                // The label alone: its detail comes once the menu has all
+                // its lines, in the room that they leave.
+                append(
+                    MF_STRING | MF_POPUP,
+                    submenu as usize,
+                    Some(&menu_text(label)),
+                );
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                if let Some(detail) = detail.as_ref().filter(|detail| !detail.is_empty()) {
+                    cut.push((open_menu::last(menu), label, Some(detail)));
                 }
             }
             Entry::Switch {
@@ -1043,6 +1107,21 @@ fn build_menu(
             }
         }
     }
+    // A detail shows after its label, at the right end of the room that
+    // the labels of the menu have: the menu is as wide as with no detail.
+    // A text after a tab, the place of Windows for it, has a column of
+    // its own, which makes the menu wider. A line that comes and goes
+    // with a count has as much of its label as that room takes.
+    if let Some(measure) = measure.filter(|_| !cut.is_empty()) {
+        let room = measure.labels(menu);
+        for (place, label, detail) in cut {
+            let text = match detail {
+                Some(detail) => measure.spaced(label, detail, room),
+                None => measure.cut(label, room),
+            };
+            open_menu::set_text(menu, place, &menu_text(&text));
+        }
+    }
     Some(menu)
 }
 
@@ -1058,7 +1137,7 @@ fn restart() {
         return;
     };
     let arguments = ["tray", "--foreground", "--after-update"].map(std::ffi::OsString::from);
-    match crate::bridge::autostart::spawn_detached(&super::program_to_start(&home), &arguments) {
+    match crate::agent::autostart::spawn_detached(&super::program_to_start(&home), &arguments) {
         Ok(_) => quit(),
         Err(error) => {
             warn!(%error, "the tray icon did not start again: it goes on with the program it runs");
@@ -1075,6 +1154,7 @@ fn quit() {
     let gone = Face {
         tooltip: String::new(),
         health: Health::NotConnected,
+        faded: false,
     };
     let _ = notify_icon(&shared, NIM_DELETE, &gone);
     info!("the tray icon ends");
@@ -1086,7 +1166,7 @@ fn quit() {
 /// `face`.
 fn notify_icon(shared: &Shared, action: u32, face: &Face) -> io::Result<()> {
     let icons = shared.icons();
-    let mut data = icon_data(shared, &icons, face.health);
+    let mut data = icon_data(shared, &icons, face.health, face.faded);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     copy_text(&mut data.szTip, &face.tooltip);
     // SAFETY: `data` is filled in and lives for the call; the taskbar
@@ -1097,13 +1177,13 @@ fn notify_icon(shared: &Shared, action: u32, face: &Face) -> io::Result<()> {
     Ok(())
 }
 
-fn icon_data(shared: &Shared, icons: &TrayIcons, health: Health) -> NOTIFYICONDATAW {
+fn icon_data(shared: &Shared, icons: &TrayIcons, health: Health, faded: bool) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: shared.window.handle(),
         uID: ICON_ID,
         uCallbackMessage: ICON_MESSAGE,
-        hIcon: or_stock_icon(icons.tray(health) as HICON),
+        hIcon: or_stock_icon(icons.tray(health, faded) as HICON),
         ..NOTIFYICONDATAW::default()
     }
 }
@@ -1124,7 +1204,7 @@ struct WinDesktop {
 impl Desktop for WinDesktop {
     fn tell(&self, text: &str) {
         dialog(&Dialog {
-            title: self.shared.product(),
+            title: PRODUCT.to_owned(),
             text: text.to_owned(),
             field: None,
             note: None,
@@ -1188,9 +1268,9 @@ impl Desktop for WinDesktop {
 }
 
 /// A dialog of a run that has no tray icon: its end, with OK.
-pub(super) fn tell(title: &str, text: &str) {
+pub(super) fn tell(text: &str) {
     dialog(&Dialog {
-        title: title.to_owned(),
+        title: PRODUCT.to_owned(),
         text: text.to_owned(),
         field: None,
         note: None,
@@ -2166,11 +2246,10 @@ fn text_width(text: &[u16], font: HFONT) -> i32 {
     measure_with(text, 0, font, DT_SINGLELINE).0
 }
 
-/// The icon of the current deployment for a window, at `size` pixels: its
-/// stored icon (the one for dark surfaces when the windows of apps are
-/// dark), else the logo of the program. Null: it could not be made.
+/// The logo of the program for a window, at `size` pixels. Null: it could
+/// not be made.
 fn logo_icon(size: i32) -> HICON {
-    icon_of(&brand::current().ico(theme::current().is_dark()), size)
+    icon_of(super::ICON, size)
 }
 
 /// The icon of the file `ico` at `size` pixels, from its image of that
@@ -2199,10 +2278,10 @@ fn icon_of(ico: &[u8], size: i32) -> HICON {
 /// The icon of the file `ico` at `size` pixels with the badge of `health`:
 /// its image of that size with the badge drawn on it. Without such an
 /// image, the icon alone.
-fn badged_icon(ico: &[u8], size: i32, health: Health) -> HICON {
+fn badged_icon(ico: &[u8], size: i32, health: Health, faded: bool) -> HICON {
     let size = size.max(1);
-    let image =
-        super::icon_dib(ico, size as u32).and_then(|(_, image)| badge::badged_dib(image, health));
+    let image = super::icon_dib(ico, size as u32)
+        .and_then(|(_, image)| badge::badged_dib(image, health, faded));
     let Some(image) = image else {
         return icon_of(ico, size);
     };

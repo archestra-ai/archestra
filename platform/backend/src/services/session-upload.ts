@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
+import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import DesktopDeviceModel from "@/models/desktop-device";
+import { deviceOfCliGrantToken } from "@/services/desktop-mcp/desktop-device-grant-auth";
 import {
   DESKTOP_DEVICE_KEY_PREFIX,
   desktopTunnelService,
 } from "@/services/desktop-mcp/desktop-tunnel";
+import { nocturneService } from "@/services/nocturne";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { ApiError } from "@/types";
 import {
@@ -29,12 +32,16 @@ class SessionUploadService {
   /** The person and the device of the `Authorization: Bearer` device key. */
   async caller(authorization: string | undefined): Promise<Caller> {
     const key = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    if (!key?.startsWith(DESKTOP_DEVICE_KEY_PREFIX)) {
+    if (!key) {
       throw new ApiError(401, NO_KEY);
     }
-    const device = await DesktopDeviceModel.findByKeyHash(
-      desktopTunnelService.hashDeviceKey(key),
-    );
+    // A device key, or a `connect` token of the CLI grant of the person's
+    // `archestra` program, which holds no device key then.
+    const device = key.startsWith(DESKTOP_DEVICE_KEY_PREFIX)
+      ? await DesktopDeviceModel.findByKeyHash(
+          desktopTunnelService.hashDeviceKey(key),
+        )
+      : await deviceOfCliGrantToken(key);
     if (!device) throw new ApiError(401, UNKNOWN_KEY);
     if (await softDeletedUsers.isSoftDeleted(device.userId)) {
       throw new ApiError(403, DEACTIVATED);
@@ -108,6 +115,18 @@ class SessionUploadService {
       sha256,
       gzip: params.gzip,
     });
+    if (named.path === `${params.sessionId}.jsonl`) {
+      // The transcript is what a nocturne run reads. The upload stands
+      // whether or not a run could start.
+      await nocturneService
+        .startRunAfterUploads(params.caller.owner)
+        .catch((error) =>
+          logger.warn(
+            { err: error, organizationId: params.caller.owner.organizationId },
+            "Nocturne run after session uploads failed to start",
+          ),
+        );
+    }
     return { path: named.path, size: named.size, sha256 };
   }
 
@@ -157,7 +176,7 @@ export type Caller = {
 // === internal ===
 
 const NO_KEY =
-  "Send the device key of the archestra program: Authorization: Bearer <key>.";
+  "Send the device key, or the sign-in token, of the archestra program: Authorization: Bearer <token>.";
 const UNKNOWN_KEY =
   "This device key is not valid. Sign in this computer again.";
 const DEACTIVATED = "The identity provider deactivated this device's user.";

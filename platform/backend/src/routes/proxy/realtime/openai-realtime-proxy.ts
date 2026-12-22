@@ -343,7 +343,7 @@ async function admit(request: IncomingMessage, socket: Duplex, head: Buffer) {
   });
 }
 
-function isWebSocketHandshake(request: IncomingMessage): boolean {
+export function isWebSocketHandshake(request: IncomingMessage): boolean {
   const key = request.headers["sec-websocket-key"];
   const version = request.headers["sec-websocket-version"];
   return (
@@ -567,7 +567,7 @@ function bridge(params: {
   });
 }
 
-interface CallerIdentity {
+export interface CallerIdentity {
   authMethod: ModelRouterAuth["authMethod"];
   userId?: string;
   serviceAccountId?: string;
@@ -576,7 +576,7 @@ interface CallerIdentity {
   billingTeamId?: string;
 }
 
-function callerIdentity(auth: ModelRouterAuth): CallerIdentity {
+export function callerIdentity(auth: ModelRouterAuth): CallerIdentity {
   return {
     authMethod: auth.authMethod,
     userId: modelRouterAuthenticatedUserId(auth),
@@ -840,7 +840,8 @@ class RealtimeSession {
   }
 }
 
-function refuse(socket: Duplex, status: number, message: string) {
+/** Answers a refused upgrade with an HTTP error, before any WebSocket exists. */
+export function refuse(socket: Duplex, status: number, message: string) {
   const body = JSON.stringify({
     error: { message, type: "invalid_request_error" },
   });

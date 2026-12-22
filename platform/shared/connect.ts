@@ -249,6 +249,23 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...StepBase,
+    /**
+     * Writes Codex's model catalog to `path`, with direct tool calls for
+     * every model: the program takes the catalog that Codex last downloaded
+     * (`models_cache.json` in its folder), else the one the app's own
+     * command came with (`codex debug models --bundled`), sets each model's
+     * `tool_mode` to `"direct"` and `supports_search_tool` to false, and
+     * keeps the file private. An app that reads `model_catalog_json` from
+     * `config.toml` then calls each MCP tool itself, so the LLM proxy sees
+     * every call. The step comes before the step that sets the key: Codex
+     * does not start with a catalog that is missing. Undone like
+     * `fileWrite`. Program 0.5.13 and later.
+     */
+    type: z.literal("codexModelCatalog"),
+    path: ConnectPathRefSchema,
+  }),
+  z.strictObject({
+    ...StepBase,
     type: z.literal("note"),
     level: z.enum(["ok", "warn", "info"]),
     text: z.string(),
@@ -346,6 +363,17 @@ export type ConnectPlan = z.infer<typeof ConnectPlanSchema>;
 // Manifest
 // ===================================================================
 
+/**
+ * The bases a probe names a path by: those of a plan, and `applications`,
+ * the folders of apps (`/Applications` and `{home}/Applications` on macOS),
+ * where an app bundle is. Only a probe looks there: no step writes there. A
+ * program of before finds nothing at a base it does not know.
+ */
+export const CONNECT_PROBE_PATH_BASES = [
+  ...CONNECT_PATH_BASES,
+  "applications",
+] as const;
+
 /** How the program finds an app on the computer. */
 export const ConnectProbeSchema = z.discriminatedUnion("kind", [
   /** A program on PATH (with the PATHEXT lookup on Windows). */
@@ -353,7 +381,9 @@ export const ConnectProbeSchema = z.discriminatedUnion("kind", [
   /** A file or folder; only on the listed systems when `os` is given. */
   z.strictObject({
     kind: z.literal("path"),
-    path: ConnectPathRefSchema,
+    path: ConnectPathRefSchema.extend({
+      base: z.enum(CONNECT_PROBE_PATH_BASES),
+    }),
     os: z.array(z.enum(["macos", "linux", "windows"])).optional(),
   }),
 ]);
@@ -419,6 +449,12 @@ export const ConnectManifestSchema = z.object({
    */
   startFields: z.array(z.enum(["exclude"])),
   /**
+   * The optional fields that `POST /api/client-connections/grant` takes. A
+   * program sends `lifetimeSeconds` only when it is listed: a deployment of
+   * before has no such field and gives every grant the same lifetime.
+   */
+  grantFields: z.array(z.enum(["lifetimeSeconds"])).optional(),
+  /**
    * This deployment gives a redeemed setup's fresh plan for the setup's
    * token (`POST /api/client-connections/refresh`) and takes the outcome
    * `disconnected` in a result. A deployment of before has no such field:
@@ -433,15 +469,13 @@ export const ConnectManifestSchema = z.object({
    */
   cliGrant: z.boolean().optional(),
   /**
-   * The brand icon of this deployment, which the tray icon shows in place
-   * of the program's own: the SHA-256, in hex, of the file that
-   * `GET /api/archestra-cli/icon` serves, and of the file for a dark
-   * surface (`?theme=dark`) when the deployment has one of its own. Null:
-   * no brand icon. A program of before ignores it.
+   * The MCP bridge, the session uploads and the Nocturne polls of the program
+   * authenticate with the `connect` tokens of its CLI grant, and its device
+   * has no key of its own (`POST /api/desktop-devices/grant` with
+   * `withoutKey`): one credential for everything. Optional: a deployment of
+   * before has no such field, and its program keeps a device key.
    */
-  icon: z
-    .object({ sha256: z.string(), darkSha256: z.string().nullable() })
-    .nullable(),
+  grantDevice: z.boolean().optional(),
   apps: z.array(
     z.object({
       id: z.enum(INSTALLER_CLIENT_IDS),
@@ -581,7 +615,7 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   "claude-code": 2,
   cursor: 0,
   codex: 3,
-  chatgpt: 0,
+  chatgpt: 1,
   "claude-desktop": 0,
   "copilot-cli": 0,
   opencode: 0,
@@ -591,15 +625,16 @@ export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
   "grok-build": 0,
 };
 
+/**
+ * The model catalog of a ChatGPT setup with the LLM proxy, in Codex's folder.
+ * `config.toml` names it by this name alone: Codex for Windows and the
+ * desktop app's Codex in WSL read the same folder, and neither can open the
+ * other's absolute path. The installer script of before used the same name.
+ */
+export const CHATGPT_MODEL_CATALOG_FILE = "archestra-direct-model-catalog.json";
+
 /** The first program version with `connect`; the Connect page shows its commands from it on. */
 export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
-
-/**
- * The first program version that opens `archestra://` links, which it
- * registers on its first run. The Connect page and the Disconnect dialog offer
- * the links from it on.
- */
-export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
 
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
@@ -607,6 +642,20 @@ export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
 > = {
   "claude-code": "0.2.0",
   codex: "0.3.0",
+  chatgpt: "0.5.13",
+};
+
+/**
+ * The systems on which the program sets an app up, for an app whose plan is
+ * not for every system. Elsewhere the app stays one of the Connect page.
+ * ChatGPT on Windows may run Codex in WSL, which reads the same
+ * `config.toml` and can run neither a helper of `cmd` nor read Windows
+ * Credential Manager: only the installer script handles that today.
+ */
+export const CONNECT_APP_PLAN_PLATFORMS: Partial<
+  Record<InstallerClientId, ReadonlyArray<"macos" | "linux" | "windows">>
+> = {
+  chatgpt: ["macos"],
 };
 
 /**
@@ -680,7 +729,9 @@ export const CONNECT_APP_COMMAND: Record<InstallerClientId, string | null> = {
   "claude-code": "claude",
   cursor: null,
   codex: "codex",
-  chatgpt: null,
+  // The desktop app has no command of its own: its local conversations run
+  // Codex and read Codex's settings, which the `codex` command changes.
+  chatgpt: "codex",
   "claude-desktop": null,
   "copilot-cli": "copilot",
   opencode: "opencode",
@@ -712,6 +763,9 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
     ]),
   ],
   chatgpt: [
+    // The app, of any version (`com.openai.codex` today, `com.openai.chat`
+    // before), then the folder of the app of before.
+    path("applications", "ChatGPT.app", ["macos"]),
     path("home", "Library/Application Support/com.openai.chat", ["macos"]),
     // Windows has the app from the Store: the name of its program and the
     // folders of its package, under its name of today and its name of before.
@@ -798,12 +852,25 @@ export const CONNECT_APP_FOOTPRINT: Partial<
     footprint("archestraDir", "codex-startup-guard.sh", []),
     footprint("archestraDir", "codex-startup-guard.ps1", []),
   ],
+  // The desktop app's local conversations read Codex's folder.
+  chatgpt: [
+    footprint("codexHome", "config.toml", codexRereads()),
+    // The model catalog for direct tool calls: only the program writes it.
+    footprint("codexHome", CHATGPT_MODEL_CATALOG_FILE, []),
+    {
+      ...footprint("codexHome", ".tmp/marketplaces", codexRereads()),
+      folder: true,
+    },
+    { ...footprint("codexHome", "plugins", codexRereads()), folder: true },
+  ],
 };
 
 /** Whether setting the app up closes it first. */
 export const CONNECT_APP_QUITS: Partial<Record<InstallerClientId, boolean>> = {
   "claude-code": false,
   codex: false,
+  // The person restarts the app after the setup: the program closes nothing.
+  chatgpt: false,
   cursor: true,
   "claude-desktop": true,
 };
@@ -840,7 +907,7 @@ function command(name: string): ConnectProbe {
 }
 
 function path(
-  base: ConnectPathRef["base"],
+  base: (typeof CONNECT_PROBE_PATH_BASES)[number],
   rel: string,
   os?: Array<"macos" | "linux" | "windows">,
 ): ConnectProbe {

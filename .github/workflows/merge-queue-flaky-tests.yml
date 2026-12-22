@@ -47,6 +47,7 @@ jobs:
       contents: read # Check out this workflow's own script from the default branch.
       actions: read # Read the group's jobs and the failed jobs' logs.
       pull-requests: read # List the files the PR changes.
+      id-token: write # Mint the App token through workload federation.
     outputs:
       fixes: ${{ steps.check.outputs.fixes }}
     steps:
@@ -63,10 +64,11 @@ jobs:
       # name merge queues, so it names none.
       - name: Generate a re-queue token
         id: token
-        uses: actions/create-github-app-token@v3.4.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
+        uses: actions/create-github-app-token@v3.5.0 # zizmor: ignore[github-app] the App holds only contents, pull requests and merge queues (write); the action cannot name merge queues.
         with:
-          app-id: ${{ vars.MERGE_QUEUE_APP_ID }}
-          private-key: ${{ secrets.MERGE_QUEUE_APP_PRIVATE_KEY }}
+          # No stored key: the App's workload federation policy trusts only
+          # this workflow file on main, so the job trades its OIDC token.
+          client-id: ${{ vars.MERGE_QUEUE_APP_CLIENT_ID }}
 
       - name: Retry the PR or start fixing its flaky tests
         id: check

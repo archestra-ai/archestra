@@ -2,8 +2,8 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { KeyRound, Lock } from "lucide-react";
+import { useCredentialsPageHref } from "@/components/kit/settings-link";
 import Link from "@/components/link";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useMcpCatalogCredentialPreflight } from "@/lib/mcp/internal-mcp-catalog.query";

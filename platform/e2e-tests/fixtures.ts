@@ -14,6 +14,7 @@ import {
   UI_BASE_URL,
 } from "./consts";
 import { skipWithoutDependencies } from "./dependencies";
+import { keepOldPages } from "./old-pages";
 
 /** Type for user-specific navigation function */
 type GoToPageFn = (path?: string) => Promise<void>;
@@ -74,9 +75,11 @@ async function dismissOnboarding(page: Page): Promise<void> {
  * opens in its table view by default; the registry helpers and specs drive
  * the cards (their test ids, the per-card tools count and error banners, the
  * Connect and credentials controls), so every context starts with that view
- * remembered, exactly as a user who picked it would.
+ * remembered, exactly as a user who picked it would. The specs drive the old
+ * pages too, so the redesigned ones under /next don't replace them.
  */
 async function applyPreferences(context: BrowserContext): Promise<void> {
+  await keepOldPages(context);
   await context.addInitScript(() => {
     try {
       window.localStorage.setItem("archestra-mcp-registry-view", "cards");

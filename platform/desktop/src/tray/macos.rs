@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,7 +59,7 @@ use super::model::{self, Action, Entry, Icon, Mark};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
-use super::{Launched, START_WAIT, TrayArgs, app_icons, brand, launcher, menu_bar};
+use super::{Launched, START_WAIT, TrayArgs, app_icons, launcher, menu_bar, model::PRODUCT};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::contexts::{self, OsBridge};
@@ -73,9 +73,9 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(2);
 /// The size of a picture before a line of the menu or a row of a status
 /// window, in points.
 const LINE_PICTURE: f64 = 16.0;
-/// Where the detail of a line of the menu ends, from its left edge, in
-/// points: it is right-aligned there.
-const DETAIL_EDGE: f64 = 260.0;
+/// The least room between the label of a line of the menu and its detail,
+/// in points.
+const DETAIL_GAP: f64 = 8.0;
 
 /// The four-character codes of the Apple events of an app.
 const fn code(text: &[u8; 4]) -> u32 {
@@ -122,10 +122,6 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     /// The current Archestra is asked again now.
     fn ask_again(&self) {
         let _ = lock(&self.wake).send(());
@@ -149,9 +145,9 @@ struct Tray {
     actions: Vec<Action>,
     /// The address of the current context, the last time the timer looked.
     base_url: Option<String>,
-    /// What the item shows: the face, the menu bar it is for (dark or not),
-    /// and the brand.
-    shown: Option<(Face, bool, u64)>,
+    /// What the item shows: the face, and the menu bar it is for (dark or
+    /// not).
+    shown: Option<(Face, bool)>,
     /// The menu is open: it follows the state while the person looks at it.
     open: bool,
     /// The lines that the menu shows.
@@ -161,6 +157,18 @@ struct Tray {
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static CONTROLLER: RefCell<Option<Retained<Controller>>> = const { RefCell::new(None) };
+    /// The edges of the lines of the menu that was measured last
+    /// ([`edges`]).
+    static EDGES: RefCell<Option<Measured>> = const { RefCell::new(None) };
+}
+
+/// The edges of the lines of a menu that must not make it wider, and what
+/// they were measured for: the lines of the menu without what is cut, in a
+/// font of the menu of this size.
+struct Measured {
+    lines: Vec<Entry>,
+    font: f64,
+    edges: Vec<Option<f64>>,
 }
 
 define_class!(
@@ -179,6 +187,12 @@ define_class!(
         #[unsafe(method(refresh:))]
         fn refresh_timer(&self, _timer: &NSTimer) {
             refresh(self.mtm());
+        }
+
+        /// The beat of the pulse of a connection in work.
+        #[unsafe(method(pulse:))]
+        fn pulse_timer(&self, _timer: &NSTimer) {
+            pulse(self.mtm());
         }
 
         /// A click on a line of the menu.
@@ -396,6 +410,9 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
+    // The local app: its line opens it. One that does not start greys
+    // its line; the tray icon goes on.
+    crate::local::tray::start(home);
     match show(mtm, &app, home) {
         Ok(()) => {
             app.run();
@@ -445,10 +462,15 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
     });
     refresh(mtm);
     listen(listener);
+    #[cfg(feature = "dev-commands")]
+    {
+        let traced = Arc::clone(&shared);
+        super::trace::start(move || entries_now(&traced));
+    }
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || proposals.ask_again());
+    super::nocturne_watch::start(home, move || proposals.ask_again());
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
     // run loop keeps the timer. In the common modes: it fires while the
@@ -462,6 +484,15 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
             true,
         );
         NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        // The beat of a pulse, as often as its frames change.
+        let beat = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            super::pulse::BEAT.as_secs_f64(),
+            &controller,
+            sel!(pulse:),
+            None,
+            true,
+        );
+        NSRunLoop::mainRunLoop().addTimer_forMode(&beat, NSRunLoopCommonModes);
     }
     // A link that came with the start.
     take_links();
@@ -532,72 +563,96 @@ fn take_message(message: Message) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
-/// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]), or installs the update
-/// that the check found ([`actions::update_due`]). The badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
+/// after each check keeps `archestra` in the background, the updater,
+/// running and starts again from a program that an update installed
+/// meanwhile ([`super::follow_updates`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            // A new app on this computer, signed in: it connects on its own.
-            if let Some(due) =
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
+            shared.runs.note_check(check.as_ref());
+            // A computer connected and signed in before a connect linked
+            // the MCP bridge: it links itself with the sign-in. First, so
+            // that an app that waits for its connect does not hold it back;
+            // it waits between its tries, and the connect comes then.
+            if let Some(due) = super::auto_link_due(
+                &shared.home,
+                check.as_ref(),
+                shared.runs.quiet(),
+                &shared.auto,
+            ) {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
+            } else if let Some(due) =
                 super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
             {
+                // A new app on this computer, signed in: it connects on its
+                // own.
                 let worker = Arc::clone(&shared);
                 work(&shared, move |seams| {
                     actions::auto_connect(&due, &worker.auto, seams);
                     After::Nothing
                 });
             }
-            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
-            // An update installed another program while the tray icon ran:
-            // it starts again from it once the tray icon is ready (no run,
-            // window or open menu holds it).
-            let ready = shared.runs.quiet();
-            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
-            // Else the program that the check found is installed now, by
-            // itself: the menu has no line that updates.
-            let update = !restarting
-                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
-            shared.runs.note_pending(
-                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
-            );
+            let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
             *lock(&shared.check) = check;
             if restarting {
                 DispatchQueue::main().exec_async(restart);
-            } else if update {
-                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
                     asked_apps = None;
+                    woke = true;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
+                super::Waited::Ended => return,
             }
         }
     });
 }
 
+/// The next frame of a pulse, while a run that the menu shows is in work:
+/// the badge of the item and the signs of the open menu fade and come back.
+/// Nothing pulses otherwise, and the beat does nothing.
+fn pulse(mtm: MainThreadMarker) {
+    if with_shared(|shared| shared.runs.busy()) == Some(true) {
+        refresh(mtm);
+    }
+}
+
 /// Brings the picture and the tooltip of the item up to date, and wakes
 /// the check when the current context changed (a switch in a terminal, or
-/// from the menu). The picture is made again for another face, another
-/// brand, or a menu bar that went dark or light.
+/// from the menu). The picture is made again for another face, or a menu
+/// bar that went dark or light.
 fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -607,10 +662,15 @@ fn refresh(mtm: MainThreadMarker) {
     hosts_window::refresh(mtm);
     menu_changed();
     let check = lock(&shared.check).clone();
-    let leaving = shared.runs.leaving();
-    let face = snapshot::face(&shared.home, check.as_ref(), leaving.as_deref());
+    let host_run = shared.runs.host();
+    let face = snapshot::face(
+        &shared.home,
+        check.as_ref(),
+        host_run
+            .as_ref()
+            .map(|(base_url, run)| (base_url.as_str(), *run)),
+    );
     let base_url = current_base_url(&shared.home);
-    let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
         let Some(tray) = tray else {
             return;
@@ -623,16 +683,12 @@ fn refresh(mtm: MainThreadMarker) {
             return;
         };
         let dark = is_dark(&button.effectiveAppearance());
-        let rebranded = tray
-            .shown
-            .as_ref()
-            .is_some_and(|(_, _, shown)| *shown != revision);
-        let wanted = (face, dark, revision);
+        let wanted = (face, dark);
         if tray.shown.as_ref() == Some(&wanted) {
             return;
         }
-        let (face, _, _) = &wanted;
-        let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark)
+        let (face, _) = &wanted;
+        let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark, face.faded)
             .into_iter()
             .map(|image| (image.size, image.rgba))
             .collect();
@@ -641,9 +697,6 @@ fn refresh(mtm: MainThreadMarker) {
         }
         button.setToolTip(Some(&NSString::from_str(&face.tooltip)));
         tray.shown = Some(wanted);
-        if rebranded {
-            super::list_among_the_apps(&shared.home);
-        }
     });
 }
 
@@ -741,6 +794,24 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    let entries = entries_now(&shared);
+    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
+    if same && !always {
+        return;
+    }
+    let controller = controller(mtm);
+    let mut actions = Vec::new();
+    sync_entries(mtm, menu, &entries, &mut actions, &controller);
+    TRAY.with_borrow_mut(|tray| {
+        if let Some(tray) = tray {
+            tray.actions = actions;
+            tray.entries = entries;
+        }
+    });
+}
+
+/// The lines of the menu, from the state of the computer now.
+fn entries_now(shared: &Shared) -> Vec<Entry> {
     // AppKit waits for the menu: no wait for the user's shell here.
     let env = Environment::of_this_process_now(&shared.home);
     let check = lock(&shared.check).clone();
@@ -755,20 +826,7 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
-    let entries = model::menu(&state);
-    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
-    if same && !always {
-        return;
-    }
-    let controller = controller(mtm);
-    let mut actions = Vec::new();
-    sync_entries(mtm, menu, &entries, &mut actions, &controller);
-    TRAY.with_borrow_mut(|tray| {
-        if let Some(tray) = tray {
-            tray.actions = actions;
-            tray.entries = entries;
-        }
-    });
+    model::menu(&state)
 }
 
 /// Notes whether the menu is open. An open menu holds the start again
@@ -815,14 +873,22 @@ fn sync_entries(
     actions: &mut Vec<Action>,
     controller: &Controller,
 ) {
+    let edges = edges(mtm, entries, controller);
     for (index, entry) in entries.iter().enumerate() {
         let at = index as isize;
-        let fresh = line_of(mtm, entry, actions, controller);
+        let edge = edges.get(index).copied().flatten();
+        let fresh = line_of(mtm, entry, edge, actions, controller);
         let existing = (at < menu.numberOfItems())
             .then(|| menu.itemAtIndex(at))
             .flatten();
         let line = match existing {
-            Some(existing) if same_kind(&existing, entry) => {
+            // A line that gets a picture, or loses its picture, is made
+            // again: an open menu keeps the place of the picture of a line
+            // that lost it, and draws its title after that place.
+            Some(existing)
+                if same_kind(&existing, entry)
+                    && existing.image().is_some() == fresh.image().is_some() =>
+            {
                 copy_line(&fresh, &existing);
                 // A line with a view of its own draws the item again.
                 if let Some(view) = existing.view() {
@@ -857,31 +923,24 @@ fn sync_entries(
 }
 
 /// The line is of the kind of the entry: a separator, a line that opens a
-/// submenu, a switch that leaves the menu open, or another line.
+/// submenu, a line that leaves the menu open, or another line. A line that
+/// leaves the menu open ([`model::stays_open`]) has a view of its own
+/// ([`switch_line`]), as wide as its title needs, with a check mark or
+/// with none: it is of the kind of an entry with the same title and the
+/// same mark. It stays one while a run takes its action.
 fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
     match entry {
         Entry::Separator => item.isSeparatorItem(),
         Entry::Submenu { .. } => item.hasSubmenu(),
-        _ => {
-            !item.isSeparatorItem()
-                && !item.hasSubmenu()
-                && item.view().is_some() == stays_open(entry)
+        _ if item.isSeparatorItem() || item.hasSubmenu() => false,
+        _ if !model::stays_open(entry) => item.view().is_none(),
+        Entry::Item { label, mark, .. } => {
+            item.view().is_some()
+                && switch_line::has_check(item) == matches!(mark, Mark::Check(_))
+                && item.title().to_string() == *label
         }
+        _ => false,
     }
-}
-
-/// A switch whose click leaves the menu open
-/// ([`Action::keeps_menu_open`]): its line has a view of its own
-/// ([`switch_line`]). It stays one while a run greys it.
-fn stays_open(entry: &Entry) -> bool {
-    matches!(
-        entry,
-        Entry::Item {
-            mark: Mark::Check(_),
-            action,
-            ..
-        } if action.as_ref().is_none_or(Action::keeps_menu_open)
-    )
 }
 
 /// The second line of an item, under its label: the subtitle of the item
@@ -893,11 +952,11 @@ fn set_subtitle(item: &NSMenuItem, label: &str, subtitle: &str) {
         return;
     }
     let string = objc2_foundation::NSMutableAttributedString::new();
-    append(&string, label, &NSColor::labelColor(), None);
+    append(&string, label, Some(&NSColor::labelColor()), None);
     append(
         &string,
         &format!("\n{subtitle}"),
-        &NSColor::secondaryLabelColor(),
+        Some(&NSColor::secondaryLabelColor()),
         None,
     );
     item.setAttributedTitle(Some(&string));
@@ -923,12 +982,92 @@ fn copy_line(from: &NSMenuItem, to: &NSMenuItem) {
     to.setState(from.state());
 }
 
+/// Where the title of each line of `entries` that must not make the menu
+/// wider ends, from its left edge, in points: a line with a detail, whose
+/// detail ends there, and a line that comes and goes with a count
+/// ([`model::comes_and_goes`]), whose label ends there at the latest. The
+/// menu is as wide as its lines are without those details and that label.
+/// `None`: another line. Empty: no line of the menu is one of them.
+///
+/// AppKit says how wide a menu is, not how wide the title of a line may be
+/// in it. A menu that is never shown, of the same lines without what is
+/// cut, says the first; the same menu with the title of one line as wide
+/// as that says, in what it is wider by, what the menu draws around that
+/// title: the margins, a picture, the arrow of a submenu. Each one is a
+/// menu of its own: a menu whose lines changed does not always say its new
+/// width. The lines are measured again only when one of them changed.
+fn edges(mtm: MainThreadMarker, entries: &[Entry], controller: &Controller) -> Vec<Option<f64>> {
+    if !entries.iter().any(model::is_cut) {
+        return Vec::new();
+    }
+    // The lines as they count for the width of the menu, without what is
+    // cut and without the frame of a pulse: a run that pulses asks for no
+    // new measure at each beat.
+    let lines = model::width_lines(entries);
+    let font = NSFont::menuFontOfSize(0.0).pointSize();
+    let known = EDGES.with_borrow(|measured| {
+        measured
+            .as_ref()
+            .filter(|measured| measured.lines == lines && measured.font == font)
+            .map(|measured| measured.edges.clone())
+    });
+    known.unwrap_or_else(|| {
+        let width = menu_width(mtm, &lines, None, controller);
+        let edges: Vec<Option<f64>> = (0..lines.len())
+            .map(|index| {
+                model::is_cut(&entries[index]).then(|| {
+                    let around = menu_width(mtm, &lines, Some((index, width)), controller) - width;
+                    // A point less: AppKit says the widths in whole
+                    // points, and the title must not make its line the
+                    // widest of the menu by a part of one.
+                    width - around - 1.0
+                })
+            })
+            .collect();
+        EDGES.set(Some(Measured {
+            lines,
+            font,
+            edges: edges.clone(),
+        }));
+        edges
+    })
+}
+
+/// How wide a menu of `lines` is, in points. `wide`: with the title of the
+/// line at this place as wide as this, whatever its label is.
+fn menu_width(
+    mtm: MainThreadMarker,
+    lines: &[Entry],
+    wide: Option<(usize, f64)>,
+    controller: &Controller,
+) -> f64 {
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    for (index, entry) in lines.iter().enumerate() {
+        let line = line_of(mtm, entry, None, &mut Vec::new(), controller);
+        if matches!(entry, Entry::Submenu { .. }) {
+            // The arrow of a line that opens more lines.
+            line.setSubmenu(Some(&NSMenu::new(mtm)));
+        }
+        if let Some((_, width)) = wide.filter(|(at, _)| *at == index)
+            && let Entry::Submenu { label, .. } | Entry::Item { label, .. } = entry
+        {
+            line.setAttributedTitle(Some(&with_detail(label, "", width)));
+        }
+        menu.addItem(&line);
+    }
+    menu.size().width
+}
+
 /// The line of `entry`, without the lines of its submenu: [`sync_entries`]
 /// adds them. The tag of a line with an action is its place in `actions`,
-/// plus 1.
+/// plus 1. `edge`: where the title of a line that must not make the menu
+/// wider ends ([`edges`]); with none, such a line shows no detail, and its
+/// whole label.
 fn line_of(
     mtm: MainThreadMarker,
     entry: &Entry,
+    edge: Option<f64>,
     actions: &mut Vec<Action>,
     controller: &Controller,
 ) -> Retained<NSMenuItem> {
@@ -936,6 +1075,15 @@ fn line_of(
         Entry::Separator => NSMenuItem::separatorItem(mtm),
         Entry::Note(text) => {
             let item = titled(mtm, text);
+            item.setEnabled(false);
+            item
+        }
+        Entry::Counts { text, room } => {
+            // The same kind of title with the counts and with what is in
+            // their place: a styled title is some two points wider in a
+            // menu than a plain one of the same text.
+            let item = titled(mtm, text);
+            item.setAttributedTitle(Some(&with_room(text, room)));
             item.setEnabled(false);
             item
         }
@@ -947,11 +1095,21 @@ fn line_of(
             icon,
             help,
         } => {
+            // A line that comes and goes with a count shows as much of its
+            // label as the menu has room for: the menu is no wider with
+            // the line than without it.
+            let cut = edge
+                .filter(|_| model::comes_and_goes(entry))
+                .and_then(|edge| model::cut(label, |part| text_width(part) <= edge));
+            // The whole label of a line that is cut shows when the
+            // pointer rests on it.
+            let whole = cut.as_ref().filter(|cut| *cut != label).map(|_| label);
+            let label = cut.as_ref().unwrap_or(label);
             let item = titled(mtm, label);
             if let Some(subtitle) = subtitle {
                 set_subtitle(&item, label, subtitle);
             }
-            if let Some(help) = help {
+            if let Some(help) = help.as_ref().or(whole) {
                 item.setToolTip(Some(&NSString::from_str(help)));
             }
             if let Some(picture) = icon.and_then(line_picture) {
@@ -983,8 +1141,9 @@ fn line_of(
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
             }
-            if stays_open(entry) {
-                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item)));
+            if model::stays_open(entry) {
+                let check = matches!(mark, Mark::Check(_));
+                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item, check)));
             }
             item
         }
@@ -995,8 +1154,20 @@ fn line_of(
             ..
         } => {
             let item = titled(mtm, label);
-            if let Some(detail) = detail {
-                item.setAttributedTitle(Some(&with_detail(label, detail)));
+            // As much of the detail as the menu has room for after the
+            // label: the title ends at the edge, and the menu is no wider
+            // for it. With room for none of it, and with an empty detail,
+            // the title is the same with nothing after the label: a title
+            // that changes its kind while the menu is open makes the menu
+            // wider. A label that itself ends past the edge is a plain
+            // title.
+            if let Some((detail, edge)) = detail.as_deref().zip(edge)
+                && text_width(label) <= edge
+            {
+                let room = edge - text_width(label) - DETAIL_GAP;
+                let shown = model::fitted(detail, |part| text_width(part) <= room);
+                let title = with_detail(label, shown.as_deref().unwrap_or_default(), edge);
+                item.setAttributedTitle(Some(&title));
             }
             if let Some(picture) = icon.and_then(line_picture) {
                 item.setImage(Some(&picture));
@@ -1081,45 +1252,93 @@ fn line_of(
 fn titled(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
     let item = NSMenuItem::new(mtm);
     item.setTitle(&NSString::from_str(title));
+    // macOS 27 can hide menu images by default. They carry connection
+    // status, including on rows that gain an image during a refresh.
+    if item.respondsToSelector(sel!(setPreferredImageVisibility:)) {
+        // SAFETY: NSMenuItemImageVisibilityVisible is an NSInteger in AppKit.
+        const VISIBLE: isize = 1;
+        unsafe {
+            let _: () = msg_send![&*item, setPreferredImageVisibility: VISIBLE];
+        }
+    }
     item
 }
 
 /// A title in the font of the menu, in `colour`.
 fn coloured(text: &str, colour: &NSColor) -> Retained<objc2_foundation::NSAttributedString> {
     let string = objc2_foundation::NSMutableAttributedString::new();
-    append(&string, text, colour, None);
+    append(&string, text, Some(colour), None);
     Retained::into_super(string)
 }
 
-/// A title with its detail at the right edge, in the secondary colour.
-fn with_detail(label: &str, detail: &str) -> Retained<objc2_foundation::NSAttributedString> {
+/// A title with its detail in the secondary colour, right-aligned at
+/// `edge`, in points from the left edge of the title. The title is as wide
+/// as that, whatever the detail is, while the label and the detail fit.
+fn with_detail(
+    label: &str,
+    detail: &str,
+    edge: f64,
+) -> Retained<objc2_foundation::NSAttributedString> {
     let string = objc2_foundation::NSMutableAttributedString::new();
-    // SAFETY: a tab with no options: the dictionary is empty.
-    let tab = unsafe {
-        objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
-            objc2_app_kit::NSTextTab::alloc(),
-            objc2_app_kit::NSTextAlignment::Right,
-            DETAIL_EDGE,
-            &objc2_foundation::NSDictionary::new(),
-        )
-    };
-    let style = objc2_app_kit::NSMutableParagraphStyle::new();
-    style.setTabStops(Some(&NSArray::from_retained_slice(&[tab])));
-    append(&string, label, &NSColor::labelColor(), Some(&style));
+    let style = ends_at(edge);
+    append(&string, label, Some(&NSColor::labelColor()), Some(&style));
     append(
         &string,
         &format!("\t{detail}"),
-        &NSColor::secondaryLabelColor(),
+        Some(&NSColor::secondaryLabelColor()),
         Some(&style),
     );
     Retained::into_super(string)
 }
 
-/// Adds `text` in the font of the menu and in `colour` to `string`.
+/// The title of a line that says `text` in the room of `room`, the counts
+/// that it says at other times: as wide as they are, with a tab after the
+/// text that ends where `room` does. A text as wide as that or wider has no
+/// tab, and its own width. It has no colour of its own: the menu draws it
+/// grey as the other lines that only say something.
+fn with_room(text: &str, room: &str) -> Retained<objc2_foundation::NSAttributedString> {
+    let string = objc2_foundation::NSMutableAttributedString::new();
+    let edge = text_width(room);
+    if text_width(text) < edge {
+        append(&string, &format!("{text}\t"), None, Some(&ends_at(edge)));
+    } else {
+        append(&string, text, None, None);
+    }
+    Retained::into_super(string)
+}
+
+/// How wide `text` is in the font of the menu, in points.
+fn text_width(text: &str) -> f64 {
+    use objc2_app_kit::NSAttributedStringNSStringDrawing as _;
+    let string = objc2_foundation::NSMutableAttributedString::new();
+    append(&string, text, None, None);
+    string.size().width
+}
+
+/// The style of a title whose tab ends at `edge`, in points from the left
+/// edge of the title: what follows the tab is right-aligned there.
+fn ends_at(edge: f64) -> Retained<objc2_app_kit::NSMutableParagraphStyle> {
+    // SAFETY: a tab with no options: the dictionary is empty.
+    let tab = unsafe {
+        objc2_app_kit::NSTextTab::initWithTextAlignment_location_options(
+            objc2_app_kit::NSTextTab::alloc(),
+            objc2_app_kit::NSTextAlignment::Right,
+            edge,
+            &objc2_foundation::NSDictionary::new(),
+        )
+    };
+    let style = objc2_app_kit::NSMutableParagraphStyle::new();
+    style.setTabStops(Some(&NSArray::from_retained_slice(&[tab])));
+    style
+}
+
+/// Adds `text` in the font of the menu and in `colour` to `string`. With no
+/// colour the menu draws the text as it draws a plain title: in the colour
+/// of a line, white on a selected one, grey on a disabled one.
 fn append(
     string: &objc2_foundation::NSMutableAttributedString,
     text: &str,
-    colour: &NSColor,
+    colour: Option<&NSColor>,
     style: Option<&objc2_app_kit::NSParagraphStyle>,
 ) {
     let font = NSFont::menuFontOfSize(0.0);
@@ -1130,8 +1349,10 @@ fn append(
     unsafe {
         keys.push(objc2_app_kit::NSFontAttributeName);
         values.push(&font);
-        keys.push(objc2_app_kit::NSForegroundColorAttributeName);
-        values.push(colour);
+        if let Some(colour) = colour {
+            keys.push(objc2_app_kit::NSForegroundColorAttributeName);
+            values.push(colour);
+        }
         if let Some(style) = style {
             keys.push(objc2_app_kit::NSParagraphStyleAttributeName);
             values.push(style);
@@ -1174,9 +1395,12 @@ fn picked(tag: isize) {
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
+    // Counted before the thread starts: the check that dispatched it sees
+    // it at once, and no restart or update comes in between.
+    shared.runs.reserve();
     std::thread::spawn(move || {
         // The restart after an update waits for it ([`Runs::quiet`]).
-        let _working = shared.runs.work();
+        let _working = shared.runs.adopt();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = MacDesktop {
@@ -1238,6 +1462,8 @@ fn restart() {
 /// on as their own processes.
 fn quit() {
     info!("the tray icon ends");
+    // `terminate` ends the process: server.json goes first.
+    crate::local::tray::forget();
     if let Some(mtm) = MainThreadMarker::new() {
         NSApplication::sharedApplication(mtm).terminate(None);
     }
@@ -1286,10 +1512,9 @@ struct MacDesktop {
 
 impl Desktop for MacDesktop {
     fn tell(&self, text: &str) {
-        let title = self.shared.product();
         let text = text.to_owned();
         run_on_main(move |mtm| {
-            alert(mtm, &title, &text, &["OK"], None, false);
+            alert(mtm, PRODUCT, &text, &["OK"], None, false);
         });
     }
 
@@ -1378,11 +1603,42 @@ impl Desktop for MacDesktop {
 
 /// An alert of a run that has no tray icon: its end. On the main thread of
 /// this run, as the app it is.
-pub(super) fn tell(title: &str, text: &str) {
+pub(super) fn tell(text: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         warn!(%text, "the end of the run is not shown: not on the main thread");
         return;
     };
     application(mtm);
-    alert(mtm, title, text, &["OK"], None, false);
+    alert(mtm, PRODUCT, text, &["OK"], None, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2_app_kit::NSAttributedStringNSStringDrawing as _;
+
+    use super::{text_width, with_detail, with_room};
+
+    /// The menu measures the title of a line to know how wide it is: a
+    /// title with a detail is as wide as its edge, so a detail that fits
+    /// makes no menu wider.
+    #[test]
+    fn a_title_with_a_detail_is_as_wide_as_its_edge_whatever_the_detail_is() {
+        for detail in ["", "7", "68", "9 new"] {
+            let width = with_detail("Upload sessions", detail, 146.0).size().width;
+            assert!((width - 146.0).abs() < 0.01, "{detail}: {width}");
+        }
+    }
+
+    #[test]
+    fn a_line_in_the_place_of_another_is_as_wide_as_that_one() {
+        let counts = "68 new · 31 uploaded · 2 left out";
+        for text in ["Uploading", "Uploading 2 of 68", counts] {
+            let width = with_room(text, counts).size().width;
+            assert!((width - text_width(counts)).abs() < 0.01, "{text}: {width}");
+        }
+        // A text wider than the line it stands for is as wide as itself.
+        let wide = "Uploading 1234 of 5678";
+        let width = with_room(wide, "0 new").size().width;
+        assert!((width - text_width(wide)).abs() < 0.01, "{width}");
+    }
 }

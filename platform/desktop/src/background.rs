@@ -1,11 +1,25 @@
-//! `archestra background`: the process that the OS runs in the background,
-//! from `~/.archestra/bin/`, from a start until the user logs out. The user
-//! does not run it: `archestra install`, `archestra bridge start` and the
-//! tray icon make the OS start it ([`crate::bridge::autostart`]). Nothing
-//! starts it at login.
+//! `archestra background`: the agent of the program, which the OS runs in
+//! the background from `~/.archestra/bin/`, now and at each login
+//! ([`crate::agent`]). The user does not run it: `archestra install`,
+//! `archestra bridge start` and a switch of the context make the OS start
+//! it ([`crate::agent::autostart`]), and the tray icon starts it at its own
+//! start when none runs. launchd and systemd start it again when it fails.
+//! It is the one updater of the program, and it does not depend on the MCP
+//! bridge.
 //!
-//! It runs two parts side by side, until the OS stops it:
+//! It runs these parts side by side, until the OS stops it:
 //!
+//! - The watch of the current Archestra ([`crate::agent::watch`]): its
+//!   manifest and the person's Nocturne proposals, about once a minute, which
+//!   the tray icon reads from the local API ([`crate::agent::api`]).
+//! - The proposals of Nocturne that wait for this computer
+//!   ([`crate::nocturne::watch_in_agent`]), applied as they come, on a
+//!   thread of its own. An update and the end of the agent wait for an
+//!   apply that is in work.
+//!
+//!   These two run only in the agent that answers the local API. A second
+//!   `archestra background` of the same user does not get it, and leaves
+//!   both to the first.
 //! - The update of the program ([`crate::update::auto_update_loop`]): it
 //!   asks Archestra for its program at the start and then about every
 //!   three minutes ([`crate::update::CHECK_INTERVAL`], with jitter), and
@@ -16,9 +30,10 @@
 //!   every 2 seconds, so `archestra bridge stop` and `archestra bridge start`
 //!   take effect in that time, and `archestra` keeps running.
 //!
-//! The OS runs it with the config file of before contexts
-//! (`~/.archestra/mcp-bridge/config.yaml`). With that file, or with no
-//! `--config`, it runs the MCP bridge of the connected context
+//! The OS runs it with no `--config` (an older program gave the config
+//! file of before contexts, `~/.archestra/mcp-bridge/config.yaml`). With no
+//! `--config`, or with that file, it runs the MCP bridge of the connected
+//! context
 //! ([`crate::contexts::bridge_config_to_run`]): a switch of context or a
 //! disconnect takes effect in the same 2 seconds, with no new start. On a
 //! computer with one Archestra that is the same file. Another `--config`
@@ -27,7 +42,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tracing::{error, info};
@@ -40,6 +55,21 @@ const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// The wait after the MCP bridge stopped with an error, before it starts
 /// again.
 const RESTART_DELAY: Duration = Duration::from_secs(60);
+/// How long the agent that was asked to stop lets an apply of a Nocturne
+/// proposal end: its files, and the record of it. No other apply begins
+/// meanwhile ([`crate::nocturne::Applies`]). A report that this cuts off is
+/// sent again by the next agent, which knows what was written
+/// ([`crate::nocturne::Handled`]).
+///
+/// With [`RUNTIME_END_WAIT`] it stays well below the time that a start or
+/// a stop waits for the agent that ran before: launchd takes no new job
+/// until the old process is gone, and a start tries for 6 seconds
+/// ([`crate::agent::autostart`]); an install on Linux and Windows waits 10
+/// seconds for the lock of the agent.
+const APPLY_END_WAIT: Duration = Duration::from_secs(2);
+/// How long the end of the agent waits for a thread that still asks the
+/// credential store of the system.
+const RUNTIME_END_WAIT: Duration = Duration::from_millis(500);
 
 /// The options of `archestra background`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -66,18 +96,19 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     // One at a time on Windows and Linux, and `archestra uninstall` finds it
     // (launchd knows its job on macOS).
     #[cfg(any(target_os = "linux", windows))]
-    let instance =
-        match bridge::instance::InstanceLock::acquire(&home).map_err(BackgroundError::Lock)? {
-            Some(lock) => lock,
-            None => {
-                info!("archestra runs in the background already");
-                return Ok(ExitCode::SUCCESS);
-            }
-        };
+    let instance = match crate::agent::instance::InstanceLock::acquire(&home)
+        .map_err(BackgroundError::Lock)?
+    {
+        Some(lock) => lock,
+        None => {
+            info!("archestra runs in the background already");
+            return Ok(ExitCode::SUCCESS);
+        }
+    };
     #[cfg(windows)]
     let shutdown = Shutdown {
         stop_requests: Some(
-            bridge::instance::StopRequests::listen().map_err(BackgroundError::Lock)?,
+            crate::agent::instance::StopRequests::listen().map_err(BackgroundError::Lock)?,
         ),
     };
     #[cfg(unix)]
@@ -95,6 +126,11 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     update::remove_stale_downloads(&home);
     // What rooms wrote into the coding agents is as this program has it.
     crate::rooms::refresh(&home);
+    // The setup tokens of the files of an older program go into the
+    // credential store of the system.
+    crate::connect::kept::move_to_store(&crate::connect::paths::Environment::of_this_process_now(
+        &home,
+    ));
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -105,13 +141,65 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     if auto_update.is_none() {
         info!("this copy of the program is not the installed one: it does not update itself");
     }
+    // What the agent finds at the current Archestra, and its local API,
+    // where the tray icon reads it. Without the API (another agent of this
+    // user answers there) this one watches nothing: the tray icon could not
+    // read it, and one process waits for the Nocturne proposals.
+    let watch = Arc::new(crate::agent::watch::Watch::default());
+    let api_runs = match crate::agent::api::serve(&home, Arc::clone(&watch)) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "the local API of the agent does not run");
+            false
+        }
+    };
+    // The applies of Nocturne proposals. The watch of the proposals runs
+    // on a thread of its own, and tells the agent whether it waits for
+    // them: the tray icon reads that from the local API.
+    let applies = Arc::new(crate::nocturne::Applies::default());
+    if api_runs {
+        let (sees, waits, asked) = (Arc::clone(&watch), Arc::clone(&watch), Arc::clone(&watch));
+        let started = crate::nocturne::watch_in_agent(
+            &home,
+            Arc::clone(&applies),
+            crate::nocturne::AgentWatch {
+                sees_archestra: move || sees.sees_archestra(crate::agent::api::FRESH_FOR),
+                waits: move |waits_now| waits.set_waits_for_proposals(waits_now),
+                applied: move || asked.ask_again(),
+            },
+        );
+        if let Err(error) = started {
+            tracing::warn!(%error, "the agent does not wait for Nocturne proposals");
+        }
+    }
+    // A task of its own: the parts below share one, and one of them that
+    // waits (the MCP bridge reads the credential store of the system) must
+    // not hold the watch that the tray icon reads.
+    if api_runs {
+        runtime.spawn(crate::agent::watch::run(home.clone(), Arc::clone(&watch)));
+    }
     runtime.block_on(async {
+        let busy = [in_flight.as_ref(), applies.in_work()];
         tokio::select! {
-            () = update::auto_update_loop(auto_update.as_ref(), &in_flight) => {}
+            () = update::auto_update_loop(auto_update.as_ref(), &busy) => {}
             () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
             () = shutdown.wait() => info!("stopping"),
         }
+        // No apply begins from now on, and one that is in work ends first:
+        // its files are written whole.
+        applies.end();
+        let until = tokio::time::Instant::now() + APPLY_END_WAIT;
+        while applies.in_work().load(Ordering::SeqCst) > 0 {
+            if tokio::time::Instant::now() >= until {
+                tracing::warn!("an apply of a Nocturne proposal did not end in time");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     });
+    // Not a plain drop: it would wait for a thread that the credential
+    // store holds, and the agent would not end.
+    runtime.shutdown_timeout(RUNTIME_END_WAIT);
     #[cfg(any(target_os = "linux", windows))]
     drop(instance);
     Ok(ExitCode::SUCCESS)
@@ -133,12 +221,12 @@ fn auto_update_of(home: &Path) -> Option<update::AutoUpdate> {
 /// Starts the downloaded program as `archestra install`: it stops this
 /// process, copies itself over the installed program and starts `archestra`
 /// in the background again. Each OS starts it so that it outlives this
-/// process: see [`bridge::autostart::start_downloaded_program`].
+/// process: see [`crate::agent::autostart::start_downloaded_program`].
 fn start_downloaded_program(program: &Path) -> std::io::Result<()> {
     // Only forward: the file itself says its version before it starts.
     let home = std::env::home_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
     update::goes_forward(&home, program).map_err(std::io::Error::other)?;
-    bridge::autostart::start_downloaded_program(program, &update::install_arguments())
+    crate::agent::autostart::start_downloaded_program(program, &update::install_arguments())
 }
 
 /// The config file of the MCP bridge to run now. `None`: no MCP bridge is
@@ -169,8 +257,11 @@ async fn bridge_loop(home: &Path, pinned: Option<&Path>, in_flight: &Arc<AtomicU
                     error!("signed out; run `archestra bridge start` again to sign in");
                     // Off until the user signs in again: not a new sign-in
                     // at each check. A config file that is gone (its context
-                    // was removed) is off already.
+                    // was removed) is off already. A `stopped` file that is
+                    // there keeps its reason: a logout's lets the next
+                    // sign-in start the bridge again.
                     if config_path.is_file()
+                        && !bridge::stopped_path(config_path).exists()
                         && let Err(error) = bridge::turn_off(config_path)
                     {
                         error!(%error, "cannot turn the MCP bridge off");
@@ -196,6 +287,8 @@ async fn run_bridge(config_path: &Path, in_flight: Arc<AtomicUsize>) -> Result<(
         config_path: config_path.to_owned(),
         open_browser: true,
         setup_code: None,
+        background: true,
+        home: None,
     })
     .await?;
     let mut bridge = Bridge::new(RunOptions {
@@ -221,7 +314,7 @@ pub(crate) struct Shutdown {
     /// The stop request of `archestra uninstall` and of a new install, for
     /// `archestra` in the background.
     #[cfg(windows)]
-    pub(crate) stop_requests: Option<bridge::instance::StopRequests>,
+    pub(crate) stop_requests: Option<crate::agent::instance::StopRequests>,
 }
 
 impl Shutdown {

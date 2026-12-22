@@ -12,17 +12,13 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { useDesktopDeviceSetupCode } from "@/lib/desktop-device.query";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
 import { OneOf, ScriptBlock, useCopy } from "../connect-page-parts";
-import {
-  CONTEXT_FILE_DOWNLOAD_PATH,
-  contextFileName,
-  PROGRAM_NAME,
-  programTargetOs,
-} from "../connect-program.utils";
+import { PROGRAM_NAME, programTargetOs } from "../connect-program.utils";
 import { ConnectionPlatformToggle } from "../platform-select";
 import { HEADLINE, HeadlineSlot } from "./headline-slot";
 import { TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
@@ -41,12 +37,15 @@ export function AppHero({
   overview,
   appName,
   signInRequest,
+  denied: deniedInBrowser = false,
   onApproved,
 }: {
   overview: ConnectOverview;
   appName: string;
   /** The app's sign-in request that the page was opened for, if any. */
   signInRequest: string | null;
+  /** The person denied a sign-in, and the app sent the browser back here. */
+  denied?: boolean;
   /** The person approved the request: the app signs in a moment later. */
   onApproved: (computer: ApprovedComputer) => void;
 }) {
@@ -55,7 +54,7 @@ export function AppHero({
   const unanswerable = useSignInRequestProblem(signInRequest);
   // What the headline says of a request the card cannot approve, or that
   // was denied. The rest of the card stays as it is.
-  const problem = denied ? "Sign-in denied" : unanswerable;
+  const problem = denied || deniedInBrowser ? "Sign-in denied" : unanswerable;
   // A request waits for its answer.
   const approving = signInRequest !== null && !problem;
   // The card shows the CLI's install command in place of the download.
@@ -73,8 +72,8 @@ export function AppHero({
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
   const windows = commandWindows ?? programTargetOs(target) === "windows";
-  // The button signs in once the download is taken and the app takes links.
-  const toSignIn = downloaded && signInLink !== null;
+  // The button signs in once the download is taken.
+  const toSignIn = downloaded;
 
   const headline = `Bring the agents on your computer into ${appName}`;
 
@@ -165,11 +164,7 @@ export function AppHero({
                     <span>.</span>
                   </p>
                 ) : (
-                  <AlreadyHaveApp
-                    signInLink={signInLink}
-                    onSignIn={signIn}
-                    onOpen={overview.watchForApp}
-                  />
+                  <AlreadyHaveApp signInLink={signInLink} onSignIn={signIn} />
                 )}
               </div>
             ) : (
@@ -193,7 +188,7 @@ export function AppHero({
  * The CLI's prompt, in the card where the download's line was: one command
  * that installs the app and signs it in to this deployment, which connects
  * the agents on the computer. A computer that has the app runs the same
- * command.
+ * command. It carries a setup code, so it signs in with no browser.
  */
 function CliPrompt({
   windows,
@@ -203,7 +198,15 @@ function CliPrompt({
   onCopy: () => void;
 }) {
   const { copied, copy } = useCopy();
-  const command = loginCommand(window.location.origin, windows);
+  const { data: setupCode } = useDesktopDeviceSetupCode({
+    enabled: true,
+    command: "login",
+  });
+  const command = loginCommand(
+    window.location.origin,
+    windows,
+    setupCode ?? undefined,
+  );
   return (
     <section aria-label="CLI installation">
       <ScriptBlock
@@ -223,42 +226,28 @@ function CliPrompt({
 /**
  * For a computer that has the app: the `archestra://` link has it add this
  * deployment, sign in with one approval in the browser, and connect the
- * agents it finds. Where the served app takes no links (`signInLink` is
- * null), the reader adds the deployment with its profile.
+ * agents it finds.
  */
 function AlreadyHaveApp({
   signInLink,
   onSignIn,
-  onOpen,
 }: {
-  signInLink: string | null;
+  signInLink: string;
   onSignIn: () => void;
-  onOpen: () => void;
 }) {
   return (
     <p className="mt-3 text-sm text-muted-foreground">
       <span>Already have the app? </span>
-      {signInLink ? (
-        <a
-          href={signInLink}
-          className={TEXT_LINK}
-          onClick={(event) => {
-            event.preventDefault();
-            onSignIn();
-          }}
-        >
-          Connect this computer
-        </a>
-      ) : (
-        <a
-          href={CONTEXT_FILE_DOWNLOAD_PATH}
-          download={contextFileName()}
-          className={TEXT_LINK}
-          onClick={onOpen}
-        >
-          Download the profile of this deployment
-        </a>
-      )}
+      <a
+        href={signInLink}
+        className={TEXT_LINK}
+        onClick={(event) => {
+          event.preventDefault();
+          onSignIn();
+        }}
+      >
+        Connect this computer
+      </a>
       <span>.</span>
     </p>
   );

@@ -111,9 +111,76 @@ fn a_newer_program_switches_to_every_deployment_from_1_6_on() {
     assert!(line::check(&loaded, Some("1.8.0")).is_err());
 }
 
+/// `contexts/<id>/offer.json` as a program of 0.5 wrote it: what the
+/// deployment of the context last said that it offers.
+#[test]
+fn the_offer_that_an_older_program_kept_is_read() {
+    let home = tempfile::tempdir().expect("home");
+    contexts_file(home.path(), &fixture("cli-0.2.7-contexts.json"));
+    let loaded = contexts::load(home.path()).ready().expect("read");
+    let context = &loaded.contexts[0];
+    assert_eq!(context.offer(), None, "0.2.7 kept none");
+    let path = context.offer_path(home.path());
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(&path, fixture("desktop-0.5-context-offer.json")).expect("write");
+    let loaded = contexts::load(home.path()).ready().expect("read");
+    let offer = loaded.contexts[0].offer().expect("the offer");
+    assert_eq!(offer.apps, ["claude-code", "codex"]);
+    assert_eq!(offer.page_only, ["cursor"]);
+    assert!(offer.sign_in);
+}
+
 fn contexts_file(home: &Path, text: &str) -> PathBuf {
     let path = layout::contexts_path(home);
     std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
     std::fs::write(&path, text).expect("write");
     path
+}
+
+/// `~/.archestra/local/server.json` of the first local app: the port of the
+/// server that runs and the secret that makes its launch links. A newer
+/// program reads it, so its tray and its commands find a server that an
+/// older one started.
+#[cfg(unix)]
+#[test]
+fn the_server_file_of_the_first_local_app_is_read() {
+    let home = tempfile::tempdir().expect("temp home");
+    let path = layout::local_server_path(home.path());
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+    std::fs::write(&path, fixture("local-0.6-server.json")).expect("the file");
+    let info = local_server::ServerInfo::read(&path).expect("server.json of 0.6 is read");
+    assert_eq!(info.port, 43123);
+    assert_eq!(info.mint.len(), 64);
+}
+
+/// The database of the first local app, as it was after a run, where it was
+/// (`~/.archestra/local/archestra.db`). Its tables were renamed from
+/// `dreamer_*` to `nocturne_*` in place, under the same `user_version`, so a
+/// newer program keeps its own database (`nocturne.db`) and starts it afresh:
+/// it neither reads nor touches the old file.
+#[cfg(unix)]
+#[test]
+fn the_database_of_the_first_local_app_is_left_and_a_new_one_starts() {
+    use nocturne_local::store::types::OwnerFilter;
+    use nocturne_local::store::{SqliteStore, Store};
+
+    let home = tempfile::tempdir().expect("temp home");
+    let data_dir = layout::local_dir(home.path());
+    let paths = nocturne_local::job::LocalPaths::under(&data_dir);
+    std::fs::create_dir_all(&data_dir).expect("the folder");
+    let old = data_dir.join("archestra.db");
+    rusqlite::Connection::open(&old)
+        .and_then(|db| db.execute_batch(&fixture("local-0.6-archestra-db.sql")))
+        .expect("the database of 0.6");
+    let before = std::fs::read(&old).expect("the old file");
+    assert_ne!(paths.db, old, "the newer program has a database of its own");
+    let store = SqliteStore::open(&paths.db).expect("a newer program opens its own");
+    assert!(store.runs().expect("its runs").is_empty());
+    assert!(
+        store
+            .proposals(None, OwnerFilter::All)
+            .expect("its proposals")
+            .is_empty()
+    );
+    assert_eq!(std::fs::read(&old).expect("the old file"), before);
 }

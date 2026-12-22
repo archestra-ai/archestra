@@ -4,7 +4,6 @@ import path from "node:path";
 import { ADMIN_ROLE_NAME } from "@archestra/shared";
 import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
-import config from "@/config";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import {
@@ -15,9 +14,12 @@ import {
   ScheduleTriggerModel,
 } from "@/models";
 import { projectService } from "@/services/project";
-import { FilesystemObjectStore } from "@/skills-sandbox/file-storage";
 import { fileStore } from "@/skills-sandbox/file-store";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  useFilesystemVolume,
+  storeFilesOnFilesystem,
+} from "@/test/file-storage";
 import { spyOnLogger } from "@/test/logging";
 import { shareForTest } from "@/test/sharing";
 import { grantRoleEverywhere } from "@/test/wildcard-grants";
@@ -347,28 +349,23 @@ describe("projectService.purge", () => {
 });
 
 /**
- * Byte removal only does anything for files stored OUTSIDE Postgres. The suite
- * pins `ARCHESTRA_FILE_STORAGE_PROVIDER=db` (test/setup.ts), where the bytes
- * live in the row and die with it, so a purge test under the default provider
- * would pass without ever exercising the code that deletes them.
+ * Byte removal only does anything for files stored OUTSIDE Postgres. By
+ * default an organization stores files in the database, where the bytes live
+ * in the row and die with it, so a purge test under the default would pass
+ * without ever exercising the code that deletes them.
  */
 describe("projectService.purge (filesystem provider)", () => {
   let root: string;
-  let savedProvider: typeof config.fileStorage.provider;
-  let savedRoot: string;
+  let restoreVolume: () => void;
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "project-purge-"));
-    savedProvider = config.fileStorage.provider;
-    savedRoot = config.fileStorage.filesystemRoot;
-    config.fileStorage.provider = "filesystem";
-    config.fileStorage.filesystemRoot = root;
+    restoreVolume = useFilesystemVolume(root);
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    config.fileStorage.provider = savedProvider;
-    config.fileStorage.filesystemRoot = savedRoot;
+    restoreVolume();
     await fs.rm(root, { recursive: true, force: true });
   });
 
@@ -378,6 +375,7 @@ describe("projectService.purge (filesystem provider)", () => {
     makeMember,
   }) => {
     const organizationId = (await makeOrganization()).id;
+    await storeFilesOnFilesystem({ organizationId: organizationId });
     const owner = await makeUser();
     await makeMember(owner.id, organizationId);
     const admin = await makeUser({ email: "bytes-admin@test.com" });
@@ -400,7 +398,7 @@ describe("projectService.purge (filesystem provider)", () => {
       data: Buffer.from("hello"),
     });
     expect(file.objectKey).not.toBeNull();
-    const onDisk = path.join(root, file.objectKey as string);
+    const onDisk = path.join(root, organizationId, file.objectKey as string);
     expect(await fs.readFile(onDisk, "utf8")).toBe("hello");
 
     await projectService.delete({
@@ -433,6 +431,7 @@ describe("projectService.purge (filesystem provider)", () => {
     makeMember,
   }) => {
     const organizationId = (await makeOrganization()).id;
+    await storeFilesOnFilesystem({ organizationId: organizationId });
     const owner = await makeUser();
     await makeMember(owner.id, organizationId);
     const admin = await makeUser({ email: "refused-admin@test.com" });
@@ -455,12 +454,13 @@ describe("projectService.purge (filesystem provider)", () => {
       data: Buffer.from("stuck"),
     });
 
-    // The object store is down for the byte deletes only — the rows have
-    // already been captured by then, so this is exactly the window that strands
-    // bytes with nothing left pointing at them.
-    vi.spyOn(FilesystemObjectStore.prototype, "remove").mockRejectedValue(
-      new Error("object store unavailable"),
-    );
+    // The store refuses the byte delete only — the rows have already been
+    // captured by then, so this is exactly the window that strands bytes with
+    // nothing left pointing at them. A directory in the file's place is
+    // something the volume really does refuse to unlink.
+    const onDisk = path.join(root, organizationId, file.objectKey as string);
+    await fs.rm(onDisk);
+    await fs.mkdir(onDisk);
     const warn = vi.mocked(logger.warn);
     warn.mockClear();
 
@@ -490,7 +490,8 @@ describe("projectService.purge (filesystem provider)", () => {
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({
         objectKey: file.objectKey,
-        provider: "filesystem",
+        provider: "blob_provider",
+        blobProviderId: file.blobProviderId,
         projectId: project.id,
       }),
       expect.stringContaining("orphaned"),
@@ -510,6 +511,7 @@ describe("projectService.purge (filesystem provider)", () => {
     makeMember,
   }) => {
     const organizationId = (await makeOrganization()).id;
+    await storeFilesOnFilesystem({ organizationId: organizationId });
     const owner = await makeUser();
     await makeMember(owner.id, organizationId);
     const admin = await makeUser({ email: "leftovers-admin@test.com" });
@@ -523,7 +525,7 @@ describe("projectService.purge (filesystem provider)", () => {
     });
 
     // A file dropped straight into the project's folder, with no `files` row.
-    const folder = path.join(root, project.slug);
+    const folder = path.join(root, organizationId, project.slug);
     await fs.mkdir(folder, { recursive: true });
     const handPlaced = path.join(folder, "dropped-by-hand.txt");
     await fs.writeFile(handPlaced, "confidential");
@@ -557,8 +559,12 @@ describe("projectService.purge (filesystem provider)", () => {
     makeUser,
     makeMember,
   }) => {
+    // Only the provider created from the deprecated variables shares the
+    // volume's top between organizations, as 1.5 did.
     const orgA = (await makeOrganization()).id;
+    await storeFilesOnFilesystem({ organizationId: orgA, scope: "volume" });
     const orgB = (await makeOrganization()).id;
+    await storeFilesOnFilesystem({ organizationId: orgB, scope: "volume" });
     const ownerA = await makeUser({ email: "owner-a@test.com" });
     const ownerB = await makeUser({ email: "owner-b@test.com" });
     await makeMember(ownerA.id, orgA);

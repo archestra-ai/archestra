@@ -58,6 +58,7 @@ import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-cred
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
   dropRevokedRefreshToken,
+  keepRefreshedPairOfLiveGrant,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
@@ -752,6 +753,30 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       const response = await betterAuth.handler(req);
       const rawResponseBody = await readBetterAuthResponseBody(response);
+
+      // A refresh that better-auth rotated while the user's grant for the
+      // client ended (a revoke of the computer that had the agent) must not
+      // leave the new pair standing.
+      if (
+        response.ok &&
+        body?.grant_type === "refresh_token" &&
+        !(await keepRefreshedPairOfLiveGrant({
+          presentedRefreshToken:
+            typeof body.refresh_token === "string"
+              ? body.refresh_token
+              : undefined,
+          responseBody: rawResponseBody,
+        }))
+      ) {
+        return reply
+          .status(400)
+          .header("cache-control", "no-store")
+          .header("pragma", "no-cache")
+          .send({
+            error: "invalid_grant",
+            error_description: "the grant was revoked",
+          });
+      }
 
       // Bind a shareable-App connector token to its canonical resource URI
       // (RFC 8707) so it is accepted only at its own connector — before deriving
@@ -1755,7 +1780,15 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
   }
 
   const issuedAtSeconds = getIssuedAtSeconds(tokenBody);
-  const expiresAtSeconds = issuedAtSeconds + lifetimeSeconds;
+  // A token of the archestra program ends no later than its service set:
+  // the token of a fixed grant ends with the grant.
+  const expiresAtSeconds =
+    storedToken.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? Math.min(
+          issuedAtSeconds + lifetimeSeconds,
+          Math.floor(storedToken.expiresAt.getTime() / 1000),
+        )
+      : issuedAtSeconds + lifetimeSeconds;
   const updatedToken = await OAuthAccessTokenModel.updateExpiresAtByTokenHash({
     tokenHash,
     expiresAt: new Date(expiresAtSeconds * 1000),
@@ -1766,7 +1799,7 @@ async function applyOrganizationOAuthTokenLifetimeToResponse(params: {
 
   return JSON.stringify({
     ...tokenBody,
-    expires_in: lifetimeSeconds,
+    expires_in: Math.max(0, expiresAtSeconds - issuedAtSeconds),
     expires_at: expiresAtSeconds,
   });
 }

@@ -85,10 +85,11 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     expect(manifest.resultFields).toEqual(["parts", "signIn"]);
     // The program sends the parts an app leaves out only when this lists it.
     expect(manifest.startFields).toEqual(["exclude"]);
+    expect(manifest.grantFields).toEqual(["lifetimeSeconds"]);
     // A setup of this deployment connects again with its token.
     expect(manifest.setupRefresh).toBe(true);
-    // No icon logo and no favicon: the program keeps its own icon.
-    expect(manifest.icon).toBeNull();
+    // The program shows no icon of the deployment: the manifest names none.
+    expect(manifest).not.toHaveProperty("icon");
     expect(manifest.apps.map((app: { id: string }) => app.id)).toEqual([
       ...INSTALLER_CLIENT_IDS,
     ]);
@@ -129,11 +130,56 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
         app.hasPlan,
       ]),
     ).toEqual(
-      INSTALLER_CLIENT_IDS.map((id) => [
-        id,
-        Boolean(CONNECT_PLAN_BUILDERS[id]),
-      ]),
+      // The served program is 0.2.1: it runs Claude Code's plan alone.
+      INSTALLER_CLIENT_IDS.map((id) => [id, id === "claude-code"]),
     );
+  });
+
+  test("an app has a plan only for a program that can run it: the one that asks, else the served one", async () => {
+    const url = "/api/archestra-cli/connect-manifest?platform=macos";
+    const plans = async (userAgent?: string) => {
+      const response = await ctx.app.inject({
+        url,
+        headers: userAgent ? { "user-agent": userAgent } : {},
+      });
+      return response
+        .json()
+        .apps.filter((app: { hasPlan: boolean }) => app.hasPlan)
+        .map((app: { id: string }) => app.id);
+    };
+    // A program from before ChatGPT's plan: a tray icon of that version
+    // would try the connect and fail at each check.
+    expect(await plans("archestra/0.5.12")).toEqual(["claude-code", "codex"]);
+    const withPlan = INSTALLER_CLIENT_IDS.filter(
+      (id) => CONNECT_PLAN_BUILDERS[id],
+    );
+    expect(await plans("archestra/0.5.13")).toEqual(withPlan);
+    // A browser asks for the Connect page, which gives the served program.
+    expect(await plans("Mozilla/5.0")).toEqual(["claude-code"]);
+    await writeFile(
+      path.join(downloadDir, "manifest.json"),
+      JSON.stringify({ version: "0.5.13" }),
+    );
+    expect(await plans()).toEqual(withPlan);
+    // ChatGPT's plan is for macOS: on Windows the app may run Codex in WSL.
+    const windows = await ctx.app.inject({
+      url: "/api/archestra-cli/connect-manifest?platform=windows",
+      headers: { "user-agent": "archestra/0.5.13" },
+    });
+    expect(
+      windows
+        .json()
+        .apps.filter((app: { hasPlan: boolean }) => app.hasPlan)
+        .map((app: { id: string }) => app.id),
+    ).toEqual(["claude-code", "codex"]);
+    // An older program is not told to update for it: no update brings it.
+    const older = await ctx.app.inject({
+      url: "/api/archestra-cli/connect-manifest?platform=windows",
+      headers: { "user-agent": "archestra/0.5.12" },
+    });
+    expect(
+      older.json().apps.find((app: { id: string }) => app.id === "chatgpt"),
+    ).toMatchObject({ hasPlan: false, minProgramVersion: null });
   });
 
   test("lists the Macs it serves the app for: none for a release from before the app", async () => {

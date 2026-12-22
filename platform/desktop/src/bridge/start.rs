@@ -6,9 +6,9 @@
 //! `archestra` in the background ([`crate::background`]), which runs the MCP
 //! bridge: the command in the terminal ends. Like `archestra install`, it
 //! copies the program to `~/.archestra/bin/` and puts it on the `PATH` of
-//! the user ([`crate::shell_path`]) at each start. Nothing starts at login:
-//! `archestra` runs in the background until the user logs out, and the start
-//! at login of an older program goes. See [`super::autostart`] for each OS.
+//! the user ([`crate::shell_path`]) at each start. The agent starts at each
+//! login, and runs the MCP bridge until `archestra bridge stop`. See
+//! [`crate::agent::autostart`] for each OS.
 //!
 //! With `--foreground` the MCP bridge runs in this terminal instead. With
 //! `--background` (the start at login of an older program) this process
@@ -133,6 +133,8 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
         config_path: config_path.clone(),
         open_browser: !args.no_open,
         setup_code: args.setup_code,
+        background: false,
+        home: None,
     }))?;
     info!(config = %config_path.display(), "the config file is ready");
     if let Some((home, target)) = target {
@@ -198,18 +200,14 @@ fn in_the_background(
     {
         warn!(%error, "cannot save the address of Archestra for the updates");
     }
-    // `archestra` in the background follows the contexts when the OS runs
-    // it with the config file of before contexts.
+    // The MCP bridge follows the contexts, unless the person pinned it to
+    // another config file than the one of before contexts.
     let followed = layout::bridge_config_path(home);
-    let entry_config = if of_a_context {
-        followed.as_path()
-    } else {
-        config_path
-    };
-    match super::autostart::start_at(home, entry_config) {
+    let pinned = (!of_a_context && config_path != followed).then_some(config_path);
+    match crate::agent::autostart::start_at(home, pinned) {
         Ok(()) => {
             crate::shell_path::put_the_program_on_the_path(home);
-            println!("{}", super::autostart::started_message());
+            println!("{}", crate::agent::autostart::started_message());
             true
         }
         Err(error) => {
@@ -242,23 +240,23 @@ async fn run_bridge(mut bridge: Bridge, shutdown: Shutdown) -> ExitCode {
 /// program sends its own stdout and stderr there. The stderr lines of the MCP servers go there as well.
 /// Without it the program writes to the stderr it has.
 ///
-/// A log file that grew large is put aside first (`mcp-bridge.log.1`), and
+/// A log file that grew large is put aside first (`agent.log.1`), and
 /// this start begins a new file. On macOS launchd opens the file, so
-/// [`super::autostart::start`] puts it aside before launchd starts the job.
+/// [`crate::agent::autostart::start`] puts it aside before launchd starts the job.
 #[cfg(any(target_os = "linux", windows))]
 pub fn write_output_to_log_file() -> std::io::Result<()> {
     use super::files;
 
     let home = std::env::home_dir()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no home folder"))?;
-    let path = layout::bridge_log_path(&home);
+    let path = layout::agent_log_path(&home);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     // Not while `archestra` in the background runs: it writes to this
     // file, and this process ends at once. Best effort: a file that cannot
     // be put aside is written on.
-    if !matches!(super::instance::is_running(&home), Ok(true)) {
+    if !matches!(crate::agent::instance::is_running(&home), Ok(true)) {
         let _ = files::rotate_log_file(&path, files::MAX_LOG_FILE_LEN);
     }
     let file = std::fs::OpenOptions::new()

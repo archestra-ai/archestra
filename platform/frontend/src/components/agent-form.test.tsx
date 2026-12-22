@@ -509,6 +509,10 @@ vi.mock("@tanstack/react-query", async () => {
   return {
     ...actual,
     useQuery: () => ({ data: [] }),
+    // The runtime's credential dialog saves through mutations; no test here
+    // submits one, and there is no QueryClient to give them.
+    useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   };
 });
 
@@ -1412,6 +1416,13 @@ vi.mock("@/components/ui/select", async () => {
         </span>
       );
     },
+    SelectGroup: ({ children }: { children?: React.ReactNode }) => (
+      <>{children}</>
+    ),
+    SelectLabel: ({ children }: { children?: React.ReactNode }) => (
+      <span>{children}</span>
+    ),
+    SelectSeparator: () => null,
   };
 });
 
@@ -4264,6 +4275,36 @@ describe("AgentForm save payload and failure handling", () => {
       // The instructions are part of this panel now, so one save covers them.
       "systemPrompt",
     ]);
+  });
+
+  it("saves a rename of a copy that kept its source's model but not its key", async () => {
+    // A copy keeps the source's model and drops its key. The rename leaves
+    // that pair alone, so it is not sent and must not hold the save back.
+    const user = userEvent.setup();
+    render(
+      <AgentForm
+        agentType="agent"
+        agent={{
+          ...baseAgent,
+          name: "Copy of Existing Agent",
+          llmApiKeyId: null,
+          modelId: "openai-model",
+        }}
+        sections={["configuration"]}
+      />,
+    );
+
+    const name = await screen.findByDisplayValue("Copy of Existing Agent");
+    await user.clear(name);
+    await user.type(name, "Renamed Copy");
+    const save = screen.getByRole("button", { name: /update/i });
+    expect(save).toBeEnabled();
+    await user.click(save);
+
+    await waitFor(() => expect(updateAgent).toHaveBeenCalled());
+    expect(savedBody().name).toBe("Renamed Copy");
+    expect(savedBody()).not.toHaveProperty("modelId");
+    expect(savedBody()).not.toHaveProperty("llmApiKeyId");
   });
 
   it("blocks saving an existing model that is incompatible with its dedicated runtime", async () => {

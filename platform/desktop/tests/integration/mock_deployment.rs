@@ -35,15 +35,19 @@ struct Inner {
     /// program too, so the path is no route at all (404). Otherwise the
     /// path matches its download route, which refuses the name (400).
     before_the_program: bool,
-    /// The body of each request that started an approval.
+    /// The body of each request that started an approval, with no
+    /// loopback fields (`loopbacks` has them).
     starts: Vec<Value>,
-    /// How many polls answer `pending` before the decision.
-    pending_polls: u32,
-    polls: u32,
-    /// How many polls get 503 first, as from a deployment that restarts.
-    busy_polls: u32,
+    /// The `redirectUri`, `codeChallenge` and `state` of each start.
+    loopbacks: Vec<(String, String, String)>,
+    /// How long the browser takes to come back with the decision.
+    decision_delay: std::time::Duration,
     /// `approved`, `denied` or `expired`.
     decision: String,
+    /// What the token exchange answers instead of the secret.
+    exchange_refusal: Option<StatusCode>,
+    /// The body of each token exchange.
+    exchanges: Vec<Value>,
     /// The apps an approval binds. None: every app of the request.
     bound: Option<Vec<String>>,
     /// The plan of each app.
@@ -66,10 +70,8 @@ struct Inner {
     own_origins: Vec<String>,
     /// The file of the program this deployment serves.
     program: Option<Vec<u8>>,
-    /// The icon files this deployment serves: the one for every surface,
-    /// and the one for dark surfaces.
-    icons: [Option<Vec<u8>>; 2],
-    /// The query of each request for an icon.
+    /// The query of each request for an icon, which a program of before
+    /// asked for: this one asks for none.
     icon_requests: Vec<String>,
     /// The connect runs of the Connect page: what the take of each answers
     /// (the app, or a refusal). A run given once answers 409 after.
@@ -93,6 +95,10 @@ struct Inner {
     /// What the next asks for a fresh plan answer, in order, instead of
     /// the plan. With none left: the plan.
     refresh_answers: std::collections::VecDeque<(StatusCode, String)>,
+    /// How often the program redeemed an approval for the CLI grant.
+    grant_redeems: u32,
+    /// The body of each registration of this device with the grant.
+    device_links: Vec<Value>,
 }
 
 impl Default for Inner {
@@ -107,10 +113,11 @@ impl Default for Inner {
             manifest: None,
             before_the_program: false,
             starts: Vec::new(),
-            pending_polls: 0,
-            polls: 0,
-            busy_polls: 0,
+            loopbacks: Vec::new(),
+            decision_delay: std::time::Duration::ZERO,
             decision: "approved".to_owned(),
+            exchange_refusal: None,
+            exchanges: Vec::new(),
             bound: None,
             plans: BTreeMap::new(),
             redeemed: Vec::new(),
@@ -122,7 +129,6 @@ impl Default for Inner {
             refuses_result_details: false,
             own_origins: Vec::new(),
             program: None,
-            icons: [None, None],
             icon_requests: Vec::new(),
             runs: BTreeMap::new(),
             takes: Vec::new(),
@@ -132,6 +138,8 @@ impl Default for Inner {
             fresh_plans: 0,
             refreshes: Vec::new(),
             refresh_answers: std::collections::VecDeque::new(),
+            grant_redeems: 0,
+            device_links: Vec::new(),
         }
     }
 }
@@ -158,11 +166,13 @@ impl MockDeployment {
             .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/client-connections", post(start))
             .route("/api/client-connections/runs/take", post(take))
-            .route("/api/client-connections/poll", post(poll))
+            .route("/api/client-connections/token", post(token))
             .route("/api/client-connections/plan", post(plan))
             .route("/api/client-connections/reissue", post(reissue))
             .route("/api/client-connections/refresh", post(refresh))
             .route("/api/client-connections/result", post(result))
+            .route("/api/client-connections/grant", post(grant))
+            .route("/api/desktop-devices/grant", post(device_link))
             .route("/v1/health", get(health))
             .route("/v1/connection-instructions", get(instructions))
             .with_state(Arc::clone(&inner));
@@ -249,17 +259,43 @@ impl MockDeployment {
         self.lock().plans.insert(client_id.to_owned(), plan);
     }
 
-    /// What the person decides: `approved`, `denied` or `expired`, after
-    /// this many polls that find no decision yet.
-    pub fn decide(&self, decision: &str, pending_polls: u32) {
-        let mut inner = self.lock();
-        inner.decision = decision.to_owned();
-        inner.pending_polls = pending_polls;
+    /// The plan an approval of the app gives now.
+    pub fn plan(&self, client_id: &str) -> Option<Value> {
+        self.lock().plans.get(client_id).cloned()
     }
 
-    /// The next polls get 503, as from a deployment that restarts.
-    pub fn answer_polls_busy(&self, polls: u32) {
-        self.lock().busy_polls = polls;
+    /// What the person decides in the browser: `approved`, `denied` or
+    /// `expired` (no answer comes, and the request has expired), after
+    /// `steps` short waits.
+    pub fn decide(&self, decision: &str, steps: u32) {
+        let mut inner = self.lock();
+        inner.decision = decision.to_owned();
+        inner.decision_delay = std::time::Duration::from_millis(50) * steps;
+    }
+
+    /// The token exchange answers this status.
+    pub fn refuse_exchange(&self, status: StatusCode) {
+        self.lock().exchange_refusal = Some(status);
+    }
+
+    /// The `redirectUri`, `codeChallenge` and `state` of each start.
+    pub fn loopbacks(&self) -> Vec<(String, String, String)> {
+        self.lock().loopbacks.clone()
+    }
+
+    /// How often the program redeemed an approval for the CLI grant.
+    pub fn grant_redeems(&self) -> u32 {
+        self.lock().grant_redeems
+    }
+
+    /// The body of each registration of this device with the grant.
+    pub fn device_links(&self) -> Vec<Value> {
+        self.lock().device_links.clone()
+    }
+
+    /// The body of each token exchange.
+    pub fn exchanges(&self) -> Vec<Value> {
+        self.lock().exchanges.clone()
     }
 
     /// The approval binds these apps only: the person took the others off.
@@ -281,12 +317,6 @@ impl MockDeployment {
     #[cfg(unix)]
     pub fn serve_program(&self, file: &[u8]) {
         self.lock().program = Some(file.to_vec());
-    }
-
-    /// The deployment serves these files as its icon: the one for every
-    /// surface, and the one for dark surfaces. `None`: 404.
-    pub fn serve_icons(&self, icon: Option<&[u8]>, dark: Option<&[u8]>) {
-        self.lock().icons = [icon.map(<[u8]>::to_vec), dark.map(<[u8]>::to_vec)];
     }
 
     /// The query of each request for an icon, in order.
@@ -377,10 +407,13 @@ fn keeps_setups(inner: &Inner) -> bool {
         .is_some_and(|manifest| manifest["setupRefresh"] == json!(true))
 }
 
-/// The device code of every request of the mock.
+/// The secret of every request of the mock, which the token exchange
+/// gives.
 pub const DEVICE_CODE: &str = "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
-/// The code the person compares.
-pub const USER_CODE: &str = "ABCD-1234";
+/// The program's half of the secret, from the start.
+pub const EXCHANGE_KEY: &str = "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK";
+/// The one-time code the browser brings back.
+pub const AUTH_CODE: &str = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
 /// The approval page.
 pub const APPROVAL_PATH: &str = "/connection/approve?request=r1";
 
@@ -447,13 +480,8 @@ async fn manifest(State(inner): State<Shared>) -> Response {
 
 async fn icon(State(inner): State<Shared>, RawQuery(query): RawQuery) -> Response {
     let mut inner = inner.lock().expect("the mock state");
-    let query = query.unwrap_or_default();
-    inner.icon_requests.push(query.clone());
-    let dark = query == "theme=dark";
-    match &inner.icons[usize::from(dark)] {
-        Some(file) => ([(header::CONTENT_TYPE, "image/x-icon")], file.clone()).into_response(),
-        None => error(StatusCode::NOT_FOUND, "No icon"),
-    }
+    inner.icon_requests.push(query.unwrap_or_default());
+    error(StatusCode::NOT_FOUND, "No icon")
 }
 
 async fn program(State(inner): State<Shared>) -> Response {
@@ -518,7 +546,7 @@ async fn take(State(inner): State<Shared>, Json(body): Json<Value>) -> Response 
     }
 }
 
-async fn start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+async fn start(State(inner): State<Shared>, Json(mut body): Json<Value>) -> Response {
     let mut inner = inner.lock().expect("the mock state");
     // A strict body: a run only after a take gave it, and none at all on a
     // deployment of before.
@@ -528,22 +556,94 @@ async fn start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response
             return error(StatusCode::BAD_REQUEST, "Unknown field in the body: run");
         }
     }
+    let field = |body: &mut Value, name: &str| {
+        body.as_object_mut()
+            .and_then(|fields| fields.remove(name))
+            .and_then(|value| value.as_str().map(str::to_owned))
+    };
+    let (Some(redirect_uri), Some(challenge), Some(state)) = (
+        field(&mut body, "redirectUri"),
+        field(&mut body, "codeChallenge"),
+        field(&mut body, "state"),
+    ) else {
+        return error(StatusCode::BAD_REQUEST, "The loopback fields are missing");
+    };
     // A run that the deployment gave is the page's, which chose the parts:
     // the approval starts from them.
     let from_page = body.get("run").is_some();
     inner.starts.push(body);
-    inner.polls = 0;
+    inner
+        .loopbacks
+        .push((redirect_uri.clone(), challenge, state.clone()));
     inner.used_tickets.clear();
+    // The browser of the person comes back to the program.
+    let back = match inner.decision.as_str() {
+        "approved" => Some(format!("{redirect_uri}?code={AUTH_CODE}&state={state}")),
+        "denied" => Some(format!("{redirect_uri}?error=access_denied&state={state}")),
+        _ => None,
+    };
+    let expires_at = if back.is_some() {
+        "2099-01-01T00:00:00.000Z"
+    } else {
+        "2000-01-01T00:00:00.000Z"
+    };
+    if let Some(back) = back {
+        let delay = inner.decision_delay;
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let _ = reqwest::get(&back).await;
+        });
+    }
     Json(json!({
         "id": "r1",
-        "deviceCode": DEVICE_CODE,
-        "userCode": USER_CODE,
+        "exchangeKey": EXCHANGE_KEY,
         "verificationPath": APPROVAL_PATH,
-        "expiresAt": "2099-01-01T00:00:00.000Z",
-        "interval": 0,
+        "expiresAt": expires_at,
         "fromPage": from_page,
     }))
     .into_response()
+}
+
+/// `POST /api/client-connections/token`: the code, with the verifier of
+/// the challenge of the last start, and the program's half of the secret.
+async fn token(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    let mut inner = inner.lock().expect("the mock state");
+    inner.exchanges.push(body.clone());
+    if let Some(status) = inner.exchange_refusal {
+        return error(status, "Busy");
+    }
+    let challenge = inner
+        .loopbacks
+        .last()
+        .map(|(_, challenge, _)| challenge.clone());
+    let verifier = body["codeVerifier"].as_str().unwrap_or_default();
+    if body["code"] != json!(AUTH_CODE)
+        || body["exchangeKey"] != json!(EXCHANGE_KEY)
+        || challenge.as_deref() != Some(approval_challenge(verifier).as_str())
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "This sign-in expired or was already used.",
+        );
+    }
+    Json(json!({
+        "status": "approved",
+        "deviceCode": DEVICE_CODE,
+        "clients": bound_clients(&inner),
+    }))
+    .into_response()
+}
+
+fn approval_challenge(verifier: &str) -> String {
+    archestra_desktop::loopback::challenge_of(verifier)
+}
+
+/// The apps an approval bound, as the server answers them.
+fn bound_clients(inner: &Inner) -> Vec<Value> {
+    bound_apps(inner)
+        .into_iter()
+        .map(|id| json!({ "clientId": id, "expiresAt": "2099-01-01T00:00:00.000Z" }))
+        .collect()
 }
 
 /// The apps of the last request that the approval binds.
@@ -563,29 +663,6 @@ fn bound_apps(inner: &Inner) -> Vec<String> {
             .collect(),
         None => requested,
     }
-}
-
-async fn poll(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
-    let mut inner = inner.lock().expect("the mock state");
-    if body["deviceCode"] != json!(DEVICE_CODE) {
-        return error(StatusCode::NOT_FOUND, "Unknown request");
-    }
-    if inner.busy_polls > 0 {
-        inner.busy_polls -= 1;
-        return error(StatusCode::SERVICE_UNAVAILABLE, "Starting");
-    }
-    inner.polls += 1;
-    if inner.polls <= inner.pending_polls {
-        return Json(json!({ "status": "pending" })).into_response();
-    }
-    if inner.decision != "approved" {
-        return Json(json!({ "status": inner.decision })).into_response();
-    }
-    let clients: Vec<Value> = bound_apps(&inner)
-        .into_iter()
-        .map(|id| json!({ "clientId": id, "expiresAt": "2099-01-01T00:00:00.000Z" }))
-        .collect();
-    Json(json!({ "status": "approved", "clients": clients })).into_response()
 }
 
 async fn plan(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
@@ -679,4 +756,29 @@ async fn result(State(inner): State<Shared>, Json(body): Json<Value>) -> Respons
     inner.results.push((text("token"), text("outcome")));
     inner.result_bodies.push(body);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `POST /api/client-connections/grant`: a new CLI grant for the approval.
+async fn grant(State(inner): State<Shared>) -> Response {
+    inner.lock().expect("the mock state").grant_redeems += 1;
+    Json(json!({
+        "access_token": "cli_at_mock",
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "expires_at": 4_102_444_800_u64,
+        "refresh_token": "cli_rt_mock",
+        "scope": "connect mcp llm:proxy offline_access",
+        "account": { "email": "ada@example.com", "name": "Ada" },
+    }))
+    .into_response()
+}
+
+/// `POST /api/desktop-devices/grant`: the device of the grant, with no key.
+async fn device_link(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {
+    inner
+        .lock()
+        .expect("the mock state")
+        .device_links
+        .push(body);
+    Json(json!({ "tunnelId": "tunnel_mock" })).into_response()
 }

@@ -64,13 +64,15 @@ An agent or gateway sees resources from its own environment, with two shared-res
 
 | Resource | Available to an agent or gateway |
 | --- | --- |
-| MCP tools and registry entries | Only servers in the same environment. Two environments can each hold a server of the same name, and each agent's calls reach the server in its own environment. |
+| MCP tools and registry entries | Servers in the same environment, plus servers shared with it. Two environments can each hold a server of the same name, and each agent's calls reach the server in its own environment. |
 | Knowledge connectors | Only connectors in the same environment. |
 | Subagents | Only delegation targets in the same environment. |
 | [Skills](/docs/agents/skills) | Skills restricted to that environment, or to no environments. A skill naming a subagent also needs that agent in the same environment. |
 | Built-in servers and skills | Always available, including Archestra's own tools and Playwright. |
 
 These rules apply to both manual assignments and execution. An app created from a chat uses its agent's environment.
+
+To use one MCP server in more environments, pick them under **Advanced → Also available in** on the server. A self-hosted server then runs a copy in each, in that environment's namespace and under its egress policy, and agents reach the copy in their own environment. A remote server must pass each environment's egress policy. Default can't be picked, and the server's name must be free in each environment.
 
 ## Network Egress Policies
 

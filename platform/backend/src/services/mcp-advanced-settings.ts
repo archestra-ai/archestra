@@ -83,6 +83,7 @@ const MCP_RUNTIME_FIELDS = [
   "authDescription",
   "authFields",
   "environmentId",
+  "sharedEnvironmentIds",
   "multitenant",
 ] as const;
 
@@ -134,6 +135,13 @@ function sameRuntimeValue(
     field === "oauthConfig" && value && typeof value === "object"
       ? { ...(value as Record<string, unknown>), name: undefined }
       : value;
+  // The shared environments are a set: the same ones in another order are
+  // no change.
+  if (field === "sharedEnvironmentIds") {
+    const sorted = (value: unknown) =>
+      Array.isArray(value) ? [...new Set(value)].sort() : [];
+    return isDeepStrictEqual(sorted(requested), sorted(current));
+  }
   const normalized = (value: unknown) =>
     JSON.parse(JSON.stringify(comparable(value) ?? null));
   return isDeepStrictEqual(normalized(requested), normalized(current));

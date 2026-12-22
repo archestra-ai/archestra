@@ -33,7 +33,7 @@ ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-17
+ARG OS_PACKAGES_REFRESHED=2026-12-21
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 # Every catalog image is pulled onto a node before its first run, so bytes
@@ -61,7 +61,8 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # DHI's +dhi2 for CVE-2026-119252.
 # The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
 # +dhi1 (CVE-2026-144713, CVE-2026-144714): upgrade every installed binary of
-# those source packages, whichever ones the base carries.
+# those source packages, whichever ones the base carries. The same goes for
+# sqlite3, which the base ships as +dhi8.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl git jq less \
@@ -70,7 +71,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
  && apt-get install -y --no-install-recommends --only-upgrade \
-      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" { print $1 }') \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "sqlite3" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -81,10 +82,14 @@ RUN apt-get update -qq \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
- && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
- && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "sqlite3"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions && grep -q '^sqlite3 ' /tmp/base-versions \
  && while read -r source version; do \
-      case "$source" in perl) floor='5.40.1-6+deb13u1+dhi6' ;; *) floor='1.21.3-5+deb13u2+dhi2' ;; esac; \
+      case "$source" in \
+        perl) floor='5.40.1-6+deb13u1+dhi6' ;; \
+        krb5) floor='1.21.3-5+deb13u2+dhi2' ;; \
+        *) floor='3.46.1-7+deb13u2+dhi9' ;; \
+      esac; \
       dpkg --compare-versions "$version" ge "$floor" || exit 1; \
     done < /tmp/base-versions \
  && rm /tmp/base-versions \
@@ -216,12 +221,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.339 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.347 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.339","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.347","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -244,7 +249,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.174.0 \
+RUN pnpm add --global @openai/codex@0.177.4 \
  && codex --version \
  && rm -rf /home/node/.cache/pnpm \
  && chown -R 1000:1000 /home/node
@@ -287,8 +292,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.6 \
- && hermes_commit=a6d60eda2aa6d0bf59189a79647ca8e35600a141 \
+    hermes_version=1.0.4 \
+ && hermes_commit=3158e0779add50282a6fa69e16e4eb2a26a9a623 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -297,10 +302,10 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  # compromised intermediate certificates. Same python-build-standalone
  # install_only build, a newer release. Digests from its SHA256SUMS.
  && case "${TARGETARCH}" in \
-      amd64) set -- x86_64 3fe0d7c0538eb5d190c34582992d26230532551355cbd789fabc6591621cfc07 ;; \
-      arm64) set -- aarch64 e59f83159984a55e719bb3805a0b2b5b281f645769222218084b78b92eedc07f ;; \
+      amd64) set -- x86_64 f6950575f0de7fd0ef59a93842fbaa104d1261b72c5264e03ca36bd5ffb08b09 ;; \
+      arm64) set -- aarch64 5416bb5c6e1cb853ef869b20773c46a42ae5b89c32b3d5290b2b897d908311b1 ;; \
     esac \
- && set -- "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10+20261110-$1-unknown-linux-gnu-install_only.tar.gz" "$2" \
+ && set -- "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.14.11+20261211-$1-unknown-linux-gnu-install_only.tar.gz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-python.tgz \
  && echo "$2  /tmp/hermes-python.tgz" | sha256sum -c - \
  && mkdir -p /opt/hermes-python \
@@ -326,7 +331,7 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  && mkdir -p /tmp/hermes-pnpm \
  && tar -xzf /tmp/hermes-pnpm.tgz -C /tmp/hermes-pnpm --strip-components=1 \
  && rm /tmp/hermes-pnpm.tgz \
- && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 10); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
+ && /opt/hermes-python/bin/python3 -c 'import sqlite3, sys; assert sys.version_info[:3] >= (3, 14, 11); assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version' \
  && cd /opt/hermes \
  # Upstream's source package uses 0.0.0; stamp the verified release into its metadata.
  && python3 /tmp/agent-image-patches/hermes-release-version.py /opt/hermes "${hermes_version}" \
@@ -380,7 +385,14 @@ USER root
 COPY docker_images/agent/openclaw /opt/agent-openclaw
 # The image pins OpenClaw; skip its startup update checks and notices.
 ENV OPENCLAW_NO_AUTO_UPDATE=1
+# Beam (receiving shared sessions on a Gateway) is off by default and never
+# enabled here. Its native helper, beam-clean, is built with a Go whose stdlib
+# has known vulnerabilities, so the image does not ship it; Beam looks for it
+# only when it is enabled. pnpm's store keeps its own copy of every installed
+# file (node_modules holds hard links to it), so the store goes too.
 RUN pnpm --dir /opt/agent-openclaw install --frozen-lockfile \
+ && rm -r /opt/agent-openclaw/node_modules/openclaw/dist/extensions/beam/native \
+ && rm -rf /usr/local/share/pnpm/store \
  && ln -s /opt/agent-openclaw/node_modules/.bin/openclaw /usr/local/bin/openclaw \
  && openclaw --version \
  && chown -R 1000:1000 /home/node
@@ -412,14 +424,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=731f83e5e21dc619f33e2d40272ba2b82b62e13a282f2ee6ee8119042471161f ;; \
-      arm64) grok_arch=arm64; checksum=a8d52a1adc072998e59a8f600b2cab07deada910b66ecd39f4a02a9e524cdea6 ;; \
+      amd64) grok_arch=x64; checksum=68666c1223f7dc93ee31c853a6442fcc80ef6e86993c30ac082179979121c4ac ;; \
+      arm64) grok_arch=arm64; checksum=e95988ab820424f998b683eb04661427a3f3f251df27e2a5c9248c0f9b7280b5 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.107" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.107.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.113" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.113.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -447,8 +459,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.9.1)" kimi-code.tgz \
- && echo "bfe6d474c064797c9e2e81bed7d3959ad4fc77646c7c9abb147fa088f8bf61b8d5fd8cc07f0b4c1382dd76d0a995d38bf490ba05394576a22f6e87a735699f97  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.10.0)" kimi-code.tgz \
+ && echo "86aa1add20ceea859ec290be2e2d438dd3aeadcc0102910652b7212a8a281c1a58c7157dfb5b249333e3de65cd6711dcaddaba99cfe3b36af693304dd314bb40  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -472,13 +484,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=4e8986fb1155e983b9bee6dab902779b7e10640896d7f10124efb386a27c95e30a9c10b0a95b269f750607f6a757505c553d88bf8da71b17c30c81ffdc065b09 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=2c9d80dc92ad50a80c8db44109df829854e498e27a05245a5732a4127d294802d800a5796a6879d76440b759a8a03c00294454d1e3b09f2b6b0829216bdeda9f ;; \
+      amd64) copilot_arch=x64; copilot_checksum=3ce84545c39775dc9458228462c7526ccc228c803c9f3bd7359f3a88b74cfff601dcefc44b778db6c11ffd41bdad113768cb10b7de240edfc82c50fe205f2115 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=f5fbe6988ae5f5e8a3f823af7490d9fc1bc840395ff2b7bd7248f23fa2282124a55deb700adac151795a4095d1c797f46ffd85102ce5f714257a2b250dd5c399 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.122)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.126)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

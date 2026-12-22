@@ -1,0 +1,32 @@
+[package]
+name = "local-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The Archestra pages served from a person's own computer: one router, one auth layer, the embedded UI, and area modules."
+
+# Unix only: on Windows the crate is empty and the embedding program says the
+# local app is not available there.
+[target.'cfg(unix)'.dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+nocturne-local = { path = "../nocturne-local" }
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["net", "rt", "sync", "fs", "time"] }
+tokio-util = "0.7"
+tracing = "0.1"
+
+[target.'cfg(unix)'.dev-dependencies]
+nocturne-local = { path = "../nocturne-local", features = ["fake-model"] }
+http-body-util = "0.1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[features]
+# Runs with the scripted model of `nocturne-local` (no network, no spend), for the embedding
+# program's end-to-end checks: `ModelAccess::Fake`. Never in a release build.
+fake-model = ["nocturne-local/fake-model"]

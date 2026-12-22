@@ -273,3 +273,15 @@ export function isReportedApiError(error: unknown): boolean {
   // cannot un-mark an error that was reported.
   return error instanceof Error && error.name === "ReportedApiError";
 }
+
+/**
+ * The server's own message for an error it answered, if any; undefined when
+ * the request got no answer (offline, timed out). Lets a load error blame the
+ * connection only when the connection is the problem.
+ */
+export function getServerExplanation(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (getApiErrorType(error) !== undefined) return getApiErrorMessage(error);
+  if (getApiErrorType(cause) !== undefined) return getApiErrorMessage(cause);
+  return undefined;
+}

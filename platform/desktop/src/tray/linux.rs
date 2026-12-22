@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -37,7 +37,6 @@ pub(super) use self::desktop::{follow_here, open_terminal, tell};
 use self::menu::{ITEM_PATH, Item, MENU_PATH, Menu, MenuState, Update};
 use super::actions::{self, After, Runs, Seams};
 use super::badge;
-use super::brand;
 use super::child::ChildProgram;
 use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
@@ -162,7 +161,12 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
-    match show(home) {
+    // The local app: its line opens it. One that does not start greys
+    // its line; the tray icon goes on.
+    crate::local::tray::start(home);
+    let shown = show(home);
+    crate::local::tray::forget();
+    match shown {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -226,14 +230,14 @@ struct Shared {
     menu: Mutex<MenuState>,
     tooltip: Mutex<String>,
     /// The connection that the badge of the icon shows.
-    health: Mutex<Health>,
+    /// The state of the badge, and the faded frame of its pulse.
+    health: Mutex<(Health, bool)>,
     /// The address of the current context, the last time the timer looked.
     base_url: Mutex<Option<String>>,
     /// Wakes the check, at a switch of the context.
     wake: Mutex<mpsc::Sender<()>>,
-    /// The images of the icon, and the brand they are of
-    /// ([`brand::follow`]).
-    pixmaps: Mutex<(u64, Vec<Pixmap>)>,
+    /// The images of the icon, in each size that a panel asks for.
+    pixmaps: Vec<Pixmap>,
     /// The menu of this desktop shows the logos of the apps
     /// ([`freedesktop::shows_logos`]).
     logos: bool,
@@ -245,10 +249,6 @@ struct Shared {
 }
 
 impl Shared {
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     fn tooltip(&self) -> String {
         lock(&self.tooltip).clone()
     }
@@ -309,13 +309,12 @@ impl Shared {
 
     /// The pixmaps of the icon with the badge of the connection.
     fn icon(&self) -> Vec<Pixmap> {
-        let health = *lock(&self.health);
-        lock(&self.pixmaps)
-            .1
+        let (health, faded) = *lock(&self.health);
+        self.pixmaps
             .iter()
             .map(|image| Pixmap {
                 size: image.size,
-                argb: badge::badged_argb(&image.argb, image.size as usize, health),
+                argb: badge::badged_argb(&image.argb, image.size as usize, health, faded),
             })
             .collect()
     }
@@ -325,9 +324,18 @@ impl Shared {
     /// the menu). What changed: the tooltip, the badge.
     fn refresh_face(&self) -> (bool, bool) {
         let check = lock(&self.check).clone();
-        let leaving = self.runs.leaving();
-        let Face { tooltip, health } =
-            snapshot::face(&self.home, check.as_ref(), leaving.as_deref());
+        let host_run = self.runs.host();
+        let Face {
+            tooltip,
+            health,
+            faded,
+        } = snapshot::face(
+            &self.home,
+            check.as_ref(),
+            host_run
+                .as_ref()
+                .map(|(base_url, run)| (base_url.as_str(), *run)),
+        );
         let base_url = current_base_url(&self.home);
         {
             let mut known = lock(&self.base_url);
@@ -336,16 +344,7 @@ impl Shared {
                 let _ = lock(&self.wake).send(());
             }
         }
-        let badge = std::mem::replace(&mut *lock(&self.health), health) != health;
-        // Another deployment, or another name or icon of this one: the
-        // icon and the entries of the desktop app follow.
-        let revision = brand::follow(&self.home);
-        let rebranded = lock(&self.pixmaps).0 != revision;
-        if rebranded {
-            *lock(&self.pixmaps) = (revision, desktop::icon_pixmaps(&self.home));
-            super::list_among_the_apps(&self.home);
-        }
-        let badge = badge || rebranded;
+        let badge = std::mem::replace(&mut *lock(&self.health), (health, faded)) != (health, faded);
         let mut shown = lock(&self.tooltip);
         if *shown == tooltip {
             return (false, badge);
@@ -420,10 +419,10 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
             named: HashSet::new(),
         }),
         tooltip: Mutex::new(String::new()),
-        health: Mutex::new(Health::NotConnected),
+        health: Mutex::new((Health::NotConnected, false)),
         base_url: Mutex::new(current_base_url(home)),
         wake: Mutex::new(wake),
-        pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
+        pixmaps: freedesktop::pixmaps(PIXMAPS).unwrap_or_default(),
         logos,
         sessions,
         auto: actions::AutoConnect::default(),
@@ -468,13 +467,17 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
-    super::dreamer_watch::start(home, move || {
+    super::nocturne_watch::start(home, move || {
         let _ = lock(&proposals.wake).send(());
     });
     info!("the tray icon runs");
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The beat of a pulse: the next frame of the badge and of the menu,
+    // while a run that the menu shows is in work. Nothing pulses otherwise.
+    let mut beat = tokio::time::interval(super::pulse::BEAT);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             event = inbox.recv() => {
@@ -484,6 +487,7 @@ async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -
                 }
             }
             _ = timer.tick() => refresh(&shared, &conn).await,
+            _ = beat.tick(), if shared.runs.busy() => refresh(&shared, &conn).await,
             owner = next(&mut watcher) => match owner {
                 // The panel started again: the item goes to its new watcher.
                 Some(Ok(message)) => {
@@ -522,11 +526,14 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
         Event::Click(id) => match shared.action_of(id) {
             Some(Action::Quit) => return false,
             Some(action) => {
-                let keeps_open = action.keeps_menu_open();
+                // Only a switch: no desktop opens the menu of the icon
+                // itself on request, so the click on a host leaves it
+                // closed ([`open_again`]).
+                let opens_again = action.turns_mark();
                 work(shared, move |seams| actions::perform(&action, seams));
                 // A run that began shows in the menu.
                 shared.changed();
-                if keeps_open {
+                if opens_again {
                     open_again(shared, conn, id).await;
                 }
             }
@@ -549,12 +556,20 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
     true
 }
 
-/// A switch turned ([`Action::keeps_menu_open`]): the desktop closed the
-/// menu at the click, as every desktop does, and is asked to open the menu
-/// that holds the switch again (`ItemActivationRequested`). A desktop that
-/// does not take the request leaves it closed.
+/// A switch turned ([`Action::turns_mark`]). The desktop draws the
+/// menu and closes it at every click: this program cannot keep it open. It
+/// asks the desktop to open the submenu that holds the switch again
+/// (`ItemActivationRequested`). The panels that draw the menu with
+/// libdbusmenu-gtk take the request; GNOME Shell and KDE Plasma do not,
+/// and leave the menu closed. No desktop opens the menu of the icon itself
+/// on request: a line of that menu (a host) asks for nothing.
 async fn open_again(shared: &Shared, conn: &Connection, id: i32) {
-    let Some(parent) = shared.menu().tree.parent_of(id) else {
+    let Some(parent) = shared
+        .menu()
+        .tree
+        .parent_of(id)
+        .filter(|parent| *parent != freedesktop::ROOT)
+    else {
         return;
     };
     if let Ok(emitter) = SignalEmitter::new(conn, MENU_PATH)
@@ -652,64 +667,79 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
-/// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]), or installs the update
-/// that the check found ([`actions::update_due`]). The badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
+/// after each check keeps `archestra` in the background, the updater,
+/// running and starts again from a program that an update installed
+/// meanwhile ([`super::follow_updates`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            // A new app on this computer, signed in: it connects on its own.
-            if let Some(due) =
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
+            shared.runs.note_check(check.as_ref());
+            // A computer connected and signed in before a connect linked
+            // the MCP bridge: it links itself with the sign-in. First, so
+            // that an app that waits for its connect does not hold it back;
+            // it waits between its tries, and the connect comes then.
+            if let Some(due) = super::auto_link_due(
+                &shared.home,
+                check.as_ref(),
+                shared.runs.quiet(),
+                &shared.auto,
+            ) {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_link_bridge(
+                        &due,
+                        &worker.auto,
+                        seams,
+                        &crate::contexts::OsBridge,
+                    );
+                    After::Nothing
+                });
+            } else if let Some(due) =
                 super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
             {
+                // A new app on this computer, signed in: it connects on its
+                // own.
                 let worker = Arc::clone(&shared);
                 work(&shared, move |seams| {
                     actions::auto_connect(&due, &worker.auto, seams);
                     After::Nothing
                 });
             }
-            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
-            // An update installed another program while the tray icon ran:
-            // it starts again from it once the tray icon is ready (no run,
-            // dialog or open menu holds it).
-            let ready = shared.runs.quiet();
-            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
-            // Else the program that the check found is installed now, by
-            // itself: the menu has no line that updates.
-            let update = !restarting
-                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
-            shared.runs.note_pending(
-                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
-            );
+            let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
             *lock(&shared.check) = check;
             if restarting {
                 let _ = shared.events.send(Event::Restart);
-            } else if update {
-                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
             shared.changed();
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
                     asked_apps = None;
+                    woke = true;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
+                super::Waited::Ended => return,
             }
         }
     });
@@ -723,9 +753,12 @@ fn current_base_url(home: &Path) -> Option<String> {
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
+    // Counted before the thread starts: the check that dispatched it sees
+    // it at once, and no restart or update comes in between.
+    shared.runs.reserve();
     std::thread::spawn(move || {
         // The restart after an update waits for it ([`Runs::quiet`]).
-        let _working = shared.runs.work();
+        let _working = shared.runs.adopt();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let seams = Seams {
@@ -763,7 +796,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
 /// `true`: it started, and this one ends; the new one waits for its lock.
 fn restart(shared: &Arc<Shared>) -> bool {
     let arguments = ["tray", "--foreground", "--after-update"].map(std::ffi::OsString::from);
-    match crate::bridge::autostart::spawn_detached(
+    match crate::agent::autostart::spawn_detached(
         &super::program_to_start(&shared.home),
         &arguments,
     ) {

@@ -16,7 +16,7 @@ FROM dhi.io/python:3.14.11-0-debian13-dev@sha256:09f6e5caa33cbe3f56085362fe1bc3d
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-17
+ARG OS_PACKAGES_REFRESHED=2026-12-21
 COPY --from=uv-bin /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=uv-bin /usr/local/bin/uvx /usr/local/bin/uvx
 RUN ln -s /usr/bin/python3 /usr/local/bin/python3
@@ -36,14 +36,14 @@ RUN ln -s /usr/bin/python3 /usr/local/bin/python3
 # Upgrade inherited apt packages too; CVE-2026-109518 is fixed in 3.0.4.
 # The base ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129), krb5 +dhi1
 # (CVE-2026-144713, CVE-2026-144714) and git's liberror-perl +dhi1
-# (CVE-2026-119252): upgrade every installed binary of those source packages,
-# and the floors fail the build without DHI's fixed builds.
+# (CVE-2026-119252), and sqlite3 +dhi8: upgrade every installed binary of those
+# source packages, and the floors fail the build without DHI's fixed builds.
 RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       apt libapt-pkg7.0 bash coreutils curl git jq ca-certificates build-essential nodejs npm libbrotli1 zlib1g libc6 libc-bin gzip unzip zip \
       libssl3t64 openssl openssl-provider-legacy \
  && apt-get install -y --no-install-recommends --only-upgrade \
-      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "liberror-perl" { print $1 }') \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "liberror-perl" || $2 == "sqlite3" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.0.4 || exit 1; \
     done \
@@ -55,12 +55,13 @@ RUN apt-get update -qq \
  && for package in libssl3t64 openssl openssl-provider-legacy; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 3.5.10-1~deb13u1+dhi0 || exit 1; \
     done \
- && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "liberror-perl"' | sort -u > /tmp/base-versions \
- && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "liberror-perl" || $1 == "sqlite3"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions && grep -q '^sqlite3 ' /tmp/base-versions \
  && while read -r source version; do \
       case "$source" in \
         perl) floor='5.40.1-6+deb13u1+dhi6' ;; \
         krb5) floor='1.21.3-5+deb13u2+dhi2' ;; \
+        sqlite3) floor='3.46.1-7+deb13u2+dhi9' ;; \
         *) floor='0.17030-1+deb13u0+dhi2' ;; \
       esac; \
       dpkg --compare-versions "$version" ge "$floor" || exit 1; \

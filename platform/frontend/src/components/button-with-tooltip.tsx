@@ -15,7 +15,7 @@ export function ButtonWithTooltip({
   disabledText,
   ...props
 }: ButtonWithTooltipProps) {
-  if (props.disabled) {
+  if (props.disabled && disabledText) {
     return (
       <TooltipProvider>
         <Tooltip>

@@ -58,6 +58,7 @@ export type ScheduleTrigger = {
     agentType: string | null;
     usesRuntime?: boolean;
   } | null;
+  labels?: archestraApiTypes.GetScheduleTriggerResponses["200"]["labels"];
 };
 
 export type ScheduleTriggerRun = {

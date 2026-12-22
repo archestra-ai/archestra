@@ -26,6 +26,7 @@ import {
   normalizeTimezone,
 } from "@/utils/schedule-trigger";
 import { escapeLikePattern } from "@/utils/sql-search";
+import { ScheduleTriggerLabelModel } from "./entity-labels";
 import { ownerColumnValues } from "./principal-owner";
 import { belongsToLiveProject } from "./project";
 
@@ -120,7 +121,14 @@ class ScheduleTriggerModel {
       query = query.offset(params.offset);
     }
 
-    return await query;
+    const triggers = await query;
+    const labels = await ScheduleTriggerLabelModel.getLabelsForMany(
+      triggers.map((trigger) => trigger.id),
+    );
+    return triggers.map((trigger) => ({
+      ...trigger,
+      labels: labels.get(trigger.id) ?? [],
+    }));
   }
 
   static async findById(id: string): Promise<ScheduleTrigger | null> {
@@ -144,7 +152,11 @@ class ScheduleTriggerModel {
       )
       .where(eq(schema.scheduleTriggersTable.id, id));
 
-    return trigger ?? null;
+    if (!trigger) return null;
+    return {
+      ...trigger,
+      labels: await ScheduleTriggerLabelModel.getLabelsFor(trigger.id),
+    };
   }
 
   static async create(
@@ -221,6 +233,22 @@ class ScheduleTriggerModel {
     }
 
     return await ScheduleTriggerModel.findById(updated.id);
+  }
+
+  /** Ids of the schedules a project holds or an agent runs, deleted ones included. */
+  static async findIdsBy(
+    params: { projectId: string } | { agentId: string },
+  ): Promise<string[]> {
+    const table = schema.scheduleTriggersTable;
+    const rows = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        "projectId" in params
+          ? eq(table.projectId, params.projectId)
+          : eq(table.agentId, params.agentId),
+      );
+    return rows.map((row) => row.id);
   }
 
   static async delete(id: string): Promise<boolean> {

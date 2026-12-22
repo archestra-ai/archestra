@@ -1,6 +1,9 @@
 "use client";
 
 import { type ReactNode, useRef, useState } from "react";
+import { AdvancedLabelsSection } from "@/components/advanced-labels-section";
+import { AdvancedSection } from "@/components/advanced-section";
+import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
 import { AgentSelector } from "@/components/agent-selector";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
@@ -57,7 +60,7 @@ export function ScheduleDialog({
   submitLabel?: string;
   initialValues?: ScheduleDialogDefaults;
   fixedAgent?: { id: string; name: string };
-  /** Caller-owned project selection; omitted in an existing project. */
+  /** Caller-owned project selection, shown under Advanced; omitted in an existing project. */
   projectField?: ReactNode;
   /** Resolves or creates the destination only when the form is submitted. */
   resolveProjectId?: () => Promise<string>;
@@ -94,6 +97,11 @@ export function ScheduleDialog({
         },
   );
 
+  const [labels, setLabels] = useState<ProfileLabel[]>(
+    () => schedule?.labels?.map(({ key, value }) => ({ key, value })) ?? [],
+  );
+  const labelsRef = useRef<ProfileLabelsRef>(null);
+
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -129,6 +137,7 @@ export function ScheduleDialog({
         messageTemplate: form.messageTemplate.trim(),
         cronExpression: form.cronExpression.trim(),
         timezone: form.timezone.trim(),
+        labels: labelsRef.current?.saveUnsavedLabel() ?? labels,
         ...agentFields,
       };
       let result: ScheduleTrigger | null;
@@ -301,7 +310,17 @@ export function ScheduleDialog({
           />
         </div>
       )}
-      {projectField}
+      {/* One Advanced holds the caller's project choice and the labels. */}
+      <AdvancedSection keepMounted defaultOpen={labels.length > 0}>
+        <div className="space-y-4">
+          {projectField}
+          <AdvancedLabelsSection
+            ref={labelsRef}
+            labels={labels}
+            onLabelsChange={setLabels}
+          />
+        </div>
+      </AdvancedSection>
     </StandardFormDialog>
   );
 }

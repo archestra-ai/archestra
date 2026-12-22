@@ -12,12 +12,7 @@ import type {
   SetupScriptProxySection,
   SetupScriptSkillsSection,
 } from "../types";
-import {
-  buildClaudeDesktopPlan,
-  SKILLS_NEED_PROXY,
-  THIRD_PARTY_MODE_NOTE,
-  TOOLS_NEED_SIGN_IN,
-} from "./claude-desktop";
+import { buildClaudeDesktopPlan } from "./claude-desktop";
 
 const ORIGIN = "https://archestra.example.com";
 
@@ -112,8 +107,8 @@ describe("buildClaudeDesktopPlan", () => {
       name: "Archestra Desktop",
     });
     // Said only while the LLM proxy is on: a step, not a note of the ending.
-    expect(step(built, "claude-desktop.proxy.note", "note").text).toBe(
-      THIRD_PARTY_MODE_NOTE,
+    expect(step(built, "claude-desktop.proxy.note", "note").text).toContain(
+      "third-party mode",
     );
     expect(built.ending.notes.join(" ")).not.toContain("third-party mode");
   });
@@ -245,7 +240,7 @@ describe("buildClaudeDesktopPlan", () => {
       part: "skills",
       level: "warn",
       byHand: true,
-      text: SKILLS_NEED_PROXY,
+      text: expect.stringContaining("Turn the LLM proxy on"),
     });
     expect(
       built.steps.some((s) => s.type === "claudeDesktopMarketplace"),
@@ -258,7 +253,7 @@ describe("buildClaudeDesktopPlan", () => {
       part: "tools",
       level: "warn",
       byHand: true,
-      text: TOOLS_NEED_SIGN_IN,
+      text: expect.stringContaining("archestra login"),
     });
     expect(
       built.steps.some((s) => s.type === "claudeDesktopLocalGateway"),

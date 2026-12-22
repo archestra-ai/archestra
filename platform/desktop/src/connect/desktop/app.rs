@@ -56,26 +56,64 @@ mod system {
     /// The main program of the app, as the path of a process ends.
     const PROGRAM: &str = "/Claude.app/Contents/MacOS/Claude";
 
-    /// A process of this user runs the app's program. `ps` reads the
-    /// processes as they are now, which AppKit does only on a main run
-    /// loop. It is asked for the program file of each process, not for its
-    /// arguments: a shell, an editor or a search that only names the app is
-    /// not the app, and Claude Code (`claude`) is another program.
+    /// A process of this user runs the app's program. The system is asked
+    /// for the processes as they are now, which AppKit knows only on a main
+    /// run loop, and for the program file of each, not for its arguments: a
+    /// shell, an editor or a search that only names the app is not the app,
+    /// and Claude Code (`claude`) is another program.
     pub(super) fn is_running(_: &Location<'_>) -> bool {
-        Command::new("/bin/ps")
-            .args(["-x", "-o", "comm="])
-            .env_clear()
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .is_ok_and(|listed| runs_the_app(&String::from_utf8_lossy(&listed.stdout)))
+        runs_the_app(&programs_of_this_user())
     }
 
-    /// One of the program files that `ps` listed is the app's.
-    pub(super) fn runs_the_app(programs: &str) -> bool {
-        programs
-            .lines()
-            .any(|program| program.trim_end().ends_with(PROGRAM))
+    /// One of the program files is the app's.
+    pub(super) fn runs_the_app(programs: &[String]) -> bool {
+        programs.iter().any(|program| program.ends_with(PROGRAM))
+    }
+
+    /// The program file of each process of this user, as the system has
+    /// them now (`libproc`). A process that ends meanwhile, or whose file
+    /// the system does not tell, is left out.
+    pub(super) fn programs_of_this_user() -> Vec<String> {
+        // SAFETY: with no buffer the call only counts the processes.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        // Room for the processes that start between the two calls.
+        let room = usize::try_from(count).unwrap_or(0) + 256;
+        let mut pids: Vec<libc::pid_t> = vec![0; room];
+        let Ok(bytes) = libc::c_int::try_from(room * size_of::<libc::pid_t>()) else {
+            return Vec::new();
+        };
+        // SAFETY: the buffer is `bytes` long and lives for the call, which
+        // writes at most that much and returns how many ids it wrote.
+        let listed = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(listed).unwrap_or(0).min(room));
+        // SAFETY: getuid only asks the OS.
+        let user = unsafe { libc::getuid() };
+        pids.into_iter()
+            .filter(|pid| *pid > 0)
+            .filter_map(|pid| program_of(pid, user))
+            .collect()
+    }
+
+    /// The program file of the process `pid`, when it is one of `user`.
+    fn program_of(pid: libc::pid_t, user: libc::uid_t) -> Option<String> {
+        // SAFETY: a struct of integers and byte arrays: all zeros is a value.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = libc::c_int::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is `size` long and lives for the call, which writes
+        // at most that much.
+        let read = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        if read != size || info.pbi_uid != user {
+            return None;
+        }
+        let mut path = [0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let room = u32::try_from(path.len()).ok()?;
+        // SAFETY: `path` is `room` long and lives for the call, which writes
+        // at most that much and returns the length of what it wrote.
+        let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), room) };
+        let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
+        Some(String::from_utf8_lossy(path.get(..length)?).into_owned())
     }
 
     pub(super) fn quit(at: &Location<'_>) -> Result<(), String> {
@@ -296,23 +334,47 @@ pub(super) fn open(at: &Location<'_>, front: bool) -> Result<(), String> {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::system::runs_the_app;
+    use super::system::{programs_of_this_user, runs_the_app};
+
+    fn programs(files: &[&str]) -> Vec<String> {
+        files.iter().map(|file| (*file).to_owned()).collect()
+    }
 
     #[test]
     fn only_a_process_of_the_apps_own_program_counts_as_the_app() {
-        assert!(runs_the_app(
-            "/sbin/launchd\n/Applications/Claude.app/Contents/MacOS/Claude\n/bin/zsh\n"
-        ));
-        assert!(runs_the_app(
-            "/Users/ada/Applications/Claude.app/Contents/MacOS/Claude\n"
-        ));
+        assert!(runs_the_app(&programs(&[
+            "/sbin/launchd",
+            "/Applications/Claude.app/Contents/MacOS/Claude",
+            "/bin/zsh",
+        ])));
+        assert!(runs_the_app(&programs(&[
+            "/Users/ada/Applications/Claude.app/Contents/MacOS/Claude"
+        ])));
         // Its helpers, Claude Code and a program that is only named so.
-        assert!(!runs_the_app(
-            "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper\n\
-             /Users/ada/Library/Application Support/Claude-3p/claude-code/2.1.354/claude.app/Contents/MacOS/claude\n\
-             /Applications/Claude.app/Contents/Helpers/disclaimer\n\
-             /bin/zsh\n"
-        ));
-        assert!(!runs_the_app(""));
+        assert!(!runs_the_app(&programs(&[
+            "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper",
+            "/Users/ada/Library/Application Support/Claude-3p/claude-code/2.1.354/claude.app/Contents/MacOS/claude",
+            "/Applications/Claude.app/Contents/Helpers/disclaimer",
+            "/bin/zsh",
+        ])));
+        assert!(!runs_the_app(&[]));
+    }
+
+    /// The system tells the program files of this user's processes with no
+    /// other program's help: the test's own is among them.
+    #[test]
+    fn the_processes_of_this_user_are_read_from_the_system() {
+        let this = std::env::current_exe()
+            .and_then(std::fs::canonicalize)
+            .expect("the test's program");
+        let listed = programs_of_this_user();
+        assert!(
+            listed
+                .iter()
+                .any(|program| std::fs::canonicalize(program).is_ok_and(|file| file == this)),
+            "{} is not among {} programs",
+            this.display(),
+            listed.len()
+        );
     }
 }

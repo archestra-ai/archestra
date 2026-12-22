@@ -236,11 +236,11 @@ function standardSteps(
 }
 
 /** Said in place of the tools, where nothing can sign Desktop in to them. */
-export const TOOLS_NEED_SIGN_IN =
+const TOOLS_NEED_SIGN_IN =
   "Without the LLM proxy, Claude Desktop takes these tools only through archestra's sign-in on this computer. Run `archestra login`, or turn the LLM proxy on.";
 
 /** Said in place of the skills and plugins, with the LLM proxy off. */
-export const SKILLS_NEED_PROXY =
+const SKILLS_NEED_PROXY =
   "Claude Desktop takes an organization's skills and plugins only together with the LLM proxy. Turn the LLM proxy on to get them in Claude Desktop.";
 
 const CLAUDE_CODE_SETTINGS: ConnectPathRef = {
@@ -340,7 +340,7 @@ function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {
 }
 
 /** Said with the LLM proxy: what changes in Desktop, and the way back. */
-export const THIRD_PARTY_MODE_NOTE =
+const THIRD_PARTY_MODE_NOTE =
   "Claude Desktop now runs in third-party mode, which keeps a conversation history of its own. Settings, then Import, copies your Claude.ai conversations into it. To go back, choose the Anthropic sign-in on Desktop's sign-in screen.";
 
 /**

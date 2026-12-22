@@ -333,3 +333,75 @@ export const TeamEntityLabelModel = createEntityLabelModel({
       eq(schema.teamsTable.organizationId, organizationId),
   },
 });
+
+// Runtime credential definitions, keyed by the definition id (routes use its key).
+export const CredentialDefinitionLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.credentialDefinitionLabelsTable,
+    keyId: schema.credentialDefinitionLabelsTable.keyId,
+    valueId: schema.credentialDefinitionLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.credentialDefinitionLabelsTable.credentialDefinitionId,
+  ownerIdKey: "credentialDefinitionId",
+  owner: {
+    table: schema.runtimeCredentialDefinitionsTable,
+    idColumn: schema.runtimeCredentialDefinitionsTable.id,
+    organizationScope: (organizationId) =>
+      eq(
+        schema.runtimeCredentialDefinitionsTable.organizationId,
+        organizationId,
+      ),
+  },
+});
+
+// Custom roles only: predefined roles are not rows.
+export const OrganizationRoleLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.organizationRoleLabelsTable,
+    keyId: schema.organizationRoleLabelsTable.keyId,
+    valueId: schema.organizationRoleLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.organizationRoleLabelsTable.roleId,
+  ownerIdKey: "roleId",
+  owner: {
+    table: schema.organizationRolesTable,
+    idColumn: schema.organizationRolesTable.id,
+    organizationScope: (organizationId) =>
+      eq(schema.organizationRolesTable.organizationId, organizationId),
+  },
+});
+
+// Schedule triggers.
+export const ScheduleTriggerLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.scheduleTriggerLabelsTable,
+    keyId: schema.scheduleTriggerLabelsTable.keyId,
+    valueId: schema.scheduleTriggerLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.scheduleTriggerLabelsTable.scheduleTriggerId,
+  ownerIdKey: "scheduleTriggerId",
+  owner: {
+    table: schema.scheduleTriggersTable,
+    idColumn: schema.scheduleTriggersTable.id,
+    organizationScope: (organizationId) =>
+      eq(schema.scheduleTriggersTable.organizationId, organizationId),
+  },
+});
+
+// An agent's Slack bot. The bot has no row of its own, so its labels are keyed
+// by the agent; whoever deletes the bot clears them (`syncLabels(agentId, [])`).
+export const SlackAgentBotLabelModel = createEntityLabelModel({
+  junction: {
+    table: schema.slackAgentBotLabelsTable,
+    keyId: schema.slackAgentBotLabelsTable.keyId,
+    valueId: schema.slackAgentBotLabelsTable.valueId,
+  },
+  ownerIdColumn: schema.slackAgentBotLabelsTable.agentId,
+  ownerIdKey: "agentId",
+  owner: {
+    table: schema.agentsTable,
+    idColumn: schema.agentsTable.id,
+    organizationScope: (organizationId) =>
+      eq(schema.agentsTable.organizationId, organizationId),
+  },
+});

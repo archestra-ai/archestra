@@ -582,13 +582,13 @@ describe("proposals up for review, and what their labels feed back", () => {
       ).toEqual([superseded, carried]);
     });
 
-    test("by the review score where there is one, a score of 0 included, else by the weight", async () => {
+    test("by the review score, a score of 0 included, then those without one by the weight", async () => {
       await sendSessions();
       const runId = await run();
       const scored = (reviewScore: number) => ({
         provider: "jev" as const,
         model: "jev-1.16.0",
-        spec_version: "nocturne-score/1",
+        spec_version: "nocturne-score/2",
         review_score: reviewScore,
         actionable_quality: 0.5,
         distribution: [0, 0.25, 0.5, 0.25, 0],
@@ -630,11 +630,11 @@ describe("proposals up for review, and what their labels feed back", () => {
       }>;
       expect(listed.map(({ id }) => id)).toEqual([
         scoredHigh,
-        unscored,
         scoredZero,
+        unscored,
       ]);
       expect(listed[0].body.decision_score).toEqual(scored(2));
-      expect(listed[1].body).not.toHaveProperty("decision_score");
+      expect(listed[2].body).not.toHaveProperty("decision_score");
     });
   });
 

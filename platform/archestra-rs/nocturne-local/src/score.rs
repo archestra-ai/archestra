@@ -59,7 +59,6 @@ async fn score_one(
     settle_score(ScoreSettle {
         provider: client.provider(),
         model: client.model().to_owned(),
-        weight: routed.weight.value(),
         cost: cost_of(&answered),
         answers: answered.answers,
     })

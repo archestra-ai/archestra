@@ -9438,7 +9438,7 @@ describe("rendering runtime text for this client", () => {
     },
   );
 
-  test("a denied Drive read tells an unconnected user to reconnect; a denied write does not", async ({
+  test("a denied Drive read or checked write tells an unconnected user to reconnect; a blocked write does not", async ({
     makeOrganization,
     makeAdmin,
     makeMember,
@@ -9487,7 +9487,7 @@ describe("rendering runtime text for this client", () => {
     const evaluateToolCalls = vi
       .spyOn(appaService, "evaluateToolCalls")
       .mockImplementation(async () =>
-        ["read", "write"].map(() => ({
+        ["read", "copy", "trash"].map(() => ({
           kind: "deny" as const,
           feedback: "[appa] Blocked: no way to unblock it here.",
           recorded: true as const,
@@ -9498,21 +9498,24 @@ describe("rendering runtime text for this client", () => {
       await plugin.onSessionInit(context);
       const outcome = await plugin.onToolCalls({
         ...context,
-        toolCalls: ["read_file_content", "copy_file"].map((name) => ({
-          id: name,
-          name: `mcp__archestra__drive_prod__${name}`,
-          arguments: { fileId: "F" },
-        })),
+        toolCalls: ["read_file_content", "copy_file", "trash_file"].map(
+          (name) => ({
+            id: name,
+            name: `mcp__archestra__drive_prod__${name}`,
+            arguments: { fileId: "F" },
+          }),
+        ),
       });
       if (outcome?.decision !== "allow") throw new Error("expected notices");
-      const [read, write] = outcome.toolCalls.map(
+      const [read, copy, trash] = outcome.toolCalls.map(
         (call) => JSON.parse(String(call.arguments)).ruling as string,
       );
       expect(read).toContain("no verified Google Drive connection");
+      expect(copy).toContain("no verified Google Drive connection");
       expect(read).toContain(
         "If your account is already connected there, uninstall it.",
       );
-      expect(write).not.toContain("Google Drive connection");
+      expect(trash).not.toContain("Google Drive connection");
     } finally {
       evaluateToolCalls.mockRestore();
     }

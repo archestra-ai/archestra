@@ -15,8 +15,21 @@ import { secretManager } from "@/secrets-manager";
 import { ApiError, type InternalMcpCatalog } from "@/types";
 import type { BatteryInstall } from "@/types/openappa-batteries";
 import { scopedSessionId } from "./actor";
-import { DRIVE_ACCOUNT, WORKSPACE_BATTERY } from "./battery-target";
+import {
+  DRIVE_ACCOUNT,
+  DRIVE_READERS,
+  WORKSPACE_BATTERY,
+} from "./battery-target";
 import { DRIVE_SCOPES, requireDriveCatalog } from "./drive-catalog";
+import {
+  createPrivately,
+  type DriveAnswer,
+  driveReceipt,
+  driveReach,
+  recheckReach,
+  rememberReach,
+  writeAnnotation,
+} from "./google-drive-writes";
 import {
   verifyDriveAccount,
   workspaceAudience,
@@ -92,6 +105,7 @@ export async function consultWorkspace(params: {
   externalName: string;
   request: string;
   principal?: string;
+  refreshGrant?: RefreshDriveGrant;
 }): Promise<HelperConsultOutcome> {
   try {
     const install = await workspaceInstall(params.organizationId);
@@ -102,21 +116,27 @@ export async function consultWorkspace(params: {
       const answer = await workspaceAudience(install, request);
       return { kind: "answered", answer: { version: 1, answer } };
     }
-    if (params.externalName !== DRIVE_ACCOUNT) return { kind: "not_found" };
+    const check = DriveCheck.safeParse(params.externalName);
+    if (!check.success) return { kind: "not_found" };
     const {
+      name,
       artifact: { args },
     } = Annotation.parse(request);
-    const { prefix, reads } = await requireDriveCatalog(
+    if (name !== check.data) return { kind: "not_found" };
+    const { prefix, rules } = await requireDriveCatalog(
       install.organizationId,
       install.catalogId,
     );
     const namespace = `mcp/${prefix}/`;
-    const read = args.name.startsWith(namespace)
-      ? reads.get(args.name.slice(namespace.length))
-      : undefined;
+    const tool = args.name.startsWith(namespace)
+      ? args.name.slice(namespace.length)
+      : "";
+    const rule = rules.get(tool);
     const principal = z.email().safeParse(params.principal);
     const member =
-      principal.success && read?.args.safeParse(args.arguments).success
+      principal.success &&
+      rule?.annotator === name &&
+      rule.args.safeParse(args.arguments).success
         ? await MemberModel.findByIdOrEmail(
             principal.data,
             install.organizationId,
@@ -128,12 +148,32 @@ export async function consultWorkspace(params: {
       member &&
       member.email === params.principal &&
       (await personalGrant(install, member));
+    if (name === DRIVE_READERS && member && grant) {
+      const { accessToken } = await freshGrant(
+        install,
+        member,
+        grant,
+        params.refreshGrant,
+      );
+      const write = {
+        install,
+        email: member.email,
+        tool,
+        args: args.arguments,
+      };
+      const reach = await driveReach({ ...write, accessToken });
+      await rememberReach(write, reach);
+      return {
+        kind: "answered",
+        answer: { version: 1, answer: writeAnnotation(reach) },
+      };
+    }
     return {
       kind: "answered",
       answer: {
         version: 1,
         answer: {
-          delta: { audience: ["self"] },
+          delta: name === DRIVE_ACCOUNT ? { audience: ["self"] } : {},
           requires: { history: [], attention: grant ? [] : ["blocked"] },
           emits: [],
         },
@@ -149,7 +189,7 @@ export async function consultWorkspace(params: {
 }
 
 /**
- * What the host adds to a denied Drive read when the caller has no verified
+ * What the host adds to a denied Drive call when the caller has no verified
  * connection. The runtime sees only the `blocked` mark, so its ruling says that
  * nothing can unblock the call, but the person can: they connect Drive again.
  */
@@ -163,11 +203,11 @@ export async function unverifiedDriveNote(params: {
   if (!userId || !serverName) return null;
   const install = await workspaceInstall(organizationId);
   if (!install) return null;
-  const { prefix, reads } = await requireDriveCatalog(
+  const { prefix, rules } = await requireDriveCatalog(
     organizationId,
     install.catalogId,
   );
-  if (serverName !== prefix || !reads.has(toolName)) return null;
+  if (serverName !== prefix || !rules.has(toolName)) return null;
   const member = await MemberModel.findByIdOrEmail(userId, organizationId);
   if (!member || member.id !== userId || (await personalGrant(install, member)))
     return null;
@@ -178,7 +218,7 @@ export async function unverifiedDriveNote(params: {
  * No call context (inspector, app or direct client) means no managed Drive access.
  * A managed grant cannot revert to an ordinary MCP credential on detachment.
  */
-export async function driveReadGuard(
+export async function driveCallGuard(
   catalog: Pick<InternalMcpCatalog, "organizationId" | "id" | "serverUrl">,
   savedBinding: unknown,
   call?: DriveCall,
@@ -201,18 +241,22 @@ export async function driveReadGuard(
   if (!call) throw await unreleased();
   const { userId, serverId } = call;
   const { toolName, serverName } = parseFullToolName(call.toolName);
-  const { prefix, reads } = await requireDriveCatalog(
+  const { prefix, rules } = await requireDriveCatalog(
     organizationId,
     catalogId,
   );
+  const rule = rules.get(toolName);
   if (
     serverName !== prefix ||
-    !reads.get(toolName)?.args.safeParse(call.arguments).success ||
-    !(await releasedRead(organizationId, call))
+    !rule?.args.safeParse(call.arguments).success ||
+    !(await releasedCall(organizationId, call))
   )
     throw await unreleased();
 
-  return async (target: DriveTransport | undefined, name: string) => {
+  return async (
+    target: DriveTransport | undefined,
+    name: string,
+  ): Promise<DriveClearance | false> => {
     if (
       !target ||
       name !== toolName ||
@@ -254,17 +298,46 @@ export async function driveReadGuard(
       email: member.email,
       accessToken: grant.accessToken,
     });
-    return (
-      account !== null &&
-      [binding.data, grant.binding].every(
+    if (
+      account === null ||
+      ![binding.data, grant.binding].every(
         (bound) =>
           bound.customerId === account.customerId &&
           bound.directoryUserId === account.directoryUserId &&
           bound.permissionId === account.permissionId,
       )
-    );
+    )
+      return false;
+    if (rule.annotator === DRIVE_ACCOUNT) return {};
+    const write = {
+      install: current,
+      email: member.email,
+      accessToken: grant.accessToken,
+      tool: toolName,
+      args: call.arguments,
+    };
+    const { folder } = await recheckReach(write);
+    return folder
+      ? { run: (signal) => createPrivately({ ...write, folder, signal }) }
+      : { receipt: driveReceipt };
   };
 }
+
+/** How a cleared call runs. */
+export type DriveClearance = {
+  /** Makes the call in place of Drive MCP. */
+  run?: (signal?: AbortSignal) => Promise<DriveAnswer>;
+  /** Reduces Drive MCP's answer to a write. */
+  receipt?: (answer: unknown) => DriveAnswer;
+};
+
+/** The host's OAuth refresh, which this layer cannot import. */
+export type RefreshDriveGrant = (params: {
+  secretId: string;
+  catalogId: string;
+  staleAccessToken: string;
+  context: { installationId: string; organizationId: string };
+}) => Promise<{ ok: boolean }>;
 
 // === Installation and personal connection identity ===
 
@@ -279,9 +352,9 @@ type DriveCall = {
 };
 
 // The gateway's session and call ids are correlation hints. Only the runtime's
-// receipt, scoped to this caller and root, authorizes the actual read. For
+// receipt, scoped to this caller and root, authorizes the actual call. For
 // run_tool the receipt names the unwrapped tool and the outer model call id.
-async function releasedRead(organizationId: string, call: DriveCall) {
+async function releasedCall(organizationId: string, call: DriveCall) {
   const callerId = `user:${call.userId}`;
   const id = withoutTrajectoryStamp(call.callId);
   const calls = await OpenAppaSessionModel.recordedToolCalls({
@@ -316,10 +389,11 @@ type DriveTransport = {
   signsRequests: boolean;
 };
 
+const DriveCheck = z.enum([DRIVE_ACCOUNT, DRIVE_READERS]);
 const Annotation = z.object({
   version: z.literal(1),
   kind: z.literal("annotation"),
-  name: z.literal(DRIVE_ACCOUNT),
+  name: DriveCheck,
   artifact: z.object({
     args: z.object({
       name: z.string(),
@@ -339,6 +413,7 @@ const Grant = z.object({
   openappaDrive: Binding,
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
+  expires_at: z.number().optional(),
 });
 
 async function workspaceInstall(organizationId: string) {
@@ -392,14 +467,46 @@ async function personalGrant(
   });
   const parsed = Grant.safeParse(secret?.secret);
   if (!parsed.success) return null;
-  const { openappaDrive: binding, access_token: accessToken } = parsed.data;
+  const {
+    openappaDrive: binding,
+    access_token: accessToken,
+    expires_at: expiresAt,
+  } = parsed.data;
   if (
     binding.installId !== install.id ||
     binding.userId !== member.id ||
     binding.email !== member.email
   )
     return null;
-  return { serverId: server.id, binding, accessToken };
+  return {
+    serverId: server.id,
+    secretId: server.secretId,
+    binding,
+    accessToken,
+    expiresAt,
+  };
+}
+
+/** The executor renews a grant when it runs a call. A check that asks Drive comes before that. */
+async function freshGrant(
+  install: BatteryInstall & { catalogId: string },
+  member: { id: string; email: string },
+  grant: NonNullable<Awaited<ReturnType<typeof personalGrant>>>,
+  refresh: RefreshDriveGrant | undefined,
+) {
+  if (!grant.expiresAt || grant.expiresAt > Date.now() + 60_000) return grant;
+  const outcome = await refresh?.({
+    secretId: grant.secretId,
+    catalogId: install.catalogId,
+    staleAccessToken: grant.accessToken,
+    context: {
+      installationId: grant.serverId,
+      organizationId: install.organizationId,
+    },
+  });
+  const renewed = outcome?.ok && (await personalGrant(install, member));
+  if (!renewed) throw new Error("Could not renew the Drive grant");
+  return renewed;
 }
 
 /** Every Drive call needs the runtime's receipt, which nothing writes while Guardrails is off. */
@@ -407,7 +514,7 @@ async function unreleased() {
   return new ApiError(
     403,
     (await GuardrailsDeploymentModel.isEnabled())
-      ? "Google Drive runs only reads that Guardrails released for a signed-in member. Make the call from chat, or from a client that uses the LLM proxy."
+      ? "Google Drive runs only calls that Guardrails released for a signed-in member. Make the call from chat, or from a client that uses the LLM proxy."
       : "Google Drive is unavailable while Guardrails is off. Ask an administrator to turn Guardrails on.",
   );
 }

@@ -39,6 +39,48 @@ export async function verifyDriveAccount(params: {
   };
 }
 
+/** Who belongs to the Workspace. An address the Directory does not know does not. */
+export async function workspaceDirectory(install: BatteryInstall) {
+  const { customerId, token } = await directory(install);
+  const isActiveUser = async (email: string) => {
+    const user = await lookupUser(token, email).catch(outsider);
+    return (
+      !!user &&
+      user.customerId === customerId &&
+      !user.suspended &&
+      !user.archived
+    );
+  };
+  return {
+    isActiveUser,
+    /** False too for a group with outside members, or one the Directory will not list. */
+    async hasOnlyActiveUsers(group: string) {
+      // Set iteration visits newly added groups once, even for a cycle.
+      const groups = new Set([group]);
+      try {
+        for (const address of groups) {
+          const path = `groups/${encodeURIComponent(address)}/members`;
+          for await (const page of pages(token, path, { maxResults: "200" })) {
+            for (const member of AnyMembers.parse(page).members ?? []) {
+              if (member.type === "GROUP" && member.email)
+                groups.add(member.email);
+              else if (member.type !== "USER" || !member.email) return false;
+              else if (
+                member.status !== "SUSPENDED" &&
+                !(await isActiveUser(member.email))
+              )
+                return false;
+            }
+          }
+        }
+      } catch (error) {
+        return outsider(error) !== null;
+      }
+      return true;
+    },
+  };
+}
+
 /** Serve the same two selectors and qualified member lookup as the bundled helper. */
 export async function workspaceAudience(
   install: BatteryInstall,
@@ -141,6 +183,18 @@ const Members = z.object({
     )
     .optional(),
 });
+// A member can also stand for the whole customer, which has no address.
+const AnyMembers = Members.extend({
+  members: z
+    .array(
+      z.object({
+        type: z.string(),
+        email: z.string().optional(),
+        status: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
 const Pagination = z.object({ nextPageToken: z.string().min(1).optional() });
 
 // Reuse Google's short-lived token, never a roster, user or Drive grant. A
@@ -207,7 +261,23 @@ async function* pages(
   }
 }
 
-async function getGoogleJson(
+export class GoogleStatusError extends Error {
+  constructor(readonly status: number) {
+    super(`Google returned ${status}`);
+  }
+}
+
+/** The Directory answers 403 or 404 for an address outside the Workspace. */
+function outsider(error: unknown) {
+  if (
+    error instanceof GoogleStatusError &&
+    (error.status === 403 || error.status === 404)
+  )
+    return null;
+  throw error;
+}
+
+export async function getGoogleJson(
   url: string,
   token: string,
   options?: { missingUser: true },
@@ -218,6 +288,6 @@ async function getGoogleJson(
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (response.status === 404 && options?.missingUser) return undefined;
-  if (!response.ok) throw new Error(`Google returned ${response.status}`);
+  if (!response.ok) throw new GoogleStatusError(response.status);
   return response.json();
 }

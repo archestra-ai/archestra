@@ -902,10 +902,11 @@ Annotators respond with an `answer` object specifying `delta`, `requires`, and `
 ```
 
 Protocol constraints:
-- `answer` must define `delta`, `requires`, and `emits`, and may include `forwards` and `evidence`. Unrecognized keys are rejected.
+- `answer` must define `delta`, `requires`, and `emits` (see the exception for empty vocabularies below), and may include `forwards` and `evidence`. Unrecognized keys are rejected.
 - `evidence` is an optional opaque string (up to 1,024 bytes) recording provenance (such as a policy version or file hash). It is part of the recorded annotation and is forwarded to configured [recorders](#recorders).
 - `forwards` uses the same structure and validation as `delta`.
 - `requires` must include `history` and `attention` arrays (even when empty).
+- If `declaration.effects` is empty, `answer` may omit `emits` and `requires.history`. If `declaration.attention_marks` is empty, `answer` may omit `requires.attention`. An omitted array is equivalent to `[]`.
 - `requires.audience` must contain exactly `contains`.
 - History checks use `{"contains":"<effect>"}` or `{"excludes":"<effect>"}`.
 - Audience arrays use `"public"` or a list of permitted audiences. `"public"` must not be placed inside an audience list.

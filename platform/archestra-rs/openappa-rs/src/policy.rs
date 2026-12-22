@@ -81,11 +81,13 @@ pub(crate) fn compile(
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    if let Some(Transport::Url(endpoint)) = config.externals.annotators.get(DRIVE_ACCOUNT)
-        && let Ok(base) = std::env::var(HELPERS_URL_ENV)
-        && let Some(url) = drive_account_url(&base, &endpoint.url)
-    {
-        config.enable_consult_principal(ExternalRole::Annotator, DRIVE_ACCOUNT, &url);
+    for check in DRIVE_CHECKS {
+        if let Some(Transport::Url(endpoint)) = config.externals.annotators.get(check)
+            && let Ok(base) = std::env::var(HELPERS_URL_ENV)
+            && let Some(url) = drive_check_url(&base, check, &endpoint.url)
+        {
+            config.enable_consult_principal(ExternalRole::Annotator, check, &url);
+        }
     }
     // SPDX-SnippetEnd
     Ok(config)
@@ -96,18 +98,23 @@ pub(crate) fn compile(
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
 const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
-const DRIVE_ACCOUNT: &str = "google-workspace.drive-account";
+/// The host answers both with the member's own grant: whose Drive a call uses,
+/// and who can read what a write lands in.
+const DRIVE_CHECKS: [&str; 2] = [
+    "google-workspace.drive-account",
+    "google-workspace.drive-readers",
+];
 
 /// Only the install id comes from the document. The process chooses the entire
 /// destination, including the port. A lookalike URL never receives a principal.
-fn drive_account_url(base: &str, url: &str) -> Option<String> {
+fn drive_check_url(base: &str, check: &str, url: &str) -> Option<String> {
     let id = url
         .strip_prefix(base)?
         .strip_prefix('/')?
         .split('/')
         .next()?;
     let install = uuid::Uuid::parse_str(id).ok()?;
-    let expected = format!("{base}/{install}/{DRIVE_ACCOUNT}");
+    let expected = format!("{base}/{install}/{check}");
     (expected == url).then_some(expected)
 }
 // SPDX-SnippetEnd
@@ -319,19 +326,19 @@ fn serves_drive(batteries: &[ResolvedBattery]) -> bool {
         .any(|battery| battery.entry == WORKSPACE_ENTRY && battery.target.is_some())
 }
 
-/// Keep the account check host-owned and scope the starter's approver only
+/// Keep the Drive checks host-owned and scope the starter's approver only
 /// while Drive reads are present. The engine rejects exceptions for absent tags.
 fn prepare_workspace_root(document: &mut toml::Table) -> Result<(), String> {
-    if policy_entries(document, "annotator")
-        .iter()
-        .any(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(DRIVE_ACCOUNT))
-        || external_bindings(document)
+    for check in DRIVE_CHECKS {
+        if policy_entries(document, "annotator")
             .iter()
-            .any(|&(section, name, _)| section == "annotators" && name == DRIVE_ACCOUNT)
-    {
-        return Err(format!(
-            "Leave {DRIVE_ACCOUNT} to the Google Workspace battery."
-        ));
+            .any(|entry| entry.get("name").and_then(toml::Value::as_str) == Some(check))
+            || external_bindings(document)
+                .iter()
+                .any(|&(section, name, _)| section == "annotators" && name == check)
+        {
+            return Err(format!("Leave {check} to the Google Workspace battery."));
+        }
     }
     let Some(authorities) = document
         .get_mut("policy")
@@ -651,13 +658,14 @@ fn bind_document(
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-    // This annotator has no command. Only the bundled target gets the host's
-    // account check; an uploaded package has a hash in its entry spelling.
-    let drive_account = battery.entry == WORKSPACE_ENTRY
-        && routed_annotators(&document)
-            .iter()
-            .any(|name| name == DRIVE_ACCOUNT);
-    if drive_account {
+    // These annotators have no command. Only the bundled target gets the host's
+    // Drive checks; an uploaded package has a hash in its entry spelling.
+    let routed = routed_annotators(&document);
+    let drive_checks: Vec<&str> = DRIVE_CHECKS
+        .into_iter()
+        .filter(|check| battery.entry == WORKSPACE_ENTRY && routed.iter().any(|name| name == check))
+        .collect();
+    if !drive_checks.is_empty() {
         // Archestra's Observe and automatic approvers must respect the same
         // audience boundary as the authored policy's authorities.
         let tools = document
@@ -673,16 +681,15 @@ fn bind_document(
         }
         use crate::fragments::table_entry;
         let annotators = table_entry(table_entry(&mut document, "externals")?, "annotators")?;
-        annotators.insert(
-            DRIVE_ACCOUNT.into(),
-            toml::Value::Table(toml::Table::from_iter([
-                (
-                    "url".into(),
-                    format!("{}/{DRIVE_ACCOUNT}", binding.url_base).into(),
-                ),
-                ("token_env".into(), binding.token_env.clone().into()),
-            ])),
-        );
+        for check in drive_checks {
+            annotators.insert(
+                check.into(),
+                toml::Value::Table(toml::Table::from_iter([
+                    ("url".into(), format!("{}/{check}", binding.url_base).into()),
+                    ("token_env".into(), binding.token_env.clone().into()),
+                ])),
+            );
+        }
     }
     // SPDX-SnippetEnd
     if let Some(toml::Value::Table(externals)) = document.get_mut("externals") {
@@ -1519,8 +1526,13 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
     fn principal_destination_must_be_the_process_bridge_and_one_drive_install() {
         let base = "http://127.0.0.1:9000/api/openappa/helpers";
         let id = "240ece03-3b57-4199-843b-333431a808a5";
-        let url = format!("{base}/{id}/{DRIVE_ACCOUNT}");
-        assert_eq!(drive_account_url(base, &url).as_deref(), Some(url.as_str()));
+        let [account, readers] = DRIVE_CHECKS;
+        let url = format!("{base}/{id}/{account}");
+        assert_eq!(
+            drive_check_url(base, account, &url).as_deref(),
+            Some(url.as_str())
+        );
+        assert_eq!(drive_check_url(base, readers, &url), None);
         for other in [
             url.replace(":9000", ":9001"),
             url.replace("127.0.0.1", "example.com"),
@@ -1529,7 +1541,7 @@ token_env = "APPA_PROVIDER_GITHUB_TOKEN"
             format!("{url}?other=true"),
             format!("{base}/{id}/google-workspace"),
         ] {
-            assert_eq!(drive_account_url(base, &other), None);
+            assert_eq!(drive_check_url(base, account, &other), None);
         }
     }
 
@@ -1590,20 +1602,24 @@ permits = {{ audience_missing = ["public"] }}
         let root = format!("{root}except_tags = [\"google-workspace\"]\n");
         let content = compose(&root, &batteries).unwrap().content;
         let effective: toml::Table = toml::from_str(&content).unwrap();
-        let check = &effective["externals"]["annotators"][DRIVE_ACCOUNT];
-        assert_eq!(
-            check["url"].as_str(),
-            Some(format!("{url_base}/{DRIVE_ACCOUNT}").as_str())
-        );
-        assert_eq!(check["token_env"].as_str(), Some(BRIDGE_TOKEN_ENV));
+        for name in DRIVE_CHECKS {
+            let check = &effective["externals"]["annotators"][name];
+            assert_eq!(
+                check["url"].as_str(),
+                Some(format!("{url_base}/{name}").as_str())
+            );
+            assert_eq!(check["token_env"].as_str(), Some(BRIDGE_TOKEN_ENV));
+        }
         assert!(!content.contains("APPA_PROVIDER_GOOGLE_WORKSPACE_DIRECTORY"));
         let shared =
             format!("{root}[policy.audience]\nself = [\"google-workspace:full-members\"]\n");
         assert!(compose(&shared, &batteries).is_err());
-        let redirect = format!(
-            "{root}[externals.annotators.\"{DRIVE_ACCOUNT}\"]\nurl = \"https://example.com/check\"\n"
-        );
-        assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(DRIVE_ACCOUNT)));
+        for name in DRIVE_CHECKS {
+            let redirect = format!(
+                "{root}[externals.annotators.\"{name}\"]\nurl = \"https://example.com/check\"\n"
+            );
+            assert!(compose(&redirect, &batteries).is_err_and(|error| error.contains(name)));
+        }
 
         // A caller's read receipt is useful only if release kept the private label.
         let shadow = format!(

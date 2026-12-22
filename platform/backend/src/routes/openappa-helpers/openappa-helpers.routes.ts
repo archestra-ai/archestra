@@ -1,7 +1,7 @@
 import { RouteId } from "@archestra/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { DRIVE_ACCOUNT } from "@/openappa/battery-target";
+import { DRIVE_ACCOUNT, DRIVE_READERS } from "@/openappa/battery-target";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
   type HelperConsultOutcome,
@@ -10,6 +10,7 @@ import {
   openappaHelperBridge,
 } from "@/openappa/helper-bridge";
 import { openappaEnabled } from "@/openappa/service";
+import { refreshOAuthToken } from "@/routes/oauth";
 import { OPENAPPA_HELPERS_PREFIX } from "@/routes/route-paths";
 import { ApiError, constructResponseSchema } from "@/types";
 import { isLoopbackRequest } from "@/utils/network";
@@ -71,9 +72,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         installId: request.params.installId,
         externalName: request.params.externalName,
         request: JSON.stringify(request.body),
-        ...(request.params.externalName === DRIVE_ACCOUNT &&
-        typeof principal === "string"
-          ? { principal }
+        ...([DRIVE_ACCOUNT, DRIVE_READERS].includes(
+          request.params.externalName,
+        ) && typeof principal === "string"
+          ? { principal, refreshGrant: refreshOAuthToken }
           : {}),
       });
       // The runtime records this header beside the consult, errors included.

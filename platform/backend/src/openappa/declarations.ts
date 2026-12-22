@@ -809,7 +809,7 @@ const WORKSPACE_SETUP = [
   "Add two top-level strings to the service account key JSON: subject (a Directory admin's primary email) and customer_id (the Workspace customer ID). In Settings → Credentials, save it as an organization secret with a name of your choice.",
   `In Batteries → Google Workspace → Credentials, bind ${WORKSPACE_DIRECTORY} to that secret.`,
   "In Guardrails → Policy, leave self unset under [policy.audience]. If you added a [[policy.authority]] with permits.audience_missing, add google-workspace to its except_tags.",
-  "Each member connects their own Drive in MCP Registry with their primary work email and personal scope. A member who connected before this setup must uninstall that connection and connect again. Only reads in private sessions are available.",
+  "Each member connects their own Drive in MCP Registry with their primary work email and personal scope. A member who connected before this setup must uninstall that connection and connect again. In private sessions, agents can read Drive, and can write where Guardrails allows after it checks who can see the file or folder.",
 ].join("\n");
 // SPDX-SnippetEnd
 

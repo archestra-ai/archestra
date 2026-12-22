@@ -619,4 +619,29 @@ describe("webhook trigger routes", () => {
     );
     expect(next.json()).toMatchObject({ status: "ignored" });
   });
+
+  test("a cooldown runs from when the run began, and a queued delivery holds its group", async () => {
+    mockExecuteA2AMessage.mockResolvedValue({ text: "done" });
+    const trigger = await createTrigger({ cooldownSeconds: 60 });
+    const event = (run: number) =>
+      JSON.stringify({
+        action: "completed",
+        workflow_run: { id: run },
+        repository: { full_name: "acme/app" },
+      });
+    const send = (run: number) =>
+      deliver(trigger.id, event(run), signedHeaders(event(run), SECRET));
+
+    const first = await send(1);
+    const { deliveryId } = first.json() as { deliveryId: string };
+    // It waited in the queue far longer than the cooldown.
+    await db
+      .update(schema.webhookTriggerDeliveriesTable)
+      .set({ createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000) })
+      .where(eq(schema.webhookTriggerDeliveriesTable.id, deliveryId));
+
+    expect((await send(2)).json()).toMatchObject({ status: "ignored" });
+    await handleWebhookTriggerDelivery({ deliveryId });
+    expect((await send(3)).json()).toMatchObject({ status: "ignored" });
+  });
 });

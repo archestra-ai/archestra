@@ -21,13 +21,17 @@ import TaskModel from "./task";
 
 const table = schema.webhookTriggerDeliveriesTable;
 
-/**
- * Statuses that count as a run for the cooldown: started, or about to. A
- * failed delivery counts too when its run had begun.
- */
-const RUN_STATUSES: WebhookTriggerDeliveryStatus[] = [
+/** Deliveries about to run: they hold their group until they do. */
+const PENDING_STATUSES: WebhookTriggerDeliveryStatus[] = [
   "queued",
   "dispatching",
+];
+
+/**
+ * Deliveries whose run began, or may have. A failed one counts too when its
+ * run had begun.
+ */
+const RAN_STATUSES: WebhookTriggerDeliveryStatus[] = [
   "started",
   "completed",
   "uncertain",
@@ -113,12 +117,19 @@ class WebhookTriggerDeliveryModel {
               eq(table.triggerId, params.triggerId),
               eq(table.groupKey, params.groupKey),
               or(
-                inArray(table.status, RUN_STATUSES),
-                isNotNull(table.startedAt),
-              ),
-              gt(
-                table.createdAt,
-                sql`now() - make_interval(secs => ${params.cooldownSeconds})`,
+                inArray(table.status, PENDING_STATUSES),
+                and(
+                  or(
+                    inArray(table.status, RAN_STATUSES),
+                    isNotNull(table.startedAt),
+                  ),
+                  // The cooldown runs from when the run began, not from
+                  // when its delivery arrived.
+                  gt(
+                    sql`coalesce(${table.startedAt}, ${table.claimedAt}, ${table.createdAt})`,
+                    sql`now() - make_interval(secs => ${params.cooldownSeconds})`,
+                  ),
+                ),
               ),
             ),
           )

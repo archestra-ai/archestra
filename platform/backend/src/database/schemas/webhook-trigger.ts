@@ -164,6 +164,11 @@ export const webhookTriggerDeliveriesTable = pgTable(
       table.triggerId,
       table.signedDigest,
     ),
+    index("webhook_trigger_deliveries_trigger_group_idx").on(
+      table.triggerId,
+      table.groupKey,
+      table.createdAt,
+    ),
     index("webhook_trigger_deliveries_trigger_created_idx").on(
       table.triggerId,
       table.createdAt,

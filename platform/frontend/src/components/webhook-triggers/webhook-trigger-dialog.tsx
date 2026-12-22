@@ -107,7 +107,10 @@ export function WebhookTriggerDialog({
     const filters = parseFilters(form.filters);
     const cooldown = parseSeconds(form.cooldownSeconds);
     const dedup = parseSeconds(form.dedupWindowSeconds);
-    const grace = parseGraceMinutes(form.previousSecretMinutes);
+    // Not offered when the scheme changes, so not read then either.
+    const grace = schemeChanged
+      ? ({ ok: true, value: 0 } as const)
+      : parseGraceMinutes(form.previousSecretMinutes);
     if (!fields.ok || !filters.ok || !cooldown.ok || !dedup.ok || !grace.ok) {
       const failed = [fields, filters, cooldown, dedup, grace].find(
         (parsed) => !parsed.ok,

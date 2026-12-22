@@ -118,6 +118,7 @@ impl Setup {
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
+            origins: Vec::new(),
         };
         receipt.save(setup.home()).expect("receipt");
         setup

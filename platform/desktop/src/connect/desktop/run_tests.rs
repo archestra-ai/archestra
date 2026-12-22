@@ -1148,6 +1148,45 @@ fn what_the_person_had_before_an_installer_comes_back() {
         .expect("the tools alone");
     back(&run);
     assert_eq!(run.parts()[0].1, "needs_step");
+
+    // Copies of a run long before the last one say what the person gave up
+    // since, and a profile that the list has no more cannot come back:
+    // Desktop leaves the third-party mode, and reads the tools.
+    let installed_again = |run: &Run| {
+        run.disconnect();
+        for (name, bytes) in &installed {
+            std::fs::write(run.home.path().join(name), bytes).expect("write");
+        }
+    };
+    let out = |run: &Run| {
+        run.connect_taking_over(&plan("mcp-only-macos"))
+            .expect("the tools alone");
+        assert_eq!(run.json("configLibrary/_meta.json").get("appliedId"), None);
+        assert_eq!(
+            run.json("claude_desktop_config.json").get("deploymentMode"),
+            None
+        );
+        assert_eq!(run.parts()[0].1, "done");
+    };
+    installed_again(&run);
+    for name in ["configLibrary/_meta.json", "claude_desktop_config.json"] {
+        std::fs::File::options()
+            .write(true)
+            .open(run.desktop_dir().join(format!("{name}.before-archestra")))
+            .and_then(|file| {
+                file.set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_secs(86_400),
+                )
+            })
+            .expect("long ago");
+    }
+    out(&run);
+
+    installed_again(&run);
+    let mut meta = run.json("configLibrary/_meta.json");
+    meta["entries"] = json!([{ "id": PROFILE_ID, "name": "Archestra Desktop" }]);
+    run.write("configLibrary/_meta.json", &meta);
+    out(&run);
 }
 
 /// An installer's copy of a profile under an id of before goes with the
@@ -1171,10 +1210,28 @@ fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
         );
         run.desktop_dir().join(file)
     };
-    let own = copy(&run, "https://archestra.example.com/v1/anthropic/p");
+    // The LLM proxy of the deployment has a host of its own.
+    let mut receipt = crate::connect::receipt::load(run.env.home(), super::CLIENT_ID)
+        .expect("load")
+        .expect("a receipt");
+    assert!(
+        receipt
+            .origins
+            .contains(&"https://archestra.example.com".to_owned())
+    );
+    receipt.origins.push("https://llm.example.com".to_owned());
+    receipt.save(run.env.home()).expect("save");
+    let own = copy(&run, "https://llm.example.com/v1/anthropic/p");
     let others = copy(&run, "https://other.example.com/v1/anthropic/p");
     run.disconnect();
     assert!(!own.exists() && others.exists());
+    assert!(
+        run.progress
+            .text()
+            .contains("(https://other.example.com/disconnect.md?client=claude-desktop)"),
+        "{}",
+        run.progress.text()
+    );
 }
 
 /// With only some parts going, the receipt gets no entry for what an

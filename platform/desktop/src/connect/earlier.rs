@@ -82,6 +82,11 @@ impl Earlier {
         earlier
     }
 
+    /// The origins of the web addresses of the plan.
+    pub(crate) fn origins(&self) -> Vec<String> {
+        self.addresses.clone()
+    }
+
     fn add_address(&mut self, text: &str) {
         if let Some(origin) = origin_of(text)
             && !self.addresses.contains(&origin)

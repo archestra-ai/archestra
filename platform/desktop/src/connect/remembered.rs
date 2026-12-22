@@ -183,6 +183,7 @@ mod tests {
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
+            origins: Vec::new(),
         }
     }
 

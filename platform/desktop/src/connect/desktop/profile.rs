@@ -219,19 +219,19 @@ fn profile_of(receipt: &Receipt) -> Option<&DesktopProfileEntry> {
     })
 }
 
-/// A profile names the deployment of `receipt`: by the address of the
+/// A profile names the deployment of `receipt`: by the addresses of the
 /// receipt, or those of `plan` (a deployment can have moved since an
 /// installer ran, and its LLM proxy can have a host of its own).
 fn names_the_deployment(receipt: &Receipt, plan: Option<&Plan>) -> impl Fn(&Document) -> bool {
-    let of_the_receipt = origin_of(&receipt.base_url);
-    let earlier = plan.map(Earlier::of);
+    let mut origins = receipt.origins.clone();
+    origins.extend(origin_of(&receipt.base_url));
+    if let Some(plan) = plan {
+        origins.extend(Earlier::of(plan).origins());
+    }
     move |profile| {
-        addresses(profile).into_iter().any(|address| {
-            (of_the_receipt.is_some() && origin_of(&address) == of_the_receipt)
-                || earlier
-                    .as_ref()
-                    .is_some_and(|earlier| earlier.names_setup(&Value::String(address)))
-        })
+        addresses(profile)
+            .iter()
+            .any(|address| origin_of(address).is_some_and(|origin| origins.contains(&origin)))
     }
 }
 
@@ -322,8 +322,12 @@ pub(crate) fn over_the_setup(receipt: &Receipt, plan: Option<&Plan>) -> Vec<Undo
 
 /// The files of a setup that an installer made and that is still there
 /// once the setup of `receipt` is gone: the applied profile, when it is
-/// Archestra's, and what has a credential of an installer in it.
-pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Vec<std::path::PathBuf> {
+/// Archestra's, and what has a credential of an installer in it. Each with
+/// the address of its deployment.
+pub(crate) fn what_stays(
+    env: &Environment,
+    receipt: &Receipt,
+) -> Vec<(std::path::PathBuf, String)> {
     let library = profile_of(receipt)
         .and_then(|had| had.meta.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_else(|| {
@@ -344,7 +348,22 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Vec<std::path:
         .collect();
     files.sort();
     files.dedup();
+    let ours = names_the_deployment(receipt, None);
     files
+        .into_iter()
+        .map(|file| {
+            // The LLM proxy can have a host of its own: it counts last.
+            let of_another = read(&file)
+                .filter(|profile| !ours(profile))
+                .and_then(|profile| {
+                    addresses(&profile)
+                        .iter()
+                        .rev()
+                        .find_map(|address| origin_of(address))
+                });
+            (file, of_another.unwrap_or_else(|| receipt.base_url.clone()))
+        })
+        .collect()
 }
 
 fn entry(step: &str, undo: Undo) -> UndoEntry {
@@ -452,17 +471,38 @@ fn applied_profile(library: &std::path::Path, id: &str, previous: Option<&str>) 
     entries
 }
 
-/// The profile of the person's own that was applied before an installer
-/// ran, by the installer's copy of the list. An undo applies it again only
-/// while the list has it.
-fn applied_before_an_installer(library: &std::path::Path) -> Option<String> {
-    let before = read(&library.join(format!("_meta.json{BACKUP}")))?;
+/// The installer's copy of `file`, when it is of the run that wrote
+/// `profile`. An installer keeps the copies of its first run: after a later
+/// one they can say what the person had long ago, and gave up since.
+fn copy_of(file: &std::path::Path, profile: &std::path::Path) -> Option<Document> {
+    const ONE_RUN: std::time::Duration = std::time::Duration::from_secs(600);
+    let mut copy = file.as_os_str().to_owned();
+    copy.push(BACKUP);
+    let copy = std::path::PathBuf::from(copy);
+    let changed = |file: &std::path::Path| std::fs::metadata(file).ok()?.modified().ok();
+    let (copied, wrote) = (changed(&copy)?, changed(profile)?);
+    let apart = wrote
+        .duration_since(copied)
+        .unwrap_or_else(|error| error.duration());
+    (apart <= ONE_RUN).then(|| read(&copy)).flatten()
+}
+
+/// The profile of the person's own that was applied before the installer
+/// that applied `installed`, by the installer's copy of the list. Only one
+/// that the list still has: an undo applies no other.
+fn applied_before_an_installer(library: &std::path::Path, installed: &str) -> Option<String> {
+    let meta = library.join("_meta.json");
+    let before = copy_of(&meta, &library.join(format!("{installed}.json")))?;
     let id = before.get(&key(APPLIED))?.as_str()?;
+    let listed = read(&meta)?
+        .get(&key(ENTRIES))?
+        .as_array()?
+        .iter()
+        .any(|entry| id_of(entry) == Some(id));
     let of_archestra = id == PROFILE_ID
         || read(&library.join(format!("{id}.json")))
             .is_some_and(|profile| is_an_id_of_before(id, &profile));
-    (super::is_uuid(id) && !of_archestra && library.join(format!("{id}.json")).exists())
-        .then(|| id.to_owned())
+    (listed && super::is_uuid(id) && !of_archestra).then(|| id.to_owned())
 }
 
 /// What Archestra's installer for Claude Desktop left that a new setup
@@ -495,7 +535,7 @@ fn of_installer(
     let library = dir.join(LIBRARY);
     let applied = applied_of_archestra(&library);
     let previous = had.map_or_else(
-        || applied_before_an_installer(&library),
+        || applied_before_an_installer(&library, applied.as_deref()?),
         |had| had.previous_applied.clone(),
     );
     let mut entries = Vec::new();
@@ -510,8 +550,10 @@ fn of_installer(
     if let Some(value) = mode {
         // The person was in that mode before, with a profile of their own.
         let of_the_person = previous.is_some()
-            && read(&dir.join(format!("{APP_CONFIG}{BACKUP}")))
-                .is_some_and(|before| before.get(&key(MODE)) == Some(&value));
+            && applied.as_ref().is_some_and(|id| {
+                copy_of(&config, &library.join(format!("{id}.json")))
+                    .is_some_and(|before| before.get(&key(MODE)) == Some(&value))
+            });
         let mut undo = set(config, MODE, &value);
         if let Undo::JsonKey(undo) = &mut undo
             && of_the_person

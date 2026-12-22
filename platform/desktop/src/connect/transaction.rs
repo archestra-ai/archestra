@@ -1181,6 +1181,7 @@ impl AppSession<'_, '_> {
                 })
                 .collect(),
             off: request.off.clone(),
+            origins: super::earlier::Earlier::of(plan).origins(),
             // The command runs the sign-in after the commit, and records
             // how it ended.
             sign_in: plan.ending.sign_in.as_ref().map(|sign_in| SignInStatus {
@@ -1417,16 +1418,20 @@ impl AppSession<'_, '_> {
         if let Some(before) = before
             && !receipt::receipt_path(self.home(), &self.app.client_id).exists()
         {
-            let files = super::desktop::profile::what_stays(self.engine.env, &before);
-            if !files.is_empty() {
-                let files: Vec<String> = files
-                    .iter()
-                    .map(|file| file.display().to_string())
-                    .collect();
+            let guides: Vec<String> = super::desktop::profile::what_stays(self.engine.env, &before)
+                .into_iter()
+                .map(|(file, deployment)| {
+                    format!(
+                        "{} ({}/disconnect.md?client=claude-desktop)",
+                        file.display(),
+                        deployment.trim_end_matches('/')
+                    )
+                })
+                .collect();
+            if !guides.is_empty() {
                 self.say(Line::Warn(format!(
-                    "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. {}/disconnect.md?client=claude-desktop says how to remove it.",
-                    files.join(", "),
-                    before.base_url.trim_end_matches('/')
+                    "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is. Each file, with the page that says how to remove it: {}.",
+                    guides.join(", ")
                 )));
             }
         }
@@ -1489,6 +1494,7 @@ impl AppSession<'_, '_> {
                     parts: Vec::new(),
                     sign_in: None,
                     off: Vec::new(),
+                    origins: Vec::new(),
                 };
                 (receipt, false)
             }

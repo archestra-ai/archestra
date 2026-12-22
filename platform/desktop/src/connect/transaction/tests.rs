@@ -2990,3 +2990,56 @@ fn another_server_in_the_place_is_put_back() {
     run.disconnect().expect("disconnect");
     assert_eq!(home.json(".claude.json")["mcpServers"]["archestra"], theirs);
 }
+
+/// A marketplace that the new plan has under another name, at the same
+/// address: its entry takes over the setting of git, and the entry that
+/// goes gives none back.
+#[test]
+fn a_marketplace_under_a_new_name_takes_over_the_setting_of_git() {
+    use crate::connect::undo::{MarketplaceEntry, NoHelper};
+
+    let setting = |address: &str, was_present: bool, file: Option<&str>| NoHelper {
+        address: address.to_owned(),
+        was_present,
+        file: file.map(PathBuf::from),
+    };
+    let entry = |name: &str, no_helper: Vec<NoHelper>| UndoEntry {
+        step_id: "marketplace".to_owned(),
+        part: None,
+        undo: Undo::ClaudeCodeMarketplace(MarketplaceEntry {
+            name: name.to_owned(),
+            was_present: false,
+            claude_config_dir: PathBuf::from("/claude"),
+            restore: None,
+            no_helper,
+        }),
+    };
+    let here = "https://archestra.example/skills/marketplace.git";
+    let before = "http://localhost:3000/skills/marketplace.git";
+    let mut gone = entry(
+        "old-name",
+        vec![
+            setting(here, false, Some("/home/.gitconfig")),
+            setting(before, false, None),
+        ],
+    );
+    // The step of the new name found the setting in place, with no entry
+    // of its own in the old receipt.
+    let mut entries = vec![entry("new-name", vec![setting(here, true, None)])];
+    take_over_no_helper(&mut gone, &mut entries);
+    assert_eq!(
+        entries[0].no_helper(),
+        [setting(here, false, Some("/home/.gitconfig"))]
+    );
+    // The setting of an address that the new plan does not have goes with
+    // the entry.
+    assert_eq!(gone.no_helper(), [setting(before, false, None)]);
+
+    // The setting was the user's own, and the new step wrote none: it
+    // stays the user's.
+    let mut gone = entry("old-name", vec![setting(here, true, None)]);
+    let mut entries = vec![entry("new-name", vec![setting(here, true, None)])];
+    take_over_no_helper(&mut gone, &mut entries);
+    assert_eq!(entries[0].no_helper(), [setting(here, true, None)]);
+    assert!(gone.no_helper().is_empty());
+}

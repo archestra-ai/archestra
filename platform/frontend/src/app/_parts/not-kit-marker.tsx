@@ -8,8 +8,8 @@ import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 
 /**
- * In every build, a "Not kit" chip on every page that is not built from the
- * design kit, so what is left to redesign shows while clicking around. A
+ * In internal builds, a "Not kit" chip on every page that is not built from
+ * the design kit, so what is left to redesign shows while clicking around. A
  * page outside `/next` is not; a `/next` page is not either while it still
  * draws an old component. Clicking the chip outlines the old components on
  * the page, and clicking again hides the outlines.
@@ -18,16 +18,22 @@ import { cn } from "@/lib/utils/tailwind";
  * (`components/ui`) set `data-slot` without it, and the dev server tags
  * every element written outside the kit `data-old-ui` (`not-kit-plugin.ts`). The sidebar, tooltips and
  * toasts belong to the app shell, not to the page, so they are left out.
+ *
+ * Internal builds are the dev server and deployments with the feedback
+ * overlay on. Elsewhere the chip is not drawn: fixed in the bottom-right
+ * corner, it covers the primary action of full-page forms (their footer
+ * buttons sit there), so people and E2E tests could not click it.
  */
 export function NotKitMarker() {
   const pathname = usePathname();
   const oldPage = isNotKitPage(pathname);
-  const hasOldParts = useOldPartsOnPage(true);
   // The feedback button (`DevFeedbackOverlay`) holds the bottom-right
   // corner, and its comment bar grows left from it, so the chip sits above.
   const feedbackOn = useFeature("devFeedbackEnabled");
+  const shown = import.meta.env.DEV || feedbackOn === true;
+  const hasOldParts = useOldPartsOnPage(shown);
   const [outlined, setOutlined] = useState(false);
-  if (!oldPage && !hasOldParts) return null;
+  if (!shown || (!oldPage && !hasOldParts)) return null;
   return (
     <div
       className={cn(

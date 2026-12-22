@@ -21,7 +21,6 @@ import {
   updateWebhookTrigger,
 } from "@/services/webhook-trigger-management";
 import {
-  ApiError,
   CreateWebhookTriggerBodySchema,
   ListWebhookTriggerDeliveriesQuerySchema,
   UpdateWebhookTriggerBodySchema,
@@ -29,10 +28,10 @@ import {
   WebhookTriggerResponseSchema,
 } from "@/types";
 import {
-  catchError,
+  apiErrorOr,
   defineArchestraTool,
   defineArchestraTools,
-  errorResult,
+  requireUserContext,
   structuredSuccessResult,
 } from "./helpers";
 import type { ArchestraContext } from "./types";
@@ -212,23 +211,13 @@ async function run(
   action: string,
   call: (caller: { userId: string; organizationId: string }) => Promise<object>,
 ) {
-  if (!context.userId || !context.organizationId) {
-    return errorResult(
-      "This tool requires an authenticated user context. Call it with a user token.",
-    );
-  }
+  const caller = requireUserContext(context);
+  if ("error" in caller) return caller.error;
   try {
-    const result = await call({
-      userId: context.userId,
-      organizationId: context.organizationId,
-    });
+    const result = await call(caller);
     // Dates become ISO 8601 text, as the output schemas declare.
     return structuredSuccessResult(JSON.parse(JSON.stringify(result)));
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return errorResult(error.issues.map((issue) => issue.message).join("; "));
-    }
-    if (error instanceof ApiError) return errorResult(error.message);
-    return catchError(error, action);
+    return apiErrorOr(error, action);
   }
 }

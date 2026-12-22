@@ -18,11 +18,13 @@ Webhook triggers are an Enterprise feature. Turn them on with [`ARCHESTRA_WEBHOO
 | Sender | Signature it checks | Retries recognized by |
 | --- | --- | --- |
 | Standard Webhooks (PostHog, Svix, and others) | `webhook-signature` over the id, timestamp, and body | `webhook-id` |
-| Sentry | `Sentry-Hook-Signature` over the body | `Request-ID` |
+| Sentry | `Sentry-Hook-Signature` over the body | `Request-ID`, or the same body |
 | Grafana alerting | `X-Grafana-Alerting-Signature` over the timestamp and body | Field values, within the repeat window |
-| GitHub | `X-Hub-Signature-256` over the body | `X-GitHub-Delivery` |
+| GitHub | `X-Hub-Signature-256` over the body | `X-GitHub-Delivery`, or the same body |
 
-A signed timestamp older or newer than five minutes is refused.
+A signed timestamp older or newer than five minutes is refused. A request carrying exactly what an earlier delivery signed is a repeat, whatever delivery id it carries, so a copied request cannot start a second run while that delivery is kept.
+
+In Grafana, turn on HMAC signing in the webhook contact point and set its **Timestamp header** to `X-Grafana-Alerting-Timestamp`. Without a signed timestamp, every delivery is refused.
 
 ## Add a Trigger
 

@@ -151,13 +151,14 @@ export async function updateWebhookTrigger(
   };
   validateConfiguration(merged);
 
-  const changesRun =
-    agentId !== existing.agentId ||
-    (body.instructions !== undefined &&
-      body.instructions !== existing.instructions) ||
-    (body.fields !== undefined &&
-      JSON.stringify(body.fields) !== JSON.stringify(existing.fields));
-  if (changesRun) {
+  // A trigger runs as its actor, so anything that can make it run, or run
+  // differently, takes authority over that actor: a new secret, enabling it,
+  // or loosening its filters or cooldown as much as changing what it runs.
+  // Renaming or disabling it does not.
+  const onlyRestricts = Object.entries(body).every(
+    ([key, value]) => key === "name" || (key === "enabled" && value === false),
+  );
+  if (!onlyRestricts) {
     await requireMayChangeActorRun({
       userId,
       organizationId,
@@ -172,6 +173,15 @@ export async function updateWebhookTrigger(
     throw new ApiError(
       400,
       "Changing the signature scheme needs a new secret in the same request.",
+    );
+  }
+  if (
+    scheme !== existing.signatureScheme &&
+    (body.previousSecretValidSeconds ?? 0) > 0
+  ) {
+    throw new ApiError(
+      400,
+      "A replaced secret cannot keep verifying after the signature scheme changes: its sender signs the old way.",
     );
   }
   if (body.previousSecretValidSeconds !== undefined && !body.secret) {
@@ -206,17 +216,39 @@ export async function updateWebhookTrigger(
   }
   let updated: WebhookTrigger | null;
   try {
-    updated = await WebhookTriggerModel.update(existing.id, organizationId, {
-      ...values,
-      ...secretColumns,
-    });
+    updated = await WebhookTriggerModel.update(
+      existing.id,
+      organizationId,
+      { ...values, ...secretColumns },
+      // A rotation applies only over the secret it replaced, so two at once
+      // cannot leave a secret no trigger references.
+      secretColumns ? { secretId: existing.secretId } : undefined,
+    );
   } catch (error) {
     if (secretColumns?.secretId) await discardSecret(secretColumns.secretId);
     throw error;
   }
-  if (!updated) throw new ApiError(404, "Webhook trigger not found");
+  if (!updated) {
+    if (secretColumns?.secretId) await discardSecret(secretColumns.secretId);
+    if (secretColumns && (await WebhookTriggerModel.findById(existing.id))) {
+      throw new ApiError(
+        409,
+        "The trigger's secret was changed at the same time; retry.",
+      );
+    }
+    throw new ApiError(404, "Webhook trigger not found");
+  }
   for (const id of discarded) await discardSecret(id);
   return toResponse(updated);
+}
+
+/**
+ * Deletes replaced secrets whose grace period is over. Returns how many.
+ */
+export async function dropExpiredPreviousSecrets(): Promise<number> {
+  const secretIds = await WebhookTriggerModel.clearExpiredPreviousSecrets();
+  for (const id of secretIds) await discardSecret(id);
+  return secretIds.length;
 }
 
 export async function setWebhookTriggerEnabled(

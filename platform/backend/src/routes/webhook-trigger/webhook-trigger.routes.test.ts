@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
 import { createHmac, randomUUID } from "node:crypto";
+import { buildCustomAgentRuntime } from "@archestra/shared";
+import { eq } from "drizzle-orm";
 import { vi } from "vitest";
-import { handleWebhookTriggerDelivery } from "@/agents/webhook-trigger-delivery";
+import {
+  handleWebhookTriggerDelivery,
+  handleWebhookTriggerDeliveryCleanup,
+} from "@/agents/webhook-trigger-delivery";
 import { auth as betterAuth } from "@/auth/better-auth";
 import config from "@/config";
+import db, { schema } from "@/database";
 import { enterpriseTier } from "@/enterprise-tier";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
-import { WebhookTriggerDeliveryModel, WebhookTriggerModel } from "@/models";
+import {
+  AgentModel,
+  WebhookTriggerDeliveryModel,
+  WebhookTriggerModel,
+} from "@/models";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { secretManager } from "@/secrets-manager";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import type { User } from "@/types";
@@ -282,13 +294,20 @@ describe("webhook trigger routes", () => {
     expect(rotate.statusCode).toBe(200);
     expect(rotate.json()).toMatchObject({ hasPreviousSecret: true });
 
-    const body = JSON.stringify({ action: "completed" });
+    const event = (run: number) =>
+      JSON.stringify({ action: "completed", workflow_run: { id: run } });
     expect(
-      (await deliver(trigger.id, body, signedHeaders(body, SECRET))).statusCode,
+      (await deliver(trigger.id, event(1), signedHeaders(event(1), SECRET)))
+        .statusCode,
     ).toBe(202);
     expect(
-      (await deliver(trigger.id, body, signedHeaders(body, NEXT_SECRET)))
-        .statusCode,
+      (
+        await deliver(
+          trigger.id,
+          event(2),
+          signedHeaders(event(2), NEXT_SECRET),
+        )
+      ).statusCode,
     ).toBe(202);
 
     const replaceAgain = await app.inject({
@@ -299,8 +318,13 @@ describe("webhook trigger routes", () => {
     expect(replaceAgain.statusCode).toBe(200);
     expect(replaceAgain.json()).toMatchObject({ hasPreviousSecret: false });
     expect(
-      (await deliver(trigger.id, body, signedHeaders(body, NEXT_SECRET)))
-        .statusCode,
+      (
+        await deliver(
+          trigger.id,
+          event(3),
+          signedHeaders(event(3), NEXT_SECRET),
+        )
+      ).statusCode,
     ).toBe(401);
   });
 
@@ -340,24 +364,36 @@ describe("webhook trigger routes", () => {
     expect(mockExecuteA2AMessage).toHaveBeenCalledTimes(1);
   });
 
-  test("a delivery found mid-dispatch is marked uncertain, not re-run", async () => {
+  test("a claim is left to its worker; past its lease the delivery is uncertain, never re-run", async () => {
     const trigger = await createTrigger();
     const body = JSON.stringify({ action: "completed" });
     const queued = await deliver(trigger.id, body, signedHeaders(body, SECRET));
     const { deliveryId } = queued.json() as { deliveryId: string };
+    const status = async () =>
+      (
+        await WebhookTriggerDeliveryModel.listForTrigger({
+          triggerId: trigger.id,
+          limit: 50,
+        })
+      )[0].status;
 
-    // A worker claimed it and was lost before recording what happened.
+    // A worker claimed it; the task arrives again while that worker runs.
     expect((await WebhookTriggerDeliveryModel.claim(deliveryId)).claimed).toBe(
       true,
     );
     await handleWebhookTriggerDelivery({ deliveryId });
+    expect(await status()).toBe("dispatching");
 
+    // That worker stopped: once its lease is over, the sweep marks it.
+    await db
+      .update(schema.webhookTriggerDeliveriesTable)
+      .set({ claimedAt: new Date(Date.now() - 11 * 60 * 1000) })
+      .where(eq(schema.webhookTriggerDeliveriesTable.id, deliveryId));
+    await handleWebhookTriggerDeliveryCleanup();
+    expect(await status()).toBe("uncertain");
+
+    await handleWebhookTriggerDelivery({ deliveryId });
     expect(mockExecuteA2AMessage).not.toHaveBeenCalled();
-    const [delivery] = await WebhookTriggerDeliveryModel.listForTrigger({
-      triggerId: trigger.id,
-      limit: 50,
-    });
-    expect(delivery.status).toBe("uncertain");
   });
 
   test("a delivery whose trigger was disabled after acceptance fails without running", async () => {
@@ -402,5 +438,152 @@ describe("webhook trigger routes", () => {
       },
     });
     expect([403, 404]).toContain(response.statusCode);
+  });
+
+  test("the same signed bytes with a fresh delivery id are a duplicate", async () => {
+    const trigger = await createTrigger();
+    const body = JSON.stringify({ action: "completed" });
+    const captured = signedHeaders(body, SECRET);
+    expect((await deliver(trigger.id, body, captured)).statusCode).toBe(202);
+
+    const replayed = await deliver(trigger.id, body, {
+      ...captured,
+      "x-github-delivery": randomUUID(),
+    });
+    expect(replayed.statusCode).toBe(200);
+    expect(replayed.json()).toEqual({ status: "duplicate" });
+  });
+
+  test("changing the scheme cannot keep the old secret verifying", async () => {
+    const trigger = await createTrigger();
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/api/webhook-triggers/${trigger.id}`,
+      payload: {
+        signatureScheme: "sentry",
+        secret: "ab".repeat(32),
+        previousSecretValidSeconds: 600,
+      },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  test("a trigger on a deleted agent neither answers nor can be managed", async () => {
+    const trigger = await createTrigger();
+    await db
+      .update(schema.agentsTable)
+      .set({ deletedAt: new Date() })
+      .where(eq(schema.agentsTable.id, agentId));
+
+    const body = JSON.stringify({ action: "completed" });
+    expect(
+      (await deliver(trigger.id, body, signedHeaders(body, SECRET))).statusCode,
+    ).toBe(404);
+    const read = await app.inject({
+      method: "GET",
+      url: `/api/webhook-triggers/${trigger.id}`,
+    });
+    expect(read.statusCode).toBe(404);
+  });
+
+  test("cleanup deletes a replaced secret once its grace period is over", async () => {
+    const trigger = await createTrigger();
+    await app.inject({
+      method: "PATCH",
+      url: `/api/webhook-triggers/${trigger.id}`,
+      payload: { secret: NEXT_SECRET, previousSecretValidSeconds: 600 },
+    });
+    const rotated = await WebhookTriggerModel.findById(trigger.id);
+    const previousSecretId = rotated?.previousSecretId;
+    expect(previousSecretId).toBeTruthy();
+    await WebhookTriggerModel.update(trigger.id, organizationId, {
+      previousSecretExpiresAt: new Date(Date.now() - 1000),
+    });
+
+    await handleWebhookTriggerDeliveryCleanup();
+
+    const cleaned = await WebhookTriggerModel.findById(trigger.id);
+    expect(cleaned).toMatchObject({
+      previousSecretId: null,
+      previousSecretExpiresAt: null,
+    });
+    expect(
+      await secretManager().getSecret(previousSecretId as string),
+    ).toBeNull();
+  });
+
+  test("on an agent holding an organization credential, only someone who may run it can make another person's trigger run", async ({
+    makeCustomRole,
+    makeMember,
+    makeUser,
+  }) => {
+    await AgentModel.update(agentId, {
+      runtime: {
+        ...buildCustomAgentRuntime({ image: "example.test/worker:v1" }),
+        credentials: [
+          {
+            key: "DEPLOY_TOKEN",
+            credentialId: "deploy-token",
+            scope: "shared",
+            label: "Deploy token",
+            required: true,
+          },
+        ],
+      },
+    });
+    const trigger = await createTrigger({ enabled: false });
+    // An editor of this agent: may change it, but not run its credential.
+    const role = await makeCustomRole(organizationId, {
+      permission: { agent: ["read"] },
+    });
+    const editor = await makeUser();
+    await makeMember(editor.id, organizationId, { role: role.role });
+    const agentKey = {
+      organizationId,
+      resource: "agent" as const,
+      scope: agentId,
+    };
+    const policy = await ResourcePermissionPolicyModel.find(agentKey);
+    await ResourcePermissionPolicyModel.replace({
+      ...agentKey,
+      revision: policy?.revision ?? 0,
+      grants: [
+        ...(policy?.grants ?? []),
+        {
+          subject: { type: "user", id: editor.id },
+          actions: ["read", "use", "update"],
+        },
+      ],
+    });
+    user = editor;
+    const patch = (payload: object) =>
+      app.inject({
+        method: "PATCH",
+        url: `/api/webhook-triggers/${trigger.id}`,
+        payload,
+      });
+
+    // Each of these would let the editor start runs as the trigger's actor.
+    for (const payload of [
+      { secret: NEXT_SECRET },
+      { enabled: true },
+      { filters: {} },
+      { cooldownSeconds: null },
+    ]) {
+      const refused = await patch(payload);
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(refused.json().error.message).toContain("organization credential");
+    }
+    const enable = await app.inject({
+      method: "POST",
+      url: `/api/webhook-triggers/${trigger.id}/enable`,
+    });
+    expect(enable.statusCode).toBe(403);
+
+    // Renaming or disabling it cannot.
+    const renamed = await patch({ name: "Renamed" });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    const disabled = await patch({ enabled: false });
+    expect(disabled.statusCode, disabled.body).toBe(200);
   });
 });

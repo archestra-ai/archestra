@@ -27,15 +27,14 @@ export type WebhookIntakeResult = {
 };
 
 /**
- * Handles one request to a trigger's URL. Every refusal before the
- * signature checks out is the same 404, so a probe learns nothing about which
- * ids exist, are disabled or lack a secret.
+ * Handles one request to a trigger's URL. An unknown, disabled or
+ * secretless trigger is the same 404, so a probe cannot tell them apart. A
+ * live trigger answers a bad signature with 401, so a misconfigured sender
+ * can tell its secret is wrong; its id is a random UUID.
  */
-export async function receiveWebhookDelivery(params: {
-  triggerId: string;
-  rawBody: Buffer;
-  headers: IncomingHttpHeaders;
-}): Promise<WebhookIntakeResult> {
+export async function receiveWebhookDelivery(
+  params: IntakeParams,
+): Promise<WebhookIntakeResult> {
   try {
     const result = await receive(params);
     report(result.outcome);
@@ -66,11 +65,17 @@ class IntakeRefusal extends Error {
 const notFound = () =>
   new IntakeRefusal(404, "not_found", "Webhook trigger not found");
 
-async function receive(params: {
+type IntakeParams = {
   triggerId: string;
   rawBody: Buffer;
   headers: IncomingHttpHeaders;
-}): Promise<WebhookIntakeResult & { outcome: WebhookTriggerRequestOutcome }> {
+  /** Counts a verified delivery against the trigger's rate limit. */
+  verifiedDeliveryRateLimited: () => Promise<boolean>;
+};
+
+async function receive(
+  params: IntakeParams,
+): Promise<WebhookIntakeResult & { outcome: WebhookTriggerRequestOutcome }> {
   if (!webhookTriggersAvailable()) throw notFound();
   const trigger = await WebhookTriggerModel.findById(params.triggerId);
   if (!trigger || !trigger.enabled || !trigger.secretId) throw notFound();
@@ -82,6 +87,9 @@ async function receive(params: {
       "Webhook trigger delivery refused",
     );
     throw new IntakeRefusal(401, "unauthorized", "Invalid webhook signature");
+  }
+  if (await params.verifiedDeliveryRateLimited()) {
+    throw new IntakeRefusal(429, "rate_limited", "Too many requests");
   }
 
   let payload: unknown;
@@ -106,6 +114,7 @@ async function receive(params: {
     triggerId: trigger.id,
     organizationId: trigger.organizationId,
     deliveryId: verification.deliveryId,
+    signedDigest: verification.signedDigest,
     reference: extracted.reference,
     referenceHash: referenceHashOf(extracted.reference),
     groupKey: groupKeyOf(extracted.reference, trigger.groupFields),

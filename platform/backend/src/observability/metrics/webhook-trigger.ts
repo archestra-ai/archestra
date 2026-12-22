@@ -54,6 +54,7 @@ export function reportWebhookTriggerRequest(
 
 export function reportWebhookTriggerDelivery(
   status: Exclude<WebhookTriggerDeliveryStatus, "queued" | "dispatching">,
+  count = 1,
 ): void {
-  deliveriesTotal?.inc({ status });
+  deliveriesTotal?.inc({ status }, count);
 }

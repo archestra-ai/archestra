@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { WebhookSignatureScheme } from "@/types/webhook-trigger";
 
@@ -14,6 +14,12 @@ export type WebhookVerification =
       ok: true;
       /** The sender's id for this delivery, when its scheme sends one. */
       deliveryId: string | null;
+      /**
+       * SHA-256 of exactly what the signature covers. Two requests with the
+       * same digest are one delivery sent twice, whatever unsigned id they
+       * carry.
+       */
+      signedDigest: string;
     }
   | { ok: false; reason: string };
 
@@ -39,17 +45,27 @@ export function verifyWebhookSignature(params: {
       if (!hexEqual(signature.slice(7), hmacHex(secret, rawBody))) {
         return { ok: false, reason: "bad_signature" };
       }
-      return { ok: true, deliveryId: header(headers, "x-github-delivery") };
+      // GitHub signs the body alone: its delivery id is unsigned, so replay
+      // is bounded by the signed digest, not by that id.
+      return {
+        ok: true,
+        deliveryId: header(headers, "x-github-delivery"),
+        signedDigest: sha256Hex(rawBody),
+      };
     }
     case "sentry": {
       const signature = header(headers, "sentry-hook-signature");
       if (!signature) return { ok: false, reason: "missing_signature" };
-      // Sentry signs the body alone; its timestamp header is not signed, so
-      // it cannot bound replay. The Request-ID dedup does.
+      // Sentry signs the body alone; neither its timestamp nor its
+      // Request-ID is signed, so replay is bounded by the signed digest.
       if (!hexEqual(signature, hmacHex(secret, rawBody))) {
         return { ok: false, reason: "bad_signature" };
       }
-      return { ok: true, deliveryId: header(headers, "request-id") };
+      return {
+        ok: true,
+        deliveryId: header(headers, "request-id"),
+        signedDigest: sha256Hex(rawBody),
+      };
     }
     case "grafana": {
       const signature = header(headers, "x-grafana-alerting-signature");
@@ -66,8 +82,10 @@ export function verifyWebhookSignature(params: {
       if (!hexEqual(signature, hmacHex(secret, signed))) {
         return { ok: false, reason: "bad_signature" };
       }
-      // Grafana sends no delivery id; the trigger's dedup window covers it.
-      return { ok: true, deliveryId: null };
+      // Grafana sends no delivery id; the signed digest refuses a replay
+      // inside the timestamp tolerance, and the trigger's dedup window
+      // covers the same alert sent again later.
+      return { ok: true, deliveryId: null, signedDigest: sha256Hex(signed) };
     }
     case "standard_webhooks": {
       const id = header(headers, "webhook-id");
@@ -80,10 +98,11 @@ export function verifyWebhookSignature(params: {
         return { ok: false, reason: "stale_timestamp" };
       }
       const key = standardWebhooksKey(secret);
-      const expected = createHmac("sha256", key)
-        .update(`${id}.${timestamp}.`)
-        .update(rawBody)
-        .digest();
+      const signed = Buffer.concat([
+        Buffer.from(`${id}.${timestamp}.`),
+        rawBody,
+      ]);
+      const expected = createHmac("sha256", key).update(signed).digest();
       // A sender rotating its secret sends one signature per secret.
       const matched = signatures.split(" ").some((entry) => {
         const [version, value] = entry.split(",", 2);
@@ -91,7 +110,7 @@ export function verifyWebhookSignature(params: {
         return bytesEqual(Buffer.from(value, "base64"), expected);
       });
       if (!matched) return { ok: false, reason: "bad_signature" };
-      return { ok: true, deliveryId: id };
+      return { ok: true, deliveryId: id, signedDigest: sha256Hex(signed) };
     }
   }
 }
@@ -140,6 +159,10 @@ function standardWebhooksKey(secret: string): Buffer {
   );
 }
 
+function sha256Hex(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
 function hmacHex(secret: string, data: Buffer): string {
   return createHmac("sha256", secret).update(data).digest("hex");
 }
@@ -155,7 +178,6 @@ function bytesEqual(a: Buffer, b: Buffer): boolean {
 
 function header(headers: IncomingHttpHeaders, name: string): string | null {
   const value = headers[name];
-  // A repeated header is ambiguous; refuse it rather than pick one.
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 

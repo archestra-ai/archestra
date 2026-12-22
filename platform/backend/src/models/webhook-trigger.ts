@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  sql,
+} from "drizzle-orm";
 import db, { schema } from "@/database";
 import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import type {
@@ -54,19 +63,27 @@ class WebhookTriggerModel {
     return row as WebhookTrigger;
   }
 
+  /** A trigger on an agent that still exists. */
   static async findById(
     id: string,
     organizationId?: string,
   ): Promise<WebhookTrigger | null> {
     const [row] = await db
-      .select()
+      .select({ trigger: table })
       .from(table)
+      .innerJoin(
+        schema.agentsTable,
+        and(
+          eq(table.agentId, schema.agentsTable.id),
+          notDeleted(schema.agentsTable),
+        ),
+      )
       .where(
         organizationId
           ? and(eq(table.id, id), eq(table.organizationId, organizationId))
           : eq(table.id, id),
       );
-    return (row as WebhookTrigger | undefined) ?? null;
+    return (row?.trigger as WebhookTrigger | undefined) ?? null;
   }
 
   /** The organization's triggers on agents that still exist, newest first. */
@@ -95,17 +112,64 @@ class WebhookTriggerModel {
     return rows.map((row) => row.trigger as WebhookTrigger);
   }
 
+  /**
+   * With `expected`, applies only while the trigger still holds that
+   * secret; null when it does not (or the trigger is gone).
+   */
   static async update(
     id: string,
     organizationId: string,
     patch: Partial<WebhookTriggerValues & WebhookTriggerSecretColumns>,
+    expected?: { secretId: string | null },
   ): Promise<WebhookTrigger | null> {
     const [row] = await db
       .update(table)
       .set(patch)
-      .where(and(eq(table.id, id), eq(table.organizationId, organizationId)))
+      .where(
+        and(
+          eq(table.id, id),
+          eq(table.organizationId, organizationId),
+          expected
+            ? expected.secretId === null
+              ? isNull(table.secretId)
+              : eq(table.secretId, expected.secretId)
+            : undefined,
+        ),
+      )
       .returning();
     return (row as WebhookTrigger | undefined) ?? null;
+  }
+
+  /**
+   * Forgets every replaced secret past its grace period and returns their
+   * ids, for the caller to delete.
+   */
+  static async clearExpiredPreviousSecrets(): Promise<string[]> {
+    return db.transaction(async (tx) => {
+      const expired = await tx
+        .select({ id: table.id, previousSecretId: table.previousSecretId })
+        .from(table)
+        .where(
+          and(
+            isNotNull(table.previousSecretId),
+            lt(table.previousSecretExpiresAt, sql`now()`),
+          ),
+        )
+        .for("update");
+      if (expired.length === 0) return [];
+      await tx
+        .update(table)
+        .set({ previousSecretId: null, previousSecretExpiresAt: null })
+        .where(
+          inArray(
+            table.id,
+            expired.map((row) => row.id),
+          ),
+        );
+      return expired.flatMap((row) =>
+        row.previousSecretId ? [row.previousSecretId] : [],
+      );
+    });
   }
 
   static async delete(

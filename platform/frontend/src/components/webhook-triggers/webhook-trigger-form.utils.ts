@@ -20,7 +20,8 @@ export const SIGNATURE_SCHEMES: {
   {
     value: "grafana",
     label: "Grafana alerting",
-    secretHint: "The HMAC secret set on the contact point.",
+    secretHint:
+      "The HMAC secret set on the contact point. Set its timestamp header to X-Grafana-Alerting-Timestamp.",
   },
   {
     value: "github",
@@ -74,6 +75,9 @@ export function parseFields(text: string): Parsed<Record<string, string>> {
         error: `Write each field as name = /json/pointer: “${line}”`,
       };
     }
+    if (pair[0] in value) {
+      return { ok: false, error: `The field “${pair[0]}” is listed twice.` };
+    }
     value[pair[0]] = pair[1];
   }
   return { ok: true, value };
@@ -107,11 +111,51 @@ export function parseNames(text: string): string[] {
 
 /** Empty means "none"; anything else must be a whole number of seconds. */
 export function parseSeconds(text: string): Parsed<number | null> {
+  return parseWhole(text, 1, "Use a whole number of seconds.");
+}
+
+/** Minutes a replaced secret keeps working, as seconds; empty is 0. */
+export function parseGraceMinutes(text: string): Parsed<number> {
+  const parsed = parseWhole(text, 0, "Use a whole number of minutes.");
+  if (!parsed.ok) return parsed;
+  return { ok: true, value: (parsed.value ?? 0) * 60 };
+}
+
+/**
+ * The keys of `next` whose values differ from `current`, compared by
+ * content: object key order does not count as a change.
+ */
+export function changedValues<T extends Record<string, unknown>>(
+  next: T,
+  current: Record<string, unknown>,
+): Partial<T> {
+  const changed: Partial<T> = {};
+  for (const key of Object.keys(next) as (keyof T & string)[]) {
+    if (canonical(next[key]) !== canonical(current[key])) {
+      changed[key] = next[key];
+    }
+  }
+  return changed;
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value ?? null, (_key, inner: unknown) =>
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner).sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : inner,
+  );
+}
+
+function parseWhole(
+  text: string,
+  minimum: number,
+  error: string,
+): Parsed<number | null> {
   const trimmed = text.trim();
   if (!trimmed) return { ok: true, value: null };
-  const seconds = Number(trimmed);
-  if (!Number.isInteger(seconds) || seconds < 1) {
-    return { ok: false, error: "Use a whole number of seconds." };
-  }
-  return { ok: true, value: seconds };
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < minimum) return { ok: false, error };
+  return { ok: true, value };
 }

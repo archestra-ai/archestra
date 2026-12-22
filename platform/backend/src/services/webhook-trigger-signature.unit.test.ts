@@ -21,9 +21,12 @@ describe("github", () => {
         "x-github-delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958",
       },
     });
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       ok: true,
       deliveryId: "72d3162e-cc78-11e3-81ab-4c9367dc0958",
+      // SHA-256 of what GitHub signed: the body alone.
+      signedDigest:
+        "dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f",
     });
   });
 
@@ -62,7 +65,10 @@ describe("sentry", () => {
           "request-id": "req-1",
         },
       }),
-    ).toEqual({ ok: true, deliveryId: "req-1" });
+    ).toMatchObject({
+      ok: true,
+      deliveryId: "req-1",
+    });
   });
 
   test("refuses a wrong secret and a repeated header", () => {
@@ -106,7 +112,10 @@ describe("grafana", () => {
           "x-grafana-alerting-timestamp": timestamp,
         },
       }),
-    ).toEqual({ ok: true, deliveryId: null });
+    ).toMatchObject({
+      ok: true,
+      deliveryId: null,
+    });
   });
 
   test("requires the timestamp and refuses a stale one", () => {
@@ -159,7 +168,10 @@ describe("standard_webhooks", () => {
           "webhook-signature": `v1,${other} v1,${sign("msg_1", NOW_SECONDS)}`,
         },
       }),
-    ).toEqual({ ok: true, deliveryId: "msg_1" });
+    ).toMatchObject({
+      ok: true,
+      deliveryId: "msg_1",
+    });
   });
 
   test("binds the id and timestamp into the signature", () => {

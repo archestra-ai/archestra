@@ -126,6 +126,11 @@ export const webhookTriggerDeliveriesTable = pgTable(
     organizationId: text("organization_id").notNull(),
     /** The sender's delivery id, when its scheme has one. */
     deliveryId: text("delivery_id"),
+    /**
+     * SHA-256 of what the sender signed. The same digest twice is one
+     * delivery replayed, whatever unsigned delivery id it carries.
+     */
+    signedDigest: text("signed_digest").notNull(),
     /** SHA-256 of the canonical field values, for the dedup window. */
     referenceHash: text("reference_hash").notNull(),
     /** Canonical JSON of the group field values. */
@@ -139,6 +144,8 @@ export const webhookTriggerDeliveriesTable = pgTable(
       onDelete: "set null",
     }),
     error: text("error"),
+    /** When a worker took the delivery to start its run. */
+    claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -151,6 +158,10 @@ export const webhookTriggerDeliveriesTable = pgTable(
     uniqueIndex("webhook_trigger_deliveries_delivery_id_idx")
       .on(table.triggerId, table.deliveryId)
       .where(sql`${table.deliveryId} is not null`),
+    uniqueIndex("webhook_trigger_deliveries_signed_digest_idx").on(
+      table.triggerId,
+      table.signedDigest,
+    ),
     index("webhook_trigger_deliveries_trigger_created_idx").on(
       table.triggerId,
       table.createdAt,

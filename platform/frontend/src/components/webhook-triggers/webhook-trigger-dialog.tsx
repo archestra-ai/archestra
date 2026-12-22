@@ -28,10 +28,12 @@ import {
   type WebhookTrigger,
 } from "@/lib/webhook-trigger.query";
 import {
+  changedValues,
   fieldsToText,
   filtersToText,
   parseFields,
   parseFilters,
+  parseGraceMinutes,
   parseNames,
   parseSeconds,
   SIGNATURE_SCHEMES,
@@ -105,7 +107,7 @@ export function WebhookTriggerDialog({
     const filters = parseFilters(form.filters);
     const cooldown = parseSeconds(form.cooldownSeconds);
     const dedup = parseSeconds(form.dedupWindowSeconds);
-    const grace = parseSeconds(form.previousSecretMinutes);
+    const grace = parseGraceMinutes(form.previousSecretMinutes);
     if (!fields.ok || !filters.ok || !cooldown.ok || !dedup.ok || !grace.ok) {
       const failed = [fields, filters, cooldown, dedup, grace].find(
         (parsed) => !parsed.ok,
@@ -116,7 +118,7 @@ export function WebhookTriggerDialog({
     const secret = form.secret.trim();
     const config = {
       name: form.name.trim(),
-      instructions: form.instructions.trim(),
+      instructions: form.instructions,
       fields: fields.value,
       filters: filters.value,
       groupFields: parseNames(form.groupFields),
@@ -129,14 +131,13 @@ export function WebhookTriggerDialog({
       if (trigger) {
         await update.mutateAsync({
           id: trigger.id,
+          // Only what changed, so saving an untouched value never counts
+          // as a change to what the trigger runs.
           body: {
-            ...config,
+            ...changedValues(config, trigger),
             ...(schemeChanged ? { signatureScheme: form.signatureScheme } : {}),
             ...(secret
-              ? {
-                  secret,
-                  previousSecretValidSeconds: (grace.value ?? 0) * 60,
-                }
+              ? { secret, previousSecretValidSeconds: grace.value }
               : {}),
           },
         });
@@ -150,12 +151,8 @@ export function WebhookTriggerDialog({
         });
       }
       onOpenChange(false);
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "The webhook trigger couldn’t be saved. Try again.",
-      );
+    } catch {
+      // The mutation already showed the error; the dialog stays open.
     } finally {
       submitting.current = false;
     }

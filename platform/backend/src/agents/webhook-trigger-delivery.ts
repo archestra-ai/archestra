@@ -11,6 +11,7 @@ import { metrics } from "@/observability";
 import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { startDetachedAgentTask } from "@/services/agent-runtime/start-task";
 import { webhookTriggersAvailable } from "@/services/webhook-trigger-availability";
+import { dropExpiredPreviousSecrets } from "@/services/webhook-trigger-management";
 import { assertActorMayRun } from "@/task-queue/trigger-actor-check";
 import type { WebhookTriggerDelivery } from "@/types/webhook-trigger";
 
@@ -44,6 +45,15 @@ export async function handleWebhookTriggerDelivery(
   try {
     await startRun(claim.delivery);
   } catch (error) {
+    if (error instanceof StartedRunError) {
+      // The run began; recording it failed would let the cooldown start a
+      // second one. Left started, and raised for the task queue to log.
+      logger.error(
+        { deliveryId, triggerId: claim.delivery.triggerId, err: error },
+        "Webhook trigger run started, but its start did not finish",
+      );
+      throw error;
+    }
     const message = error instanceof Error ? error.message : String(error);
     logger.warn(
       { deliveryId, triggerId: claim.delivery.triggerId, err: error },
@@ -51,6 +61,7 @@ export async function handleWebhookTriggerDelivery(
     );
     await WebhookTriggerDeliveryModel.settle({
       id: deliveryId,
+      from: ["dispatching", "started"],
       status: "failed",
       error: message,
     });
@@ -58,13 +69,45 @@ export async function handleWebhookTriggerDelivery(
   }
 }
 
+/**
+ * Marks deliveries whose worker stopped mid-start uncertain, deletes
+ * replaced secrets past their grace period, and drops deliveries past
+ * retention. A delivery's signed digest refuses a replay only while the
+ * delivery is kept.
+ */
 export async function handleWebhookTriggerDeliveryCleanup(): Promise<void> {
+  const uncertain =
+    await WebhookTriggerDeliveryModel.markStaleClaimsUncertain();
+  if (uncertain > 0) {
+    metrics.webhookTrigger.reportWebhookTriggerDelivery("uncertain", uncertain);
+    logger.warn(
+      { uncertain },
+      "Webhook trigger deliveries left by a stopped worker marked uncertain",
+    );
+  }
+  const expired = await dropExpiredPreviousSecrets();
+  if (expired > 0) {
+    logger.info({ expired }, "Deleted expired webhook trigger secrets");
+  }
   const cutoff = new Date(
     Date.now() - DELIVERY_RETENTION_DAYS * 24 * 60 * 60 * 1000,
   );
   const deleted = await WebhookTriggerDeliveryModel.deleteOlderThan(cutoff);
   if (deleted > 0) {
     logger.info({ deleted }, "Deleted old webhook trigger deliveries");
+  }
+}
+
+/**
+ * A run that began before its start finished: the delivery stays started
+ * and is never retried or marked failed.
+ */
+class StartedRunError extends Error {
+  constructor(cause: unknown) {
+    super(
+      `Run started, then: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
   }
 }
 
@@ -97,27 +140,34 @@ async function startRun(delivery: WebhookTriggerDelivery): Promise<void> {
 
   const sessionId = `webhook-${delivery.id}`;
   if (resolveAgentRuntime(agent)) {
-    await startDetachedAgentTask({
-      actor: {
-        kind: principal.kind,
-        id: principal.id,
-        organizationId: delivery.organizationId,
-      },
-      agentId: delivery.agentId,
-      message: delivery.message,
-      systemParams: {
-        sessionId,
-        source: "webhook-trigger",
-        runtimeMode: "one_shot",
-      },
-      onTaskCreated: async (taskId) => {
-        await WebhookTriggerDeliveryModel.settle({
-          id: delivery.id,
-          status: "started",
-          taskId,
-        });
-      },
-    });
+    let started = false;
+    try {
+      await startDetachedAgentTask({
+        actor: {
+          kind: principal.kind,
+          id: principal.id,
+          organizationId: delivery.organizationId,
+        },
+        agentId: delivery.agentId,
+        message: delivery.message,
+        systemParams: {
+          sessionId,
+          source: "webhook-trigger",
+          runtimeMode: "one_shot",
+        },
+        onTaskCreated: async (taskId) => {
+          await WebhookTriggerDeliveryModel.settle({
+            id: delivery.id,
+            from: ["dispatching"],
+            status: "started",
+            taskId,
+          });
+          started = true;
+        },
+      });
+    } catch (error) {
+      throw started ? new StartedRunError(error) : error;
+    }
     metrics.webhookTrigger.reportWebhookTriggerDelivery("started");
     return;
   }
@@ -126,6 +176,7 @@ async function startRun(delivery: WebhookTriggerDelivery): Promise<void> {
   // first, so a worker lost mid-answer leaves it started, never re-run.
   await WebhookTriggerDeliveryModel.settle({
     id: delivery.id,
+    from: ["dispatching"],
     status: "started",
   });
   await executeA2AMessage({
@@ -138,6 +189,7 @@ async function startRun(delivery: WebhookTriggerDelivery): Promise<void> {
   });
   await WebhookTriggerDeliveryModel.settle({
     id: delivery.id,
+    from: ["started"],
     status: "completed",
   });
   metrics.webhookTrigger.reportWebhookTriggerDelivery("completed");

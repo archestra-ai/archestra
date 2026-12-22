@@ -704,3 +704,31 @@ function formatIssuePath(path: PropertyKey[] | undefined): string {
     })
     .join("");
 }
+
+/**
+ * The caller of a tool scoped to the acting user: such reads have no
+ * meaningful organization-only answer for an application credential.
+ */
+export function requireUserContext(
+  context: ArchestraContext,
+):
+  | { userId: string; organizationId: string }
+  | { error: ReturnType<typeof errorResult> } {
+  if (!context.userId || !context.organizationId) {
+    return {
+      error: errorResult(
+        "This tool requires an authenticated user context. Call it with a user token.",
+      ),
+    };
+  }
+  return { userId: context.userId, organizationId: context.organizationId };
+}
+
+/** Surfaces the actionable 403/404 verbatim; anything else stays generic. */
+export function apiErrorOr(error: unknown, action: string): CallToolResult {
+  if (error instanceof ZodError) {
+    return errorResult(error.issues.map((issue) => issue.message).join("; "));
+  }
+  if (error instanceof ApiError) return errorResult(error.message);
+  return catchError(error, action);
+}

@@ -12,8 +12,11 @@ import { ApiError } from "@/types";
 
 const MAX_DELIVERY_BYTES = 256 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-/** Per trigger: a sender's normal burst, far below what a flood would be. */
-const MAX_REQUESTS_PER_TRIGGER = 300;
+/**
+ * Per trigger, counting signed deliveries only: a sender's normal burst, far
+ * below what a flood would be. Unsigned requests cannot use it up.
+ */
+const MAX_DELIVERIES_PER_TRIGGER = 300;
 /** Per address: unknown ids cost a lookup each, so probes are capped too. */
 const MAX_REQUESTS_PER_ADDRESS = 600;
 
@@ -41,17 +44,14 @@ const webhookTriggerIngressRoutes: FastifyPluginAsync = async (fastify) => {
     },
     // Before the body is read and before any database work.
     onRequest: async (request) => {
-      const { triggerId } = request.params as { triggerId: string };
-      const window = { windowMs: RATE_LIMIT_WINDOW_MS };
       if (
-        (await isRateLimited(
-          `${CacheKey.WebhookRateLimit}-trigger-${triggerId.slice(0, 64)}` as AllowedCacheKey,
-          { ...window, maxRequests: MAX_REQUESTS_PER_TRIGGER },
-        )) ||
-        (await isRateLimited(
+        await isRateLimited(
           `${CacheKey.WebhookRateLimit}-trigger-ip-${request.ip}` as AllowedCacheKey,
-          { ...window, maxRequests: MAX_REQUESTS_PER_ADDRESS },
-        ))
+          {
+            windowMs: RATE_LIMIT_WINDOW_MS,
+            maxRequests: MAX_REQUESTS_PER_ADDRESS,
+          },
+        )
       ) {
         metrics.webhookTrigger.reportWebhookTriggerRequest("rate_limited");
         throw new ApiError(429, "Too many requests");
@@ -71,6 +71,14 @@ const webhookTriggerIngressRoutes: FastifyPluginAsync = async (fastify) => {
         triggerId,
         rawBody,
         headers: request.headers,
+        verifiedDeliveryRateLimited: () =>
+          isRateLimited(
+            `${CacheKey.WebhookRateLimit}-trigger-${triggerId}` as AllowedCacheKey,
+            {
+              windowMs: RATE_LIMIT_WINDOW_MS,
+              maxRequests: MAX_DELIVERIES_PER_TRIGGER,
+            },
+          ),
       });
       return reply.status(result.statusCode).send(result.body);
     },

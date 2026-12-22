@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   WebhookTriggerDelivery,
@@ -20,6 +20,12 @@ const RUN_STATUSES: WebhookTriggerDeliveryStatus[] = [
   "uncertain",
 ];
 
+/**
+ * How long a worker may take to start a claimed delivery's run. A claim
+ * older than this belongs to a worker that stopped.
+ */
+const CLAIM_LEASE_SECONDS = 10 * 60;
+
 export type WebhookDeliveryAdmission =
   | { outcome: "queued"; deliveryId: string }
   | { outcome: "ignored_cooldown"; deliveryId: string }
@@ -35,6 +41,7 @@ class WebhookTriggerDeliveryModel {
     triggerId: string;
     organizationId: string;
     deliveryId: string | null;
+    signedDigest: string;
     reference: WebhookTriggerReference;
     referenceHash: string;
     groupKey: string;
@@ -48,19 +55,24 @@ class WebhookTriggerDeliveryModel {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${`webhook_trigger:${params.triggerId}`}, 0))`,
       );
-      if (params.deliveryId !== null) {
-        const [seen] = await tx
-          .select({ id: table.id })
-          .from(table)
-          .where(
-            and(
-              eq(table.triggerId, params.triggerId),
-              eq(table.deliveryId, params.deliveryId),
-            ),
-          )
-          .limit(1);
-        if (seen) return { outcome: "duplicate" };
-      } else if (params.dedupWindowSeconds) {
+      // The same signed bytes, or the same sender id, is the same delivery.
+      const [seen] = await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            eq(table.triggerId, params.triggerId),
+            params.deliveryId === null
+              ? eq(table.signedDigest, params.signedDigest)
+              : or(
+                  eq(table.signedDigest, params.signedDigest),
+                  eq(table.deliveryId, params.deliveryId),
+                ),
+          ),
+        )
+        .limit(1);
+      if (seen) return { outcome: "duplicate" };
+      if (params.dedupWindowSeconds) {
         const [seen] = await tx
           .select({ id: table.id })
           .from(table)
@@ -104,6 +116,7 @@ class WebhookTriggerDeliveryModel {
           triggerId: params.triggerId,
           organizationId: params.organizationId,
           deliveryId: params.deliveryId,
+          signedDigest: params.signedDigest,
           referenceHash: params.referenceHash,
           groupKey: params.groupKey,
           status: coolingDown ? "ignored_cooldown" : "queued",
@@ -132,9 +145,10 @@ class WebhookTriggerDeliveryModel {
   }
 
   /**
-   * Takes a queued delivery for starting. A delivery found already
-   * dispatching was being started by a worker that stopped, so whether its
-   * run began is unknown: it is marked uncertain and never started again.
+   * Takes a queued delivery for starting. A delivery claimed by another
+   * worker within the lease is left to it. One whose claim is older was being
+   * started by a worker that stopped, so whether its run began is unknown: it
+   * is marked uncertain and never started again.
    */
   static async claim(id: string): Promise<
     | { claimed: true; delivery: WebhookTriggerDelivery }
@@ -145,7 +159,7 @@ class WebhookTriggerDeliveryModel {
   > {
     const [claimed] = await db
       .update(table)
-      .set({ status: "dispatching" })
+      .set({ status: "dispatching", claimedAt: sql`now()` })
       .where(and(eq(table.id, id), eq(table.status, "queued")))
       .returning();
     if (claimed) {
@@ -153,11 +167,8 @@ class WebhookTriggerDeliveryModel {
     }
     const [uncertain] = await db
       .update(table)
-      .set({
-        status: "uncertain",
-        error: "A worker stopped while starting this run",
-      })
-      .where(and(eq(table.id, id), eq(table.status, "dispatching")))
+      .set({ status: "uncertain", error: STOPPED_WORKER_ERROR })
+      .where(and(eq(table.id, id), staleClaim()))
       .returning({ id: table.id });
     if (uncertain) return { claimed: false, status: "uncertain" };
     const [row] = await db
@@ -167,8 +178,23 @@ class WebhookTriggerDeliveryModel {
     return { claimed: false, status: row?.status ?? "missing" };
   }
 
+  /** Marks every delivery left dispatching past the lease uncertain. */
+  static async markStaleClaimsUncertain(): Promise<number> {
+    const marked = await db
+      .update(table)
+      .set({ status: "uncertain", error: STOPPED_WORKER_ERROR })
+      .where(staleClaim())
+      .returning({ id: table.id });
+    return marked.length;
+  }
+
+  /**
+   * Moves a delivery on from one of the `from` statuses. Throws when it is
+   * no longer in one, such as one marked uncertain after its lease ran out.
+   */
   static async settle(params: {
     id: string;
+    from: WebhookTriggerDeliveryStatus[];
     status: Extract<
       WebhookTriggerDeliveryStatus,
       "started" | "completed" | "failed"
@@ -176,19 +202,20 @@ class WebhookTriggerDeliveryModel {
     taskId?: string;
     error?: string;
   }): Promise<void> {
-    await db
+    const updated = await db
       .update(table)
       .set({
         status: params.status,
         ...(params.taskId ? { taskId: params.taskId } : {}),
         error: params.error ?? null,
       })
-      .where(
-        and(
-          eq(table.id, params.id),
-          inArray(table.status, ["dispatching", "started"]),
-        ),
+      .where(and(eq(table.id, params.id), inArray(table.status, params.from)))
+      .returning({ id: table.id });
+    if (updated.length !== 1) {
+      throw new Error(
+        `Webhook trigger delivery ${params.id} is no longer ${params.from.join(" or ")}`,
       );
+    }
   }
 
   /** The trigger's deliveries, newest first. */
@@ -212,6 +239,18 @@ class WebhookTriggerDeliveryModel {
       .returning({ id: table.id });
     return deleted.length;
   }
+}
+
+const STOPPED_WORKER_ERROR = "A worker stopped while starting this run";
+
+function staleClaim() {
+  return and(
+    eq(table.status, "dispatching"),
+    lt(
+      table.claimedAt,
+      sql`now() - make_interval(secs => ${CLAIM_LEASE_SECONDS})`,
+    ),
+  );
 }
 
 export default WebhookTriggerDeliveryModel;

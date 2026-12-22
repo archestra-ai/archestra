@@ -63,6 +63,10 @@ pub(crate) const META_REL: &str = "configLibrary/_meta.json";
 /// The folder of the profiles, below [`Base::ClaudeDesktopDir`].
 const LIBRARY: &str = "configLibrary";
 
+/// How a run that no person asked for says that the setup needs the person's
+/// sign-in to Claude. The tray icon, which started the run, reads it.
+pub const NEEDS_CLAUDE_SIGN_IN: &str = "Claude Desktop needs your sign-in to Claude";
+
 /// The id of the app.
 pub(crate) const CLIENT_ID: &str = "claude-desktop";
 

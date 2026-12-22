@@ -270,8 +270,9 @@ pub fn find(id: &str) -> Option<&'static App> {
 /// the ChatGPT app runs Codex, and both read Codex's `config.toml` (the
 /// model provider, the gateway, the marketplace). Two setups there would
 /// each undo the other's keys, so one of the two is set up at a time: a
-/// connect of one takes the place of the other's setup, and nothing
-/// connects the second on its own. `None` too where the two read other
+/// connect of one takes the place of the other's setup. The tray icon does
+/// so on its own only where that setup does not do for both
+/// ([`shared_setup`]). `None` too where the two read other
 /// folders ([`settings_folder`]): a `CODEX_HOME` of the shell is Codex's,
 /// and never ChatGPT's.
 pub fn shares_settings_with(id: &str, env: &Environment) -> Option<&'static App> {
@@ -402,8 +403,8 @@ fn first_version(text: &str) -> Option<String> {
 impl App {
     /// The setup closes the app and starts it again, because the app reads
     /// its settings only at its start (Claude Desktop). The tray icon does
-    /// not do that on its own: the first setup waits for the person, and a
-    /// newer one for a moment when the app is closed.
+    /// not do that on its own: a setup that no person asked for, the first
+    /// one or a newer one, waits for a moment when the app is closed.
     pub fn closed_for_its_setup(&self) -> bool {
         self.id == super::desktop::CLIENT_ID
     }

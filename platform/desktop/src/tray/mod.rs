@@ -645,8 +645,9 @@ enum Waited {
     /// that ended: the agent was asked to ask Archestra again, and the next
     /// check asks Archestra and the apps itself.
     Woken,
-    /// An app was installed or removed: the check comes now, so that a new
-    /// app connects in seconds rather than at the next check.
+    /// An app was installed or removed, or one that connects once it is
+    /// closed was closed: the check comes now, so that the app connects in
+    /// seconds rather than at the next check.
     AppsChanged,
     /// The tray icon ends.
     Ended,
@@ -660,7 +661,8 @@ const APPS_WATCH: Duration = Duration::from_secs(3);
 /// Waits for the next check after `looked`: for its wait, or less. The
 /// wait ends when the tray icon is woken, when the agent found something
 /// else at the Archestra at `base_url` than it had then, or when an app
-/// came or went on this computer ([`found_apps`]). So the menu follows the
+/// came or went on this computer ([`found_apps`]), or one that connects once
+/// it is closed was closed ([`open_before_its_setup`]). So the menu follows the
 /// agent in seconds, a new app connects in seconds, and what comes after a
 /// check (the connect of an app that waits, the sweep, the start from an
 /// updated program) runs about once a minute as before, and when something
@@ -673,20 +675,20 @@ fn wait_for_the_next_check(
     base_url: Option<&str>,
 ) -> Waited {
     wait_for_the_next_check_every(home, woken, looked, AGENT_LOOK_EVERY, base_url, &|| {
-        found_apps(home)
+        (found_apps(home), open_before_its_setup(home))
     })
 }
 
 /// [`wait_for_the_next_check`], with a look at the agent each `every`, and
 /// the apps that `found` gives.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn wait_for_the_next_check_every(
+fn wait_for_the_next_check_every<T: PartialEq>(
     home: &Path,
     woken: &std::sync::mpsc::Receiver<()>,
     looked: &Looked,
     every: std::time::Duration,
     base_url: Option<&str>,
-    found: &dyn Fn() -> Vec<&'static str>,
+    found: &dyn Fn() -> T,
 ) -> Waited {
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Instant;
@@ -802,6 +804,24 @@ pub(super) fn found_apps(home: &Path) -> Vec<&'static str> {
         .filter(|app| app.is_found(&env, &crate::connect::SystemRunner))
         .map(|app| app.id)
         .collect()
+}
+
+/// An app that must be closed for its setup (Claude Desktop) is on this
+/// computer with no setup, and runs. A person who quits it often opens it
+/// again soon: the tray icon has to see the moment between. Not on Windows,
+/// where the look starts a PowerShell: there each check looks.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn open_before_its_setup(home: &Path) -> bool {
+    if cfg!(windows) {
+        return false;
+    }
+    let env = crate::connect::paths::Environment::of_this_process(home);
+    crate::connect::apps::APPS
+        .iter()
+        .filter(|app| app.closed_for_its_setup())
+        .filter(|app| matches!(crate::connect::receipt::load(home, app.id), Ok(None)))
+        .filter(|app| app.is_found(&env, &crate::connect::SystemRunner))
+        .any(|_| crate::connect::desktop::runs(&env))
 }
 
 /// After a check of the current deployment: the check, when the MCP bridge
@@ -1162,7 +1182,7 @@ mod tests {
             let started = std::time::Instant::now();
             let waited =
                 wait_for_the_next_check_every(home, &woken, looked, EVERY, Some(base_url), &|| {
-                    Vec::new()
+                    Vec::<&str>::new()
                 });
             (waited, started.elapsed())
         };

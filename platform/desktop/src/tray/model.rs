@@ -234,6 +234,8 @@ pub struct AppLine {
     /// The client has no setup of its own, and one of another client on the
     /// same settings reaches it (Codex and ChatGPT).
     pub shared: Option<Shared>,
+    /// Why a client that connects on its own has not done so yet.
+    pub waits: Option<Waits>,
     /// The steps of the run of the app that is in work, as its status has
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
@@ -254,6 +256,18 @@ pub enum Shared {
     /// The client is not connected: with the setup of `with` alone, the LLM
     /// proxy does not see each of its tool calls.
     ToolCallsUnseen { with: &'static str },
+}
+
+/// Why a client that the tray icon connects on its own is not connected yet
+/// ([`super::actions::auto_connect`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waits {
+    /// Its setup needs the app closed, and the app runs.
+    Closed,
+    /// Its setup needs the person's sign-in to Claude, in the browser.
+    ClaudeSignIn,
+    /// The connect failed, as the run said it.
+    Failed(String),
 }
 
 /// A run that turns one part of an app's setup on or off.
@@ -1845,6 +1859,17 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
 /// state.
 fn app_help(app: &AppLine, words: &str) -> String {
     // Not while a run works on the client: the line says the run.
+    if let (Some(waits), AppStatus::NotConnected) = (&app.waits, &app.status) {
+        let why = match waits {
+            Waits::Closed => format!("Connects on its own after you quit {}", app.label),
+            Waits::ClaudeSignIn => format!(
+                "Needs your sign-in to Claude: run archestra connect {}",
+                app.id
+            ),
+            Waits::Failed(said) => said.clone(),
+        };
+        return format!("{words}\n{why}").trim_end().to_owned();
+    }
     match (&app.shared, &app.status) {
         (Some(Shared::Whole { with, .. }), AppStatus::Connected) => {
             return format!("{words}\nUses the same setup as {with}");
@@ -2403,6 +2428,7 @@ mod tests {
             status,
             setup: None,
             shared: None,
+            waits: None,
             run: Vec::new(),
             part_run: None,
             cancellable: true,
@@ -4187,6 +4213,39 @@ mod tests {
                 status: AppStatus::Connecting,
                 ..needs
             }),
+            "Connecting"
+        );
+    }
+
+    /// A client that connects on its own says what it waits for, while it is
+    /// not connected.
+    #[test]
+    fn a_client_that_waits_to_connect_says_for_what() {
+        let help = |status: AppStatus, words: &str, waits: Waits| {
+            app_help(
+                &AppLine {
+                    waits: Some(waits),
+                    ..app("claude-desktop", "Claude Desktop", status)
+                },
+                words,
+            )
+        };
+        let off = |waits| help(AppStatus::NotConnected, "Not connected", waits);
+        assert_eq!(
+            off(Waits::Closed),
+            "Not connected\nConnects on its own after you quit Claude Desktop"
+        );
+        assert_eq!(
+            off(Waits::ClaudeSignIn),
+            "Not connected\nNeeds your sign-in to Claude: run archestra connect claude-desktop"
+        );
+        assert_eq!(
+            off(Waits::Failed("The deployment said no.".to_owned())),
+            "Not connected\nThe deployment said no."
+        );
+        assert_eq!(off(Waits::Failed(String::new())), "Not connected");
+        assert_eq!(
+            help(AppStatus::Connecting, "Connecting", Waits::Closed),
             "Connecting"
         );
     }

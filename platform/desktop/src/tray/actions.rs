@@ -18,13 +18,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun};
+use super::model::{self, Action, AppStatus, HostRun, PRODUCT, PROFILE_SOURCE, PartRun, Waits};
 use super::snapshot::Check;
 use super::status::{self, Board, End, NO_APP, RunStatus, Tracked};
-use crate::connect::apps::{self, APPS, App};
+use crate::connect::apps::{self, APPS, App, SharedSetup};
 use crate::connect::cancel::CANCEL_OPTION;
 use crate::connect::command::CommandRunner;
 use crate::connect::commands::{LeftOut, NOT_PUT_BACK, PUT_BACK};
+use crate::connect::desktop::NEEDS_CLAUDE_SIGN_IN;
 use crate::connect::paths::Environment;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
@@ -477,6 +478,9 @@ pub struct Runs {
     /// the line of the host shows it until the next run of a host, or a
     /// run of all clients that goes well ([`Runs::host_failure`]).
     host_failure: Mutex<Option<(String, String)>>,
+    /// Why a client that connects on its own is not connected yet, each
+    /// with the address of the deployment ([`Runs::wait_of`]).
+    waits: Mutex<Vec<(String, &'static str, Waits)>>,
 }
 
 /// The longest an open menu holds the start again. A desktop that never
@@ -631,6 +635,23 @@ impl Runs {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Why the client `id` has not connected on its own yet to the
+    /// deployment at `base_url`, as the last try found ([`auto_connect`]).
+    pub fn wait_of(&self, base_url: &str, id: &str) -> Option<Waits> {
+        self.waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(of, app, _)| *app == id && same_address(of, base_url))
+            .map(|(_, _, why)| why.clone())
+    }
+
+    pub(super) fn note_wait(&self, base_url: &str, id: &'static str, why: Waits) {
+        let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+        waits.retain(|(_, app, _)| *app != id);
+        waits.push((base_url.to_owned(), id, why));
     }
 
     fn set_host_failure(&self, failure: Option<(String, String)>) {
@@ -1111,19 +1132,31 @@ fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
     }
 }
 
-/// What the tray icon connected on its own lately: a set of apps whose
-/// connect did not finish is not tried again at every check.
+/// What the tray icon connected on its own lately: an app whose connect did
+/// not finish is not tried again at every check.
 #[derive(Debug, Default)]
 pub struct AutoConnect {
-    tried: Mutex<Option<(Vec<&'static str>, Instant)>>,
+    /// The apps whose connect did not finish, each with when it is tried
+    /// again.
+    tried: Mutex<Vec<(&'static str, NextTry)>>,
     /// The deployment whose MCP bridge the tray icon last tried to link
     /// ([`auto_link_bridge`]), and when.
     bridge_tried: Mutex<Option<(String, Instant)>>,
 }
 
-/// How long a set of apps whose connect did not finish waits before the
-/// tray icon tries it again.
+/// How long an app whose connect did not finish waits before the tray icon
+/// tries it again.
 const AUTO_CONNECT_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// When the tray icon tries an app again whose connect did not finish.
+#[derive(Debug, Clone, Copy)]
+enum NextTry {
+    /// [`AUTO_CONNECT_RETRY`] after this.
+    After(Instant),
+    /// Not while this tray icon runs: another try would end the same way,
+    /// or take the setup of another app out once more.
+    ByThePerson,
+}
 
 /// The apps that a signed-in computer connects on its own now: on this
 /// computer, offered by the connected deployment, and neither connected nor
@@ -1160,11 +1193,7 @@ pub fn waiting_apps(
         .filter(|app| match receipt::load(home, app.id) {
             Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
             Ok(None) => {
-                // A first setup that closes the app, and changes how the
-                // person signs in to it, is the person's to start
-                // ("Connect all", or a connect of the host).
-                !app.closed_for_its_setup()
-                    && remembered::load(home, context, app.id).is_none()
+                remembered::load(home, context, app.id).is_none()
                     && crate::connect::legacy::find(app.id, env).is_none()
                     && app.is_found(env, runner)
                     // An app of the desktop is found by its app, and its
@@ -1178,7 +1207,8 @@ pub fn waiting_apps(
         .map(|app| app.id)
         .collect::<Vec<_>>();
     // Where both apps of one set of settings wait, the first of the list
-    // (Codex) connects, and the other stays for the person to choose.
+    // (Codex) connects. The next check says whether its setup does for the
+    // other one too.
     waiting
         .iter()
         .copied()
@@ -1193,41 +1223,56 @@ pub fn waiting_apps(
 
 /// An app whose setup changes the settings of another app's setup
 /// ([`apps::shares_settings_with`]: Codex and ChatGPT) does not connect on
-/// its own while the other is set up, or was disconnected by the person:
-/// both would change those settings again.
+/// its own where the person disconnected the other, which would get its
+/// setup back, or where the other is set up. A setup of the other mostly
+/// does for both. Where it does not ([`SharedSetup::ToolCallsUnseen`]), the
+/// app connects and its setup, which does for both, takes the place of the
+/// other's: but not of one at another deployment, and not of one with a
+/// part that the person turned off for that app alone, which would come
+/// back on.
 fn other_holds_the_settings(
     app: &apps::App,
     home: &Path,
     context: &contexts::Context,
     env: &Environment,
 ) -> bool {
-    apps::shared_settings_in_use(app.id, env).is_some()
-        || apps::shares_settings_with(app.id, env)
-            .is_some_and(|other| remembered::load(home, context, other.id).is_some())
+    let Some(other) = apps::shares_settings_with(app.id, env) else {
+        return false;
+    };
+    if remembered::load(home, context, other.id).is_some() {
+        return true;
+    }
+    match receipt::load(home, other.id) {
+        Ok(None) => crate::connect::legacy::find(other.id, env).is_some(),
+        Ok(Some(receipt)) => {
+            let off_for_all = crate::connect::choice::off(home);
+            apps::shared_setup(app.id, &receipt) == SharedSetup::Whole
+                || !same_address(&receipt.base_url, &context.base_url)
+                || receipt.off.iter().any(|part| !off_for_all.contains(part))
+        }
+        Err(_) => true,
+    }
 }
 
 /// Connects the [`waiting_apps`] with the sign-in, with no question and no
 /// approval, when no run is in work. `true`: it ran.
 pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> bool {
-    // A newer setup of an app that must be closed for it waits while the
-    // app runs: nothing closes an app under the person's hands on its own.
-    let waiting: Vec<&'static str> = waiting_apps(seams.env, seams.runner, check)
-        .into_iter()
-        .filter(|id| apps::find(id).is_none_or(|app| !seams.desktop.app_runs(app, seams.env)))
-        .collect();
+    let runs_now =
+        |id: &str| apps::find(id).is_some_and(|app| seams.desktop.app_runs(app, seams.env));
+    // The setup of an app that must be closed for it waits while the app
+    // runs: nothing closes an app under the person's hands on its own.
+    let (open, waiting): (Vec<&'static str>, Vec<&'static str>) =
+        waiting_apps(seams.env, seams.runner, check)
+            .into_iter()
+            .filter(|id| memory.due(id))
+            .partition(|id| runs_now(id));
+    for id in open {
+        seams.runs.note_wait(&check.base_url, id, Waits::Closed);
+    }
     // The caller dispatches it only while the tray icon is quiet: here no
     // run of its own may have started since.
     if waiting.is_empty() || !seams.runs.idle() {
         return false;
-    }
-    {
-        let tried = memory.tried.lock().unwrap_or_else(PoisonError::into_inner);
-        if tried
-            .as_ref()
-            .is_some_and(|(apps, at)| *apps == waiting && at.elapsed() < AUTO_CONNECT_RETRY)
-        {
-            return false;
-        }
     }
     let home = seams.env.home();
     let Some(context) = current(home) else {
@@ -1244,6 +1289,7 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
     for id in &waiting {
         // The line of the client says the connect while it runs.
         let _connecting = seams.runs.mark_app(id, AppStatus::Connecting);
+        let took_a_place = apps::shared_settings_in_use(id, seams.env).is_some();
         let one = run(
             seams,
             &[
@@ -1259,6 +1305,28 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             ],
             &cancel,
         );
+        memory.settle(id, None);
+        if !one.succeeded() {
+            let said = one.failure().unwrap_or_default();
+            let needs_sign_in = one
+                .lines
+                .iter()
+                .any(|line| line.text.contains(NEEDS_CLAUDE_SIGN_IN));
+            let (next, why) = if needs_sign_in {
+                (Some(NextTry::ByThePerson), Waits::ClaudeSignIn)
+            } else if runs_now(id) {
+                // The person opened it meanwhile: it waits as before.
+                (None, Waits::Closed)
+            } else if took_a_place && apps::shared_settings_in_use(id, seams.env).is_none() {
+                // The setup of the other app came out for it, and connects
+                // again at the next check. Once is enough.
+                (Some(NextTry::ByThePerson), Waits::Failed(said))
+            } else {
+                (Some(NextTry::After(Instant::now())), Waits::Failed(said))
+            };
+            memory.settle(id, next);
+            seams.runs.note_wait(&check.base_url, id, why);
+        }
         // The first run that failed is the one the notice tells about.
         if ran.as_ref().is_none_or(|kept: &Ran| kept.succeeded()) {
             ran = Some(one);
@@ -1281,7 +1349,6 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
         .filter_map(|id| apps::find(id).map(|app| app.label))
         .collect();
     if ran.succeeded() {
-        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) = None;
         if !connected.is_empty() {
             seams.desktop.notify(Notice::plain(format!(
                 "Connected {} to {PRODUCT}.",
@@ -1289,8 +1356,6 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
             )));
         }
     } else {
-        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((waiting, Instant::now()));
         seams.desktop.notify(Notice::failed(
             &ran,
             &format!("A new client did not connect to {PRODUCT}."),
@@ -1300,6 +1365,26 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
 }
 
 impl AutoConnect {
+    /// The app `id` may be tried now: no connect of it failed lately.
+    fn due(&self, id: &str) -> bool {
+        self.tried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(app, _)| *app == id)
+            .is_none_or(|(_, next)| match next {
+                NextTry::After(at) => at.elapsed() >= AUTO_CONNECT_RETRY,
+                NextTry::ByThePerson => false,
+            })
+    }
+
+    /// Keeps when the app `id` is tried again. `None`: at the next check.
+    fn settle(&self, id: &'static str, next: Option<NextTry>) {
+        let mut tried = self.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        tried.retain(|(app, _)| *app != id);
+        tried.extend(next.map(|next| (id, next)));
+    }
+
     /// The link of the MCP bridge of `base_url` may be tried now: no try
     /// of it in the last [`AUTO_LINK_RETRY`].
     pub fn link_due(&self, base_url: &str) -> bool {
@@ -3518,10 +3603,9 @@ mod tests {
         assert_eq!(program.runs().len(), 1);
     }
 
-    /// The setup of Claude Desktop closes the app and changes how the
-    /// person signs in to it. The tray icon does neither on its own: the
-    /// first setup is the person's to start, and a newer setup of a
-    /// connected Claude Desktop waits until the app is closed.
+    /// The setup of Claude Desktop closes the app, which the tray icon does
+    /// not do on its own: the first setup, and a newer one of a connected
+    /// Claude Desktop, wait until the person closed it. The menu says so.
     #[cfg(target_os = "macos")]
     #[test]
     fn claude_desktop_is_not_closed_by_a_connect_that_no_person_asked_for() {
@@ -3535,22 +3619,38 @@ mod tests {
             ..signing_in_check()
         };
         let runner = crate::connect::SystemRunner;
-        // The app is here and offered, and never was connected: it waits
-        // for the person.
-        assert!(
-            apps::find("claude-desktop")
-                .expect("Claude Desktop")
-                .is_found(&test.env, &runner)
+        const RUN: &str =
+            "connect claude-desktop --yes --grant-only --no-open --unattended --context acme";
+        let program = Scripted::new(home.path()).then(|home, _| {
+            write_receipt(home, "claude-desktop", "https://acme.example.com", "setup");
+            said(0, &[])
+        });
+        let person = Person::default();
+        person.apps_running.lock().unwrap().push("claude-desktop");
+        let seams = Seams {
+            runner: &runner,
+            ..test.seams(&program, &person)
+        };
+        let memory = AutoConnect::default();
+        // The app is here and offered, and never was connected. The person
+        // works in it: nothing closes it, and the menu says what it waits
+        // for.
+        assert_eq!(
+            waiting_apps(&test.env, &runner, &offered),
+            ["claude-desktop"]
         );
+        assert!(!auto_connect(&offered, &memory, &seams));
+        assert!(program.runs().is_empty());
+        let wait = |base_url: &str| seams.runs.wait_of(base_url, "claude-desktop");
+        assert_eq!(wait("https://acme.example.com"), Some(Waits::Closed));
+        assert_eq!(wait("https://other.example.com"), None);
+        // The person quits it: it connects.
+        person.apps_running.lock().unwrap().clear();
+        assert!(auto_connect(&offered, &memory, &seams));
+        assert_eq!(program.runs(), [RUN]);
         assert!(waiting_apps(&test.env, &runner, &offered).is_empty());
 
-        // The person connected it, and its setup is newer now.
-        write_receipt(
-            home.path(),
-            "claude-desktop",
-            "https://acme.example.com",
-            "setup",
-        );
+        // Its setup is newer now.
         let outdated = Check {
             outdated: vec!["claude-desktop".to_owned()],
             ..offered
@@ -3572,9 +3672,153 @@ mod tests {
         // It is closed: the newer setup goes in, and opens no page.
         person.apps_running.lock().unwrap().clear();
         assert!(auto_connect(&outdated, &AutoConnect::default(), &seams));
+        assert_eq!(program.runs(), [RUN]);
+    }
+
+    /// A connect of Claude Desktop that needs the person's sign-in to Claude
+    /// is not tried again while this tray icon runs, and the menu says what
+    /// to do. One that found the app open again waits for the next time it
+    /// is closed, and not for ten minutes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_connect_of_claude_desktop_that_needs_the_person_is_not_tried_again() {
+        let home = home();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        std::fs::create_dir_all(home.path().join("Applications/Claude.app/Contents/MacOS"))
+            .expect("the app");
+        let test = Test::new(home.path());
+        let check = Check {
+            offered: Some(vec!["claude-desktop".to_owned()]),
+            ..signing_in_check()
+        };
+        let runner = crate::connect::SystemRunner;
+        let person = Arc::new(Person::default());
+        let opened = Arc::clone(&person);
+        let program = Scripted::new(home.path())
+            .then(move |_, _| {
+                opened.apps_running.lock().unwrap().push("claude-desktop");
+                said(
+                    1,
+                    &["!Claude Desktop is open, and no one asked for this run"],
+                )
+            })
+            .then(|_, _| {
+                said(
+                    1,
+                    &[
+                        "!Not every client was connected.",
+                        "!Claude Desktop needs your sign-in to Claude, which opens in the browser.",
+                    ],
+                )
+            });
+        let seams = Seams {
+            runner: &runner,
+            ..test.seams(&program, &person)
+        };
+        let memory = AutoConnect::default();
+        let wait = || {
+            seams
+                .runs
+                .wait_of("https://acme.example.com", "claude-desktop")
+        };
+        assert!(auto_connect(&check, &memory, &seams));
+        assert_eq!(wait(), Some(Waits::Closed));
+        person.apps_running.lock().unwrap().clear();
+        assert!(auto_connect(&check, &memory, &seams));
+        assert_eq!(wait(), Some(Waits::ClaudeSignIn));
+        // Open or closed, it stays the person's.
+        for open in [false, true] {
+            if open {
+                person.apps_running.lock().unwrap().push("claude-desktop");
+            }
+            assert!(!auto_connect(&check, &memory, &seams));
+            assert_eq!(wait(), Some(Waits::ClaudeSignIn));
+        }
+        assert_eq!(program.runs().len(), 2);
+    }
+
+    /// With the LLM proxy, the setup of Codex does not do for ChatGPT, and
+    /// the one of ChatGPT does for both: a ChatGPT that is new connects, and
+    /// takes the place of Codex's setup. Not of a setup with a part that the
+    /// person turned off for Codex alone, nor of one at another deployment.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_new_chatgpt_takes_the_place_of_a_codex_that_does_not_do_for_it() {
+        use crate::connect::plan::Part;
+        let home = home();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let both = Check {
+            offered: Some(vec!["codex".to_owned(), "chatgpt".to_owned()]),
+            ..signing_in_check()
+        };
+        let codex = FindsOnly("codex", home.path().join("bin/codex"));
+        std::fs::create_dir_all(home.path().join("Applications/ChatGPT.app/Contents/MacOS"))
+            .expect("app");
+        fn set_up(home: &Path, base_url: &str, off: &[Part]) {
+            write_receipt(home, "codex", base_url, "setup");
+            let mut receipt = receipt::load(home, "codex")
+                .expect("a receipt")
+                .expect("a receipt");
+            receipt.parts = [Part::Tools, Part::Proxy, Part::Skills]
+                .map(|part| receipt::PartStatus {
+                    part: part.name().to_owned(),
+                    label: part.label().to_owned(),
+                    state: receipt::PART_DONE.to_owned(),
+                    detail: None,
+                })
+                .to_vec();
+            receipt.turn_off(off);
+            receipt.save(home).expect("saved");
+        }
+        let acme = "https://acme.example.com";
+        let waiting = || waiting_apps(&test.env, &codex, &both);
+        set_up(home.path(), acme, &[]);
+        assert_eq!(waiting(), ["chatgpt"]);
+        // Without the LLM proxy the setup of Codex does for ChatGPT.
+        set_up(home.path(), acme, &[Part::Proxy]);
+        assert!(waiting().is_empty());
+        set_up(home.path(), "https://other.example.com", &[]);
+        assert!(waiting().is_empty());
+        // A part off for Codex alone would come back on; one that is off for
+        // every client stays off with the setup of ChatGPT.
+        set_up(home.path(), acme, &[Part::Skills]);
+        assert!(waiting().is_empty());
+        crate::connect::choice::set(home.path(), Part::Skills, false).expect("chosen");
+        assert_eq!(waiting(), ["chatgpt"]);
+
+        // The connect took Codex's setup out and then failed. Codex connects
+        // again, and ChatGPT does not take its place a second time.
+        let program = Scripted::new(home.path())
+            .then(|home, _| {
+                std::fs::remove_file(receipt::receipt_path(home, "codex")).expect("out");
+                said(1, &["!The settings could not be written."])
+            })
+            .then(|home, _| {
+                set_up(home, "https://acme.example.com", &[]);
+                said(0, &[])
+            });
+        let person = Person::default();
+        let seams = Seams {
+            runner: &codex,
+            ..test.seams(&program, &person)
+        };
+        let memory = AutoConnect::default();
+        assert!(auto_connect(&both, &memory, &seams));
+        assert!(auto_connect(&both, &memory, &seams));
+        assert_eq!(waiting(), ["chatgpt"]);
+        assert!(!auto_connect(&both, &memory, &seams));
         assert_eq!(
             program.runs(),
-            ["connect claude-desktop --yes --grant-only --no-open --unattended --context acme"]
+            ["chatgpt", "codex"].map(|id| format!(
+                "connect {id} --yes --grant-only --no-open --unattended --context acme"
+            ))
+        );
+        assert_eq!(
+            seams.runs.wait_of(acme, "chatgpt"),
+            Some(Waits::Failed(
+                "The settings could not be written.".to_owned()
+            ))
         );
     }
 
@@ -3616,9 +3860,10 @@ mod tests {
     }
 
     /// Codex and ChatGPT change the same settings, so one of the two is set
-    /// up at a time: where both wait, Codex connects; ChatGPT never
-    /// connects on its own beside a setup of Codex, or one that the person
-    /// turned off; and a folder that a removed ChatGPT left is no app.
+    /// up at a time: where both wait, Codex connects; ChatGPT does not
+    /// connect on its own beside a setup of Codex that does for both, or one
+    /// that the person turned off; and a folder that a removed ChatGPT left
+    /// is no app.
     #[cfg(target_os = "macos")]
     #[test]
     fn chatgpt_does_not_connect_on_its_own_beside_codex() {

@@ -307,6 +307,94 @@ fn with_no_fresh_plan_a_part_turned_off_comes_off_the_receipt() {
     );
 }
 
+/// The shared skills of ChatGPT are in the plugin of its tools, which no
+/// run on this computer can take apart. Turned off, they go with a new setup
+/// that has none, and turned on again they come with another. A setup that
+/// is as it was asked for is not made anew.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_skills_in_the_plugin_of_chatgpt_go_and_come_with_a_new_setup() {
+    let mock = MockDeployment::start();
+    let codex = json!([{ "kind": "command", "name": "codex" }]);
+    let mut offered = manifest();
+    offered["cliGrant"] = json!(true);
+    offered["setupRefresh"] = json!(true);
+    offered["startFields"] = json!(["exclude"]);
+    offered["apps"] = json!([app("chatgpt", "ChatGPT", true, true, codex)]);
+    mock.set_manifest(offered);
+    let plan = plan_json("chatgpt-grant-macos.json", &mock.base_url);
+    let computer = Computer::for_plan(
+        &Plan::from_value(plan.clone()).expect("the fixture plan"),
+        false,
+    );
+    mock.set_plan("chatgpt", plan);
+    with_chatgpt_app(&computer);
+    let before = computer.tree();
+    let world = World {
+        mock,
+        computer,
+        before,
+    };
+    let home = world.computer.home();
+    archestra_desktop::grant::sign_in_for_tests(&home, &world.mock.base_url, "ada@example.com");
+    let receipt = || {
+        receipt::load(&home, "chatgpt")
+            .expect("a readable receipt")
+            .expect("ChatGPT is set up")
+    };
+    let connect = |parts: Vec<Part>| {
+        let mut person = Person::away();
+        let args = world.args(ConnectArgs {
+            app: Some("chatgpt".to_owned()),
+            parts,
+            yes: true,
+            grant_only: true,
+            ..ConnectArgs::default()
+        });
+        let exit = world.connect(args, &mut person, &Machine::default());
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    };
+    let off = || {
+        let (exit, person) = parts_off(&world, Part::Skills);
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    };
+    let asked = || {
+        let bodies = world.mock.prepares();
+        bodies.last().expect("a setup")["clients"][0].clone()
+    };
+    let leaves_out = |part: &str| {
+        asked()["exclude"]
+            .as_array()
+            .is_some_and(|parts| parts.contains(&json!(part)))
+    };
+
+    connect(Vec::new());
+    assert_eq!(world.mock.prepares().len(), 1);
+    assert_eq!(asked().get("exclude"), None);
+    let first = receipt().setup_id;
+
+    off();
+    assert_eq!(world.mock.prepares().len(), 2);
+    assert!(leaves_out("skills"), "{}", asked());
+    assert!(!leaves_out("tools") && !leaves_out("proxy"), "{}", asked());
+    assert_eq!(asked()["previousSetupId"], json!(first));
+    let without = receipt();
+    assert_ne!(without.setup_id, first);
+    assert!(without.off.contains(&Part::Skills), "{:?}", without.off);
+    off();
+    connect(Vec::new());
+    assert_eq!(world.mock.prepares().len(), 2, "it has none to take out");
+
+    archestra_desktop::connect::choice::set(&home, Part::Skills, true).expect("chosen");
+    connect(vec![Part::Skills]);
+    assert_eq!(world.mock.prepares().len(), 3);
+    assert!(!leaves_out("skills") && !leaves_out("tools"), "{}", asked());
+    assert!(!receipt().off.contains(&Part::Skills));
+    connect(vec![Part::Skills]);
+    assert_eq!(world.mock.prepares().len(), 3, "it has them");
+    assert!(world.mock.starts().is_empty(), "no approval");
+}
+
 /// Claude Code connected to a deployment that keeps its setups, with the
 /// plan changed by `edit` first.
 fn kept_with(edit: impl Fn(&mut Value)) -> World {

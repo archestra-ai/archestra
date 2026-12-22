@@ -69,6 +69,11 @@ pub(super) struct Client<'c> {
     /// parts depend on the one that goes off
     /// ([`crate::connect::apps::App::fits_its_parts`]).
     pub turn_off: Vec<Part>,
+    /// The run can ask the deployment for another setup of the client with
+    /// no approval. It then does so for a part that is off and that the
+    /// fresh plan cannot leave out
+    /// ([`crate::connect::plan::Plan::tools_carry_the_skills`]).
+    pub asks_anew: bool,
 }
 
 impl Client<'static> {
@@ -79,12 +84,14 @@ impl Client<'static> {
             spec: app.spec(),
             turn_on: Vec::new(),
             turn_off: Vec::new(),
+            asks_anew: false,
         }
     }
 }
 
-/// What the approval of a client that turns on a part its setup does not
-/// have starts from, and what stays off on this computer after it.
+/// What the new setup of a client starts from, and what stays off on this
+/// computer after it: the client turns on a part that its setup does not
+/// have, or keeps one off that its setup cannot leave out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     /// The parts the approval starts without: the ones that are not on
@@ -99,7 +106,8 @@ pub struct Wanted {
 pub(super) enum Reconnected {
     Connected(Box<Connected>),
     /// A part to turn on is not in the setup: the client needs the
-    /// approval, which adds it. The setup stays as it was.
+    /// approval, which adds it. Or a part that is off cannot be left out of
+    /// the setup ([`Client::asks_anew`]). The setup stays as it was.
     NeedsParts(Wanted),
     /// The deployment no longer gives the setup, or nothing is kept: the
     /// client is first time, and needs the approval. The id of the setup
@@ -303,7 +311,9 @@ pub(super) fn reconnect(
     // asked for. An approval for the other parts may bring it; with none
     // to ask for, there is no approval to start.
     let given = plan.shown_parts();
-    let missing = |part: &&Part| !given.contains(part);
+    let carries_skills = plan.tools_carry_the_skills();
+    let gives = |part: &Part| given.contains(part) || (carries_skills && *part == Part::Skills);
+    let missing = |part: &&Part| !gives(part);
     let asks = client
         .turn_on
         .iter()
@@ -321,11 +331,14 @@ pub(super) fn reconnect(
             part.label()
         ));
     }
-    if client.turn_on.iter().any(|part| !given.contains(part)) {
+    let skills_go = client.asks_anew
+        && carries_skills
+        && off.contains(&Part::Skills)
+        && !off.contains(&Part::Tools);
+    if skills_go || client.turn_on.iter().any(|part| !gives(part)) {
         stays_off(&plan.revoke_token);
-        let on = |part: &Part| {
-            client.turn_on.contains(part) || (given.contains(part) && !kept_off.contains(part))
-        };
+        let on =
+            |part: &Part| client.turn_on.contains(part) || (gives(part) && !off.contains(part));
         return Reconnected::NeedsParts(Wanted {
             exclude: Part::ALL
                 .into_iter()

@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.64.0 && \
+    go get golang.org/x/net@v0.65.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -o /kind-binary . && \
     cd / && rm -rf /kind
 
@@ -49,15 +49,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     cp vendor.mod go.mod && cp vendor.sum go.sum && \
     go mod edit -go=1.25.11 && \
     # CVE-2026-39883: OTel SDK untrusted search path fixed in >= 1.43.0
-    go get go.opentelemetry.io/otel/sdk@v1.47.0 && \
+    go get go.opentelemetry.io/otel/sdk@v1.48.0 && \
     # CVE-2026-34986, CVE-2026-116587 and the advisories 4.1.7 fixes: patched go-jose parsing.
     go get github.com/go-jose/go-jose/v4@v4.1.9 && \
     # CVE-2026-17106: go-archive path traversal fixed in >= 0.3.0 (vendor.mod floors it at 0.2.0)
     go get github.com/moby/go-archive@v0.3.3 && \
     # x/sys/x/term must be pinned for `go mod vendor` to find windows/registry and plan9 sub-pkgs.
     # x/net@v0.62.0 requires x/sys >= v0.49.0 and x/term >= v0.47.0.
-    go get golang.org/x/sys@v0.50.0 && \
-    go get golang.org/x/term@v0.48.0 && \
+    go get golang.org/x/sys@v0.51.0 && \
+    go get golang.org/x/term@v0.49.0 && \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0.
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0.
     # CVE-2026-33186: grpc Improper Authorization fixed in >= 1.79.3.
@@ -69,7 +69,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
     # Keep all three security floors in the LAST `go get` before `go mod tidy`:
     # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
+    go get golang.org/x/net@v0.65.0 google.golang.org/grpc@v1.86.0 github.com/klauspost/compress@v1.21.0 && \
     # Bumped pins can import modules vendor.sum lacks (otel >= 1.47 imports otel/log);
     # tidy records their go.sum entries so `go mod vendor` succeeds.
     go mod tidy && \
@@ -94,17 +94,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go get github.com/moby/spdystream@v0.5.1 && \
     # cve-2026-29181: OTel resource exhaustion fixed in >= 1.41.0.
     # otel modules release in lockstep: keep every otel pin in every stage on one version.
-    go get go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 && \
+    go get go.opentelemetry.io/otel@v1.48.0 go.opentelemetry.io/otel/metric@v1.48.0 go.opentelemetry.io/otel/trace@v1.48.0 go.opentelemetry.io/otel/sdk@v1.48.0 && \
     # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.64.0 && \
+    go get golang.org/x/net@v0.65.0 && \
     # cve-2026-56865: x/mod/sumdb/tlog tile verification bypass (HIGH) fixed in >= 0.40.0.
     # cve-2026-56864: x/mod/sumdb accepts unauthenticated hashes; same fix version.
     # Keep the patched x/mod floor when updating transitive dependencies.
-    go get golang.org/x/mod@v0.43.0 && \
+    go get golang.org/x/mod@v0.44.0 && \
     # Keep the patched x/net after all transitive dependency updates.
-    go get golang.org/x/net@v0.64.0 && \
+    go get golang.org/x/net@v0.65.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=readonly \
     -ldflags "-X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION} -X k8s.io/component-base/version.gitCommit=${KUBECTL_COMMIT} -X k8s.io/component-base/version.gitTreeState=clean" \
     -o /kubectl-binary ./cmd/kubectl && \

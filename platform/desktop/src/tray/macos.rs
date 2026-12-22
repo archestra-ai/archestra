@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,7 +59,7 @@ use super::model::{self, Action, Entry, Icon, Mark};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
-use super::{Launched, START_WAIT, TrayArgs, app_icons, brand, launcher, menu_bar};
+use super::{Launched, START_WAIT, TrayArgs, app_icons, launcher, menu_bar, model::PRODUCT};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::contexts::{self, OsBridge};
@@ -122,10 +122,6 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    fn product(&self) -> String {
-        super::product(&self.home)
-    }
-
     /// The current Archestra is asked again now.
     fn ask_again(&self) {
         let _ = lock(&self.wake).send(());
@@ -149,9 +145,9 @@ struct Tray {
     actions: Vec<Action>,
     /// The address of the current context, the last time the timer looked.
     base_url: Option<String>,
-    /// What the item shows: the face, the menu bar it is for (dark or not),
-    /// and the brand.
-    shown: Option<(Face, bool, u64)>,
+    /// What the item shows: the face, and the menu bar it is for (dark or
+    /// not).
+    shown: Option<(Face, bool)>,
     /// The menu is open: it follows the state while the person looks at it.
     open: bool,
     /// The lines that the menu shows.
@@ -454,6 +450,11 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
     });
     refresh(mtm);
     listen(listener);
+    #[cfg(feature = "dev-commands")]
+    {
+        let traced = Arc::clone(&shared);
+        super::trace::start(move || entries_now(&traced));
+    }
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
@@ -550,20 +551,23 @@ fn take_message(message: Message) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
-/// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]), or installs the update
-/// that the check found ([`actions::update_due`]). The badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]): what the
+/// agent found, else its own ask ([`super::look`]), and
+/// after each check keeps `archestra` in the background, the updater,
+/// running and starts again from a program that an update installed
+/// meanwhile ([`super::follow_updates`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
 fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
     std::thread::spawn(move || {
         let mut asked_apps: Option<Instant> = None;
+        // The check after a wake asks Archestra itself.
+        let mut woke = false;
         loop {
-            let check = current_base_url(&shared.home)
-                .map(|base_url| snapshot::check(&shared.home, &base_url));
-            let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            let base_url = current_base_url(&shared.home);
+            let looked = super::look(&shared.home, base_url.as_deref(), woke);
+            let check = looked.check.clone();
             shared.runs.note_check(check.as_ref());
             // A computer connected and signed in before a connect linked
             // the MCP bridge: it links itself with the sign-in. First, so
@@ -596,39 +600,29 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
-            // An update installed another program while the tray icon ran:
-            // it starts again from it once the tray icon is ready (no run,
-            // window or open menu holds it).
-            let ready = shared.runs.quiet();
-            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
-            // Else the program that the check found is installed now, by
-            // itself: the menu has no line that updates.
-            let update = !restarting
-                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
-            shared.runs.note_pending(
-                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
-            );
+            let restarting = super::follow_updates(&shared.home, shared.runs.quiet());
             *lock(&shared.check) = check;
             if restarting {
                 DispatchQueue::main().exec_async(restart);
-            } else if update {
-                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
+            // Until the next check the menu follows what the agent finds.
+            match super::wait_for_the_next_check(&shared.home, &woken, &looked, base_url.as_deref())
+            {
+                super::Waited::Woken => {
                     asked_apps = None;
+                    woke = true;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                // An app that came or went changes nothing of what the
+                // agent found: the next check reads the agent as before.
+                super::Waited::Due | super::Waited::AppsChanged => woke = false,
+                super::Waited::Ended => return,
             }
         }
     });
@@ -645,8 +639,8 @@ fn pulse(mtm: MainThreadMarker) {
 
 /// Brings the picture and the tooltip of the item up to date, and wakes
 /// the check when the current context changed (a switch in a terminal, or
-/// from the menu). The picture is made again for another face, another
-/// brand, or a menu bar that went dark or light.
+/// from the menu). The picture is made again for another face, or a menu
+/// bar that went dark or light.
 fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -665,7 +659,6 @@ fn refresh(mtm: MainThreadMarker) {
             .map(|(base_url, run)| (base_url.as_str(), *run)),
     );
     let base_url = current_base_url(&shared.home);
-    let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
         let Some(tray) = tray else {
             return;
@@ -678,15 +671,11 @@ fn refresh(mtm: MainThreadMarker) {
             return;
         };
         let dark = is_dark(&button.effectiveAppearance());
-        let rebranded = tray
-            .shown
-            .as_ref()
-            .is_some_and(|(_, _, shown)| *shown != revision);
-        let wanted = (face, dark, revision);
+        let wanted = (face, dark);
         if tray.shown.as_ref() == Some(&wanted) {
             return;
         }
-        let (face, _, _) = &wanted;
+        let (face, _) = &wanted;
         let images: Vec<(usize, Vec<u8>)> = menu_bar::images(face.health, dark, face.faded)
             .into_iter()
             .map(|image| (image.size, image.rgba))
@@ -696,9 +685,6 @@ fn refresh(mtm: MainThreadMarker) {
         }
         button.setToolTip(Some(&NSString::from_str(&face.tooltip)));
         tray.shown = Some(wanted);
-        if rebranded {
-            super::list_among_the_apps(&shared.home);
-        }
     });
 }
 
@@ -796,6 +782,24 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    let entries = entries_now(&shared);
+    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
+    if same && !always {
+        return;
+    }
+    let controller = controller(mtm);
+    let mut actions = Vec::new();
+    sync_entries(mtm, menu, &entries, &mut actions, &controller);
+    TRAY.with_borrow_mut(|tray| {
+        if let Some(tray) = tray {
+            tray.actions = actions;
+            tray.entries = entries;
+        }
+    });
+}
+
+/// The lines of the menu, from the state of the computer now.
+fn entries_now(shared: &Shared) -> Vec<Entry> {
     // AppKit waits for the menu: no wait for the user's shell here.
     let env = Environment::of_this_process_now(&shared.home);
     let check = lock(&shared.check).clone();
@@ -810,20 +814,7 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
-    let entries = model::menu(&state);
-    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
-    if same && !always {
-        return;
-    }
-    let controller = controller(mtm);
-    let mut actions = Vec::new();
-    sync_entries(mtm, menu, &entries, &mut actions, &controller);
-    TRAY.with_borrow_mut(|tray| {
-        if let Some(tray) = tray {
-            tray.actions = actions;
-            tray.entries = entries;
-        }
-    });
+    model::menu(&state)
 }
 
 /// Notes whether the menu is open. An open menu holds the start again
@@ -1355,10 +1346,9 @@ struct MacDesktop {
 
 impl Desktop for MacDesktop {
     fn tell(&self, text: &str) {
-        let title = self.shared.product();
         let text = text.to_owned();
         run_on_main(move |mtm| {
-            alert(mtm, &title, &text, &["OK"], None, false);
+            alert(mtm, PRODUCT, &text, &["OK"], None, false);
         });
     }
 
@@ -1447,11 +1437,11 @@ impl Desktop for MacDesktop {
 
 /// An alert of a run that has no tray icon: its end. On the main thread of
 /// this run, as the app it is.
-pub(super) fn tell(title: &str, text: &str) {
+pub(super) fn tell(text: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         warn!(%text, "the end of the run is not shown: not on the main thread");
         return;
     };
     application(mtm);
-    alert(mtm, title, text, &["OK"], None, false);
+    alert(mtm, PRODUCT, text, &["OK"], None, false);
 }

@@ -311,7 +311,17 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
     let mut contexts = Contexts::empty();
     let acme = contexts.add(&base_url, Some("acme"));
     contexts.add("https://staging.example.com", Some("staging"));
-    contexts.by_id_mut(&acme).expect("acme").app_name = Some("Acme AI".to_owned());
+    // A name of its own, which an earlier version showed: the tray icon is
+    // called Archestra.
+    let context = contexts.by_id_mut(&acme).expect("acme");
+    context.app_name = Some("Acme AI".to_owned());
+    // Its manifest last said that it connects Claude Code: the menu lists
+    // the apps by that while it does not answer.
+    context.hear_offer(crate::contexts::Offer {
+        apps: vec!["claude-code".to_owned()],
+        page_only: Vec::new(),
+        sign_in: false,
+    });
     contexts.current = Some(acme);
     contexts::save(home.path(), &contexts).expect("contexts");
     // Claude Code is on this computer: the clients list only the apps that
@@ -396,7 +406,7 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         assert!(bool::try_from(property(conn, &name, "ItemIsMenu").await).expect("a flag"));
         assert_eq!(
             String::try_from(property(conn, &name, "Title").await).expect("a text"),
-            "Acme AI"
+            "Archestra"
         );
         let pixmaps = property(conn, &name, "IconPixmap").await;
         let Variant::Array(pixmaps) = plain(&pixmaps) else {
@@ -489,7 +499,8 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
                 panic!("not a tooltip");
             };
             let fields = tooltip.fields();
-            (text(&fields[2]) == "Acme AI" && text(&fields[3]) == "Can't reach acme").then_some(())
+            (text(&fields[2]) == "Archestra" && text(&fields[3]) == "Can't reach acme")
+                .then_some(())
         })
         .await;
 

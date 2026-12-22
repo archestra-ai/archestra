@@ -293,7 +293,6 @@ function additional(
       net_tokens: 0,
       allowed_growth_tokens: 250,
       base_tokens: 6,
-      context_cap_tokens: null,
     },
   };
 }

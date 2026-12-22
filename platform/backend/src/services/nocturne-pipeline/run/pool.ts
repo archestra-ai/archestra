@@ -42,3 +42,26 @@ export async function pool<T>(params: {
   }
   params.signal.throwIfAborted();
 }
+
+/**
+ * At most `limit` calls at a time over every caller that shares it: `pool`
+ * bounds one list, this the lists of several.
+ */
+export function sharedLimit(
+  limit: number,
+): <T>(fn: () => Promise<T>) => Promise<T> {
+  let free = limit;
+  const waiting: Array<() => void> = [];
+  return async (fn) => {
+    if (free > 0) free--;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await fn();
+    } finally {
+      // The slot goes straight to the next in line, if any.
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+}

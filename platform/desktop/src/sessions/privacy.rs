@@ -82,9 +82,8 @@ pub enum Run {
 }
 
 /// The prompt. `program` is the command that runs this program, as Claude
-/// types it; `product` is the name of the Archestra; `private` is the
-/// list of what is private ([`list`]).
-pub fn prompt(program: &str, product: &str, run: Run, private: &str) -> String {
+/// types it; `private` is the list of what is private ([`list`]).
+pub fn prompt(program: &str, run: Run, private: &str) -> String {
     let private: String = private.lines().map(|line| format!("   {line}\n")).collect();
     let list = match run {
         Run::Filter => format!("{program} sessions list --new"),
@@ -102,7 +101,7 @@ pub fn prompt(program: &str, product: &str, run: Run, private: &str) -> String {
         ),
     };
     format!(
-        "My Claude Code sessions are about to be uploaded to {product}, where the people of my organization may read them. Before they go, leave out the private ones.
+        "My Claude Code sessions are about to be uploaded to Archestra, where the people of my organization may read them. Before they go, leave out the private ones.
 
 1. Run `{list}`. It lists each session the next upload sends: its id, project, folder, size, title and the path of its transcript (a JSONL file).
 2. Read each transcript. Don't judge a session by its title or folder alone: skim its first messages, then search it for names, email addresses, keys, amounts and pasted messages.
@@ -123,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_filter_uploads_the_rest_and_the_periodic_run_only_leaves_out() {
-        let filter = prompt("archestra", "Archestra", Run::Filter, &default_list());
+        let filter = prompt("archestra", Run::Filter, &default_list());
         assert!(filter.contains("Run `archestra sessions list --new`."));
         assert!(filter.contains("`archestra sessions leave-out <id> --why \"<reason>\"`"));
         assert!(filter.contains("ask me whether to upload them, and stop until I answer"));
@@ -132,9 +131,9 @@ mod tests {
         );
         assert!(filter.contains("When you are not sure, leave it out."));
 
-        let periodic = prompt("/opt/archestra", "Acme", Run::Periodic, &default_list());
+        let periodic = prompt("/opt/archestra", Run::Periodic, &default_list());
         assert!(periodic.contains("Run `/opt/archestra sessions list --new --unreviewed`."));
-        assert!(periodic.contains("uploaded to Acme"));
+        assert!(periodic.contains("uploaded to Archestra"));
         assert!(periodic.contains("Upload nothing"));
         assert!(periodic.contains("`/opt/archestra sessions checked <id>...`"));
         assert!(!periodic.contains("upload --now"));
@@ -148,7 +147,7 @@ mod tests {
         assert!(default.ends_with("When you are not sure, leave it out."));
         assert!(!default.contains('#'));
         assert!(
-            prompt("archestra", "Archestra", Run::Filter, &default).contains(
+            prompt("archestra", Run::Filter, &default).contains(
                 "these:\n   - data of customers or partners: who they are with deal terms or contracts, or their own data;\n"
             )
         );

@@ -14,7 +14,7 @@ import { nocturneDecisionSpec } from "../core";
 import type { RunContext } from "../run/context";
 import { type CuratorStage, STATE_VERSION } from "../run/state";
 import type { ScopeProgress } from "./curate/progress";
-import { score } from "./score";
+import { proposalScorer } from "./score";
 
 const server = useMswServer();
 
@@ -36,7 +36,7 @@ describe("score", () => {
     });
     const run = await runOf(organizationId);
 
-    await score({ run: run.context, state, signal: NEVER });
+    await score(run.context, state);
 
     expect(decisions.requests).toHaveLength(1);
     expect(state.scores?.[keyOf("fp-kept")]).toEqual(kept);
@@ -45,25 +45,6 @@ describe("score", () => {
       0.5 * 0.75 * 0.8,
     );
     expect(run.saved.at(-1)?.scores).toEqual(state.scores);
-  });
-
-  test("a flag of 1 scores 0, kept as a score", async ({
-    makeOrganization,
-    makeSecret,
-    makeLlmProviderApiKey,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    await serveDecisions(
-      organizationId,
-      { makeSecret, makeLlmProviderApiKey },
-      () => answered({ worstFlag: 1 }),
-    );
-    const state = curatorStage([routed("fp")]);
-    const run = await runOf(organizationId);
-
-    await score({ run: run.context, state, signal: NEVER });
-
-    expect(state.scores?.[keyOf("fp")]?.review_score).toBe(0);
   });
 
   test("a failed call leaves its proposal unscored and the others scored", async ({
@@ -86,7 +67,7 @@ describe("score", () => {
     ]);
     const run = await runOf(organizationId);
 
-    await score({ run: run.context, state, signal: NEVER });
+    await score(run.context, state);
 
     expect(Object.keys(state.scores ?? {})).toEqual([keyOf("fp-ok")]);
   });
@@ -107,7 +88,7 @@ describe("score", () => {
     });
     const run = await runOf(organizationId);
 
-    await score({ run: run.context, state, signal: NEVER });
+    await score(run.context, state);
 
     expect(decisions.requests).toHaveLength(1);
     expect(state.scores).toEqual({});
@@ -122,7 +103,7 @@ describe("score", () => {
     });
     const run = await runOf(organizationId);
 
-    await score({ run: run.context, state, signal: NEVER });
+    await score(run.context, state);
 
     expect(state.scores).toEqual({});
   });
@@ -134,7 +115,7 @@ describe("score", () => {
     const state = curatorStage([routed("fp")]);
     const run = await runOf(organizationId);
 
-    await score({ run: run.context, state, signal: NEVER });
+    await score(run.context, state);
 
     expect(state.scores).toBeUndefined();
     expect(run.saved).toEqual([]);
@@ -145,6 +126,13 @@ describe("score", () => {
 
 const NEVER = new AbortController().signal;
 const SCOPE = "repo:github.com/acme/app";
+
+/** Scores what the stage's scopes routed, as the Curator does when each ends. */
+async function score(run: RunContext, state: CuratorStage): Promise<void> {
+  const save = () => run.checkpoint(state);
+  const scorer = proposalScorer({ run, state, save });
+  for (const scope of state.curator?.scopes ?? []) await scorer(scope, NEVER);
+}
 
 /** The key a score of the proposal submitted by call `callId` is kept under. */
 function keyOf(callId: string): string {

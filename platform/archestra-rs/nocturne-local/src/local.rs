@@ -8,15 +8,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nocturne_core::checkout::{self, CheckoutIndex, TrackedFile};
+use nocturne_core::checkout::{self, TrackedFile};
 use nocturne_core::corpus::Day;
-use nocturne_core::fit::LineRange;
+use nocturne_core::evidence::base_session;
+use nocturne_core::host_tools::{GitCall, GitRun, PinnedCheckout};
 use nocturne_core::later_edit::CommitId;
 use nocturne_core::sink::{
-    self, ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath,
-    RepoPath, SkillName,
+    ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath, RepoPath,
+    SkillName,
 };
-use nocturne_core::{CanonicalRepo, Role, Session, canonical_repo};
+use nocturne_core::{CanonicalRepo, PieceMeta, Session, canonical_repo};
 use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
@@ -183,26 +184,32 @@ fn session_files(
     Ok(files)
 }
 
+/// How many session files under `dir` that `keep` keeps were written after `since`: what the
+/// local app counts to start a run by itself.
+pub fn sessions_written_since(
+    dir: &Path,
+    since: SystemTime,
+    keep: &dyn Fn(&Path) -> bool,
+) -> Result<usize, InputError> {
+    let query = SessionQuery {
+        dir: dir.to_owned(),
+        project: None,
+        limit: None,
+        window_days: 3650,
+    };
+    let files = session_files(&query, keep)?;
+    Ok(files.iter().filter(|f| f.modified > since).count())
+}
+
 /// One piece of a session (the part between two compactions), with what the host knows of it.
 #[derive(Clone, Debug)]
 pub struct LocalPiece {
     pub session: Session,
     pub day: Day,
+    pub meta: PieceMeta,
     /// The raw origin remote of the folder it ran in, or "".
     pub remote: String,
     pub canonical: Option<CanonicalRepo>,
-}
-
-impl LocalPiece {
-    pub fn count(&self, role: Role) -> u32 {
-        let n = self
-            .session
-            .events
-            .iter()
-            .filter(|e| e.role == role)
-            .count();
-        u32::try_from(n).unwrap_or(u32::MAX)
-    }
 }
 
 pub struct SessionSet {
@@ -234,12 +241,8 @@ pub fn read_sessions_where(
             .or_insert_with(|| repos.remote_of(&session.cwd))
             .clone();
         for piece in session.pieces() {
-            let day = piece
-                .end
-                .as_deref()
-                .and_then(|end| end.get(..10))
-                .and_then(|d| Day::try_from(d).ok());
-            let Some(day) = day else {
+            let meta = piece.meta(base_session(&piece.id));
+            let Some(day) = meta.day else {
                 undated += 1;
                 continue;
             };
@@ -247,6 +250,7 @@ pub fn read_sessions_where(
                 canonical: canonical_repo(&remote),
                 remote: remote.clone(),
                 day,
+                meta,
                 session: piece,
             });
         }
@@ -279,9 +283,7 @@ impl RepoMap {
         let mut repos = Vec::new();
         for path in paths {
             let path = path.canonicalize().map_err(io_error(path))?;
-            let remote = git(&path, &["config", "--get", "remote.origin.url"])?
-                .trim()
-                .to_owned();
+            let remote = remote_url(&path)?;
             let canonical =
                 canonical_repo(&remote).ok_or_else(|| InputError::NotCanonical(path.clone()))?;
             repos.push(LocalRepo {
@@ -300,19 +302,130 @@ impl RepoMap {
     }
 
     /// The remote of a session folder: a `--repo` it is in (worktrees under it included), else
-    /// the folder's own origin remote when it still exists, else "".
+    /// the folder's own main remote (see [`main_remote`]) when it still exists, else "".
     fn remote_of(&self, cwd: &str) -> String {
         let cwd = Path::new(cwd);
         if let Some(repo) = self.repos.iter().find(|r| cwd.starts_with(&r.path)) {
             return repo.remote.clone();
         }
         match cwd.is_dir() {
-            true => git(cwd, &["config", "--get", "remote.origin.url"])
-                .map(|r| r.trim().to_owned())
-                .unwrap_or_default(),
+            true => remote_url(cwd).unwrap_or_default(),
             false => String::new(),
         }
     }
+}
+
+/// Binds the pieces of no repository whose folder lies in one of `repos`: a session folder
+/// gone since a run named its checkout, such as a removed worktree.
+pub fn bind_pieces(pieces: &mut [LocalPiece], repos: &RepoMap) {
+    let mut remotes: BTreeMap<String, String> = BTreeMap::new();
+    for p in pieces.iter_mut().filter(|p| p.remote.is_empty()) {
+        let cwd = Path::new(&p.session.cwd);
+        let remote = remotes
+            .entry(p.session.cwd.clone())
+            .or_insert_with(|| {
+                repos
+                    .iter()
+                    .find(|r| cwd.starts_with(&r.path))
+                    .map(|r| r.remote.clone())
+                    .unwrap_or_default()
+            })
+            .clone();
+        if !remote.is_empty() {
+            p.canonical = canonical_repo(&remote);
+            p.remote = remote;
+        }
+    }
+}
+
+/// The main checkouts the sessions of `pieces` ran in, for the repositories with at least
+/// `min_sessions` sessions there that `explicit` does not name: what a run reads as if the
+/// person had named them. A worktree counts for its main checkout, and a session folder that
+/// is gone counts for the checkout whose folder holds it. Of two checkouts of one repository,
+/// the one with more sessions is kept. Git runs once per folder, not per session.
+pub fn detect_repos(
+    pieces: &[LocalPiece],
+    explicit: &RepoMap,
+    min_sessions: usize,
+) -> Vec<PathBuf> {
+    let mut sessions_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for p in pieces {
+        sessions_of
+            .entry(p.session.cwd.as_str())
+            .or_default()
+            .insert(nocturne_core::evidence::base_session(&p.session.id));
+    }
+    // Each folder that is still there, to the main checkout it belongs to.
+    let mut main_of: BTreeMap<&str, PathBuf> = BTreeMap::new();
+    let mut canonical_of: BTreeMap<PathBuf, Option<CanonicalRepo>> = BTreeMap::new();
+    for cwd in sessions_of.keys().copied() {
+        let dir = Path::new(cwd);
+        if cwd.is_empty() || !dir.is_dir() {
+            continue;
+        }
+        let Some(main) = main_checkout(dir) else {
+            continue;
+        };
+        canonical_of
+            .entry(main.clone())
+            .or_insert_with(|| remote_url(&main).ok().and_then(|r| canonical_repo(&r)));
+        main_of.insert(cwd, main);
+    }
+    let mains: Vec<PathBuf> = canonical_of
+        .iter()
+        .filter(|(_, canonical)| canonical.is_some())
+        .map(|(main, _)| main.clone())
+        .collect();
+    // The sessions of each main checkout, those of folders gone since included.
+    let mut sessions: BTreeMap<&Path, BTreeSet<&str>> = BTreeMap::new();
+    for (cwd, ids) in &sessions_of {
+        let main = main_of.get(cwd).map(PathBuf::as_path).or_else(|| {
+            mains
+                .iter()
+                .filter(|m| Path::new(cwd).starts_with(m))
+                .max_by_key(|m| m.as_os_str().len())
+                .map(PathBuf::as_path)
+        });
+        if let Some(main) = main {
+            sessions
+                .entry(main)
+                .or_default()
+                .extend(ids.iter().copied());
+        }
+    }
+    let named: BTreeSet<&CanonicalRepo> = explicit.iter().map(|r| &r.canonical).collect();
+    let mut best: BTreeMap<&CanonicalRepo, (&Path, usize)> = BTreeMap::new();
+    for (main, ids) in &sessions {
+        let Some(Some(canonical)) = canonical_of.get(*main) else {
+            continue;
+        };
+        if named.contains(canonical) || ids.len() < min_sessions {
+            continue;
+        }
+        let entry = best.entry(canonical).or_insert((main, ids.len()));
+        if ids.len() > entry.1 {
+            *entry = (main, ids.len());
+        }
+    }
+    best.into_values()
+        .map(|(main, _)| main.to_owned())
+        .collect()
+}
+
+/// The main checkout of the git working tree `dir` is in: for a worktree, the checkout it
+/// was added from. None when `dir` is in no working tree.
+fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    let common = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    let common = PathBuf::from(common.trim());
+    // A bare repository has no working tree to read.
+    if common.file_name() != Some(OsStr::new(".git")) {
+        return None;
+    }
+    common.parent()?.canonicalize().ok()
 }
 
 /// Which commit of a `--repo` the run reads.
@@ -355,28 +468,55 @@ impl RepoRef {
     }
 }
 
-/// `origin/<default branch>` after a fetch: the local record of origin's HEAD when there is one,
-/// else origin's answer.
+/// The remotes a checkout's shared history is read from, in order: a fork or a clone made with
+/// `-o upstream` has no `origin`.
+const MAIN_REMOTES: [&str; 2] = ["origin", "upstream"];
+
+/// The first of [`MAIN_REMOTES`] the checkout has.
+fn main_remote(repo: &Path) -> Result<&'static str, InputError> {
+    let mut last = None;
+    for name in MAIN_REMOTES {
+        match git(repo, &["config", "--get", &format!("remote.{name}.url")]) {
+            Ok(_) => return Ok(name),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.expect("MAIN_REMOTES is not empty"))
+}
+
+/// The URL of the checkout's main remote.
+fn remote_url(repo: &Path) -> Result<String, InputError> {
+    let name = main_remote(repo)?;
+    Ok(
+        git(repo, &["config", "--get", &format!("remote.{name}.url")])?
+            .trim()
+            .to_owned(),
+    )
+}
+
+/// `<remote>/<default branch>` of the main remote after a fetch: the local record of its HEAD
+/// when there is one, else the remote's answer.
 fn origin_default(repo: &Path) -> Result<String, InputError> {
-    git(repo, &["fetch", "--quiet", "origin"])?;
-    const TRACKING: &str = "refs/remotes/origin/";
+    let remote = main_remote(repo)?;
+    git(repo, &["fetch", "--quiet", remote])?;
+    let tracking = format!("refs/remotes/{remote}/");
     if let Ok(head) = git(
         repo,
-        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-    ) && let Some(branch) = head.trim().strip_prefix(TRACKING)
+        &["symbolic-ref", "--quiet", &format!("{tracking}HEAD")],
+    ) && let Some(branch) = head.trim().strip_prefix(&tracking)
     {
-        return Ok(format!("origin/{branch}"));
+        return Ok(format!("{remote}/{branch}"));
     }
     // `ref: refs/heads/<branch>\tHEAD`
-    let listed = git(repo, &["ls-remote", "--symref", "origin", "HEAD"])?;
+    let listed = git(repo, &["ls-remote", "--symref", remote, "HEAD"])?;
     listed
         .lines()
         .find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
-        .map(|branch| format!("origin/{branch}"))
+        .map(|branch| format!("{remote}/{branch}"))
         .ok_or_else(|| InputError::Git {
             dir: repo.to_owned(),
-            args: "ls-remote --symref origin HEAD".into(),
-            stderr: "origin names no default branch".into(),
+            args: format!("ls-remote --symref {remote} HEAD"),
+            stderr: format!("{remote} names no default branch"),
         })
 }
 
@@ -385,14 +525,8 @@ fn origin_default(repo: &Path) -> Result<String, InputError> {
 /// Removed with its temp dir.
 pub struct Snapshot {
     pub root: PathBuf,
-    pub commit: String,
     pub pin: Pin,
-    pub index: sink::Checkout,
-    /// Markdown docs: README files, docs folders, skills and rule files.
-    doc_paths: Vec<RepoPath>,
-    /// The commits at the clone's shallow boundary: blame stops there, so their dates are not
-    /// when a line changed. Empty for a full history, `None` when they could not be read.
-    pub shallow: Option<Vec<CommitId>>,
+    pub checkout: PinnedCheckout,
     _dir: tempfile::TempDir,
 }
 
@@ -445,36 +579,36 @@ impl Snapshot {
                 text,
             });
         }
-        let CheckoutIndex { checkout, docs, .. } =
-            checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
-            index: checkout,
-            shallow: shallow_commits(&root),
+            checkout: PinnedCheckout {
+                commit,
+                index: checkout::index(repo.canonical.clone(), &tracked),
+                shallow: shallow_commits(&root),
+            },
             root,
-            commit,
             pin,
-            doc_paths: docs,
             _dir: dir,
         })
     }
 
-    /// `git blame --line-porcelain` of `lines` of `path` at the pinned commit; `None` when blame
-    /// fails, runs past its time or its output past its bound: those lines are unknown.
-    pub fn blame(&self, path: &RepoPath, lines: LineRange) -> Option<String> {
-        let range = lines.to_string();
-        bounded_git(
-            &self.root,
-            &[
-                "blame",
-                "--line-porcelain",
-                "--root",
-                "-L",
-                &range,
-                &self.commit,
-                "--",
-                path.as_str(),
-            ],
-        )
+    /// Runs `call` in the checkout; no code when it could not run, printed more than its bound or
+    /// ran past its time, killed then.
+    pub fn git(
+        &self,
+        GitCall {
+            args,
+            timeout_ms,
+            max_bytes,
+        }: GitCall,
+    ) -> GitRun {
+        let timeout = Duration::from_millis(timeout_ms.into());
+        let ran = bounded_git(&self.root, &args, timeout, max_bytes as usize);
+        let (code, stdout) = ran.unzip();
+        GitRun {
+            args,
+            code,
+            stdout: stdout.unwrap_or_default(),
+        }
     }
 
     /// The text of a tracked file at the commit as a target's base: `None` for a missing file,
@@ -487,30 +621,15 @@ impl Snapshot {
         }
         Some(checkout::base_text(std::fs::read(&file).ok()?))
     }
-
-    /// Whether `value` occurs verbatim in a tracked file, and in a doc file.
-    pub fn occurrences(&self, value: &str) -> (bool, bool) {
-        let found = |pathspecs: &[&str]| {
-            let mut args = vec!["grep", "-q", "-F", "-I", "-e", value, "--"];
-            args.extend_from_slice(pathspecs);
-            git(&self.root, &args).is_ok()
-        };
-        let in_repo = found(&[]);
-        let docs: Vec<&str> = self.doc_paths.iter().map(RepoPath::as_str).collect();
-        // A long doc list would overflow argv; chunk it.
-        let in_docs = in_repo && docs.chunks(500).any(found);
-        (in_repo, in_docs)
-    }
 }
 
-/// The most a blame may print or take: a range of a base no larger than a base may be is far
-/// below either.
-const BLAME_MAX_BYTES: usize = 8 << 20;
-const BLAME_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Local git's stdout, or `None` when it fails, prints more than [`BLAME_MAX_BYTES`] or runs past
-/// [`BLAME_TIMEOUT`]; then it is killed.
-fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
+/// Local git's exit code and stdout.
+fn bounded_git(
+    dir: &Path,
+    args: &[String],
+    timeout: Duration,
+    max_bytes: usize,
+) -> Option<(i32, String)> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -531,13 +650,13 @@ fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
         loop {
             match stdout.read(&mut chunk) {
                 Ok(0) => return Some(out),
-                Ok(n) if out.len() <= BLAME_MAX_BYTES => out.extend_from_slice(&chunk[..n]),
+                Ok(n) if out.len() <= max_bytes => out.extend_from_slice(&chunk[..n]),
                 Ok(_) => {}
                 Err(_) => return None,
             }
         }
     });
-    let deadline = Instant::now() + BLAME_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -553,12 +672,8 @@ fn bounded_git(dir: &Path, args: &[&str]) -> Option<String> {
     };
     // Killed or exited, the child closed its end: the reader ends too.
     let out = reader.join().ok()??;
-    match status {
-        Some(status) if status.success() && out.len() <= BLAME_MAX_BYTES => {
-            String::from_utf8(out).ok()
-        }
-        _ => None,
-    }
+    let code = status?.code()?;
+    (out.len() <= max_bytes).then_some((code, String::from_utf8(out).ok()?))
 }
 
 /// The commits listed as the repository's shallow boundary: none for a full clone (no shallow
@@ -614,7 +729,7 @@ pub fn personal_setup(home: &Path) -> PersonalSetup {
             protected: Vec::new(),
         });
         if let Some(at) = at {
-            modified.insert(path.clone(), utc_iso(at));
+            modified.insert(path.as_str().to_owned(), utc_iso(at));
         }
     };
     let claude = home.join(".claude");
@@ -659,6 +774,27 @@ pub fn personal_setup(home: &Path) -> PersonalSetup {
     }
 }
 
+/// The names of the skills of the checkouts of `worked`, the repositories the person worked in:
+/// `<checkout>/.claude/skills/<name>/SKILL.md` and `.agents/skills`, as the app's setup upload
+/// lists a repository's skills. A new personal skill must not take one of them.
+pub fn repo_skill_names(repos: &RepoMap, worked: &BTreeSet<CanonicalRepo>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for repo in repos.iter().filter(|r| worked.contains(&r.canonical)) {
+        for folder in [".claude", ".agents"] {
+            let Ok(entries) = std::fs::read_dir(repo.path.join(folder).join("skills")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                if entry.path().join("SKILL.md").is_file() {
+                    names.insert(entry.file_name().to_string_lossy().trim().to_owned());
+                }
+            }
+        }
+    }
+    names.retain(|n| !n.is_empty());
+    names
+}
+
 /// The person's own setup as a run reads it once, up front.
 pub struct PersonalSetup {
     pub inventory: PersonalInventory,
@@ -666,7 +802,7 @@ pub struct PersonalSetup {
     pub frozen: Vec<FrozenTarget>,
     /// When each pinned file last changed, as ISO 8601: a hint for the Curator that the person
     /// may have changed it after the evidence.
-    pub modified: BTreeMap<PersonalPath, String>,
+    pub modified: BTreeMap<String, String>,
 }
 
 /// A file's text and when it last changed, both of one open handle: the time is read after the
@@ -777,7 +913,7 @@ mod tests {
         let r = repos();
         let snapshot = Snapshot::take(&r.local, &RepoRef::OriginDefault).unwrap();
         assert_eq!(snapshot.pin.reference, "origin/trunk");
-        assert_eq!(snapshot.commit, r.trunk);
+        assert_eq!(snapshot.checkout.commit, r.trunk);
         assert_eq!(run(&snapshot.root, &["rev-parse", "HEAD"]), r.trunk);
         assert!(snapshot.root.join("README.md").is_file());
         assert!(!snapshot.root.join("NOTES.md").exists());
@@ -841,6 +977,124 @@ mod tests {
     }
 
     #[test]
+    fn the_skills_of_a_checkout_the_person_worked_in_are_their_repository_skills() {
+        let r = repos();
+        let main = r.local.path.canonicalize().unwrap();
+        run(
+            &main,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/demo.git",
+            ],
+        );
+        for skill in [".claude/skills/deploy", ".agents/skills/tidy"] {
+            std::fs::create_dir_all(main.join(skill)).unwrap();
+            std::fs::write(main.join(skill).join("SKILL.md"), "# Skill\n").unwrap();
+        }
+        std::fs::create_dir_all(main.join(".claude/skills/no-skill-file")).unwrap();
+        let repos = RepoMap::open(std::slice::from_ref(&main)).unwrap();
+        let demo = canonical_repo("https://github.com/acme/demo.git").unwrap();
+
+        assert_eq!(
+            repo_skill_names(&repos, &BTreeSet::from([demo])),
+            BTreeSet::from(["deploy".to_owned(), "tidy".to_owned()])
+        );
+        assert!(repo_skill_names(&repos, &BTreeSet::new()).is_empty());
+    }
+
+    /// A piece of session `id` that ran in `cwd`, of no repository yet.
+    fn piece(id: &str, cwd: &Path) -> LocalPiece {
+        let session = Session {
+            id: id.to_owned(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            ..Session::default()
+        };
+        LocalPiece {
+            meta: session.meta(id),
+            session,
+            day: Day::try_from("2026-12-01").unwrap(),
+            remote: String::new(),
+            canonical: None,
+        }
+    }
+
+    #[test]
+    fn the_sessions_name_the_main_checkout_of_their_worktrees_and_folders_gone_since() {
+        let r = repos();
+        let main = r.local.path.canonicalize().unwrap();
+        run(
+            &main,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/demo.git",
+            ],
+        );
+        let worktree = main.join(".claude/worktrees/fix");
+        run(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                worktree.to_str().unwrap(),
+                "-b",
+                "fix",
+            ],
+        );
+        let gone = main.join(".claude/worktrees/removed");
+        let mut pieces = vec![
+            piece("s1", &worktree),
+            piece("s1", &worktree),
+            piece("s2", &main),
+            piece("s3", &gone),
+        ];
+        let explicit = RepoMap::default();
+        // Three sessions: s1 twice (two pieces of one session) counts once.
+        assert_eq!(detect_repos(&pieces, &explicit, 3), vec![main.clone()]);
+        assert!(
+            detect_repos(&pieces, &explicit, 4).is_empty(),
+            "below the threshold"
+        );
+
+        let repos = RepoMap::open(std::slice::from_ref(&main)).unwrap();
+        // A repository named in the settings is not found again.
+        assert!(detect_repos(&pieces, &repos, 1).is_empty());
+        bind_pieces(&mut pieces, &repos);
+        let gone_piece = &pieces[3];
+        assert_eq!(gone_piece.remote, "https://github.com/acme/demo.git");
+        assert_eq!(
+            gone_piece.canonical.as_ref().map(CanonicalRepo::as_str),
+            Some("github.com/acme/demo")
+        );
+    }
+
+    #[test]
+    fn a_folder_in_no_repository_names_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let pieces = vec![
+            piece("s1", dir.path()),
+            piece("s2", dir.path()),
+            piece("s3", dir.path()),
+        ];
+        assert!(detect_repos(&pieces, &RepoMap::default(), 1).is_empty());
+    }
+
+    #[test]
+    fn a_checkout_without_origin_is_read_from_upstream() {
+        let r = repos();
+        run(&r.local.path, &["remote", "rename", "origin", "upstream"]);
+        let pinned = RepoRef::OriginDefault.pin(&r.local.path).unwrap();
+        assert_eq!(pinned.reference, "upstream/trunk");
+        assert_eq!(pinned.commit, r.trunk);
+        let url = run(&r.local.path, &["config", "--get", "remote.upstream.url"]);
+        assert_eq!(remote_url(&r.local.path).unwrap(), url.trim());
+    }
+
+    #[test]
     fn an_unreachable_origin_fails_with_the_way_out() {
         let r = repos();
         run(
@@ -856,14 +1110,23 @@ mod tests {
         let r = repos();
         let snapshot = Snapshot::take(&r.local, &RepoRef::OriginDefault).unwrap();
         let scripts: Vec<&String> = snapshot
+            .checkout
             .index
+            .checkout
             .packages
             .values()
             .flat_map(|p| &p.scripts)
             .collect();
         assert_eq!(scripts, ["check"]);
         let agents = RepoPath::parse("AGENTS.md").unwrap();
-        assert!(snapshot.index.doc_lines.contains_key(&agents));
+        assert!(
+            snapshot
+                .checkout
+                .index
+                .checkout
+                .doc_lines
+                .contains_key(&agents)
+        );
     }
 
     /// Commits `text` as `AGENTS.md` with its committer date at `date`.
@@ -895,11 +1158,14 @@ mod tests {
     fn later_than(snapshot: &Snapshot, line: u32, evidence: &str) -> bool {
         let at = std::num::NonZeroU32::new(line).unwrap();
         let path = RepoPath::parse("AGENTS.md").unwrap();
-        let porcelain = snapshot.blame(&path, LineRange { start: at, end: at });
-        assert!(porcelain.is_some());
+        let range = nocturne_core::fit::LineRange { start: at, end: at };
+        let commit = &snapshot.checkout.commit;
+        let run = snapshot.git(nocturne_core::host_tools::blame_call(commit, &path, &range));
+        assert_eq!(run.code, Some(0));
+        let porcelain = Some(run.stdout);
         nocturne_core::later_edit::check(&nocturne_core::later_edit::BlameCheck {
             evidence_day: Day::try_from(evidence).unwrap(),
-            shallow: snapshot.shallow.clone().unwrap(),
+            shallow: snapshot.checkout.shallow.clone().unwrap(),
             blames: vec![nocturne_core::later_edit::RangeBlame { path, porcelain }],
         })
         .is_err()
@@ -916,7 +1182,7 @@ mod tests {
         commit_at(&seed, "# Agents\nnew rule\n", "2026-03-01T23:30:00-01:00");
 
         let full = snapshot_of(&seed);
-        assert_eq!(full.shallow, Some(Vec::new()));
+        assert_eq!(full.checkout.shallow, Some(Vec::new()));
         assert!(later_than(&full, 2, "2026-03-01"));
         assert!(!later_than(&full, 2, "2026-03-02"));
         // The first commit is a root of the history, not a boundary: its date is known.
@@ -936,7 +1202,7 @@ mod tests {
             ],
         );
         let cut = snapshot_of(&shallow);
-        assert_eq!(cut.shallow.as_ref().map(Vec::len), Some(1));
+        assert_eq!(cut.checkout.shallow.as_ref().map(Vec::len), Some(1));
         // Every line blames to the boundary commit, whose date is not the line's.
         assert!(!later_than(&cut, 2, "2026-01-01"));
     }

@@ -31,9 +31,8 @@
       "fit": {
         "changed_tokens": 19,
         "net_tokens": 19,
-        "allowed_growth_tokens": 643,
-        "base_tokens": 5,
-        "context_cap_tokens": 2000
+        "allowed_growth_tokens": 160,
+        "base_tokens": 5
       },
       "handoff": null,
       "new_skill": null
@@ -43,7 +42,7 @@
     "peopleCount": 1,
     "fromViewer": true,
     "label": null,
-    "sink": null,
+    "sink": "archestra_cli",
     "apply": null
   },
   {
@@ -78,9 +77,8 @@
       "fit": {
         "changed_tokens": 15,
         "net_tokens": 15,
-        "allowed_growth_tokens": 644,
-        "base_tokens": 2,
-        "context_cap_tokens": 2000
+        "allowed_growth_tokens": 161,
+        "base_tokens": 2
       },
       "handoff": null,
       "new_skill": null

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+indexmap = { version = "2", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde = { version = "1", features = ["derive"] }
 # A probability read from the host's JSON is the number the host wrote: thresholds compare it.

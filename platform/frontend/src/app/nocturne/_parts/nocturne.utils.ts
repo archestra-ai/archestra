@@ -48,6 +48,31 @@ export const SCOPE_LABELS: Record<NocturneScope, string> = {
   team: "Team",
 };
 
+/**
+ * Whom a proposal or insight is for. The local app has one person: a team
+ * one there is a change to a repository's files, so it is named by its
+ * repository, such as "archestra" for `github.com/archestra-ai/archestra`.
+ */
+export function scopeLabel(
+  item: { scope: NocturneScope; repo: string | null },
+  local: boolean,
+): string {
+  if (!local || item.scope !== "team") return SCOPE_LABELS[item.scope];
+  const name = item.repo
+    ?.replace(/\.git$/, "")
+    .split("/")
+    .filter(Boolean)
+    .at(-1);
+  return name ?? "Repository";
+}
+
+/** What the For of a proposal or insight means, as its hint says it. */
+export function scopeHint(local: boolean): string {
+  return local
+    ? "A repository: a change to that repository's files in your checkout. Personal: your own setup."
+    : "Team: enough people back it for a change to a repository. Personal: for one person's own setup.";
+}
+
 /** A commit as the UI shows it: its first seven characters. */
 export function shortSha(sha: string): string {
   return sha.slice(0, 7);
@@ -245,6 +270,7 @@ export function proposalStatusLabel({
  * The proposal with its budget and fits read as the server reads a stored
  * body: without `budget_tokens` it was made before budgets were in tokens, so
  * its budget and every fit are unknown; a fit not in tokens is unknown too.
+ * A null one is no limit.
  * The local app's server passes stored bodies through as they are, so one
  * stored there before keeps its line counts.
  */
@@ -252,7 +278,7 @@ export function withTokenBudget<T extends Pick<NocturneProposal, "body">>(
   proposal: T,
 ): T {
   const { body } = proposal;
-  const inTokens = typeof body.budget_tokens === "number";
+  const inTokens = body.budget_tokens !== undefined;
   const fitOf = (fit: unknown): NocturneProposalFit | null =>
     (inTokens && NocturneProposalFitSchema.safeParse(fit).data) || null;
   return {
@@ -274,25 +300,37 @@ export function weightLabel(weight: number): string {
   return weight.toFixed(2);
 }
 
-/** "576 tokens"; "—" for a proposal made before budgets were in tokens. */
-export function budgetLabel(budget: number | null): string {
-  return budget === null ? "—" : countLabel(budget, "token", "tokens");
+/**
+ * "576 tokens", or "no limit" for files no agent loads; "—" for a proposal
+ * made before budgets were in tokens, which has no fit either.
+ */
+export function budgetLabel(
+  budget: number | null,
+  fit: NocturneProposalFit | null,
+): string {
+  if (budget !== null) return countLabel(budget, "token", "tokens");
+  return fit === null ? "—" : "no limit";
 }
 
-/** Tokens changed of the budget, and the file's net growth: "12/576 · +4 tok". */
+/** Tokens changed, of the budget if there is one, and the file's net growth: "12/576 · +4 tok". */
 export function changeLabel(
   fit: NocturneProposalFit,
   budget: number | null,
 ): string {
   const net = fit.net_tokens > 0 ? `+${fit.net_tokens}` : `${fit.net_tokens}`;
-  return `${fit.changed_tokens}/${budget ?? "—"} · ${net} tok`;
+  const changed =
+    budget === null
+      ? `${fit.changed_tokens}`
+      : `${fit.changed_tokens}/${budget}`;
+  return `${changed} · ${net} tok`;
 }
 
-/** The file's tokens against its context cap: "120 / 2000", or "unbounded". */
+/** The file's tokens, and how many it could gain: "120 · up to +60 tok"; "not known" when it was not read. */
 export function sizeLabel(fit: NocturneProposalFit): string {
-  return fit.context_cap_tokens === null
-    ? "unbounded"
-    : `${fit.base_tokens} / ${fit.context_cap_tokens}`;
+  if (fit.base_tokens === null) return "not known";
+  return fit.allowed_growth_tokens === null
+    ? countLabel(fit.base_tokens, "token", "tokens")
+    : `${fit.base_tokens} · up to +${fit.allowed_growth_tokens} tok`;
 }
 
 /** A handoff as a plain-text prompt to paste into a coding agent. */
@@ -489,4 +527,80 @@ const OWNER_TEAM = "shared";
 function splitLines(text: string): string[] {
   if (text === "") return [];
   return text.replace(/\n$/, "").split("\n");
+}
+
+/**
+ * What the local app shows in place of its lists before the person has a
+ * finished run: the first run about to start by itself (`starting`), going
+ * (`running`), or failed. Null once a run is done, and while the runs load.
+ */
+export type FirstRunState =
+  | { kind: "starting" }
+  | { kind: "running"; run: NocturneRun }
+  | { kind: "failed"; run: NocturneRun };
+
+export function firstRunState(
+  runs: NocturneRun[] | undefined,
+): FirstRunState | null {
+  if (!runs || runs.some((run) => run.status === "done")) return null;
+  const [newest] = runs;
+  if (!newest) return { kind: "starting" };
+  if (newest.status === "failed") return { kind: "failed", run: newest };
+  return { kind: "running", run: newest };
+}
+
+/** The steps a run shows as it goes, in order. */
+export type DiscoveryStep = "problems" | "insights" | "proposals";
+
+export const DISCOVERY_STEPS: DiscoveryStep[] = [
+  "problems",
+  "insights",
+  "proposals",
+];
+
+/**
+ * The step a run is on, by index into `DISCOVERY_STEPS`; 3 once it is done.
+ * A run not started yet, or still choosing its sessions, is on the first.
+ */
+export function discoveryStepIndex(run: NocturneRun | undefined): number {
+  if (!run) return 0;
+  if (run.status === "done") return DISCOVERY_STEPS.length;
+  if (run.stage === "curator") return 2;
+  if (run.stage === "grouper") return 1;
+  return 0;
+}
+
+/**
+ * How far a run is, 0 to 100. Reading sessions fills the first 70, by the
+ * sessions read; grouping then fills up to 85 and writing proposals up to
+ * 100. Neither says how far it is, so each creeps toward its end with the
+ * seconds spent in it, never reaching it before the run moves on.
+ */
+export function discoveryProgress(
+  run: NocturneRun | undefined,
+  secondsInStage: number,
+): number {
+  if (!run || run.status === "queued") return 0;
+  if (run.status === "done") return 100;
+  const creep = (from: number, to: number, seconds: number) =>
+    from + (to - from) * 0.95 * (1 - Math.exp(-secondsInStage / seconds));
+  if (run.stage === "curator") return creep(85, 100, 240);
+  if (run.stage === "grouper") return creep(70, 85, 60);
+  if (run.stage === "miner" && run.sessions) {
+    return 70 * Math.min(1, run.sessionsMined / run.sessions);
+  }
+  return 0;
+}
+
+/** The line under the first run's heading: what it is doing now. */
+export function discoveryActivity(run: NocturneRun | undefined): string {
+  if (!run) return "The first look starts by itself in a moment.";
+  if (run.status === "queued") return "Starting…";
+  if (run.status === "done") return "Done.";
+  if (run.stage === "curator") return "Writing proposals from the insights…";
+  if (run.stage === "grouper") return "Grouping what repeats into insights…";
+  if (run.stage === "miner" && run.sessions !== null) {
+    return `Looking for problems: ${run.sessionsMined} of ${countLabel(run.sessions, "session", "sessions")} read`;
+  }
+  return "Picking your newest sessions…";
 }

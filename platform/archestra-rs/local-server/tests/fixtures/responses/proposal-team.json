@@ -30,9 +30,8 @@
     "fit": {
       "changed_tokens": 19,
       "net_tokens": 19,
-      "allowed_growth_tokens": 643,
-      "base_tokens": 5,
-      "context_cap_tokens": 2000
+      "allowed_growth_tokens": 160,
+      "base_tokens": 5
     },
     "handoff": null,
     "new_skill": null
@@ -42,7 +41,7 @@
   "peopleCount": 1,
   "fromViewer": true,
   "label": null,
-  "sink": null,
+  "sink": "archestra_cli",
   "apply": null,
   "insights": [
     {
@@ -59,7 +58,7 @@
           "needed": "set DEMO_STRICT_MODE=1",
           "steps": null,
           "sessionId": "nocturne-demo-b",
-          "title": "",
+          "title": "run the tests",
           "day": "2026-12-16",
           "repo": "github.com/acme/nocturne-demo",
           "userId": "me",
@@ -75,7 +74,7 @@
           "needed": "set DEMO_STRICT_MODE=1",
           "steps": null,
           "sessionId": "nocturne-demo-a",
-          "title": "",
+          "title": "run the tests",
           "day": "2026-12-17",
           "repo": "github.com/acme/nocturne-demo",
           "userId": "me",

@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLocalMode } from "@/lib/local-mode.context";
 import { cn } from "@/lib/utils/tailwind";
 import {
@@ -55,8 +54,9 @@ export function ApplyStatus({
 // === internal ===
 
 /**
- * The local app applies only personal changes, to the files on this
- * computer: a repository change has no Sink there and no pull request.
+ * The local app writes every change on this computer: a personal one to the
+ * person's files, a repository's to their checkout of it. It opens no pull
+ * request.
  */
 function localProposal<
   T extends Pick<NocturneProposal, "sink" | "apply" | "fromViewer">,
@@ -286,14 +286,15 @@ function WaitingText({
 }: {
   view: Extract<ApplyView, { kind: "waiting" }>;
 }) {
-  const appName = useAppName();
   return (
     <span>
       {view.sink === "pull_request"
         ? "Opening pull request…"
         : view.undoing
-          ? `Undoing. Waiting for the ${appName} tray icon on ${view.whose} computer.`
-          : `Waiting for the ${appName} tray icon on ${view.whose} computer.`}
+          ? // white-label-ok: names the `archestra` program's tray icon, which keeps its name in every deployment
+            `Undoing. Waiting for the Archestra tray icon on ${view.whose} computer.`
+          : // white-label-ok: names the `archestra` program's tray icon, which keeps its name in every deployment
+            `Waiting for the Archestra tray icon on ${view.whose} computer.`}
     </span>
   );
 }

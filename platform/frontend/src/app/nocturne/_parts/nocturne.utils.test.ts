@@ -17,9 +17,11 @@ import {
   pullRequestLabel,
   runQuery,
   runStatusLabel,
+  scopeLabel,
   serializeOwnerFilter,
   budgetLabel,
   changeLabel,
+  discoveryProgress,
   serializeRunFilter,
   sizeLabel,
   withTokenBudget,
@@ -223,6 +225,17 @@ describe("withTokenBudget", () => {
     expect(withTokenBudget(counted)).toEqual(counted);
   });
 
+  it("keeps the fit of a body that has no limit", () => {
+    const free = proposal({
+      changeKind: "setup",
+      body: body({
+        budget_tokens: null,
+        fit: { ...FIT, allowed_growth_tokens: null },
+      }),
+    });
+    expect(withTokenBudget(free)).toEqual(free);
+  });
+
   it("reads a body the local app stored in lines as having no budget and no fit", () => {
     const lineFit = {
       changed_lines: 3,
@@ -265,24 +278,31 @@ describe("withTokenBudget", () => {
 });
 
 describe("sizeLabel", () => {
-  it("shows the file's tokens against its context cap, or unbounded", () => {
+  it("shows the file's tokens, and what it could gain when that is limited", () => {
+    expect(sizeLabel({ ...FIT, base_tokens: 120 })).toBe("120 · up to +60 tok");
     expect(
-      sizeLabel({ ...FIT, base_tokens: 120, context_cap_tokens: 2000 }),
-    ).toBe("120 / 2000");
-    expect(sizeLabel({ ...FIT, context_cap_tokens: null })).toBe("unbounded");
+      sizeLabel({ ...FIT, base_tokens: 120, allowed_growth_tokens: null }),
+    ).toBe("120 tokens");
+    expect(sizeLabel({ ...FIT, base_tokens: null })).toBe("not known");
   });
 });
 
 describe("budgetLabel and changeLabel", () => {
   it("show tokens, and a dash where a proposal made before tokens has none", () => {
-    expect(budgetLabel(576)).toBe("576 tokens");
-    expect(budgetLabel(null)).toBe("—");
+    expect(budgetLabel(576, FIT)).toBe("576 tokens");
+    expect(budgetLabel(null, null)).toBe("—");
     expect(
       changeLabel({ ...FIT, changed_tokens: 12, net_tokens: 4 }, 576),
     ).toBe("12/576 · +4 tok");
     expect(
       changeLabel({ ...FIT, changed_tokens: 0, net_tokens: -9 }, 576),
     ).toBe("0/576 · -9 tok");
+  });
+
+  it("show no limit for files no agent loads", () => {
+    const free = { ...FIT, changed_tokens: 12, allowed_growth_tokens: null };
+    expect(budgetLabel(null, free)).toBe("no limit");
+    expect(changeLabel(free, null)).toBe("12 · +1 tok");
   });
 });
 
@@ -338,6 +358,31 @@ describe("runStatusLabel", () => {
     ],
   ] as const)("%j reads %s", (fields, label) => {
     expect(runStatusLabel(run(fields))).toBe(label);
+  });
+});
+
+describe("discoveryProgress", () => {
+  it("fills by sessions read, then only moves forward through the later steps", () => {
+    const mined = (sessionsMined: number) =>
+      discoveryProgress(
+        run({ status: "running", stage: "miner", sessions: 4, sessionsMined }),
+        0,
+      );
+    expect(mined(2)).toBe(35);
+    const steps = [
+      mined(4),
+      discoveryProgress(run({ status: "running", stage: "grouper" }), 0),
+      discoveryProgress(run({ status: "running", stage: "grouper" }), 3_600),
+      discoveryProgress(run({ status: "running", stage: "curator" }), 0),
+      discoveryProgress(run({ status: "running", stage: "curator" }), 36_000),
+      discoveryProgress(run({ status: "done", stage: "curator" }), 0),
+    ];
+    for (let i = 1; i < steps.length; i++) {
+      expect(steps[i]).toBeGreaterThanOrEqual(steps[i - 1]);
+    }
+    // A step that does not say how far it is never fills before it ends.
+    expect(steps[4]).toBeLessThan(100);
+    expect(steps[5]).toBe(100);
   });
 });
 
@@ -418,7 +463,6 @@ const FIT: NocturneProposalFit = {
   net_tokens: 1,
   allowed_growth_tokens: 60,
   base_tokens: 400,
-  context_cap_tokens: 2000,
 };
 
 function handoffProposal(): NocturneProposal {
@@ -528,5 +572,22 @@ describe("the insight outcome filter", () => {
   it("keeps them all for no outcome or one it does not know", () => {
     expect(ids(null)).toEqual(["a", "b", "c", "d"]);
     expect(ids("bogus")).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("scopeLabel", () => {
+  const team = {
+    scope: "team" as const,
+    repo: "github.com/archestra-ai/archestra",
+  };
+  it("names a team item by its repository in the local app", () => {
+    expect(scopeLabel(team, true)).toBe("archestra");
+    expect(scopeLabel({ scope: "team", repo: null }, true)).toBe("Repository");
+    expect(scopeLabel({ scope: "personal", repo: null }, true)).toBe(
+      "Personal",
+    );
+  });
+  it("keeps Team on the team server", () => {
+    expect(scopeLabel(team, false)).toBe("Team");
   });
 });

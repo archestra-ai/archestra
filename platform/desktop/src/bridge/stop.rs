@@ -9,7 +9,7 @@
 
 use std::process::ExitCode;
 
-use super::autostart::AutostartError;
+use crate::agent::autostart::AutostartError;
 use crate::layout;
 
 /// Runs `archestra bridge stop`. Nothing to stop is a success.

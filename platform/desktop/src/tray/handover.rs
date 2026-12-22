@@ -72,7 +72,7 @@ pub fn send(home: &Path, message: &Message) -> io::Result<()> {
             "a message is one line",
         ));
     }
-    let mut stream = connect(home)?;
+    let mut stream = crate::local_socket::connect(&endpoint(home), WAIT)?;
     stream.write_all(format!("{line}\n").as_bytes())?;
     stream.flush()?;
     let mut reply = String::new();
@@ -96,211 +96,45 @@ fn take(stream: &mut (impl Read + Write)) -> io::Result<Option<Message>> {
     Ok(message)
 }
 
-#[cfg(unix)]
-fn connect(home: &Path) -> io::Result<std::os::unix::net::UnixStream> {
-    let stream = std::os::unix::net::UnixStream::connect(layout::tray_socket_path(home))?;
-    stream.set_read_timeout(Some(WAIT))?;
-    stream.set_write_timeout(Some(WAIT))?;
-    Ok(stream)
+/// Where the tray icon takes messages.
+fn endpoint(home: &Path) -> crate::local_socket::Endpoint {
+    crate::local_socket::Endpoint {
+        socket: layout::tray_socket_path(home),
+        address: layout::tray_address_path(home),
+        pipe_prefix: r"\\.\pipe\archestra-tray-",
+        foreground: true,
+    }
 }
 
 /// Where the tray icon takes messages. Make it while holding the lock of
-/// the tray icon: it replaces what a tray icon before it left.
+/// the tray icon: it replaces what a tray icon before it left, and waits a
+/// moment for one that is ending ([`crate::local_socket::Listener::bind`]).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Listener {
-    #[cfg(unix)]
-    socket: std::os::unix::net::UnixListener,
-    #[cfg(windows)]
-    pipe: windows::Pipe,
+    listener: crate::local_socket::Listener,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Listener {
     pub fn bind(home: &Path) -> io::Result<Self> {
         super::instance::make_folder(&layout::tray_dir(home))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            let path = layout::tray_socket_path(home);
-            match std::fs::remove_file(&path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
-            let socket = std::os::unix::net::UnixListener::bind(&path)?;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Self { socket })
-        }
-        #[cfg(windows)]
-        {
-            Ok(Self {
-                pipe: windows::Pipe::create(home)?,
-            })
-        }
+        Ok(Self {
+            listener: crate::local_socket::Listener::bind(&endpoint(home), WAIT)?,
+        })
     }
 
     /// Waits for the next message. A run that sends nothing that can be
-    /// read is answered `no` and does not end the wait.
+    /// read is answered `no` and does not end the wait. An error: the
+    /// listener takes no more connections.
     pub fn next(&mut self) -> io::Result<Message> {
         loop {
-            #[cfg(unix)]
-            let taken = {
-                let (mut stream, _) = self.socket.accept()?;
-                stream.set_read_timeout(Some(WAIT))?;
-                stream.set_write_timeout(Some(WAIT))?;
-                take(&mut stream)
-            };
-            #[cfg(windows)]
-            let taken = {
-                let mut stream = self.pipe.accept()?;
-                take(&mut stream)
-            };
-            match taken {
+            let mut stream = self.listener.accept()?;
+            match take(&mut stream) {
                 Ok(Some(message)) => return Ok(message),
                 Ok(None) => tracing::debug!("a run sent the tray icon no message it knows"),
                 Err(error) => tracing::debug!(%error, "a run did not finish its message"),
             }
         }
-    }
-}
-
-#[cfg(windows)]
-fn connect(home: &Path) -> io::Result<std::fs::File> {
-    windows::connect(home)
-}
-
-#[cfg(windows)]
-mod windows {
-    use std::fs::File;
-    use std::io;
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    use std::path::Path;
-    use std::time::Duration;
-
-    use windows_sys::Win32::Foundation::{
-        ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
-    };
-    use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-
-    use super::WAIT;
-    use crate::bridge::wait::wait_until;
-    use crate::bridge::win32::wide;
-    use crate::layout;
-
-    const PREFIX: &str = r"\\.\pipe\archestra-tray-";
-    const BUFFER: u32 = 4096;
-
-    /// The pipe of the tray icon: always one instance that waits for the
-    /// next run.
-    pub(super) struct Pipe {
-        name: Vec<u16>,
-        waiting: OwnedHandle,
-    }
-
-    impl Pipe {
-        pub(super) fn create(home: &Path) -> io::Result<Self> {
-            let name = format!("{PREFIX}{:016x}", fastrand::u64(..));
-            let wide_name = wide(&name);
-            let waiting = instance(&wide_name, true)?;
-            crate::connect::files::write_private(
-                &layout::tray_address_path(home),
-                name.as_bytes(),
-            )?;
-            Ok(Self {
-                name: wide_name,
-                waiting,
-            })
-        }
-
-        /// Waits for a run to connect, and gives its stream. The next
-        /// instance waits before this one is read, so that a run never finds
-        /// none.
-        pub(super) fn accept(&mut self) -> io::Result<File> {
-            // SAFETY: the handle is a pipe instance of this process; no
-            // overlapped I/O: the call blocks until a run connects.
-            let connected =
-                unsafe { ConnectNamedPipe(raw(&self.waiting), std::ptr::null_mut()) } != 0;
-            if !connected {
-                let error = io::Error::last_os_error();
-                // The run connected between the instance and the call.
-                if error.raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
-                    return Err(error);
-                }
-            }
-            let next = instance(&self.name, false)?;
-            Ok(File::from(std::mem::replace(&mut self.waiting, next)))
-        }
-    }
-
-    fn raw(handle: &OwnedHandle) -> windows_sys::Win32::Foundation::HANDLE {
-        use std::os::windows::io::AsRawHandle;
-        handle.as_raw_handle()
-    }
-
-    /// One instance of the pipe. `first`: no other process may hold the
-    /// name already.
-    fn instance(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
-        let first = if first {
-            FILE_FLAG_FIRST_PIPE_INSTANCE
-        } else {
-            0
-        };
-        // SAFETY: the name is a NUL-terminated UTF-16 string that lives for
-        // the call; no security attributes: the default one of the user.
-        let handle = unsafe {
-            CreateNamedPipeW(
-                name.as_ptr(),
-                PIPE_ACCESS_DUPLEX | first,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
-                BUFFER,
-                BUFFER,
-                0,
-                std::ptr::null(),
-            )
-        };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a valid handle that nothing else owns.
-        Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
-    }
-
-    /// Opens the pipe of the tray icon that runs.
-    pub(super) fn connect(home: &Path) -> io::Result<File> {
-        let name = std::fs::read_to_string(layout::tray_address_path(home))?;
-        let name = name.trim();
-        if !name.starts_with(PREFIX) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the address of the tray icon is not a pipe of it",
-            ));
-        }
-        // The tray icon may bring its dialog to the front: this run has the
-        // right that a click gave, and passes it on.
-        // SAFETY: plain call.
-        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-        let opened = wait_until(
-            WAIT,
-            Duration::from_millis(50),
-            || match std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(name)
-            {
-                Ok(file) => Ok(Some(file)),
-                Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => Ok(None),
-                Err(error) => Err(error),
-            },
-        )?;
-        opened.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the tray icon is busy"))
     }
 }
 

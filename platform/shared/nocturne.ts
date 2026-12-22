@@ -507,6 +507,55 @@ export type NocturneLocalDecisions = z.infer<
   typeof NocturneLocalDecisionsSchema
 >;
 
+/** Where a local run's model calls go. */
+export const NocturneLocalModelSourceSchema = z.enum([
+  "openrouter",
+  "claude_subscription",
+  "codex_subscription",
+]);
+export type NocturneLocalModelSource = z.infer<
+  typeof NocturneLocalModelSourceSchema
+>;
+
+/**
+ * What a local run has found so far, oldest first, for the page that shows
+ * a run as it goes: the problems of the sessions it mined, the insights it
+ * grouped them into, and the proposals it made.
+ */
+export const NocturneLocalDiscoveriesSchema = z.object({
+  problems: z.array(
+    z.object({
+      recordId: z.string().uuid(),
+      entryId: z.string(),
+      what: z.string(),
+      /** The project folder of the session, such as `archestra`. */
+      project: z.string(),
+      day: z.string(),
+    }),
+  ),
+  insights: z.array(
+    z.object({
+      id: z.string().uuid(),
+      what: z.string(),
+      kind: z.enum(["problem", "chore"]),
+      /** The entries of sessions it groups. */
+      entries: z.number().int(),
+    }),
+  ),
+  proposals: z.array(
+    z.object({
+      id: z.string().uuid(),
+      changeKind: NocturneChangeKindSchema,
+      scope: NocturneScopeSchema,
+      target: z.string(),
+      rationale: z.string(),
+    }),
+  ),
+});
+export type NocturneLocalDiscoveries = z.infer<
+  typeof NocturneLocalDiscoveriesSchema
+>;
+
 /** The local app's settings. The keys are never sent back. */
 export const NocturneLocalSettingsSchema =
   NocturneLocalSettingsFieldsSchema.extend({
@@ -517,6 +566,12 @@ export const NocturneLocalSettingsSchema =
      * organization's steering is never copied to the device.
      */
     personalInstructions: z.string().nullable(),
+    /**
+     * How runs reach their models: OpenRouter with the saved key, or the
+     * person's own subscription through the `claude` or `codex` program on
+     * this computer, which needs no key. Absent from an older program: OpenRouter.
+     */
+    modelSource: NocturneLocalModelSourceSchema.optional(),
     /** Whether a model key is saved. */
     hasKey: z.boolean(),
     /** Whether a decision key is saved. */
@@ -752,12 +807,10 @@ export const NocturneProposalFitSchema = z.object({
   changed_tokens: z.number().int(),
   /** Tokens the file grows by; negative when it shrinks. */
   net_tokens: z.number().int(),
-  /** How much the file could grow. */
-  allowed_growth_tokens: z.number().int(),
-  /** The file's tokens before the edits. */
-  base_tokens: z.number().int(),
-  /** The ceiling of a file an agent loads into its context; null for any other file. */
-  context_cap_tokens: z.number().int().nullable(),
+  /** How much the file could grow; null, no limit, for one no agent loads. */
+  allowed_growth_tokens: z.number().int().nullable(),
+  /** The file's tokens before the edits; null when its text was not read. */
+  base_tokens: z.number().int().nullable(),
 });
 export type NocturneProposalFit = z.infer<typeof NocturneProposalFitSchema>;
 
@@ -790,8 +843,8 @@ export const NocturneProposalBodySchema = z.object({
   grounding: z.array(NocturneGroundingSchema),
   weight: z.number(),
   /**
-   * How many tokens the proposal may change, over all its files; null for a
-   * proposal made before budgets were in tokens.
+   * How many tokens the proposal may change; null for one of files no agent
+   * loads, which has no limit, or made before budgets were in tokens.
    */
   budget_tokens: z.number().int().nullable(),
   /** Null for a handoff, which changes no file, or a proposal made before budgets were in tokens. */

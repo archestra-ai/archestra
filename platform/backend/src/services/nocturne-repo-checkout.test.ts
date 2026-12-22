@@ -23,8 +23,7 @@ import { secretManager } from "@/secrets-manager";
 import { createRuntimeCredentialDefinition } from "@/services/agent-runtime/runtime-credentials";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
-import { nocturneCore } from "./nocturne-pipeline/core";
-import { CheckoutBlame } from "./nocturne-pipeline/stages/curate/checkout";
+import { shallowCommits } from "./nocturne-pipeline/stages/curate/checkout";
 import {
   BlobBytesTally,
   gitRunner,
@@ -121,12 +120,8 @@ describe("materializeRepoCheckout", () => {
     if (shallow.kind !== "checkout") throw new Error(shallow.reason);
     if (deep.kind !== "checkout") throw new Error(deep.reason);
     // The depth alone ends after the edit: its line blames to the boundary.
-    expect(await blameOf(shallow).check(EDITED_LINE)).toBeNull();
-    expect(await blameOf(deep).check(EDITED_LINE)).toMatchObject({
-      code: "touched_lines_edited_after_evidence",
-      commit: edited,
-      committed: "2026-01-10",
-    });
+    expect(await knownEdit(shallow)).toBeNull();
+    expect(await knownEdit(deep)).toBe(edited);
     // Within the depth's commits too, and the depth is still all there.
     expect(
       Number(gitOut(deep.repoRoot, "rev-list", "--count", "HEAD")),
@@ -156,7 +151,7 @@ describe("materializeRepoCheckout", () => {
 
     if (result.kind !== "checkout") throw new Error(result.reason);
     expect(gitOut(result.repoRoot, "rev-list", "--count", "HEAD")).toBe("50");
-    expect(await blameOf(result).check(EDITED_LINE)).toBeNull();
+    expect(await knownEdit(result)).toBeNull();
   });
 
   test("serves a pinned commit without a token only while the remote answers anonymously", async ({
@@ -982,12 +977,6 @@ async function sourceRepo(commits: number): Promise<string> {
 /** Commits after the edit, more than the depth keeps. */
 const BUSY_COMMITS = 60;
 const HISTORY_SINCE = new Date("2026-01-01T00:00:00Z");
-/** The evidence is from before the edit of `AGENTS.md`'s second line. */
-const EDITED_LINE = {
-  evidence_day: "2026-01-08",
-  files: [{ path: "AGENTS.md", ranges: [{ start: 2, end: 2 }] }],
-};
-
 /**
  * A repository whose `AGENTS.md` had its second line edited on 2026-01-10,
  * then `BUSY_COMMITS` commits to another file; with `bigBlobBytes`, a file
@@ -1044,13 +1033,16 @@ async function busyRepo(params: {
   return { source, edited };
 }
 
-function blameOf(checkout: { repoRoot: string; commitSha: string }) {
-  return new CheckoutBlame({
-    root: checkout.repoRoot,
-    commitSha: checkout.commitSha,
-    // Blame reads the checkout alone.
-    index: nocturneCore.checkoutIndex({ repo: WIDGETS, files: [] }),
-  });
+/** The commit blame names for the edited line; null at the shallow boundary, whose date is not the line's. */
+async function knownEdit(checkout: { repoRoot: string; commitSha: string }) {
+  const blamed = gitOut(
+    checkout.repoRoot,
+    ...["blame", "--porcelain", "--root", "-L", "2,2"],
+    ...[checkout.commitSha, "--", "AGENTS.md"],
+  );
+  const commit = blamed.slice(0, 40);
+  const boundary = await shallowCommits(checkout.repoRoot);
+  return boundary?.includes(commit) ? null : commit;
 }
 
 async function makeGithubApp(

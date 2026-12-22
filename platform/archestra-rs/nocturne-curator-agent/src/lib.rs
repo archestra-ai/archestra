@@ -3,7 +3,11 @@
 //! proposals go through the host tools `resolve_target`/`submit_proposal`; stdout carries only the
 //! insights it skipped.
 
+#[cfg(feature = "claude")]
+pub mod claude;
 pub mod ipc;
+#[cfg(feature = "claude")]
+mod mcp;
 mod model_args;
 mod relay;
 mod tools;
@@ -20,10 +24,11 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::ipc::{
-    CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, InsightId, JsonObject, MergedProposal,
+    CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, JsonObject, MergedProposal,
+    RunProposal,
 };
-use crate::relay::{HostLink, RelayClient, lock};
-use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
+use crate::relay::{HostLink, RelayClient, StopReason, lock};
+use crate::tools::{Checkout, CommitSha, FINISH_TOOL, InsightSummary, build_tools};
 
 /// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
 /// capped, so a large scope grows its history instead.
@@ -57,6 +62,8 @@ pub enum CuratorError {
     TimedOut(u64),
     #[error("the agent ended without calling {FINISH_TOOL}")]
     NoResult,
+    #[error("the agent looped on {FINISH_TOOL} without progress: {0}")]
+    FinishLoop(String),
 }
 
 /// What the model is told about its scope, rendered as the first user message. The system prompt
@@ -75,6 +82,8 @@ struct Brief<'a> {
     rejected_feedback: &'a [Value],
     dismissed_insight_keys: &'a [String],
     merged_proposals: &'a [MergedProposal],
+    #[serde(skip_serializing_if = "<[RunProposal]>::is_empty")]
+    run_proposals: &'a [RunProposal],
     /// Left out when there is none: every repository scope's brief.
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     repo_skill_names: &'a [String],
@@ -150,7 +159,7 @@ fn evidence_dir(input: &CuratorInput) -> Result<Option<PathBuf>, CuratorError> {
 struct Validated {
     checkout: Option<Checkout>,
     evidence_dir: Option<PathBuf>,
-    insight_ids: BTreeSet<InsightId>,
+    insights: Vec<InsightSummary>,
 }
 
 fn validate(input: &CuratorInput) -> Result<Validated, CuratorError> {
@@ -169,31 +178,60 @@ fn validate(input: &CuratorInput) -> Result<Validated, CuratorError> {
         return invalid("personal_instructions is for a personal scope only");
     }
     let mut ids = BTreeSet::new();
+    let mut insights = Vec::with_capacity(input.insights.len());
     for insight in &input.insights {
         if !ids.insert(insight.insight_id.clone()) {
             return invalid("insight ids must be unique");
         }
+        insights.push(InsightSummary {
+            insight_id: insight.insight_id.clone(),
+            weight: insight.detail.get("weight").and_then(Value::as_f64),
+            what: insight
+                .detail
+                .get("what")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            evidence_file: insight
+                .detail
+                .get("evidence_file")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
     }
     Ok(Validated {
         checkout: checkout(input)?,
         evidence_dir: evidence_dir(input)?,
-        insight_ids: ids,
+        insights,
     })
 }
 
-pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
+/// What a run of the agent starts from, whoever runs its turns: its tools, its first message and
+/// the folder its tools are given.
+struct Prepared {
+    link: Arc<HostLink>,
+    result: Arc<Mutex<Option<CuratorOutput>>>,
+    tools: tools::ToolMap,
+    message: String,
+    work_dir: PathBuf,
+}
+
+fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
     let Validated {
         checkout,
         evidence_dir,
-        insight_ids,
-    } = validate(&input)?;
-    let link = Arc::new(HostLink::new(input.socket_path, input.token));
+        insights,
+    } = validate(input)?;
+    let link = Arc::new(HostLink::new(
+        input.socket_path.clone(),
+        input.token.clone(),
+    ));
     let result = Arc::new(Mutex::new(None));
     let tools = build_tools(
         checkout.as_ref(),
         evidence_dir.as_deref(),
         &link,
-        insight_ids,
+        insights,
         input.max_turns.get(),
         Arc::clone(&result),
     );
@@ -208,6 +246,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         rejected_feedback: &input.rejected_feedback,
         dismissed_insight_keys: &input.dismissed_insight_keys,
         merged_proposals: &input.merged_proposals,
+        run_proposals: &input.run_proposals,
         repo_skill_names: &input.repo_skill_names,
         steering: Steering::of(
             input.org_instructions.as_deref(),
@@ -223,6 +262,23 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     let work_dir: PathBuf = checkout
         .as_ref()
         .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());
+    Ok(Prepared {
+        link,
+        result,
+        tools,
+        message,
+        work_dir,
+    })
+}
+
+pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
+    let Prepared {
+        link,
+        result,
+        tools,
+        message,
+        work_dir,
+    } = prepare(&input)?;
     let mut config = AgentBuilder::new(
         "nocturne-curator",
         input.model,
@@ -242,8 +298,11 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         nitpicker_agent::agent::run_agent(config, &message, &tools, Path::new(&work_dir)),
     )
     .await;
-    if let Some(fatal) = link.fatal() {
-        return Err(CuratorError::Host(fatal));
+    if let Some(stop) = link.stop_reason() {
+        return Err(match stop {
+            StopReason::Host(fatal) => CuratorError::Host(fatal),
+            StopReason::FinishLoop(detail) => CuratorError::FinishLoop(detail),
+        });
     }
     match outcome {
         Err(_) => Err(CuratorError::TimedOut(input.timeout_secs.get())),

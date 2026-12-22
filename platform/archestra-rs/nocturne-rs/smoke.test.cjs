@@ -32,15 +32,20 @@ const file = Buffer.from(
     }),
 );
 
-const sessionJson = nocturne.readClaudeCodeSession("aaaa1111-2222", file);
-assert.equal(JSON.parse(sessionJson).prompts, 2);
-const pieces = JSON.parse(nocturne.sessionPieces(sessionJson));
-assert.equal(pieces.length, 1);
-const gzipPieces = JSON.parse(
+const pieces = JSON.parse(
   nocturne.readClaudeCodeGzipPieces("aaaa1111-2222", gzipSync(file)),
 );
-assert.deepEqual(gzipPieces, pieces);
+assert.deepEqual([pieces.length, pieces[0].prompts], [1, 2]);
 const pieceJson = JSON.stringify(pieces[0]);
+
+const { meta } = pieces[0];
+assert.deepEqual([meta.day, meta.friction, meta.prompt_hashes.length], ["2026-01-02", 0, 2]);
+
+const seen = { prior: ["old"], own: [{ recordId: "r2", entryId: "t0", contentHash: "h" }] };
+assert.deepEqual(JSON.parse(nocturne.runSeen(JSON.stringify(seen))), ["old", "r2:t0:h"]);
+
+const naming = { kind: "p", before: [{ id: "p0", hash: "a" }], after: [{ id: "p0", hash: "b" }], floor: 1 };
+assert.deepEqual(JSON.parse(nocturne.nameEntries(JSON.stringify(naming))), { ids: ["p1"], next: 2 });
 
 const thresholds = nocturne.defaultThresholds();
 assert.equal(JSON.parse(thresholds).min_prompts, 2);
@@ -80,8 +85,9 @@ const minedPiece = JSON.stringify({
   first_prompt: 2,
 });
 const minedPart = JSON.stringify({ from: 0, to: 1 });
-const outcome = JSON.parse(
-  nocturne.parseMinerAnswer(
+const { settled: outcome } = JSON.parse(
+  nocturne.minerAnswer(
+    1,
     '{"tasks": [{"id": "", "did": "fixed the build", "from": ["U2", "U0"]}], "problems": []}',
     minedPiece,
     minedPart,
@@ -93,203 +99,232 @@ assert.equal(outcome.record.tasks[0].id, "t3");
 assert.deepEqual(outcome.record.tasks[0].prompts, [2]);
 assert.match(outcome.record.tasks[0].content_hash, /^[0-9a-f]{64}$/);
 assert.deepEqual(outcome.record.next_ids, { task: 4, problem: 0 });
-assert.deepEqual(JSON.parse(nocturne.parseMinerAnswer('{"skip": "finances"}', minedPiece, minedPart)), {
-  skip: "finances",
+assert.deepEqual(
+  JSON.parse(nocturne.minerAnswer(1, '{"skip": "finances"}', minedPiece, minedPart)),
+  { settled: { skip: "finances" } },
+);
+assert.equal(
+  JSON.parse(nocturne.minerAnswer(1, "I cannot tell.", minedPiece, minedPart)),
+  "ask_again",
+);
+
+// --- A run: its lanes planned and asked, the one lane answered, the insights handed on
+const session = { id_seed: "run-1", now: "2026-01-03", thresholds: JSON.parse(thresholds) };
+const task = (k) => ({ id: `t${k}`, did: "fixed the build", steps: "", contentHash: `h${k}` });
+const record = (tasks) => ({
+  id: "r1",
+  userId: "dev",
+  sessionId: "aaaa1111-2222",
+  repo: "",
+  day: "2026-01-02",
+  tasks,
+  problems: [],
+  version: "v1",
 });
-
-const entries = JSON.parse(
-  nocturne.recordEntries(
-    JSON.stringify(outcome.record),
-    JSON.stringify({ session: "aaaa1111-2222", day: "2026-01-02", repo: "", person: "dev" }),
-  ),
-);
-assert.equal(entries[0].id, "aaaa1111:t3");
-assert.equal(entries[0].content_hash, outcome.record.tasks[0].content_hash);
-
-// --- Grouper: plan the lanes, run the one lane, reconcile
-const lanesOutcome = nocturne.lanesPlan(
-  JSON.stringify({ unseen: entries, earlier: [], insights: [], now: "2026-01-03" }),
-);
-const planned = JSON.parse(lanesOutcome).plan;
-const lanePlan = JSON.stringify(planned);
-const lanes = planned.lanes;
-assert.equal(lanes.length, 1);
-assert.equal(lanes[0].repo, "cross_repo");
-assert.deepEqual(lanes[0].unseen, [entries[0].id]);
-// More unseen entries than one call takes: the first pass asks for the texts to embed, the
-// final pass without any vector splits them by id.
-const many = Array.from({ length: 61 }, (_, k) => ({ ...entries[0], id: `aaaa1111:t${k}` }));
-const firstPass = JSON.parse(
-  nocturne.lanesPlan(JSON.stringify({ unseen: many, earlier: [], insights: [], now: "2026-01-03" })),
-);
-assert.equal(firstPass.embeddings_required.length, 61);
-assert.deepEqual(firstPass.embeddings_required[0].id, { unseen: "aaaa1111:t0" });
-const finalPass = JSON.parse(
-  nocturne.lanesPlan(
-    JSON.stringify({
-      unseen: many,
-      earlier: [],
-      insights: [],
-      now: "2026-01-03",
-      embeddings: { final: [] },
-    }),
-  ),
-);
-assert.equal(finalPass.plan.lanes.length, 2);
-assert.equal(finalPass.plan.lanes.flatMap((lane) => lane.unseen).length, 61);
-// The final pass's vectors travel packed beside the JSON, here from a view into a larger
-// buffer: two topics by parity of the entry, so each lane is one topic.
-const backing = new Float32Array(1 + 61 * 2);
+const start = (sampled) =>
+  JSON.stringify({ start: { session, stored: [], sampled, places: [], seen: [], notices: [] } });
+const started = nocturne.runAdvance(start([record([task(3)])]));
+const [checkpoint, ask] = JSON.parse(started.commands);
+assert.equal(checkpoint, "checkpoint");
+const run = JSON.parse(started.run);
+assert.equal(run.stage, "grouper");
+assert.deepEqual(run.sampled, ["aaaa1111:t3"]);
+assert.deepEqual(run.refs["aaaa1111:t3"], { recordId: "r1", entryId: "t3", contentHash: "h3" });
+assert.equal(run.plan.lanes[0].repo, "cross_repo");
+assert.equal(ask.ask.call.id, `grouper:${run.plan.lanes[0].id}:0`);
+assert.deepEqual(Object.keys(ask.ask.call.prompt).sort(), ["system", "user"]);
+const answered = (call, text) => JSON.stringify({ answered: { call, text } });
+// An answer with no JSON object is asked once more.
+const again = nocturne.runAdvance(answered(ask.ask.call.id, "No."), started.run, started.memo);
+assert.equal(JSON.parse(again.commands)[0].ask.again, "no_json");
+const grouped = nocturne.runAdvance(answered(ask.ask.call.id, "{}"), again.run, again.memo);
+assert.deepEqual(JSON.parse(grouped.commands), ["checkpoint"]);
+assert.deepEqual(JSON.parse(grouped.run).insights, []);
+assert.equal(JSON.parse(grouped.run).stage, "curator");
+assert.throws(() => nocturne.runAdvance(answered("grouper:x:0", "{}"), started.run, started.memo), {
+  code: "ARCHESTRA_NOCTURNE_UNKNOWN_CALL",
+});
+// More unseen entries than one call takes: the texts to embed, whose vectors travel packed
+// beside the JSON, here from a view into a larger buffer: two topics by parity of the entry,
+// so each lane is one topic.
+const many = Array.from({ length: 121 }, (_, k) => task(k));
+const pooled = nocturne.runAdvance(start([record(many)]));
+const { items } = JSON.parse(pooled.commands)[0].embed;
+assert.equal(items.length, 121);
+assert.deepEqual(items[0], { ...items[0], id: { unseen: "aaaa1111:t0" }, record: "r1" });
+const backing = new Float32Array(1 + 121 * 2);
 const packed = backing.subarray(1);
 many.forEach((_, k) => packed.set(k % 2 === 0 ? [1, 0] : [0, 1], k * 2));
-const embedded = JSON.parse(
-  nocturne.lanesPlan(
-    JSON.stringify({
-      unseen: many,
-      earlier: [],
-      insights: [],
-      now: "2026-01-03",
-      embeddings: { final: many.map(({ id }) => ({ id: { unseen: id }, len: 2 })) },
-    }),
-    packed,
-  ),
-);
+const embeddedEvent = JSON.stringify({
+  embedded: { items: items.map(({ id }) => ({ id, len: 2 })) },
+});
+const embedded = JSON.parse(nocturne.runAdvance(embeddedEvent, null, pooled.memo, packed).run);
 const topicOf = (id) => Number(id.split(":t")[1]) % 2;
 assert.equal(embedded.plan.lanes.length, 2);
 for (const lane of embedded.plan.lanes) {
   assert.equal(new Set(lane.unseen.map(topicOf)).size, 1);
 }
 // Values that do not match the items they name are refused.
-assert.throws(
-  () =>
-    nocturne.lanesPlan(
-      JSON.stringify({
-        unseen: many,
-        earlier: [],
-        insights: [],
-        now: "2026-01-03",
-        embeddings: { final: [{ id: { unseen: many[0].id }, len: 2 }] },
-      }),
-      new Float32Array(3),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" },
-);
-
-// An insight too large for a call on its own fails the plan with its own code.
-assert.throws(
-  () =>
-    nocturne.lanesPlan(
-      JSON.stringify({
-        unseen: entries,
-        earlier: [],
-        insights: [
-          {
-            id: "huge",
-            canonical_repo: null,
-            newest_day: "2026-01-02",
-            kind: "problem",
-            what: "huge",
-            description: "x".repeat(400_000),
-            entries: 1,
-          },
-        ],
-        now: "2026-01-03",
-        embeddings: { final: [] },
-      }),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_LANE_TOO_LARGE" },
-);
-
-let grouper = nocturne.grouperStart(
-  JSON.stringify({
-    lane: lanes[0].id,
-    insights: [],
-    secondary_insights: [],
-    members: [],
-    earlier: [],
-    unseen: entries,
-  }),
-);
-const call = JSON.parse(nocturne.grouperNextCall(grouper));
-assert.equal(call.id, `grouper:${lanes[0].id}:0`);
-assert.deepEqual(Object.keys(call.prompt).sort(), ["system", "user"]);
-grouper = nocturne.grouperApply(grouper, call.id, "{}");
-assert.equal(JSON.parse(nocturne.grouperNextCall(grouper)), null);
-const laneOutput = JSON.parse(nocturne.grouperFinish(grouper));
-assert.deepEqual(laneOutput, { lane: lanes[0].id, insights: [], entries: {} });
-assert.deepEqual(
-  JSON.parse(nocturne.lanesReconcile(lanePlan, JSON.stringify([laneOutput]), thresholds)),
-  [],
-);
-assert.throws(() => nocturne.lanesReconcile(lanePlan, "[]"), {
-  code: "ARCHESTRA_NOCTURNE_LANES",
-});
-
-// A Grouper state persisted by the v1 pipeline is refused with a coded error,
-// so the host starts the stage again instead of resuming a mixed state.
-const legacyGrouper =
-  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"team_people":2}}';
-assert.throws(() => nocturne.grouperNextCall(legacyGrouper), {
+assert.throws(() => nocturne.runAdvance(embeddedEvent, null, pooled.memo, new Float32Array(3)), {
   code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
 });
+// An insight too large for a call on its own fails the run with what a person reads.
+const hugeInsight = {
+  id: "huge",
+  what: "huge",
+  kind: "problem",
+  description: "x".repeat(400_000),
+  quotes: [],
+  entries: [{ recordId: "r0", entryId: "p0" }],
+};
+const huge = nocturne.runAdvance(
+  JSON.stringify({
+    start: {
+      session,
+      stored: [hugeInsight],
+      sampled: [record([task(3)])],
+      places: [{ id: "r0", canonicalRepo: null, day: "2026-01-02" }],
+      seen: [],
+      notices: [],
+    },
+  }),
+);
+const failed = nocturne.runAdvance(JSON.stringify({ embedded: { items: [] } }), null, huge.memo);
+assert.match(JSON.parse(failed.commands)[0].fail.message, /too long to fit in a single grouping request/);
 
-// --- Corpus, weight, eligibility
+// --- The Curator's plan, its evidence files and what the run publishes
 const REPO = "github.com/archestra-ai/archestra";
 const friction = { tool_errors: 1, user_interruptions: 1 };
-const facts = (key, owner, day) => ({
-  key,
-  owner,
-  day,
-  canonical_repo: REPO,
-  skipped: false,
-  task_only: false,
-  friction,
-  failures: [],
-  recovered: 0,
+const people = [["alice", "2026-12-10"], ["bob", "2026-12-14"]];
+const planned = {
+  evidence: { "r-alice": "v1", "r-bob": "v1" },
+  refs: Object.fromEntries(
+    people.map(([person]) => [
+      `${person}:p0`,
+      { recordId: `r-${person}`, entryId: "p0", contentHash: "h" },
+    ]),
+  ),
+  entries: people.map(([person, day]) => ({
+    id: `${person}:p0`,
+    kind: "problem",
+    session: `s-${person}`,
+    day,
+    repo: "git@github.com:archestra-ai/archestra.git",
+    canonical_repo: REPO,
+    project: "archestra",
+    person,
+    text: "The queue was skipped",
+    quote: "use the queue",
+    needed: "",
+    skill: "",
+    content_hash: "h",
+  })),
+  insights: [
+    {
+      id: "i-1",
+      kind: "problem",
+      what: "The merge queue is skipped",
+      description: "",
+      quotes: [],
+      entries: ["alice:p0", "bob:p0"],
+      existing: false,
+      added: [],
+      revised: false,
+    },
+  ],
+};
+const badLabel = {
+  targetType: "proposal",
+  targetId: "p-1",
+  feedback: "not this",
+  canonicalRepo: REPO,
+  pieces: [{ userId: "alice", pieceKey: "other", promptHashes: null }],
+  changeKind: "rule",
+  target: "AGENTS.md",
+  scope: "team",
+  additionalTargets: [],
+  intentKey: null,
+  fingerprint: null,
+  insightWhat: null,
+  recordIds: [],
+};
+const planOf = (request) =>
+  JSON.parse(nocturne.curatorPlan(JSON.stringify({ org: "org-1", run_day: "2026-12-16", ...request }), 2));
+const curatorPlan = planOf({
+  run: planned,
+  corpus: people.map(([userId, day]) => ({
+    userId,
+    pieceKey: `s-${userId}`,
+    day,
+    canonicalRepo: REPO,
+    skipped: false,
+    friction: 3,
+    skills: ["release"],
+  })),
+  labels: [badLabel],
 });
-const [answer] = JSON.parse(
-  nocturne.corpusEvaluate(
-    JSON.stringify({
-      pieces: [facts("a1", "alice", "2026-12-10"), facts("b1", "bob", "2026-12-14")],
-      now: "2026-12-16",
-      queries: [{ scope: { repo: REPO }, citations: ["a1", "zz"] }],
-    }),
-  ),
-);
-assert.deepEqual(answer.support, { supporting: 1, eligible: 2 });
-assert.equal(answer.stats.users, 2);
-assert.deepEqual(answer.frictions, [friction]);
+const [scopePlan] = curatorPlan.scopes;
+assert.deepEqual([scopePlan.key, scopePlan.insights], [`repo:${REPO}`, ["i-1"]]);
+assert.deepEqual(curatorPlan.worked, { alice: [REPO], bob: [REPO] });
+const heldFeedback = {
+  dismissals: scopePlan.context.dismissals,
+  rejected: scopePlan.rejected,
+  dismissed_insight_keys: [],
+};
+assert.equal(heldFeedback.rejected[0].wire.feedback, "not this");
+const standing = (labels) =>
+  JSON.parse(nocturne.standingFeedback(JSON.stringify(labels), JSON.stringify(heldFeedback)));
+assert.deepEqual(standing([badLabel]), heldFeedback);
+assert.deepEqual(standing([]).dismissals, []);
+assert.throws(() => nocturne.curatorPlan("{}", 2), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 
-const weighed = JSON.parse(
-  nocturne.weigh(
-    JSON.stringify({
-      support: { supporting: 3, eligible: 20 },
-      distinct_users: 2,
-      distinct_days: 3,
-      age_days: 2,
-      frictions: [friction],
-    }),
-  ),
+const evidenceRequest = JSON.stringify({
+  run: planned,
+  since: "2026-09-17",
+  insights: scopePlan.input.insights,
+});
+const evidenceJson = nocturne.scopeEvidence(evidenceRequest);
+const { files, texts } = JSON.parse(evidenceJson);
+assert.deepEqual(
+  files.map(({ path }) => path),
+  ["i-1.md", ...Object.keys(texts).map((piece) => `pieces/${piece}.md`), "INDEX.md"],
 );
-assert.ok(weighed.weight > 0 && weighed.weight <= 1);
-assert.ok(Number.isInteger(weighed.budget_tokens));
+assert.equal(nocturne.scopeEvidence(evidenceRequest), evidenceJson);
+const stored = {
+  changeKind: "rule",
+  scope: "team",
+  repo: REPO,
+  target: "AGENTS.md",
+  body: { rationale: "two  lines\nhere", handoff: null },
+  citations: null,
+};
+const toTell = { stored: [stored], people: { alice: [REPO], bob: [] } };
+assert.deepEqual(JSON.parse(nocturne.runProposals(JSON.stringify(toTell))), {
+  alice: [
+    { repo: REPO, change: "rule", target: "AGENTS.md", rationale_excerpt: "two lines here" },
+  ],
+  bob: [],
+});
+assert.equal(nocturne.excerpt("two  lines\nhere"), "two lines here");
 assert.deepEqual(
   JSON.parse(
-    nocturne.eligibility(
+    nocturne.curatorDecisions(
       JSON.stringify({
-        repo: { bound: { uploaders: 2 } },
-        workflow: "repo_scoped",
-        distinct_users: 2,
-        distinct_days: 3,
-        weight: weighed.weight,
-        dismissal: "active",
-        team_people: 2,
+        run: planned,
+        scope: { ...scopePlan, receipts: [], outcome: { kind: "failed", reason: "timed_out" } },
+        scores: {},
       }),
     ),
   ),
-  { eligible: "team" },
+  [
+    {
+      kind: "no_change",
+      insightId: "i-1",
+      reason: "The curator stopped before proposing a change (timed out)",
+      category: null,
+    },
+  ],
 );
-assert.throws(() => nocturne.weigh("{}"), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 
 // --- Sink: resolve, then submit against the returned base
 const SKILL = ".agents/skills/archestra-merge-queue/SKILL.md";
@@ -311,6 +346,7 @@ const context = {
   insight_problems: { "i-1": ["b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
+  skill_pieces: { "archestra-merge-queue": 3 },
   batch_budget_tokens: 600,
   checkout: {
     repo: REPO,
@@ -328,61 +364,8 @@ const context = {
     },
   ],
 };
-const target = { kind: "repo_skill", repo: REPO, skill_path: SKILL };
-const citations = ["a1", "a2", "b1"];
-const ledger = JSON.parse(nocturne.sinkLedgerNew());
-assert.deepEqual(ledger, { targets: [] });
-const sink = (name, request) =>
-  JSON.parse(nocturne[name](JSON.stringify({ ledger, context, team_people: 2, ...request })));
-const { resolved } = sink("sinkResolve", { target, citations });
-assert.equal(resolved.audience, "team");
-const draft = {
-  change: "skill_edit",
-  target,
-  edits: [
-    {
-      replace: {
-        anchor: "2. Wait for CI.\n",
-        with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n",
-      },
-    },
-  ],
-  citations,
-  grounding: [{ kind: "skill", value: "archestra-merge-queue" }],
-  insight_ids: ["i-1"],
-  rationale: "seen three times",
-};
-const submitted = sink("sinkSubmit", { draft, receipt: { file: { resolved } } });
-assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
-assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
-assert.equal(submitted.ledger.targets.length, 1);
-const ungrounded = sink("sinkSubmit", { draft: { ...draft, grounding: [] }, receipt: { file: { resolved } } });
-assert.equal(ungrounded.rejected.code, "no_grounding");
-assert.deepEqual(ungrounded.ledger, ledger);
-assert.equal(sink("sinkResolve", { target, citations: [] }).abstain.code, "no_citations");
 
-// --- Later edits: blame's porcelain of a routed draft's lines
-const blamed = `${"a".repeat(40)} 1 1 1\ncommitter-time 1772411400\nfilename AGENTS.md\n\trule\n`;
-const laterEdit = (evidence_day, porcelain) =>
-  JSON.parse(
-    nocturne.laterEditCheck(
-      JSON.stringify({ evidence_day, shallow: [], blames: [{ path: "AGENTS.md", porcelain }] }),
-    ),
-  );
-assert.equal(laterEdit("2026-03-01", blamed).code, "touched_lines_edited_after_evidence");
-assert.equal(laterEdit("2026-03-02", blamed), null);
-assert.equal(laterEdit("2026-01-01", null), null);
-// A host that does not say which pieces hold problems is refused, not trusted.
-const { insight_problems: _, ...unknownProblems } = context;
-assert.throws(
-  () =>
-    nocturne.sinkResolve(
-      JSON.stringify({ ledger, context: unknownProblems, team_people: 2, target, citations }),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" },
-);
-
-// --- Checkout index, base path and grounding lookups
+// --- Checkout index
 const index = JSON.parse(
   nocturne.checkoutIndex(
     JSON.stringify({
@@ -400,67 +383,77 @@ assert.deepEqual(index.checkout.rule_files, ["AGENTS.md"]);
 assert.deepEqual(index.checkout.symlinks, { "CLAUDE.md": "AGENTS.md" });
 assert.deepEqual(index.checkout.skill_roots, [".agents/skills"]);
 assert.deepEqual(index.docs, [SKILL, "AGENTS.md", "README.md"]);
-assert.equal(
-  JSON.parse(
-    nocturne.checkoutBasePath(
-      JSON.stringify({
-        checkout: index.checkout,
-        target: { kind: "repo_file", repo: REPO, rel_path: "CLAUDE.md" },
-      }),
-    ),
-  ),
-  "AGENTS.md",
-);
-assert.deepEqual(
-  JSON.parse(
-    nocturne.groundingLookups(
-      JSON.stringify([
-        { kind: "command", value: "`pnpm enqueue`" },
-        { kind: "path", value: "./AGENTS.md" },
-      ]),
-    ),
-  ).map(({ value }) => value),
-  // Paths and skills are looked up in the docs as well, in one spelling.
-  ["AGENTS.md", "pnpm enqueue"],
-);
 
-// --- Curator evidence files
-const evidenceInput = JSON.stringify({
-  insights: [
-    {
-      id: "i-1",
-      kind: "chore",
-      what: "releases",
-      description: "how a release goes",
-      quotes: [{ entry: "aaaa1111:t3", piece: "a1", text: "fixed the build" }],
-      entries: [
-        {
-          id: "aaaa1111:t3",
-          piece: "a1",
-          session: "aaaa1111-2222-c1",
-          owner: "dev",
-          kind: "task",
-          text: "fixed the build",
-          quote: "",
-          needed: "",
-          skill: "",
-          day: "2026-01-02",
+// --- Curator tools: each step answers the call or names the facts it needs first
+const BASE = "# Merge queue\n\n1. Open the PR.\n2. Wait for CI.\n";
+const { checkout: _checkout, frozen: _frozen, ...pinned } = context;
+const receipts = [];
+const toolFacts = { bases: [], git: [], pending_handoff: null, proposed_before: null };
+const toolStep = (call, scope = {}) =>
+  JSON.parse(
+    nocturne.curatorTool(
+      JSON.stringify({
+        scope: {
+          context: { ...pinned, checkout: null },
+          checkout: { commit: "a".repeat(40), index, shallow: [] },
+          owner: null,
+          modified: {},
+          ...scope,
         },
-      ],
-    },
-  ],
-  pieces: [{ piece: "a1", day: "2026-01-02", owner: "dev", record: outcome.record }],
+        run: [receipts],
+        at: 0,
+        facts: toolFacts,
+        turn: receipts.length,
+        call_id: "call-1",
+        call,
+      }),
+      2,
+    ),
+  );
+const target = { kind: "repo_skill", skill_path: SKILL };
+const citations = ["a1", "a2", "b1"];
+const resolve = { resolve_target: { target, citations } };
+assert.deepEqual(toolStep(resolve), { need: { bases: [SKILL] } });
+toolFacts.bases.push({ path: SKILL, text: BASE, unfit: null });
+const { done: resolved } = toolStep(resolve);
+assert.equal(resolved.result.base_text, BASE);
+assert.equal(resolved.receipt.result.base_text, null);
+assert.equal(resolved.receipt.resolved.audience, "team");
+const submit = (grounding) => ({
+  submit_proposal: {
+    change: "skill_edit",
+    target,
+    edits: [{ old: "2. Wait for CI.\n", new: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n" }],
+    citations,
+    grounding,
+    insight_ids: ["i-1"],
+    rationale: "seen three times",
+  },
 });
-const evidenceJson = nocturne.evidenceFiles(evidenceInput);
-const rendered = JSON.parse(evidenceJson);
-assert.deepEqual(
-  rendered.files.map(({ path }) => path),
-  ["i-1.md", "pieces/a1.md"],
-);
-assert.equal(rendered.index[0].evidence_file, "/evidence/i-1.md");
-assert.equal(rendered.index[0].evidence_lines, rendered.files[0].lines);
-assert.deepEqual([rendered.index[0].sessions, rendered.index[0].pieces], [1, 1]);
-assert.equal(nocturne.evidenceFiles(evidenceInput), evidenceJson);
+assert.equal(toolStep(submit([])).done.refused, "not_resolved");
+receipts.push(resolved.receipt);
+assert.equal(toolStep(submit([])).done.refused, "no_grounding");
+// Answers each need as a repository whose lines are older than the evidence would.
+const submitted = (() => {
+  for (;;) {
+    const step = toolStep(submit([{ kind: "skill", value: "archestra-merge-queue" }]));
+    if (step.done) return step.done;
+    if (step.need.git) {
+      toolFacts.git.push(...step.need.git.map(({ args }) => ({ args, code: args[0] === "grep" ? 1 : 128, stdout: "" })));
+    } else {
+      assert.ok(step.need.proposed_before.fingerprint);
+      toolFacts.proposed_before = false;
+    }
+  }
+})();
+assert.equal(submitted.result.status, "accepted");
+assert.match(submitted.receipt.routed.fingerprint, /^[0-9a-f]{64}$/);
+assert.equal(submitted.receipt.ledger.targets.length, 1);
+// A host that does not say which pieces hold problems is refused, not trusted.
+const { insight_problems: _, ...unknownProblems } = pinned;
+assert.throws(() => toolStep(resolve, { context: { ...unknownProblems, checkout: null } }), {
+  code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
+});
 
 // --- Applying edits: each anchor on the file as it is, not on another edit's text
 const applyEdits = (file, edits) => JSON.parse(nocturne.applyEdits(JSON.stringify({ file, edits })));
@@ -522,26 +515,9 @@ assert.notEqual(nocturne.minerVersion(), nocturne.pipelineVersion());
 assert.throws(() => nocturne.minerPlan("not json"), {
   code: "ARCHESTRA_NOCTURNE_INVALID_INPUT",
 });
-assert.throws(() => nocturne.parseMinerAnswer("I cannot tell.", minedPiece, minedPart), {
+assert.throws(() => nocturne.minerAnswer(2, "I cannot tell.", minedPiece, minedPart), {
   code: "ARCHESTRA_NOCTURNE_NO_JSON",
 });
-assert.throws(
-  () =>
-    nocturne.grouperFinish(
-      nocturne.grouperStart(
-        JSON.stringify({
-          lane: "x#e",
-          insights: [],
-          secondary_insights: [],
-          members: [],
-          earlier: [],
-          unseen: entries,
-        }),
-      ),
-    ),
-  { code: "ARCHESTRA_NOCTURNE_NOT_FINISHED" },
-);
-
 // --- Decisions
 const spec = JSON.parse(nocturne.decisionSpec());
 assert.equal(spec.default_jev_model, "jev-1.16.0");
@@ -553,7 +529,7 @@ const triage = JSON.parse(
       render_version: "r",
       rendered: "user: hi",
       kept: null,
-      may_leave_empty: true,
+      empty: { task: 3, problem: 0 },
     }),
   ),
 );
@@ -573,12 +549,22 @@ const settled = JSON.parse(
   nocturne.triageSettle(
     JSON.stringify({
       identity: triage.identity,
-      may_leave_empty: true,
+      empty: { task: 3, problem: 0 },
       answer: { answered: { answers, cost } },
     }),
   ),
 );
-assert.equal(settled.verdict, "low_signal");
+assert.equal(settled.verdict, "settled");
+assert.deepEqual(settled.outcome.record.next_ids, { task: 3, problem: 0 });
+assert.deepEqual(
+  JSON.parse(
+    nocturne.curatorEnd(JSON.stringify([{ kind: "personal_failed", why: "it ran out of time" }])),
+  ),
+  {
+    kind: "failed",
+    error: "The curator could not finish: 1 personal part: it ran out of time",
+  },
+);
 assert.throws(() => nocturne.scoreAsk("{}"), { code: "ARCHESTRA_NOCTURNE_INVALID_INPUT" });
 assert.throws(
   () =>

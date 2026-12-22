@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nitpicker_agent::llm::{Completion, CompletionResponse, FinishReason, LLMClient, TokenUsage};
@@ -21,6 +21,11 @@ use crate::ipc::{
     BearerToken, ChatTurnReply, ChatTurnRequest, ErrorReply, HostToolName, HostToolReply,
     HostToolRequest, JsonObject, TurnPurpose, WireMessage, WireTool, WireToolCall, WireToolChoice,
 };
+use crate::tools::{FINISH_TOOL, STATUS_TOOL};
+
+/// Attempts to end (a refused `finish_curation`, a turn of text alone) with no insight newly
+/// accounted for since the first of them, before the run stops.
+pub const FINISH_LOOP_MAX_STRIKES: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RelayError {
@@ -40,6 +45,13 @@ pub enum RelayError {
     Unsupported(String),
 }
 
+/// Why the agent stopped before finishing cleanly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    Host(String),
+    FinishLoop(String),
+}
+
 /// State shared by the model client and the host tools of one run.
 ///
 /// Shared through `Arc` because nitpicker owns the client and the tools separately; the mutexes
@@ -50,11 +62,15 @@ pub struct HostLink {
     /// Ids of the tool calls of the latest model turn, by (tool, arguments): nitpicker hands a tool
     /// its arguments but not the call id, which the host keys its receipts on.
     pending_calls: Mutex<HashMap<(String, String), VecDeque<String>>>,
-    /// A host failure seen by a tool. Tool errors go back to the model, so the next model turn
-    /// is where the run stops.
-    fatal: Mutex<Option<String>>,
+    /// A fatal stop set by a tool (host failure or finish-loop guard). Tool errors go back to the
+    /// model, so the next model turn is where the run stops before calling the host again.
+    stop: Mutex<Option<StopReason>>,
     /// Agent turns the model answered: nitpicker makes one model call per turn.
     agent_turns: AtomicUsize,
+    /// Set by tools when at least one new insight was accounted for since the last agent turn.
+    progress_made: AtomicBool,
+    /// Attempts to end since an insight was last accounted for.
+    finish_strikes: AtomicUsize,
     compaction: Mutex<CompactionBackoff>,
 }
 
@@ -128,10 +144,47 @@ impl HostLink {
             socket_path,
             token,
             pending_calls: Mutex::new(HashMap::new()),
-            fatal: Mutex::new(None),
+            stop: Mutex::new(None),
             agent_turns: AtomicUsize::new(0),
+            progress_made: AtomicBool::new(false),
+            finish_strikes: AtomicUsize::new(0),
             compaction: Mutex::new(CompactionBackoff::default()),
         }
+    }
+
+    /// Record that at least one new insight was accounted for (accepted or newly skipped).
+    pub fn record_progress(&self) {
+        self.progress_made.store(true, Ordering::SeqCst);
+        self.finish_strikes.store(0, Ordering::SeqCst);
+    }
+
+    /// Observe whether `finish_curation` ran on the turn that just completed.
+    /// Returns `Some(message)` and sets `StopReason::FinishLoop` once `FINISH_LOOP_MAX_STRIKES`
+    /// consecutive `finish_curation` attempts make zero progress (including identical calls blocked
+    /// by nitpicker before reaching `FinishTool`).
+    pub(crate) fn observe_finish_turn(&self, had_finish_result: bool) -> Option<String> {
+        let made_progress = self.progress_made.swap(false, Ordering::SeqCst);
+        if made_progress {
+            self.finish_strikes.store(0, Ordering::SeqCst);
+            return None;
+        }
+        match had_finish_result {
+            true => self.strike(),
+            false => None,
+        }
+    }
+
+    /// Count one attempt to end that accounted for no new insight; `Some` when it is one too many.
+    fn strike(&self) -> Option<String> {
+        let strikes = self.finish_strikes.fetch_add(1, Ordering::SeqCst) + 1;
+        if strikes >= FINISH_LOOP_MAX_STRIKES {
+            let msg = format!(
+                "the agent tried to end {strikes} times without accounting for any new insight"
+            );
+            self.set_finish_loop(msg.clone());
+            return Some(msg);
+        }
+        None
     }
 
     /// The agent turns the model has answered so far.
@@ -139,12 +192,44 @@ impl HostLink {
         self.agent_turns.load(Ordering::SeqCst)
     }
 
-    pub fn fatal(&self) -> Option<String> {
-        lock(&self.fatal).clone()
+    pub fn stop_reason(&self) -> Option<StopReason> {
+        lock(&self.stop).clone()
     }
 
     pub fn set_fatal(&self, message: String) {
-        lock(&self.fatal).get_or_insert(message);
+        lock(&self.stop).get_or_insert(StopReason::Host(message));
+    }
+
+    pub fn set_finish_loop(&self, message: String) {
+        lock(&self.stop).get_or_insert(StopReason::FinishLoop(message));
+    }
+
+    /// A call an agent program made itself, which no relayed turn named: one more agent turn,
+    /// and, for a host tool, its id for [`Self::call_host_tool`] to find. A program that runs its
+    /// own turns shows only its calls, so each call counts as a turn.
+    #[cfg_attr(not(feature = "claude"), allow(dead_code))]
+    pub(crate) fn expect_call(&self, name: &str, arguments: &JsonObject, id: String, host: bool) {
+        if host {
+            lock(&self.pending_calls)
+                .entry(call_key(name, arguments))
+                .or_default()
+                .push_back(id);
+        }
+        self.agent_turns.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Drops a call's id that no host exchange took, such as one whose arguments were bad, so a
+    /// later identical call is not kept under it.
+    #[cfg_attr(not(feature = "claude"), allow(dead_code))]
+    pub(crate) fn forget_call(&self, name: &str, arguments: &JsonObject, id: &str) {
+        let mut pending = lock(&self.pending_calls);
+        let key = call_key(name, arguments);
+        if let Some(ids) = pending.get_mut(&key) {
+            ids.retain(|pending| pending != id);
+            if ids.is_empty() {
+                pending.remove(&key);
+            }
+        }
     }
 
     fn take_call_id(&self, name: &str, arguments: &JsonObject) -> Option<String> {
@@ -215,16 +300,35 @@ impl RelayClient {
 
 impl LLMClient for RelayClient {
     async fn completion(&self, completion: Completion) -> eyre::Result<CompletionResponse> {
-        if let Some(fatal) = self.link.fatal() {
-            eyre::bail!("stopping after a host failure: {fatal}");
-        }
         // Every agent turn offers the agent's tools (at least its finish tool); nitpicker's
         // summarizer is the only caller that offers none.
         let purpose = match completion.tools.is_empty() {
             true => TurnPurpose::Compaction,
             false => TurnPurpose::Agent,
         };
-        let request = ChatTurnRequest {
+        if purpose == TurnPurpose::Agent {
+            let had_finish_result = match &completion.prompt {
+                Message::User { content } => content.iter().any(|part| {
+                    matches!(
+                        part,
+                        UserContent::ToolResult(res) if res.name.as_str() == FINISH_TOOL
+                    )
+                }),
+                _ => false,
+            };
+            if let Some(detail) = self.link.observe_finish_turn(had_finish_result) {
+                eyre::bail!("stopping after finish loop: {detail}");
+            }
+        }
+        if let Some(stop) = self.link.stop_reason() {
+            match stop {
+                StopReason::Host(fatal) => eyre::bail!("stopping after a host failure: {fatal}"),
+                StopReason::FinishLoop(detail) => {
+                    eyre::bail!("stopping after finish loop: {detail}")
+                }
+            }
+        }
+        let mut request = ChatTurnRequest {
             token: self.link.token.clone(),
             purpose,
             cache: completion.cache_breakpoints,
@@ -250,7 +354,28 @@ impl LLMClient for RelayClient {
             .iter()
             .any(|message| matches!(message, Message::Assistant { .. }));
         lock(&self.link.compaction).settle(compacted);
-        let reply: ChatTurnReply = self.link.exchange(&request).await?;
+        // The agent ends with its finish tool, so text alone ends nothing. nitpicker would offer
+        // only that tool from then on, however much work is left, and a model made to call a tool
+        // when it means to stop may never end its answer. So the agent is told to go on here, with
+        // all its tools; nitpicker sees one turn. A turn with a tool choice is nitpicker's last.
+        let reply = loop {
+            let reply: ChatTurnReply = self.link.exchange(&request).await?;
+            if !reply.tool_calls.is_empty() || request.tool_choice.is_some() {
+                break reply;
+            }
+            if let Some(detail) = self.link.strike() {
+                eyre::bail!("stopping after finish loop: {detail}");
+            }
+            request.messages.extend([
+                WireMessage::Assistant {
+                    content: reply.content,
+                    tool_calls: Vec::new(),
+                },
+                WireMessage::User {
+                    content: go_on_prompt(),
+                },
+            ]);
+        };
         let response = completion_response(reply)?;
         self.link.agent_turns.fetch_add(1, Ordering::SeqCst);
         let mut pending = lock(&self.link.pending_calls);
@@ -266,6 +391,12 @@ impl LLMClient for RelayClient {
         }
         Ok(response)
     }
+}
+
+fn go_on_prompt() -> String {
+    format!(
+        "Nobody reads a report here, and the curation is not over: it ends only with {FINISH_TOOL}, once every insight has an accepted proposal or a skip. Go on with the insights that have neither: {STATUS_TOOL} lists them."
+    )
 }
 
 fn completion_response(reply: ChatTurnReply) -> Result<CompletionResponse, RelayError> {

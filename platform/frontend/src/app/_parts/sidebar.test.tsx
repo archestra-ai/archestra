@@ -105,7 +105,7 @@ function renderAt(pathname: string) {
 }
 
 const areaRow = (name: string) =>
-  within(screen.getByRole("list", { name: "Areas" })).getByRole("link", {
+  within(screen.getByRole("navigation", { name: "Areas" })).getByRole("link", {
     name: new RegExp(`^${name}`),
   });
 
@@ -156,33 +156,38 @@ describe("AppSidebar areas", () => {
     expect(areaRow("Settings")).toHaveAttribute("href", "/settings");
   });
 
-  it("shows Connect with the area rows; open, it is the only current row and no list shows", () => {
+  it("shows Connect with the area rows; open, it takes the selection and the list goes away", () => {
     const view = renderAt("/agents");
     expect(areaRow("Connect")).toHaveAttribute("href", "/connection");
     expect(areaRow("Connect")).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("link", { name: "Agents" })).toBeInTheDocument();
     view.navigate("/connection");
     expect(areaRow("Connect")).toHaveAttribute("aria-current", "page");
     expect(areaRow("Studio")).not.toHaveAttribute("aria-current");
+    expect(
+      screen.queryByRole("navigation", { name: "Studio" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Agents" }),
     ).not.toBeInTheDocument();
   });
 
-  it("fills the Settings row on the Settings Overview, and only there", () => {
-    const view = renderAt("/settings");
-    expect(areaRow("Settings")).toHaveAttribute("data-variant", "page");
-    expect(areaRow("Settings")).toHaveAttribute("aria-current", "page");
-    view.navigate("/settings/roles");
-    expect(areaRow("Settings")).toHaveAttribute("data-variant", "area");
-  });
+  it.each([
+    ["/settings", "Settings"],
+    ["/studio", "Studio"],
+  ])(
+    "selects the area on its Overview without filling a row (%s)",
+    (pathname, row) => {
+      renderAt(pathname);
+      expect(areaRow(row)).toHaveAttribute("aria-current", "true");
+      expect(areaRow(row)).toHaveAttribute("data-variant", "area");
+      expect(
+        document.querySelectorAll('[data-variant="page"][data-active="true"]'),
+      ).toHaveLength(0);
+    },
+  );
 
-  it("fills the Studio row on the Studio Overview and leads back to it from inside Studio", () => {
-    const view = renderAt("/studio");
-    expect(areaRow("Studio")).toHaveAttribute("data-variant", "page");
-    expect(areaRow("Studio")).toHaveAttribute("aria-current", "page");
-    view.navigate("/agents/123");
-    expect(areaRow("Studio")).toHaveAttribute("data-variant", "area");
+  it("leads Studio back to its Overview from inside Studio", () => {
+    renderAt("/agents/123");
     expect(areaRow("Studio")).toHaveAttribute("href", "/studio");
   });
 
@@ -220,7 +225,7 @@ describe("AppSidebar areas", () => {
   it("hides Studio and Settings from a reader who may open neither", () => {
     state.permissionMap = CHAT_ONLY;
     renderAt("/chat");
-    const rows = screen.getByRole("list", { name: "Areas" });
+    const rows = screen.getByRole("navigation", { name: "Areas" });
     // New chat and Connect.
     expect(rows.querySelectorAll("[data-area-row]")).toHaveLength(2);
     expect(areaRow("New chat")).toBeInTheDocument();
@@ -238,30 +243,54 @@ describe("AppSidebar areas", () => {
   it("reuses the empty chat instead of opening another", () => {
     const view = renderAt("/chat");
     const newChat = areaRow("New chat");
-    expect(newChat).toHaveAttribute("aria-current", "page");
+    expect(newChat).toHaveAttribute("aria-current", "true");
     // Not followed: the click is cancelled on an empty chat.
     expect(fireEvent.click(newChat)).toBe(false);
 
     view.navigate("/chat/abc");
-    // Inside a chat, New chat is the current area, not the page.
     expect(areaRow("New chat")).toHaveAttribute("aria-current", "true");
     expect(fireEvent.click(areaRow("New chat"))).toBe(true);
   });
 
   it.each([
-    ["/projects", "Projects"],
-    ["/agents/123", "Agents"],
-    ["/chat", "New chat"],
-  ])("fills only the current page on %s, never the area", (pathname, page) => {
+    ["/chat", "chat", null],
+    ["/chat/abc", "chat", null],
+    ["/projects", "chat", "Projects"],
+    ["/agents/123", "studio", "Agents"],
+    ["/studio", "studio", null],
+    ["/settings", "settings", null],
+    // The settings list is stubbed here; its own test covers its rows.
+    ["/settings/roles", "settings", null],
+    ["/connection", "connect", null],
+  ])(
+    "on %s selects one area and marks at most one page",
+    (pathname, area, page) => {
+      renderAt(pathname);
+      const areas = Array.from(
+        document.querySelectorAll('[data-variant="area"][data-active="true"]'),
+      );
+      expect(areas).toHaveLength(1);
+      expect(areas[0]).toHaveAccessibleName(
+        new RegExp(`^${AREA_ROW_NAMES[area]}`),
+      );
+      const pages = Array.from(
+        document.querySelectorAll('[data-variant="page"][data-active="true"]'),
+      );
+      expect(pages).toHaveLength(page ? 1 : 0);
+      if (page) {
+        expect(pages[0]).toHaveAccessibleName(new RegExp(`^${page}`));
+        expect(pages[0]).toHaveAttribute("aria-current", "page");
+      }
+    },
+  );
+
+  it.each([
+    ["/chat/abc", "Chat"],
+    ["/agents", "Studio"],
+    ["/settings/roles", "Workspace settings"],
+  ])("labels the panel on %s after its area", (pathname, label) => {
     renderAt(pathname);
-    const filled = Array.from(
-      document.querySelectorAll('[data-variant="page"][data-active="true"]'),
-    );
-    expect(filled).toHaveLength(1);
-    expect(filled[0]).toHaveAccessibleName(new RegExp(`^${page}`));
-    expect(
-      document.querySelectorAll('[data-variant="area"][data-active="true"]'),
-    ).toHaveLength(pathname === "/chat" ? 0 : 1);
+    expect(screen.getByRole("navigation", { name: label })).toBeInTheDocument();
   });
 
   it("offers chat search on the history's first label, not on Projects", () => {
@@ -292,3 +321,10 @@ describe("AppSidebar areas", () => {
     expect(areaRow("Connect")).toHaveFocus();
   });
 });
+
+const AREA_ROW_NAMES: Record<string, string> = {
+  chat: "New chat",
+  studio: "Studio",
+  settings: "Settings",
+  connect: "Connect",
+};

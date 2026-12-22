@@ -215,14 +215,15 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 /// A proposal's token budget, and what its edits changed and grew by against it.
 #[derive(Debug, PartialEq)]
 struct TokenBudget {
-    budget: f64,
+    /// `None`: files no agent loads have no budget.
+    budget: Option<f64>,
     fit: Option<(f64, f64)>,
 }
 
 /// `None` for a proposal of a report written before budgets were in tokens, which has none to
 /// show: not a budget of zero.
 fn token_budget(p: &Value) -> Option<TokenBudget> {
-    let budget = p.get("budget_tokens")?.as_f64()?;
+    let budget = p.get("budget_tokens")?.as_f64();
     let fit = p.get("fit").and_then(|f| {
         Some((
             f.get("changed_tokens")?.as_f64()?,
@@ -602,7 +603,10 @@ fn write_routed(out: &mut String, g: &Gathered, insights: &Insights) -> fmt::Res
                     fmt_int(net)
                 )
             });
-            format!(" · budget {} tokens{changed}", fmt_int(b.budget))
+            match b.budget {
+                Some(budget) => format!(" · budget {} tokens{changed}", fmt_int(budget)),
+                None => format!(" · no token budget{changed}"),
+            }
         });
         write!(
             out,
@@ -851,7 +855,7 @@ fn write_run_details(out: &mut String, report: &Value) -> fmt::Result {
         out.push_str(
             "<table><thead><tr><th>Scope</th><th class=\"n\">Insights</th><th class=\"n\">Routed</th>\
              <th class=\"n\">Skipped</th><th class=\"n\">Rejected</th><th class=\"n\">Abstained</th>\
-             <th class=\"n\">Carried</th></tr></thead><tbody>",
+             </tr></thead><tbody>",
         );
         for sc in scopes {
             write!(
@@ -859,23 +863,12 @@ fn write_run_details(out: &mut String, report: &Value) -> fmt::Result {
                 "<tr><td class=\"mono\">{}</td>",
                 esc(text(sc, "scope"))
             )?;
-            for key in [
-                "insights",
-                "routed",
-                "skipped",
-                "rejected",
-                "abstained",
-                "carried",
-            ] {
+            for key in ["insights", "routed", "skipped", "rejected", "abstained"] {
                 write!(out, "<td class=\"n\">{}</td>", list(sc, key).len())?;
             }
             out.push_str("</tr>");
         }
         out.push_str("</tbody></table>");
-    }
-    let rule = text(report, "leftover_rule");
-    if !rule.is_empty() {
-        write!(out, "<p class=\"muted\">{}</p>", esc(rule))?;
     }
     for r in list(report, "repos") {
         write!(
@@ -971,7 +964,7 @@ mod tests {
         assert_eq!(
             token_budget(&unfit),
             Some(TokenBudget {
-                budget: 120.0,
+                budget: Some(120.0),
                 fit: None
             })
         );
@@ -979,8 +972,16 @@ mod tests {
         assert_eq!(
             token_budget(&current),
             Some(TokenBudget {
-                budget: 120.0,
+                budget: Some(120.0),
                 fit: Some((9.0, -2.0))
+            })
+        );
+        let free = json!({"budget_tokens": null, "fit": {"changed_tokens": 9, "net_tokens": 9}});
+        assert_eq!(
+            token_budget(&free),
+            Some(TokenBudget {
+                budget: None,
+                fit: Some((9.0, 9.0))
             })
         );
     }
@@ -996,7 +997,6 @@ mod tests {
                 {"id": "i2", "kind": EVIL, "what": EVIL, "weight": 0.2}
             ],
             "repos": [{"repo": EVIL, "ref": EVIL, "commit": EVIL}],
-            "leftover_rule": EVIL,
             "counts": {EVIL: 1},
             "scopes": [{
                 "scope": EVIL,

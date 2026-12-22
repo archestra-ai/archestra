@@ -7,6 +7,7 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use nocturne_core::outcome::{CuratorEnd, curator_end};
 use tokio_util::sync::CancellationToken;
 
 use crate::artifacts::Artifacts;
@@ -40,6 +41,8 @@ pub struct LocalPaths {
     pub decision_key: DecisionKeyFile,
     /// Each run's debug output, in a folder of its own.
     pub runs_dir: PathBuf,
+    /// The checkout of each repository a run read: where Apply writes a repository's change.
+    pub checkouts: PathBuf,
 }
 
 impl LocalPaths {
@@ -52,9 +55,13 @@ impl LocalPaths {
             key_file: nocturne.join(crate::llm::KEY_FILE),
             decision_key: DecisionKeyFile(nocturne.join(DECISION_KEY_FILE)),
             runs_dir: nocturne.join("runs"),
+            checkouts: nocturne.join("checkouts.json"),
         }
     }
 }
+
+/// A repository the sessions ran in is read when this many sessions of the window ran in it.
+pub const DETECT_REPOS_SESSIONS: usize = 3;
 
 /// The file, next to the model key, that holds the decision key.
 pub const DECISION_KEY_FILE: &str = "decision.key";
@@ -68,6 +75,8 @@ pub struct Job {
     /// The person's home: `.claude/` is read from it, and sessions by default.
     pub home: PathBuf,
     pub runs_dir: PathBuf,
+    /// Where the checkouts a run read are kept (`LocalPaths::checkouts`).
+    pub checkouts: PathBuf,
     /// Session files a skip list leaves; all when none.
     pub sessions: Option<SessionFilter>,
     pub decision_key: DecisionKeyFile,
@@ -104,10 +113,13 @@ pub fn ready(
     fn model(m: &Option<String>) -> Option<&str> {
         m.as_deref().map(str::trim).filter(|m| !m.is_empty())
     }
+    // A subscription's program has models of its own for the steps Settings leave empty.
+    let defaults = access.default_models();
+    let default = |step: usize| defaults.map(|d| d[step]);
     let (Some(miner), Some(grouper), Some(curator)) = (
-        model(&settings.miner_model),
-        model(&settings.grouper_model),
-        model(&settings.curator_model),
+        model(&settings.miner_model).or(default(0)),
+        model(&settings.grouper_model).or(default(1)),
+        model(&settings.curator_model).or(default(2)),
     ) else {
         return Err(NotReady::NoModels);
     };
@@ -190,14 +202,17 @@ async fn drive(
             window_days: settings.window_days,
         },
         repos: settings.repos.iter().map(PathBuf::from).collect(),
+        // The person does not have to name the repositories they work in.
+        detect_repos: NonZeroUsize::new(DETECT_REPOS_SESSIONS),
         // The checkout as the person has it: no fetch, no credentials.
         repo_ref: RepoRef::Local("HEAD".to_owned()),
         home: job.home.clone(),
         models,
-        jobs: NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN),
+        jobs: access.parallel_calls(),
         curator_max_turns: NonZeroUsize::new(200).unwrap_or(NonZeroUsize::MIN),
         curator_timeout_secs: NonZeroU64::new(2400).unwrap_or(NonZeroU64::MIN),
         curator_context_window: opened.curator_context_window,
+        curator_agent: opened.curator_agent,
         // One person is a team of one: repository proposals appear, shown but not applied.
         min_people: Some(NonZeroU32::MIN),
         artifacts,
@@ -218,6 +233,11 @@ async fn drive(
         sessions: job.sessions.clone(),
     };
     let result = pipeline::run_with(&config, Arc::clone(&llm), hooks).await;
+    if let Ok(run) = &result
+        && let Err(e) = remember_checkouts(&job.checkouts, &run.repos)
+    {
+        eprintln!("cannot keep the checkouts the run read: {e}");
+    }
     let stages = llm.stats();
     if let Ok(run) = &result
         && let Err(e) = report::write(config.artifacts.root(), &config.models, &stages, run, 20)
@@ -239,19 +259,20 @@ pub fn run_end(
         Ok(run) => {
             let c = &run.counts;
             let n = |v: usize| Some(i64::try_from(v).unwrap_or(i64::MAX));
-            let (status, error) = match curator_notice(&run.scopes) {
-                CuratorNotice::None => (RunStatus::Done, None),
-                CuratorNotice::Some(notice) => (RunStatus::Done, Some(notice)),
-                CuratorNotice::Failed(why) => (RunStatus::Failed, Some(why)),
+            let scopes: Vec<_> = run.scopes.iter().map(ScopeOutcome::end).collect();
+            let (status, error) = match curator_end(&scopes) {
+                CuratorEnd::Done { notice } => (RunStatus::Done, notice),
+                CuratorEnd::Failed { error } => (RunStatus::Failed, Some(error)),
             };
             RunEnd {
-                status,
                 error,
                 sessions_succeeded: n(c.records),
                 sessions_skipped: n(c.skipped_private + c.pieces_too_short),
                 sessions_failed: n(c.miner_failures),
                 stage_tokens: None,
                 cost_usd: None,
+                seen: (status == RunStatus::Done).then(|| run.seen.clone()),
+                status,
             }
         }
         Err(RunError::Stopped) => RunEnd::failed(STOPPED),
@@ -260,37 +281,6 @@ pub fn run_end(
     end.stage_tokens = Some(stage_tokens(stages));
     end.cost_usd = run_cost(stages, decisions);
     end
-}
-
-enum CuratorNotice {
-    None,
-    /// Some scopes finished: the run is done and keeps a note of the rest.
-    Some(String),
-    /// No scope finished and one failed: the run failed.
-    Failed(String),
-}
-
-/// What the run says of scopes the curator could not finish, as the cloud says it.
-fn curator_notice(scopes: &[ScopeOutcome]) -> CuratorNotice {
-    let failed: Vec<&str> = scopes.iter().filter_map(|s| s.failure.as_deref()).collect();
-    if failed.is_empty() {
-        return CuratorNotice::None;
-    }
-    let mut why: Vec<&str> = Vec::new();
-    for reason in failed.iter().copied() {
-        if !why.contains(&reason) {
-            why.push(reason);
-        }
-    }
-    let why = why.join("; ");
-    match failed.len() == scopes.len() {
-        true => CuratorNotice::Failed(format!("The curator could not finish: {why}")),
-        false => CuratorNotice::Some(format!(
-            "The curator could not finish {} of {} parts: {why}",
-            failed.len(),
-            scopes.len()
-        )),
-    }
 }
 
 /// `{"miner": {"input": n, "output": n}, ...}`, as the cloud keeps a run's tokens.
@@ -342,38 +332,78 @@ impl ProgressSink for StoreProgress {
     }
 }
 
+/// Adds the checkouts of `pinned` to those `file` keeps, by repository: a newer run's
+/// checkout of a repository replaces an older one's.
+pub fn remember_checkouts(file: &Path, pinned: &[pipeline::RepoPinned]) -> std::io::Result<()> {
+    if pinned.is_empty() {
+        return Ok(());
+    }
+    let mut kept = read_checkouts(file);
+    for p in pinned {
+        kept.insert(p.repo.as_str().to_owned(), p.checkout.clone());
+    }
+    let json = serde_json::to_vec_pretty(&kept).map_err(std::io::Error::other)?;
+    crate::artifacts::write_atomic(file, &json)
+}
+
+/// The checkout on this computer of the repository `repo` (`host/owner/name`): one named in
+/// `named` (the settings' repositories) first, else the last one a run read. None when there
+/// is none, or it is gone.
+pub fn checkout_of(file: &Path, named: &[String], repo: &str) -> Option<PathBuf> {
+    let from_settings = named.iter().find_map(|path| {
+        let map = crate::local::RepoMap::open(&[PathBuf::from(path)]).ok()?;
+        map.iter()
+            .find(|r| r.canonical.as_str() == repo)
+            .map(|r| r.path.clone())
+    });
+    from_settings
+        .or_else(|| read_checkouts(file).remove(repo))
+        .filter(|path| path.is_dir())
+}
+
+fn read_checkouts(file: &Path) -> BTreeMap<String, PathBuf> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn scope(name: &str, failure: Option<&str>) -> ScopeOutcome {
-        ScopeOutcome {
-            scope: name.to_owned(),
-            insights: Vec::new(),
-            failure: failure.map(str::to_owned),
-            skipped: Vec::new(),
-            carried: Vec::new(),
-            log: Default::default(),
-        }
-    }
-
     #[test]
-    fn a_run_says_which_scopes_the_curator_could_not_finish() {
-        assert!(matches!(curator_notice(&[]), CuratorNotice::None));
-        assert!(matches!(
-            curator_notice(&[scope("personal", None)]),
-            CuratorNotice::None
-        ));
-        let some = curator_notice(&[scope("repo:a", Some("no socket")), scope("personal", None)]);
-        assert!(
-            matches!(&some, CuratorNotice::Some(n) if n == "The curator could not finish 1 of 2 parts: no socket")
+    fn the_checkout_a_run_read_is_found_again_and_a_newer_one_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("checkouts.json");
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let pinned = |checkout: &Path| pipeline::RepoPinned {
+            repo: nocturne_core::canonical_repo("https://github.com/acme/demo.git").unwrap(),
+            checkout: checkout.to_owned(),
+            pin: crate::local::Pin {
+                reference: "HEAD".into(),
+                commit: "abc".into(),
+            },
+        };
+        assert_eq!(checkout_of(&file, &[], "github.com/acme/demo"), None);
+        remember_checkouts(&file, &[pinned(&old)]).unwrap();
+        assert_eq!(
+            checkout_of(&file, &[], "github.com/acme/demo"),
+            Some(old.clone())
         );
-        let all = curator_notice(&[
-            scope("repo:a", Some("no socket")),
-            scope("repo:b", Some("no socket")),
-        ]);
-        assert!(
-            matches!(&all, CuratorNotice::Failed(n) if n == "The curator could not finish: no socket")
+        remember_checkouts(&file, &[pinned(&new)]).unwrap();
+        assert_eq!(
+            checkout_of(&file, &[], "github.com/acme/demo"),
+            Some(new.clone())
+        );
+        assert_eq!(checkout_of(&file, &[], "github.com/acme/other"), None);
+        std::fs::remove_dir(&new).unwrap();
+        assert_eq!(
+            checkout_of(&file, &[], "github.com/acme/demo"),
+            None,
+            "gone since"
         );
     }
 
@@ -404,5 +434,41 @@ mod tests {
         )]);
         assert_eq!(run_cost(&miner, Some(&triage_only)), Some(0.75));
         assert_eq!(run_cost(&miner, None), Some(0.5));
+    }
+
+    #[test]
+    fn a_subscription_runs_with_its_own_models_where_settings_name_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let access = ModelAccess::Subscription {
+            program: crate::subscription::Program {
+                cli: crate::subscription::Cli::Claude,
+                path: dir.path().join("claude"),
+            },
+            workdir: dir.path().to_path_buf(),
+        };
+        let keyless = DecisionKeyFile(dir.path().join("decision.key"));
+        let settings = SettingsFields {
+            curator_model: Some("opus".to_owned()),
+            ..SettingsFields::default()
+        };
+        let ready = ready(&settings, &access, &keyless).unwrap();
+        assert_eq!(ready.models.miner, "sonnet");
+        assert_eq!(ready.models.curator, "opus");
+
+        // OpenRouter has no models of its own, and needs a key.
+        let openrouter = ModelAccess::OpenRouter {
+            key_file: dir.path().join("openrouter.key"),
+        };
+        assert_eq!(
+            ready_err(&SettingsFields::default(), &openrouter, &keyless),
+            NotReady::NoModels
+        );
+    }
+
+    fn ready_err(s: &SettingsFields, a: &ModelAccess, k: &DecisionKeyFile) -> NotReady {
+        match ready(s, a, k) {
+            Ok(_) => panic!("ready"),
+            Err(e) => e,
+        }
     }
 }

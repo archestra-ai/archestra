@@ -69,25 +69,21 @@ const MARK_NAME_ROW: usize = 3;
 const MARK_TAGLINE_ROW: usize = 4;
 const MARK_GAP: &str = "     ";
 pub const TAGLINE: &str = "Secure access to your AI tools";
-/// The product's own name: only it shows the mark.
+/// The name of the product, by the mark.
 pub const PRODUCT_NAME: &str = "Archestra";
 
-/// The lines above the rows: the mark with the name and the tagline, or a
-/// white-label name alone. A blank line follows.
-pub fn header(app_name: &str, palette: &Palette) -> Vec<String> {
+/// The lines above the rows: the mark with the name and the tagline. A
+/// blank line follows.
+pub fn header(palette: &Palette) -> Vec<String> {
     let p = palette;
     let mut lines = Vec::new();
-    if app_name == PRODUCT_NAME {
-        for (index, art) in MARK.iter().enumerate() {
-            let text = match index {
-                MARK_NAME_ROW => format!("{MARK_GAP}{}{app_name}{}", p.title, p.reset),
-                MARK_TAGLINE_ROW => format!("{MARK_GAP}{}{TAGLINE}{}", p.dim, p.reset),
-                _ => String::new(),
-            };
-            lines.push(format!("{}{art}{}{text}", p.logo, p.reset));
-        }
-    } else {
-        lines.push(format!("{}{app_name}{}", p.title, p.reset));
+    for (index, art) in MARK.iter().enumerate() {
+        let text = match index {
+            MARK_NAME_ROW => format!("{MARK_GAP}{}{PRODUCT_NAME}{}", p.title, p.reset),
+            MARK_TAGLINE_ROW => format!("{MARK_GAP}{}{TAGLINE}{}", p.dim, p.reset),
+            _ => String::new(),
+        };
+        lines.push(format!("{}{art}{}{text}", p.logo, p.reset));
     }
     lines.push(String::new());
     lines
@@ -227,11 +223,10 @@ mod tests {
     }
 
     #[test]
-    fn shows_the_mark_only_for_the_product_name() {
-        let branded = header("Archestra", &Palette::PLAIN);
-        assert_eq!(branded.len(), 8);
-        assert!(branded[3].ends_with("     Archestra"));
-        assert!(branded[4].ends_with(&format!("     {TAGLINE}")));
-        assert_eq!(header("Acme AI", &Palette::PLAIN), lines(&["Acme AI", ""]));
+    fn the_header_is_the_mark_with_the_name_and_the_tagline() {
+        let header = header(&Palette::PLAIN);
+        assert_eq!(header.len(), 8);
+        assert!(header[3].ends_with("     Archestra"));
+        assert!(header[4].ends_with(&format!("     {TAGLINE}")));
     }
 }

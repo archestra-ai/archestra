@@ -19,8 +19,6 @@ pub struct Descriptor {
     pub client_id: String,
     /// The app, as people see it: "Claude Code".
     pub label: String,
-    /// The deployment's product name: "Archestra", or a white-label name.
-    pub app_name: String,
     /// The deployment, as `scheme://host[:port]`.
     pub origin: String,
     /// The app's program name on `PATH`: `claude`.

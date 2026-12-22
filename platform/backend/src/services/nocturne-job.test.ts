@@ -19,10 +19,7 @@ import {
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import NocturneApplyModel from "@/models/nocturne-apply";
-import {
-  nocturneEvidence,
-  nocturnePromptHash,
-} from "@/models/nocturne-evidence";
+import { nocturneEvidence } from "@/models/nocturne-evidence";
 import NocturneLabelModel from "@/models/nocturne-label";
 import NocturneRunModel from "@/models/nocturne-run";
 import NocturneSettingsModel from "@/models/nocturne-settings";
@@ -42,12 +39,12 @@ import {
 } from "@/test/fake-decision-server";
 import { useMswServer } from "@/test/msw";
 import { publishOver } from "@/test/nocturne-evidence";
+import { nocturnePromptHash } from "@/test/nocturne-prompt-hash";
 import { nocturneProposalBody } from "@/test/nocturne-proposal-body";
 import type { NocturnePromptHash } from "@/types/nocturne";
 import { nocturneService, enqueueNocturneRun } from "./nocturne";
 import { handleNocturneRun } from "./nocturne-job";
 import { MINER_CONCURRENCY } from "./nocturne-pipeline/stages/mine";
-import { LANE_TOO_LARGE_MESSAGE } from "./nocturne-pipeline/stages/prepare";
 import { getNocturneSettings } from "./nocturne-settings";
 
 const BASE_URL = "https://llm.test/v1";
@@ -273,6 +270,7 @@ type ProviderRequest = {
  */
 type AgentBrief = {
   canonical_repo: string | null;
+  run_proposals: Array<{ repo: string; change: string; target: string }>;
   evidence_root?: string;
   steering?: { organization?: string; personal?: string };
   rejected_feedback: Array<{ feedback: string | null }>;
@@ -945,6 +943,29 @@ async function scopeFailures(world: World, runId: string) {
   );
 }
 
+/** A repository's scope, of {@link threeSessions}, and Alice's own. */
+async function twoScopes(world: World) {
+  await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+  await threeSessions(world);
+  for (const [sessionId, days] of [
+    ["gggg8888-0008", 16],
+    ["hhhh9999-0009", 15],
+  ] as const) {
+    await world.record({
+      user: world.alice,
+      sessionId,
+      day: daysAgo(days),
+      what: "The deploy login expired",
+      repo: "",
+    });
+  }
+}
+
+async function proposalIds(): Promise<string[]> {
+  const table = schema.nocturneProposalsTable;
+  return (await db.select({ id: table.id }).from(table)).map(({ id }) => id);
+}
+
 async function threeSessions(world: World) {
   await world.record({
     user: world.alice,
@@ -1483,6 +1504,25 @@ describe("handleNocturneRun", () => {
     expect(await db.select().from(schema.nocturneInsightsTable)).toEqual([]);
   });
 
+  test("a run with nothing to ask is handed back, not finished, when its worker stops meanwhile", async ({
+    world,
+  }) => {
+    serveModel();
+    const shutdown = new AbortController();
+    const read = NocturneRunModel.findLastDoneState.bind(NocturneRunModel);
+    vi.spyOn(NocturneRunModel, "findLastDoneState").mockImplementationOnce(
+      (organizationId) => {
+        shutdown.abort();
+        return read(organizationId);
+      },
+    );
+
+    const id = await world.create();
+    await runUntilShutdown(id, shutdown);
+
+    expect(await runRow(id)).toMatchObject({ status: "running" });
+  });
+
   test("a run stopped by a shutdown mid-scope resumes where it was: no answered turn is asked again, no proposal is stored twice", async ({
     world,
   }) => {
@@ -1759,6 +1799,48 @@ describe("handleNocturneRun", () => {
         .from(schema.nocturneInsightEntriesTable)
         .where(eq(schema.nocturneInsightEntriesTable.recordId, bobs.id)),
     ).toEqual([]);
+  });
+
+  test("a run that starts over stores its new insight beside the one it stored before, not in its place", async ({
+    world,
+    makeUser,
+  }) => {
+    await threeSessions(world);
+    await fourthSession(world, await makeUser({ name: "Carol" }));
+    const retract = await retractor(world);
+    const [alices, alicesNext, bobs, carols] = ENTRIES;
+    const group = (what: string, ids: string[]) =>
+      JSON.stringify({ new: [{ kind: "problem", what, ids }] });
+    const answers = [
+      group("First", [alices, bobs]),
+      group("Second", [alicesNext, carols]),
+    ];
+    serveModel(
+      (_, model) => (model === GROUPER_MODEL ? answers.shift() : undefined),
+      () => [FINISH],
+    );
+    let curating = false;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if (!curating && (await modelOf(request)) === MODEL) {
+          curating = true;
+          await retract();
+        }
+        return undefined;
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const insights = await db.select().from(schema.nocturneInsightsTable);
+    const links = await db.select().from(schema.nocturneInsightEntriesTable);
+    const sizes = insights.map(({ id, what }) => [
+      what,
+      links.filter(({ insightId }) => insightId === id).length,
+    ]);
+    // Bob's entry left the first one.
+    expect(Object.fromEntries(sizes)).toEqual({ First: 1, Second: 2 });
   });
 
   // A 400 fails the call; a 429 is retried. Either way the worker no longer
@@ -2222,7 +2304,7 @@ describe("handleNocturneRun", () => {
 
     expect(await runRow(id)).toMatchObject({
       status: "failed",
-      error: LANE_TOO_LARGE_MESSAGE,
+      error: expect.stringContaining("too long to fit in a single grouping"),
       state: null,
     });
     expect(model.grouper()).toEqual([]);
@@ -2231,7 +2313,7 @@ describe("handleNocturneRun", () => {
   test("more unseen entries than one Grouper call takes, without an embedding model: the run goes on, one call per lane split by id", async ({
     world,
   }) => {
-    await manySessions(world, 61);
+    await manySessions(world, 121);
     const model = serveModel((_, model) =>
       model === GROUPER_MODEL ? "{}" : undefined,
     );
@@ -2239,7 +2321,7 @@ describe("handleNocturneRun", () => {
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    // 61 entries halve into lanes of 31 and 30, each one call.
+    // 121 entries halve into lanes of 61 and 60, each one call.
     expect(model.grouper()).toHaveLength(2);
   });
 
@@ -2248,7 +2330,7 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    await manySessions(world, 61);
+    await manySessions(world, 121);
     const embedded = await embeddingTopics(world, {
       makeSecret,
       makeLlmProviderApiKey,
@@ -2260,21 +2342,151 @@ describe("handleNocturneRun", () => {
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    expect(embedded.flat()).toHaveLength(61);
+    expect(embedded.flat()).toHaveLength(121);
     // The person's own words are never sent to embed.
     expect(embedded.flat().some((text) => text.includes(MANY_QUOTE))).toBe(
       false,
     );
-    // One lane, one call, per topic: 31 even entries and 30 odd ones.
+    // One lane, one call, per topic: 61 even entries and 60 odd ones.
     expect(model.grouper()).toHaveLength(2);
   });
+
+  test("two lanes of one repository that each made an insight of the same problem end as one insight, with the entries and quotes of both and the merged description", async ({
+    world,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await manySessions(world, 121);
+    await embeddingTopics(world, { makeSecret, makeLlmProviderApiKey });
+    const consolidations: string[] = [];
+    serveModel(
+      (prompt, model) => {
+        if (model !== GROUPER_MODEL) return undefined;
+        if (prompt.startsWith("INSIGHTS:\n")) {
+          consolidations.push(prompt);
+          return JSON.stringify({
+            merges: [
+              { keep: "C1", drop: "C2", description: "Both steps flake." },
+            ],
+          });
+        }
+        const shown = prompt.slice(prompt.indexOf("\n\nNEW:\n"));
+        const ids = [...shown.matchAll(/m\d{7}:p0/g)].map(([id]) => id);
+        return JSON.stringify({
+          new: [
+            {
+              kind: "problem",
+              what: `A step is flaky (${ids.length})`,
+              description: `Seen ${ids.length} times.`,
+              ids,
+              quotes: ids.slice(0, 2),
+            },
+          ],
+        });
+      },
+      () => [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(consolidations).toHaveLength(1);
+    // The two insights are listed in the order of their ids, which the run made.
+    expect(
+      consolidations[0]
+        .split("\n")
+        .map((line) => line.replace(/^- C\d/, "- C#"))
+        .sort(),
+    ).toEqual(
+      [
+        "INSIGHTS:",
+        `- C# [new] (problem, repo=${CANONICAL}, 61 entries): A step is flaky (61)`,
+        `- C# [new] (problem, repo=${CANONICAL}, 60 entries): A step is flaky (60)`,
+        "  description: Seen 61 times.",
+        "  description: Seen 60 times.",
+      ].sort(),
+    );
+    const insights = await db.select().from(schema.nocturneInsightsTable);
+    expect(insights).toHaveLength(1);
+    expect(insights[0].description).toBe("Both steps flake.");
+    // The kept insight's two quotes, then the dropped one's up to three.
+    expect(insights[0].quotes).toHaveLength(3);
+    expect(
+      await db.select().from(schema.nocturneInsightEntriesTable),
+    ).toHaveLength(121);
+  });
+
+  test("an entry an earlier run went through and left in no insight is shown to the next run as earlier, not as new", async ({
+    world,
+  }) => {
+    await threeSessions(world);
+    serveModel((_, model) => (model === GROUPER_MODEL ? "{}" : undefined));
+    await world.run();
+    await fourthSession(world);
+    const model = serveModel((_, model) =>
+      model === GROUPER_MODEL ? "{}" : undefined,
+    );
+
+    const second = await world.run();
+
+    expect(await runRow(second)).toMatchObject({ status: "done" });
+    const [prompt] = model.grouper();
+    const [earlier, unseen] = prompt
+      .slice(prompt.indexOf("EARLIER, IN NONE:\n"))
+      .split("\n\nNEW:\n");
+    expect(earlier.match(/\w{8}:p0/g)).toEqual(ENTRIES.slice(0, 3));
+    expect(unseen.match(/\w{8}:p0/g)).toEqual(["dddd4444:p0"]);
+  });
+
+  test.for([
+    {
+      first: "length",
+      error:
+        /^The model answer to grouper:\S+ failed twice \(first hitting the output token limit, then with no JSON object\)$/,
+    },
+    {
+      first: "no_json",
+      error:
+        /^The model answer to grouper:\S+ failed twice \(first with no JSON object, then hitting the output token limit\)$/,
+    },
+    {
+      first: "length_twice",
+      error:
+        /^The model answered grouper:\S+ twice hitting the output token limit$/,
+    },
+  ] as const)(
+    "a Grouper answer is asked once more after a cut or JSON-less one, and a second bad answer fails the run saying both ($first)",
+    async ({ first, error }, { world }) => {
+      await threeSessions(world);
+      let asked = 0;
+      server.use(
+        http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+          if ((await modelOf(request)) !== GROUPER_MODEL) return undefined;
+          const cut =
+            first === "length_twice" || (first === "length") === (asked === 0);
+          asked++;
+          const answer = (await completion(
+            cut ? GROUPED : "I would rather not.",
+          ).json()) as { choices: Array<{ finish_reason: string }> };
+          if (cut) answer.choices[0].finish_reason = "length";
+          return HttpResponse.json(answer);
+        }),
+      );
+
+      const id = await world.run();
+
+      expect(await runRow(id)).toMatchObject({ status: "failed", error });
+      expect(asked).toBe(2);
+      expect(await db.select().from(schema.nocturneInsightsTable)).toEqual([]);
+    },
+  );
 
   test("an entry whose record is taken back while an earlier batch is embedded is not sent to embed", async ({
     world,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    const sessions = EMBEDDING_BATCH_SIZE + 1;
+    const sessions = Math.max(EMBEDDING_BATCH_SIZE + 1, 121);
     await manySessions(world, sessions);
     const records = await db.select().from(schema.nocturneRecordsTable);
     let withdrawn: string | null = null;
@@ -2316,7 +2528,8 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    const sessions = Math.max(EMBEDDING_BATCH_SIZE + 1, 121);
+    await manySessions(world, sessions);
     const embedded = await embeddingTopics(
       world,
       { makeSecret, makeLlmProviderApiKey },
@@ -2334,7 +2547,7 @@ describe("handleNocturneRun", () => {
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(embedded.map((batch) => batch.length)).toEqual([
       EMBEDDING_BATCH_SIZE,
-      1,
+      sessions - EMBEDDING_BATCH_SIZE,
     ]);
   });
 
@@ -2346,7 +2559,7 @@ describe("handleNocturneRun", () => {
     // Titan on Bedrock: one InvokeModel request per text, eight at a time.
     const wave = 8;
     // More than one Grouper call takes, so the lanes need embeddings.
-    const sessions = 61;
+    const sessions = 121;
     await manySessions(world, sessions);
     const records = await db.select().from(schema.nocturneRecordsTable);
     const host = "https://bedrock-runtime.us-east-1.amazonaws.com";
@@ -2410,7 +2623,7 @@ describe("handleNocturneRun", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    await manySessions(world, EMBEDDING_BATCH_SIZE + 1);
+    await manySessions(world, Math.max(EMBEDDING_BATCH_SIZE + 1, 121));
     const id = await world.create();
     let other: string | null = null;
     const embedded = await embeddingTopics(
@@ -2466,7 +2679,10 @@ describe("handleNocturneRun", () => {
       claimToken: null,
     });
     expect(await runRow(id)).toEqual(swept);
-    expect(await db.select().from(schema.nocturneInsightsTable)).toEqual([]);
+    // Its insights were stored before the Curator was asked.
+    expect(await db.select().from(schema.nocturneInsightsTable)).toHaveLength(
+      1,
+    );
     expect(await db.select().from(schema.nocturneProposalsTable)).toEqual([]);
   });
 
@@ -2483,14 +2699,18 @@ describe("handleNocturneRun", () => {
       makeLlmProviderApiKey,
     };
     const world = await setup(fixtures, { model: false });
+    // Also when there is nothing to ask a model of.
+    const empty = await world.run();
     await threeSessions(world);
 
     const id = await world.run();
 
-    expect(await runRow(id)).toMatchObject({
-      status: "failed",
-      error: expect.stringContaining("default LLM API key and default model"),
-    });
+    for (const run of [empty, id]) {
+      expect(await runRow(run)).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("default LLM API key and default model"),
+      });
+    }
   });
 });
 
@@ -2741,7 +2961,8 @@ describe("the Curator stage", () => {
         what: "The deploy login expires",
         description: "It expires before releases.",
         weight: expect.any(Number),
-        budget_tokens: expect.any(Number),
+        people: 2,
+        audience: "team",
         // The continuation is a piece of its own, of the same session.
         sessions: 2,
         pieces: 3,
@@ -3684,11 +3905,13 @@ describe("the Curator stage", () => {
     // Without a receipt for the second file, nothing of it is taken.
     expect(withoutReceipt).toMatchObject({ status: "rejected" });
     expect(accepted).toMatchObject({ status: "accepted" });
-    // The second file's budget answers for what the setup spent of it:
-    // " || exit 1", 10 characters, 3 tokens.
-    expect(Number(after.remaining_budget_tokens)).toBe(
-      Number(before.remaining_budget_tokens) - 3,
-    );
+    // No agent loads these files: no budget, before or after.
+    for (const receipt of [before, after]) {
+      expect(receipt).toMatchObject({
+        remaining_budget_tokens: null,
+        remaining_growth_tokens: null,
+      });
+    }
     expect(handedOff).toMatchObject({ status: "accepted" });
 
     const rows = await db.select().from(schema.nocturneProposalsTable);
@@ -3700,9 +3923,9 @@ describe("the Curator stage", () => {
     );
     expect(byKind.get("setup")).toMatchObject({
       weight: expect.any(Number),
-      budget_tokens: expect.any(Number),
+      budget_tokens: null,
       // " deploy-login": 13 characters.
-      fit: { changed_tokens: 4, context_cap_tokens: null },
+      fit: { changed_tokens: 4, allowed_growth_tokens: null },
       additional_files: [
         {
           path: "scripts/release.sh",
@@ -4647,6 +4870,105 @@ describe("the Curator stage, resumed", () => {
       1,
     );
   });
+
+  test("a repository's proposals are published before a person's own scope starts, which is told of them; a resumed run stores them once", async ({
+    world,
+  }) => {
+    await twoScopes(world);
+    const shutdown = new AbortController();
+    const published: string[][] = [];
+    const personal: AgentBrief[] = [];
+    serveModel(undefined, (turn) => {
+      if (turn.brief.canonical_repo !== null) return proposeRule(turn);
+      personal.push(turn.brief);
+      return [FINISH];
+    });
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.clone().json()) as ProviderRequest;
+        if (body.model !== MODEL) return;
+        if (agentTurn(body).brief.canonical_repo !== null) return;
+        published.push(await proposalIds());
+        // The worker stops while the person's own scope is first asked.
+        shutdown.abort();
+        return;
+      }),
+    );
+
+    const id = await world.create();
+    await runUntilShutdown(id, shutdown);
+    expect((await runRow(id)).status).toBe("running");
+    const before = await proposalIds();
+    expect(before).toHaveLength(1);
+
+    await handleNocturneRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(await proposalIds()).toEqual(before);
+    expect(published).toEqual([before, before]);
+    for (const { run_proposals: told } of personal) {
+      expect(told).toMatchObject([
+        { repo: CANONICAL, change: "rule", target: "AGENTS.md" },
+      ]);
+    }
+  });
+
+  test.for([
+    { review: "none", kept: false },
+    { review: "failed apply", kept: false },
+    { review: "applied", kept: true },
+    { review: "rated", kept: true },
+  ] as const)(
+    "a run that starts over after it published a proposal proposes anew, and keeps the one before only if someone rated or applied it ($review)",
+    async ({ review, kept }, { world, makeUser }) => {
+      await twoScopes(world);
+      // Enough people for a rule without Bob.
+      await fourthSession(world, await makeUser({ name: "Carol" }));
+      const retract = await retractor(world);
+      serveModel(undefined, (turn) =>
+        turn.brief.canonical_repo === null ? [FINISH] : proposeRule(turn),
+      );
+      let before: string[] | null = null;
+      server.use(
+        http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+          const body = (await request.clone().json()) as ProviderRequest;
+          if (body.model !== MODEL || before) return;
+          if (agentTurn(body).brief.canonical_repo !== null) return;
+          before = await proposalIds();
+          if (review === "failed apply" || review === "applied") {
+            await db.insert(schema.nocturneAppliesTable).values({
+              organizationId: world.organization.id,
+              proposalId: before[0],
+              sink: "pull_request",
+              state: review === "applied" ? "done" : "failed",
+              userId: world.alice.id,
+            });
+          }
+          if (review === "rated") {
+            await NocturneLabelModel.upsert({
+              organizationId: world.organization.id,
+              targetType: "proposal",
+              targetId: before[0],
+              label: "good",
+              feedback: "",
+              userId: world.alice.id,
+            });
+          }
+          await retract();
+          return;
+        }),
+      );
+
+      const id = await world.run();
+
+      expect(await runRow(id)).toMatchObject({ status: "done" });
+      expect(before).toHaveLength(1);
+      const after = await proposalIds();
+      // The same edit again: beside a kept one it is not stored twice.
+      expect(after).toHaveLength(1);
+      expect(after[0] === before?.[0]).toBe(kept);
+    },
+  );
 
   test("a finished run saved by the previous version still tells the next run what it saw", async ({
     world,

@@ -485,7 +485,7 @@ const nocturneRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetNocturneProposals,
         hide: true,
         description:
-          "List the proposals the caller may see, each with its label. With runId, those of that run; without, the last finished run's and the unlabeled ones of earlier runs that no newer proposal supersedes.",
+          "List the proposals the caller may see, each with its label. With runId, those of that run; without, those of the last run that finished or published any, and the unlabeled ones of earlier runs that no newer proposal supersedes.",
         tags: ["Nocturne"],
         querystring: ListNocturneRunItemsQuerySchema,
         response: constructResponseSchema(z.array(NocturneProposalSchema)),

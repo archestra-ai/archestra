@@ -21,7 +21,6 @@ export function nocturneProposalBody(
       net_tokens: 6,
       allowed_growth_tokens: 220,
       base_tokens: 240,
-      context_cap_tokens: 2000,
     },
     handoff: null,
     new_skill: null,

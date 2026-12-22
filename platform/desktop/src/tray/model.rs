@@ -3,39 +3,13 @@
 //! turns the [`Entry`]s into its own menu, and a click gives back the
 //! [`Action`] of the entry.
 
-/// The product name when a context does not name its own.
+/// The name of the product, everywhere the program shows one.
 pub const PRODUCT: &str = "Archestra";
-
-/// A text that a command printed, as the tray icon of `product` shows it.
-/// The commands call the product by the name of [`PRODUCT`]; a deployment
-/// with a name of its own reads that name in every line of a run, in its
-/// menu, its dialogs and its notifications. Only the word itself
-/// changes: `ArchestraTray`, a path or the command `archestra` stay.
-pub fn branded(text: &str, product: &str) -> String {
-    if product == PRODUCT || !text.contains(PRODUCT) {
-        return text.to_owned();
-    }
-    let word = |character: Option<char>| character.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(PRODUCT) {
-        let (before, from) = rest.split_at(at);
-        let after = &from[PRODUCT.len()..];
-        out.push_str(before);
-        let inside = word(before.chars().next_back()) || word(after.chars().next());
-        out.push_str(if inside { PRODUCT } else { product });
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
 
 /// What the menu is built from. [`super::snapshot`] reads it again each
 /// time the menu opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct State {
-    /// The product name: the `appName` of the current context.
-    pub product: String,
     pub contexts: Contexts,
     /// Whether the current context's Archestra answered the last check.
     pub reach: Reach,
@@ -43,9 +17,6 @@ pub struct State {
     /// list.
     pub apps: Vec<AppLine>,
     pub bridge: Bridge,
-    /// The update that the tray icon started by itself is in work: a run of
-    /// `archestra update`. The menu has no line that updates.
-    pub updating: bool,
     /// A switch of the context is in work.
     pub switching: bool,
     /// A run is in work (a connect, a sign-in, a disconnect, the MCP
@@ -74,6 +45,20 @@ pub struct State {
     /// The sign-in of this computer to the current deployment
     /// (`archestra login`).
     pub account: Account,
+    /// The current deployment said what it offers this computer: in the
+    /// last check, or in a manifest of before, kept in its context. Not
+    /// so: the menu shows no line that depends on it.
+    pub knows_offer: bool,
+    /// The last check of the current deployment got an answer that says
+    /// what it offers, so "Connect all" can connect it now.
+    pub offers_now: bool,
+    /// The last check of the current deployment got an answer that offers
+    /// the sign-in, so a click on a host with no credential can sign in
+    /// now. `account` goes by what the deployment said before as well.
+    pub can_sign_in: bool,
+    /// This computer has a credential for the current deployment, also
+    /// while the run that got it goes on ([`Account::LoggingIn`]).
+    pub has_credential: bool,
     /// The parts chosen off for every app ("Choose what to connect").
     pub chosen_off: Vec<crate::connect::plan::Part>,
     /// The person's personal Nocturne proposals not applied yet.
@@ -113,9 +98,6 @@ pub enum HostRun {
 pub struct SessionsLine {
     /// The sessions the next upload sends.
     pub waiting: usize,
-    /// No session went yet and the periodic upload is off: the first line
-    /// of the menu asks for the first upload.
-    pub first: bool,
     /// The periodic upload: `Some(ask)` when it is on.
     pub periodic: Option<bool>,
     /// An upload runs: how far it is, "Uploading 2 of 5".
@@ -337,6 +319,10 @@ pub enum AppStatus {
     /// only: the program does not connect it there. The menu has no line
     /// for it.
     PageOnly,
+    /// The Archestra of the context has not said yet which apps it offers,
+    /// and the app is not connected. The menu has no line for it until
+    /// then: a line shown on a guess would go away again.
+    NotKnown,
     /// Connected to the current context.
     Connected,
     /// Connected to another context: its name, else the host.
@@ -707,15 +693,15 @@ fn lines(state: &State) -> Vec<Entry> {
         }
     };
     let current = contexts.iter().find(|context| context.current);
-    // The line that opens the local app, then the first upload of the
-    // sessions, over everything else. Then the hosts, each with its state:
+    // The line that opens the local app, then the sessions Claude checked,
+    // over everything else. Then the hosts, each with its state:
     // a click connects or disconnects it, and the line of the window that
     // manages them.
     let mut entries = local_app_entries(&state.local);
     entries.extend(
-        first_upload(state)
+        checked_upload(state)
             .into_iter()
-            .chain(first_upload(state).map(|_| Entry::Separator)),
+            .flat_map(|line| [line, Entry::Separator]),
     );
     let hosts_from = entries.len();
     entries.extend(contexts.iter().map(|context| host_entry(context, state)));
@@ -742,9 +728,10 @@ fn lines(state: &State) -> Vec<Entry> {
     // shows them all the same, with how far it is.
     if let Some(current) = current.filter(|current| connected_here(current, state)) {
         // A deployment that signs this computer in connects every app on
-        // its own. One of before has "Connect all" instead, once a check
-        // found that it is one of before.
-        if state.account == Account::NotOffered && state.reach == Reach::Reachable {
+        // its own. One of before has "Connect all" instead, once it said
+        // that it is one of before. The line stays while it does not
+        // answer, greyed ([`connects`]).
+        if state.account == Account::NotOffered && state.knows_offer {
             entries.push(connect_all(state));
             entries.push(Entry::Separator);
         }
@@ -753,14 +740,17 @@ fn lines(state: &State) -> Vec<Entry> {
         entries.extend(clients_entries(state));
         // The local MCP servers, one line each, in the menu itself as the
         // clients are: a submenu would hide a server that failed.
-        let local_mcps = local_mcp_entries(&state.bridge, current, state.signs);
+        // While a run connects or disconnects a host, the MCP bridge
+        // follows by itself: the lines that ask the person to set it up
+        // or to start it would go away again within the run.
+        let local_mcps = local_mcp_entries(&state.bridge, current, state.signs, host_moves(state));
         if !local_mcps.is_empty() {
-            entries.push(Entry::Separator);
+            separate(&mut entries);
             entries.extend(local_mcps);
         }
         // The upload and the proposals, in a part of their own.
         let sessions = state.sessions.as_ref().filter(|_| current.connected);
-        entries.push(Entry::Separator);
+        separate(&mut entries);
         if let Some(sessions) = sessions {
             entries.push(Entry::Submenu {
                 label: UPLOAD_SESSIONS.to_owned(),
@@ -803,15 +793,16 @@ fn lines(state: &State) -> Vec<Entry> {
     {
         // A start of the MCP bridge may wait for the person for minutes:
         // its line and its Cancel show before the host connects as well.
-        entries.extend(local_mcp_entries(&state.bridge, current, state.signs));
+        entries.extend(local_mcp_entries(
+            &state.bridge,
+            current,
+            state.signs,
+            false,
+        ));
         entries.push(Entry::Separator);
     }
-    // The program updates itself: no line asks for it. While the update
-    // that the tray icon started runs, a line with no action says why the
-    // other lines wait.
-    if state.updating {
-        entries.push(Entry::Note("Updating".to_owned()));
-    }
+    // `archestra` in the background updates the program: no line asks
+    // for it.
     entries.push(version_note());
     entries.push(quit());
     // Only the lines of the hosts say that a connection is in work, fails
@@ -849,12 +840,18 @@ fn switches(entries: &mut [Entry]) {
 
 /// This computer is connected to the current host, as far as the menu goes:
 /// the host is the connected one, and this computer is not signed out of a
-/// deployment that signs it in. Also while a run works on the clients.
+/// deployment that signs it in. Also while a run works on the clients, and
+/// while a run that signs this computer in goes on once it has the
+/// credential: it ends after its last client, and the clients stay in the
+/// menu until then. Not while it waits for the approval, which the person
+/// may not give.
 fn connected_here(current: &ContextLine, state: &State) -> bool {
     let signed = !matches!(
         state.account,
         Account::SignedOut | Account::LoggingIn { .. }
     );
+    let signed =
+        signed || (matches!(state.account, Account::LoggingIn { .. }) && state.has_credential);
     (current.connected && signed) || any_in_work(&state.apps)
 }
 
@@ -869,7 +866,8 @@ fn version_note() -> Entry {
 /// prints it. Each line has the sign and the words of its line in the menu.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Overview {
-    pub product: String,
+    /// Always [`PRODUCT`]: `archestra status --json` keeps the key.
+    pub product: &'static str,
     /// The current deployment. `None`: no context, or the contexts cannot
     /// be read ([`Overview::problem`]).
     pub deployment: Option<Line>,
@@ -915,7 +913,7 @@ impl Line {
 /// The [`Overview`] of the state: what [`menu`] shows, in the same words.
 pub fn overview(state: &State) -> Overview {
     let none = Overview {
-        product: state.product.clone(),
+        product: PRODUCT,
         deployment: None,
         clients: None,
         bridge: None,
@@ -1023,7 +1021,7 @@ fn bridge_line(bridge: &Bridge, current: &ContextLine) -> Line {
 /// The tooltip of the icon: the product, and what the first line of the
 /// menu says.
 pub fn tooltip(state: &State) -> String {
-    let product = &state.product;
+    let product = PRODUCT;
     match (&state.contexts, health(state)) {
         (Contexts::Unreadable(reason), _) => format!("{product}\n{reason}"),
         (Contexts::Ready(_), Health::NotConnected) if current(state).is_none() => {
@@ -1161,7 +1159,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         let mut entries: Vec<Entry> = wrapped(why, WRAP_AT).into_iter().map(Entry::Note).collect();
         entries.push(Entry::Separator);
         entries.push(match in_work(state) {
-            false => item(TRY_AGAIN.to_owned(), action, Mark::None),
+            false => item(TRY_AGAIN.to_owned(), host_connect(context), Mark::None),
             true => Entry::Note(TRY_AGAIN.to_owned()),
         });
         return Entry::Submenu {
@@ -1291,16 +1289,28 @@ fn host_cancel(context: &ContextLine, state: &State) -> Option<Action> {
 /// connects a host that is not connected, and one that is connected with no
 /// credential while its deployment offers one; it disconnects the connected
 /// host. A connect of a host with no credential gets one first, with one
-/// approval in the browser ([`super::actions`]).
+/// approval in the browser ([`super::actions`]). One that does not answer,
+/// or answers in a format that this program does not read, can give none
+/// now: the click disconnects it, the one thing that works.
 fn host_action(context: &ContextLine, state: &State) -> (&'static str, Action) {
     let name = context.name.clone();
-    let needs_credential = context.current && state.account == Account::SignedOut;
+    let needs_credential =
+        context.current && state.account == Account::SignedOut && state.can_sign_in;
     if context.connected && !needs_credential {
         ("Disconnect", Action::DisconnectContext { name })
-    } else if context.current {
-        ("Connect", Action::ConnectContext { name })
     } else {
-        ("Connect", Action::UseContext { name })
+        ("Connect", host_connect(context))
+    }
+}
+
+/// The connect of a host, whatever its state: what "Try again" does behind
+/// a connect that failed, also while a click on the host disconnects it.
+fn host_connect(context: &ContextLine) -> Action {
+    let name = context.name.clone();
+    if context.current {
+        Action::ConnectContext { name }
+    } else {
+        Action::UseContext { name }
     }
 }
 
@@ -1432,6 +1442,7 @@ fn connect_all(state: &State) -> Entry {
 /// its Connect page only, and "Connect all" would find nothing to do.
 fn connects(state: &State) -> bool {
     state.reach == Reach::Reachable
+        && state.offers_now
         && state.apps.iter().any(|app| {
             matches!(
                 app.status,
@@ -1490,9 +1501,45 @@ fn clients_entries(state: &State) -> Vec<Entry> {
         }
     }
     if entries.is_empty() {
+        // Until the deployment says what it offers, the menu does not know
+        // that no app is there to connect: it says nothing, not a line
+        // that goes away at the answer. Nor while a run moves a host, which
+        // takes the clients off one host before it lists those of the next.
+        if host_moves(state)
+            || state.switching
+            || state
+                .apps
+                .iter()
+                .any(|app| app.status == AppStatus::NotKnown)
+        {
+            return Vec::new();
+        }
         return vec![Entry::Note(NO_CLIENTS.to_owned())];
     }
     entries
+}
+
+/// A run connects a host, which is or becomes the current one, or takes
+/// the current one off. Its clients and its MCP bridge follow within the
+/// run, so what the menu says of them in between is not what stays. A run
+/// that revokes or removes another host leaves them as they are.
+fn host_moves(state: &State) -> bool {
+    let run = match &state.host_run {
+        Some((_, HostRun::Connecting)) => true,
+        Some((base_url, HostRun::Disconnecting)) => {
+            current(state).is_some_and(|current| current.base_url == *base_url)
+        }
+        None => false,
+    };
+    run || matches!(state.account, Account::LoggingIn { .. })
+}
+
+/// A separator after the lines so far, unless one ends them already: a
+/// part of the menu with no line leaves no second separator.
+fn separate(entries: &mut Vec<Entry>) {
+    if entries.last() != Some(&Entry::Separator) {
+        entries.push(Entry::Separator);
+    }
 }
 
 /// What the clients say with no app on this computer to connect.
@@ -1620,7 +1667,7 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         AppStatus::NotConnected | AppStatus::ConnectedElsewhere(_) => (Sign::Off, "Not connected"),
         AppStatus::Remembered => (Sign::Off, "Disconnected"),
         AppStatus::NotInstalled => (Sign::Missing, "Not installed"),
-        AppStatus::Disabled | AppStatus::PageOnly => return None,
+        AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotKnown => return None,
         AppStatus::Connected => {
             let sign_in_needed = app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed);
             let words = if sign_in_needed {
@@ -1834,8 +1881,15 @@ pub fn help(action: &Action) -> Option<String> {
 /// person: to set it up, to start one that stopped, or while a run of the
 /// tray icon moves it. One that runs with no MCP server has no line, and
 /// neither has the one of a deployment that is disconnected: the line of
-/// the host says so.
-fn local_mcp_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<Entry> {
+/// the host says so. `host_moves`: a run connects or disconnects a host
+/// ([`host_moves`]), and the MCP bridge follows it, so no line asks the
+/// person for it.
+fn local_mcp_entries(
+    bridge: &Bridge,
+    current: &ContextLine,
+    signs: bool,
+    host_moves: bool,
+) -> Vec<Entry> {
     let working = |words: &str| Entry::Note(format!("{LOCAL_MCPS} · {words}"));
     let cancel = || {
         item(
@@ -1850,6 +1904,7 @@ fn local_mcp_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec
         // that a person who closed the page of the approval can start again.
         Bridge::Starting { .. } => vec![working(bridge_working(bridge)), cancel()],
         _ if !current.connected => Vec::new(),
+        Bridge::NotLinked | Bridge::Stopped if host_moves => Vec::new(),
         Bridge::NotLinked => vec![Entry::Item {
             subtitle: None,
             label: SET_UP_LOCAL_MCPS.to_owned(),
@@ -2054,38 +2109,21 @@ fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
     entries
 }
 
-/// The first line of the menu: before the first upload, a click uploads
-/// every session; after a periodic check that asks first, it sends the
-/// sessions Claude checked.
-fn first_upload(state: &State) -> Option<Entry> {
+/// The first line of the menu after a periodic check that asks first: a
+/// click sends the sessions Claude checked.
+fn checked_upload(state: &State) -> Option<Entry> {
     let sessions = state.sessions.as_ref()?;
-    if sessions.uploading.is_some() {
+    if sessions.uploading.is_some() || sessions.periodic != Some(true) || sessions.checked == 0 {
         return None;
     }
     current(state).filter(|current| current.connected)?;
-    let (label, action) = if sessions.first {
-        (
-            format!(
-                "Upload your Claude Code sessions ({} new)",
-                sessions.waiting
-            ),
-            Action::UploadSessions,
-        )
-    } else if sessions.periodic == Some(true) && sessions.checked > 0 {
-        (
-            match sessions.checked {
-                1 => "Upload 1 checked session".to_owned(),
-                n => format!("Upload {n} checked sessions"),
-            },
-            Action::UploadChecked,
-        )
-    } else {
-        return None;
-    };
     Some(Entry::Item {
         subtitle: None,
-        label,
-        action: Some(action),
+        label: match sessions.checked {
+            1 => "Upload 1 checked session".to_owned(),
+            n => format!("Upload {n} checked sessions"),
+        },
+        action: Some(Action::UploadChecked),
         mark: Mark::None,
         icon: state.signs.then_some(Icon::sign(Sign::Needs)),
         help: None,
@@ -2137,7 +2175,6 @@ mod tests {
     /// running with one MCP server.
     fn state() -> State {
         State {
-            product: PRODUCT.to_owned(),
             contexts: Contexts::Ready(vec![context("acme.example.com", true)]),
             reach: Reach::Reachable,
             apps: vec![
@@ -2147,11 +2184,14 @@ mod tests {
             bridge: Bridge::Running {
                 servers: Some(vec![server("files", "running")]),
             },
-            updating: false,
             switching: false,
             busy: false,
             sessions: None,
             account: Account::NotOffered,
+            knows_offer: true,
+            offers_now: true,
+            can_sign_in: true,
+            has_credential: false,
             chosen_off: Vec::new(),
             proposals: Vec::new(),
             host_run: None,
@@ -2477,23 +2517,17 @@ mod tests {
     }
 
     #[test]
-    fn before_the_first_upload_the_menu_asks_for_it_at_its_top() {
+    fn before_the_first_upload_only_upload_sessions_shows_what_is_new() {
         let mut state = state();
         state.sessions = Some(SessionsLine {
             waiting: 12,
-            first: true,
             ..SessionsLine::default()
         });
-        let lines = top(&state);
-        assert_eq!(
-            lines[..2],
-            [
-                "Upload your Claude Code sessions (12 new) -> UploadSessions".to_owned(),
-                "---".to_owned()
-            ]
-        );
-        state.sessions.as_mut().unwrap().first = false;
-        assert!(!top(&state)[0].starts_with("Upload your"));
+        let lines: Vec<_> = top(&state)
+            .into_iter()
+            .filter(|line| line.contains("Upload"))
+            .collect();
+        assert_eq!(lines, ["Upload sessions | 12 new >"]);
     }
 
     #[test]
@@ -2529,7 +2563,8 @@ mod tests {
         let mut state = state();
         state.sessions = Some(SessionsLine {
             waiting: 2,
-            first: true,
+            checked: 2,
+            periodic: Some(true),
             ..SessionsLine::default()
         });
         state.contexts = Contexts::Ready(vec![ContextLine {
@@ -2539,7 +2574,7 @@ mod tests {
         assert!(
             !drawn(&menu(&state))
                 .iter()
-                .any(|line| line.contains("UploadSessions"))
+                .any(|line| line.contains("Upload"))
         );
     }
 
@@ -2568,7 +2603,153 @@ mod tests {
 
     fn local_mcps(state: &State) -> Vec<Entry> {
         let current = current(state).expect("a current context");
-        local_mcp_entries(&state.bridge, current, state.signs)
+        local_mcp_entries(&state.bridge, current, state.signs, false)
+    }
+
+    /// A run that signs this computer in connects the clients, and goes on
+    /// after the last one. The clients and the uploads are in the menu from
+    /// the credential to the end of the run: they do not go away for its
+    /// last moments and come back. Before the credential they are not, also
+    /// one that is still connected from before: a person who cancels the
+    /// approval would see it come and go.
+    #[test]
+    fn the_clients_stay_in_the_menu_to_the_end_of_a_run_that_signs_in() {
+        let shows = |account: Account, has_credential: bool, status: AppStatus| {
+            let state = State {
+                account,
+                has_credential,
+                busy: true,
+                apps: vec![app("codex", "Codex", status)],
+                ..state()
+            };
+            drawn(&menu(&state))
+                .iter()
+                .any(|line| line.contains("Codex"))
+        };
+        for waiting in [false, true] {
+            let run = Account::LoggingIn { waiting };
+            assert!(!shows(run.clone(), false, AppStatus::NotConnected));
+            assert!(!shows(run, false, AppStatus::Connected));
+        }
+        let run = Account::LoggingIn { waiting: false };
+        assert!(shows(run.clone(), true, AppStatus::NotConnected));
+        assert!(shows(run.clone(), true, AppStatus::Connecting));
+        assert!(shows(run, true, AppStatus::Connected));
+        // Signed out, at rest: the hosts.
+        assert!(!shows(Account::SignedOut, false, AppStatus::Connected));
+    }
+
+    /// A host that this computer is signed out of: a click signs in when
+    /// the host can do that now. One that does not answer, or answers in a
+    /// format of a newer program, is disconnected by the click.
+    #[test]
+    fn a_click_on_a_signed_out_host_signs_in_only_when_the_host_offers_it_now() {
+        let click = |reach: Reach, can_sign_in: bool| {
+            let state = State {
+                account: Account::SignedOut,
+                reach,
+                can_sign_in,
+                ..state()
+            };
+            let host = current(&state).expect("a host").clone();
+            host_action(&host, &state).0
+        };
+        assert_eq!(click(Reach::Reachable, true), "Connect");
+        assert_eq!(click(Reach::Reachable, false), "Disconnect");
+        assert_eq!(click(Reach::Unreachable, false), "Disconnect");
+        assert_eq!(click(Reach::Unknown, false), "Disconnect");
+
+        // "Try again" behind a connect that failed connects, also while the
+        // host does not answer: it never takes the clients off.
+        let failed = State {
+            account: Account::SignedOut,
+            reach: Reach::Unreachable,
+            can_sign_in: false,
+            host_failure: Some((
+                "https://acme.example.com".to_owned(),
+                "It failed".to_owned(),
+            )),
+            ..state()
+        };
+        let again = drawn(&menu(&failed))
+            .into_iter()
+            .find(|line| line.contains(TRY_AGAIN))
+            .expect("Try again");
+        assert!(again.contains("ConnectContext"), "{again}");
+        assert!(!again.contains("Disconnect"), "{again}");
+    }
+
+    /// While a run connects or disconnects a host, the MCP bridge follows
+    /// it: the menu does not ask the person to set it up or to start it,
+    /// with a line that the run takes away again. The line is there once
+    /// the run ended and the MCP bridge still needs the person. Nor does
+    /// the menu say meanwhile that no app is there to connect: the run
+    /// takes the clients off one host before it lists those of the next.
+    #[test]
+    fn no_line_asks_for_the_mcp_bridge_while_a_run_moves_a_host() {
+        let asks = |state: &State| {
+            drawn(&menu(state))
+                .iter()
+                .any(|line| line.contains(SET_UP_LOCAL_MCPS) || line.contains(START_LOCAL_MCPS))
+        };
+        for bridge in [Bridge::NotLinked, Bridge::Stopped] {
+            let rests = State {
+                bridge: bridge.clone(),
+                ..state()
+            };
+            assert!(asks(&rests), "{bridge:?}");
+            for run in [HostRun::Connecting, HostRun::Disconnecting] {
+                let moves = State {
+                    host_run: Some(("https://acme.example.com".to_owned(), run)),
+                    ..rests.clone()
+                };
+                assert!(!asks(&moves), "{bridge:?} {run:?}");
+            }
+            let logging_in = State {
+                account: Account::LoggingIn { waiting: true },
+                apps: vec![app("codex", "Codex", AppStatus::Connecting)],
+                ..rests.clone()
+            };
+            assert!(!asks(&logging_in), "{bridge:?}");
+            // A run that connects another host switches to it.
+            let other = State {
+                host_run: Some((
+                    "https://staging.example.com".to_owned(),
+                    HostRun::Connecting,
+                )),
+                ..rests.clone()
+            };
+            assert!(!asks(&other), "{bridge:?}");
+            // One that takes another host off changes nothing here.
+            let revoked = State {
+                host_run: Some((
+                    "https://staging.example.com".to_owned(),
+                    HostRun::Disconnecting,
+                )),
+                ..rests
+            };
+            assert!(asks(&revoked), "{bridge:?}");
+        }
+        let none_here = |state: &State| drawn(&menu(state)).iter().any(|line| line == NO_CLIENTS);
+        let rests = State {
+            apps: vec![app("codex", "Codex", AppStatus::Disabled)],
+            ..state()
+        };
+        assert!(none_here(&rests));
+        let moves = State {
+            host_run: Some((
+                "https://staging.example.com".to_owned(),
+                HostRun::Connecting,
+            )),
+            busy: true,
+            ..rests.clone()
+        };
+        assert!(!none_here(&moves));
+        let switching = State {
+            switching: true,
+            ..rests
+        };
+        assert!(!none_here(&switching));
     }
 
     /// The help of each local MCP line: what shows when the pointer rests
@@ -2598,21 +2779,29 @@ mod tests {
     fn the_credential_has_no_line_and_the_host_line_says_it() {
         let with = |account: Account| State { account, ..state() };
         // Nothing between the line of the hosts and the clients.
-        for (case, account) in [
-            ("no credential offered", Account::NotOffered),
-            ("no credential", Account::SignedOut),
+        for (case, state) in [
+            ("no credential offered", with(Account::NotOffered)),
+            ("no credential", with(Account::SignedOut)),
             (
                 "a credential",
-                Account::SignedIn("ada@example.com".to_owned()),
+                with(Account::SignedIn("ada@example.com".to_owned())),
             ),
-            ("a connect in work", Account::LoggingIn { waiting: false }),
+            (
+                "a connect in work",
+                with(Account::LoggingIn { waiting: false }),
+            ),
         ] {
-            let lines = drawn(&menu(&with(account.clone())));
+            let lines = drawn(&menu(&state));
             let top = lines.iter().position(|line| line == "---").unwrap();
             let next = &lines[top + 1];
             // Signed out, or signing in: nothing but the way to connect
-            // until this computer is connected.
-            let connected = !matches!(account, Account::SignedOut | Account::LoggingIn { .. });
+            // until this computer is connected, or the run has the
+            // credential
+            // ([`the_clients_stay_in_the_menu_to_the_end_of_a_run_that_signs_in`]).
+            let connected = !matches!(
+                state.account,
+                Account::SignedOut | Account::LoggingIn { .. }
+            );
             assert!(
                 if connected {
                     next.starts_with("Connect all") || next.starts_with("[claude-code]")
@@ -2622,21 +2811,41 @@ mod tests {
                 "{case}: {next}"
             );
         }
-        // Before a check answers, the menu does not take the deployment for
-        // one of before: no "Connect all", which only those have.
-        let unanswered = State {
+        // Until the deployment says what it offers, the menu does not take
+        // it for one of before: no "Connect all", which only those have.
+        let not_known = State {
             reach: Reach::Unknown,
+            knows_offer: false,
             ..with(Account::NotOffered)
         };
         assert!(
-            !top(&unanswered)
+            !top(&not_known)
                 .iter()
                 .any(|line| line.starts_with("Connect all"))
         );
+        // One that said so keeps the line: greyed before its first answer
+        // of this start and while it does not answer, not gone.
+        for reach in [Reach::Unknown, Reach::Unreachable] {
+            let state = State {
+                reach,
+                ..with(Account::NotOffered)
+            };
+            assert!(
+                top(&state).iter().any(|line| line == "Connect all"),
+                "{reach:?}"
+            );
+        }
+        // An answer that says nothing of the clients (a proxy in its
+        // place) connects none either.
+        let stray = State {
+            offers_now: false,
+            ..with(Account::NotOffered)
+        };
+        assert!(top(&stray).iter().any(|line| line == "Connect all"));
         assert!(
             top(&with(Account::NotOffered))
                 .iter()
-                .any(|line| line.starts_with("Connect all"))
+                .any(|line| line.starts_with("Connect all -> "))
         );
         let host = |state: &State| drawn(&menu(state))[0].clone();
         // A connected host with a credential: a click disconnects it.
@@ -2876,7 +3085,6 @@ mod tests {
     #[test]
     fn each_host_is_a_line_that_connects_or_disconnects_it() {
         let state = State {
-            product: "Acme AI".to_owned(),
             contexts: Contexts::Ready(vec![
                 context("acme.example.com", true),
                 context("staging", false),
@@ -2963,110 +3171,6 @@ mod tests {
         );
         assert_eq!(tooltip(&state), "Archestra\nNot connected");
         assert_eq!(health(&state), Health::NotConnected);
-    }
-
-    /// Every line of the menu and the tooltip, in every state of a
-    /// deployment whose product has a name of its own, has that name and
-    /// never "Archestra".
-    #[test]
-    fn no_line_of_the_menu_of_a_named_product_says_archestra() {
-        let acme = || State {
-            product: "Acme AI".to_owned(),
-            ..state()
-        };
-        let statuses = [
-            AppStatus::NotConnected,
-            AppStatus::Remembered,
-            AppStatus::NotInstalled,
-            AppStatus::Disabled,
-            AppStatus::PageOnly,
-            AppStatus::Connected,
-            AppStatus::ConnectedElsewhere("staging".to_owned()),
-            AppStatus::EarlierVersion,
-            AppStatus::Connecting,
-            AppStatus::Cancelling,
-            AppStatus::SigningIn,
-            AppStatus::Disconnecting,
-        ];
-        let mut states = vec![acme()];
-        states.extend(statuses.into_iter().map(|status| State {
-            apps: vec![app("claude-code", "Claude Code", status)],
-            ..acme()
-        }));
-        states.extend(
-            [
-                Bridge::NotLinked,
-                Bridge::Stopped,
-                Bridge::Running { servers: None },
-                Bridge::Busy,
-            ]
-            .into_iter()
-            .map(|bridge| State { bridge, ..acme() }),
-        );
-        states.extend(
-            [Reach::Unknown, Reach::Unreachable]
-                .into_iter()
-                .map(|reach| State { reach, ..acme() }),
-        );
-        states.extend([
-            State {
-                updating: true,
-                ..acme()
-            },
-            State {
-                contexts: Contexts::Ready(vec![
-                    context("acme.example.com", true),
-                    context("staging.example.com", false),
-                ]),
-                ..acme()
-            },
-            State {
-                contexts: Contexts::Ready(vec![
-                    context("acme.example.com", true),
-                    context("staging.example.com", false),
-                ]),
-                switching: true,
-                busy: true,
-                ..acme()
-            },
-            State {
-                busy: true,
-                ..acme()
-            },
-        ]);
-        for state in &states {
-            // The text of a line ends before the name of its action.
-            for line in drawn(&menu(state)) {
-                let text = line.split(" -> ").next().unwrap_or_default();
-                assert!(!text.contains(PRODUCT), "{text}\n{state:?}");
-            }
-            let tooltip = tooltip(state);
-            assert!(tooltip.starts_with("Acme AI\n"), "{tooltip}");
-            assert!(!tooltip.contains(PRODUCT), "{tooltip}");
-        }
-    }
-
-    #[test]
-    fn a_line_of_a_command_names_the_product_of_the_deployment() {
-        assert_eq!(
-            branded("Not approved in Archestra.", "Acme AI"),
-            "Not approved in Acme AI."
-        );
-        assert_eq!(
-            branded(
-                "Archestra serves no program; ask Archestra's admin.",
-                "Acme AI"
-            ),
-            "Acme AI serves no program; ask Acme AI's admin."
-        );
-        // Only the word: a name with it inside, a path and the command stay.
-        let kept = "ArchestraTray in ~/.archestra, run `archestra update`";
-        assert_eq!(branded(kept, "Acme AI"), kept);
-        assert_eq!(branded("To Archestra.", PRODUCT), "To Archestra.");
-        assert_eq!(
-            branded("To Archestra.", "Archestra Pro"),
-            "To Archestra Pro."
-        );
     }
 
     /// A deployment that was disconnected stays the current one: the
@@ -4281,7 +4385,6 @@ mod tests {
     #[test]
     fn a_client_that_the_program_cannot_connect_here_has_no_line() {
         let state = State {
-            product: "Acme AI".to_owned(),
             apps: vec![
                 app("claude-code", "Claude Code", AppStatus::NotConnected),
                 app("opencode", "OpenCode", AppStatus::NotInstalled),
@@ -4297,7 +4400,6 @@ mod tests {
 
         // No client that the program connects here: a line that says so.
         let none = State {
-            product: PRODUCT.to_owned(),
             apps: vec![
                 app("chatgpt", "ChatGPT", AppStatus::PageOnly),
                 app("kilo", "Kilo Code", AppStatus::Disabled),
@@ -4467,8 +4569,7 @@ mod tests {
     }
 
     /// The program updates itself: no line of the menu checks for an
-    /// update or installs one. While the update that the tray icon started
-    /// runs, one line with no action says so.
+    /// update or installs one.
     #[test]
     fn the_menu_has_no_line_that_updates() {
         let update_lines = |state: &State| -> Vec<String> {
@@ -4483,11 +4584,6 @@ mod tests {
             ..state()
         };
         assert_eq!(update_lines(&none), Vec::<String>::new());
-        let updating = State {
-            updating: true,
-            ..state()
-        };
-        assert_eq!(update_lines(&updating), ["Updating"]);
     }
 
     #[test]

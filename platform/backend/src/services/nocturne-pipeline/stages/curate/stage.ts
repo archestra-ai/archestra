@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { curatorAgentSystemPrompt } from "@archestra/nocturne-rs";
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import config from "@/config";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
@@ -23,7 +24,7 @@ import { NocturneModelFailed } from "../../../nocturne-llm";
 import { materializeRepoCheckout } from "../../../nocturne-repo-checkout";
 import {
   NocturneRunError,
-  serialized,
+  writeQueue,
   errorCode,
   errorName,
 } from "../../../nocturne-run-support";
@@ -32,13 +33,10 @@ import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { pool } from "../../run/pool";
 import type { CuratorStage } from "../../run/state";
-import { type ScopeCheckout, trackedFiles } from "./checkout";
-import {
-  scopeEvidence,
-  windowInsights,
-  windowStart,
-  writeEvidence,
-} from "./evidence";
+import { publishScope } from "../publish";
+import { proposalScorer } from "../score";
+import { type ScopeCheckout, shallowCommits, trackedFiles } from "./checkout";
+import { runFacts, windowStart, writeEvidence } from "./evidence";
 import { revalidateScopes } from "./feedback";
 import { type LedgerWrites, ScopeHost } from "./host";
 import { planScopes } from "./plan";
@@ -48,12 +46,17 @@ import {
   type ScopeProgress,
   unique,
 } from "./progress";
+import { pinRunProposals } from "./run-proposals";
 
 /**
  * The curator stage: an agent per scope (a canonical repository at a pinned
  * commit, or a person's own setup), its proposals going through the core's
  * sink. Every answered turn and tool result is kept in the run's state, so a
  * resumed scope never asks the provider a turn it has.
+ *
+ * The repositories' scopes run first, then each person's own, which is told
+ * what those proposed: else both propose the same change. Each scope is
+ * scored and published as it ends, finished or not.
  */
 export async function curate(params: {
   run: RunContext;
@@ -70,52 +73,55 @@ export async function curate(params: {
     await checkpoint();
   }
   const progress = state.curator;
-  const save = serialized(checkpoint);
+  const write = writeQueue();
+  const save = () => write(checkpoint);
+  const score = proposalScorer({ run, state, save });
   const ledgerWrites: LedgerWrites = { last: Promise.resolve() };
   // The first scope that fails the attempt stops the others.
-  await pool({
-    items: progress.scopes.filter((scope) => !scope.outcome),
-    limit: SCOPE_CONCURRENCY,
-    signal: params.signal,
-    fn: (scope, signal) =>
-      curateScope({ ...params, progress, scope, save, signal, ledgerWrites }),
-  });
-  return { notice: failureNotice(progress.scopes) };
+  const phase = (scopes: ScopeProgress[]) =>
+    pool({
+      items: scopes.filter((scope) => !scope.published),
+      limit: SCOPE_CONCURRENCY,
+      signal: params.signal,
+      fn: async (scope, signal) => {
+        if (!scope.outcome) {
+          await curateScope({
+            ...params,
+            progress,
+            scope,
+            save,
+            signal,
+            ledgerWrites,
+          });
+        }
+        await score(scope, signal);
+        await write(() => publishScope({ run, state, scope }));
+      },
+    });
+  await phase(progress.scopes.filter((scope) => scope.repo !== null));
+  if (await pinRunProposals(run, progress)) await save();
+  await phase(progress.scopes.filter((scope) => scope.repo === null));
+  const end = nocturneCore.curatorEnd(progress.scopes.map(scopeEnd));
+  if (end.kind === "failed") throw new NocturneRunError(end.error);
+  return { notice: end.notice };
 }
 
 // === internal ===
 
 const SCOPE_CONCURRENCY = 6;
 
-/**
- * What the run says of scopes the curator could not finish, or null. When
- * no scope finished and one failed, the run fails instead. Everyone in the
- * organization reads it: a repository scope is named with where and why it
- * failed, a person's own scope only counted.
- */
-function failureNotice(scopes: ScopeProgress[]): string | null {
-  const failed = scopes.flatMap((scope) =>
-    scope.outcome?.kind === "failed" ? [{ scope, outcome: scope.outcome }] : [],
-  );
-  if (failed.length === 0) return null;
-  const repo = failed.flatMap(({ scope, outcome }) =>
-    scope.repo !== null ? [repoFailureWords(scope.key, outcome)] : [],
-  );
-  const personal = failed.flatMap(({ scope, outcome }) =>
-    scope.repo === null ? [failureWords(outcome.reason)] : [],
-  );
-  const why = [
-    ...repo,
-    ...(personal.length > 0
-      ? [
-          `${personal.length} personal ${personal.length === 1 ? "part" : "parts"}: ${unique(personal).join(", ")}`,
-        ]
-      : []),
-  ].join("; ");
-  if (!scopes.some((scope) => scope.outcome?.kind === "done")) {
-    throw new NocturneRunError(`The curator could not finish: ${why}`);
+/** How the scope ended, a failure in the run's own words. */
+function scopeEnd({ key, repo, outcome }: ScopeProgress): Wire.ScopeEnd {
+  switch (outcome?.kind) {
+    case "done":
+      return { kind: "done" };
+    case "failed":
+      return repo === null
+        ? { kind: "personal_failed", why: failureWords(outcome.reason) }
+        : { kind: "repo_failed", why: repoFailureWords(key, outcome) };
+    default:
+      return { kind: "abstained" };
   }
-  return `The curator could not finish ${failed.length} of ${scopes.length} parts: ${why}`;
 }
 
 function repoFailureWords(
@@ -270,7 +276,8 @@ async function curateScope(params: ScopeParams): Promise<void> {
     }
     await runScopeAgent(params, {
       root: checkout.repoRoot,
-      commitSha: checkout.commitSha,
+      commit: checkout.commitSha,
+      shallow: await shallowCommits(checkout.repoRoot),
       index: nocturneCore.checkoutIndex({
         repo: scope.repo,
         files: await trackedFiles(checkout.repoRoot),
@@ -364,20 +371,20 @@ async function startScopeAgent(
   contextWindow: number | null,
 ): Promise<{ host: ScopeHost; result: CuratorRunResult }> {
   const { run, state, scope, chat } = params;
+  // Rebuilt on every attempt from the run's state: the brief names only
+  // `/evidence`, never this directory, so a resumed scope replays its turns.
+  const { files, texts } = nocturneCore.scopeEvidence({
+    run: runFacts(state),
+    since: windowStart(run),
+    insights: scope.input.insights,
+  });
   const host = new ScopeHost({
     ...params,
     repo,
+    texts,
     trajectoryId: await openTrajectory(run, state, scope),
   });
-  // Rebuilt on every attempt from the run's state: the brief names only
-  // `/evidence`, never this directory, so a resumed scope replays its turns.
-  const scoped = new Set(scope.insights);
-  const evidenceDir = await writeEvidence(
-    scopeEvidence(
-      state,
-      windowInsights(run, state).filter((insight) => scoped.has(insight.id)),
-    ),
-  );
+  const evidenceDir = await writeEvidence(files);
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
     isolation: config.nocturne.curatorIsolation,
@@ -385,6 +392,7 @@ async function startScopeAgent(
       ...scope.input,
       rejected_feedback: scope.rejected.map((item) => item.wire),
       merged_proposals: scope.landed.map((item) => item.wire),
+      run_proposals: scope.runProposals ?? [],
       // A repository scope's brief is shared: only a person's own brief
       // names the repository skills they uploaded.
       repo_skill_names: scope.owner
@@ -394,7 +402,7 @@ async function startScopeAgent(
       org_instructions: scope.input.org_instructions ?? null,
       personal_instructions: scope.input.personal_instructions ?? null,
       canonical_repo: scope.repo,
-      commit_sha: repo?.commitSha ?? null,
+      commit_sha: repo?.commit ?? null,
       repo_root: repo?.root ?? null,
       evidence_dir: evidenceDir,
       system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),

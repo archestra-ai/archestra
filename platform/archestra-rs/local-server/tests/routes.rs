@@ -37,6 +37,7 @@ async fn every_route_answers_from_a_fake_run() {
 
     let settings = local.configure(&client).await;
     assert_eq!(settings["hasKey"], true);
+    assert_eq!(settings["modelSource"], "openrouter");
     assert!(settings.get("key").is_none());
     kept.add("settings", settings);
 
@@ -81,7 +82,7 @@ async fn every_route_answers_from_a_fake_run() {
         .ok(&format!("/api/nocturne/insights?runId={run_id}"))
         .await;
     assert_eq!(insights.as_array().unwrap().len(), 2, "{insights}");
-    // The one the personal scope routes: the same answer on every run.
+    // The one routed to the person's own setup: the same answer on every run.
     let insight_id = insights
         .as_array()
         .unwrap()
@@ -120,7 +121,8 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(mine.as_array().unwrap().len(), 1);
     kept.add("proposals", proposals.clone());
     let team_detail = client.ok(&format!("/api/nocturne/proposals/{team}")).await;
-    assert_eq!(team_detail["sink"], Value::Null);
+    // Written to the person's checkout of the repository.
+    assert_eq!(team_detail["sink"], "archestra_cli");
     assert_eq!(team_detail["target"], "AGENTS.md");
     assert!(
         team_detail["body"]["edits"][0]["new"]
@@ -142,16 +144,30 @@ async fn every_route_answers_from_a_fake_run() {
     assert_eq!(personal_detail["insights"].as_array().unwrap().len(), 1);
     kept.add("proposal-personal", personal_detail);
 
-    // Apply: the personal one through the program's Applier; the repository one is refused.
+    // Apply: the repository one to the checkout the settings name, the personal one to the
+    // home folder, both through the program's Applier.
     let (status, body) = client
         .post(&format!("/api/nocturne/proposals/{team}/apply"), json!({}))
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert!(
-        body["error"]["message"]
-            .as_str()
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "done");
+    let (status, body) = client
+        .post(&format!("/api/nocturne/proposals/{team}/undo"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let checkout = local.repo.canonicalize().unwrap();
+    assert_eq!(
+        local
+            .applier
+            .calls
+            .lock()
             .unwrap()
-            .contains("repository")
+            .drain(..)
+            .collect::<Vec<_>>(),
+        [
+            format!("apply in {} AGENTS.md", checkout.display()),
+            "undo AGENTS.md".to_owned()
+        ]
     );
     let (status, applied) = client
         .post(
@@ -237,32 +253,51 @@ async fn every_route_answers_from_a_fake_run() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Trajectories: one per curator scope, with its turns and host results.
+    // Trajectories: one of the repository's scope, with its turns and host results.
     let trajectories = client
         .ok(&format!("/api/nocturne/runs/{run_id}/trajectories"))
         .await;
-    assert_eq!(trajectories.as_array().unwrap().len(), 2, "{trajectories}");
-    let trajectory_id = trajectories
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["scopeKey"] == "personal:me")
-        .unwrap_or_else(|| panic!("no personal trajectory in {trajectories}"))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert_eq!(trajectories.as_array().unwrap().len(), 1, "{trajectories}");
+    assert_eq!(
+        trajectories[0]["scopeKey"],
+        "repo:github.com/acme/nocturne-demo"
+    );
+    let trajectory_id = trajectories[0]["id"].as_str().unwrap().to_owned();
     kept.add("run-trajectories", trajectories);
-    let trajectory = client
+    // What the run found, as the page shows it while a run goes: the problems of both
+    // records, both insights, both proposals.
+    let found = client
+        .ok(&format!("/api/nocturne/runs/{run_id}/discoveries"))
+        .await;
+    assert_eq!(found["problems"].as_array().unwrap().len(), 4, "{found}");
+    assert_eq!(found["insights"].as_array().unwrap().len(), 2, "{found}");
+    assert_eq!(found["proposals"].as_array().unwrap().len(), 2, "{found}");
+    assert!(
+        found["insights"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["entries"].as_i64().unwrap() > 0),
+        "{found}"
+    );
+    kept.add("run-discoveries", found);
+    let (status, _) = client
+        .get("/api/nocturne/runs/00000000-0000-0000-0000-000000000000/discoveries")
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut trajectory = client
         .ok(&format!("/api/nocturne/trajectories/{trajectory_id}"))
         .await;
     let turns = trajectory["turns"].as_array().unwrap();
-    assert_eq!(turns.len(), 3, "{trajectory}");
+    assert_eq!(turns.len(), 5, "{trajectory}");
     assert_eq!(turns[0]["output"]["kind"], "answered");
     assert!(
         turns
             .iter()
             .any(|t| !t["hostResults"].as_array().unwrap().is_empty())
     );
+    // The turns for the second change are like those for the first.
+    trajectory["turns"].as_array_mut().unwrap().drain(2..4);
     kept.add("trajectory", trajectory);
 
     // Deleting a record withdraws its session from later runs.

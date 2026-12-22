@@ -7,10 +7,12 @@
 //! files on resume and replays the agent's turns by request hash, so a rebuild must be
 //! byte-identical.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Audience;
 use crate::corpus::PieceKey;
 use crate::entry::EntryKind;
 use crate::hash::sha256_hex;
@@ -133,6 +135,61 @@ pub struct InsightIndexFacts {
 pub struct EvidenceOutput {
     pub files: Vec<EvidenceFile>,
     pub index: Vec<InsightIndexFacts>,
+}
+
+/// An insight as the Curator's first message and `INDEX.md` list it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BriefInsight {
+    #[serde(flatten)]
+    pub facts: InsightIndexFacts,
+    pub weight: f64,
+    /// How many people it comes from, and so whom a change for it may reach. What it may change
+    /// depends on the target too: only `resolve_target` says.
+    pub people: u32,
+    pub audience: Audience,
+}
+
+/// Its words a space apart. Whitespace is JavaScript's `\s`: these texts were first written there.
+pub(crate) fn one_line(text: &str) -> String {
+    let space = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+    let words: Vec<&str> = text.split(space).filter(|w| !w.is_empty()).collect();
+    words.join(" ")
+}
+
+/// The insights in the one order the agent meets them in, heaviest first and by id among
+/// equals, and the text of `INDEX.md` that lists them so. Deterministic, as the files are.
+pub fn brief(mut insights: Vec<BriefInsight>) -> (Vec<BriefInsight>, String) {
+    insights.sort_by(|a, b| {
+        let heavier = b.weight.partial_cmp(&a.weight).unwrap_or(Ordering::Equal);
+        heavier.then_with(|| a.facts.insight_id.cmp(&b.facts.insight_id))
+    });
+    let count = insights.len();
+    let mut index = format!("# Evidence Index ({count} insights, sorted by weight desc)\n");
+    for insight in &insights {
+        let facts = &insight.facts;
+        // Two decimals with a tie rounded up, as `toFixed` does: a tie is an odd eighth.
+        let tie = (insight.weight * 8.0).fract() == 0.0;
+        let weight = insight.weight + if tie { 0.001 } else { 0.0 };
+        index += &format!(
+            "\n## {} | weight={weight:.2} | kind={} | sessions={} pieces={} days={} people={} audience={}\nfile: {} ({} lines)\nwhat: {}\n",
+            facts.insight_id.0,
+            variant_name(&facts.kind),
+            facts.sessions,
+            facts.pieces,
+            facts.days,
+            insight.people,
+            variant_name(&insight.audience),
+            facts.evidence_file,
+            facts.evidence_lines,
+            one_line(&facts.what),
+        );
+        let description = one_line(&facts.description);
+        if !description.is_empty() {
+            index += &format!("description: {description}\n");
+        }
+    }
+    (insights, index)
 }
 
 /// The evidence files and the index, sorted: insights by id, an insight's entries by day,
@@ -334,6 +391,46 @@ fn field(out: &mut String, name: &str, value: &str) {
 mod tests {
     use super::*;
     use crate::miner::{Problem, Task};
+
+    #[test]
+    fn the_brief_is_heaviest_first_and_its_index_reads_as_the_server_first_wrote_it() {
+        let insight = |id: &str, weight: f64, what: &str, description: &str| BriefInsight {
+            facts: InsightIndexFacts {
+                insight_id: InsightId(id.into()),
+                kind: InsightKind::Problem,
+                what: what.into(),
+                description: description.into(),
+                sessions: 3,
+                pieces: 4,
+                days: 2,
+                evidence_file: format!("/evidence/{id}.md"),
+                evidence_lines: 18,
+            },
+            weight,
+            people: 2,
+            audience: Audience::Team,
+        };
+        let (insights, index) = brief(vec![
+            insight("c", 0.125, "  tabs\tand\n lines ", " \n "),
+            insight("b", 2.5, "same weight", "two\u{a0}words\u{feff} here"),
+            insight("a", 2.5, "first by id", ""),
+            insight("d", 1.005, "x", "y\u{85}z"),
+        ]);
+        let order: Vec<&str> = insights
+            .iter()
+            .map(|i| i.facts.insight_id.0.as_str())
+            .collect();
+        assert_eq!(order, ["a", "b", "d", "c"]);
+        // What the JavaScript this replaced rendered for the same insights.
+        assert_eq!(
+            index,
+            "# Evidence Index (4 insights, sorted by weight desc)\n\n## a | weight=2.50 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/a.md (18 lines)\nwhat: first by id\n\n## b | weight=2.50 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/b.md (18 lines)\nwhat: same weight\ndescription: two words here\n\n## d | weight=1.00 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/d.md (18 lines)\nwhat: x\ndescription: y\u{85}z\n\n## c | weight=0.13 | kind=problem | sessions=3 pieces=4 days=2 people=2 audience=team\nfile: /evidence/c.md (18 lines)\nwhat: tabs and lines\n"
+        );
+        assert_eq!(
+            brief(Vec::new()).1,
+            "# Evidence Index (0 insights, sorted by weight desc)\n"
+        );
+    }
 
     fn entry(id: &str, piece: &str, owner: &str, day: &str) -> EvidenceEntry {
         EvidenceEntry {

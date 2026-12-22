@@ -76,6 +76,7 @@ fn apply_plan_and_undo_carry_out_each_plan_and_take_it_off_again() {
         assert_eq!(code, Some(0), "{name}\n{out}\n{err}");
         let (label, id) = match plan.client_id.as_str() {
             "codex" => ("Codex", "codex"),
+            "chatgpt" => ("ChatGPT", "chatgpt"),
             _ => ("Claude Code", "claude-code"),
         };
         assert!(

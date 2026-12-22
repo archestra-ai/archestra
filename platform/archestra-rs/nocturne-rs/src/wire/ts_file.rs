@@ -1,27 +1,28 @@
 //! `wire.d.ts` is generated from the Rust types: this test fails when the checked-in file is out of
 //! date, and `UPDATE_WIRE_TS=1 cargo test -p nocturne_rs` rewrites it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use nocturne_core::checkout::{CheckoutIndex, Lookup};
+use nocturne_core::checkout::CheckoutIndex;
 use nocturne_core::decisions::{
-    DecisionScore, DecisionSpec, PieceTriage, ReviewKey, ScoreAsk, ScoreSettle, TriagePlan,
-    TriageRequest, TriageSettle,
+    DecisionSpec, PieceTriage, ReviewKey, ScoreAsk, ScoreSettle, TriagePlan, TriageRequest,
+    TriageSettle,
 };
-use nocturne_core::eligibility::Eligibility;
-use nocturne_core::evidence::{EvidenceInput, EvidenceOutput};
-use nocturne_core::grouper::GrouperLaneOutput;
-use nocturne_core::lanes::{LanesInput, LanesOutcome};
-use nocturne_core::later_edit::BlameCheck;
+use nocturne_core::feedback::Feedback;
+use nocturne_core::host_tools::{ToolRequest, ToolStep};
+use nocturne_core::lanes::LanePlan;
+use nocturne_core::outcome::{CuratorEnd, Decision, ScopeEnd};
 use nocturne_core::person::PersonAlias;
-use nocturne_core::weight::WeightInputs;
+use nocturne_core::plan::{Plan, PlanRequest, ScopeEvidence};
+use nocturne_core::run::{Command, Event, LaneProgress, RunInsight, StoredInsight};
 use nocturne_core::{
-    Call, EntryOrigin, GrouperLaneInput, MinerOutcome, MinerPlan, Session, TriagePolicy,
+    Entry, EntryNames, EntryNaming, HashedEntry, MinerAnswer, MinerOutcome, MinerPlan, PieceMeta,
+    Session, TriagePolicy,
 };
 use nocturne_curator_agent::ipc::{
     ChatTurnReply, ChatTurnRequest, CuratorInput, CuratorOutput, HostToolRequest,
-    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult,
+    ResolveTargetArgs, SubmitProposalArgs,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -86,32 +87,35 @@ fn generate() -> String {
     // The NAPI functions' inputs and outputs the backend names, in the order of `lib.rs`, less
     // those another one declares.
     d.visit::<Session>();
+    d.visit::<PieceMeta>();
+    d.visit::<SessionPiece>();
+    d.visit::<SeenRequest>();
+    d.visit::<HashedEntry>();
+    d.visit::<EntryNaming>();
+    d.visit::<EntryNames>();
     d.visit::<MinerPlan>();
     d.visit::<TriagePolicy>();
     d.visit::<MinerOutcome>();
-    d.visit::<EntryOrigin>();
-    d.visit::<LanesRequest>();
-    d.visit::<LanesOutcome>();
-    d.visit::<GrouperLaneOutput>();
-    d.visit::<GrouperLaneInput>();
-    d.visit::<Call>();
-    d.visit::<CorpusRequest>();
-    d.visit::<CorpusAnswer>();
-    d.visit::<WeightInputs>();
-    d.visit::<WeighAnswer>();
-    d.visit::<EligibilityRequest>();
-    d.visit::<Eligibility>();
-    d.visit::<SinkResolveRequest>();
-    d.visit::<SinkResolveOutcome>();
-    d.visit::<SinkSubmitRequest>();
-    d.visit::<SinkSubmitAnswer>();
-    d.visit::<BlameCheck>();
+    d.visit::<MinerAnswer>();
+    d.visit::<Event>();
+    d.visit::<Command>();
+    d.visit::<Entry>();
+    d.visit::<LanePlan>();
+    d.visit::<StoredInsight>();
+    d.visit::<LaneProgress>();
+    d.visit::<RunInsight>();
+    d.visit::<PlanRequest>();
+    d.visit::<Plan>();
+    d.visit::<Feedback>();
+    d.visit::<ScopeEvidenceRequest>();
+    d.visit::<ScopeEvidence>();
+    d.visit::<RunProposalsRequest>();
+    d.visit::<DecisionsRequest>();
+    d.visit::<Decision>();
+    d.visit::<ToolRequest>();
+    d.visit::<ToolStep>();
     d.visit::<CheckoutIndexRequest>();
     d.visit::<CheckoutIndex>();
-    d.visit::<CheckoutBasePathRequest>();
-    d.visit::<Lookup>();
-    d.visit::<EvidenceInput>();
-    d.visit::<EvidenceOutput>();
     d.visit::<CanonicalRepoRequest>();
     d.visit::<ApplyEditsRequest>();
     d.visit::<ApplyEditsOutcome>();
@@ -119,6 +123,8 @@ fn generate() -> String {
     d.visit::<DecisionSpec>();
     d.visit::<AnswersRequest>();
     d.visit::<AnswersOutcome>();
+    d.visit::<ScopeEnd>();
+    d.visit::<CuratorEnd>();
     d.visit::<TriageRequest>();
     d.visit::<TriagePlan>();
     d.visit::<TriageSettle>();
@@ -134,9 +140,7 @@ fn generate() -> String {
     d.visit::<ChatTurnRequest>();
     d.visit::<ChatTurnReply>();
     d.visit::<HostToolRequest<ResolveTargetArgs>>();
-    d.visit::<ResolveTargetResult>();
     d.visit::<SubmitProposalArgs>();
-    d.visit::<SubmitProposalResult>();
     assert!(
         d.clashes.is_empty(),
         "two types are declared under one TypeScript name: {:?}",
@@ -222,34 +226,15 @@ mod fidelity {
         assert_eq!(serde_json::from_value::<Session>(written).unwrap(), session);
     }
 
-    /// `config?: LaneConfig`, `window?: Window`, `citations?: Array<PieceKey>`: left out reads
-    /// the default; `null` is not a value of the declared type.
+    /// `window?: Window`: left out reads the default; `null` is not a value of the declared type.
     #[test]
     fn an_optional_field_is_not_nullable() {
-        let lanes = |config: Option<Value>| {
-            let mut request =
-                json!({ "unseen": [], "earlier": [], "insights": [], "now": "2026-12-01" });
-            if let Some(config) = config {
-                request["config"] = config;
-            }
-            serde_json::from_value::<LanesInput>(request)
-        };
-        assert!(lanes(None).is_ok());
-        assert!(lanes(Some(Value::Null)).is_err());
-
-        let corpus = |window: Option<Value>, citations: Option<Value>| {
-            let mut query = json!({ "scope": "cross_repo" });
-            if let Some(citations) = citations {
-                query["citations"] = citations;
-            }
-            let mut request = json!({ "pieces": [], "now": "2026-12-01", "queries": [query] });
-            if let Some(window) = window {
-                request["window"] = window;
-            }
-            serde_json::from_value::<CorpusRequest>(request)
-        };
-        assert!(corpus(None, None).is_ok());
-        assert!(corpus(Some(Value::Null), None).is_err());
-        assert!(corpus(None, Some(Value::Null)).is_err());
+        let mut request = json!({
+            "org": "o", "run_day": "2026-12-01", "corpus": [], "labels": [],
+            "run": { "evidence": {}, "refs": {}, "entries": [], "insights": [] },
+        });
+        assert!(serde_json::from_value::<PlanRequest>(request.clone()).is_ok());
+        request["window"] = Value::Null;
+        assert!(serde_json::from_value::<PlanRequest>(request).is_err());
     }
 }

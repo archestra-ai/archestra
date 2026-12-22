@@ -11,22 +11,33 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use super::types::{
-    Apply, ApplyState, Citation, DecisionChoice, Entry, EntryInsight, InsightDetail, InsightQuote,
-    InsightSummary, Label, LabelTarget, LabelValue, LabelWithTarget, NewInsight, NewProposal,
-    NewRecord, NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged,
-    Pagination, Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem,
-    RecordSummary, RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem,
-    StoredSettings, StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
+    Apply, ApplyState, Citation, DecisionChoice, Discoveries, Entry, EntryInsight, FoundInsight,
+    FoundProblem, FoundProposal, GrouperHistory, InsightDetail, InsightSummary, Label, LabelTarget,
+    LabelValue, LabelWithTarget, LandedApply, MinedPiece, MinerState, NewInsight, NewRecord,
+    NewRun, NewTurn, NoChange, OWNER_NAME, OwnerFilter, PERSONAL_SINK, Page, Paged, Pagination,
+    Person, Proposal, ProposalDetail, ProposalInsight, Record, RecordProblem, RecordSummary,
+    RecordTask, Run, RunEnd, RunProgress, RunStatus, SettingsFields, StoredProblem, StoredSettings,
+    StoredTask, Trajectory, TrajectorySummary, TrajectoryTurn,
 };
 use super::{Store, StoreError, new_id, now_iso};
 use crate::local::OWNER;
+use crate::writer::name_of;
+use nocturne_core::corpus::Day;
 use nocturne_core::decisions::{self, ReviewKey, Triage};
+use nocturne_core::feedback::{self, LabeledPiece};
+use nocturne_core::outcome::Change;
+use nocturne_core::partition::InsightId;
+use nocturne_core::plan::CorpusPiece;
+use nocturne_core::run::{self, STATE_VERSION};
+use nocturne_core::{CanonicalRepo, InsightKind, canonical_repo};
 
 /// Each migration once, in order; the database's `user_version` is how many ran.
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_init.sql"),
     include_str!("migrations/0002_record_triage.sql"),
     include_str!("migrations/0003_settings_decisions.sql"),
+    include_str!("migrations/0004_run_state.sql"),
+    include_str!("migrations/0005_record_miner_state.sql"),
 ];
 
 pub struct SqliteStore {
@@ -47,6 +58,12 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, StoreError> {
 
 fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, StoreError> {
     serde_json::from_str(text).map_err(corrupt)
+}
+
+/// The repository of a record's `repo` column, which keeps it canonical, or as its remote when it
+/// had no canonical form.
+fn repo_of(kept: &str) -> Option<CanonicalRepo> {
+    canonical_repo(kept).or_else(|| CanonicalRepo::try_from(kept.to_owned()).ok())
 }
 
 /// A JSON text column read as `T`; a null column as `None` when `T` is an `Option`.
@@ -280,6 +297,77 @@ fn entry_of(record: &RecordRow, entry_id: &str) -> Option<Entry> {
         })
 }
 
+/// The hashes of the prompts an entry of a record comes from; empty when unknown or gone.
+fn entry_prompt_hashes<'a>(record: &'a RecordRow, entry_id: &str) -> &'a [String] {
+    match record.tasks.iter().find(|t| t.id == entry_id) {
+        Some(task) => &task.prompt_hashes,
+        None => record
+            .problems
+            .iter()
+            .find(|p| p.id == entry_id)
+            .map_or(&[], |p| &p.prompt_hashes),
+    }
+}
+
+/// The hashes of the prompts behind the entries of `insight_ids`, by piece: none for a piece with an entry that names no prompt.
+fn intent_prompts_by_piece(
+    conn: &Connection,
+    insight_ids: &[String],
+) -> Result<BTreeMap<String, Option<BTreeSet<String>>>, StoreError> {
+    let mut stmt = conn
+        .prepare("SELECT record_id, entry_id FROM nocturne_insight_entries WHERE insight_id = ?1")
+        .map_err(db)?;
+    let mut records: BTreeMap<String, Option<RecordRow>> = BTreeMap::new();
+    let mut found: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+    for id in insight_ids {
+        let refs: Vec<(String, String)> = stmt
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        for (record_id, entry_id) in refs {
+            if !records.contains_key(&record_id) {
+                records.insert(record_id.clone(), get_record(conn, &record_id)?);
+            }
+            let Some(Some(record)) = records.get(&record_id) else {
+                continue;
+            };
+            let s = &record.summary;
+            let hashes = entry_prompt_hashes(record, &entry_id);
+            let slot = found
+                .entry(s.session_id.clone())
+                .or_insert_with(|| Some(BTreeSet::new()));
+            match (slot.as_mut(), hashes.is_empty()) {
+                (Some(known), false) => {
+                    known.extend(hashes.iter().cloned());
+                }
+                _ => *slot = None,
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The pieces as a label keeps them, with the prompts behind them where known.
+fn labeled_pieces(
+    pieces: impl IntoIterator<Item = (String, String)>,
+    prompts: &BTreeMap<String, Option<BTreeSet<String>>>,
+) -> Vec<LabeledPiece> {
+    pieces
+        .into_iter()
+        .map(|(user_id, piece_key)| LabeledPiece {
+            intent_prompts: prompts
+                .get(&piece_key)
+                .cloned()
+                .flatten()
+                .filter(|p| !p.is_empty())
+                .map(|p| p.into_iter().collect()),
+            user_id,
+            piece_key,
+        })
+        .collect()
+}
+
 /// The entries of an insight in order of day, record and id, each with its record.
 fn insight_entries(conn: &Connection, insight_id: &str) -> Result<Vec<Entry>, StoreError> {
     let mut stmt = conn
@@ -477,8 +565,10 @@ fn with_sinks(conn: &Connection, rows: Vec<ProposalRow>) -> Result<Vec<Proposal>
                 .as_ref()
                 .is_some_and(|l| l.label == LabelValue::Bad);
             let mut proposal = row.proposal;
-            proposal.sink = (proposal.scope == "personal" && !bad && !superseded)
-                .then(|| PERSONAL_SINK.to_owned());
+            // A repository's change is written to the person's checkout of it; a handoff
+            // changes no file.
+            let writable = proposal.scope == "personal" || proposal.change_kind != "handoff";
+            proposal.sink = (writable && !bad && !superseded).then(|| PERSONAL_SINK.to_owned());
             proposal
         })
         .collect())
@@ -580,49 +670,72 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
     Ok(Some(summary))
 }
 
-fn quotes_without(quotes: &str, record_id: &str) -> Result<String, StoreError> {
-    let quotes: Vec<InsightQuote> = from_json(quotes)?;
-    to_json(
-        &quotes
-            .into_iter()
-            .filter(|q| q.record_id != record_id)
-            .collect::<Vec<_>>(),
+fn is_withdrawn(tx: &Transaction<'_>, piece_key: &str) -> Result<bool, StoreError> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM nocturne_tombstones WHERE user_id = ?1 AND piece_key = ?2)",
+        [OWNER, piece_key],
+        |r| r.get(0),
     )
+    .map_err(db)
 }
 
-/// Removes a record: its entries leave every insight (the schema cascades them), its quotes
-/// leave their insights, and insights left empty go. The caller writes the tombstone.
-fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
-    let touched: Vec<(String, String)> = {
+/// Takes the record's entries but `kept` out of every insight, with their quotes; an insight left
+/// with none goes.
+fn leave_insights(tx: &Transaction<'_>, record: &str, kept: &[&str]) -> Result<(), StoreError> {
+    let gone = "record_id = ?1 AND entry_id NOT IN (SELECT value FROM json_each(?2))";
+    let kept_json = to_json(&kept)?;
+    let touched: Vec<String> = {
         let mut stmt = tx
-            .prepare(
-                "SELECT DISTINCT i.id, i.quotes FROM nocturne_insights i JOIN nocturne_insight_entries e ON e.insight_id = i.id WHERE e.record_id = ?1",
-            )
+            .prepare(&format!(
+                "SELECT DISTINCT insight_id FROM nocturne_insight_entries WHERE {gone}"
+            ))
             .map_err(db)?;
-        stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+        stmt.query_map([record, &kept_json], |r| r.get(0))
             .map_err(db)?
             .collect::<Result<_, _>>()
             .map_err(db)?
     };
-    tx.execute("DELETE FROM nocturne_records WHERE id = ?1", [id])
-        .map_err(db)?;
-    for (insight, quotes) in touched {
+    tx.execute(
+        &format!("DELETE FROM nocturne_insight_entries WHERE {gone}"),
+        [record, &kept_json],
+    )
+    .map_err(db)?;
+    for insight in touched {
         tx.execute(
-            "UPDATE nocturne_insights SET quotes = ?2, no_change = NULL, updated_at = ?3 WHERE id = ?1",
-            params![insight, quotes_without(&quotes, id)?, now_iso()],
+            "UPDATE nocturne_insights SET no_change = NULL, updated_at = ?2 WHERE id = ?1",
+            [&insight, &now_iso()],
         )
         .map_err(db)?;
+        keep_linked(tx, &insight)?;
     }
+    Ok(())
+}
+
+/// Keeps only the insight's quotes of entries it has, and the insight only if it has any.
+fn keep_linked(tx: &Transaction<'_>, insight: &str) -> Result<(), StoreError> {
     tx.execute(
-        "DELETE FROM nocturne_insights WHERE NOT EXISTS (SELECT 1 FROM nocturne_insight_entries e WHERE e.insight_id = nocturne_insights.id)",
-        [],
+        "UPDATE nocturne_insights SET quotes = (
+           SELECT json_group_array(json(q.value)) FROM json_each(quotes) q WHERE EXISTS (
+             SELECT 1 FROM nocturne_insight_entries e WHERE e.insight_id = ?1
+               AND e.record_id = json_extract(q.value, '$.recordId') AND e.entry_id = json_extract(q.value, '$.entryId')))
+         WHERE id = ?1",
+        [insight],
+    )
+    .map_err(db)?;
+    tx.execute(
+        "DELETE FROM nocturne_insights WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM nocturne_insight_entries WHERE insight_id = ?1)",
+        [insight],
     )
     .map_err(db)?;
     Ok(())
 }
 
-fn ids(n: usize) -> Vec<String> {
-    (0..n).map(|_| new_id()).collect()
+/// Removes a record and its entries. The caller writes the tombstone.
+fn remove_record(tx: &Transaction<'_>, id: &str) -> Result<(), StoreError> {
+    leave_insights(tx, id, &[])?;
+    tx.execute("DELETE FROM nocturne_records WHERE id = ?1", [id])
+        .map_err(db)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -666,12 +779,14 @@ impl Store for SqliteStore {
     }
 
     fn end_run(&self, id: &str, end: &RunEnd) -> Result<Option<Run>, StoreError> {
-        let conn = self.conn();
+        let mut conn = self.conn();
+        let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
         let tokens = end.stage_tokens.as_ref().map(to_json).transpose()?;
-        conn.execute(
+        let ended = tx.execute(
             "UPDATE nocturne_runs SET status = ?2, error = ?3, sessions_succeeded = ?4, sessions_skipped = ?5, sessions_failed = ?6,
-               stage_tokens = COALESCE(?7, stage_tokens), cost_usd = COALESCE(?8, cost_usd), finished_at = ?9, updated_at = ?9
+               stage_tokens = COALESCE(?7, stage_tokens), cost_usd = COALESCE(?8, cost_usd), finished_at = ?9, updated_at = ?9,
+               state = COALESCE(?10, state)
              WHERE id = ?1 AND status IN ('queued', 'running')",
             params![
                 id,
@@ -682,10 +797,23 @@ impl Store for SqliteStore {
                 end.sessions_failed,
                 tokens,
                 end.cost_usd,
-                now
+                now,
+                end.seen
+                    .as_ref()
+                    .map(|seen| to_json(&json!({ "version": STATE_VERSION, "stage": "done", "seen": seen })))
+                    .transpose()?
             ],
         )
         .map_err(db)?;
+        if ended > 0 && end.seen.is_some() {
+            // The next run reads only the last one's.
+            tx.execute(
+                "UPDATE nocturne_runs SET state = NULL WHERE id <> ?1 AND state IS NOT NULL",
+                [id],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
         get_run(&conn, id)
     }
 
@@ -717,6 +845,84 @@ impl Store for SqliteStore {
         get_run(&self.conn(), id)
     }
 
+    fn discoveries(&self, run_id: &str) -> Result<Option<Discoveries>, StoreError> {
+        let conn = self.conn();
+        let Some(run) = get_run(&conn, run_id)? else {
+            return Ok(None);
+        };
+        let mut found = Discoveries::default();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project, day, problems FROM nocturne_records
+                 WHERE user_id = ?1 AND updated_at >= ?2 AND (?3 IS NULL OR updated_at <= ?3)
+                 ORDER BY updated_at, id",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map(params![OWNER, run.started_at, run.finished_at], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    json_col::<Vec<StoredProblem>>(r, 3)?,
+                ))
+            })
+            .map_err(db)?;
+        for row in rows {
+            let (record_id, project, day, problems) = row.map_err(db)?;
+            found
+                .problems
+                .extend(problems.into_iter().map(|p| FoundProblem {
+                    record_id: record_id.clone(),
+                    entry_id: p.id,
+                    what: p.what,
+                    project: project.clone(),
+                    day: day.clone(),
+                }));
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT i.id, i.what, i.kind,
+                   (SELECT COUNT(*) FROM nocturne_insight_entries e WHERE e.insight_id = i.id)
+                 FROM nocturne_insights i WHERE i.updated_run_id = ?1
+                 ORDER BY i.created_at, i.rowid",
+            )
+            .map_err(db)?;
+        found.insights = stmt
+            .query_map([run_id], |r| {
+                Ok(FoundInsight {
+                    id: r.get(0)?,
+                    what: r.get(1)?,
+                    kind: r.get(2)?,
+                    entries: r.get(3)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, change_kind, scope, target, body FROM nocturne_proposals
+                 WHERE run_id = ?1 ORDER BY created_at, rowid",
+            )
+            .map_err(db)?;
+        found.proposals = stmt
+            .query_map([run_id], |r| {
+                let body: Value = json_col(r, 4)?;
+                Ok(FoundProposal {
+                    id: r.get(0)?,
+                    change_kind: r.get(1)?,
+                    scope: r.get(2)?,
+                    target: r.get(3)?,
+                    rationale: body["rationale"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        Ok(Some(found))
+    }
+
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
         let conn = self.conn();
         let mut stmt = conn
@@ -728,20 +934,34 @@ impl Store for SqliteStore {
             .map_err(db)
     }
 
-    fn populated_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
+    fn mined_pieces(&self) -> Result<BTreeMap<String, MinedPiece>, StoreError> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT session_id FROM nocturne_records WHERE user_id = ?1 AND (json_array_length(tasks) > 0 OR json_array_length(problems) > 0)",
+                "SELECT session_id, id, miner_state, tasks, problems FROM nocturne_records WHERE user_id = ?1",
             )
             .map_err(db)?;
-        stmt.query_map([OWNER], |r| r.get(0))
-            .map_err(db)?
-            .collect::<Result<_, _>>()
-            .map_err(db)
+        stmt.query_map([OWNER], |r| {
+            let (record, checkpoint) = match json_col::<Option<MinerState>>(r, 2)? {
+                Some(state) => (state.record, Some(state.checkpoint)),
+                None => (
+                    run::stored_record(&json_col::<Vec<_>>(r, 3)?, &json_col::<Vec<_>>(r, 4)?),
+                    None,
+                ),
+            };
+            let piece = MinedPiece {
+                record_id: r.get(1)?,
+                record,
+                checkpoint,
+            };
+            Ok((r.get(0)?, piece))
+        })
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)
     }
 
-    fn withdraw_piece(&self, piece_key: &str, reason: &str) -> Result<(), StoreError> {
+    fn withdraw_piece(&self, piece_key: &str, reason: Option<&str>) -> Result<(), StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let mined: Option<String> = tx
@@ -755,11 +975,13 @@ impl Store for SqliteStore {
         if let Some(id) = mined {
             remove_record(&tx, &id)?;
         }
-        tx.execute(
-            "INSERT OR IGNORE INTO nocturne_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
-            params![OWNER, piece_key, reason, now_iso()],
-        )
-        .map_err(db)?;
+        if let Some(reason) = reason {
+            tx.execute(
+                "INSERT OR IGNORE INTO nocturne_tombstones (user_id, piece_key, reason, direct, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
+                params![OWNER, piece_key, reason, now_iso()],
+            )
+            .map_err(db)?;
+        }
         tx.commit().map_err(db)?;
         Ok(())
     }
@@ -770,14 +992,17 @@ impl Store for SqliteStore {
         let now = now_iso();
         let mut out = Vec::with_capacity(records.len());
         for r in records {
+            if is_withdrawn(&tx, &r.session_id)? {
+                continue;
+            }
             let id: String = tx
                 .query_row(
-                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)
+                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage, miner_state)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
                      ON CONFLICT (user_id, session_id) DO UPDATE SET repo = excluded.repo, project = excluded.project, day = excluded.day,
                        title = excluded.title, prompts_reviewed = excluded.prompts_reviewed, miner_version = excluded.miner_version,
                        tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at,
-                       triage = excluded.triage
+                       triage = excluded.triage, miner_state = excluded.miner_state
                      RETURNING id",
                     params![
                         new_id(),
@@ -793,43 +1018,182 @@ impl Store for SqliteStore {
                         to_json(&r.problems)?,
                         r.friction,
                         now,
-                        r.triage.as_ref().map(to_json).transpose()?
+                        r.triage.as_ref().map(to_json).transpose()?,
+                        to_json(&r.miner_state)?
                     ],
                     |row| row.get(0),
                 )
                 .map_err(db)?;
+            let entries = r.tasks.iter().map(|t| &t.id);
+            let entries = entries.chain(r.problems.iter().map(|p| &p.id));
+            leave_insights(&tx, &id, &entries.map(String::as_str).collect::<Vec<_>>())?;
             out.push(id);
         }
         tx.commit().map_err(db)?;
         Ok(out)
     }
 
-    fn put_insights(
-        &self,
-        run_id: &str,
-        insights: &[NewInsight],
-    ) -> Result<Vec<String>, StoreError> {
+    fn grouper_history(&self) -> Result<GrouperHistory, StoreError> {
+        let conn = self.conn();
+        let mut links: BTreeMap<String, Vec<run::LinkRow>> = BTreeMap::new();
+        let mut read = conn
+            .prepare("SELECT insight_id, record_id, entry_id FROM nocturne_insight_entries ORDER BY rowid")
+            .map_err(db)?;
+        let rows = read
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(db)?;
+        for row in rows {
+            let (insight, record_id, entry_id) = row.map_err(db)?;
+            links.entry(insight).or_default().push(run::LinkRow {
+                record_id,
+                entry_id,
+            });
+        }
+        let mut read = conn
+            .prepare("SELECT id, what, kind, description, quotes FROM nocturne_insights ORDER BY created_at, id")
+            .map_err(db)?;
+        let stored = read
+            .query_map([], |r| {
+                let id: String = r.get(0)?;
+                Ok(run::InsightRow {
+                    entries: links.remove(&id).unwrap_or_default(),
+                    id: InsightId(id),
+                    what: r.get(1)?,
+                    kind: match r.get::<_, String>(2)?.as_str() {
+                        "chore" => InsightKind::Chore,
+                        _ => InsightKind::Problem,
+                    },
+                    description: r.get(3)?,
+                    quotes: json_col(r, 4)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        let mut read = conn
+            .prepare(
+                "SELECT id, repo, day FROM nocturne_records
+                 WHERE id IN (SELECT record_id FROM nocturne_insight_entries)",
+            )
+            .map_err(db)?;
+        let places = read
+            .query_map([], |r| {
+                Ok(run::Place {
+                    id: r.get(0)?,
+                    canonical_repo: repo_of(&r.get::<_, String>(1)?),
+                    day: r.get(2)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db)?;
+        let seen: Option<String> = conn
+            .query_row(
+                "SELECT state FROM nocturne_runs WHERE status = 'done' AND state IS NOT NULL
+                 ORDER BY finished_at DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        Ok(GrouperHistory {
+            stored,
+            places,
+            seen: match seen.as_deref().map(from_json::<Value>).transpose()? {
+                Some(mut state) => serde_json::from_value(state["seen"].take()).map_err(corrupt)?,
+                None => Vec::new(),
+            },
+        })
+    }
+
+    fn run_records(&self, ids: &[String]) -> Result<Vec<run::RecordRow>, StoreError> {
+        let conn = self.conn();
+        let mut read = conn
+            .prepare("SELECT id, session_id, repo, day, tasks, problems, updated_at FROM nocturne_records WHERE id = ?1")
+            .map_err(db)?;
+        let mut records = Vec::new();
+        for id in ids {
+            let found = read
+                .query_row([id], |r| {
+                    let repo: String = r.get(2)?;
+                    Ok(run::RecordRow {
+                        id: r.get(0)?,
+                        user_id: OWNER.to_owned(),
+                        session_id: r.get(1)?,
+                        // The core reads a remote, never a canonical name.
+                        repo: match repo_of(&repo) {
+                            Some(repo) => format!("https://{}", repo.as_str()),
+                            None => repo,
+                        },
+                        day: r.get(3)?,
+                        tasks: json_col(r, 4)?,
+                        problems: json_col(r, 5)?,
+                        version: r.get(6)?,
+                    })
+                })
+                .optional()
+                .map_err(db)?;
+            records.extend(found);
+        }
+        Ok(records)
+    }
+
+    fn put_insights(&self, run_id: &str, insights: &[NewInsight]) -> Result<(), StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        let out = ids(insights.len());
-        for (id, i) in out.iter().zip(insights) {
-            tx.execute(
-                "INSERT INTO nocturne_insights (id, what, kind, description, quotes, created_run_id, updated_run_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)",
-                params![id, i.what, i.kind, i.description, to_json(&i.quotes)?, run_id, now],
-            )
-            .map_err(db)?;
-            for e in &i.entries {
+        let untouched = |i: &&NewInsight| i.existing && !i.revised && i.entries.is_empty();
+        for i in insights.iter().filter(|i| !untouched(i)) {
+            let kept = i.existing
+                && tx
+                    .query_row(
+                        "SELECT 1 FROM nocturne_insights WHERE id = ?1",
+                        [&i.id],
+                        |_| Ok(()),
+                    )
+                    .optional()
+                    .map_err(db)?
+                    .is_some();
+            if i.existing && !kept {
+                // Its evidence was withdrawn while the run went on, and its text goes with it.
+                continue;
+            }
+            if !kept {
                 tx.execute(
-                    "INSERT OR IGNORE INTO nocturne_insight_entries (insight_id, record_id, entry_id, added_run_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![id, e.record_id, e.entry_id, run_id, now],
+                    "INSERT INTO nocturne_insights (id, what, kind, description, quotes, created_run_id, updated_run_id, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7)",
+                    params![i.id, i.what, i.kind, i.description, to_json(&i.quotes)?, run_id, now],
+                )
+                .map_err(db)?;
+            } else if i.revised {
+                tx.execute(
+                    "UPDATE nocturne_insights SET description = ?2, quotes = ?3, updated_run_id = ?4, updated_at = ?5 WHERE id = ?1",
+                    params![i.id, i.description, to_json(&i.quotes)?, run_id, now],
+                )
+                .map_err(db)?;
+            }
+            let mut added = 0;
+            for e in &i.entries {
+                added += tx
+                    .execute(
+                        "INSERT OR IGNORE INTO nocturne_insight_entries (insight_id, record_id, entry_id, added_run_id, created_at)
+                         SELECT ?1, id, ?3, ?4, ?5 FROM nocturne_records WHERE id = ?2",
+                        params![i.id, e.record_id, e.entry_id, run_id, now],
+                    )
+                    .map_err(db)?;
+            }
+            // A run reads its evidence before it asks: what was withdrawn since does not come back.
+            keep_linked(&tx, &i.id)?;
+            // An earlier insight that gains an entry is the run's too, and loses its no-change.
+            if kept && added > 0 {
+                tx.execute(
+                    "UPDATE nocturne_insights SET no_change = NULL, updated_run_id = ?2, updated_at = ?3 WHERE id = ?1",
+                    params![i.id, run_id, now],
                 )
                 .map_err(db)?;
             }
         }
-        tx.commit().map_err(db)?;
-        Ok(out)
+        tx.commit().map_err(db)
     }
 
     fn open_trajectory(&self, run_id: &str, scope_key: &str) -> Result<String, StoreError> {
@@ -900,43 +1264,57 @@ impl Store for SqliteStore {
         Ok(())
     }
 
-    fn put_proposals(
-        &self,
-        run_id: &str,
-        proposals: &[NewProposal],
-    ) -> Result<Vec<String>, StoreError> {
+    fn put_proposals(&self, run_id: &str, proposals: &[Change]) -> Result<Vec<String>, StoreError> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        let out = ids(proposals.len());
-        for (id, p) in out.iter().zip(proposals) {
+        let mut out = Vec::new();
+        'proposals: for p in proposals {
+            for c in &p.citations {
+                if is_withdrawn(&tx, &c.piece_key)? {
+                    continue 'proposals;
+                }
+            }
+            let mut insights = Vec::new();
+            for InsightId(insight) in &p.insight_ids {
+                // It has a change now, if it still is there.
+                let sql = "UPDATE nocturne_insights SET no_change = NULL WHERE id = ?1";
+                if tx.execute(sql, [insight]).map_err(db)? > 0 {
+                    insights.push(insight);
+                }
+            }
+            if insights.is_empty() {
+                continue;
+            }
+            let id = new_id();
             tx.execute(
                 "INSERT INTO nocturne_proposals (id, run_id, change_kind, scope, repo, target, body, sessions_n, sessions_m, citations, fingerprint, intent_key, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
                 params![
                     id,
                     run_id,
-                    p.change_kind,
-                    p.scope,
-                    p.repo,
+                    name_of(&p.change_kind),
+                    name_of(&p.scope),
+                    p.repo.as_ref().map(CanonicalRepo::as_str),
                     p.target,
                     to_json(&p.body)?,
-                    p.sessions_n,
-                    p.sessions_m,
+                    p.sessions_n as i64,
+                    p.sessions_m as i64,
                     to_json(&p.citations)?,
-                    p.fingerprint,
-                    p.intent_key,
+                    p.fingerprint.0,
+                    p.intent_key.0,
                     now
                 ],
             )
             .map_err(db)?;
-            for insight in &p.insight_ids {
+            for insight in insights {
                 tx.execute(
                     "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
                     params![id, insight, now],
                 )
                 .map_err(db)?;
             }
+            out.push(id);
         }
         tx.commit().map_err(db)?;
         Ok(out)
@@ -950,6 +1328,26 @@ impl Store for SqliteStore {
             )
             .map_err(db)?;
         Ok(())
+    }
+
+    fn has_pending_handoff(&self, intent_key: &str) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (
+            SELECT 1 FROM nocturne_proposals p
+            WHERE p.change_kind = 'handoff' AND p.scope = 'personal' AND p.intent_key = ?1
+              AND NOT EXISTS (
+                SELECT 1 FROM nocturne_labels l
+                WHERE l.target_type = 'proposal' AND l.target_id = p.id))";
+        self.conn()
+            .query_row(sql, [intent_key], |r| r.get(0))
+            .map_err(db)
+    }
+
+    fn has_fingerprint(&self, scope: &str, fingerprint: &str) -> Result<bool, StoreError> {
+        let sql = "SELECT EXISTS (
+            SELECT 1 FROM nocturne_proposals WHERE scope = ?1 AND fingerprint = ?2)";
+        self.conn()
+            .query_row(sql, [scope, fingerprint], |r| r.get(0))
+            .map_err(db)
     }
 
     fn records(&self, page: Page) -> Result<Paged<RecordSummary>, StoreError> {
@@ -1123,9 +1521,10 @@ impl Store for SqliteStore {
         let rows = match run_id {
             Some(id) => proposal_rows(&conn, "WHERE p.run_id = ?1", &[&id])?,
             None => {
-                let last_done: Option<i64> = conn
+                let last: Option<i64> = conn
                     .query_row(
-                        "SELECT MAX(seq) FROM nocturne_runs WHERE status = 'done'",
+                        "SELECT MAX(seq) FROM nocturne_runs r WHERE status = 'done'
+                            OR EXISTS (SELECT 1 FROM nocturne_proposals p WHERE p.run_id = r.id)",
                         [],
                         |r| r.get(0),
                     )
@@ -1133,10 +1532,9 @@ impl Store for SqliteStore {
                 let newest = newest_by_intent(&conn)?;
                 proposal_rows(&conn, "", &[])?
                     .into_iter()
-                    .filter(|row| match last_done {
-                        Some(seq) if row.seq == seq => true,
-                        Some(seq) if row.seq > seq => false,
-                        _ => row.proposal.label.is_none() && !superseded(row, &newest),
+                    .filter(|row| {
+                        let unsettled = row.proposal.label.is_none() && !superseded(row, &newest);
+                        Some(row.seq) == last || unsettled
                     })
                     .collect()
             }
@@ -1288,8 +1686,8 @@ impl Store for SqliteStore {
         feedback: &str,
     ) -> Result<LabelWithTarget, StoreError> {
         let conn = self.conn();
-        // What it cites when labeled, as the cloud keeps it.
-        let (repo, pieces): (Option<String>, Value) = match target {
+        // What it cites when labeled, and the prompts behind it, as the cloud keeps them.
+        let (repo, pieces): (Option<String>, Vec<LabeledPiece>) = match target {
             LabelTarget::Proposal => {
                 let row: Option<(Option<String>, String)> = conn
                     .query_row(
@@ -1301,23 +1699,33 @@ impl Store for SqliteStore {
                     .map_err(db)?;
                 let (repo, citations) = row.ok_or(StoreError::NotFound)?;
                 let citations: Vec<Citation> = from_json(&citations)?;
-                let pieces = citations
-                    .iter()
-                    .map(|c| json!({"userId": c.user_id, "pieceKey": c.piece_key}))
-                    .collect();
-                (repo, Value::Array(pieces))
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT insight_id FROM nocturne_proposal_insights WHERE proposal_id = ?1",
+                    )
+                    .map_err(db)?;
+                let insights: Vec<String> = stmt
+                    .query_map([target_id], |r| r.get(0))
+                    .map_err(db)?
+                    .collect::<Result<_, _>>()
+                    .map_err(db)?;
+                let prompts = intent_prompts_by_piece(&conn, &insights)?;
+                let pieces = citations.into_iter().map(|c| (c.user_id, c.piece_key));
+                (repo, labeled_pieces(pieces, &prompts))
             }
             LabelTarget::Insight => {
-                let summary = insight_summary(&conn, target_id)?.ok_or(StoreError::NotFound)?;
-                let pieces: BTreeSet<String> = insight_entries(&conn, target_id)?
-                    .into_iter()
-                    .map(|e| e.session_id)
-                    .collect();
-                let pieces = pieces
-                    .into_iter()
-                    .map(|p| json!({"userId": OWNER, "pieceKey": p}))
-                    .collect();
-                (summary.repo, Value::Array(pieces))
+                insight_summary(&conn, target_id)?.ok_or(StoreError::NotFound)?;
+                let entries = insight_entries(&conn, target_id)?;
+                // The one repository every entry's record is of, as the cloud's `insightRepo`.
+                let repos: BTreeSet<&str> = entries.iter().map(|e| e.repo.as_str()).collect();
+                let repo = match repos.into_iter().collect::<Vec<_>>().as_slice() {
+                    [one] => repo_of(one).map(|r| r.as_str().to_owned()),
+                    _ => None,
+                };
+                let pieces: BTreeSet<String> = entries.into_iter().map(|e| e.session_id).collect();
+                let prompts = intent_prompts_by_piece(&conn, &[target_id.to_owned()])?;
+                let pieces = pieces.into_iter().map(|p| (OWNER.to_owned(), p));
+                (repo, labeled_pieces(pieces, &prompts))
             }
         };
         let value = match label {
@@ -1388,6 +1796,114 @@ impl Store for SqliteStore {
             )
             .map_err(db)?;
         Ok(())
+    }
+
+    fn corpus_window(&self, since: Day) -> Result<Vec<CorpusPiece>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT user_id, session_id, day, repo, friction,
+                        (SELECT json_group_array(coalesce(json_extract(e.value, '$.skill'), ''))
+                           FROM (SELECT value FROM json_each(tasks)
+                                 UNION ALL SELECT value FROM json_each(problems)) e)
+                 FROM nocturne_records WHERE day >= ?1",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map([since.to_string()], |r| {
+                Ok(json!({
+                    "userId": r.get::<_, String>(0)?,
+                    "pieceKey": r.get::<_, String>(1)?,
+                    "day": r.get::<_, String>(2)?,
+                    "canonicalRepo": repo_of(&r.get::<_, String>(3)?),
+                    "skipped": false,
+                    "friction": r.get::<_, i64>(4)?,
+                    "skills": json_col::<Value>(r, 5)?,
+                }))
+            })
+            .map_err(db)?;
+        rows.map(|row| serde_json::from_value(row.map_err(db)?).map_err(corrupt))
+            .collect()
+    }
+
+    fn bad_labels(&self) -> Result<Vec<feedback::Label>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT l.target_type, l.target_id, l.feedback, l.canonical_repo, l.pieces,
+                        p.change_kind, p.target, p.scope, p.intent_key, p.fingerprint,
+                        (SELECT json_group_array(json_extract(f.value, '$.path'))
+                           FROM json_each(coalesce(json_extract(p.body, '$.additional_files'), '[]')) f),
+                        i.what
+                 FROM nocturne_labels l
+                 LEFT JOIN nocturne_proposals p ON l.target_type = 'proposal' AND p.id = l.target_id
+                 LEFT JOIN nocturne_insights i ON l.target_type = 'insight' AND i.id = l.target_id
+                 WHERE l.label = 'bad'
+                 ORDER BY l.updated_at DESC, l.id DESC",
+            )
+            .map_err(db)?;
+        let text = |r: &rusqlite::Row<'_>, k: usize| r.get::<_, Option<String>>(k);
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(json!({
+                    "targetType": text(r, 0)?,
+                    "targetId": text(r, 1)?,
+                    "feedback": text(r, 2)?,
+                    "canonicalRepo": text(r, 3)?,
+                    "pieces": json_col::<Value>(r, 4)?,
+                    "changeKind": text(r, 5)?,
+                    "target": text(r, 6)?,
+                    "scope": text(r, 7)?,
+                    "intentKey": text(r, 8)?,
+                    "fingerprint": text(r, 9)?,
+                    "additionalTargets": json_col::<Value>(r, 10)?,
+                    "insightWhat": text(r, 11)?,
+                    // A local run is never resumed, so nothing rechecks them.
+                    "recordIds": [],
+                }))
+            })
+            .map_err(db)?;
+        rows.map(|row| {
+            let mut label: feedback::Label =
+                serde_json::from_value(row.map_err(db)?).map_err(corrupt)?;
+            for piece in &mut label.pieces {
+                // Older labels kept each hash as `<user>:<hash>`.
+                let own = format!("{}:", piece.user_id);
+                for hash in piece.intent_prompts.iter_mut().flatten() {
+                    if let Some(bare) = hash.strip_prefix(&own) {
+                        *hash = bare.to_owned();
+                    }
+                }
+            }
+            Ok(label)
+        })
+        .collect()
+    }
+
+    fn landed(&self) -> Result<Vec<LandedApply>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT p.change_kind, p.scope, p.repo, json_extract(p.body, '$.to.path'),
+                        coalesce(json_extract(p.body, '$.rationale'), ''), a.updated_at
+                 FROM nocturne_applies a JOIN nocturne_proposals p ON p.id = a.proposal_id
+                 WHERE a.state = 'done'
+                 ORDER BY a.updated_at DESC, p.id",
+            )
+            .map_err(db)?;
+        stmt.query_map([], |r| {
+            Ok(LandedApply {
+                change_kind: r.get(0)?,
+                scope: r.get(1)?,
+                repo: r.get(2)?,
+                path: r.get(3)?,
+                rationale: r.get(4)?,
+                applied_at: r.get(5)?,
+            })
+        })
+        .map_err(db)?
+        .collect::<Result<_, _>>()
+        .map_err(db)
     }
 
     fn settings(&self) -> Result<StoredSettings, StoreError> {

@@ -22,6 +22,9 @@ use crate::bridge::wait::wait_until;
 use crate::layout;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How long a look at the lock of the tray icon may hold it, with room to
+/// spare.
+const LOOK_WAIT: Duration = Duration::from_millis(300);
 
 /// The lock of the tray icon that runs.
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
@@ -39,16 +42,25 @@ impl TrayLock {
         let lock_path = layout::tray_lock_path(home);
         make_folder(&layout::tray_dir(home))?;
         let file = open_lock_file(&lock_path, true)?;
-        let taken = wait_until(wait, POLL_INTERVAL, || match file.try_lock() {
-            Ok(()) => Ok(Some(())),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
+        // A look at the lock ([`is_running`]) holds it shared for a
+        // moment: a start that does not wait still tries for that long.
+        let taken = wait_until(wait.max(LOOK_WAIT), POLL_INTERVAL, || {
+            match file.try_lock() {
+                Ok(()) => Ok(Some(())),
+                Err(TryLockError::WouldBlock) => Ok(None),
+                Err(TryLockError::Error(error)) => Err(error),
+            }
         })?;
         if taken.is_none() {
             return Ok(None);
         }
         // In one step: a reader never sees a half-written id.
         crate::bridge::files::replace_file(&layout::tray_pid_path(home), |temporary| {
+            fs::write(temporary, std::process::id().to_string())
+        })?;
+        // This tray icon leaves the Nocturne proposals to an agent with the
+        // local API ([`watches_nocturne_itself`]).
+        crate::bridge::files::replace_file(&layout::tray_follows_agent_path(home), |temporary| {
             fs::write(temporary, std::process::id().to_string())
         })?;
         // The program as it is now, before a setup can replace its file.
@@ -73,14 +85,10 @@ impl TrayLock {
 /// The program that this tray icon runs, as it was at its start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunningProgram {
-    /// Its SHA-256, as the programs of `~/.archestra/bin` have it. On macOS
-    /// the tray icon runs the copy in its app, which is signed again for
-    /// this computer: that changes the bytes of the copy, so the stamp of
-    /// the app names the program ([`super::launcher::program_stamp`]).
-    /// `None`: not known.
+    /// The SHA-256 of its file. `None`: not known.
     pub sha256: Option<String>,
     /// It is the installed program: the one in `~/.archestra/bin`, or the
-    /// copy in the app of this user. Only that one starts again from a new
+    /// program of the app of this user, which is that file. Only that one starts again from a new
     /// program by itself. A build of a developer never does, as
     /// `archestra` in the background does not ([`crate::background`]).
     pub installed: bool,
@@ -108,17 +116,14 @@ pub fn started() -> Option<&'static RunningProgram> {
 /// the SHA-256 of its file.
 fn running_of(program: Option<&Path>, home: &Path, own: Option<&str>) -> RunningProgram {
     let resolved = |path: &Path| fs::canonicalize(path).ok();
+    // The program of the macOS app of this user is the installed one.
     #[cfg(any(target_os = "macos", test))]
     if let Some(app) = program.and_then(super::launcher::app_of_program) {
-        let stamp = fs::read_to_string(super::launcher::program_stamp(app))
-            .ok()
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if stamp.is_some() {
-            let app = resolved(app);
+        let app = resolved(app);
+        if app.is_some() && app == resolved(&super::launcher::app_path(home)) {
             return RunningProgram {
-                installed: app.is_some() && app == resolved(&super::launcher::app_path(home)),
-                sha256: stamp,
+                installed: true,
+                sha256: own.map(str::to_owned),
             };
         }
     }
@@ -211,8 +216,16 @@ pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) 
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|at| std::time::SystemTime::now().duration_since(at).ok());
-    if !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS) {
+    // Once in this process, a start that the app makes sure of goes first:
+    // a start that fails then waits for the schedule as any other.
+    static UNSCHEDULED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let unscheduled =
+        !UNSCHEDULED.load(std::sync::atomic::Ordering::SeqCst) && app_runs_the_installed(home);
+    if !unscheduled && !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS) {
         return false;
+    }
+    if unscheduled {
+        UNSCHEDULED.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     // With no record, a start that keeps the old program would come again
     // at each check: no start then.
@@ -228,6 +241,36 @@ pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) 
     }
     tracing::info!("another program is installed: the tray icon starts again from it");
     true
+}
+
+/// The tray icon runs from the app of this user, and that app's program is
+/// now the installed file ([`super::launcher`] linked it again): a start
+/// again brings the installed program for sure, so it waits for no
+/// schedule. An older program's start of the tray icon after an update
+/// copied the program into the app and signed it ad hoc: until this start,
+/// the tray icon is not signed by the team and cannot read the Keychain.
+fn app_runs_the_installed(home: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let app = super::launcher::app_path(home);
+        let from_the_app = std::env::current_exe()
+            .ok()
+            .and_then(|program| {
+                super::launcher::app_of_program(&program).map(|app| fs::canonicalize(app).ok())
+            })
+            .flatten();
+        from_the_app.is_some()
+            && from_the_app == fs::canonicalize(&app).ok()
+            && crate::connect::install::same_file(
+                &super::launcher::app_program(&app),
+                &layout::program_path(home),
+            )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = home;
+        false
+    }
 }
 
 /// The tray icon that runs is of another program than `to_start`, the one
@@ -250,6 +293,28 @@ fn outdated(running: Option<&str>, to_start: Option<&str>) -> bool {
     }
 }
 
+/// A tray icon runs that waits for the Nocturne proposals with a watch of
+/// its own next to any agent: one of a program from before the local API
+/// of the agent, until it starts again from this program. A tray icon of
+/// this program writes its process id to `tray.follows-agent` too: it
+/// starts no watch while an agent answers.
+pub fn watches_nocturne_itself(home: &Path) -> bool {
+    let id = |path: PathBuf| {
+        fs::read_to_string(path)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    };
+    let last = id(layout::tray_pid_path(home));
+    // The tray icon that runs, or ran last, is of this program: no look at
+    // the lock, which holds it for a moment.
+    if last.is_some() && last == id(layout::tray_follows_agent_path(home)) {
+        return false;
+    }
+    // Another one, or one that starts just now and wrote no id yet: it
+    // counts while it runs.
+    is_running(home).unwrap_or(false)
+}
+
 /// The folder of the tray icon, private to the user: the socket of the
 /// hand-over is in it.
 pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
@@ -265,14 +330,17 @@ pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)
 }
 
-/// `true` while a tray icon holds the lock.
+/// `true` while a tray icon holds the lock. The look takes the lock shared
+/// for a moment: another look at that moment still sees that none runs,
+/// and a tray icon that starts tries for a moment
+/// ([`TrayLock::acquire`]).
 pub fn is_running(home: &Path) -> io::Result<bool> {
     let file = match open_lock_file(&layout::tray_lock_path(home), false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    match file.try_lock() {
+    match file.try_lock_shared() {
         // Nobody holds it. Dropping the file frees it again.
         Ok(()) => Ok(false),
         Err(TryLockError::WouldBlock) => Ok(true),
@@ -300,7 +368,7 @@ pub fn stop(home: &Path, timeout: Duration) -> io::Result<bool> {
         && is_running(home)?
     {
         tracing::warn!(pid, "the tray icon did not end in time; terminating it");
-        crate::bridge::instance::terminate(pid)?;
+        crate::agent::instance::terminate(pid)?;
         if wait_until_stopped(home, timeout)? {
             return Ok(true);
         }
@@ -330,6 +398,26 @@ fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tray icon of this program says that it leaves the Nocturne
+    /// proposals to the agent; one of a program from before it does not,
+    /// and none that runs has no watch.
+    #[test]
+    fn a_tray_icon_from_before_the_local_api_watches_nocturne_itself() {
+        let home = tempfile::tempdir().expect("home");
+        assert!(!watches_nocturne_itself(home.path()), "no tray icon runs");
+
+        let _lock = TrayLock::acquire(home.path(), Duration::ZERO)
+            .expect("acquire")
+            .expect("free");
+        assert!(!watches_nocturne_itself(home.path()), "of this program");
+
+        // What a tray icon of this program left, and an older one runs now.
+        fs::write(layout::tray_follows_agent_path(home.path()), "1").expect("write");
+        assert!(watches_nocturne_itself(home.path()));
+        fs::remove_file(layout::tray_follows_agent_path(home.path())).expect("remove");
+        assert!(watches_nocturne_itself(home.path()));
+    }
 
     #[test]
     fn one_tray_icon_for_each_user() {
@@ -444,24 +532,20 @@ mod tests {
         assert!(is_outdated(home, &installed));
     }
 
-    /// On macOS the tray icon runs the copy in its app, which its new
-    /// signature changed: the stamp of the app names the program. A build
-    /// of a developer is not the installed program.
+    /// On macOS the tray icon runs the program of its app, which is the
+    /// installed one. A build of a developer is not the installed program.
     #[test]
-    fn the_running_program_is_the_one_the_app_copies_or_the_installed_one() {
+    fn the_running_program_is_the_one_of_the_app_or_the_installed_one() {
         let home = tempfile::tempdir().expect("home");
         let home = home.path();
         let app = super::super::launcher::app_path(home);
         let in_app = super::super::launcher::app_program(&app);
         fs::create_dir_all(in_app.parent().expect("MacOS")).expect("app");
-        fs::write(&in_app, b"the copy, signed again").expect("program");
-        let stamp = super::super::launcher::program_stamp(&app);
-        fs::create_dir_all(stamp.parent().expect("Resources")).expect("app");
-        fs::write(&stamp, "aa\n").expect("stamp");
+        fs::write(&in_app, b"the program").expect("program");
         assert_eq!(
             running_of(Some(&in_app), home, Some("bb")),
             RunningProgram {
-                sha256: Some("aa".to_owned()),
+                sha256: Some("bb".to_owned()),
                 installed: true,
             }
         );

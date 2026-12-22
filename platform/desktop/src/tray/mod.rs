@@ -3,7 +3,10 @@
 //! menu that connects the apps, switches the context, and starts and stops
 //! the MCP bridge. It holds no tunnel: the MCP bridge stays its own process
 //! in the background, and quitting the tray icon leaves it and every app as
-//! they are.
+//! they are. It does not update the program either: `archestra` in the
+//! background does ([`crate::background`]), and the tray icon keeps it
+//! running and starts again from each program it installs
+//! ([`follow_updates`]).
 //!
 //! - [`model`]: what the menu shows, built from plain data.
 //! - [`snapshot`]: that data, read from this computer.
@@ -15,7 +18,6 @@
 //! - [`status`]: the window of a run: its steps, from the events of the run.
 //! - [`login`]: takes it out of the start at login of older programs.
 //! - [`look`]: light, dark or high contrast, and the sizes at a scale.
-//! - [`brand`]: the name and the icon of the current deployment.
 //! - `app_icons`: the logos of the apps, for their lines of the menu.
 //! - `windows`: the drawing on Windows.
 //! - `linux`: the drawing on Linux: a StatusNotifierItem on the session bus,
@@ -32,7 +34,6 @@ mod app_icons;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod badge;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-pub mod brand;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod child;
 #[cfg(any(target_os = "linux", test))]
@@ -61,6 +62,11 @@ mod sessions_watch;
 pub mod snapshot;
 pub mod status;
 mod terminal;
+// The record of the menu is taken on macOS, where the tests against an
+// Archestra that runs drive the tray icon.
+#[cfg(feature = "dev-commands")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod trace;
 #[cfg(windows)]
 mod windows;
 
@@ -131,10 +137,6 @@ pub fn run(args: TrayArgs) -> ExitCode {
             return ExitCode::FAILURE;
         };
         if args.foreground {
-            // The tray icon is another program than `archestra` for the
-            // Keychain of macOS, which would ask the person for their
-            // password: it reads no secret. What needs one runs `archestra`.
-            crate::grant::secrets::forbid_in_this_process();
             #[cfg(windows)]
             return windows::run(&home, args);
             #[cfg(target_os = "linux")]
@@ -149,7 +151,7 @@ pub fn run(args: TrayArgs) -> ExitCode {
         }
         match start(&home, args.after_setup) {
             Ok(()) => {
-                println!("{} is in {PLACE}.", product(&home));
+                println!("{} is in {PLACE}.", model::PRODUCT);
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -248,7 +250,9 @@ fn spawn_tray(
     {
         launcher::ensure(home);
         let app = launcher::app_path(home);
-        if launcher::app_program(&app).is_file() {
+        // Only an app that runs the installed program: one that an older
+        // program left with another stays closed.
+        if launcher::app_runs_the_installed(home) {
             // A new instance (`-n`) in the background (`-g`): the app that
             // asks is the downloaded one, which has the same identifier.
             let child = std::process::Command::new("/usr/bin/open")
@@ -264,7 +268,7 @@ fn spawn_tray(
             return Ok((child, true));
         }
     }
-    let child = crate::bridge::autostart::spawn_detached(&program_to_start(home), arguments)?;
+    let child = crate::agent::autostart::spawn_detached(&program_to_start(home), arguments)?;
     Ok((child, false))
 }
 
@@ -295,20 +299,18 @@ pub fn start_in_background(home: &Path, after_setup: bool) -> bool {
 /// log. On macOS an alert.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn tell(home: &Path, text: &str) {
-    // The text is the one of the commands: in the dialog it names the
-    // product of the current deployment, as every text of the tray icon.
-    let product = product(home);
-    let text = model::branded(text, &product);
     #[cfg(windows)]
     {
-        // The dialog has the icon of the current deployment.
-        brand::follow(home);
-        windows::tell(&product, &text);
+        let _ = home;
+        windows::tell(text);
     }
     #[cfg(target_os = "linux")]
-    linux::tell(home, &product, &text);
+    linux::tell(home, text);
     #[cfg(target_os = "macos")]
-    macos::tell(&product, &text);
+    {
+        let _ = home;
+        macos::tell(text);
+    }
 }
 
 /// A link that the OS gave a run with no terminal, where no tray icon took
@@ -336,6 +338,13 @@ pub fn follow_without_terminal(home: &Path, link: &str) -> bool {
         let _ = (home, link);
         false
     }
+}
+
+/// A tray icon runs that waits for the Nocturne proposals with a watch of
+/// its own next to any agent ([`instance::watches_nocturne_itself`]): one
+/// of a program from before the local API of the agent.
+pub(crate) fn watches_nocturne_itself(home: &Path) -> bool {
+    instance::watches_nocturne_itself(home)
 }
 
 /// Hands a link to the tray icon that runs. `false`: none runs, or it did
@@ -460,6 +469,18 @@ fn start_the_bridge(home: &Path) {
         let Some(config) =
             crate::contexts::bridge_config_to_run(&home).filter(|config| config.is_file())
         else {
+            // No MCP bridge to run: the agent still updates the program. One
+            // that an older program ran may have been retired at this start.
+            match crate::agent::autostart::agent_runs_at(&home) {
+                Ok(false) if crate::layout::program_path(&home).is_file() => {
+                    if let Err(error) = crate::agent::autostart::start_at(&home, None) {
+                        tracing::warn!(%error, "the agent did not start with the tray icon");
+                    }
+                }
+                Ok(_) => {}
+                // Not known: an agent that runs is not stopped for a start.
+                Err(error) => tracing::warn!(%error, "whether the agent runs is not known"),
+            }
             return;
         };
         if let Err(error) = OsBridge.start(&home, &config) {
@@ -474,7 +495,7 @@ fn start_the_bridge(home: &Path) {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
     let tray = login::remove(home);
-    let bridge = crate::bridge::autostart::remove_login(home).map_err(io::Error::other);
+    let bridge = crate::agent::autostart::remove_login(home).map_err(io::Error::other);
     Ok(tray? | bridge?)
 }
 
@@ -483,19 +504,257 @@ fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn list_among_the_apps(home: &Path) {
     let home = home.to_owned();
-    std::thread::spawn(move || name_the_entries(&home));
+    std::thread::spawn(move || write_the_entries(&home));
 }
 
-/// Gives the entries of the desktop app in the system the name and the
-/// icon of the current deployment: the entry among the apps, and the name
-/// that the system shows when a browser asks to open a link. The tray icon
-/// calls it at its start and at each change of the name or the icon. On
-/// macOS the app is the entry of the links too.
+/// How often the tray icon reads what the agent found, between two checks:
+/// the agent answers from memory, and asks Archestra itself once a minute.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn name_the_entries(home: &Path) {
+const AGENT_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What the agent found at an Archestra, as a check.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    check: snapshot::Check,
+    /// The regular answer ([`crate::agent::watch::Observation::is_whole`]):
+    /// the menu takes the check as it is. For any other one (no answer, no
+    /// manifest, no answer to the ask for the proposals) the tray icon
+    /// asks Archestra itself: it may reach what the agent does not, and
+    /// its own check knows what to make of an answer with no manifest.
+    whole: bool,
+}
+
+/// What the agent found at the Archestra at `base_url`. `None`: no agent
+/// answers the local API, or its watch does not turn (what it found is
+/// old). `Some(None)`: one answers, and found nothing there yet (it
+/// starts, or the context changed just now).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn from_agent(home: &Path, base_url: &str) -> Option<Option<Found>> {
+    let state = crate::agent::api::state(home).filter(|state| !state.is_stale())?;
+    let origin = crate::connect::remote::origin_of(base_url);
+    Some(
+        state
+            .observation
+            .filter(|observation| {
+                crate::connect::remote::origin_of(&observation.base_url) == origin
+            })
+            .map(|observation| Found {
+                check: snapshot::check_of(home, &observation),
+                whole: observation.is_whole(),
+            }),
+    )
+}
+
+/// How long the tray icon waits for an agent that answers to find the
+/// current Archestra at the start of the tray icon, before it asks
+/// Archestra itself, and how often it looks meanwhile.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const AGENT_FIRST_LOOK: std::time::Duration = std::time::Duration::from_secs(3);
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const AGENT_FIRST_LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// What one look of the tray icon gave ([`look`]).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+struct Looked {
+    /// The check for the menu. `None`: there is no current context.
+    check: Option<snapshot::Check>,
+    /// What the agent had found then ([`from_agent`]). The wait for the
+    /// next check ends when the agent found something else.
+    agent: Option<Option<Found>>,
+    /// The wait until the next check ([`snapshot::check_wait`]).
+    wait: std::time::Duration,
+}
+
+/// What the tray icon knows of the Archestra at `base_url`. The agent asks
+/// Archestra ([`crate::agent::watch`]), and the tray icon reads what it
+/// found from the local API. It takes the regular answer as it is
+/// ([`Found::whole`]), and keeps what the Archestra offers in its context,
+/// as its own check does. The tray icon asks Archestra itself:
+///
+/// - where no agent answers (none runs yet, or one of an older program),
+///   or what it found is old;
+/// - when the agent found anything else than the regular answer: the agent
+///   may not reach Archestra, or not have the device key, where this
+///   session does (a proxy or a credential store that only the session
+///   has);
+/// - after it was `woken` (a run ended, a sign-in, a switch of the
+///   context): what the agent found is from before that. The agent was
+///   asked to ask again too ([`wait_for_the_next_check`]);
+/// - at its start, when the agent found nothing yet and does not in the
+///   moment that the tray icon waits for it.
+///
+/// So the menu is never without a check for long.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn look(home: &Path, base_url: Option<&str>, woken: bool) -> Looked {
+    look_with(home, base_url, woken, AGENT_FIRST_LOOK, snapshot::check)
+}
+
+/// [`look`], with the wait for the agent and the ask of the tray icon
+/// itself.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn look_with(
+    home: &Path,
+    base_url: Option<&str>,
+    woken: bool,
+    first_look: std::time::Duration,
+    own_check: impl Fn(&Path, &str) -> snapshot::Check,
+) -> Looked {
+    let Some(base_url) = base_url else {
+        return Looked {
+            check: None,
+            agent: None,
+            wait: snapshot::check_wait(None, fastrand::f64()),
+        };
+    };
+    let mut agent = from_agent(home, base_url);
+    if !woken && agent == Some(None) {
+        // The agent found nothing there yet: it asks now, and the tray
+        // icon waits a moment for it.
+        crate::agent::api::ask_again(home);
+        let found = crate::bridge::wait::wait_until(first_look, AGENT_FIRST_LOOK_EVERY, || {
+            Ok::<_, std::convert::Infallible>(from_agent(home, base_url).flatten())
+        })
+        .ok()
+        .flatten();
+        if found.is_some() {
+            agent = Some(found);
+        }
+    }
+    let check = match agent.as_ref().and_then(Option::as_ref) {
+        Some(found) if !woken && found.whole => {
+            snapshot::keep_offer(home, &found.check);
+            found.check.clone()
+        }
+        _ => own_check(home, base_url),
+    };
+    Looked {
+        wait: snapshot::check_wait(Some(&check), fastrand::f64()),
+        check: Some(check),
+        agent,
+    }
+}
+
+/// How a wait for the next check ended.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Waited {
+    /// The next check is due.
+    Due,
+    /// The tray icon was woken, as after a switch of the context or a run
+    /// that ended: the agent was asked to ask Archestra again, and the next
+    /// check asks Archestra and the apps itself.
+    Woken,
+    /// An app was installed or removed: the check comes now, so that a new
+    /// app connects in seconds rather than at the next check.
+    AppsChanged,
+    /// The tray icon ends.
+    Ended,
+}
+
+/// How often the tray icon looks for an app that came or went while it
+/// waits for its next check: a few file checks each time.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+const APPS_WATCH: Duration = Duration::from_secs(3);
+
+/// Waits for the next check after `looked`: for its wait, or less. The
+/// wait ends when the tray icon is woken, when the agent found something
+/// else at the Archestra at `base_url` than it had then, or when an app
+/// came or went on this computer ([`found_apps`]). So the menu follows the
+/// agent in seconds, a new app connects in seconds, and what comes after a
+/// check (the connect of an app that waits, the sweep, the start from an
+/// updated program) runs about once a minute as before, and when something
+/// changed.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn wait_for_the_next_check(
+    home: &Path,
+    woken: &std::sync::mpsc::Receiver<()>,
+    looked: &Looked,
+    base_url: Option<&str>,
+) -> Waited {
+    wait_for_the_next_check_every(home, woken, looked, AGENT_LOOK_EVERY, base_url, &|| {
+        found_apps(home)
+    })
+}
+
+/// [`wait_for_the_next_check`], with a look at the agent each `every`, and
+/// the apps that `found` gives.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn wait_for_the_next_check_every(
+    home: &Path,
+    woken: &std::sync::mpsc::Receiver<()>,
+    looked: &Looked,
+    every: std::time::Duration,
+    base_url: Option<&str>,
+    found: &dyn Fn() -> Vec<&'static str>,
+) -> Waited {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Instant;
+
+    let had = looked.agent.as_ref().and_then(Option::as_ref);
+    let apps_before = found();
+    let started = Instant::now();
+    let until = started + looked.wait;
+    let mut agent_at = started + every;
+    let mut apps_at = started + APPS_WATCH;
+    loop {
+        let now = Instant::now();
+        if now >= until {
+            return Waited::Due;
+        }
+        let next = until.min(agent_at).min(apps_at);
+        match woken.recv_timeout(next.saturating_duration_since(now)) {
+            Ok(()) => {
+                while woken.try_recv().is_ok() {}
+                // What woke it (a switch, a run that ended) may have
+                // changed what Archestra says: the agent asks it again now.
+                crate::agent::api::ask_again(home);
+                return Waited::Woken;
+            }
+            Err(RecvTimeoutError::Disconnected) => return Waited::Ended,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let now = Instant::now();
+        if now >= apps_at {
+            if found() != apps_before {
+                return Waited::AppsChanged;
+            }
+            apps_at = now + APPS_WATCH;
+        }
+        if now >= agent_at {
+            // An agent that found nothing there yet, or that no longer
+            // answers, is no change: the menu keeps what it shows.
+            if let Some(base_url) = base_url
+                && let Some(Some(found)) = from_agent(home, base_url)
+                && had != Some(&found)
+            {
+                return Waited::Due;
+            }
+            agent_at = now + every;
+        }
+    }
+}
+
+/// After each check of the tray icon. `archestra` in the background is the
+/// one updater of the program. When an update installed
+/// another program meanwhile, the tray icon starts again from it, as soon as
+/// it is `quiet` (no run, window, question or open menu): `true`, it starts
+/// again now ([`instance::restart_for_installed`]).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn follow_updates(home: &Path, quiet: bool) -> bool {
+    let running = instance::at_start(home);
+    instance::restart_for_installed(home, running, quiet)
+}
+
+/// Writes the entries of the desktop app in the system again: the entry
+/// among the apps, and the one that the system names when a browser asks
+/// to open a link. The tray icon calls it at its start. On macOS the app is
+/// the entry of the links too.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn write_the_entries(home: &Path) {
     launcher::ensure(home);
     #[cfg(not(target_os = "macos"))]
-    if let Err(error) = crate::links::register::rename(home, &program_to_start(home)) {
+    if let Err(error) = crate::links::register::refresh(home, &program_to_start(home)) {
         tracing::warn!(%error, "the name of the links stays as it is");
     }
 }
@@ -531,6 +790,18 @@ pub(super) fn auto_connect_due(
     let env = crate::connect::paths::Environment::of_this_process(home);
     let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
     (!waiting.is_empty()).then(|| check.clone())
+}
+
+/// The apps of the built-in list that are on this computer, by their
+/// probes.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn found_apps(home: &Path) -> Vec<&'static str> {
+    let env = crate::connect::paths::Environment::of_this_process(home);
+    crate::connect::apps::APPS
+        .iter()
+        .filter(|app| app.is_found(&env, &crate::connect::SystemRunner))
+        .map(|app| app.id)
+        .collect()
 }
 
 /// After a check of the current deployment: the check, when the MCP bridge
@@ -590,22 +861,12 @@ fn program_to_start(home: &Path) -> PathBuf {
     std::env::current_exe().unwrap_or(installed)
 }
 
-/// The product name of the current context: its `appName`, "Archestra"
-/// with none.
-pub(crate) fn product(home: &Path) -> String {
-    crate::contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.current().map(actions::product_of))
-        .unwrap_or_else(|| model::PRODUCT.to_owned())
-}
-
 /// The icon of the tray icon, its windows and its notifications: the mark
 /// of Archestra on a dark tile. The same file is the icon of the program
 /// file (`build.rs`). It has the small and the large icon of a window at
 /// each scale from 100% to 300%, and larger ones for notifications and
 /// Explorer.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const ICON: &[u8] = include_bytes!("../../assets/archestra.ico");
 
 /// The logo as a PNG of exactly `size` pixels, for the entry among the
@@ -652,7 +913,7 @@ fn pick_image(ico: &[u8], size: u32, no_png: bool) -> Option<(u32, &[u8])> {
 
 /// The images of an `.ico` file, each with its width. `None`: not an icon
 /// file. An image that the file does not hold in full is left out.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn ico_images(ico: &[u8]) -> Option<Vec<(u32, &[u8])>> {
     let word = |at: usize| Some(u16::from_le_bytes(ico.get(at..at + 2)?.try_into().ok()?));
     let long = |at: usize| Some(u32::from_le_bytes(ico.get(at..at + 4)?.try_into().ok()?));
@@ -675,7 +936,7 @@ fn ico_images(ico: &[u8]) -> Option<Vec<(u32, &[u8])>> {
 
 /// An image of an `.ico` file is a PNG, not an image of the resource
 /// format.
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn is_png(image: &[u8]) -> bool {
     image.starts_with(b"\x89PNG")
 }
@@ -733,7 +994,291 @@ impl io::Write for LazyLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With an agent that answers, the tray icon takes the regular answer
+    /// that the agent found at the current Archestra, keeps what it offers,
+    /// and asks no Archestra itself. It asks itself for any other answer,
+    /// when the agent found nothing in the moment it waits or found it
+    /// long ago, and after a wake.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_tray_reads_what_the_agent_found() {
+        use crate::agent::watch::{Observation, ObservedApp, Watch};
+
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let watch = std::sync::Arc::new(Watch::default());
+        crate::agent::api::serve(home, std::sync::Arc::clone(&watch)).expect("serve");
+        let base_url = "http://127.0.0.1:9";
+        let mut contexts = crate::contexts::Contexts::empty();
+        contexts.add(base_url, Some("local"));
+        crate::contexts::save(home, &contexts).expect("contexts");
+        let found = |base_url: &str| Observation {
+            reachable: true,
+            apps: Some(vec![ObservedApp {
+                id: "claude-code".to_owned(),
+                enabled: true,
+                has_plan: true,
+                revision: 1,
+            }]),
+            ..Observation::unreachable(base_url)
+        };
+        // The ask of the tray icon itself, here: an Archestra from before
+        // the command answers it, which no agent of this test found.
+        let own = |home: &Path, base_url: &str| {
+            snapshot::check_of(
+                home,
+                &Observation {
+                    reachable: true,
+                    before_the_program: true,
+                    ..Observation::unreachable(base_url)
+                },
+            )
+        };
+        let own_ask = |looked: &Looked| {
+            looked
+                .check
+                .as_ref()
+                .is_some_and(|check| check.offered.as_deref() == Some(&[][..]))
+        };
+        let kept_offer = || {
+            crate::contexts::load(home)
+                .ready()
+                .expect("contexts")
+                .by_address(base_url)
+                .and_then(|context| context.offer().cloned())
+        };
+        let moment = Duration::from_millis(100);
+        assert_eq!(kept_offer(), None);
+        watch.keep(found(base_url));
+        let looked = look_with(home, Some(base_url), false, moment, own);
+        let check = looked.check.clone().expect("what the agent found");
+        assert!(!own_ask(&looked), "from the agent, not an ask of its own");
+        assert_eq!(
+            check.offered.as_deref(),
+            Some(&["claude-code".to_owned()][..])
+        );
+        assert_eq!(
+            kept_offer().map(|offer| offer.apps),
+            Some(vec!["claude-code".to_owned()]),
+            "the context keeps what the Archestra offers"
+        );
+        assert_eq!(looked.agent, Some(Some(Found { check, whole: true })));
+        assert!(
+            looked.wait >= Duration::from_secs(45),
+            "the checks keep their minute: {:?}",
+            looked.wait
+        );
+
+        // Woken (a run ended): what the agent found is from before it.
+        let looked = look_with(home, Some(base_url), true, moment, own);
+        assert!(own_ask(&looked), "the tray icon asks itself");
+        assert!(looked.agent.is_some_and(|agent| agent.is_some()));
+
+        // The start of the tray icon: the agent finds the Archestra in the
+        // moment that the tray icon waits for it.
+        let staging = "https://staging.example.com";
+        let later = std::sync::Arc::clone(&watch);
+        let finds = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            later.keep(found(staging));
+        });
+        let looked = look_with(home, Some(staging), false, Duration::from_secs(30), own);
+        finds.join().expect("the agent");
+        assert!(!own_ask(&looked), "from the agent");
+        assert_eq!(looked.check.expect("a check").base_url, staging);
+        assert!(looked.agent.is_some_and(|agent| agent.is_some()));
+
+        // An agent that does not find it in that moment: the tray icon
+        // asks itself, and the menu has a check.
+        let other = "https://other.example.com";
+        let looked = look_with(home, Some(other), false, moment, own);
+        assert!(own_ask(&looked), "from its own ask");
+        assert_eq!(looked.agent, Some(None));
+
+        // Any other answer than the regular one: it may be the agent that
+        // cannot reach Archestra, or has no device key, so the tray icon
+        // asks itself.
+        for other in [
+            Observation::unreachable(base_url),
+            Observation {
+                apps: None,
+                ..found(base_url)
+            },
+            Observation {
+                before_the_program: true,
+                apps: None,
+                ..found(base_url)
+            },
+            Observation {
+                proposals_failed: true,
+                ..found(base_url)
+            },
+        ] {
+            watch.keep(other);
+            let looked = look_with(home, Some(base_url), false, moment, own);
+            assert!(own_ask(&looked));
+            assert!(
+                looked
+                    .agent
+                    .is_some_and(|agent| agent.is_some_and(|found| !found.whole))
+            );
+        }
+
+        // What the agent found long ago: its watch does not turn, and the
+        // tray icon asks itself.
+        watch.keep_from(found(base_url), Duration::from_secs(600));
+        let looked = look_with(home, Some(base_url), false, moment, own);
+        assert!(own_ask(&looked));
+        assert_eq!(looked.agent, None, "as no agent");
+
+        // No context: no check.
+        assert_eq!(look_with(home, None, false, moment, own).check, None);
+    }
+
+    /// Between two checks the tray icon reads the agent often: the wait
+    /// ends at once when the agent found something else than it had at
+    /// the check, and lasts its time when it did not.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_wait_for_a_check_ends_when_the_agent_found_something_else() {
+        use crate::agent::watch::{Observation, Watch};
+
+        const EVERY: Duration = Duration::from_millis(20);
+        const SHORT: Duration = Duration::from_millis(200);
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let watch = std::sync::Arc::new(Watch::default());
+        crate::agent::api::serve(home, std::sync::Arc::clone(&watch)).expect("serve");
+        let base_url = "http://127.0.0.1:9";
+        let (wake, woken) = std::sync::mpsc::channel::<()>();
+        // The check, as the agent has it now, with this wait.
+        let looked_now = |wait| Looked {
+            check: None,
+            agent: from_agent(home, base_url),
+            wait,
+        };
+        let wait_after = |looked: &Looked| {
+            let started = std::time::Instant::now();
+            let waited =
+                wait_for_the_next_check_every(home, &woken, looked, EVERY, Some(base_url), &|| {
+                    Vec::new()
+                });
+            (waited, started.elapsed())
+        };
+        let lasts = |looked: &Looked| {
+            let (waited, took) = wait_after(looked);
+            assert_eq!(waited, Waited::Due);
+            assert!(took >= SHORT, "{took:?}");
+        };
+        let ends_early = |looked: &Looked| {
+            let (waited, took) = wait_after(looked);
+            assert_eq!(waited, Waited::Due);
+            assert!(took < Duration::from_secs(30), "{took:?}");
+        };
+
+        // The agent found nothing yet, and finds nothing: the wait lasts.
+        lasts(&looked_now(SHORT));
+
+        // It finds the Archestra during the wait.
+        let before = looked_now(Duration::from_secs(60));
+        watch.keep(Observation {
+            reachable: true,
+            ..Observation::unreachable(base_url)
+        });
+        ends_early(&before);
+        // Nothing else since the check: the wait lasts.
+        lasts(&looked_now(SHORT));
+
+        // What it found at another Archestra changes nothing here.
+        let before = looked_now(SHORT);
+        watch.keep(Observation::unreachable("https://staging.example.com"));
+        lasts(&before);
+
+        // Archestra no longer answers the agent: the check comes at once,
+        // and one time only.
+        watch.keep(Observation {
+            reachable: true,
+            ..Observation::unreachable(base_url)
+        });
+        let before = looked_now(Duration::from_secs(60));
+        watch.keep(Observation::unreachable(base_url));
+        ends_early(&before);
+        lasts(&looked_now(SHORT));
+
+        // A wake ends the wait, and so does the end of the tray icon.
+        wake.send(()).expect("wake");
+        assert_eq!(
+            wait_after(&looked_now(Duration::from_secs(60))).0,
+            Waited::Woken
+        );
+        drop(wake);
+        assert_eq!(
+            wait_after(&looked_now(Duration::from_secs(60))).0,
+            Waited::Ended
+        );
+    }
     use std::cell::Cell;
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_check_comes_at_once_when_an_app_is_installed() {
+        let home = tempfile::tempdir().expect("home");
+        let (send, woken) = std::sync::mpsc::channel::<()>();
+        // No agent answers here: the wait looks at the apps only.
+        let wait_for_check = |woken: &std::sync::mpsc::Receiver<()>,
+                              wait: Duration,
+                              found: &dyn Fn() -> Vec<&'static str>| {
+            let looked = Looked {
+                check: None,
+                agent: None,
+                wait,
+            };
+            wait_for_the_next_check_every(
+                home.path(),
+                woken,
+                &looked,
+                AGENT_LOOK_EVERY,
+                None,
+                found,
+            )
+        };
+        // Nothing changes: the wait is the whole wait.
+        let started = std::time::Instant::now();
+        let none = || Vec::new();
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_millis(200), &none),
+            Waited::Due
+        );
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        // A wake ends it at once.
+        send.send(()).expect("wake");
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &none),
+            Waited::Woken
+        );
+        // An app that comes during a long wait ends it at its next look.
+        let looks = Cell::new(0);
+        let found = || {
+            looks.set(looks.get() + 1);
+            if looks.get() > 1 {
+                vec!["chatgpt"]
+            } else {
+                Vec::new()
+            }
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &found),
+            Waited::AppsChanged
+        );
+        assert!(started.elapsed() < APPS_WATCH * 2);
+        drop(send);
+        assert_eq!(
+            wait_for_check(&woken, Duration::from_secs(60), &none),
+            Waited::Ended
+        );
+    }
 
     #[test]
     fn a_start_takes_the_lock_and_leaves_the_start_at_login_of_before() {

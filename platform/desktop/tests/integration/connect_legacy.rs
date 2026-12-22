@@ -355,6 +355,7 @@ fn a_connect_takes_an_earlier_setup_of_this_deployment_over() {
         // The context of the connect stays.
         let mut kept = world.computer.tree();
         assert!(kept.remove(".archestra/contexts.json").is_some(), "{name}");
+        remove_kept_offers(&mut kept);
         if !start.before.contains_key(".archestra/") {
             assert_eq!(kept.remove(".archestra/"), Some(None), "{name}");
         }

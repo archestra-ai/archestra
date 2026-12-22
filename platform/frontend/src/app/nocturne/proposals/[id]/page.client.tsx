@@ -36,7 +36,8 @@ import {
   parseKindFilter,
   piecesHint,
   proposalTitle,
-  SCOPE_LABELS,
+  scopeHint,
+  scopeLabel,
   sizeLabel,
   weightLabel,
 } from "../../_parts/nocturne.utils";
@@ -107,8 +108,9 @@ export function ProposalPage({ id }: { id: string }) {
           {handoff ? null : <ApplyStatus proposal={data} />}
           {local && !handoff && data.scope === "team" ? (
             <p className="text-sm text-muted-foreground">
-              A repository change is not applied from here: make it in the
-              repository.
+              Apply writes it to your checkout of{" "}
+              {data.repo ?? "the repository"} as changes you have not committed:
+              review them there, then commit or drop them.
             </p>
           ) : null}
           <ProposalSection title="Details">
@@ -173,11 +175,8 @@ function ProposalFacts({
       <Fact label="Type" hint="What it changes.">
         {CHANGE_KIND_LABELS[proposal.changeKind]}
       </Fact>
-      <Fact
-        label="For"
-        hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
-      >
-        {SCOPE_LABELS[proposal.scope]}
+      <Fact label="For" hint={scopeHint(local)}>
+        {scopeLabel(proposal, local)}
       </Fact>
       {local ? null : (
         <Fact
@@ -215,9 +214,9 @@ function ProposalFacts({
       </Fact>
       <Fact
         label="Budget"
-        hint="How many tokens it may change: a token is about four characters."
+        hint="How many tokens it may change: a token is about four characters. Files no agent loads into its context, such as scripts, have no limit."
       >
-        {budgetLabel(budget)}
+        {budgetLabel(budget, fit)}
       </Fact>
       <Fact
         label="Change"
@@ -227,7 +226,7 @@ function ProposalFacts({
       </Fact>
       <Fact
         label="Size"
-        hint="The file's tokens before the change, of the most an agent loads into its context."
+        hint="The file's tokens before the change, and how many it could gain. The more often agents load a file and the larger it is, the less it may grow."
       >
         {fit ? sizeLabel(fit) : "—"}
       </Fact>

@@ -50,8 +50,7 @@ mod system {
     use objc2_foundation::NSString;
 
     use super::Location;
-
-    const BUNDLE: &str = "com.anthropic.claudefordesktop";
+    use crate::connect::desktop::BUNDLE_ID as BUNDLE;
 
     /// The main program of the app, as the path of a process ends.
     const PROGRAM: &str = "/Claude.app/Contents/MacOS/Claude";
@@ -133,15 +132,10 @@ mod system {
     /// not find the login keychain, cannot read what it keeps encrypted
     /// there, and signs the person out; a variable of a terminal can break
     /// it in other ways.
-    pub(super) fn open(_: &Location<'_>, front: bool) -> Result<(), String> {
+    pub(super) fn open(_: &Location<'_>) -> Result<(), String> {
         // `-g`: it starts behind the window the person works in.
-        let arguments: &[&str] = if front {
-            &["-b", BUNDLE]
-        } else {
-            &["-g", "-b", BUNDLE]
-        };
         let status = Command::new("/usr/bin/open")
-            .args(arguments)
+            .args(["-g", "-b", BUNDLE])
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -254,7 +248,7 @@ if ($p) {
         super::wait_for_quit(|| is_running(at))
     }
 
-    pub(super) fn open(_: &Location<'_>, _front: bool) -> Result<(), String> {
+    pub(super) fn open(_: &Location<'_>) -> Result<(), String> {
         powershell(&format!("{PROCESSES}{OPEN}"))
             .map(|_| ())
             .ok_or_else(|| "Windows did not start it".to_owned())
@@ -304,7 +298,7 @@ mod system {
         super::wait_for_quit(|| is_running(at))
     }
 
-    pub(super) fn open(at: &Location<'_>, _front: bool) -> Result<(), String> {
+    pub(super) fn open(at: &Location<'_>) -> Result<(), String> {
         let program = find_program("claude-desktop", at.command_env)
             .ok_or_else(|| "the claude-desktop command is not on the PATH".to_owned())?;
         Command::new(program)
@@ -325,11 +319,12 @@ pub(super) fn quit(at: &Location<'_>) -> Result<(), String> {
     system::quit(at)
 }
 
-/// Starts Claude Desktop. One that runs already shows its window. `front`:
-/// it comes before the other windows (the person asked for it); else it
-/// starts behind them where the system can do that (macOS).
-pub(super) fn open(at: &Location<'_>, front: bool) -> Result<(), String> {
-    system::open(at, front)
+/// Starts Claude Desktop after a setup, behind the window the person works
+/// in where the system can do that (macOS). A click on its line in the menu
+/// of the tray icon starts it as any app of the desktop
+/// ([`crate::tray::terminal::open_app`]).
+pub(super) fn open(at: &Location<'_>) -> Result<(), String> {
+    system::open(at)
 }
 
 #[cfg(all(test, target_os = "macos"))]

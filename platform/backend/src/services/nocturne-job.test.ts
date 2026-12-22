@@ -273,6 +273,7 @@ type ProviderRequest = {
  */
 type AgentBrief = {
   canonical_repo: string | null;
+  run_proposals: Array<{ repo: string; change: string; target: string }>;
   evidence_root?: string;
   steering?: { organization?: string; personal?: string };
   rejected_feedback: Array<{ feedback: string | null }>;
@@ -943,6 +944,29 @@ async function scopeFailures(world: World, runId: string) {
   return trajectories.flatMap(({ outcome }) =>
     outcome?.kind === "failed" && outcome.failure ? [outcome.failure] : [],
   );
+}
+
+/** A repository's scope, of {@link threeSessions}, and Alice's own. */
+async function twoScopes(world: World) {
+  await ownDeploySkill(world, "# Deploy\n\nRun deploy.sh.\n");
+  await threeSessions(world);
+  for (const [sessionId, days] of [
+    ["gggg8888-0008", 16],
+    ["hhhh9999-0009", 15],
+  ] as const) {
+    await world.record({
+      user: world.alice,
+      sessionId,
+      day: daysAgo(days),
+      what: "The deploy login expired",
+      repo: "",
+    });
+  }
+}
+
+async function proposalIds(): Promise<string[]> {
+  const table = schema.nocturneProposalsTable;
+  return (await db.select({ id: table.id }).from(table)).map(({ id }) => id);
 }
 
 async function threeSessions(world: World) {
@@ -2467,7 +2491,10 @@ describe("handleNocturneRun", () => {
       claimToken: null,
     });
     expect(await runRow(id)).toEqual(swept);
-    expect(await db.select().from(schema.nocturneInsightsTable)).toEqual([]);
+    // Its insights were stored before the Curator was asked.
+    expect(await db.select().from(schema.nocturneInsightsTable)).toHaveLength(
+      1,
+    );
     expect(await db.select().from(schema.nocturneProposalsTable)).toEqual([]);
   });
 
@@ -2742,7 +2769,8 @@ describe("the Curator stage", () => {
         what: "The deploy login expires",
         description: "It expires before releases.",
         weight: expect.any(Number),
-        budget_tokens: expect.any(Number),
+        people: 2,
+        audience: "team",
         // The continuation is a piece of its own, of the same session.
         sessions: 2,
         pieces: 3,
@@ -3685,11 +3713,13 @@ describe("the Curator stage", () => {
     // Without a receipt for the second file, nothing of it is taken.
     expect(withoutReceipt).toMatchObject({ status: "rejected" });
     expect(accepted).toMatchObject({ status: "accepted" });
-    // The second file's budget answers for what the setup spent of it:
-    // " || exit 1", 10 characters, 3 tokens.
-    expect(Number(after.remaining_budget_tokens)).toBe(
-      Number(before.remaining_budget_tokens) - 3,
-    );
+    // No agent loads these files: no budget, before or after.
+    for (const receipt of [before, after]) {
+      expect(receipt).toMatchObject({
+        remaining_budget_tokens: null,
+        remaining_growth_tokens: null,
+      });
+    }
     expect(handedOff).toMatchObject({ status: "accepted" });
 
     const rows = await db.select().from(schema.nocturneProposalsTable);
@@ -3701,9 +3731,9 @@ describe("the Curator stage", () => {
     );
     expect(byKind.get("setup")).toMatchObject({
       weight: expect.any(Number),
-      budget_tokens: expect.any(Number),
+      budget_tokens: null,
       // " deploy-login": 13 characters.
-      fit: { changed_tokens: 4, context_cap_tokens: null },
+      fit: { changed_tokens: 4, allowed_growth_tokens: null },
       additional_files: [
         {
           path: "scripts/release.sh",
@@ -4648,6 +4678,105 @@ describe("the Curator stage, resumed", () => {
       1,
     );
   });
+
+  test("a repository's proposals are published before a person's own scope starts, which is told of them; a resumed run stores them once", async ({
+    world,
+  }) => {
+    await twoScopes(world);
+    const shutdown = new AbortController();
+    const published: string[][] = [];
+    const personal: AgentBrief[] = [];
+    serveModel(undefined, (turn) => {
+      if (turn.brief.canonical_repo !== null) return proposeRule(turn);
+      personal.push(turn.brief);
+      return [FINISH];
+    });
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.clone().json()) as ProviderRequest;
+        if (body.model !== MODEL) return;
+        if (agentTurn(body).brief.canonical_repo !== null) return;
+        published.push(await proposalIds());
+        // The worker stops while the person's own scope is first asked.
+        shutdown.abort();
+        return;
+      }),
+    );
+
+    const id = await world.create();
+    await runUntilShutdown(id, shutdown);
+    expect((await runRow(id)).status).toBe("running");
+    const before = await proposalIds();
+    expect(before).toHaveLength(1);
+
+    await handleNocturneRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(await proposalIds()).toEqual(before);
+    expect(published).toEqual([before, before]);
+    for (const { run_proposals: told } of personal) {
+      expect(told).toMatchObject([
+        { repo: CANONICAL, change: "rule", target: "AGENTS.md" },
+      ]);
+    }
+  });
+
+  test.for([
+    { review: "none", kept: false },
+    { review: "failed apply", kept: false },
+    { review: "applied", kept: true },
+    { review: "rated", kept: true },
+  ] as const)(
+    "a run that starts over after it published a proposal proposes anew, and keeps the one before only if someone rated or applied it ($review)",
+    async ({ review, kept }, { world, makeUser }) => {
+      await twoScopes(world);
+      // Enough people for a rule without Bob.
+      await fourthSession(world, await makeUser({ name: "Carol" }));
+      const retract = await retractor(world);
+      serveModel(undefined, (turn) =>
+        turn.brief.canonical_repo === null ? [FINISH] : proposeRule(turn),
+      );
+      let before: string[] | null = null;
+      server.use(
+        http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+          const body = (await request.clone().json()) as ProviderRequest;
+          if (body.model !== MODEL || before) return;
+          if (agentTurn(body).brief.canonical_repo !== null) return;
+          before = await proposalIds();
+          if (review === "failed apply" || review === "applied") {
+            await db.insert(schema.nocturneAppliesTable).values({
+              organizationId: world.organization.id,
+              proposalId: before[0],
+              sink: "pull_request",
+              state: review === "applied" ? "done" : "failed",
+              userId: world.alice.id,
+            });
+          }
+          if (review === "rated") {
+            await NocturneLabelModel.upsert({
+              organizationId: world.organization.id,
+              targetType: "proposal",
+              targetId: before[0],
+              label: "good",
+              feedback: "",
+              userId: world.alice.id,
+            });
+          }
+          await retract();
+          return;
+        }),
+      );
+
+      const id = await world.run();
+
+      expect(await runRow(id)).toMatchObject({ status: "done" });
+      expect(before).toHaveLength(1);
+      const after = await proposalIds();
+      // The same edit again: beside a kept one it is not stored twice.
+      expect(after).toHaveLength(1);
+      expect(after[0] === before?.[0]).toBe(kept);
+    },
+  );
 
   test("a finished run saved by the previous version still tells the next run what it saw", async ({
     world,

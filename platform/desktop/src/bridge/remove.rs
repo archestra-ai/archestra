@@ -1,5 +1,5 @@
 //! The MCP bridge part of `archestra uninstall`, after the MCP bridge is
-//! stopped and its OS files are gone ([`super::autostart::remove`]):
+//! stopped and its OS files are gone ([`crate::agent::autostart::remove`]):
 //! Archestra removes the device, and the folder of the MCP bridge goes away.
 
 use std::io;

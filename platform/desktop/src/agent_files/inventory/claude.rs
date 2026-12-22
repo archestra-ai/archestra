@@ -8,7 +8,9 @@
 //!   `plugins/installed_plugins.json`: their `.mcp.json`, the `mcpServers` of
 //!   `.claude-plugin/plugin.json`, and their `skills/`. A plugin of a
 //!   marketplace Archestra installed is left out.
-//! - `skills/` of Claude Code's folder (user), but `skills/synced` (synced).
+//! - `skills/` of Claude Code's folder (user), but `skills/synced`: what
+//!   Claude Code syncs from claude.ai, the person's (synced) and Anthropic's
+//!   own (system).
 
 use std::path::{Path, PathBuf};
 
@@ -69,7 +71,7 @@ pub(super) fn collect(places: &Places, inventory: &mut Inventory) {
     let mut skills = Found::new(HARNESS, &mut inventory.skills);
     let own = places.claude_dir.join("skills");
     skills.folder(&own, SkillSource::User, None, &["synced"]);
-    skills.tree(&own.join("synced"), SkillSource::Synced, SYNCED_DEPTH);
+    skills.tree(&own.join("synced"), &synced_source, SYNCED_DEPTH);
 
     for plugin in enabled_plugins(places) {
         let origin = Origin {
@@ -117,6 +119,36 @@ pub(super) fn collect(places: &Places, inventory: &mut Inventory) {
                 &[],
             );
         }
+    }
+}
+
+/// Whose a synced skill is: the `manifest.json` beside its folder names
+/// Anthropic's own (`anthropic`, `anthropic-example`), which every account
+/// gets. Any other, or one the manifest does not name, is the person's.
+fn synced_source(dir: &Path) -> SkillSource {
+    let Some(folder) = dir.file_name().and_then(|name| name.to_str()) else {
+        return SkillSource::Synced;
+    };
+    let manifest = dir
+        .parent()
+        .and_then(|account| read_json(&account.join("manifest.json")))
+        .unwrap_or(Value::Null);
+    let shipped = manifest
+        .get("skills")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|skill| {
+            ["name", "skillId"]
+                .iter()
+                .any(|key| skill.get(key).and_then(Value::as_str) == Some(folder))
+        })
+        .filter_map(|skill| skill.get("source").and_then(Value::as_str))
+        .any(|source| source.starts_with("anthropic"));
+    if shipped {
+        SkillSource::System
+    } else {
+        SkillSource::Synced
     }
 }
 

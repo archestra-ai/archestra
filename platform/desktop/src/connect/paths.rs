@@ -82,6 +82,9 @@ pub struct Environment {
     home: PathBuf,
     variables: BTreeMap<String, OsString>,
     documents: Option<PathBuf>,
+    /// The folder of the apps of every user (`/Applications` on macOS).
+    /// None: only the user's own (`<home>/Applications`) counts.
+    system_applications: Option<PathBuf>,
 }
 
 impl Environment {
@@ -92,6 +95,7 @@ impl Environment {
             home: home.into(),
             variables: BTreeMap::new(),
             documents: None,
+            system_applications: None,
         }
     }
 
@@ -138,6 +142,9 @@ impl Environment {
             }
         }
         environment.documents = known_documents_folder();
+        if cfg!(target_os = "macos") {
+            environment.system_applications = Some(PathBuf::from("/Applications"));
+        }
         environment
     }
 
@@ -145,6 +152,28 @@ impl Environment {
     pub fn with(mut self, name: &str, value: impl Into<OsString>) -> Self {
         self.variables.insert(name.to_owned(), value.into());
         self
+    }
+
+    /// The same environment without a variable.
+    pub fn without(mut self, name: &str) -> Self {
+        self.variables.remove(name);
+        self
+    }
+
+    /// The same environment with a folder of the apps of every user.
+    pub fn with_system_applications(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.system_applications = Some(folder.into());
+        self
+    }
+
+    /// The folders that hold the apps of the user, in order: the one of
+    /// every user, then `<home>/Applications`.
+    pub fn applications(&self) -> Vec<PathBuf> {
+        self.system_applications
+            .iter()
+            .cloned()
+            .chain([self.home.join("Applications")])
+            .collect()
     }
 
     /// The same environment with another Documents folder.

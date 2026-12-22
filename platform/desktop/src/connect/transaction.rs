@@ -292,9 +292,11 @@ fn now() -> String {
     crate::bridge::timestamp::format(SystemTime::now())
 }
 
-/// What the commands of a setup start with: its home folder, Claude
-/// Code's config folder and Codex's, and the `PATH` of the environment.
-pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
+/// What the commands of the setup of app `client_id` start with: its home
+/// folder, Claude Code's config folder and Codex's, and the `PATH` of the
+/// environment, after the folder of a command that the app carries
+/// ([`super::apps::command_path`]).
+pub(crate) fn command_env(env: &Environment, paths: &Paths, client_id: &str) -> CommandEnv {
     let mut set = Vec::new();
     let mut remove = Vec::new();
     if let Some(home) = paths.home() {
@@ -319,7 +321,7 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
         }
     }
     CommandEnv {
-        path: env.var("PATH").map(ToOwned::to_owned),
+        path: super::apps::command_path(client_id, env),
         pathext: env.var("PATHEXT").map(ToOwned::to_owned),
         set,
         remove,
@@ -401,7 +403,7 @@ struct RunCx<'r, 'a> {
 
 impl<'r, 'a> RunCx<'r, 'a> {
     fn new(engine: &'r Engine<'a>, app: &'r AppSpec, paths: Paths) -> Self {
-        let command_env = command_env(engine.env, &paths);
+        let command_env = command_env(engine.env, &paths, &app.client_id);
         Self {
             engine,
             app,
@@ -466,6 +468,19 @@ impl AppSession<'_, '_> {
 
     fn home(&self) -> &std::path::Path {
         self.engine.env.home()
+    }
+
+    /// The environment that the app's own folders are found in. The system
+    /// starts an app of the desktop (ChatGPT), not a shell: a `CODEX_HOME`
+    /// of the shell that runs this program is not the app's, which reads
+    /// Codex's own folder in the home folder.
+    fn env_of_the_app(&self) -> Environment {
+        let env = self.engine.env.clone();
+        match super::apps::find(&self.app.client_id) {
+            // The same folder as [`super::apps::settings_folder`].
+            Some(app) if app.desktop.is_some() => env.without(CODEX_HOME),
+            _ => env,
+        }
     }
 
     fn say(&self, line: Line) {
@@ -736,7 +751,11 @@ impl AppSession<'_, '_> {
         let mut probe = RunCx::new(
             self.engine,
             &self.app,
-            Paths::resolve(bases, self.engine.env, old_receipt.map(|old| &old.paths)),
+            Paths::resolve(
+                bases,
+                &self.env_of_the_app(),
+                old_receipt.map(|old| &old.paths),
+            ),
         );
         probe.earlier = earlier.clone();
         let cx = probe.step_cx(old_entries, &go_on);
@@ -804,7 +823,7 @@ impl AppSession<'_, '_> {
             return Ok(());
         }
         let env = self.engine.env;
-        let command_env = command_env(env, &Paths::resolve([], env, None));
+        let command_env = command_env(env, &Paths::resolve([], env, None), &self.app.client_id);
         let at = self.app_location(env.home(), &command_env);
         let services = self.engine.options.desktop.services();
         if !services.is_running(&at) {
@@ -830,7 +849,7 @@ impl AppSession<'_, '_> {
             return;
         }
         let env = self.engine.env;
-        let command_env = command_env(env, &Paths::resolve([], env, None));
+        let command_env = command_env(env, &Paths::resolve([], env, None), &self.app.client_id);
         let at = self.app_location(env.home(), &command_env);
         self.say(Line::Say("Opening Claude Desktop again".to_owned()));
         if let Err(reason) = self.engine.options.desktop.services().open(&at) {
@@ -918,7 +937,7 @@ impl AppSession<'_, '_> {
         }
         let paths = Paths::resolve(
             bases,
-            self.engine.env,
+            &self.env_of_the_app(),
             old_receipt.as_ref().map(|old| &old.paths),
         );
         let mut run = RunCx::new(self.engine, &self.app, paths.clone());

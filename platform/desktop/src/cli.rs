@@ -349,9 +349,8 @@ terminal ends.
             user session.
 
 Each start puts the `archestra` command on your PATH (for each new
-terminal). Nothing starts at login: the MCP bridge runs until you log out
-or stop it. After the next login, open Archestra or run `archestra bridge
-start` again.";
+terminal). archestra in the background starts at each login, and runs the
+MCP bridge until you stop it.";
 
 const STOP_HELP: &str = "\
 Usage: archestra bridge stop
@@ -501,7 +500,7 @@ Installs archestra on this device. It needs no sign-in:
   on your PATH (for each new terminal).
 - Runs archestra in the background. It asks your Archestra for a new
   program about every three minutes and installs it by itself, when
-  Archestra allows it. Nothing starts at login: it runs until you log out.
+  Archestra allows it. It starts at each login.
 - With --url, adds that Archestra as a context, so commands can use it.
   It does not switch from another current context.
 

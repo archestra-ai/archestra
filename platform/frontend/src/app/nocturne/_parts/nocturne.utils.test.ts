@@ -225,6 +225,17 @@ describe("withTokenBudget", () => {
     expect(withTokenBudget(counted)).toEqual(counted);
   });
 
+  it("keeps the fit of a body that has no limit", () => {
+    const free = proposal({
+      changeKind: "setup",
+      body: body({
+        budget_tokens: null,
+        fit: { ...FIT, allowed_growth_tokens: null },
+      }),
+    });
+    expect(withTokenBudget(free)).toEqual(free);
+  });
+
   it("reads a body the local app stored in lines as having no budget and no fit", () => {
     const lineFit = {
       changed_lines: 3,
@@ -267,24 +278,31 @@ describe("withTokenBudget", () => {
 });
 
 describe("sizeLabel", () => {
-  it("shows the file's tokens against its context cap, or unbounded", () => {
+  it("shows the file's tokens, and what it could gain when that is limited", () => {
+    expect(sizeLabel({ ...FIT, base_tokens: 120 })).toBe("120 · up to +60 tok");
     expect(
-      sizeLabel({ ...FIT, base_tokens: 120, context_cap_tokens: 2000 }),
-    ).toBe("120 / 2000");
-    expect(sizeLabel({ ...FIT, context_cap_tokens: null })).toBe("unbounded");
+      sizeLabel({ ...FIT, base_tokens: 120, allowed_growth_tokens: null }),
+    ).toBe("120 tokens");
+    expect(sizeLabel({ ...FIT, base_tokens: null })).toBe("not known");
   });
 });
 
 describe("budgetLabel and changeLabel", () => {
   it("show tokens, and a dash where a proposal made before tokens has none", () => {
-    expect(budgetLabel(576)).toBe("576 tokens");
-    expect(budgetLabel(null)).toBe("—");
+    expect(budgetLabel(576, FIT)).toBe("576 tokens");
+    expect(budgetLabel(null, null)).toBe("—");
     expect(
       changeLabel({ ...FIT, changed_tokens: 12, net_tokens: 4 }, 576),
     ).toBe("12/576 · +4 tok");
     expect(
       changeLabel({ ...FIT, changed_tokens: 0, net_tokens: -9 }, 576),
     ).toBe("0/576 · -9 tok");
+  });
+
+  it("show no limit for files no agent loads", () => {
+    const free = { ...FIT, changed_tokens: 12, allowed_growth_tokens: null };
+    expect(budgetLabel(null, free)).toBe("no limit");
+    expect(changeLabel(free, null)).toBe("12 · +1 tok");
   });
 });
 
@@ -445,7 +463,6 @@ const FIT: NocturneProposalFit = {
   net_tokens: 1,
   allowed_growth_tokens: 60,
   base_tokens: 400,
-  context_cap_tokens: 2000,
 };
 
 function handoffProposal(): NocturneProposal {

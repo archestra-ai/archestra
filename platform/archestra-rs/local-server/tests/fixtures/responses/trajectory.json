@@ -18,7 +18,7 @@
       "input": [
         {
           "role": "user",
-          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": null,\n  \"commit_sha\": null,\n  \"repo_checkout\": false,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"I002\",\n      \"evidence_lines\": 18,\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/I002.md\",\n      \"weight\": 0.5697159968434247,\n      \"budget_tokens\": 645\n    }\n  ],\n  \"budgets\": {\n    \"batch_budget_tokens\": 645,\n    \"max_tokens\": 1500,\n    \"context_cap_tokens\": 2000\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": null,\n  \"commit_sha\": null,\n  \"repo_checkout\": false,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"I002\",\n      \"evidence_lines\": 18,\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/I002.md\",\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"personal\"\n    }\n  ],\n  \"budgets\": {\n    \"batch_budget_tokens\": 645,\n    \"max_tokens\": 1500,\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": [],\n  \"run_proposals\": [\n    {\n      \"repo\": \"github.com/acme/nocturne-demo\",\n      \"change\": \"rule\",\n      \"target\": \"AGENTS.md\",\n      \"rationale_excerpt\": \"Both sessions reran the suite in strict mode by hand.\"\n    }\n  ]\n}\n```"
         }
       ],
       "output": {
@@ -54,9 +54,8 @@
             "base_text": "# Notes\n",
             "base_hash": "365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee",
             "base_tokens": 2,
-            "context_cap_tokens": 2000,
             "remaining_budget_tokens": 645,
-            "remaining_growth_tokens": 644,
+            "remaining_growth_tokens": 161,
             "base_mtime": "2026-12-18T09:00:00.000Z"
           }
         }
@@ -72,7 +71,7 @@
           "role": "tool",
           "toolCallId": "p1",
           "name": "resolve_target",
-          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"personal:me:~/.claude/CLAUDE.md\",\n  \"base_text\": \"# Notes\\n\",\n  \"base_hash\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n  \"base_tokens\": 2,\n  \"context_cap_tokens\": 2000,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 644,\n  \"base_mtime\": \"2025-12-06T05:46:40.000Z\"\n}",
+          "content": "{\n  \"status\": \"resolved\",\n  \"destination\": \"personal:me:~/.claude/CLAUDE.md\",\n  \"base_text\": \"# Notes\\n\",\n  \"base_hash\": \"365d0b84ae63c2afc293dedd2b00bdf0dc8d6ef70c9297d90f9e5682ab0d72ee\",\n  \"base_tokens\": 2,\n  \"remaining_budget_tokens\": 645,\n  \"remaining_growth_tokens\": 161,\n  \"base_mtime\": \"2025-12-06T05:46:40.000Z\"\n}",
           "isError": false
         }
       ],

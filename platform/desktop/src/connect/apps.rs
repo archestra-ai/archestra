@@ -22,6 +22,26 @@ pub struct App {
     /// How to find the app on this computer, as the manifest says: one
     /// probe that matches is enough.
     pub detect: &'static [Probe],
+    /// The app opens as an app of the desktop, not as its command in a
+    /// terminal: a click on its line in the menu of the tray icon starts
+    /// it. `None`: an app that runs in a terminal.
+    pub desktop: Option<DesktopApp>,
+}
+
+/// How an app of the desktop is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DesktopApp {
+    /// macOS: the bundle identifiers of the app, today's first and then
+    /// those of earlier versions, as `open -b` takes them.
+    pub bundle_ids: &'static [&'static str],
+    /// Windows: the program that the Store puts in
+    /// `%LOCALAPPDATA%\Microsoft\WindowsApps` for the app.
+    pub windows_program: &'static str,
+    /// The folders of the app's command inside the app, from a folder of
+    /// apps: ChatGPT carries the Codex that it runs. The commands of the
+    /// app's setup look there first, so the setup needs no Codex of the
+    /// person's own.
+    pub command_dirs: &'static [&'static str],
 }
 
 /// A way to find an app.
@@ -32,6 +52,12 @@ pub enum Probe {
     /// A file or a folder in the home folder, only on the systems listed
     /// (as the deployment names them); with none, on every system.
     Home {
+        rel: &'static str,
+        os: &'static [&'static str],
+    },
+    /// A file or a folder in a folder of apps (`/Applications` and
+    /// `<home>/Applications` on macOS), only on the systems listed.
+    App {
         rel: &'static str,
         os: &'static [&'static str],
     },
@@ -71,39 +97,64 @@ pub const APPS: &[App] = &[
             windows("AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"),
         ],
     ),
-    app(
-        "chatgpt",
-        "ChatGPT",
-        None,
-        &[
-            Probe::Home {
-                rel: "Library/Application Support/com.openai.chat",
-                os: &["macos"],
-            },
-            // Windows has the app from the Store: the name of its program
-            // and the folders of its package, under its name of today and
-            // its name of before.
-            windows("AppData/Local/Microsoft/WindowsApps/chatgpt-desktop.exe"),
-            windows("AppData/Local/Packages/OpenAI.Codex_2p2nqsd0c76g0"),
-            windows("AppData/Local/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0"),
-        ],
+    desktop(
+        app(
+            "chatgpt",
+            "ChatGPT",
+            // The desktop app has no command of its own. Its local
+            // conversations run Codex and read Codex's settings, which the
+            // `codex` command changes.
+            Some("codex"),
+            &[
+                // The app, of any version (`com.openai.codex` today,
+                // `com.openai.chat` before), then the folder of the app of
+                // before.
+                Probe::App {
+                    rel: "ChatGPT.app",
+                    os: &["macos"],
+                },
+                Probe::Home {
+                    rel: "Library/Application Support/com.openai.chat",
+                    os: &["macos"],
+                },
+                // Windows has the app from the Store: the name of its program
+                // and the folders of its package, under its name of today and
+                // its name of before.
+                windows("AppData/Local/Microsoft/WindowsApps/chatgpt-desktop.exe"),
+                windows("AppData/Local/Packages/OpenAI.Codex_2p2nqsd0c76g0"),
+                windows("AppData/Local/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0"),
+            ],
+        ),
+        DesktopApp {
+            bundle_ids: &["com.openai.codex", "com.openai.chat"],
+            windows_program: "chatgpt-desktop.exe",
+            command_dirs: &["ChatGPT.app/Contents/Resources/codex-cli/bin"],
+        },
     ),
-    app(
-        "claude-desktop",
-        "Claude Desktop",
-        None,
-        &[
-            Probe::Home {
-                rel: "Library/Application Support/Claude",
-                os: &["macos"],
-            },
-            // Windows: the folder of the installer of before, then the app
-            // as a package: the name of its program and its folder.
-            windows("AppData/Roaming/Claude"),
-            windows("AppData/Local/AnthropicClaude"),
-            windows("AppData/Local/Microsoft/WindowsApps/claude-desktop.exe"),
-            windows("AppData/Local/Packages/Claude_pzs8sxrjxfjjc"),
-        ],
+    desktop(
+        app(
+            "claude-desktop",
+            "Claude Desktop",
+            // It has no command: its setup changes its files only.
+            None,
+            &[
+                Probe::Home {
+                    rel: "Library/Application Support/Claude",
+                    os: &["macos"],
+                },
+                // Windows: the folder of the installer of before, then the
+                // app as a package: the name of its program and its folder.
+                windows("AppData/Roaming/Claude"),
+                windows("AppData/Local/AnthropicClaude"),
+                windows("AppData/Local/Microsoft/WindowsApps/claude-desktop.exe"),
+                windows("AppData/Local/Packages/Claude_pzs8sxrjxfjjc"),
+            ],
+        ),
+        DesktopApp {
+            bundle_ids: &[super::desktop::BUNDLE_ID],
+            windows_program: "claude-desktop.exe",
+            command_dirs: &[],
+        },
     ),
     app(
         "copilot-cli",
@@ -176,6 +227,14 @@ const fn app(
         label,
         command,
         detect,
+        desktop: None,
+    }
+}
+
+const fn desktop(app: App, desktop: DesktopApp) -> App {
+    App {
+        desktop: Some(desktop),
+        ..app
     }
 }
 
@@ -195,13 +254,67 @@ pub fn find(id: &str) -> Option<&'static App> {
     APPS.iter().find(|app| app.id == id)
 }
 
+/// The app whose setup changes the same settings as the setup of `id`:
+/// the ChatGPT app runs Codex, and both read Codex's `config.toml` (the
+/// model provider, the gateway, the marketplace). Two setups there would
+/// each undo the other's keys, so one of the two is set up at a time: a
+/// connect of one takes the place of the other's setup, and nothing
+/// connects the second on its own. `None` too where the two read other
+/// folders ([`settings_folder`]): a `CODEX_HOME` of the shell is Codex's,
+/// and never ChatGPT's.
+pub fn shares_settings_with(id: &str, env: &Environment) -> Option<&'static App> {
+    let other = the_other_of(id)?;
+    same_folder(&settings_folder(id, env), &settings_folder(other.id, env)).then_some(other)
+}
+
+/// Whether a setup of the app that shares the settings of `id` is on this
+/// computer: a receipt, or a setup from before receipts.
+pub fn shared_settings_in_use(id: &str, env: &Environment) -> Option<&'static App> {
+    let other = shares_settings_with(id, env)?;
+    let set_up = !matches!(super::receipt::load(env.home(), other.id), Ok(None))
+        || super::legacy::find(other.id, env).is_some();
+    set_up.then_some(other)
+}
+
+/// Codex's folder as the setup of app `id` changes it: the one its receipt
+/// keeps, when it is set up. Else, for an app of the desktop, Codex's own
+/// folder in the home folder: the system starts that app, not a shell, so
+/// it never has the `CODEX_HOME` of the shell that runs this program.
+pub fn settings_folder(id: &str, env: &Environment) -> PathBuf {
+    let base = super::paths::Base::CodexHome;
+    if let Ok(Some(receipt)) = super::receipt::load(env.home(), id)
+        && let Some(folder) = receipt.paths.get(base)
+    {
+        return folder.to_path_buf();
+    }
+    match find(id) {
+        Some(app) if app.desktop.is_some() => env.home().join(".codex"),
+        _ => env.resolve(base),
+    }
+}
+
+fn the_other_of(id: &str) -> Option<&'static App> {
+    match id {
+        "codex" => find("chatgpt"),
+        "chatgpt" => find("codex"),
+        _ => None,
+    }
+}
+
+/// Whether two paths name one folder, also through a link.
+fn same_folder(one: &std::path::Path, other: &std::path::Path) -> bool {
+    let real =
+        |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    real(one) == real(other)
+}
+
 /// The version of app `id` on this computer, from `<command> --version`:
 /// the first `major.minor.patch` it prints. `None`: the app has no
 /// command, it is not on `PATH`, or it printed no version.
 pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Option<String> {
     let command = find(id)?.command?;
     let command_env = super::command::CommandEnv {
-        path: env.var("PATH").map(ToOwned::to_owned),
+        path: command_path(id, env),
         pathext: env.var("PATHEXT").map(ToOwned::to_owned),
         set: Vec::new(),
         remove: Vec::new(),
@@ -212,6 +325,23 @@ pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Op
         .ok()
         .filter(|output| output.success)?;
     first_version(&output.output)
+}
+
+/// The `PATH` for the commands of app `id`: the one of the environment,
+/// after the folders of the command that the app carries
+/// ([`DesktopApp::command_dirs`]), where the command is there. So ChatGPT's
+/// setup runs the Codex that ChatGPT runs, and the person's own `codex`
+/// only for a ChatGPT that carries none.
+pub fn command_path(id: &str, env: &Environment) -> Option<std::ffi::OsString> {
+    let path = env.var("PATH").map(ToOwned::to_owned);
+    let carried = find(id).map(|app| app.carried_command_dirs(env));
+    let Some(carried) = carried.filter(|carried| !carried.is_empty()) else {
+        return path;
+    };
+    let folders = carried
+        .into_iter()
+        .chain(path.iter().flat_map(std::env::split_paths));
+    std::env::join_paths(folders).ok().or(path)
 }
 
 /// The first `major.minor.patch` of `text`.
@@ -226,16 +356,10 @@ fn first_version(text: &str) -> Option<String> {
 }
 
 impl App {
-    /// The app has a window of its own, which the program opens with no
-    /// terminal (Claude Desktop).
-    pub fn opens_as_app(&self) -> bool {
-        self.id == super::desktop::CLIENT_ID
-    }
-
-    /// The program can open the app for the person: in a terminal with its
-    /// command, or as the app it is.
+    /// The program can open the app for the person: as the app of the
+    /// desktop it is, or in a terminal with its command.
     pub fn can_open(&self) -> bool {
-        self.command.is_some() || self.opens_as_app()
+        self.desktop.is_some() || self.command.is_some()
     }
 
     /// What the engine needs to know of the app. An app with no command
@@ -267,6 +391,66 @@ impl App {
         })
     }
 
+    /// The folders inside the app that hold its command, on this computer.
+    fn carried_command_dirs(&self, env: &Environment) -> Vec<PathBuf> {
+        let (Some(command), Some(desktop)) = (self.command, &self.desktop) else {
+            return Vec::new();
+        };
+        env.applications()
+            .into_iter()
+            .flat_map(|apps| desktop.command_dirs.iter().map(move |rel| apps.join(rel)))
+            .filter(|folder| folder.join(command).is_file())
+            .collect()
+    }
+
+    /// Whether an app of the desktop is installed: the app itself, not a
+    /// folder of data that a removed app leaves behind. `true` for an app
+    /// that runs in a terminal, which its probes find by its command.
+    pub fn installed(&self, env: &Environment, runner: &dyn CommandRunner) -> bool {
+        let Some(desktop) = &self.desktop else {
+            return true;
+        };
+        let platform = approval::platform();
+        let own: Vec<manifest::Probe> = self
+            .detect
+            .iter()
+            .filter_map(|probe| match *probe {
+                Probe::App { rel, os } if os.contains(&platform) => {
+                    Some((manifest::APPLICATIONS_BASE, rel))
+                }
+                Probe::Home { rel, os }
+                    if os.contains(&platform) && rel.ends_with(desktop.windows_program) =>
+                {
+                    Some(("home", rel))
+                }
+                _ => None,
+            })
+            .map(|(base, rel)| manifest::Probe::Path {
+                path: ProbePath {
+                    base: base.to_owned(),
+                    rel: rel.to_owned(),
+                },
+            })
+            .collect();
+        manifest::any_found(&own, env, runner)
+    }
+
+    /// Whether the commands of the app's setup can run: the app has no
+    /// command, or its command is on this computer ([`command_path`]). An
+    /// app of the desktop is found by its app, not by its command.
+    pub fn command_found(&self, env: &Environment, runner: &dyn CommandRunner) -> bool {
+        let Some(command) = self.command else {
+            return true;
+        };
+        let command_env = super::command::CommandEnv {
+            path: command_path(self.id, env),
+            pathext: env.var("PATHEXT").map(ToOwned::to_owned),
+            set: Vec::new(),
+            remove: Vec::new(),
+        };
+        runner.find(command, &command_env).is_some()
+    }
+
     /// The program file of the app's command on `PATH`: a shell finds it by
     /// its name. `None`: the app has no command, or `PATH` does not have it.
     pub fn program_on_path(
@@ -287,6 +471,7 @@ impl App {
     /// Whether the app is on this computer, by the probes of this system.
     pub fn is_found(&self, env: &Environment, runner: &dyn CommandRunner) -> bool {
         manifest::any_found(&self.probes(approval::platform()), env, runner)
+            && self.installed(env, runner)
     }
 
     /// The probes of the app on `platform`, as the manifest of a deployment
@@ -306,7 +491,13 @@ impl App {
                         },
                     })
                 }
-                Probe::Home { .. } => None,
+                Probe::App { rel, os } if os.contains(&platform) => Some(manifest::Probe::Path {
+                    path: ProbePath {
+                        base: manifest::APPLICATIONS_BASE.to_owned(),
+                        rel: rel.to_owned(),
+                    },
+                }),
+                Probe::Home { .. } | Probe::App { .. } => None,
             })
             .collect()
     }
@@ -377,6 +568,11 @@ mod tests {
                             }
                             probe
                         }
+                        Probe::App { rel, os } => serde_json::json!({
+                            "kind": "path",
+                            "path": { "base": "applications", "rel": rel },
+                            "os": os,
+                        }),
                     })
                     .collect();
                 serde_json::json!({
@@ -430,6 +626,112 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".local/bin")).expect("bin");
         std::fs::write(home.path().join(".local/bin/claude"), "").expect("file");
         assert!(claude.is_found(&env, &runner));
+    }
+
+    #[test]
+    fn chatgpt_is_found_by_its_app_in_either_folder_of_apps() {
+        let home = tempfile::tempdir().expect("temp home");
+        let system = tempfile::tempdir().expect("system apps");
+        let env = Environment::new(home.path().to_path_buf())
+            .with("PATH", "")
+            .with_system_applications(system.path());
+        let runner = crate::connect::SystemRunner;
+        let chatgpt = find("chatgpt").expect("ChatGPT");
+        assert!(!chatgpt.is_found(&env, &runner));
+        // Today's app and an earlier version have the same name.
+        for folder in [system.path(), &home.path().join("Applications")] {
+            std::fs::create_dir_all(folder.join("ChatGPT.app/Contents/MacOS")).expect("app");
+            assert_eq!(chatgpt.is_found(&env, &runner), cfg!(target_os = "macos"));
+            std::fs::remove_dir_all(folder.join("ChatGPT.app")).expect("remove");
+        }
+        // The folder of data that a removed app left is not the app. The
+        // probe stays in the list for a program of before, which knows no
+        // folder of apps.
+        std::fs::create_dir_all(
+            home.path()
+                .join("Library/Application Support/com.openai.chat"),
+        )
+        .expect("old folder");
+        assert!(!chatgpt.is_found(&env, &runner));
+    }
+
+    /// ChatGPT carries the Codex that it runs: the commands of its setup
+    /// find that one before the person's own, and Codex's setup never does.
+    #[cfg(unix)]
+    #[test]
+    fn the_commands_of_chatgpts_setup_run_the_codex_that_chatgpt_carries() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("temp home");
+        let own = home.path().join("bin");
+        let env = Environment::new(home.path().to_path_buf()).with("PATH", &own);
+        let runner = crate::connect::SystemRunner;
+        let chatgpt = find("chatgpt").expect("ChatGPT");
+        // No Codex at all: the setup's commands cannot run.
+        assert_eq!(command_path("chatgpt", &env), Some(own.clone().into()));
+        assert!(!chatgpt.command_found(&env, &runner));
+        let program = |folder: &std::path::Path| {
+            std::fs::create_dir_all(folder).expect("folder");
+            std::fs::write(folder.join("codex"), "").expect("codex");
+            std::fs::set_permissions(folder.join("codex"), std::fs::Permissions::from_mode(0o755))
+                .expect("mode");
+        };
+        // The person's own Codex does for a ChatGPT that carries none.
+        program(&own);
+        assert!(chatgpt.command_found(&env, &runner));
+        let carried = home
+            .path()
+            .join("Applications/ChatGPT.app/Contents/Resources/codex-cli/bin");
+        program(&carried);
+        assert_eq!(
+            command_path("chatgpt", &env),
+            Some(std::env::join_paths([&carried, &own]).expect("PATH"))
+        );
+        std::fs::remove_dir_all(&own).expect("remove");
+        assert!(chatgpt.command_found(&env, &runner));
+        // Codex is the person's own program: its setup looks on `PATH` only.
+        assert_eq!(command_path("codex", &env), Some(own.into()));
+        assert!(!find("codex").expect("Codex").command_found(&env, &runner));
+    }
+
+    #[test]
+    fn codex_and_chatgpt_share_their_settings_and_no_other_app_does() {
+        let home = tempfile::tempdir().expect("temp home");
+        let env = Environment::new(home.path().to_path_buf());
+        assert_eq!(
+            shares_settings_with("codex", &env).map(|app| app.id),
+            Some("chatgpt")
+        );
+        assert_eq!(
+            shares_settings_with("chatgpt", &env).map(|app| app.id),
+            Some("codex")
+        );
+        for app in APPS
+            .iter()
+            .filter(|app| !["codex", "chatgpt"].contains(&app.id))
+        {
+            assert!(shares_settings_with(app.id, &env).is_none(), "{}", app.id);
+        }
+        // A `CODEX_HOME` of the shell is Codex's own: the ChatGPT app never
+        // has it, so the two read other folders and share nothing.
+        let work = home.path().join("work");
+        std::fs::create_dir_all(&work).expect("work");
+        let shell = env.clone().with("CODEX_HOME", &work);
+        assert_eq!(
+            settings_folder("chatgpt", &shell),
+            home.path().join(".codex")
+        );
+        assert_eq!(settings_folder("codex", &shell), work);
+        assert!(shares_settings_with("codex", &shell).is_none());
+        assert!(shares_settings_with("chatgpt", &shell).is_none());
+        // Another name of one folder is that folder.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&work, home.path().join(".codex")).expect("link");
+            assert_eq!(
+                shares_settings_with("chatgpt", &shell).map(|app| app.id),
+                Some("codex")
+            );
+        }
     }
 
     #[test]

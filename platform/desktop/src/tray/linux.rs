@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -715,13 +715,11 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 asked_apps = Some(Instant::now());
             }
             shared.changed();
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
-                    asked_apps = None;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+            let home = shared.home.clone();
+            match super::wait_for_check(&woken, wait, &|| super::found_apps(&home)) {
+                super::Waited::Woken => asked_apps = None,
+                super::Waited::Due | super::Waited::AppsChanged => {}
+                super::Waited::Ended => return,
             }
         }
     });
@@ -778,7 +776,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
 /// `true`: it started, and this one ends; the new one waits for its lock.
 fn restart(shared: &Arc<Shared>) -> bool {
     let arguments = ["tray", "--foreground", "--after-update"].map(std::ffi::OsString::from);
-    match crate::bridge::autostart::spawn_detached(
+    match crate::agent::autostart::spawn_detached(
         &super::program_to_start(&shared.home),
         &arguments,
     ) {

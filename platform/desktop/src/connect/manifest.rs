@@ -142,10 +142,14 @@ pub fn any_found(probes: &[Probe], env: &Environment, runner: &dyn CommandRunner
     };
     probes.iter().any(|probe| match probe {
         Probe::Command { name } => runner.find(name, &command_env).is_some(),
-        Probe::Path { path } => resolve(path, env).is_some_and(|path| is_there(&path)),
+        Probe::Path { path } => resolve(path, env).iter().any(|path| is_there(path)),
         Probe::Unknown => false,
     })
 }
+
+/// The probe base of an app bundle: the folder of the apps of every user
+/// (`/Applications`) and the user's own. A probe only: no step writes there.
+pub const APPLICATIONS_BASE: &str = "applications";
 
 /// Whether a file or a folder is at the path. On Windows the name of a
 /// Store app's program (`…\WindowsApps\claude-desktop.exe`) is a link
@@ -159,14 +163,28 @@ impl Probe {
     pub fn describe(&self, env: &Environment) -> Option<String> {
         match self {
             Self::Command { name } => Some(format!("the `{name}` command")),
-            Self::Path { path } => resolve(path, env).map(|path| path.display().to_string()),
+            Self::Path { path } => resolve(path, env)
+                .first()
+                .map(|path| path.display().to_string()),
             Self::Unknown => None,
         }
     }
 }
 
-fn resolve(path: &ProbePath, env: &Environment) -> Option<PathBuf> {
-    let base = [
+/// Where a path probe looks: one path, or one in each folder of apps. None
+/// for a base that this program does not know.
+fn resolve(path: &ProbePath, env: &Environment) -> Vec<PathBuf> {
+    if path.base == APPLICATIONS_BASE {
+        if super::plan::check_rel(&path.rel).is_err() || path.rel.is_empty() {
+            return Vec::new();
+        }
+        return env
+            .applications()
+            .into_iter()
+            .map(|folder| folder.join(&path.rel))
+            .collect();
+    }
+    let Some(base) = [
         Base::Home,
         Base::ArchestraDir,
         Base::ClaudeConfigDir,
@@ -176,13 +194,17 @@ fn resolve(path: &ProbePath, env: &Environment) -> Option<PathBuf> {
         Base::ClaudeDesktopStandardDir,
     ]
     .into_iter()
-    .find(|base| base.name() == path.base)?;
+    .find(|base| base.name() == path.base) else {
+        return Vec::new();
+    };
     Paths::resolve([base], env, None)
         .path(&PathRef {
             base,
             rel: path.rel.clone(),
         })
         .ok()
+        .into_iter()
+        .collect()
 }
 
 impl ManifestApp {

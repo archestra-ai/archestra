@@ -94,7 +94,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "31dc1ddde113";
+pub const PIPELINE_VERSION: &str = "0052e56cd1b5";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -138,6 +138,7 @@ mod tests {
         MINER, SYSTEM,
     };
     use crate::render::RENDERER_VERSION;
+    use crate::weight::{SkillRuns, WeightConfig};
 
     /// FNV-1a over the texts and the numbers, as 12 hex digits.
     fn fnv12(texts: &[&str], numbers: &[(&str, usize)]) -> String {
@@ -181,8 +182,11 @@ mod tests {
             ("RENDERER_VERSION", RENDERER_VERSION),
             ("CHECKPOINT_FORMAT", CHECKPOINT_FORMAT),
         ];
+        // The budgets shape what the Curator may propose as much as its prompt does.
+        let budgets = format!("{:?} {}", WeightConfig::default(), SkillRuns::PRIOR_PIECES);
         fnv12(
             &[
+                &budgets,
                 SYSTEM,
                 MINER,
                 GROUPER,

@@ -228,7 +228,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         citations: args.citations,
         ledger: this.ledger(),
         context: this.context(),
-        team_people: this.params.scope.teamPeople,
+        team_people: this.params.scope.input.budgets.team_people,
       });
       if ("resolved_scope" in outcome) {
         resolvedScope = outcome.resolved_scope;
@@ -249,10 +249,9 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         result = {
           status: "resolved",
           destination: destinationName(outcome.resolved.destination),
-          base_text: base.state === "existing" ? base.text : "",
+          base_text: baseText(base),
           base_hash: base.state === "existing" ? base.hash : "",
           base_tokens: outcome.resolved.base_tokens,
-          context_cap_tokens: outcome.resolved.context_cap_tokens,
           remaining_budget_tokens: outcome.resolved.remaining_budget_tokens,
           remaining_growth_tokens: outcome.resolved.remaining_growth_tokens,
           ...this.baseMtime(outcome.resolved.destination, base),
@@ -341,7 +340,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           receipt,
           ledger: before,
           context: this.context(),
-          team_people: this.params.scope.teamPeople,
+          team_people: this.params.scope.input.budgets.team_people,
         });
         if ("rejected" in outcome) return reject(describe(outcome.rejected));
         // `outcome.ledger` is the scratch ledger: the scope keeps it only with
@@ -371,7 +370,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           }))
         ) {
           return reject(
-            "this person's handoff of this problem from an earlier run is still pending: hand off a different problem, or nothing",
+            "this person's handoff of this problem is still pending: hand off a different problem, or nothing",
           );
         }
         if (await this.proposedBefore(routed)) {
@@ -418,7 +417,10 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       return result;
     }
     if (resolved?.base.state !== "existing")
-      return { ...result, base_text: "" };
+      return {
+        ...result,
+        base_text: resolved?.base.state === "unread" ? null : "",
+      };
     const text = this.bases.text(resolved.destination, resolved.base.hash);
     return text === undefined
       ? { status: "abstain", reason: BASE_CHANGED }
@@ -567,6 +569,18 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 /** Why a kept resolve has no base: its file reads otherwise now. */
 const BASE_CHANGED =
   "base_changed: the target's file no longer has the text it was resolved with; call resolve_target again";
+
+/** A base's text as the agent reads it: none for a file whose text is not known. */
+function baseText(base: Wire.Base): string | null {
+  switch (base.state) {
+    case "existing":
+      return base.text;
+    case "new":
+      return "";
+    case "unread":
+      return null;
+  }
+}
 
 /**
  * The agent's target, placed by the scope: its repository, or its person's

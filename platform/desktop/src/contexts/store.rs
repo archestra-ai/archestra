@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use super::names;
 use crate::bridge::config::{Config, is_secure_base_url};
 use crate::connect::apps::APPS;
+use crate::connect::manifest::Manifest;
 use crate::connect::remote::origin_of;
 use crate::connect::{config as connect_config, files, receipt};
 use crate::layout;
@@ -66,9 +67,116 @@ pub struct Context {
     /// of a connect must name the same one.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unanswered: bool,
+    /// What the manifest of the deployment last said of the apps and of
+    /// its sign-in: the menu of the tray icon goes by it while the
+    /// deployment has not answered yet, and while it does not answer.
+    /// `None`: no program that keeps it has read a manifest of it. It is in
+    /// a file of its own ([`Context::offer_path`]): each check of the tray
+    /// icon may write it, and never writes the contexts for it, which a
+    /// switch in another process may be changing.
+    #[serde(skip)]
+    offer: Option<Offer>,
+    /// `offer` comes from a manifest that this process read, not from the
+    /// file: [`save`] writes it. A run may hold the contexts for long, and
+    /// an offer that it only loaded may be older than the one in the file.
+    #[serde(skip)]
+    heard_offer: bool,
     /// The fields of a newer program, kept as they are.
     #[serde(flatten)]
     other: Map<String, Value>,
+}
+
+/// What a deployment offers this computer, as its manifest said it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Offer {
+    /// The apps that it lets this program connect.
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// The apps that it shows on its Connect page and has no plan for.
+    #[serde(default)]
+    pub page_only: Vec<String>,
+    /// It offers the sign-in of `archestra login`.
+    #[serde(default)]
+    pub sign_in: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OfferFile {
+    format: u64,
+    #[serde(flatten)]
+    offer: Offer,
+    /// The deployment answers with no manifest now
+    /// ([`Context::note_no_manifest`]). Any other answer, and none, takes
+    /// it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    no_manifest: Option<NoManifest>,
+}
+
+/// The answers with no manifest that a deployment gave in a row, in seconds
+/// since 1970.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct NoManifest {
+    /// The first of them.
+    since: u64,
+    /// The last of them. An answer long after it is not in a row with it:
+    /// no check ran in between.
+    last: u64,
+}
+
+impl OfferFile {
+    /// The file at `path`. `None`: there is none, or it cannot be read: the
+    /// next answer of the deployment writes it again.
+    fn read(path: &Path) -> Option<Self> {
+        let file: Self = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        (file.format == FORMAT).then_some(file)
+    }
+
+    fn write(&self, path: &Path) -> io::Result<()> {
+        let mut text = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
+        text.push('\n');
+        files::write_private(path, text.as_bytes())
+    }
+}
+
+/// How long an Archestra that gave a manifest before answers with none
+/// until it is taken at its word, in seconds: longer than a proxy answers
+/// for one that starts.
+const NO_MANIFEST_STANDS: u64 = 5 * 60;
+
+/// The longest time between two answers that are in a row, in seconds: the
+/// tray icon checks each minute. After more, the computer slept or nothing
+/// checked, and the time starts again.
+const NO_MANIFEST_APART: u64 = 3 * 60;
+
+impl Offer {
+    /// What an Archestra from before `archestra connect` offers: it sets
+    /// every app up on its Connect page, and signs no computer in.
+    pub fn before_the_program() -> Self {
+        Self {
+            apps: Vec::new(),
+            page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            sign_in: false,
+        }
+    }
+
+    /// What `manifest` offers.
+    pub fn of(manifest: &Manifest) -> Self {
+        let apps = |has_plan: bool| {
+            manifest
+                .apps
+                .iter()
+                .filter(|app| app.enabled && app.has_plan == has_plan)
+                .map(|app| app.id.clone())
+                .collect()
+        };
+        Self {
+            apps: apps(true),
+            page_only: apps(false),
+            sign_in: manifest.cli_grant,
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -96,6 +204,84 @@ impl Context {
     /// relative to `~/.archestra`.
     pub fn new_bridge_config(&self) -> String {
         format!("contexts/{}/mcp-bridge.yaml", self.id)
+    }
+
+    /// What the manifest of the deployment last said that it offers.
+    /// `None`: no program that keeps it has read a manifest of it.
+    pub fn offer(&self) -> Option<&Offer> {
+        self.offer.as_ref()
+    }
+
+    /// The deployment says `offer` now: [`save`] writes it.
+    pub fn hear_offer(&mut self, offer: Offer) {
+        self.offer = Some(offer);
+        self.heard_offer = true;
+    }
+
+    /// The file of [`Context::offer`].
+    pub fn offer_path(&self, home: &Path) -> PathBuf {
+        self.folder(home).join("offer.json")
+    }
+
+    /// Writes what the deployment offers, when it is not in the file yet.
+    /// `true`: it was written.
+    pub(super) fn keep_offer(&self, home: &Path, offer: &Offer) -> io::Result<bool> {
+        let path = self.offer_path(home);
+        if OfferFile::read(&path)
+            .is_some_and(|file| file.offer == *offer && file.no_manifest.is_none())
+        {
+            return Ok(false);
+        }
+        OfferFile {
+            format: FORMAT,
+            offer: offer.clone(),
+            no_manifest: None,
+        }
+        .write(&path)?;
+        Ok(true)
+    }
+
+    /// The deployment answered with no manifest at `now`. `true`: what it
+    /// offered before still stands, as a proxy may have answered in its
+    /// place. `false`: it offers what an Archestra from before the program
+    /// does. It never gave a manifest here, or it answers so for
+    /// [`NO_MANIFEST_STANDS`], check after check: it was put back to such a
+    /// version, and the file says so from then on.
+    pub(super) fn note_no_manifest(&self, home: &Path, now: u64) -> io::Result<bool> {
+        let path = self.offer_path(home);
+        let Some(mut file) = OfferFile::read(&path) else {
+            return Ok(false);
+        };
+        if file.offer == Offer::before_the_program() {
+            return Ok(false);
+        }
+        // A clock that went back, and a time with no check, start again.
+        let since = file
+            .no_manifest
+            .filter(|no| no.since <= no.last && no.last <= now)
+            .filter(|no| now - no.last <= NO_MANIFEST_APART)
+            .map_or(now, |no| no.since);
+        if now - since >= NO_MANIFEST_STANDS {
+            self.keep_offer(home, &Offer::before_the_program())?;
+            return Ok(false);
+        }
+        file.no_manifest = Some(NoManifest { since, last: now });
+        file.write(&path)?;
+        Ok(true)
+    }
+
+    /// The deployment did not answer, or gave a manifest that this program
+    /// cannot read: it is not known to answer with none any more.
+    pub(super) fn note_no_answer(&self, home: &Path) -> io::Result<()> {
+        let path = self.offer_path(home);
+        match OfferFile::read(&path) {
+            Some(file) if file.no_manifest.is_some() => OfferFile {
+                no_manifest: None,
+                ..file
+            }
+            .write(&path),
+            _ => Ok(()),
+        }
     }
 
     /// The folder of this context, for its files.
@@ -188,14 +374,18 @@ pub fn load(home: &Path) -> Loaded {
     if let Err(reason) = check(&file.contexts) {
         return Loaded::Broken(reason);
     }
+    let mut kept = file.contexts;
+    for context in &mut kept {
+        context.offer = OfferFile::read(&context.offer_path(home)).map(|file| file.offer);
+    }
     let current = file
         .current
-        .filter(|id| file.contexts.iter().any(|context| context.id == *id));
+        .filter(|id| kept.iter().any(|context| context.id == *id));
     Loaded::Ready(Contexts {
         // No current context is not a disconnected one.
         disconnected: file.disconnected && current.is_some(),
         current,
-        contexts: file.contexts,
+        contexts: kept,
         served_by: file.served_by,
         other: file.other,
         stored: true,
@@ -223,7 +413,16 @@ pub fn save(home: &Path, contexts: &Contexts) -> io::Result<()> {
     };
     let mut text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
     text.push('\n');
-    files::write_private(&path, text.as_bytes())
+    files::write_private(&path, text.as_bytes())?;
+    for context in contexts.contexts.iter().filter(|c| c.heard_offer) {
+        if let Some(offer) = &context.offer
+            && let Err(error) = context.keep_offer(home, offer)
+        {
+            // The menu then waits for the next answer of the deployment.
+            tracing::warn!(%error, "what a deployment offers was not kept");
+        }
+    }
+    Ok(())
 }
 
 /// The two addresses are one Archestra: the same origin.
@@ -345,6 +544,8 @@ impl Contexts {
             setup_refresh: false,
             platform_version: None,
             unanswered: false,
+            offer: None,
+            heard_offer: false,
             other: Map::new(),
         });
         id
@@ -533,6 +734,27 @@ mod tests {
         assert_eq!(contexts.current(), None);
         assert!(!contexts.is_stored());
         assert!(tree(home.path()).is_empty());
+    }
+
+    /// A check of the tray icon, and `archestra status`, on a computer from
+    /// before contexts: its contexts have another id at each read, so what
+    /// the deployment says has no folder to stay in, and no file is written.
+    /// The commands that add or connect a context write the contexts.
+    #[test]
+    fn an_answer_of_a_deployment_writes_nothing_on_a_computer_from_before_contexts() {
+        let a = "https://a.example.com";
+        let home = tempfile::tempdir().expect("home");
+        bridge_linked_to(home.path(), a);
+        let before = tree(home.path());
+        let offer = Offer {
+            sign_in: true,
+            ..Offer::before_the_program()
+        };
+        assert!(!crate::contexts::note_answer(home.path(), a, &offer).expect("noted"));
+        assert!(!crate::contexts::note_no_manifest(home.path(), a, 1_000).expect("noted"));
+        crate::contexts::note_no_answer(home.path(), a).expect("noted");
+        assert_eq!(tree(home.path()), before, "an answer wrote a file");
+        assert!(!ready(home.path()).is_stored());
     }
 
     #[test]

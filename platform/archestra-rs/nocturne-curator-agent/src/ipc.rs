@@ -80,6 +80,11 @@ pub struct CuratorInput {
     /// Earlier proposals of this scope that landed, so the agent can tell guidance that came too
     /// late from guidance that did not work.
     pub merged_proposals: Vec<MergedProposal>,
+    /// A personal scope's only: what this run's repository scopes already proposed that reaches
+    /// its person. Never another person's own proposals.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub run_proposals: Vec<RunProposal>,
     /// A personal scope's only: the names of the repository skills its person already has, which
     /// a new personal skill must not take. Never set for a repository scope, whose brief is
     /// shared.
@@ -125,6 +130,19 @@ pub struct MergedProposal {
     pub path: Option<String>,
     /// When it landed, as an ISO 8601 time.
     pub merged_at: String,
+    pub rationale_excerpt: String,
+}
+
+/// A proposal an earlier scope of the same run made: pending, so nothing landed yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "CuratorRunProposal"))]
+#[serde(deny_unknown_fields)]
+pub struct RunProposal {
+    /// The repository whose scope made it.
+    pub repo: String,
+    pub change: Change,
+    /// The file it changes, or a handoff's title.
+    pub target: String,
     pub rationale_excerpt: String,
 }
 
@@ -368,18 +386,18 @@ pub struct ResolveTargetArgs {
 pub enum ResolveTargetResult {
     Resolved {
         destination: String,
-        /// The target's text at the pinned commit; edits anchor on it.
-        base_text: String,
+        /// The target's text at the pinned commit; edits anchor on it. Empty for a new file;
+        /// `None` for a personal file whose text the host has not got, so only appends fit.
+        base_text: Option<String>,
         base_hash: String,
-        /// `T`: estimated tokens of `base_text`.
-        base_tokens: u32,
-        /// `E` in tokens: the ceiling an agent-loaded file grows to; `None` for a script or a
-        /// config.
-        context_cap_tokens: Option<u32>,
-        /// How many tokens the change may insert or rewrite; deletions cost nothing.
-        remaining_budget_tokens: u32,
+        /// `T`: estimated tokens of `base_text`; `None` when the text is not known.
+        base_tokens: Option<u32>,
+        /// How many tokens the change may insert or rewrite; deletions cost nothing. `None`, as
+        /// the growth below, is no limit: a file no agent loads, such as a script or a config.
+        remaining_budget_tokens: Option<u32>,
         /// How many tokens the file may grow by, net; deletions in the same change free room.
-        remaining_growth_tokens: u32,
+        /// `None` beside a budget: it rests on the unknown size of an unread file.
+        remaining_growth_tokens: Option<u32>,
         /// A personal file's only, when its person's program sent it: when the file last
         /// changed on their computer, as an ISO 8601 time. A hint that they may have changed it
         /// after the evidence, never a reason to reject.
@@ -532,7 +550,7 @@ mod tests {
             "repo_root": "/work/checkout",
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
-            "budgets": {"batch_budget_tokens": 40},
+            "budgets": {"team_people": 2},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
             "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],

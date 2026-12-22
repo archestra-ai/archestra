@@ -150,6 +150,15 @@ impl Computer {
         let mut list = computer.log().into_os_string();
         list.push(".marketplaces.json");
         std::fs::write(list, serde_json::to_string(&names).expect("names")).expect("names file");
+        // The ChatGPT app reads Codex's own folder in the home folder, also
+        // where the person's shell names another one: it has the person's
+        // settings too.
+        if let (true, Some(dir)) = (plan.client_id == "chatgpt", &computer.config_dir) {
+            let own = computer.home().join(".codex");
+            std::fs::create_dir_all(&own).expect("Codex's own folder");
+            std::fs::copy(dir.join("config.toml"), own.join("config.toml"))
+                .expect("Codex's own settings");
+        }
         computer
     }
 
@@ -468,7 +477,8 @@ pub(crate) fn app() -> AppSpec {
 pub(crate) fn app_for(client_id: &str) -> AppSpec {
     let command = match client_id {
         "claude-code" => "claude",
-        "codex" => "codex",
+        // The ChatGPT desktop app's setup runs Codex's command.
+        "codex" | "chatgpt" => "codex",
         other => panic!("no stand-in for {other}"),
     };
     AppSpec {
@@ -665,6 +675,9 @@ fn plugin_calls(plan: &Plan) -> (Vec<String>, Vec<String>) {
                 ));
                 undo.push(format!("plugin marketplace remove {name}"));
             }
+            // The stand-in has no download of its own: the catalog is the
+            // one it came with. A disconnect only removes the file.
+            Some("codexModelCatalog") => connect.push("debug models --bundled".to_owned()),
             Some("command") => {
                 let words = |argv: &Value| {
                     argv.as_array().expect("argv")[1..]
@@ -694,10 +707,7 @@ fn connect_and_disconnect(with_config_dir: bool) {
         let computer = Computer::for_plan(&plan, with_config_dir);
         let before = computer.tree();
         let run = Run::new(&computer, true);
-        let expected_dir = computer
-            .config_dir
-            .as_ref()
-            .map(|dir| dir.display().to_string());
+        let expected_dir = command_config_dir(&computer, &plan);
         let (connect_calls, undo_calls) = plugin_calls(&plan);
 
         // Connect.
@@ -751,12 +761,14 @@ fn connect_and_disconnect(with_config_dir: bool) {
             );
         }
         let config_base = match plan.client_id.as_str() {
-            "codex" => archestra_desktop::connect::Base::CodexHome,
+            "codex" | "chatgpt" => archestra_desktop::connect::Base::CodexHome,
             _ => archestra_desktop::connect::Base::ClaudeConfigDir,
         };
         let config_home = match (plan.client_id.as_str(), &computer.config_dir) {
             ("codex", Some(dir)) => dir.clone(),
-            ("codex", None) => computer.home().join(".codex"),
+            // The system starts the ChatGPT app, not a shell: it never has
+            // the `CODEX_HOME` of the person's shell.
+            ("codex" | "chatgpt", _) => computer.home().join(".codex"),
             _ => computer.claude_dir(),
         };
         assert_eq!(
@@ -936,13 +948,8 @@ fn crash_and_recover(name: &str, plan: &Plan, step: usize) {
     );
     drop(session);
     let calls = computer.calls();
-    assert!(calls.iter().all(|call| {
-        call.1
-            == computer
-                .config_dir
-                .as_ref()
-                .map(|dir| dir.display().to_string())
-    }));
+    let expected_dir = command_config_dir(&computer, plan);
+    assert!(calls.iter().all(|call| call.1 == expected_dir));
     assert_eq!(
         computer.tree(),
         before,
@@ -1036,6 +1043,18 @@ fn marks_left(
         }
     }
     hits
+}
+
+/// The config folder that the commands of the plan's app run with: the
+/// one of the test computer, when it has one. The ChatGPT app is started
+/// by the system and never has the `CODEX_HOME` of the person's shell, so
+/// its commands run on Codex's own folder.
+fn command_config_dir(computer: &Computer, plan: &Plan) -> Option<String> {
+    computer
+        .config_dir
+        .as_ref()
+        .filter(|_| plan.client_id != "chatgpt")
+        .map(|dir| dir.display().to_string())
 }
 
 /// The value at `at` in a JSON or TOML file.

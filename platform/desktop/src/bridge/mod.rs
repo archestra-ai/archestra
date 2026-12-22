@@ -27,7 +27,6 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
-pub mod autostart;
 pub(crate) mod backoff;
 mod channels;
 pub(crate) mod command_line;
@@ -37,8 +36,6 @@ pub mod control_plane;
 mod dispatcher;
 pub(crate) mod files;
 pub(crate) mod http_server;
-#[cfg(any(target_os = "linux", windows, test))]
-pub(crate) mod instance;
 pub(crate) mod jsonrpc;
 pub(crate) mod link;
 pub(crate) mod open_url;

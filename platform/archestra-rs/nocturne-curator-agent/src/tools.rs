@@ -1016,7 +1016,7 @@ impl Tool for ResolveTargetTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "resolve_target",
-            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (T), context_cap_tokens (E, null for scripts and configs), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; deleting stale lines on the same topic in the same change frees room, never deleting unrelated guidance). For repo_handoff or personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
+            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (text and size are null for a personal file whose text is not known, as is growth for a rule file or skill: only appends fit there), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; deleting stale lines on the same topic in the same change frees room, never deleting unrelated guidance). A null remaining_budget_tokens is no limit, on growth either: a file no agent loads, such as a script or a config. For repo_handoff or personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1060,7 +1060,7 @@ impl Tool for SubmitProposalTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "submit_proposal",
-            "Submit one proposal for a resolved target: one coherent topic per call, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, all within one remaining_budget_tokens.",
+            "Submit one proposal for a resolved target: one coherent topic per call, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1070,7 +1070,7 @@ impl Tool for SubmitProposalTool {
                     "edits": edits_schema(),
                     "references": {
                         "type": ["array", "null"],
-                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same token budget.",
+                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file may be up to remaining_budget_tokens long.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1102,7 +1102,7 @@ impl Tool for SubmitProposalTool {
                             "owner": {"type": "string", "enum": ["coding_agent", "human"]},
                             "problem": {"type": "string", "description": "The observed symptoms and their impact."},
                             "recommended_action": {"type": "string", "description": "The concrete next step; for a coding agent, the brief it starts from."},
-                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, a permission granted."}
+                            "done_condition": {"type": "string", "description": "What anyone can observe once the problem is gone: a check that passes, a review time, or a decision recorded by a responsible role or team."}
                         },
                         "required": ["title", "owner", "problem", "recommended_action", "done_condition"],
                         "additionalProperties": false

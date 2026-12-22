@@ -63,13 +63,34 @@ class NocturneProposalModel {
   }
 
   /**
-   * Every proposal of the organization's finished runs, as only what tells
+   * What the run has proposed so far, whoever may see it: for the run
+   * itself, which must show each only to whom it reaches.
+   */
+  static async findStoredByRun(runId: string) {
+    const table = schema.nocturneProposalsTable;
+    return db
+      .select({
+        changeKind: table.changeKind,
+        scope: table.scope,
+        repo: table.repo,
+        target: table.target,
+        body: table.body,
+        citations: table.citations,
+      })
+      .from(table)
+      .where(eq(table.runId, runId))
+      .orderBy(asc(table.createdAt), asc(table.id));
+  }
+
+  /**
+   * Every proposal the organization's runs published, those of a run still
+   * going or that failed since too, as only what tells
    * whether a newer one supersedes it: its run's number, its intent and
    * fingerprint, and its live citations' one canonical repo, pieces and
    * people. The owner filter does not narrow the rows (a proposal the filter
    * leaves out still supersedes); `ownerKept` says whether it keeps each.
    */
-  static async findOfFinishedRuns(params: {
+  static async findPublished(params: {
     viewer: NocturneViewer;
     owner?: NocturneOwnerFilter;
   }) {
@@ -78,7 +99,6 @@ class NocturneProposalModel {
     const rows = await db
       .select({
         id: table.id,
-        runId: table.runId,
         runSeq: runs.seq,
         changeKind: table.changeKind,
         recipient: sql<NocturneHandoffOwner | null>`${table.body} -> 'handoff' ->> 'owner'`,
@@ -96,16 +116,10 @@ class NocturneProposalModel {
       })
       .from(table)
       .innerJoin(runs, eq(runs.id, table.runId))
-      .where(
-        and(
-          nocturneVisibility.proposal(params.viewer),
-          eq(runs.status, "done"),
-        ),
-      )
+      .where(nocturneVisibility.proposal(params.viewer))
       .orderBy(asc(table.createdAt), asc(table.id));
-    return rows.map(({ id, runId, ownerKept, ...identity }) => ({
+    return rows.map(({ id, ownerKept, ...identity }) => ({
       id,
-      runId,
       ownerKept,
       identity: identity satisfies NocturneProposalIdentity,
     }));
@@ -237,7 +251,8 @@ const StoredHandoffSchema = NocturneHandoffSchema.extend({
 }).nullable();
 
 /**
- * A body without `budget_tokens` was made before budgets were in tokens, or
+ * A body without `budget_tokens` (null is no limit) was made before budgets
+ * were in tokens, or
  * published by a run that curated before: whatever it counted, its budget and
  * fit read as unknown, never as tokens. Zod drops the fields it counted them in.
  */

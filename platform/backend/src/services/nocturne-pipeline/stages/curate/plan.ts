@@ -146,6 +146,7 @@ async function corpusOf(
       friction: { tool_errors: piece.friction, user_interruptions: 0 },
       failures: [],
       recovered: 0,
+      skills: piece.skills,
     })),
     now: run.now,
     window: { days: WINDOW_DAYS },
@@ -332,6 +333,9 @@ async function pin(params: {
     ...kept.map((insight) => plans[insight.id].budgetTokens),
   );
   const { index } = scopeEvidence(state, kept);
+  const peopleOf = new Map(
+    kept.map((insight) => [insight.id, insight.owners.length]),
+  );
   const corpus: Wire.CorpusStats = {
     eligible_pieces: stats.eligible_pieces,
     uploaders: stats.users,
@@ -372,27 +376,33 @@ async function pin(params: {
         ]),
       ),
       corpus,
+      skill_pieces: stats.skill_pieces,
       weight: {},
       batch_budget_tokens: budget,
       dismissals: fed.dismissals,
       checkout: null,
       documented: [],
     },
-    teamPeople: params.teamPeople,
     owners,
+    repos: scope.owner
+      ? [...(params.corpus.reposOf.get(scope.owner) ?? [])].sort()
+      : [],
     input: {
       corpus_stats: corpus,
       insights: index
         .map((item): InsightBrief => ({
           ...item,
           weight: plans[item.insight_id].weight,
-          budget_tokens: plans[item.insight_id].budgetTokens,
+          people: peopleOf.get(item.insight_id) ?? 0,
+          audience: plans[item.insight_id].audience,
         }))
         .sort(
           (a, b) =>
             b.weight - a.weight || a.insight_id.localeCompare(b.insight_id),
         ),
-      budgets: { batch_budget_tokens: budget },
+      // The cap over one file's proposals stays with the sink: read here, it
+      // passes for a budget of the whole scope.
+      budgets: { team_people: params.teamPeople },
       dismissed_insight_keys: fed.dismissedInsights,
       org_instructions: params.steering.organization,
       // A repository scope's brief is shared with its team, whoever's

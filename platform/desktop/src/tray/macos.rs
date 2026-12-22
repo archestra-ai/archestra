@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -450,6 +450,11 @@ fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Re
     });
     refresh(mtm);
     listen(listener);
+    #[cfg(feature = "dev-commands")]
+    {
+        let traced = Arc::clone(&shared);
+        super::trace::start(move || entries_now(&traced));
+    }
     check_now_and_then(Arc::clone(&shared), woken);
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
@@ -604,13 +609,11 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
             }
-            match woken.recv_timeout(wait) {
-                Ok(()) => {
-                    while woken.try_recv().is_ok() {}
-                    asked_apps = None;
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+            let home = shared.home.clone();
+            match super::wait_for_check(&woken, wait, &|| super::found_apps(&home)) {
+                super::Waited::Woken => asked_apps = None,
+                super::Waited::Due | super::Waited::AppsChanged => {}
+                super::Waited::Ended => return,
             }
         }
     });
@@ -770,6 +773,24 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    let entries = entries_now(&shared);
+    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
+    if same && !always {
+        return;
+    }
+    let controller = controller(mtm);
+    let mut actions = Vec::new();
+    sync_entries(mtm, menu, &entries, &mut actions, &controller);
+    TRAY.with_borrow_mut(|tray| {
+        if let Some(tray) = tray {
+            tray.actions = actions;
+            tray.entries = entries;
+        }
+    });
+}
+
+/// The lines of the menu, from the state of the computer now.
+fn entries_now(shared: &Shared) -> Vec<Entry> {
     // AppKit waits for the menu: no wait for the user's shell here.
     let env = Environment::of_this_process_now(&shared.home);
     let check = lock(&shared.check).clone();
@@ -784,20 +805,7 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
-    let entries = model::menu(&state);
-    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
-    if same && !always {
-        return;
-    }
-    let controller = controller(mtm);
-    let mut actions = Vec::new();
-    sync_entries(mtm, menu, &entries, &mut actions, &controller);
-    TRAY.with_borrow_mut(|tray| {
-        if let Some(tray) = tray {
-            tray.actions = actions;
-            tray.entries = entries;
-        }
-    });
+    model::menu(&state)
 }
 
 /// Notes whether the menu is open. An open menu holds the start again

@@ -3,8 +3,8 @@
 //!
 //! 1. Saves the address of Archestra (`--url`), which the updates ask.
 //! 2. Copies the program to `~/.archestra/bin/` and makes the OS run
-//!    `archestra` in the background ([`crate::background`]), which keeps the
-//!    program up to date until the user logs out. Nothing starts at login.
+//!    the agent, `archestra` in the background ([`crate::background`]), now
+//!    and at each login. It keeps the program up to date.
 //! 3. Puts `~/.archestra/bin` on the `PATH` of the user
 //!    ([`crate::shell_path`]), at each install.
 //! 4. With `--url`: adds that Archestra as a context ([`add_context`]), so
@@ -20,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::bridge::autostart::{self, AutostartError};
+use crate::agent::autostart::{self, AutostartError};
 use crate::bridge::config;
 use crate::contexts::{self, Added, ContextError};
 use crate::{layout, shell_path, update};
@@ -91,7 +91,7 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
             source,
         })?;
     }
-    autostart::start_at(&home, &layout::bridge_config_path(&home))?;
+    autostart::start_at(&home, None)?;
     // The app of this user runs the program it installed.
     #[cfg(target_os = "macos")]
     crate::tray::launcher::refresh_app(&home);
@@ -153,7 +153,7 @@ pub fn not_added_line(url: &str, error: &ContextError) -> String {
 /// What the terminal shows after the install. The command is for a new
 /// terminal: this one has the old `PATH`.
 fn installed_message() -> String {
-    "Installed archestra. It runs in the background until you log out and keeps itself up to date.\n\
+    "Installed archestra. It runs in the background, starts at each login and keeps itself up to date.\n\
      Open a new terminal to use the archestra command."
         .to_owned()
 }
@@ -167,7 +167,7 @@ mod tests {
         let message = installed_message();
         assert_eq!(
             message,
-            "Installed archestra. It runs in the background until you log out and keeps itself up to date.\n\
+            "Installed archestra. It runs in the background, starts at each login and keeps itself up to date.\n\
              Open a new terminal to use the archestra command."
         );
         assert!(!message.contains(".archestra"));

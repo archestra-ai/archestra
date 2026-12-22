@@ -35706,7 +35706,7 @@ export type GetArchestraCliConnectManifestResponses = {
             } | {
                 kind: 'path';
                 path: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir' | 'applications';
                     rel: string;
                 };
                 os?: Array<'macos' | 'linux' | 'windows'>;
@@ -59345,6 +59345,17 @@ export type GetClientConnectionPlanResponses = {
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
                 ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'codexModelCatalog';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
                 type: 'note';
                 level: 'ok' | 'warn' | 'info';
                 text: string;
@@ -59731,6 +59742,17 @@ export type RefreshClientConnectionPlanResponses = {
                 at: Array<string>;
                 name: string;
                 cloneUrl: string;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                ifOn?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                ifOff?: Array<'tools' | 'proxy' | 'skills' | 'plugins' | 'launch'>;
+                type: 'codexModelCatalog';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome' | 'claudeDesktopDir' | 'claudeDesktopStandardDir';
+                    rel: string;
+                };
             } | {
                 id: string;
                 say?: string;
@@ -126041,11 +126063,7 @@ export type GetMyAiResponses = {
                 name: string;
                 enabled: boolean;
             }>;
-            notes: Array<{
-                kind: 'inline_secrets' | 'depends_on_computer' | 'already_archestra' | 'disabled';
-                count: number | null;
-            }>;
-            outcome: 'moves' | 'stays_on_computer' | 'already_archestra' | 'disabled';
+            inlineValueCount: number;
             config: {
                 [key: string]: unknown;
             };

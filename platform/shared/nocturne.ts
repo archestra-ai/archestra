@@ -807,12 +807,10 @@ export const NocturneProposalFitSchema = z.object({
   changed_tokens: z.number().int(),
   /** Tokens the file grows by; negative when it shrinks. */
   net_tokens: z.number().int(),
-  /** How much the file could grow. */
-  allowed_growth_tokens: z.number().int(),
-  /** The file's tokens before the edits. */
-  base_tokens: z.number().int(),
-  /** The ceiling of a file an agent loads into its context; null for any other file. */
-  context_cap_tokens: z.number().int().nullable(),
+  /** How much the file could grow; null, no limit, for one no agent loads. */
+  allowed_growth_tokens: z.number().int().nullable(),
+  /** The file's tokens before the edits; null when its text was not read. */
+  base_tokens: z.number().int().nullable(),
 });
 export type NocturneProposalFit = z.infer<typeof NocturneProposalFitSchema>;
 
@@ -845,8 +843,8 @@ export const NocturneProposalBodySchema = z.object({
   grounding: z.array(NocturneGroundingSchema),
   weight: z.number(),
   /**
-   * How many tokens the proposal may change, over all its files; null for a
-   * proposal made before budgets were in tokens.
+   * How many tokens the proposal may change; null for one of files no agent
+   * loads, which has no limit, or made before budgets were in tokens.
    */
   budget_tokens: z.number().int().nullable(),
   /** Null for a handoff, which changes no file, or a proposal made before budgets were in tokens. */

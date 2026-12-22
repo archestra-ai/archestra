@@ -25,9 +25,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, load, same_address, save};
+pub use store::{Context, Contexts, LEGACY_BRIDGE_CONFIG, Loaded, Offer, load, same_address, save};
 
-use crate::bridge::autostart::{self, Status};
+use crate::agent::autostart::{self, Status};
 use crate::bridge::remove::{self, DeviceRemoval};
 use crate::connect::apps::{APPS, App};
 use crate::connect::commands::Exit;
@@ -188,13 +188,13 @@ impl BridgeControl for OsBridge {
 
     fn start(&self, home: &Path, config: &Path) -> Result<(), String> {
         crate::bridge::turn_on(config).map_err(|error| error.to_string())?;
-        let os = autostart::status_at(home).map_err(|error| error.to_string())?;
-        if os.running {
+        // An older program's agent does not count: this start retires it.
+        if autostart::agent_runs_at(home).map_err(|error| error.to_string())? {
             return Ok(());
         }
-        // With the config file of before contexts, it follows the contexts.
-        autostart::start_at(home, &layout::bridge_config_path(home))
-            .map_err(|error| error.to_string())
+        // With no config file of its own, the MCP bridge follows the
+        // contexts.
+        autostart::start_at(home, None).map_err(|error| error.to_string())
     }
 }
 
@@ -220,6 +220,9 @@ pub struct Listed {
     /// It keeps the setup of a client that is disconnected, as its
     /// manifest last said.
     pub keeps_setups: bool,
+    /// What it offers this computer, as its manifest last said. `None`:
+    /// not known yet.
+    pub offer: Option<Offer>,
 }
 
 /// The contexts with what uses each. It writes nothing.
@@ -250,6 +253,7 @@ pub fn list(home: &Path) -> Result<Vec<Listed>, ContextError> {
                 .collect(),
             bridge: context.is_linked(home),
             keeps_setups: context.setup_refresh,
+            offer: context.offer().cloned(),
         })
         .collect())
 }
@@ -779,8 +783,40 @@ pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) 
         context
             .platform_version
             .clone_from(&manifest.platform_version);
+        context.hear_offer(Offer::of(manifest));
     }
     line::note(contexts, manifest);
+}
+
+/// The context of the deployment at `base_url`, for what a check keeps of
+/// it. `None` on a computer from before contexts too: its contexts are
+/// worked out from the files of before, with another id at each read. They
+/// have no folder to keep a file in.
+fn stored_context(home: &Path, base_url: &str) -> Option<Context> {
+    let contexts = load(home).ready().ok().filter(Contexts::is_stored)?;
+    contexts.by_address(base_url).cloned()
+}
+
+/// Records what the deployment at `base_url` offers this computer now, for
+/// the menu of the tray icon. `true`: it was another offer, and was written.
+/// It has a file of its own: the contexts are not written. An address that
+/// is no stored context records nothing ([`stored_context`]).
+pub fn note_answer(home: &Path, base_url: &str, offer: &Offer) -> io::Result<bool> {
+    stored_context(home, base_url).map_or(Ok(false), |context| context.keep_offer(home, offer))
+}
+
+/// Records that the deployment at `base_url` answered with no manifest at
+/// `now`, in seconds since 1970. `true`: what it offered before still
+/// stands ([`Context::note_no_manifest`]). An address that is no stored
+/// context has nothing that stands.
+pub fn note_no_manifest(home: &Path, base_url: &str, now: u64) -> io::Result<bool> {
+    stored_context(home, base_url).map_or(Ok(false), |context| context.note_no_manifest(home, now))
+}
+
+/// Records that the deployment at `base_url` did not answer, or not in a
+/// format that this program reads ([`Context::note_no_answer`]).
+pub fn note_no_answer(home: &Path, base_url: &str) -> io::Result<()> {
+    stored_context(home, base_url).map_or(Ok(()), |context| context.note_no_answer(home))
 }
 
 /// `name` can be the name of a context. `own`: the id of the context that
@@ -1072,5 +1108,155 @@ pub async fn unlink_all(home: &Path) -> io::Result<Vec<Unlinked>> {
     match fs::remove_file(layout::contexts_path(home)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(unlinked),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(sign_in: bool) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "format": manifest::MANIFEST_FORMAT,
+            "appName": "Acme AI",
+            "minProgramVersion": "0.0.0",
+            "cliGrant": sign_in,
+            "apps": [
+                { "id": "claude-code", "label": "Claude Code", "enabled": true, "hasPlan": true },
+                { "id": "codex", "label": "Codex", "enabled": false, "hasPlan": true },
+                { "id": "cursor", "label": "Cursor", "enabled": true, "hasPlan": false },
+                { "id": "pi", "label": "Pi", "enabled": false, "hasPlan": false },
+            ],
+        }))
+        .expect("a manifest")
+    }
+
+    /// What a deployment offers this computer, from its manifest: the apps
+    /// that its admin shows, apart by whether the program connects them.
+    /// An app that the admin hides is in neither list.
+    #[test]
+    fn an_offer_has_the_shown_apps_by_whether_the_program_connects_them() {
+        assert_eq!(
+            Offer::of(&manifest(true)),
+            Offer {
+                apps: vec!["claude-code".to_owned()],
+                page_only: vec!["cursor".to_owned()],
+                sign_in: true,
+            }
+        );
+    }
+
+    /// The menu of the tray icon lists the apps by what the deployment last
+    /// said, so each manifest that the program reads keeps it with the
+    /// context: the one that adds or connects the context, and each check
+    /// of the tray icon. The file is written only when the answer differs.
+    #[test]
+    fn what_a_deployment_offers_is_kept_with_its_context() {
+        let home = tempfile::tempdir().expect("home");
+        let mut contexts = Contexts::empty();
+        let acme = contexts.add("https://acme.example.com", Some("acme"));
+        contexts.add("https://staging.example.com", Some("staging"));
+        contexts.current = Some(acme.clone());
+        // A context that no manifest filled yet: nothing is known.
+        assert_eq!(contexts.by_id(&acme).expect("acme").offer(), None);
+        fill_from(&mut contexts, &acme, &manifest(false));
+        let filled = Offer::of(&manifest(false));
+        assert_eq!(contexts.by_id(&acme).expect("acme").offer(), Some(&filled));
+        save(home.path(), &contexts).expect("contexts");
+        let offer_of = |name: &str| {
+            list(home.path())
+                .expect("list")
+                .into_iter()
+                .find(|listed| listed.name == name)
+                .expect("the context")
+                .offer
+        };
+        assert_eq!(offer_of("acme"), Some(filled.clone()));
+        assert_eq!(offer_of("staging"), None);
+
+        // The same answer again writes nothing; another one is kept.
+        let url = "https://acme.example.com";
+        assert!(!note_answer(home.path(), url, &filled).expect("noted"));
+        let now = Offer::of(&manifest(true));
+        // The contexts are not written for it: a switch that another
+        // process makes meanwhile stays.
+        let path = layout::contexts_path(home.path());
+        let before = fs::read(&path).expect("contexts");
+        // A run that loaded the contexts before, and saves them after.
+        let held = load(home.path()).ready().expect("contexts");
+        assert!(note_answer(home.path(), url, &now).expect("noted"));
+        assert_eq!(fs::read(&path).expect("contexts"), before);
+        save(home.path(), &held).expect("saved");
+        assert_eq!(offer_of("acme"), Some(now.clone()), "the newer one stays");
+        assert!(!note_answer(home.path(), url, &now).expect("noted"));
+        let stored = load(home.path()).ready().expect("contexts");
+        // The current context and the other contexts stay as they are, and
+        // an address that is no context keeps nothing.
+        assert_eq!(stored.current.as_deref(), Some(acme.as_str()));
+        assert_eq!(offer_of("staging"), None);
+        assert!(!note_answer(home.path(), "https://other.example.com", &now).expect("noted"));
+    }
+
+    /// A deployment that gave a manifest before, and answers with none now:
+    /// what it offered stands for five minutes of such answers, check
+    /// after check. The file keeps since when, so the tray icon counts on
+    /// after a start, and `archestra status` counts with it. Then it is one
+    /// from before the program, and the file says so.
+    #[test]
+    fn a_deployment_that_gives_no_manifest_for_minutes_is_taken_at_its_word() {
+        let home = tempfile::tempdir().expect("home");
+        let mut contexts = Contexts::empty();
+        let acme = contexts.add("https://acme.example.com", Some("acme"));
+        contexts.current = Some(acme.clone());
+        save(home.path(), &contexts).expect("contexts");
+        let url = "https://acme.example.com";
+        let context = || {
+            let contexts = load(home.path()).ready().expect("contexts");
+            contexts.by_id(&acme).expect("acme").clone()
+        };
+        let file = || fs::read_to_string(context().offer_path(home.path())).unwrap_or_default();
+        let stands = |now: u64| note_no_manifest(home.path(), url, now).expect("noted");
+
+        // It never gave a manifest here: nothing stands.
+        assert!(!stands(1_000));
+        assert_eq!(context().offer(), None);
+        assert_eq!(file(), "");
+
+        let said = Offer::of(&manifest(true));
+        note_answer(home.path(), url, &said).expect("noted");
+        assert!(stands(1_000));
+        assert!(file().contains("\"since\": 1000"), "{}", file());
+        for now in [1_060, 1_120, 1_180, 1_240, 1_299] {
+            assert!(stands(now), "{now}");
+        }
+        // A check with no answer ends it, and so does the next manifest.
+        note_no_answer(home.path(), url).expect("noted");
+        assert!(!file().contains("noManifest"));
+        assert!(stands(1_300));
+        note_answer(home.path(), url, &said).expect("noted");
+        assert!(!file().contains("noManifest"));
+        // A clock that went back starts the time again.
+        assert!(stands(2_000));
+        assert!(stands(1_500));
+        assert!(file().contains("\"since\": 1500"), "{}", file());
+        // So does a time with no check: the computer slept, or the tray
+        // icon did not run. Two answers hours apart are not in a row.
+        assert!(stands(1_560));
+        assert!(stands(9_000));
+        assert!(file().contains("\"since\": 9000"), "{}", file());
+        for now in [9_060, 9_120, 9_180, 9_240, 9_299] {
+            assert!(stands(now), "{now}");
+        }
+        assert_eq!(context().offer(), Some(&said));
+
+        assert!(!stands(9_300));
+        assert_eq!(context().offer(), Some(&Offer::before_the_program()));
+        assert!(!file().contains("noManifest"));
+        assert!(!stands(9_301));
+
+        // An address that is no context has nothing that stands.
+        let other = "https://other.example.com";
+        assert!(!note_no_manifest(home.path(), other, 1_000).expect("noted"));
+        note_no_answer(home.path(), other).expect("noted");
     }
 }

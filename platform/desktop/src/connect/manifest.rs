@@ -173,6 +173,7 @@ fn resolve(path: &ProbePath, env: &Environment) -> Option<PathBuf> {
         Base::ClaudeConfigHome,
         Base::CodexHome,
         Base::ClaudeDesktopDir,
+        Base::ClaudeDesktopStandardDir,
     ]
     .into_iter()
     .find(|base| base.name() == path.base)?;

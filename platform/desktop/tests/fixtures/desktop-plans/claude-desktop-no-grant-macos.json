@@ -8,16 +8,183 @@
   "needsGit": false,
   "steps": [
     {
+      "id": "claude-desktop.proxy.credential",
+      "say": "Checking Claude Desktop's connection to the Anthropic proxy",
+      "part": "proxy",
+      "type": "claudeDesktopCredential",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "deployment": "https://archestra.example.com",
+      "url": "https://archestra.example.com/v1/anthropic/profile-123",
+      "headers": {
+        "X-Archestra-Agent-Id": "anthropic_claude_desktop",
+        "anthropic-beta": "oauth-2025-04-20"
+      },
+      "model": "claude-haiku-4-5-20251001"
+    },
+    {
       "id": "claude-desktop.profile",
       "say": "Making the Archestra profile the one Claude Desktop uses",
+      "part": "proxy",
       "type": "claudeDesktopProfile",
       "profileId": "aa157426-f6a9-5ac5-8471-3b30b42bbe8f",
       "name": "Archestra Desktop"
     },
     {
+      "id": "claude-desktop.proxy.stale-key",
+      "part": "proxy",
+      "type": "jsonRemove",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "inferenceGatewayApiKey"
+      ],
+      "owned": true
+    },
+    {
+      "id": "claude-desktop.proxy.provider",
+      "say": "Routing Claude Desktop through the Anthropic proxy",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "inferenceProvider"
+      ],
+      "value": "gateway"
+    },
+    {
+      "id": "claude-desktop.proxy.base-url",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "inferenceGatewayBaseUrl"
+      ],
+      "value": "https://archestra.example.com/v1/anthropic/profile-123"
+    },
+    {
+      "id": "claude-desktop.proxy.auth-scheme",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "inferenceGatewayAuthScheme"
+      ],
+      "value": "bearer"
+    },
+    {
+      "id": "claude-desktop.proxy.credential-kind",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "inferenceCredentialKind"
+      ],
+      "value": "helper-script"
+    },
+    {
+      "id": "claude-desktop.proxy.headers",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "inferenceCustomHeaders"
+      ],
+      "value": {
+        "X-Archestra-Agent-Id": "anthropic_claude_desktop",
+        "anthropic-beta": "oauth-2025-04-20"
+      }
+    },
+    {
+      "id": "claude-desktop.proxy.model-discovery",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "modelDiscoveryEnabled"
+      ],
+      "value": true
+    },
+    {
+      "id": "claude-desktop.proxy.egress",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "coworkEgressAllowedHosts"
+      ],
+      "value": [
+        "*"
+      ]
+    },
+    {
+      "id": "claude-desktop.proxy.import",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+      },
+      "at": [
+        "claudeAiImport"
+      ],
+      "value": {
+        "enabled": true,
+        "bannerBehavior": "show"
+      }
+    },
+    {
+      "id": "claude-desktop.proxy.mode",
+      "part": "proxy",
+      "type": "jsonSet",
+      "file": {
+        "base": "claudeDesktopDir",
+        "rel": "claude_desktop_config.json"
+      },
+      "at": [
+        "deploymentMode"
+      ],
+      "value": "3p"
+    },
+    {
+      "id": "claude-desktop.proxy.note",
+      "part": "proxy",
+      "type": "note",
+      "level": "info",
+      "text": "Claude Desktop now runs in third-party mode, which keeps a conversation history of its own. Settings, then Import, copies your Claude.ai conversations into it. To go back, choose the Anthropic sign-in on Desktop's sign-in screen."
+    },
+    {
       "id": "claude-desktop.mcp",
       "say": "Adding Archestra tools as \"prod_gateway\"",
       "part": "tools",
+      "ifOn": [
+        "proxy"
+      ],
       "type": "jsonSet",
       "file": {
         "base": "claudeDesktopDir",
@@ -36,6 +203,27 @@
           }
         }
       ]
+    },
+    {
+      "id": "claude-desktop.mcp.connect",
+      "part": "tools",
+      "ifOn": [
+        "proxy"
+      ],
+      "type": "note",
+      "level": "info",
+      "text": "In Claude Desktop, open Settings, then Connectors, and connect \"prod_gateway\". Then turn it on in each conversation under + and Connectors."
+    },
+    {
+      "id": "claude-desktop.mcp.local",
+      "part": "tools",
+      "ifOff": [
+        "proxy"
+      ],
+      "type": "note",
+      "level": "warn",
+      "text": "Without the LLM proxy, Claude Desktop takes these tools only through archestra's sign-in on this computer. Run `archestra login`, or turn the LLM proxy on.",
+      "byHand": true
     },
     {
       "id": "claude-desktop.permissions",
@@ -66,13 +254,15 @@
       {
         "name": "Tools",
         "detail": "Added as \"prod_gateway\""
+      },
+      {
+        "name": "LLM proxy",
+        "detail": "Claude Desktop runs in third-party mode through the Anthropic proxy"
       }
     ],
     "signIn": null,
     "launch": null,
-    "notes": [
-      "In Claude Desktop, open Settings, then Connectors, and connect \"prod_gateway\". Then turn it on in each conversation under + and Connectors."
-    ]
+    "notes": []
   },
   "revokeToken": "archestra_cst_fixture_revoke_token"
 }

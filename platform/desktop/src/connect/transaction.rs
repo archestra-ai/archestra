@@ -327,11 +327,20 @@ pub(crate) fn command_env(env: &Environment, paths: &Paths) -> CommandEnv {
 }
 
 /// No test stop: the `before_change` of undos.
-/// The step at `index`, when it is a command that failed with a warning: a
-/// command that failed so keeps no change of this run, so no entry of its
-/// slot has a state to put back.
+/// The step at `index`, when its part needs a step by hand after it: a
+/// note that says so, or a command that failed with a warning. A command
+/// that failed so keeps no change of this run, so no entry of its slot has
+/// a state to put back.
 fn warned_at(plan: &Plan, index: usize, writer: &JournalWriter<'_>) -> Option<Warned> {
     let step = plan.steps.get(index)?;
+    // A note that leaves its part to the person: the part needs that step.
+    if let Action::Note(note) = &step.action {
+        return note.by_hand.then(|| Warned {
+            step: step.id.clone(),
+            part: step.part,
+            text: note.text.clone(),
+        });
+    }
     let Action::Command(command) = &step.action else {
         return None;
     };
@@ -763,6 +772,14 @@ impl AppSession<'_, '_> {
         request: &ConnectRequest,
     ) -> Result<ConnectOutcome, ConnectError> {
         let sessions = self.sessions_watch();
+        // A plan that no one fitted to the parts that are off has none off.
+        let fitted;
+        let plan = if plan.has_open_steps() {
+            fitted = plan.without_parts(&[]);
+            &fitted
+        } else {
+            plan
+        };
         let outcome = self.connect_run(plan, request);
         self.open_app();
         let outcome = outcome?;

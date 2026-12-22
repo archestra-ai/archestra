@@ -66,6 +66,15 @@ pub struct TokenArgs {
     pub lasting: Option<u64>,
 }
 
+/// `archestra mcp-gateway --url <url> --resource <url>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayArgs {
+    /// The Archestra of the sign-in.
+    pub url: String,
+    /// The gateway (`<origin>/v1/mcp/<gateway>`).
+    pub resource: String,
+}
+
 /// `archestra --no-llm-proxy <app> [<args>]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunAppArgs {
@@ -225,6 +234,62 @@ pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn W
             Exit::Failed
         }
     }
+}
+
+/// Serves the MCP gateway of the sign-in as a local MCP server, on the
+/// standard input and output, until the app that started it closes them
+/// ([`crate::connect::desktop::relay`]). Nothing but MCP messages goes to
+/// the standard output.
+pub fn mcp_gateway(args: &GatewayArgs, home: &Path, err: &mut dyn Write) -> Exit {
+    use crate::connect::desktop::relay::{Relay, Tokens};
+    // The app starts this with its own environment: see `token`.
+    let installed = home_of_program();
+    let home = installed.as_deref().unwrap_or(home).to_path_buf();
+    let remote = match Remote::new(&origin_of(&args.url)) {
+        Ok(remote) => remote.with_home(&home),
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            return Exit::Usage;
+        }
+    };
+    let http = match crate::bridge::http_client() {
+        Ok(http) => http,
+        Err(error) => {
+            let _ = writeln!(err, "archestra could not start: {error}");
+            return Exit::Failed;
+        }
+    };
+    let purpose = Purpose::Mcp {
+        resource: args.resource.clone(),
+    };
+    let tokens: Tokens = Box::new(move || {
+        let (home, remote, purpose) = (home.clone(), remote.clone(), purpose.clone());
+        Box::pin(async move {
+            grant::token_for(&home, &remote, &purpose)
+                .await
+                .map(|held| held.token)
+                .map_err(|error| error.to_string())
+        })
+    });
+    let relay = std::rc::Rc::new(Relay::new(
+        http,
+        args.resource.clone(),
+        tokens,
+        Box::new(std::io::stdout()),
+    ));
+    // The lines of the app, read on a thread of their own: the end of the
+    // input ends the server.
+    let (lines, read) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::stdin().lock()) {
+            let Ok(line) = line else { break };
+            if lines.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    runtime().block_on(tokio::task::LocalSet::new().run_until(relay.serve(read)));
+    Exit::Done
 }
 
 /// Runs `claude` or `codex` with the LLM proxy off for this session only:

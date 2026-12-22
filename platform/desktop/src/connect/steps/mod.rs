@@ -158,6 +158,9 @@ pub(crate) fn apply(
         Action::ClaudeDesktopGateway(gateway) => {
             super::desktop::gateway::apply(step, gateway, cx, record)
         }
+        Action::ClaudeDesktopLocalGateway(gateway) => {
+            super::desktop::local_gateway::apply(step, gateway, cx, record)
+        }
         Action::ClaudeDesktopMarketplace(marketplace) => {
             super::desktop::marketplace::apply(step, marketplace, cx, record)
         }
@@ -266,6 +269,9 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
             super::desktop::credential::holds(credential, cx)
         }
         Action::ClaudeDesktopGateway(gateway) => super::desktop::gateway::holds(gateway, cx),
+        Action::ClaudeDesktopLocalGateway(gateway) => {
+            super::desktop::local_gateway::holds(gateway, cx)
+        }
         Action::ClaudeDesktopMarketplace(marketplace) => {
             super::desktop::marketplace::holds(marketplace, cx)
         }

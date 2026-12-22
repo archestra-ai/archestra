@@ -32,41 +32,65 @@ import { skillsPart } from "./startup-descriptor";
  * then fills it key by key. The program closes Desktop before the first
  * change and opens it again after.
  *
- * - Tools: the gateway as a managed MCP server. With the program's sign-in
- *   (a CLI grant) Desktop gets the gateway's token from the program, as
- *   Claude Code and Codex do: the tools are there with no sign-in in
- *   Desktop. Without one, Desktop signs in to the gateway itself (Settings,
- *   then Connectors).
+ * Desktop reads that profile's connectors and marketplaces only in its
+ * third-party mode, which the LLM proxy turns on. So two setups are in the
+ * plan, and the computer has the one that fits:
+ *
+ * With the LLM proxy:
  * - LLM proxy: Desktop in third-party mode, with the proxy as its gateway.
  *   Its credential (the person's Claude subscription, or a virtual key) is
  *   kept in the credential store of the system; Desktop reads it through
  *   `archestra token --for claude-desktop`, its credential helper, which
  *   also names the person with the program's sign-in. No credential is in
  *   Desktop's files.
+ * - Tools: the gateway as a managed MCP server. With the program's sign-in
+ *   (a CLI grant) Desktop gets the gateway's token from the program, as
+ *   Claude Code and Codex do: the tools are there with no sign-in in
+ *   Desktop. Without one, Desktop signs in to the gateway itself (Settings,
+ *   then Connectors).
  * - Skills and plugins: the organization's marketplace, pinned to its
  *   revision, which Desktop installs by itself.
+ *
+ * Without it (the deployment offers none for this setup, or the person
+ * turned it off on the computer), Desktop stays signed in to Claude.ai:
+ * - Tools: the gateway as a local MCP server in Desktop's own file
+ *   (`claudeDesktopStandardDir`): Desktop runs `archestra mcp-gateway`,
+ *   which passes its messages to the gateway with the program's sign-in.
+ *   There is no other way in: Desktop takes no connector of a profile
+ *   there. So it needs the program's sign-in.
+ * - Skills and plugins: Desktop has no place for them there. Their part
+ *   says that it needs the LLM proxy, and nothing is written.
+ *
+ * The steps of the first setup that are not of the LLM proxy's own part
+ * name it (`ifOn`), and those of the second do too (`ifOff`): the program
+ * leaves out the ones that do not fit what is on.
  *
  * Step ids are fixed: a later revision that changes a step keeps its id.
  */
 export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
   const ctx = input.context;
-  const steps: ConnectStep[] = [
-    // First: it may sign the person in to Claude in the browser, while
-    // Desktop is still open.
-    ...(ctx.proxy ? [credentialStep(ctx.proxy, input.plan.baseUrl)] : []),
-    {
-      id: "claude-desktop.profile",
-      type: "claudeDesktopProfile",
-      say: `Making the ${ctx.appName} profile the one Claude Desktop uses`,
-      profileId: CLAUDE_DESKTOP_PROFILE_ID,
-      name: `${ctx.appName} Desktop`,
-    },
-    ...(ctx.proxy ? proxySteps(ctx.proxy) : []),
-    ...(ctx.mcp
-      ? toolsSteps(ctx, ctx.mcp, input.grant ? input.plan.baseUrl : null)
-      : []),
-    ...(ctx.skills ? skillsSteps(ctx.skills) : []),
-  ];
+  const grantBaseUrl = input.grant ? input.plan.baseUrl : null;
+  const steps: ConnectStep[] = ctx.proxy
+    ? [
+        // First: it may sign the person in to Claude in the browser, while
+        // Desktop is still open.
+        credentialStep(ctx.proxy, input.plan.baseUrl),
+        {
+          // Of the LLM proxy: Desktop reads the profile only with it.
+          id: "claude-desktop.profile",
+          part: "proxy",
+          type: "claudeDesktopProfile",
+          say: `Making the ${ctx.appName} profile the one Claude Desktop uses`,
+          profileId: CLAUDE_DESKTOP_PROFILE_ID,
+          name: `${ctx.appName} Desktop`,
+        },
+        ...proxySteps(ctx.proxy),
+        // Each setup of the other parts, for the LLM proxy on and off.
+        ...withProxy(thirdPartySteps(ctx, grantBaseUrl)),
+        ...withoutProxy(standardSteps(ctx, grantBaseUrl)),
+        ...sharedSteps(ctx),
+      ]
+    : [...standardSteps(ctx, grantBaseUrl), ...sharedSteps(ctx)];
   const ending = buildEnding(ctx, "Claude Desktop", {
     proxyDetail: ctx.proxy
       ? `Claude Desktop runs in third-party mode through the ${ctx.proxy.providerLabel} proxy`
@@ -87,7 +111,7 @@ export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
       // one Desktop does, in its own settings.
       signIn: null,
       launch: null,
-      notes: [...ending.notes, ...desktopNotes(ctx, Boolean(input.grant))],
+      notes: ending.notes,
     },
   };
 }
@@ -110,6 +134,114 @@ const APP_CONFIG: ConnectPathRef = {
   base: "claudeDesktopDir",
   rel: "claude_desktop_config.json",
 };
+
+/** The file Desktop reads while it is signed in to Claude.ai. */
+const STANDARD_APP_CONFIG: ConnectPathRef = {
+  base: "claudeDesktopStandardDir",
+  rel: "claude_desktop_config.json",
+};
+
+/** The steps, for a computer where the LLM proxy is on. */
+function withProxy(steps: ConnectStep[]): ConnectStep[] {
+  return steps.map((step) => ({ ...step, ifOn: ["proxy" as const] }));
+}
+
+/** The steps, for a computer where the person turned the LLM proxy off. */
+function withoutProxy(steps: ConnectStep[]): ConnectStep[] {
+  return steps.map((step) => ({ ...step, ifOff: ["proxy" as const] }));
+}
+
+/**
+ * What both setups have. One step, not one in each: two steps cannot change
+ * one place. Desktop's Code sessions read Claude Code's settings.
+ */
+function sharedSteps(ctx: SetupScriptContext): ConnectStep[] {
+  const mcp = ctx.mcp;
+  if (!mcp) return [];
+  return [
+    claudeCodeAppaPermissionsAreLiteral(mcp)
+      ? {
+          id: "claude-desktop.permissions",
+          part: "tools",
+          say: "Allowing the guardrail (APPA) helpers in Claude Desktop's Code sessions",
+          type: "jsonListAdd",
+          file: CLAUDE_CODE_SETTINGS,
+          at: ["permissions", "allow"],
+          values: claudeCodeAppaPermissionRules(mcp),
+        }
+      : {
+          id: "claude-desktop.permissions",
+          part: "tools",
+          type: "note",
+          level: "warn",
+          text: CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING,
+        },
+  ];
+}
+
+/** The other parts in Desktop's third-party mode: in the setup's profile. */
+function thirdPartySteps(
+  ctx: SetupScriptContext,
+  grantBaseUrl: string | null,
+): ConnectStep[] {
+  return [
+    ...(ctx.mcp ? toolsSteps(ctx, ctx.mcp, grantBaseUrl) : []),
+    ...(ctx.skills ? skillsSteps(ctx.skills) : []),
+  ];
+}
+
+/**
+ * The other parts in a Desktop that is signed in to Claude.ai, which reads
+ * none of the profile's connectors and marketplaces.
+ */
+function standardSteps(
+  ctx: SetupScriptContext,
+  grantBaseUrl: string | null,
+): ConnectStep[] {
+  const steps: ConnectStep[] = [];
+  if (ctx.mcp) {
+    steps.push(
+      grantBaseUrl
+        ? {
+            id: "claude-desktop.mcp.local",
+            part: "tools",
+            say: `Adding ${ctx.appName} tools as "${ctx.mcp.serverName}"`,
+            type: "claudeDesktopLocalGateway",
+            file: STANDARD_APP_CONFIG,
+            at: ["mcpServers", ctx.mcp.serverName],
+            url: ctx.mcp.url,
+            deployment: grantBaseUrl,
+          }
+        : {
+            id: "claude-desktop.mcp.local",
+            part: "tools",
+            type: "note",
+            level: "warn",
+            byHand: true,
+            text: TOOLS_NEED_SIGN_IN,
+          },
+    );
+  }
+  if (ctx.skills) {
+    steps.push({
+      id: "claude-desktop.marketplace.needs-proxy",
+      part: skillsPart(ctx.skills),
+      type: "note",
+      level: "warn",
+      byHand: true,
+      text: SKILLS_NEED_PROXY,
+    });
+  }
+  return steps;
+}
+
+/** Said in place of the tools, where nothing can sign Desktop in to them. */
+export const TOOLS_NEED_SIGN_IN =
+  "Without the LLM proxy, Claude Desktop takes these tools only through archestra's sign-in on this computer. Run `archestra login`, or turn the LLM proxy on.";
+
+/** Said in place of the skills and plugins, with the LLM proxy off. */
+export const SKILLS_NEED_PROXY =
+  "Claude Desktop takes an organization's skills and plugins only together with the LLM proxy. Turn the LLM proxy on to get them in Claude Desktop.";
 
 const CLAUDE_CODE_SETTINGS: ConnectPathRef = {
   base: "claudeConfigDir",
@@ -195,8 +327,21 @@ function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {
       at: ["deploymentMode"],
       value: "3p",
     },
+    {
+      // A step, not a note of the ending: it is said only while the LLM
+      // proxy is on on the computer.
+      id: "claude-desktop.proxy.note",
+      part: "proxy",
+      type: "note",
+      level: "info",
+      text: THIRD_PARTY_MODE_NOTE,
+    },
   ];
 }
+
+/** Said with the LLM proxy: what changes in Desktop, and the way back. */
+export const THIRD_PARTY_MODE_NOTE =
+  "Claude Desktop now runs in third-party mode, which keeps a conversation history of its own. Settings, then Import, copies your Claude.ai conversations into it. To go back, choose the Anthropic sign-in on Desktop's sign-in screen.";
 
 /**
  * `grantBaseUrl`: the setup belongs to a CLI grant on that deployment, and
@@ -238,6 +383,15 @@ function toolsSteps(
           ],
         },
   ];
+  if (!grantBaseUrl) {
+    steps.push({
+      id: "claude-desktop.mcp.connect",
+      part: "tools",
+      type: "note",
+      level: "info",
+      text: `In Claude Desktop, open Settings, then Connectors, and connect "${mcp.serverName}". Then turn it on in each conversation under + and Connectors.`,
+    });
+  }
   const instructions = ctx.runtimeHandoffInstructions;
   if (instructions) {
     if ([...instructions].length > MAX_INSTRUCTIONS) {
@@ -259,26 +413,6 @@ function toolsSteps(
       });
     }
   }
-  // Desktop's Code sessions read Claude Code's settings.
-  steps.push(
-    claudeCodeAppaPermissionsAreLiteral(mcp)
-      ? {
-          id: "claude-desktop.permissions",
-          part: "tools",
-          say: "Allowing the guardrail (APPA) helpers in Claude Desktop's Code sessions",
-          type: "jsonListAdd",
-          file: CLAUDE_CODE_SETTINGS,
-          at: ["permissions", "allow"],
-          values: claudeCodeAppaPermissionRules(mcp),
-        }
-      : {
-          id: "claude-desktop.permissions",
-          part: "tools",
-          type: "note",
-          level: "warn",
-          text: CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING,
-        },
-  );
   return steps;
 }
 
@@ -295,23 +429,4 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
       cloneUrl: skills.cloneUrl,
     },
   ];
-}
-
-/**
- * What the person does in Desktop after the setup. `signedIn`: the program
- * signs Desktop in to the gateway, so there is nothing to connect there.
- */
-function desktopNotes(ctx: SetupScriptContext, signedIn: boolean): string[] {
-  const notes: string[] = [];
-  if (ctx.mcp && !signedIn) {
-    notes.push(
-      `In Claude Desktop, open Settings, then Connectors, and connect "${ctx.mcp.serverName}". Then turn it on in each conversation under + and Connectors.`,
-    );
-  }
-  if (ctx.proxy) {
-    notes.push(
-      "Claude Desktop now runs in third-party mode, which keeps a conversation history of its own. Settings, then Import, copies your Claude.ai conversations into it. To go back, choose the Anthropic sign-in on Desktop's sign-in screen.",
-    );
-  }
-  return notes;
 }

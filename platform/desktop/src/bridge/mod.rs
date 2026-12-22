@@ -36,10 +36,10 @@ mod control;
 pub mod control_plane;
 mod dispatcher;
 pub(crate) mod files;
-mod http_server;
+pub(crate) mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
 pub(crate) mod instance;
-mod jsonrpc;
+pub(crate) mod jsonrpc;
 pub(crate) mod link;
 pub(crate) mod open_url;
 pub(crate) mod process_tree;

@@ -413,7 +413,7 @@ fn check_status(response: &reqwest::Response) -> Result<(), ForwardError> {
 /// Reads a `text/event-stream` body piece by piece and gives the `data` of
 /// each complete event.
 #[derive(Debug, Default)]
-struct SseParser {
+pub(crate) struct SseParser {
     /// Bytes of a line that is not complete yet.
     line: Vec<u8>,
     /// The `data` lines of the event that is not complete yet.
@@ -421,7 +421,7 @@ struct SseParser {
 }
 
 impl SseParser {
-    fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<String> {
         let mut events = Vec::new();
         for &byte in chunk {
             if byte != b'\n' {

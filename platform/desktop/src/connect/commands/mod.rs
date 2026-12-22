@@ -32,8 +32,8 @@ use std::time::Duration;
 
 pub(crate) use account::apps_of_grant;
 pub use account::{
-    LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
-    logout, parts, run_without_llm_proxy, token,
+    GatewayArgs, LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
+    TokenFormat, logout, mcp_gateway, parts, run_without_llm_proxy, token,
 };
 pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};

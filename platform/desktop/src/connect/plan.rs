@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 17] = [
+const STEP_TYPES: [&str; 18] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -38,6 +38,7 @@ const STEP_TYPES: [&str; 17] = [
     "claudeDesktopProfile",
     "claudeDesktopCredential",
     "claudeDesktopGateway",
+    "claudeDesktopLocalGateway",
     "claudeDesktopMarketplace",
     "note",
 ];
@@ -86,6 +87,16 @@ pub struct Step {
     pub say: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Part>,
+    /// The step is of the plan only while these parts are on on this
+    /// computer: what an app takes only together with another part (Claude
+    /// Desktop reads a connector of its profile only in the mode that the
+    /// LLM proxy turns on).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub if_on: Vec<Part>,
+    /// The step is of the plan only while these parts are off on this
+    /// computer: what stands in for a step of [`Self::if_on`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub if_off: Vec<Part>,
     #[serde(flatten)]
     pub action: Action,
 }
@@ -163,6 +174,7 @@ pub enum Action {
     ClaudeDesktopProfile(DesktopProfile),
     ClaudeDesktopCredential(DesktopCredential),
     ClaudeDesktopGateway(DesktopGateway),
+    ClaudeDesktopLocalGateway(DesktopLocalGateway),
     ClaudeDesktopMarketplace(DesktopMarketplace),
     Note(Note),
 }
@@ -529,6 +541,25 @@ pub struct DesktopGateway {
     pub deployment: String,
 }
 
+/// The MCP gateway as a local MCP server of a Claude Desktop that is signed
+/// in to Claude.ai, where it reads no connector from the setup's profile:
+/// the program names itself under `mcpServers` of Claude Desktop's own
+/// file, and Claude Desktop runs `archestra mcp-gateway`, which passes its
+/// messages to the gateway with a token of the program's sign-in. Only a
+/// setup of a signed-in program gets this step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLocalGateway {
+    /// Claude Desktop's own `claude_desktop_config.json`.
+    pub file: PathRef,
+    /// The entry of the server in it: `mcpServers`, then its name.
+    pub at: Vec<String>,
+    /// The address of the gateway.
+    pub url: String,
+    /// The deployment of the setup: its sign-in gives the token.
+    pub deployment: String,
+}
+
 /// The organization's marketplace in the setup's profile, pinned to the
 /// revision it has now: Claude Desktop installs a marketplace by itself
 /// only when it names a commit.
@@ -554,9 +585,15 @@ impl fmt::Debug for DesktopMarketplace {
 
 /// Prints one line. It has no undo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Note {
     pub level: NoteLevel,
     pub text: String,
+    /// The note's part is not in place until the person does what the note
+    /// says: the part shows that it needs a step, with this text, and not
+    /// that it is connected.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -861,10 +898,28 @@ impl Plan {
     /// marketplace stays while Skills or Plugins installs from it.
     pub fn without_parts(&self, off: &[Part]) -> Self {
         let mut plan = self.clone();
+        // First the steps that depend on another part: what is left is a
+        // plan like any other, for the parts that are off as well.
+        let fitting = |steps: &[Step]| -> Vec<Step> {
+            steps
+                .iter()
+                .filter(|step| {
+                    step.if_on.iter().all(|part| !off.contains(part))
+                        && step.if_off.iter().all(|part| off.contains(part))
+                })
+                .cloned()
+                .map(|mut step| {
+                    step.if_on.clear();
+                    step.if_off.clear();
+                    step
+                })
+                .collect()
+        };
+        plan.steps = fitting(&self.steps);
         if off.is_empty() {
             return plan;
         }
-        let mut steps = self.all_steps().to_vec();
+        let mut steps = fitting(self.all_steps());
         keep_the_marketplace(&mut steps, off);
         plan.steps = steps.clone();
         plan.set_aside = Some(SetAside {
@@ -881,6 +936,14 @@ impl Plan {
             named.is_empty() || named.iter().any(|part| !off.contains(part))
         });
         plan
+    }
+
+    /// A step still waits to be kept or left out by what is on
+    /// ([`Self::without_parts`] decides it).
+    pub fn has_open_steps(&self) -> bool {
+        self.all_steps()
+            .iter()
+            .any(|step| !step.if_on.is_empty() || !step.if_off.is_empty())
     }
 
     /// The steps of the whole plan, with those of the parts that are off.
@@ -1009,6 +1072,7 @@ impl Place {
             })
             .collect(),
             Action::ClaudeDesktopGateway(DesktopGateway { file, at, .. })
+            | Action::ClaudeDesktopLocalGateway(DesktopLocalGateway { file, at, .. })
             | Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
                 vec![Self::Json {
                     file: file.clone(),
@@ -1248,6 +1312,30 @@ impl Step {
                 }
                 Ok(())
             }
+            Action::ClaudeDesktopLocalGateway(gateway) => {
+                check_at(&gateway.at)?;
+                // The name of the server is the last key: Claude Desktop
+                // shows it, and names the server's tools with it.
+                if gateway.at.len() < 2
+                    || gateway.at.last().is_none_or(|name| {
+                        name.trim().is_empty() || name.chars().any(char::is_control)
+                    })
+                {
+                    return Err("the gateway has no name".to_owned());
+                }
+                let argument = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
+                if !crate::bridge::config::is_secure_base_url(&gateway.deployment)
+                    || !argument(&gateway.deployment)
+                {
+                    return Err(
+                        "the address of its deployment is not one archestra uses".to_owned()
+                    );
+                }
+                if !crate::bridge::config::is_http_url(&gateway.url) || !argument(&gateway.url) {
+                    return Err("the address of the gateway is not one archestra uses".to_owned());
+                }
+                Ok(())
+            }
             Action::ClaudeDesktopMarketplace(marketplace) => {
                 check_at(&marketplace.at)?;
                 if marketplace.name.is_empty() || marketplace.name.chars().any(char::is_control) {
@@ -1282,6 +1370,7 @@ impl Action {
             }
             Self::ClaudeDesktopCredential(step) => visit(&step.file),
             Self::ClaudeDesktopGateway(step) => visit(&step.file),
+            Self::ClaudeDesktopLocalGateway(step) => visit(&step.file),
             Self::ClaudeDesktopMarketplace(step) => visit(&step.file),
             Self::ProfileBlock(_)
             | Self::ClaudeCodeMarketplace(_)

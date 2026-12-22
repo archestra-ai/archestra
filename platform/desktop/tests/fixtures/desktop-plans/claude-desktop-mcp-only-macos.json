@@ -8,25 +8,18 @@
   "needsGit": false,
   "steps": [
     {
-      "id": "claude-desktop.profile",
-      "say": "Making the Archestra profile the one Claude Desktop uses",
-      "type": "claudeDesktopProfile",
-      "profileId": "aa157426-f6a9-5ac5-8471-3b30b42bbe8f",
-      "name": "Archestra Desktop"
-    },
-    {
-      "id": "claude-desktop.mcp",
+      "id": "claude-desktop.mcp.local",
       "say": "Adding Archestra tools as \"prod_gateway\"",
       "part": "tools",
-      "type": "claudeDesktopGateway",
+      "type": "claudeDesktopLocalGateway",
       "file": {
-        "base": "claudeDesktopDir",
-        "rel": "configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json"
+        "base": "claudeDesktopStandardDir",
+        "rel": "claude_desktop_config.json"
       },
       "at": [
-        "managedMcpServers"
+        "mcpServers",
+        "prod_gateway"
       ],
-      "name": "prod_gateway",
       "url": "https://archestra.example.com/v1/mcp/prod-gateway",
       "deployment": "https://archestra.example.com"
     },

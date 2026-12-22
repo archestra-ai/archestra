@@ -19,8 +19,8 @@ use archestra_desktop::connect::apps::APPS;
 use archestra_desktop::connect::cancel::CANCEL_OPTION;
 use archestra_desktop::connect::choice;
 use archestra_desktop::connect::commands::{
-    ConnectArgs, DisconnectArgs, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
-    TokenFormat,
+    ConnectArgs, DisconnectArgs, GatewayArgs, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs,
+    TokenFor, TokenFormat,
 };
 use archestra_desktop::connect::plan::Part;
 use archestra_desktop::contexts::commands::ContextCommand;
@@ -162,6 +162,19 @@ Options:
   --format raw       The token alone.
   --lasting <seconds>  A token that lasts that long yet, for an app that
                      keeps it for a while.
+  -h, --help         Show this text.";
+
+const MCP_GATEWAY_HELP: &str = "\
+Usage: archestra mcp-gateway --url <url> --resource <url>
+
+Serves the MCP gateway of your Archestra as a local MCP server, on the
+standard input and output, with the sign-in of this computer. An app that
+takes only local MCP servers runs it, after archestra set that app up; you
+do not need it.
+
+Options:
+  --url <url>        The Archestra of the sign-in.
+  --resource <url>   The address of the MCP gateway.
   -h, --help         Show this text.";
 
 const CONNECT_HELP: &str = "\
@@ -795,6 +808,8 @@ pub enum Command {
     Parts(PartsArgs),
     /// `archestra token`: what an app runs for a short-lived token.
     Token(TokenArgs),
+    /// `archestra mcp-gateway`: what an app runs as its local MCP server.
+    McpGateway(GatewayArgs),
     /// `archestra --no-llm-proxy claude|codex [<args>]`.
     RunApp(RunAppArgs),
     BridgeStart(StartArgs),
@@ -853,6 +868,7 @@ pub enum Help {
     Logout,
     Parts,
     Token,
+    McpGateway,
     Connect,
     Disconnect,
     Bridge,
@@ -882,6 +898,7 @@ impl Help {
             Self::Logout => LOGOUT_HELP,
             Self::Parts => PARTS_HELP,
             Self::Token => TOKEN_HELP,
+            Self::McpGateway => MCP_GATEWAY_HELP,
             Self::Connect => CONNECT_HELP,
             Self::Disconnect => DISCONNECT_HELP,
             Self::Bridge => BRIDGE_HELP,
@@ -988,6 +1005,7 @@ impl std::fmt::Display for Help {
             Self::Logout => LOGOUT,
             Self::Parts => PARTS,
             Self::Token => TOKEN,
+            Self::McpGateway => MCP_GATEWAY,
             Self::Connect => CONNECT,
             Self::Disconnect => DISCONNECT,
             Self::Bridge => BRIDGE,
@@ -1015,6 +1033,7 @@ const LOGIN: &str = "login";
 const LOGOUT: &str = "logout";
 const PARTS: &str = "parts";
 const TOKEN: &str = "token";
+const MCP_GATEWAY: &str = "mcp-gateway";
 const NO_LLM_PROXY: &str = "--no-llm-proxy";
 const BACKGROUND: &str = "background";
 const CONNECT: &str = "connect";
@@ -1050,6 +1069,7 @@ pub fn parse(
         LOGOUT => parse_logout(Help::Logout, arguments),
         PARTS => parse_parts(arguments),
         TOKEN => parse_token(arguments),
+        MCP_GATEWAY => parse_mcp_gateway(arguments),
         NO_LLM_PROXY => parse_run_app(arguments),
         BACKGROUND => parse_background(arguments),
         CONNECT => parse_connect(arguments),
@@ -1788,6 +1808,34 @@ fn parse_token(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
         resource,
         format,
         lasting,
+    })))
+}
+
+/// `archestra mcp-gateway --url <url> --resource <url>`.
+fn parse_mcp_gateway(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::McpGateway,
+        text: text.to_owned(),
+    };
+    let (mut url, mut resource) = (None, None);
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--resource" => {
+                resource = Some(arguments.next().ok_or(refuse("--resource needs a value"))?);
+            }
+            "-h" | "--help" => return Ok(Invocation::Help(Help::McpGateway)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::McpGateway,
+                    argument,
+                });
+            }
+        }
+    }
+    Ok(Invocation::Run(Command::McpGateway(GatewayArgs {
+        url: url.ok_or(refuse("--url is necessary"))?,
+        resource: resource.ok_or(refuse("--resource is necessary"))?,
     })))
 }
 
@@ -3492,6 +3540,42 @@ mod tests {
             parse_strs(&["parts", "--help"]),
             Ok(Invocation::Help(Help::Parts))
         );
+    }
+
+    #[test]
+    fn mcp_gateway_takes_the_deployment_and_the_gateway_and_needs_both() {
+        let url = "https://a.example.com";
+        let gateway = "https://a.example.com/v1/mcp/1";
+        assert_eq!(
+            parse_strs(&["mcp-gateway", "--url", url, "--resource", gateway]),
+            Ok(Invocation::Run(Command::McpGateway(GatewayArgs {
+                url: url.to_owned(),
+                resource: gateway.to_owned(),
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["mcp-gateway", "--help"]),
+            Ok(Invocation::Help(Help::McpGateway))
+        );
+        for words in [
+            &["mcp-gateway"][..],
+            &["mcp-gateway", "--url", url],
+            &["mcp-gateway", "--resource", gateway],
+            &["mcp-gateway", "--url", url, "--resource"],
+        ] {
+            assert!(
+                matches!(
+                    parse_strs(words),
+                    Err(CliError::Apps {
+                        command: Help::McpGateway,
+                        ..
+                    })
+                ),
+                "{words:?}"
+            );
+        }
+        // An app runs it: it is not among the commands a person reads.
+        assert!(!MAIN_HELP.contains("mcp-gateway"));
     }
 
     #[test]

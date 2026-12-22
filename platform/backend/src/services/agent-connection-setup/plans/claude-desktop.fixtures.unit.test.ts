@@ -62,8 +62,10 @@ const SKILLS: SetupScriptSkillsSection = {
 const FIXTURES: Record<string, SetupScriptContext> = {
   "all-macos": context(),
   "virtual-key-windows": context({ platform: "windows", proxy: VIRTUAL_KEY }),
+  // No LLM proxy offered: Desktop stays signed in to Claude.ai.
+  "no-proxy-macos": context({ proxy: null }),
   "mcp-only-macos": context({ proxy: null, skills: null }),
-  "no-grant-macos": context({ proxy: null, skills: null }),
+  "no-grant-macos": context({ skills: null }),
 };
 
 /** The fixtures of a program with no sign-in of its own (no CLI grant). */

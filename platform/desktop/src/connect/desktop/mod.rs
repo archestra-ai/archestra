@@ -22,6 +22,14 @@
 //! - `claudeDesktopMarketplace` ([`marketplace`]) pins the organization's
 //!   marketplace to its revision of now.
 //!
+//! Claude Desktop reads that profile's connectors and marketplaces only in
+//! its third-party mode, which a setup with the LLM proxy turns on. With
+//! the LLM proxy off it stays signed in to Claude.ai, and the setup has no
+//! profile: `claudeDesktopLocalGateway` ([`local_gateway`]) names this
+//! program as a local MCP server in Claude Desktop's own file
+//! ([`Base::ClaudeDesktopStandardDir`]), and the program passes Claude
+//! Desktop's messages to the gateway ([`relay`]).
+//!
 //! The app is closed before the first change of a run and opened again
 //! after it, when it was open ([`app`]). What reaches outside the files goes
 //! through [`Services`], so that a test reaches no network, no browser and
@@ -31,8 +39,10 @@ pub(crate) mod app;
 pub(crate) mod credential;
 pub(crate) mod gateway;
 mod http;
+pub(crate) mod local_gateway;
 pub(crate) mod marketplace;
 pub(crate) mod profile;
+pub(crate) mod relay;
 pub(crate) mod secret;
 mod sign_in;
 

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::secret;
 use super::{Check, Checked, Desktop, Location, Services, SignInAsk};
 use crate::connect::paths::{Base, Environment};
-use crate::connect::plan::{AppSpec, Plan};
+use crate::connect::plan::{AppSpec, Part, Plan};
 use crate::connect::progress::Recorder;
 use crate::connect::transaction::{ConnectRequest, Engine};
 use crate::connect::{Options, SystemRunner};
@@ -120,7 +120,8 @@ impl Run {
     fn new() -> Self {
         let home = tempfile::tempdir().expect("home");
         let env = Environment::new(home.path())
-            .with("LOCALAPPDATA", home.path().join("AppData").join("Local"));
+            .with("LOCALAPPDATA", home.path().join("AppData").join("Local"))
+            .with("APPDATA", home.path().join("AppData").join("Roaming"));
         Self {
             home,
             env,
@@ -131,6 +132,43 @@ impl Run {
 
     fn desktop_dir(&self) -> std::path::PathBuf {
         self.env.resolve(Base::ClaudeDesktopDir)
+    }
+
+    /// Claude Desktop's own file, which it reads while it is signed in to
+    /// Claude.ai: its local MCP servers are in it.
+    fn standard_config(&self) -> std::path::PathBuf {
+        self.env
+            .resolve(Base::ClaudeDesktopStandardDir)
+            .join("claude_desktop_config.json")
+    }
+
+    fn standard_json(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.standard_config()).expect("read")).expect("json")
+    }
+
+    /// The entry that names this program as the gateway's local server.
+    fn local_server(&self) -> Value {
+        json!({
+            "command": crate::layout::program_path(self.home.path()).to_string_lossy(),
+            "args": [
+                "mcp-gateway",
+                "--url",
+                BASE_URL,
+                "--resource",
+                "https://archestra.example.com/v1/mcp/prod-gateway",
+            ],
+        })
+    }
+
+    /// The parts of the setup as the receipt keeps them: name and state.
+    fn parts(&self) -> Vec<(String, String, Option<String>)> {
+        crate::connect::receipt::load(self.home.path(), super::CLIENT_ID)
+            .expect("read")
+            .expect("a receipt")
+            .parts
+            .into_iter()
+            .map(|part| (part.part, part.state, part.detail))
+            .collect()
     }
 
     fn engine(&self) -> Engine<'_> {
@@ -470,32 +508,174 @@ fn a_key_the_proxy_refuses_changes_nothing() {
     assert_eq!(run.kept(), None);
 }
 
+/// Claude Desktop that is signed in to Claude.ai reads no connector of a
+/// profile (it says so in its log): a setup with no LLM proxy writes none,
+/// and names this program as a local MCP server in Desktop's own file.
 #[test]
-fn a_setup_of_the_tools_alone_leaves_the_mode_of_desktop() {
+fn a_setup_of_the_tools_alone_is_a_local_server_and_no_profile() {
+    let run = Run::new();
+    // The person's own file there, with a server of their own.
+    let mine = json!({ "command": "node", "args": ["server.js"] });
+    let own = run.standard_config();
+    std::fs::create_dir_all(own.parent().expect("folder")).expect("folder");
+    std::fs::write(
+        &own,
+        format!(
+            "{:#}\n",
+            json!({ "preferences": { "theme": "dark" }, "mcpServers": { "mine": mine } })
+        ),
+    )
+    .expect("write");
+    let before = run.files();
+    run.fake.running.store(true, Ordering::SeqCst);
+
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+
+    assert!(run.fake.checks.lock().expect("checks").is_empty());
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    // Nothing for a mode that Desktop is not in.
+    assert!(!run.desktop_dir().exists());
+    let config = run.standard_json();
+    assert_eq!(config["mcpServers"]["prod_gateway"], run.local_server());
+    assert_eq!(config["mcpServers"]["mine"], mine);
+    assert_eq!(config["preferences"], json!({ "theme": "dark" }));
+    // Desktop reads the file at its start: closed for the change, opened after.
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 1);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        run.parts(),
+        [(
+            "tools".to_owned(),
+            "done".to_owned(),
+            Some("Added as \"prod_gateway\"".to_owned())
+        )]
+    );
+
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
+/// With no LLM proxy, Desktop has no place for an organization's skills and
+/// plugins: nothing is written for them, and their part says what it needs
+/// in place of "connected".
+#[test]
+fn with_no_llm_proxy_the_skills_say_that_they_need_it() {
     let run = Run::new();
     let before = run.files();
-    run.connect(&plan("mcp-only-macos")).expect("connect");
-    assert!(run.fake.checks.lock().expect("checks").is_empty());
-    assert!(
-        !run.desktop_dir()
-            .join("claude_desktop_config.json")
-            .exists()
-    );
-    let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    run.connect(&plan("no-proxy-macos")).expect("connect");
+    assert!(!run.desktop_dir().exists());
     assert_eq!(
-        profile
-            .as_object()
-            .map(|object| object.keys().cloned().collect::<Vec<_>>()),
-        Some(vec!["managedMcpServers".to_owned()])
+        run.standard_json(),
+        json!({ "mcpServers": { "prod_gateway": run.local_server() } })
+    );
+    let parts = run.parts();
+    assert_eq!(parts.len(), 2, "{parts:?}");
+    assert_eq!(
+        (parts[0].0.as_str(), parts[0].1.as_str()),
+        ("tools", "done")
+    );
+    assert_eq!(
+        (parts[1].0.as_str(), parts[1].1.as_str()),
+        ("skills", "needs_step")
+    );
+    assert!(
+        parts[1]
+            .2
+            .as_deref()
+            .is_some_and(|text| text.contains("Turn the LLM proxy on")),
+        "{parts:?}"
     );
     run.disconnect();
     assert_eq!(run.files(), before);
+}
+
+/// The person turns the LLM proxy off on the computer, and on again: the
+/// other parts follow the mode Desktop is in. Off, the profile goes and the
+/// gateway is the local server; on, it is the profile's connector again.
+#[test]
+fn turning_the_llm_proxy_off_and_on_moves_the_gateway_with_desktops_mode() {
+    let run = Run::new();
+    let before = run.files();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    let whole = plan("all-macos");
+    let profile = format!("configLibrary/{PROFILE_ID}.json");
+
+    run.connect(&whole.without_parts(&[])).expect("connect");
+    assert_eq!(run.json(&profile)["inferenceProvider"], "gateway");
+    assert_eq!(
+        run.json(&profile)["managedMcpServers"][0]["name"],
+        "prod_gateway"
+    );
+    assert!(run.json(&profile)["allowedPluginMarketplaces"].is_array());
+    assert!(!run.standard_config().exists());
+    assert!(
+        run.parts().iter().all(|part| part.1 == "done"),
+        "{:?}",
+        run.parts()
+    );
+
+    run.connect(&whole.without_parts(&[Part::Proxy]))
+        .expect("the LLM proxy off");
+    // No profile is left for Desktop to start in a mode with no model.
+    assert!(!run.desktop_dir().join(&profile).exists());
+    assert!(!run.desktop_dir().join("configLibrary/_meta.json").exists());
+    assert_eq!(
+        run.standard_json(),
+        json!({ "mcpServers": { "prod_gateway": run.local_server() } })
+    );
+    let parts = run.parts();
+    assert_eq!(
+        parts
+            .iter()
+            .map(|part| (part.0.as_str(), part.1.as_str()))
+            .collect::<Vec<_>>(),
+        [("tools", "done"), ("skills", "needs_step")]
+    );
+    // The person's Claude sign-in is kept for when the LLM proxy is on again.
+    assert!(run.kept().is_some());
+
+    run.connect(&whole.without_parts(&[])).expect("on again");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        run.json(&profile)["managedMcpServers"][0]["name"],
+        "prod_gateway"
+    );
+    assert!(!run.standard_config().exists());
+
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
+/// A plan that no one fitted to what is on has nothing off: it never gets
+/// both setups at once.
+#[test]
+fn a_plan_as_the_deployment_sends_it_gets_the_setup_of_the_llm_proxy_alone() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    let whole = plan("all-macos");
+    assert!(whole.has_open_steps());
+    run.connect(&whole).expect("connect");
+    assert!(!run.standard_config().exists());
+    assert!(run.json(&format!("configLibrary/{PROFILE_ID}.json"))["managedMcpServers"].is_array());
 }
 
 #[test]
 fn a_setup_with_no_sign_in_of_the_program_leaves_the_gateway_to_desktops_own_sign_in() {
     let run = Run::new();
     let before = run.files();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
     run.connect(&plan("no-grant-macos")).expect("connect");
     let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
     assert_eq!(
@@ -506,6 +686,37 @@ fn a_setup_with_no_sign_in_of_the_program_leaves_the_gateway_to_desktops_own_sig
             "url": "https://archestra.example.com/v1/mcp/prod-gateway",
             "oauth": { "mode": "dcr" },
         }])
+    );
+    assert!(!run.standard_config().exists());
+    run.disconnect();
+    // The Claude sign-in outlasts a disconnect that keeps the setup.
+    let mut after = run.files();
+    after.retain(|name, _| !name.contains("connect/claude-desktop"));
+    assert_eq!(after, before);
+}
+
+/// With the LLM proxy off and no sign-in of the program, nothing can sign
+/// Desktop in to the gateway: the tools say what they need.
+#[test]
+fn with_the_llm_proxy_off_and_no_sign_in_of_the_program_the_tools_say_what_they_need() {
+    let run = Run::new();
+    let before = run.files();
+    run.connect(&plan("no-grant-macos").without_parts(&[Part::Proxy]))
+        .expect("connect");
+    assert!(!run.standard_config().exists());
+    assert!(!run.desktop_dir().join("configLibrary").exists());
+    let parts = run.parts();
+    assert_eq!(
+        (parts[0].0.as_str(), parts[0].1.as_str()),
+        ("tools", "needs_step"),
+        "{parts:?}"
+    );
+    assert!(
+        parts[0]
+            .2
+            .as_deref()
+            .is_some_and(|text| text.contains("archestra login")),
+        "{parts:?}"
     );
     run.disconnect();
     assert_eq!(run.files(), before);

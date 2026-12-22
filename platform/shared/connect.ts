@@ -36,6 +36,9 @@ export const CONNECT_FORMAT = 1;
  *   (`Claude-3p`): in `{home}/Library/Application Support` on macOS, in
  *   `LOCALAPPDATA` on Windows, in `XDG_CONFIG_HOME` (else `{home}/.config`)
  *   on Linux. Program 0.5.13 and later.
+ * - `claudeDesktopStandardDir`: the folder Claude Desktop reads while it is
+ *   signed in to Claude.ai (`Claude`): where `claudeDesktopDir` is, except on
+ *   Windows, where it is in `APPDATA`. Program 0.5.13 and later.
  */
 export const CONNECT_PATH_BASES = [
   "home",
@@ -44,6 +47,7 @@ export const CONNECT_PATH_BASES = [
   "claudeConfigHome",
   "codexHome",
   "claudeDesktopDir",
+  "claudeDesktopStandardDir",
 ] as const;
 
 /**
@@ -97,6 +101,17 @@ const StepBase = {
   /** One line the terminal prints before the step. */
   say: z.string().optional(),
   part: ConnectPartSchema.optional(),
+  /**
+   * The step is of the plan only while these parts are on on the computer
+   * (the person can turn a part off there): what an app takes only together
+   * with another part. Program 0.5.13 and later.
+   */
+  ifOn: z.array(ConnectPartSchema).optional(),
+  /**
+   * The step is of the plan only while these parts are off on the computer:
+   * what stands in for a step of `ifOn`. Program 0.5.13 and later.
+   */
+  ifOff: z.array(ConnectPartSchema).optional(),
 };
 
 export const ConnectStepSchema = z.discriminatedUnion("type", [
@@ -307,6 +322,24 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...StepBase,
     /**
+     * The MCP gateway as a local MCP server of a Claude Desktop that is
+     * signed in to Claude.ai, where it reads no connector from the setup's
+     * profile: at `at` of `file` (`mcpServers`, then the server's name, in
+     * Desktop's own `claude_desktop_config.json`). The program names itself
+     * as the server: Desktop runs `archestra mcp-gateway`, which passes each
+     * message to the gateway at `url` with a token of the program's sign-in
+     * to `deployment`. Only a setup of a signed-in program (a CLI grant) gets
+     * this step. Program 0.5.13 and later.
+     */
+    type: z.literal("claudeDesktopLocalGateway"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    url: z.string().min(1),
+    deployment: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    /**
      * Allows the marketplace at `cloneUrl` in Claude Desktop's profile, at
      * `at` of `file`, pinned to the commit of its `HEAD` so that Desktop
      * installs it by itself (over HTTPS). Program 0.5.13 and later.
@@ -323,6 +356,12 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
     type: z.literal("note"),
     level: z.enum(["ok", "warn", "info"]),
     text: z.string(),
+    /**
+     * The note's part is not in place until the person does what the note
+     * says: the program shows the part as needing a step, with this text.
+     * Program 0.5.13 and later.
+     */
+    byHand: z.boolean().optional(),
   }),
 ]);
 
@@ -886,6 +925,13 @@ export const CONNECT_APP_FOOTPRINT: Partial<
     ),
     footprint(
       "claudeDesktopDir",
+      "claude_desktop_config.json",
+      desktopClosed(),
+    ),
+    // With the LLM proxy off: the gateway as a local MCP server, in the file
+    // Desktop reads while it is signed in to Claude.ai.
+    footprint(
+      "claudeDesktopStandardDir",
       "claude_desktop_config.json",
       desktopClosed(),
     ),

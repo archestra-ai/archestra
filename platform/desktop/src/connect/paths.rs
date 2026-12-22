@@ -27,6 +27,10 @@ pub const ZDOTDIR: &str = "ZDOTDIR";
 /// The name of Claude Desktop's folder for third-party configuration.
 const CLAUDE_DESKTOP_DIR: &str = "Claude-3p";
 
+/// The name of Claude Desktop's own folder, which it reads when the person
+/// is signed in to Claude.ai (its standard mode).
+const CLAUDE_DESKTOP_STANDARD_DIR: &str = "Claude";
+
 /// The bases this program knows. A new base is one more variant here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +51,11 @@ pub enum Base {
     /// `LOCALAPPDATA` (else `{home}/AppData/Local`) on Windows, and in
     /// `XDG_CONFIG_HOME` (else `{home}/.config`) on Linux.
     ClaudeDesktopDir,
+    /// The folder that Claude Desktop reads in its standard mode, signed in
+    /// to Claude.ai (`Claude`): in `{home}/Library/Application Support` on
+    /// macOS, in `APPDATA` (else `{home}/AppData/Roaming`) on Windows, and
+    /// in `XDG_CONFIG_HOME` (else `{home}/.config`) on Linux.
+    ClaudeDesktopStandardDir,
 }
 
 impl Base {
@@ -59,6 +68,7 @@ impl Base {
             Self::ClaudeConfigHome => "claudeConfigHome",
             Self::CodexHome => "codexHome",
             Self::ClaudeDesktopDir => "claudeDesktopDir",
+            Self::ClaudeDesktopStandardDir => "claudeDesktopStandardDir",
         }
     }
 }
@@ -107,7 +117,7 @@ impl Environment {
         // `XDG_STATE_HOME` and `LOCALAPPDATA`: where the startup guard of
         // an earlier version kept the time of its last refresh.
         // `LOCALAPPDATA` and `XDG_CONFIG_HOME`: where Claude Desktop keeps
-        // its third-party configuration.
+        // its third-party configuration. `APPDATA`: where it keeps its own.
         for name in [
             CLAUDE_CONFIG_DIR,
             CODEX_HOME,
@@ -117,6 +127,7 @@ impl Environment {
             "XDG_STATE_HOME",
             "XDG_CONFIG_HOME",
             "LOCALAPPDATA",
+            "APPDATA",
         ] {
             let value = match name {
                 "PATH" => user_path.take().or_else(|| std::env::var_os(name)),
@@ -175,6 +186,21 @@ impl Environment {
             Base::ClaudeDesktopDir => self
                 .claude_desktop_parent(std::env::consts::OS)
                 .join(CLAUDE_DESKTOP_DIR),
+            Base::ClaudeDesktopStandardDir => self
+                .claude_desktop_standard_parent(std::env::consts::OS)
+                .join(CLAUDE_DESKTOP_STANDARD_DIR),
+        }
+    }
+
+    /// The folder that holds Claude Desktop's own folder on the system
+    /// `os`: where [`Self::claude_desktop_parent`] is, except on Windows,
+    /// where it is the roaming one.
+    pub(crate) fn claude_desktop_standard_parent(&self, os: &str) -> PathBuf {
+        match os {
+            "windows" => self
+                .var("APPDATA")
+                .map_or_else(|| self.home.join("AppData").join("Roaming"), PathBuf::from),
+            _ => self.claude_desktop_parent(os),
         }
     }
 
@@ -417,6 +443,35 @@ mod tests {
             plain
                 .claude_desktop_parent(std::env::consts::OS)
                 .join("Claude-3p")
+        );
+    }
+
+    #[test]
+    fn claude_desktop_keeps_its_own_folder_beside_except_on_windows() {
+        let home = Path::new("/home/u");
+        let plain = Environment::new(home);
+        for os in ["macos", "linux"] {
+            assert_eq!(
+                plain.claude_desktop_standard_parent(os),
+                plain.claude_desktop_parent(os)
+            );
+        }
+        assert_eq!(
+            plain.claude_desktop_standard_parent("windows"),
+            home.join("AppData").join("Roaming")
+        );
+        assert_eq!(
+            Environment::new(home)
+                .with("APPDATA", "/data/roaming")
+                .with("LOCALAPPDATA", "/data/local")
+                .claude_desktop_standard_parent("windows"),
+            Path::new("/data/roaming")
+        );
+        assert_eq!(
+            plain.resolve(Base::ClaudeDesktopStandardDir),
+            plain
+                .claude_desktop_standard_parent(std::env::consts::OS)
+                .join("Claude")
         );
     }
 

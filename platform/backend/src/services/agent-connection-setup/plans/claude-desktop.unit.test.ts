@@ -12,7 +12,12 @@ import type {
   SetupScriptProxySection,
   SetupScriptSkillsSection,
 } from "../types";
-import { buildClaudeDesktopPlan } from "./claude-desktop";
+import {
+  buildClaudeDesktopPlan,
+  SKILLS_NEED_PROXY,
+  THIRD_PARTY_MODE_NOTE,
+  TOOLS_NEED_SIGN_IN,
+} from "./claude-desktop";
 
 const ORIGIN = "https://archestra.example.com";
 
@@ -55,25 +60,47 @@ const PROFILE = {
   rel: `configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json`,
 };
 
+/** The file Desktop reads while it is signed in to Claude.ai. */
+const STANDARD_CONFIG = {
+  base: "claudeDesktopStandardDir",
+  rel: "claude_desktop_config.json",
+};
+
 describe("buildClaudeDesktopPlan", () => {
-  test("checks the credential first, applies the profile, then fills it part by part", () => {
+  test("checks the credential first, applies the profile, then has each other part for the LLM proxy on and off", () => {
     const built = plan(context());
-    expect(built.steps.map((s) => [s.id, s.type, s.part])).toEqual([
-      ["claude-desktop.proxy.credential", "claudeDesktopCredential", "proxy"],
-      ["claude-desktop.profile", "claudeDesktopProfile", undefined],
-      ["claude-desktop.proxy.stale-key", "jsonRemove", "proxy"],
-      ["claude-desktop.proxy.provider", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.base-url", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.auth-scheme", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.credential-kind", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.headers", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.model-discovery", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.egress", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.import", "jsonSet", "proxy"],
-      ["claude-desktop.proxy.mode", "jsonSet", "proxy"],
-      ["claude-desktop.mcp", "claudeDesktopGateway", "tools"],
-      ["claude-desktop.permissions", "jsonListAdd", "tools"],
-      ["claude-desktop.marketplace", "claudeDesktopMarketplace", "skills"],
+    const on = { ifOn: ["proxy"] };
+    const off = { ifOff: ["proxy"] };
+    expect(
+      built.steps.map((s) => [
+        s.id,
+        s.type,
+        s.part,
+        { ...(s.ifOn && { ifOn: s.ifOn }), ...(s.ifOff && { ifOff: s.ifOff }) },
+      ]),
+    ).toEqual([
+      ["claude-desktop.proxy.credential", "claudeDesktopCredential", "proxy", {}],
+      // Desktop reads the profile only with the LLM proxy: it is its step.
+      ["claude-desktop.profile", "claudeDesktopProfile", "proxy", {}],
+      ["claude-desktop.proxy.stale-key", "jsonRemove", "proxy", {}],
+      ["claude-desktop.proxy.provider", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.base-url", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.auth-scheme", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.credential-kind", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.headers", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.model-discovery", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.egress", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.import", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.mode", "jsonSet", "proxy", {}],
+      ["claude-desktop.proxy.note", "note", "proxy", {}],
+      // In third-party mode: in the profile.
+      ["claude-desktop.mcp", "claudeDesktopGateway", "tools", on],
+      ["claude-desktop.marketplace", "claudeDesktopMarketplace", "skills", on],
+      // Signed in to Claude.ai: what Desktop takes there.
+      ["claude-desktop.mcp.local", "claudeDesktopLocalGateway", "tools", off],
+      ["claude-desktop.marketplace.needs-proxy", "note", "skills", off],
+      // Both: one step, as two steps cannot change one place.
+      ["claude-desktop.permissions", "jsonListAdd", "tools", {}],
     ]);
     expect(built).toMatchObject({
       clientId: "claude-desktop",
@@ -84,6 +111,11 @@ describe("buildClaudeDesktopPlan", () => {
       profileId: CLAUDE_DESKTOP_PROFILE_ID,
       name: "Archestra Desktop",
     });
+    // Said only while the LLM proxy is on: a step, not a note of the ending.
+    expect(step(built, "claude-desktop.proxy.note", "note").text).toBe(
+      THIRD_PARTY_MODE_NOTE,
+    );
+    expect(built.ending.notes.join(" ")).not.toContain("third-party mode");
   });
 
   test("a Claude subscription comes from the person, and only its headers go into the profile", () => {
@@ -133,13 +165,8 @@ describe("buildClaudeDesktopPlan", () => {
     }
   });
 
-  test("a signed-in program signs Desktop in to the gateway: nothing to connect in Desktop", () => {
-    const built = plan(context({ proxy: null, skills: null }));
-    expect(built.steps.map((s) => s.id)).toEqual([
-      "claude-desktop.profile",
-      "claude-desktop.mcp",
-      "claude-desktop.permissions",
-    ]);
+  test("with the LLM proxy, a signed-in program signs Desktop in to the gateway: nothing to connect in Desktop", () => {
+    const built = plan(context({ skills: null }));
     expect(
       step(built, "claude-desktop.mcp", "claudeDesktopGateway"),
     ).toMatchObject({
@@ -148,12 +175,13 @@ describe("buildClaudeDesktopPlan", () => {
       name: "prod_gateway",
       url: MCP.url,
       deployment: ORIGIN,
+      ifOn: ["proxy"],
     });
-    expect(built.ending.notes.join(" ")).not.toContain("Connectors");
+    expect(JSON.stringify(built)).not.toContain("Connectors");
   });
 
-  test("without the program's sign-in, the gateway is a server Desktop signs in to itself", () => {
-    const built = plan(context({ proxy: null, skills: null }), null);
+  test("with the LLM proxy and no sign-in of the program, the gateway is a server Desktop signs in to itself", () => {
+    const built = plan(context({ skills: null }), null);
     expect(step(built, "claude-desktop.mcp", "jsonSet")).toMatchObject({
       file: PROFILE,
       at: ["managedMcpServers"],
@@ -165,13 +193,85 @@ describe("buildClaudeDesktopPlan", () => {
           oauth: { mode: "dcr" },
         },
       ],
+      ifOn: ["proxy"],
     });
     expect(step(built, "claude-desktop.permissions", "jsonListAdd").values).toContain(
       "mcp__prod_gateway__archestra__run_tool",
     );
-    expect(built.ending.notes.join(" ")).toContain(
-      'open Settings, then Connectors, and connect "prod_gateway"',
-    );
+    expect(step(built, "claude-desktop.mcp.connect", "note")).toMatchObject({
+      part: "tools",
+      ifOn: ["proxy"],
+      text: expect.stringContaining(
+        'open Settings, then Connectors, and connect "prod_gateway"',
+      ),
+    });
+  });
+
+  test("without the LLM proxy, the gateway is a local server that the program runs, and nothing is in a profile", () => {
+    for (const built of [
+      // The deployment offers no LLM proxy for the setup.
+      plan(context({ proxy: null })),
+      // The person turned it off on the computer: what the program keeps.
+      onTheComputer(plan(context()), ["proxy"]),
+    ]) {
+      expect(built.steps.map((s) => s.id)).toEqual([
+        "claude-desktop.mcp.local",
+        "claude-desktop.marketplace.needs-proxy",
+        "claude-desktop.permissions",
+      ]);
+      expect(
+        step(built, "claude-desktop.mcp.local", "claudeDesktopLocalGateway"),
+      ).toMatchObject({
+        part: "tools",
+        file: STANDARD_CONFIG,
+        at: ["mcpServers", "prod_gateway"],
+        url: MCP.url,
+        deployment: ORIGIN,
+      });
+      // Desktop reads none of it there: nothing is written for it.
+      const written = JSON.stringify(built.steps);
+      expect(written).not.toContain("claudeDesktopDir");
+      expect(written).not.toContain("managedMcpServers");
+      expect(written).not.toContain("allowedPluginMarketplaces");
+      expect(written).not.toContain("third-party mode");
+    }
+  });
+
+  test("without the LLM proxy, skills and plugins say that they need it and do not show as connected", () => {
+    const built = plan(context({ proxy: null }));
+    expect(
+      step(built, "claude-desktop.marketplace.needs-proxy", "note"),
+    ).toMatchObject({
+      part: "skills",
+      level: "warn",
+      byHand: true,
+      text: SKILLS_NEED_PROXY,
+    });
+    expect(
+      built.steps.some((s) => s.type === "claudeDesktopMarketplace"),
+    ).toBe(false);
+  });
+
+  test("without the LLM proxy and without the program's sign-in, the tools say what they need", () => {
+    const built = plan(context({ proxy: null, skills: null }), null);
+    expect(step(built, "claude-desktop.mcp.local", "note")).toMatchObject({
+      part: "tools",
+      level: "warn",
+      byHand: true,
+      text: TOOLS_NEED_SIGN_IN,
+    });
+    expect(
+      built.steps.some((s) => s.type === "claudeDesktopLocalGateway"),
+    ).toBe(false);
+  });
+
+  test("with the LLM proxy on, the computer has the profile's setup and not the local server", () => {
+    const built = onTheComputer(plan(context()), []);
+    const ids = built.steps.map((s) => s.id);
+    expect(ids).toContain("claude-desktop.mcp");
+    expect(ids).toContain("claude-desktop.marketplace");
+    expect(ids).not.toContain("claude-desktop.mcp.local");
+    expect(ids).not.toContain("claude-desktop.marketplace.needs-proxy");
   });
 
   test("handoff instructions longer than Desktop takes are left out with a warning", () => {
@@ -200,7 +300,33 @@ describe("buildClaudeDesktopPlan", () => {
       if (file) expect(footprint).toContain(`${file.base}:${file.rel}`);
     }
   });
+
+  test("no two steps of the plan have one id", () => {
+    for (const built of [plan(context()), plan(context(), null)]) {
+      const ids = built.steps.map((s) => s.id);
+      expect(new Set(ids).size).toBe(ids.length);
+    }
+  });
 });
+
+/**
+ * The plan as the program keeps it on a computer where the parts in `off`
+ * are off: without their steps, and with the steps that fit what is on.
+ */
+function onTheComputer(
+  built: ConnectPlan,
+  off: NonNullable<ConnectPlan["steps"][number]["part"]>[],
+): ConnectPlan {
+  return {
+    ...built,
+    steps: built.steps.filter(
+      (s) =>
+        !(s.part && off.includes(s.part)) &&
+        (s.ifOn ?? []).every((part) => !off.includes(part)) &&
+        (s.ifOff ?? []).every((part) => off.includes(part)),
+    ),
+  };
+}
 
 function context(
   overrides: Partial<SetupScriptContext> = {},

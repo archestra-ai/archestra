@@ -26,19 +26,20 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use super::ConnectArgs;
-use super::connecting::{Connected, Reporter, failure_text, stop_of};
+use super::connecting::{Connected, Reporter, SETUP_GONE, failure_text, stop_of};
 use super::disconnecting::{Gone, How, remove_client};
 use super::signing_in::{self, SignedIn};
 use super::{
-    Exit, Host, Stop, columns, failed, names, recover_interrupted, runtime, shell_word, usage,
+    Exit, Host, Stop, columns, failed, names, recover_interrupted, report_failed, runtime,
+    shell_word, usage,
 };
-use crate::connect::approval::{self, Fresh, PlanFetchError};
+use crate::connect::approval::{self, Fresh, Mode, PlanFetchError, RequestedApp};
 use crate::connect::apps::{self, App};
 use crate::connect::choice;
 use crate::connect::events::{AppState, Event, SignInState};
 use crate::connect::lock::AppLock;
 use crate::connect::manifest::{self, Manifest};
-use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
+use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part, Plan};
 use crate::connect::progress::Line;
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remembered;
@@ -69,11 +70,6 @@ pub(super) struct Client<'c> {
     /// parts depend on the one that goes off
     /// ([`crate::connect::apps::App::fits_its_parts`]).
     pub turn_off: Vec<Part>,
-    /// The run can ask the deployment for another setup of the client with
-    /// no approval. It then does so for a part that is off and that the
-    /// fresh plan cannot leave out
-    /// ([`crate::connect::plan::Plan::tools_carry_the_skills`]).
-    pub asks_anew: bool,
 }
 
 impl Client<'static> {
@@ -84,14 +80,12 @@ impl Client<'static> {
             spec: app.spec(),
             turn_on: Vec::new(),
             turn_off: Vec::new(),
-            asks_anew: false,
         }
     }
 }
 
-/// What the new setup of a client starts from, and what stays off on this
-/// computer after it: the client turns on a part that its setup does not
-/// have, or keeps one off that its setup cannot leave out.
+/// What the approval of a client that turns on a part its setup does not
+/// have starts from, and what stays off on this computer after it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     /// The parts the approval starts without: the ones that are not on
@@ -106,8 +100,7 @@ pub struct Wanted {
 pub(super) enum Reconnected {
     Connected(Box<Connected>),
     /// A part to turn on is not in the setup: the client needs the
-    /// approval, which adds it. Or a part that is off cannot be left out of
-    /// the setup ([`Client::asks_anew`]). The setup stays as it was.
+    /// approval, which adds it. The setup stays as it was.
     NeedsParts(Wanted),
     /// The deployment no longer gives the setup, or nothing is kept: the
     /// client is first time, and needs the approval. The id of the setup
@@ -331,22 +324,48 @@ pub(super) fn reconnect(
             part.label()
         ));
     }
-    let skills_go = client.asks_anew
-        && carries_skills
-        && off.contains(&Part::Skills)
-        && !off.contains(&Part::Tools);
-    if skills_go || client.turn_on.iter().any(|part| !gives(part)) {
+    let without = |on: &dyn Fn(&Part) -> bool| -> Vec<Part> {
+        Part::ALL
+            .into_iter()
+            .filter(|part| part.is_resource() && !on(part))
+            .collect()
+    };
+    if client.turn_on.iter().any(|part| !gives(part)) {
         stays_off(&plan.revoke_token);
         let on =
             |part: &Part| client.turn_on.contains(part) || (gives(part) && !off.contains(part));
         return Reconnected::NeedsParts(Wanted {
-            exclude: Part::ALL
-                .into_iter()
-                .filter(|part| part.is_resource() && !on(part))
-                .collect(),
+            exclude: without(&on),
             off,
         });
     }
+    // The shared skills are off, and they come in the plugin of the tools:
+    // the kept setup cannot leave them out. Signed in, another one with none
+    // is made from its choices, and takes its place.
+    let skills_go = carries_skills && off.contains(&Part::Skills) && !off.contains(&Part::Tools);
+    let (plan, replaced) =
+        if skills_go && crate::grant::signed_in(&home, remote.base_url()).is_some() {
+            let exclude = without(&|part| gives(part) && !off.contains(part));
+            match made_anew(engine, reporter, id, &setup_id, exclude) {
+                Ok(anew) => (anew, Some(plan.revoke_token)),
+                Err(reason) => {
+                    stays_off(&plan.revoke_token);
+                    return Reconnected::Failed(reason);
+                }
+            }
+        } else {
+            (plan, None)
+        };
+    // The kept setup stays, as it was, when the client does not connect. One
+    // that was made for this run goes.
+    let not_connected = |token: &str| match &replaced {
+        Some(kept) => {
+            report_failed(&home, remote.base_url(), id, token, runtime);
+            stays_off(kept);
+        }
+        // Never `failed`: that would revoke the setup that is kept.
+        None => stays_off(token),
+    };
     let plan = plan.without_parts(&off);
     engine
         .progress
@@ -362,7 +381,7 @@ pub(super) fn reconnect(
     let room = match make_room(id, client.label, engine) {
         Ok(room) => room,
         Err(reason) => {
-            stays_off(&plan.revoke_token);
+            not_connected(&plan.revoke_token);
             return Reconnected::Failed(reason);
         }
     };
@@ -402,10 +421,14 @@ pub(super) fn reconnect(
             {
                 tracing::warn!(%error, "what a context remembered of a client could not be deleted");
             }
+            // The kept setup, when another one took its place.
+            if let Some(token) = &replaced {
+                removal::revoke_or_keep(&home, remote.base_url(), id, token, RevokeWait::COMMAND);
+            }
             // A setup of another deployment that this one took the place of.
             if let Some(old) = on_disk
                 .as_ref()
-                .filter(|old| old.setup_id != outcome.receipt.setup_id)
+                .filter(|old| old.setup_id != setup_id)
                 .filter(|old| !old.revoke_token.is_empty())
             {
                 removal::revoke_or_keep(
@@ -423,9 +446,55 @@ pub(super) fn reconnect(
         Err(error @ ConnectError::Stopped) => Reconnected::Failed(error.to_string()),
         Err(error) => {
             drop(session);
-            // Never `failed`: that would revoke the setup that is kept.
-            stays_off(&plan.revoke_token);
+            not_connected(&plan.revoke_token);
             Reconnected::Failed(failure_text(&error))
+        }
+    }
+}
+
+/// The plan of a new setup of the client, without the parts of `exclude`:
+/// the deployment makes it for this computer's sign-in, from the choices of
+/// the setup `kept`. The error says why there is none.
+fn made_anew(
+    engine: &Engine<'_>,
+    reporter: &Reporter<'_>,
+    id: &str,
+    kept: &str,
+    exclude: Vec<Part>,
+) -> Result<Plan, String> {
+    let (remote, runtime) = (reporter.remote, reporter.runtime);
+    let requested = RequestedApp {
+        client_id: id.to_owned(),
+        mode: Mode::Update,
+        previous_setup_id: Some(kept.to_owned()),
+        exclude: Some(exclude),
+    };
+    let device_name = crate::bridge::sign_in::device_name();
+    let prepared = runtime
+        .block_on(approval::prepare(remote, &[requested], &device_name, None))
+        .map_err(|error| error.to_string())?;
+    if let Some(refused) = prepared.refused.first() {
+        return Err(refused.reason.clone());
+    }
+    let setup = prepared.setups.first().ok_or(SETUP_GONE)?;
+    let app_version = crate::connect::apps::version_of(id, engine.env, engine.runner);
+    match runtime.block_on(approval::refresh(
+        remote,
+        &crate::grant::marker(&setup.setup_id),
+        None,
+        app_version.as_deref(),
+    )) {
+        Ok(Fresh::Plan { plan, .. }) => Ok(*plan),
+        Ok(Fresh::FirstTime) => Err(SETUP_GONE.to_owned()),
+        Err(PlanFetchError::Remote(error)) => Err(error.to_string()),
+        Err(PlanFetchError::Refused {
+            source,
+            revoke_token,
+        }) => {
+            if let Some(token) = revoke_token {
+                report_failed(engine.env.home(), remote.base_url(), id, &token, runtime);
+            }
+            Err(source.to_string())
         }
     }
 }

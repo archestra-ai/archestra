@@ -333,6 +333,12 @@ impl MockDeployment {
         self.lock().icon_requests.clone()
     }
 
+    /// The deployment still has the setup.
+    #[cfg(target_os = "macos")]
+    pub fn keeps_setup(&self, setup_id: &str) -> bool {
+        self.lock().kept.values().any(|(_, id)| id == setup_id)
+    }
+
     /// The body of each request for setups of a signed-in computer.
     #[cfg(target_os = "macos")]
     pub fn prepares(&self) -> Vec<Value> {
@@ -452,7 +458,8 @@ async fn revoke(State(inner): State<Shared>, Json(body): Json<Value>) -> Respons
     let token = body["token"].as_str().unwrap_or_default().to_owned();
     inner.revokes.push(token.clone());
     if inner.revoke_status.is_none() {
-        inner.kept.remove(&token);
+        let of_grant = body["setupId"].as_str().map(kept_for_the_grant);
+        inner.kept.remove(&of_grant.unwrap_or(token));
     }
     match inner.revoke_status {
         None => StatusCode::NO_CONTENT.into_response(),

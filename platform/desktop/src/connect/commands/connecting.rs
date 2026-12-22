@@ -385,8 +385,8 @@ fn run(
     // The clients that need the approval, each with the setup that the
     // deployment no longer gives.
     let mut first: Vec<(&Row<'_>, Option<String>)> = Vec::new();
-    // The clients that turn on a part their setup does not have, or keep
-    // one off that it cannot leave out: what their new setup starts from.
+    // The clients that turn on a part their setup does not have: what
+    // their approval starts from.
     let mut wanted: Vec<(String, Wanted)> = Vec::new();
     let mut stopped = false;
     // What the deployment connected again on its way in.
@@ -452,7 +452,6 @@ fn run(
             spec,
             turn_on: args.parts.clone(),
             turn_off: parts_off.to_vec(),
-            asks_anew: signed_in && manifest.takes_start_exclude(),
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -2349,7 +2348,8 @@ enum Given<'g> {
 }
 
 /// A setup built for the grant that the deployment no longer gives.
-const SETUP_GONE: &str = "Archestra no longer has the setup. Run archestra connect again";
+pub(super) const SETUP_GONE: &str =
+    "Archestra no longer has the setup. Run archestra connect again";
 
 /// The parts that the deployment leaves out of a first setup of the app.
 /// `None`: none, because this program takes a part that is `off` out of the

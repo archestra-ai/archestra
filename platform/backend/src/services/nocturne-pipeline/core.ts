@@ -117,6 +117,12 @@ export const nocturneCore = {
   /** Which of a scope's insights their open proposals still answer, and which the agent is told. */
   settlePending: (request: Wire.PendingRequest) =>
     parsed<Wire.PendingSettled>(napi.settlePending(JSON.stringify(request))),
+  /** How often the repository's sessions loaded each of its rule files and skills. */
+  guidance: (request: Wire.GuidanceRequest) =>
+    parsed<Wire.Guidance>(napi.guidance(JSON.stringify(request))),
+  /** The scope's earlier proposals people decided on, as files for its agent. */
+  history: (request: Wire.HistoryRequest) =>
+    parsed<Wire.History>(napi.history(JSON.stringify(request))),
   /** A rationale as a brief quotes it: one line, cut short. */
   excerpt: napi.excerpt,
   curatorDecisions: (request: Wire.DecisionsRequest) =>

@@ -38,6 +38,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0003_settings_decisions.sql"),
     include_str!("migrations/0004_run_state.sql"),
     include_str!("migrations/0005_record_miner_state.sql"),
+    include_str!("migrations/0006_record_loads.sql"),
+    include_str!("migrations/0007_turn_lane.sql"),
 ];
 
 pub struct SqliteStore {
@@ -997,12 +999,12 @@ impl Store for SqliteStore {
             }
             let id: String = tx
                 .query_row(
-                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage, miner_state)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15)
+                    "INSERT INTO nocturne_records (id, user_id, session_id, repo, project, day, title, prompts_reviewed, miner_version, tasks, problems, friction, created_at, updated_at, triage, miner_state, loads)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16)
                      ON CONFLICT (user_id, session_id) DO UPDATE SET repo = excluded.repo, project = excluded.project, day = excluded.day,
                        title = excluded.title, prompts_reviewed = excluded.prompts_reviewed, miner_version = excluded.miner_version,
                        tasks = excluded.tasks, problems = excluded.problems, friction = excluded.friction, updated_at = excluded.updated_at,
-                       triage = excluded.triage, miner_state = excluded.miner_state
+                       triage = excluded.triage, miner_state = excluded.miner_state, loads = excluded.loads
                      RETURNING id",
                     params![
                         new_id(),
@@ -1019,7 +1021,8 @@ impl Store for SqliteStore {
                         r.friction,
                         now,
                         r.triage.as_ref().map(to_json).transpose()?,
-                        to_json(&r.miner_state)?
+                        to_json(&r.miner_state)?,
+                        to_json(&r.loads)?
                     ],
                     |row| row.get(0),
                 )
@@ -1211,9 +1214,9 @@ impl Store for SqliteStore {
         let input = turn.input.as_ref().map(to_json).transpose()?;
         self.conn()
             .execute(
-                "INSERT INTO nocturne_curator_turns (id, trajectory_id, ordinal, purpose, input, output, created_at)
-                 VALUES (?1, ?2, (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM nocturne_curator_turns WHERE trajectory_id = ?2), ?3, ?4, ?5, ?6)",
-                params![new_id(), trajectory_id, turn.purpose, input, to_json(&turn.output)?, now_iso()],
+                "INSERT INTO nocturne_curator_turns (id, trajectory_id, ordinal, purpose, input, output, created_at, lane)
+                 VALUES (?1, ?2, (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM nocturne_curator_turns WHERE trajectory_id = ?2), ?3, ?4, ?5, ?6, ?7)",
+                params![new_id(), trajectory_id, turn.purpose, input, to_json(&turn.output)?, now_iso(), turn.lane],
             )
             .map_err(db)?;
         Ok(())
@@ -1652,7 +1655,7 @@ impl Store for SqliteStore {
         let conn = self.conn();
         let mut stmt = conn
             .prepare(
-                "SELECT id, ordinal, purpose, input, output, host_results, created_at FROM nocturne_curator_turns
+                "SELECT id, ordinal, purpose, input, output, host_results, created_at, lane FROM nocturne_curator_turns
                  WHERE trajectory_id = ?1 ORDER BY ordinal, created_at",
             )
             .map_err(db)?;
@@ -1665,6 +1668,7 @@ impl Store for SqliteStore {
                     input: json_col(r, 3)?,
                     output: json_col(r, 4)?,
                     host_results: json_col(r, 5)?,
+                    lane: r.get(7)?,
                     created_at: r.get(6)?,
                 })
             })
@@ -1805,7 +1809,11 @@ impl Store for SqliteStore {
                 "SELECT user_id, session_id, day, repo, friction,
                         (SELECT json_group_array(coalesce(json_extract(e.value, '$.skill'), ''))
                            FROM (SELECT value FROM json_each(tasks)
-                                 UNION ALL SELECT value FROM json_each(problems)) e)
+                                 UNION ALL SELECT value FROM json_each(problems)) e),
+                        json_array_length(problems),
+                        (SELECT json_group_array(coalesce(json_extract(value, '$.skill'), ''))
+                           FROM json_each(problems)),
+                        coalesce(loads, 'null')
                  FROM nocturne_records WHERE day >= ?1",
             )
             .map_err(db)?;
@@ -1819,6 +1827,9 @@ impl Store for SqliteStore {
                     "skipped": false,
                     "friction": r.get::<_, i64>(4)?,
                     "skills": json_col::<Value>(r, 5)?,
+                    "problems": r.get::<_, i64>(6)?,
+                    "blamed": json_col::<Value>(r, 7)?,
+                    "loads": json_col::<Value>(r, 8)?,
                 }))
             })
             .map_err(db)?;

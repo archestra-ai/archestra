@@ -292,6 +292,7 @@ describe("startCuratorRelay", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: `${relay.token}x`,
+        lane: "main",
         hostTool: "resolve_target",
         args: { target: { kind: "personal_rule" }, citations: [] },
         toolCallId: "call-1",
@@ -323,12 +324,14 @@ describe("startCuratorRelay, cache breakpoints", () => {
   test.each([
     {
       route: anthropic,
+      lane: "main",
       purpose: "agent",
       cache: "system_and_last",
       marked: [true, false, true],
     },
     {
       route: anthropic,
+      lane: "main",
       purpose: "compaction",
       cache: "none",
       marked: [false, false, false],
@@ -336,18 +339,21 @@ describe("startCuratorRelay, cache breakpoints", () => {
     // The frame decides, not the purpose.
     {
       route: anthropic,
+      lane: "main",
       purpose: "agent",
       cache: "none",
       marked: [false, false, false],
     },
     {
       route: anthropic,
+      lane: "main",
       purpose: "compaction",
       cache: "system_and_last",
       marked: [true, false, true],
     },
     {
       route: anthropic,
+      lane: "main",
       purpose: "agent",
       cache: "system",
       marked: [true, false, false],
@@ -357,12 +363,14 @@ describe("startCuratorRelay, cache breakpoints", () => {
         provider: "openrouter" as const,
         modelName: "openai/gpt-5-mini",
       },
+      lane: "main",
       purpose: "agent",
       cache: "system_and_last",
       marked: [false, false, false],
     },
     {
       route: { provider: "openai" as const, modelName: MODEL },
+      lane: "main",
       purpose: "agent",
       cache: "system_and_last",
       marked: [false, false, false],
@@ -375,6 +383,7 @@ describe("startCuratorRelay, cache breakpoints", () => {
       try {
         await sendFrame(relay.socketPath, {
           token: relay.token,
+          lane: "main",
           purpose,
           cache,
           messages: conversation,
@@ -436,6 +445,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const first = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: opening,
@@ -444,6 +454,7 @@ describe("startCuratorRelay, turn by turn", () => {
       expect(first).not.toHaveProperty("providerMeta");
       const second = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: [
@@ -494,21 +505,7 @@ describe("startCuratorRelay, turn by turn", () => {
       () => HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
       () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
     );
-    const stored = new Map<
-      number,
-      { hash: string; turn: StoredTurn; asked: AskedTurn }
-    >();
-    const store: CuratorTurnStore = {
-      replay: (ordinal, hash) => {
-        const kept = stored.get(ordinal);
-        return kept?.hash === hash ? kept.turn : undefined;
-      },
-      admit: async () => true,
-      record: async (ordinal, hash, turn, asked) => {
-        stored.set(ordinal, { hash, turn, asked });
-      },
-      logFailed: async () => {},
-    };
+    const { stored, store } = keepingStore();
     const opening = [
       { role: "system", content: "You curate." },
       { role: "user", content: "the brief" },
@@ -533,6 +530,7 @@ describe("startCuratorRelay, turn by turn", () => {
     const conversation = (token: string) => [
       {
         token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: opening,
@@ -540,6 +538,7 @@ describe("startCuratorRelay, turn by turn", () => {
       },
       {
         token,
+        lane: "main",
         purpose: "compaction",
         cache: "none",
         messages: [...afterRead, { role: "user", content: "summarize" }],
@@ -547,6 +546,7 @@ describe("startCuratorRelay, turn by turn", () => {
       },
       {
         token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: afterRead,
@@ -583,12 +583,17 @@ describe("startCuratorRelay, turn by turn", () => {
       isError: false,
     };
     expect([...stored.values()].map(({ asked }) => asked)).toEqual([
-      { purpose: "agent", input: [{ role: "user", content: "the brief" }] },
       {
+        lane: "main",
+        purpose: "agent",
+        input: [{ role: "user", content: "the brief" }],
+      },
+      {
+        lane: "main",
         purpose: "compaction",
         input: [readResult, { role: "user", content: "summarize" }],
       },
-      { purpose: "agent", input: [readResult] },
+      { lane: "main", purpose: "agent", input: [readResult] },
     ]);
     expect(stored.get(1)?.turn).toEqual({
       kind: "failed",
@@ -635,6 +640,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const opening = [{ role: "user", content: "the brief" }];
       await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: opening,
@@ -642,6 +648,7 @@ describe("startCuratorRelay, turn by turn", () => {
       });
       await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "compaction",
         cache: "none",
         messages: [...opening, { role: "user", content: "summarize" }],
@@ -649,6 +656,7 @@ describe("startCuratorRelay, turn by turn", () => {
       });
       const after = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: [
@@ -677,6 +685,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "compaction",
         cache: "none",
         messages: [{ role: "user", content: "summarize" }],
@@ -722,6 +731,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "compaction",
         cache: "none",
         messages: [{ role: "user", content: "summarize" }],
@@ -739,12 +749,12 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
-  test("a turn the store no longer admits goes to no model, is kept nowhere, and ends the attempt as withdrawn", async () => {
+  test("a turn the store no longer admits goes to no model, is kept nowhere, and ends the attempt so the scope starts over", async () => {
     const provider = serveAnswers(() => toolCalls([]));
     const kept: string[] = [];
     const relay = await startRelay({
       turns: {
-        replay: () => undefined,
+        place: placesAnew(),
         admit: async () => false,
         record: async () => {
           kept.push("record");
@@ -757,6 +767,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "none",
         messages: [{ role: "user", content: "the brief" }],
@@ -764,7 +775,7 @@ describe("startCuratorRelay, turn by turn", () => {
       });
 
       expect(reply).toHaveProperty("error");
-      expect(relay.failure()).toEqual({ kind: "brief_withdrawn" });
+      expect(relay.failure()).toEqual({ kind: "started_over" });
       expect(provider.bodies).toEqual([]);
       expect(kept).toEqual([]);
     } finally {
@@ -778,6 +789,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: [
@@ -814,6 +826,7 @@ describe("startCuratorRelay, turn by turn", () => {
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
+          lane: "main",
           purpose: "agent",
           cache: "system_and_last",
           messages: [{ role: "user", content: "the brief" }],
@@ -840,6 +853,7 @@ describe("startCuratorRelay, turn by turn", () => {
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
+          lane: "main",
           hostTool: "resolve_target",
           toolCallId: "call-1",
           args: {
@@ -882,6 +896,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "agent",
         cache: "system_and_last",
         messages: [{ role: "user", content: "the brief" }],
@@ -904,6 +919,7 @@ describe("startCuratorRelay, turn by turn", () => {
 describe("startCuratorRelay, where a failure happened", () => {
   const agentFrame = (token: string, messages: unknown[]) => ({
     token,
+    lane: "main",
     purpose: "agent",
     cache: "system_and_last",
     messages,
@@ -933,18 +949,7 @@ describe("startCuratorRelay, where a failure happened", () => {
       () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
       () => HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
     );
-    const stored = new Map<number, { hash: string; turn: StoredTurn }>();
-    const turns: CuratorTurnStore = {
-      replay: (ordinal, hash) => {
-        const kept = stored.get(ordinal);
-        return kept?.hash === hash ? kept.turn : undefined;
-      },
-      admit: async () => true,
-      record: async (ordinal, hash, turn) => {
-        stored.set(ordinal, { hash, turn });
-      },
-      logFailed: async () => {},
-    };
+    const { store: turns } = keepingStore();
     const first = await startRelay({ turns });
     try {
       await sendFrame(first.socketPath, agentFrame(first.token, brief));
@@ -974,6 +979,52 @@ describe("startCuratorRelay, where a failure happened", () => {
     }
   });
 
+  test("each lane acts on its own turns, and a subagent's failed model call ends only the subagent, replayed too", async () => {
+    const target = { kind: "repo_file", rel_path: "AGENTS.md" } as const;
+    const provider = serveAnswers(
+      () => toolCalls([call("call-1", "spawn_subagent", { task: "one" })]),
+      () => toolCalls([call("call-1", "resolve_target", { target })]),
+      () => HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
+    );
+    const { store } = keepingStore();
+    const attempt = async () => {
+      const hostTools = stubHostTools();
+      const relay = await startRelay({ turns: store, hostTools });
+      const ask = (lane: string) =>
+        sendFrame(relay.socketPath, {
+          ...agentFrame(relay.token, brief),
+          lane,
+        });
+      const replies = [
+        await ask("main"),
+        await ask("main.1"),
+        await ask("main.2"),
+      ];
+      for (const lane of ["main.1", "main"]) {
+        await sendFrame(relay.socketPath, {
+          token: relay.token,
+          lane,
+          hostTool: "resolve_target",
+          toolCallId: "call-1",
+          args: { target, citations: [] },
+        });
+      }
+      expect(relay.failure()).toBeUndefined();
+      await relay.close();
+      return {
+        replies,
+        turns: hostTools.resolveCalls.map((asked) => asked.call.turn),
+      };
+    };
+
+    const first = await attempt();
+    expect(first.replies[1]).toHaveProperty("toolCalls");
+    expect(first.replies[2]).toHaveProperty("error");
+    expect(first.turns).toEqual([1, 0]);
+    expect(await attempt()).toEqual(first);
+    expect(provider.bodies).toHaveLength(3);
+  });
+
   test("a first turn that fails failed before any answered turn", async () => {
     serveAnswers(() =>
       HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
@@ -999,6 +1050,7 @@ describe("startCuratorRelay, where a failure happened", () => {
     try {
       await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         purpose: "compaction",
         cache: "none",
         messages: [...afterRead, { role: "user", content: "summarize" }],
@@ -1041,6 +1093,7 @@ describe("startCuratorRelay, where a failure happened", () => {
       await sendFrame(relay.socketPath, agentFrame(relay.token, brief));
       await sendFrame(relay.socketPath, {
         token: relay.token,
+        lane: "main",
         hostTool: "resolve_target",
         toolCallId: "call-1",
         args: {
@@ -1122,6 +1175,38 @@ function scopeInput(): CuratorScopeInput {
   };
 }
 
+/** Turns numbered as they come, none of them kept. */
+function placesAnew(): CuratorTurnStore["place"] {
+  let next = 0;
+  return async () => ({ kind: "placed", ordinal: next++ });
+}
+
+/** A store that keeps every turn in memory and gives it back by its place. */
+function keepingStore() {
+  const stored = new Map<
+    number,
+    { hash: string; turn: StoredTurn; asked: AskedTurn }
+  >();
+  const anew = placesAnew();
+  const store: CuratorTurnStore = {
+    place: async (at, hash) => {
+      const lane = [...stored].filter(
+        ([, { asked }]) => asked.lane === at.lane,
+      );
+      const [ordinal, kept] = lane[at.nth] ?? [];
+      return ordinal !== undefined && kept?.hash === hash
+        ? { kind: "placed", ordinal, kept: kept.turn }
+        : anew(at, hash);
+    },
+    admit: async () => true,
+    record: async (ordinal, hash, turn, asked) => {
+      stored.set(ordinal, { hash, turn, asked });
+    },
+    logFailed: async () => {},
+  };
+  return { stored, store };
+}
+
 /** A relay of `chatParams(route)`; given `record`, it keeps turns there and replays none. */
 function startRelay(
   params: {
@@ -1137,7 +1222,7 @@ function startRelay(
     turns:
       params.turns ??
       (params.record && {
-        replay: () => undefined,
+        place: placesAnew(),
         admit: async () => true,
         record: params.record,
         logFailed: async () => {},

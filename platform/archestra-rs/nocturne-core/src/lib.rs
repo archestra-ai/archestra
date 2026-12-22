@@ -31,6 +31,8 @@ pub mod evidence;
 pub mod feedback;
 pub mod fit;
 pub mod grouper;
+pub mod guidance;
+pub mod history;
 pub mod host_tools;
 pub mod lanes;
 pub mod later_edit;
@@ -52,10 +54,10 @@ pub use miner::{
     NextIds, Part, Problem, PromptLabels, Record, SkipReason, Task, TriagePolicy, miner_answer,
     miner_prompt, name_entries, plan_review,
 };
-pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
+pub use prompts::{AgentScope, CURATOR_SUBAGENT, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
-pub use session::{Compaction, Event, PieceMeta, Role, Session, SessionReadError};
+pub use session::{Compaction, Event, PieceLoads, PieceMeta, Role, Session, SessionReadError};
 
 use serde::{Deserialize, Serialize};
 
@@ -101,7 +103,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "55926ceb869c";
+pub const PIPELINE_VERSION: &str = "988918709c6a";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -210,6 +212,7 @@ mod tests {
                 CURATOR_AGENT,
                 CURATOR_AGENT_REPO,
                 CURATOR_AGENT_PERSONAL,
+                CURATOR_SUBAGENT,
             ],
             &numbers,
         )

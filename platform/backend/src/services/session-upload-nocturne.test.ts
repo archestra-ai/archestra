@@ -14,6 +14,7 @@ import CodingSessionModel from "@/models/coding-session";
 import NocturneRecordModel from "@/models/nocturne-record";
 import NocturneRunModel from "@/models/nocturne-run";
 import NocturneSettingsModel from "@/models/nocturne-settings";
+import { nocturneTransaction } from "@/models/nocturne-write";
 import {
   signedInDevice,
   sha256,
@@ -776,6 +777,18 @@ describe("mineSession with a decision model", () => {
       since: "2026-01-01",
     });
     expect(window).toMatchObject([{ skipped: false, skills: [] }]);
+
+    // A record kept before loads were counted gets them, still unmined.
+    const { loads } = record;
+    expect(loads).not.toBeNull();
+    await nocturneTransaction((tx) =>
+      tx.update(schema.nocturneRecordsTable).set({ loads: null }),
+    );
+    await mine(id);
+    expect(model.prompts).toEqual([]);
+    expect(await db.select().from(schema.nocturneRecordsTable)).toMatchObject([
+      { loads },
+    ]);
   });
 
   test("a piece longer than triage reads is mined unasked", async ({

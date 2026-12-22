@@ -11,6 +11,8 @@ use napi_derive::napi;
 use nocturne_core::decisions::{self, ReviewKey, ScoreSettle, TriageRequest, TriageSettle};
 use nocturne_core::eligibility::TeamFloor;
 use nocturne_core::feedback::{self, Label};
+use nocturne_core::guidance::{self, GuidanceRequest};
+use nocturne_core::history::{self, HistoryRequest};
 use nocturne_core::host_tools::{self, ToolRequest};
 use nocturne_core::lanes::LaneError;
 use nocturne_core::outcome;
@@ -338,6 +340,26 @@ pub fn settle_pending(request_json: String) -> napi::Result<String> {
     guarded(|| {
         let request: PendingRequest = parse(&request_json, "pending request")?;
         to_json(&pending::settle(&request))
+    })
+}
+
+/// The `History` JSON of a `HistoryRequest` JSON: the scope's earlier proposals people decided
+/// on, as files its agent reads.
+#[napi]
+pub fn history(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: HistoryRequest = parse(&request_json, "history request")?;
+        to_json(&history::history(request))
+    })
+}
+
+/// The `Guidance` JSON of a `GuidanceRequest` JSON: how often the repository's sessions loaded
+/// each of its rule files and skills.
+#[napi]
+pub fn guidance(request_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let request: GuidanceRequest = parse(&request_json, "guidance request")?;
+        to_json(&guidance::guidance(&request))
     })
 }
 

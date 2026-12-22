@@ -1,3 +1,4 @@
+import type * as Wire from "@archestra/nocturne-rs/wire";
 import type { NocturneTriage } from "@archestra/shared/nocturne";
 import { sql } from "drizzle-orm";
 import {
@@ -51,6 +52,12 @@ const nocturneRecordsTable = pgTable(
       .default([]),
     /** The piece's friction (`nocturne_core::PieceFriction`'s value). */
     friction: integer("friction").notNull(),
+    /**
+     * The skills the piece ran and the folders it worked in, counted by code;
+     * null for a record made before they were counted, until its session is
+     * read again.
+     */
+    loads: jsonb("loads").$type<Wire.PieceLoads>(),
     /** The next free entry numbers, past every id the record ever gave. */
     entryIdFloor: jsonb("entry_id_floor")
       .$type<NocturneEntryIdFloor>()

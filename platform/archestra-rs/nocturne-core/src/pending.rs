@@ -95,7 +95,8 @@ pub struct Settled {
 pub fn settle(request: &PendingRequest) -> Settled {
     let scope: BTreeSet<&InsightId> = request.insights.iter().collect();
     let open: Vec<&StoredPending> = (request.stored.iter())
-        .filter(|p| request.reaches(&p.change) && p.insights.iter().any(|id| scope.contains(id)))
+        .filter(|p| reaches(&p.change, request.repo.as_ref(), request.owner.as_deref()))
+        .filter(|p| p.insights.iter().any(|id| scope.contains(id)))
         .collect();
     let mut stands: BTreeMap<&InsightId, bool> = BTreeMap::new();
     for p in &open {
@@ -119,20 +120,20 @@ pub fn settle(request: &PendingRequest) -> Settled {
     }
 }
 
-impl PendingRequest {
-    /// Whether the proposal is of the scope's own recipients. A repository's brief is shared, so
-    /// it never tells a person's own proposals.
-    fn reaches(&self, p: &StoredChange) -> bool {
-        let cited = p.citations.as_deref().unwrap_or_default();
-        match (p.scope, &self.repo, &self.owner) {
-            (Audience::Team, Some(repo), _) => p.repo.as_ref() == Some(repo),
-            (Audience::Personal, _, Some(owner)) => {
-                !cited.is_empty() && cited.iter().all(|c| c.user_id == *owner)
-            }
-            (Audience::Team, None, _) | (Audience::Personal, _, None) => false,
+/// Whether the proposal is of the scope's own recipients. A repository's brief is shared, so it
+/// never tells a person's own proposals.
+pub(crate) fn reaches(p: &StoredChange, repo: Option<&CanonicalRepo>, owner: Option<&str>) -> bool {
+    let cited = p.citations.as_deref().unwrap_or_default();
+    match (p.scope, repo, owner) {
+        (Audience::Team, Some(repo), _) => p.repo.as_ref() == Some(repo),
+        (Audience::Personal, _, Some(owner)) => {
+            !cited.is_empty() && cited.iter().all(|c| c.user_id == *owner)
         }
+        (Audience::Team, None, _) | (Audience::Personal, _, None) => false,
     }
+}
 
+impl PendingRequest {
     fn unchanged(&self, p: &StoredPending) -> bool {
         let Ok(basis) = serde_json::from_value::<Basis>(p.change.body["basis"].clone()) else {
             return false;

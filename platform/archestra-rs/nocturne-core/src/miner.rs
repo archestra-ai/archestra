@@ -13,9 +13,7 @@ use crate::render::render_events;
 use crate::repo::canonical_repo;
 use crate::session::{Event, Role, Session};
 use crate::sink::ContentHash;
-use crate::text::{
-    clip, head, is_space, json_object, objects, or_none, python_json, strip, text_of, truthy,
-};
+use crate::text::{clip, head, json_object, objects, or_none, python_json, text_of, truthy};
 use crate::{MINER_VERSION, NocturneError, Thresholds};
 
 // Thresholds of the Miner. The numbers are psylocibin's defaults (src/config.rs).
@@ -205,6 +203,11 @@ impl Record {
         let tasks = self.tasks.iter().map(|t| &t.skill);
         let problems = self.problems.iter().map(|p| &p.skill);
         tasks.chain(problems).cloned().collect()
+    }
+
+    /// The skills its problems are about.
+    pub fn blamed(&self) -> Vec<String> {
+        self.problems.iter().map(|p| p.skill.clone()).collect()
     }
 }
 
@@ -679,18 +682,10 @@ fn events_of(t: &Session, part: Part) -> (Vec<&Event>, Vec<String>, usize) {
     let to = part.to.min(t.events.len());
     let (mut done, mut out, mut ran) = (0, Vec::new(), Vec::<String>::new());
     for (k, e) in t.events[..to].iter().enumerate() {
-        let name = match e.role {
-            Role::Tool if e.tool == "Skill" => strip(&e.text).to_owned(),
-            Role::User if e.text.starts_with('/') => e
-                .text
-                .split(is_space)
-                .next()
-                .map(|w| w[1..].to_owned())
-                .unwrap_or_default(),
-            _ => String::new(),
-        };
-        if !name.is_empty() && !ran.contains(&name) {
-            ran.push(name);
+        if let Some(name) = e.skill()
+            && !ran.iter().any(|r| r == name)
+        {
+            ran.push(name.to_owned());
         }
         match k < part.from {
             true => done += usize::from(e.role == Role::User),

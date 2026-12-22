@@ -152,7 +152,15 @@ pub(crate) fn validated(files: &[BatteryFile]) -> Result<Package, String> {
         }
         std::fs::write(&target, &file.text).map_err(|error| error.to_string())?;
     }
-    validate_package(dir.path()).map_err(|error| error.to_string())
+    validate_package(dir.path()).map_err(|error| {
+        // An error names the file by where the scratch copy is, which says nothing to a reader.
+        let scratch = dir.path().canonicalize().unwrap_or_default();
+        [scratch.as_path(), dir.path()]
+            .iter()
+            .fold(error.to_string(), |text, folder| {
+                text.replace(&format!("{}/", folder.display()), "")
+            })
+    })
 }
 
 /// Validate a battery package from its files and read what the host needs from it.

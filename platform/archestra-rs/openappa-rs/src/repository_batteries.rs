@@ -184,6 +184,12 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_names_the_file_inside_the_folder() {
+        let error = refusal(&[folder("shop", "[policy.unknown]\nfield = 1\n")]);
+        assert!(error.starts_with("appa.toml "), "{error}");
+    }
+
+    #[test]
     fn one_refused_folder_leaves_the_others_readable() {
         let checked = inspect_folders(&[folder("github", ""), folder("shop", "")]).unwrap();
         assert!(checked[0].is_err());

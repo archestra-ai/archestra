@@ -344,6 +344,11 @@ pub(super) fn list_add(
         _ => None,
     };
     let old_owned: Vec<String> = old.map(|old| old.added.clone()).unwrap_or_default();
+    let old_borrowed: Vec<String> = old.map(|old| old.borrowed.clone()).unwrap_or_default();
+    // What the setups of the other apps keep in this list: an element that
+    // one of them added is shared with it, not the person's own.
+    let others =
+        crate::connect::undo::list_items_of_other_apps(cx.env.home(), &cx.app.client_id, &file, at);
     edit::json_edit(
         &cx.edit,
         &file,
@@ -393,6 +398,7 @@ pub(super) fn list_add(
                 file: file.clone(),
                 at: at.clone(),
                 added: added.clone(),
+                borrowed: Vec::new(),
                 removed,
                 created_list,
                 created_parents: if created_list {
@@ -416,11 +422,42 @@ pub(super) fn list_add(
                 })
                 .cloned()
                 .collect();
+            // An element that was there and that the setup of another app
+            // keeps is shared with that setup: it stays while either needs
+            // it. One that this setup shared, and that no other setup keeps
+            // any more, is this setup's now.
+            let mut owned = owned;
+            let mut borrowed = Vec::new();
+            for value in &values {
+                let there = current.as_ref().is_some_and(|items| items.contains(value));
+                if owned.contains(value) || !there {
+                    continue;
+                }
+                let kept_elsewhere = others
+                    .iter()
+                    .any(|other| other.added.contains(value) || other.borrowed.contains(value));
+                if kept_elsewhere {
+                    borrowed.push(value.clone());
+                } else if old_borrowed.contains(value) {
+                    owned.push(value.clone());
+                }
+            }
+            // What the other setup made for the list (the list itself, its
+            // parents, the file) is made for both: the setup that leaves
+            // last takes it away.
+            let made = (!borrowed.is_empty())
+                .then(|| {
+                    others
+                        .iter()
+                        .find(|other| other.created_list || other.created_file)
+                })
+                .flatten();
             let entry = match old.filter(|_| !created_list) {
                 Some(old) => JsonListItems {
                     file: file.clone(),
                     at: at.clone(),
                     added: owned,
+                    borrowed,
                     removed: Vec::new(),
                     created_list: old.created_list,
                     created_parents: old.created_parents,
@@ -428,10 +465,24 @@ pub(super) fn list_add(
                     created_dirs: old.created_dirs.clone(),
                     blank: old.blank.clone(),
                 },
-                None => JsonListItems {
-                    added: owned,
-                    removed: Vec::new(),
-                    ..before.clone()
+                None => match made {
+                    Some(made) => JsonListItems {
+                        added: owned,
+                        borrowed,
+                        removed: Vec::new(),
+                        created_list: made.created_list,
+                        created_parents: made.created_parents,
+                        created_file: made.created_file,
+                        created_dirs: made.created_dirs.clone(),
+                        blank: made.blank.clone(),
+                        ..before.clone()
+                    },
+                    None => JsonListItems {
+                        added: owned,
+                        borrowed,
+                        removed: Vec::new(),
+                        ..before.clone()
+                    },
                 },
             };
             let entries = vec![journal_entry(

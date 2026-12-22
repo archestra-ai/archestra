@@ -94,6 +94,7 @@ impl Setup {
                         file: setup.settings_path(),
                         at: allow_path(),
                         added: owned.to_vec(),
+                        borrowed: Vec::new(),
                         removed: Vec::new(),
                         created_list: false,
                         created_parents: 0,

@@ -165,6 +165,13 @@ pub struct JsonListItems {
     pub file: PathBuf,
     pub at: Vec<String>,
     pub added: Vec<String>,
+    /// Elements that the setup needs and that the setup of another app on
+    /// this computer added before it (the allow rules of one gateway, which
+    /// Claude Code and Claude Desktop both set). Both setups need them: the
+    /// one that leaves first leaves them in the list, and the last one
+    /// takes them out ([`list_items_of_other_apps`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub borrowed: Vec<String>,
     /// Elements a run took out (an update, or a disconnect), each with its
     /// place in the list; a rollback puts them back there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -745,6 +752,10 @@ pub(crate) struct Undone {
 /// What an undo needs.
 pub(crate) struct UndoCx<'a> {
     pub edit: EditCx<'a>,
+    /// The home folder, and the app whose setup is undone: what another
+    /// app's setup shares with it stays ([`list_items_of_other_apps`]).
+    pub home: &'a Path,
+    pub client_id: &'a str,
     pub paths: &'a Paths,
     pub runner: &'a dyn CommandRunner,
     pub progress: &'a dyn Progress,
@@ -1120,6 +1131,29 @@ pub(crate) fn put_back_items(
     Ok((doc, back))
 }
 
+/// What the setups of the other apps on this computer keep in the list at
+/// `at` of `file`: each entry with the elements it added or shares. Two
+/// apps can need the same elements of one list (Claude Code and Claude
+/// Desktop both set the allow rules of a gateway in Claude Code's
+/// settings): an element goes when the last setup that needs it goes.
+pub(crate) fn list_items_of_other_apps(
+    home: &Path,
+    this: &str,
+    file: &Path,
+    at: &[String],
+) -> Vec<JsonListItems> {
+    super::apps::APPS
+        .iter()
+        .filter(|app| app.id != this)
+        .filter_map(|app| super::receipt::load(home, app.id).ok().flatten())
+        .flat_map(|receipt| receipt.undo)
+        .filter_map(|entry| match entry.undo {
+            Undo::JsonListItems(list) if list.file == file && list.at == at => Some(list),
+            _ => None,
+        })
+        .collect()
+}
+
 fn undo_list_items(
     e: &JsonListItems,
     mode: Mode,
@@ -1128,6 +1162,18 @@ fn undo_list_items(
     journal: &mut dyn FnMut(Vec<UndoEntry>) -> Result<(), StepError>,
 ) -> Result<Undone, StepError> {
     let json_error = StepError::json(&e.file);
+    // What the setup of another app still needs stays in the list.
+    let kept_by_others: Vec<String> =
+        list_items_of_other_apps(cx.home, cx.client_id, &e.file, &e.at)
+            .into_iter()
+            .flat_map(|other| other.added.into_iter().chain(other.borrowed))
+            .collect();
+    let going: Vec<&String> = e
+        .added
+        .iter()
+        .chain(&e.borrowed)
+        .filter(|item| !kept_by_others.contains(item))
+        .collect();
     let finish = Finish {
         file: &e.file,
         at: &e.at,
@@ -1161,6 +1207,7 @@ fn undo_list_items(
                         file: e.file.clone(),
                         at: e.at.clone(),
                         added: values.clone(),
+                        borrowed: Vec::new(),
                         removed: Vec::new(),
                         created_list: true,
                         created_parents: missing_parents(document.value(), &e.at),
@@ -1182,13 +1229,12 @@ fn undo_list_items(
                 return Ok((document.clone(), undone));
             };
             let mut doc = document.clone();
-            let taken_out: Vec<ListItem> = e
-                .added
+            let taken_out: Vec<ListItem> = going
                 .iter()
                 .filter_map(|item| {
-                    let index = items.iter().position(|present| present == item)?;
+                    let index = items.iter().position(|present| present == *item)?;
                     Some(ListItem {
-                        value: item.clone(),
+                        value: (*item).clone(),
                         index,
                     })
                 })
@@ -1210,6 +1256,7 @@ fn undo_list_items(
                         file: e.file.clone(),
                         at: e.at.clone(),
                         added: back,
+                        borrowed: Vec::new(),
                         removed: taken_out,
                         created_list: false,
                         created_parents: 0,
@@ -1222,9 +1269,9 @@ fn undo_list_items(
         },
         |document| {
             let items = strings(document.get(&e.at)).unwrap_or_default();
-            e.added
+            going
                 .iter()
-                .filter(|item| !put_back.iter().any(|back| &back.value == *item))
+                .filter(|item| !put_back.iter().any(|back| &back.value == **item))
                 .all(|item| !items.contains(item))
         },
     )

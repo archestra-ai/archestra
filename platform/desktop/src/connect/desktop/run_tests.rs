@@ -598,6 +598,84 @@ fn the_allow_rules_go_to_the_folder_that_desktop_reads_whatever_the_shell_says()
     assert!(!run.home.path().join(".claude/settings.json").exists());
 }
 
+/// Claude Code and Claude Desktop set the same allow rules of one gateway
+/// in Claude Code's settings. A rule stays while either setup needs it and
+/// goes with the last of them, whichever connected first.
+#[test]
+fn the_allow_rules_shared_with_claude_code_go_with_the_last_setup() {
+    use crate::connect::undo::Undo;
+    let run = Run::new();
+    let before = run.files();
+    let home = run.home.path();
+    let rules = || -> Vec<String> {
+        std::fs::read(home.join(".claude/settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|settings| settings["permissions"]["allow"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rule| rule.as_str().map(str::to_owned))
+            .collect()
+    };
+    let list_of = |client: &str| {
+        crate::connect::receipt::load(home, client)
+            .expect("read")
+            .expect("a receipt")
+            .undo
+            .into_iter()
+            .find_map(|entry| match entry.undo {
+                Undo::JsonListItems(list) => Some(list),
+                _ => None,
+            })
+            .expect("the allow rules")
+    };
+    let leave_as_claude_code = || {
+        let engine = run.engine();
+        let code = super::super::apps::find("claude-code")
+            .expect("Claude Code")
+            .spec();
+        let mut session = engine.open(code).expect("open");
+        session.disconnect(None).expect("disconnect");
+    };
+
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+    let wanted = rules();
+    assert!(!wanted.is_empty());
+    assert_eq!(list_of(super::CLIENT_ID).added, wanted);
+
+    // Claude Code has the same rules for the same gateway: a setup of its
+    // own that keeps them, as its connect would leave it.
+    let mut code = crate::connect::receipt::load(home, super::CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    code.client_id = "claude-code".to_owned();
+    code.undo
+        .retain(|entry| matches!(entry.undo, Undo::JsonListItems(_)));
+    code.parts.clear();
+    code.save(home).expect("save");
+
+    // Claude Desktop leaves first: Claude Code still needs the rules.
+    run.disconnect();
+    assert_eq!(rules(), wanted);
+
+    // Claude Desktop connects again, after Claude Code: the rules are
+    // there, and it shares them. It adds none of its own.
+    run.connect(&plan("mcp-only-macos")).expect("connect again");
+    assert_eq!(rules(), wanted);
+    let shared = list_of(super::CLIENT_ID);
+    assert!(shared.added.is_empty(), "{shared:?}");
+    assert_eq!(shared.borrowed, wanted);
+
+    // Claude Code leaves first this time: Claude Desktop still needs them.
+    leave_as_claude_code();
+    assert_eq!(rules(), wanted);
+
+    // The last setup takes the rules with it, and the file made for them.
+    run.disconnect();
+    assert!(rules().is_empty());
+    assert_eq!(run.files(), before);
+}
+
 /// With no LLM proxy, Desktop has no place for an organization's skills and
 /// plugins: nothing is written for them, and their part says what it needs
 /// in place of "connected".

@@ -112,6 +112,8 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
             progress: engine.progress,
             before_change: &go_on,
         },
+        home: engine.env.home(),
+        client_id: &app.client_id,
         paths: &paths,
         runner: engine.runner,
         progress: engine.progress,

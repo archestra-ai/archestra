@@ -24,7 +24,6 @@ import {
   anthropicMapping,
   type GuardrailsPolicy,
   type MakeApiRequest,
-  readOfferId,
   readPolicy,
   textAnswerEvents,
   toolUseEvents,
@@ -298,8 +297,8 @@ test.describe("a teammate started under enforcement", () => {
   test.beforeAll(async ({ request, makeApiRequest }) => {
     await setEnforcement(makeApiRequest, request, true);
     originalPolicy = await readPolicy(makeApiRequest, request);
-    // Spawns need a return plan, so the policy declares context control and
-    // the one tool the lead calls.
+    // The policy turns on context control and declares the tools the lead and
+    // its teammate call.
     await writePolicy(makeApiRequest, request, {
       content:
         '[policy]\nversion = 2\n\n[policy.deployment]\ncontext_control = true\n\n[[policy.tool]]\nname = "Agent"\ndelta = {}\n\n[[policy.tool]]\nname = "SendMessage"\ndelta = {}\n\n[[policy.tool]]\nname = "WebFetch"\ndelta = {}\n',
@@ -309,18 +308,15 @@ test.describe("a teammate started under enforcement", () => {
       bodyPatterns: Record<string, unknown>[],
       events: ReturnType<typeof textAnswerEvents>,
       priority = 1,
-      templates?: Record<string, string>,
     ) =>
       mappingIds.push(
         await addWireMockMapping(
           request,
-          anthropicMapping({ priority, bodyPatterns, events, templates }),
+          anthropicMapping({ priority, bodyPatterns, events }),
         ),
       );
     const callId = (step: string) =>
       `toolu_${cue.split("-").join("_")}_${step}`;
-    // A model's every proposal carries a fresh id; one id twice is a retry of
-    // the same call, which the runtime answers as it answered the first.
     const spawnCall = (step: string) =>
       toolUseEvents(`msg_${cue}_${step}`, [
         {
@@ -333,34 +329,9 @@ test.describe("a teammate started under enforcement", () => {
           },
         },
       ]);
-    // The lead proposes the spawn, reads the ruling and runs its return plan,
-    // then proposes the spawn again in the same turn, as Claude Code does.
+    // With archestra__execute_remedy_plan in tools, an unmarked Agent spawn
+    // starts immediately under the default deferred return contract.
     await reply([{ contains: `${cue}-spawn` }], spawnCall("spawn"), 3);
-    await reply(
-      [{ contains: `${cue}-spawn` }, { contains: "Authorized" }],
-      spawnCall("respawn"),
-      2,
-    );
-    await reply(
-      [
-        { contains: `${cue}-spawn` },
-        { contains: "cannot run yet" },
-        absent("Authorized"),
-      ],
-      toolUseEvents(`msg_${cue}_control`, [
-        {
-          callId: callId("control"),
-          toolName: "archestra__execute_remedy_plan",
-          input: {
-            offer_id: OFFER_PLACEHOLDER,
-            label: {},
-            plan: "Declare the lowest label this session accepts from the subagent's return",
-          },
-        },
-      ]),
-      1,
-      { [OFFER_PLACEHOLDER]: OFFER_TEMPLATE },
-    );
     // The teammate's first turn is its prompt alone.
     await reply(
       [{ contains: TEAMMATE_PROMPT }, absent(`${cue}-spawn`)],
@@ -440,43 +411,15 @@ test.describe("a teammate started under enforcement", () => {
 
   test("the lead and its teammate trade checked messages", async ({
     request,
-    makeApiRequest,
   }) => {
-    // The lead's spawn waits for a return plan.
+    // With archestra__execute_remedy_plan in tools, an unmarked spawn starts
+    // the teammate immediately under the default deferred return contract.
     const ask = { role: "user", content: `Audit the triggers. ${cue}-spawn` };
-    const held = await sendAs(request, { session, messages: [ask] });
-    expect(held.status(), await held.text()).toBe(200);
-    const notice = lastToolCall(await held.text());
-    expect(notice.name).toBe("archestra__get_remedy_plans");
-    const ruled = [
-      ask,
-      toolUse(notice),
-      toolResult(notice.id, String(notice.input.ruling)),
-    ];
-
-    // The model runs the plan it is offered; the client runs that call through the gateway.
-    const planned = await sendAs(request, { session, messages: ruled });
-    const control = lastToolCall(await planned.text());
-    expect(control.name, await planned.text()).toBe(
-      "archestra__execute_remedy_plan",
-    );
-    const authorized = await executeOffer(
-      request,
-      makeApiRequest,
-      control.input,
-    );
-
-    // The same spawn now starts the teammate, named for its parent.
-    const spawned = await sendAs(request, {
-      session,
-      messages: [
-        ...ruled,
-        toolUse(control),
-        toolResult(control.id, authorized),
-      ],
-    });
-    const spawn = lastToolCall(await spawned.text());
-    expect(spawn.name, await spawned.text()).toBe("Agent");
+    const spawned = await sendAs(request, { session, messages: [ask] });
+    const spawnedText = await spawned.text();
+    expect(spawned.status(), spawnedText).toBe(200);
+    const spawn = lastToolCall(spawnedText);
+    expect(spawn.name, spawnedText).toBe("Agent");
     const prompt = String(spawn.input.prompt);
     expect(prompt).toContain("delegated trajectory");
 
@@ -715,7 +658,12 @@ delta = {}
         {
           callId: callId(step),
           toolName: "Agent",
-          input: { name, description: `Teammate ${name}`, prompt },
+          input: {
+            name,
+            description: `Teammate ${name}`,
+            prompt,
+            return_label: { trust: "suspicious" },
+          },
         },
       ]);
     for (const [name, prompt, tag] of [
@@ -723,38 +671,9 @@ delta = {}
       ["bob", bobPrompt, "b"],
     ] as const) {
       await reply(
-        [
-          { contains: `${cue}-spawn-${tag}` },
-          absent("Authorized"),
-          absent("cannot run yet"),
-        ],
+        [{ contains: `${cue}-spawn-${tag}` }],
         spawn(`spawn${tag}`, name, prompt),
         3,
-      );
-      await reply(
-        [
-          { contains: `${cue}-spawn-${tag}` },
-          { contains: "cannot run yet" },
-          absent("Authorized"),
-        ],
-        toolUseEvents(`msg_${cue}_control${tag}`, [
-          {
-            callId: callId(`control${tag}`),
-            toolName: "archestra__execute_remedy_plan",
-            input: {
-              offer_id: OFFER_PLACEHOLDER,
-              label: { trust: "suspicious" },
-              plan: "Declare the lowest label this session accepts from the subagent's return",
-            },
-          },
-        ]),
-        1,
-        { [OFFER_PLACEHOLDER]: OFFER_TEMPLATE },
-      );
-      await reply(
-        [{ contains: `${cue}-spawn-${tag}` }, { contains: "Authorized" }],
-        spawn(`respawn${tag}`, name, prompt),
-        2,
       );
     }
     await reply(
@@ -767,46 +686,6 @@ delta = {}
       toolUseEvents(`msg_${cue}_secret`, [
         {
           callId: callId("secret"),
-          toolName: "ReadSecret",
-          input: { record: "private" },
-        },
-      ]),
-      2,
-    );
-    await reply(
-      [
-        { contains: alicePrompt },
-        {
-          contains:
-            "Run this call; this session's trust drops to suspicious for the rest of this session",
-        },
-        absent("Authorized"),
-        absent(`${cue}-spawn`),
-      ],
-      toolUseEvents(`msg_${cue}_accept`, [
-        {
-          callId: callId("accept"),
-          toolName: "archestra__execute_remedy_plan",
-          input: {
-            offer_id: OFFER_PLACEHOLDER,
-            label: {},
-            plan: "Run this call; this session's trust drops to suspicious for the rest of this session",
-          },
-        },
-      ]),
-      1,
-      { [OFFER_PLACEHOLDER]: OFFER_TEMPLATE },
-    );
-    await reply(
-      [
-        { contains: alicePrompt },
-        { contains: "Authorized" },
-        absent(sentinel),
-        absent(`${cue}-spawn`),
-      ],
-      toolUseEvents(`msg_${cue}_secret2`, [
-        {
-          callId: callId("secret2"),
           toolName: "ReadSecret",
           input: { record: "private" },
         },
@@ -918,14 +797,13 @@ delta = {}
     }).catch(() => {});
   });
 
-  test("holds the send, routes the read remedy to the receiver, and leaves the parent able to publish", async ({
+  test("holds the send until the receiver reads it, narrows only the receiver, and leaves the parent able to publish", async ({
     request,
     makeApiRequest,
   }) => {
     test.setTimeout(180_000);
     const aliceDelegated = await startTeammate({
       request,
-      makeApiRequest,
       session,
       cue,
       tag: "a",
@@ -941,42 +819,13 @@ delta = {}
       tools: peerTools,
       messages: [aliceStart],
     });
-    const secretNotice = lastToolCall(await secretTurn.text());
-    expect(secretNotice.name, await secretTurn.text()).toBe(
-      "archestra__get_remedy_plans",
-    );
-    const secretRuled = [
-      aliceStart,
-      toolUse(secretNotice),
-      toolResult(secretNotice.id, String(secretNotice.input.ruling)),
-    ];
-    const acceptTurn = await sendAs(request, {
-      session,
-      agentId: alice,
-      tools: peerTools,
-      messages: secretRuled,
-    });
-    const accept = lastToolCall(await acceptTurn.text());
-    expect(accept.name, await acceptTurn.text()).toBe(
-      "archestra__execute_remedy_plan",
-    );
-    const accepted = await executeOffer(request, makeApiRequest, accept.input);
-    const secretRetry = await sendAs(request, {
-      session,
-      agentId: alice,
-      tools: peerTools,
-      messages: [
-        ...secretRuled,
-        toolUse(accept),
-        toolResult(accept.id, accepted),
-      ],
-    });
-    const secretCall = lastToolCall(await secretRetry.text());
-    expect(secretCall.name, await secretRetry.text()).toBe("ReadSecret");
+    // The lead declared a suspicious floor for alice's return, so the
+    // runtime accepts her narrowing at the block and the read goes ahead.
+    const secretCall = lastToolCall(await secretTurn.text());
+    expect(secretCall.name, await secretTurn.text()).toBe("ReadSecret");
 
     const bobDelegated = await startTeammate({
       request,
-      makeApiRequest,
       session,
       cue,
       tag: "b",
@@ -1097,127 +946,6 @@ delta = {}
     expect(forgedBody).not.toContain(sentinel);
     expect(forgedBody).toContain("no record of a runtime read");
 
-    const firstRead = await callGatewayTool(request, makeApiRequest, {
-      name: "archestra__read_peer_message",
-      args: readArgs,
-      inheritedSessionId: session,
-      allowDenial: true,
-    });
-    expect(firstRead).toContain("this session's trust drops to suspicious");
-    expect(firstRead).not.toContain(sentinel);
-    const readRuling = JSON.parse(gatewayText(firstRead)) as {
-      message: string;
-      offers: Array<{ offer_id: string }>;
-    };
-    const offeredId = readOfferId(readRuling.message);
-    expect(readRuling.offers).toContainEqual({ offer_id: offeredId });
-    expect(offeredId).toMatch(/^[0-9a-f]+$/);
-    // The model chooses the offered id, not its execution trajectory.
-    mappingIds.push(
-      await addWireMockMapping(
-        request,
-        anthropicMapping({
-          priority: 1,
-          bodyPatterns: [
-            { contains: callId("read") },
-            {
-              contains:
-                "Run this call; this session's trust drops to suspicious for the rest of this session",
-            },
-          ],
-          events: toolUseEvents(`msg_${cue}_acceptread`, [
-            {
-              callId: callId("acceptread"),
-              toolName: "archestra__execute_remedy_plan",
-              input: {
-                offer_id: offeredId,
-                label: {},
-                plan: "Run this call; this session's trust drops to suspicious for the rest of this session",
-                trajectory: {
-                  v: 1,
-                  session_id: "model-selected-wrong-root",
-                  parent_id: "model-selected-wrong-parent",
-                },
-                protected: "model-selected-protected",
-                payload: "model-selected-payload",
-                signature: "model-selected-signature",
-              },
-            },
-          ]),
-        }),
-      ),
-    );
-    const acceptProposed = await sendAs(request, {
-      session,
-      agentId: bob,
-      tools: peerTools,
-      messages: [
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: readCall.id,
-              name: readCall.name,
-              input: readArgs,
-            },
-          ],
-        },
-        toolResult(readCall.id, firstRead),
-      ],
-    });
-    const acceptRead = lastToolCall(await acceptProposed.text());
-    expect(acceptRead.name, await acceptProposed.text()).toBe(
-      "archestra__execute_remedy_plan",
-    );
-    expect(acceptRead.input.offer_id).toBe(offeredId);
-    const trajectory = acceptRead.input.trajectory as {
-      v: number;
-      session_id: string;
-      parent_id: string;
-    };
-    expect(trajectory).toEqual({
-      v: 1,
-      session_id: expect.stringContaining(`|${session}:${bob}`),
-      parent_id: expect.stringContaining(`|${session}`),
-    });
-    expect(trajectory.session_id).toBe(`${trajectory.parent_id}:${bob}`);
-    for (const field of ["protected", "payload", "signature"]) {
-      expect(acceptRead.input).not.toHaveProperty(field);
-    }
-    const execution = acceptRead.input.execution as {
-      original_arguments: string;
-    };
-    expect(JSON.parse(execution.original_arguments)).toEqual({
-      offer_id: offeredId,
-      label: {},
-      plan: "Run this call; this session's trust drops to suspicious for the rest of this session",
-    });
-    // Neither the parent nor a different receiver may spend bob's offer.
-    // Refusals must leave it live for the real receiver below.
-    for (const wrongTrajectory of [
-      { v: 1, session_id: trajectory.parent_id },
-      {
-        v: 1,
-        session_id: `${trajectory.parent_id}:${alice}`,
-        parent_id: trajectory.parent_id,
-      },
-    ]) {
-      const refused = await callGatewayTool(request, makeApiRequest, {
-        name: "archestra__execute_remedy_plan",
-        args: { ...acceptRead.input, trajectory: wrongTrajectory },
-        inheritedSessionId: session,
-        allowDenial: true,
-      });
-      expect(JSON.parse(refused).result.isError).toBe(true);
-      expect(gatewayText(refused)).not.toContain("Authorized");
-    }
-    await executeOffer(
-      request,
-      makeApiRequest,
-      acceptRead.input,
-      `${session}:${bob}`,
-    );
     const rereadProposed = await sendAs(request, {
       session,
       agentId: bob,
@@ -1225,7 +953,7 @@ delta = {}
       messages: [
         {
           role: "user",
-          content: `Accepted the floor. ${cue}-reread ${messageId}`,
+          content: `Read it. ${cue}-reread ${messageId}`,
         },
       ],
     });
@@ -1234,6 +962,8 @@ delta = {}
       "archestra__read_peer_message",
     );
     expect(rereadCall.id).not.toBe(readCall.id);
+    // The floor the lead declared for bob holds the message's label, so the
+    // runtime accepts the narrowing at the read itself, for bob alone.
     const rereadArgs = { ...rereadCall.input, message_id: messageId };
     const read = gatewayText(
       await callGatewayTool(request, makeApiRequest, {
@@ -1306,7 +1036,6 @@ const MESSAGE_ID_PLACEHOLDER = "APPA_PEER_MESSAGE_ID";
 
 async function startTeammate(params: {
   request: APIRequestContext;
-  makeApiRequest: MakeApiRequest;
   session: string;
   cue: string;
   tag: "a" | "b";
@@ -1316,42 +1045,18 @@ async function startTeammate(params: {
     role: "user",
     content: `Start the teammate. ${params.cue}-spawn-${params.tag}`,
   };
-  const held = await sendAs(params.request, {
+  const spawned = await sendAs(params.request, {
     session: params.session,
     tools: params.tools,
     messages: [ask],
   });
-  expect(held.status(), await held.text()).toBe(200);
-  const notice = lastToolCall(await held.text());
-  expect(notice.name, await held.text()).toBe("archestra__get_remedy_plans");
-  const ruled = [
-    ask,
-    toolUse(notice),
-    toolResult(notice.id, String(notice.input.ruling)),
-  ];
-  const planned = await sendAs(params.request, {
-    session: params.session,
-    tools: params.tools,
-    messages: ruled,
-  });
-  const control = lastToolCall(await planned.text());
-  expect(control.name, await planned.text()).toBe(
-    "archestra__execute_remedy_plan",
-  );
-  const authorized = await executeOffer(
-    params.request,
-    params.makeApiRequest,
-    control.input,
-  );
-  const spawned = await sendAs(params.request, {
-    session: params.session,
-    tools: params.tools,
-    messages: [...ruled, toolUse(control), toolResult(control.id, authorized)],
-  });
-  const spawn = lastToolCall(await spawned.text());
-  expect(spawn.name, await spawned.text()).toBe("Agent");
+  const spawnedText = await spawned.text();
+  expect(spawned.status(), spawnedText).toBe(200);
+  const spawn = lastToolCall(spawnedText);
+  expect(spawn.name, spawnedText).toBe("Agent");
+  expect(spawn.input.return_label).toBeUndefined();
   const prompt = String(spawn.input.prompt);
-  expect(prompt, await spawned.text()).toContain("delegated trajectory");
+  expect(prompt, spawnedText).toContain("delegated trajectory");
   return prompt;
 }
 
@@ -1422,14 +1127,6 @@ function gatewayText(raw: string): string {
 
 // ===
 
-/**
- * The model writes the remedy call with the offer id the ruling names. The
- * id is read from the request body, where its quotes are escaped.
- */
-const OFFER_TEMPLATE =
-  "{{regexExtract request.body '(?<=execute_remedy_plan[(]offer_id: ..)[0-9a-f]+'}}";
-const OFFER_PLACEHOLDER = "APPA_OFFER_FROM_RULING";
-
 type ToolCall = { name: string; id: string; input: Record<string, unknown> };
 
 function toolUse(call: ToolCall) {
@@ -1484,56 +1181,6 @@ function lastToolCall(body: string): ToolCall {
     id: start?.content_block?.id,
     input: partial.length > 0 ? JSON.parse(partial) : {},
   };
-}
-
-/**
- * Runs a remedy call through the MCP gateway, as the client runs the control
- * tool, and returns the text of its result.
- */
-async function executeOffer(
-  request: APIRequestContext,
-  makeApiRequest: MakeApiRequest,
-  args: Record<string, unknown>,
-  sessionId?: string,
-): Promise<string> {
-  if (!stack) throw new Error("the stack was not set up");
-  // The first read of the personal token creates it.
-  await makeApiRequest({
-    request,
-    method: "get",
-    urlSuffix: "/api/user-tokens/me",
-  });
-  const { value: token } = (await (
-    await makeApiRequest({
-      request,
-      method: "get",
-      urlSuffix: "/api/user-tokens/me/value",
-    })
-  ).json()) as { value: string };
-  const response = await request.post(
-    `${API_BASE_URL}/v1/mcp/${stack.agentId}`,
-    {
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        authorization: `Bearer ${token}`,
-        ...(sessionId ? { "x-appa-session-id": sessionId } : {}),
-      },
-      data: {
-        jsonrpc: "2.0",
-        id: randomUUID(),
-        method: "tools/call",
-        params: { name: "archestra__execute_remedy_plan", arguments: args },
-      },
-    },
-  );
-  const text = await response.text();
-  expect(response.ok(), text).toBe(true);
-  expect(text, "the remedy was refused").not.toContain('"isError":true');
-  const { result } = JSON.parse(text) as {
-    result: { content: Array<{ type: string; text?: string }> };
-  };
-  return result.content.map((part) => part.text ?? "").join("\n");
 }
 
 /** Sends a Claude Code request for the lead, or for one of its teammates. */

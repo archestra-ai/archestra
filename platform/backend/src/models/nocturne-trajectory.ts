@@ -109,6 +109,7 @@ const NocturneTrajectoryModel = {
   async appendTurn(params: {
     trajectoryId: string;
     ordinal: number;
+    lane: string;
     purpose: NocturneCuratorTurnPurpose;
     input: NocturneCuratorTurnInput | null;
     output: NocturneCuratorTurnOutput;
@@ -120,12 +121,13 @@ const NocturneTrajectoryModel = {
   },
 
   /**
-   * Add the host's answer to the latest logged turn that made the call, once:
+   * Add the host's answer to the latest logged copy of the turn that made the call, once:
    * a replayed call is answered again with the same result. Nothing when no
    * logged turn made it.
    */
   async appendHostResult(params: {
     trajectoryId: string;
+    ordinal: number;
     hostResult: NocturneCuratorHostResult;
   }): Promise<void> {
     const { callId } = params.hostResult;
@@ -135,6 +137,7 @@ const NocturneTrajectoryModel = {
       where id = (
         select t.id from dreamer_curator_turns t
         where t.trajectory_id = ${params.trajectoryId}
+          and t.ordinal = ${params.ordinal}
           and t.output -> 'toolCalls' @> jsonb_build_array(jsonb_build_object('id', ${callId}::text))
         order by t.id desc limit 1)
         and not host_results @> jsonb_build_array(jsonb_build_object('callId', ${callId}::text))`);
@@ -215,6 +218,7 @@ const NocturneTrajectoryModel = {
           .select({
             id: turns.id,
             ordinal: turns.ordinal,
+            lane: turns.lane,
             purpose: turns.purpose,
             input: turns.input,
             output: turns.output,

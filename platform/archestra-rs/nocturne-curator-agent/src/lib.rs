@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nitpicker_agent::AgentBuilder;
-use nitpicker_agent::llm::{CacheBreakpoints, LLMClient};
+use nitpicker_agent::agent::add_spawn_subagent_tool;
+use nitpicker_agent::llm::CacheBreakpoints;
+use nocturne_core::CURATOR_SUBAGENT;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -77,7 +79,9 @@ struct Brief<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     evidence_root: Option<&'a str>,
     corpus_stats: &'a JsonObject,
-    insights: &'a [InsightBrief],
+    /// Left out for a subagent: its task names those it works on, and the evidence lists all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    insights: Option<&'a [InsightBrief]>,
     budgets: &'a JsonObject,
     rejected_feedback: &'a [Value],
     dismissed_insight_keys: &'a [String],
@@ -215,6 +219,8 @@ struct Prepared {
     result: Arc<Mutex<Option<CuratorOutput>>>,
     tools: tools::ToolMap,
     message: String,
+    /// What a subagent is told besides its task.
+    subagent_prompt: String,
     work_dir: PathBuf,
 }
 
@@ -237,13 +243,13 @@ fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
         input.max_turns.get(),
         Arc::clone(&result),
     );
-    let brief = Brief {
+    let mut brief = Brief {
         canonical_repo: input.canonical_repo.as_deref(),
         commit_sha: input.commit_sha.as_deref(),
         repo_checkout: checkout.is_some(),
         evidence_root: evidence_dir.as_ref().map(|_| EVIDENCE_ROOT),
         corpus_stats: &input.corpus_stats,
-        insights: &input.insights,
+        insights: Some(&input.insights),
         budgets: &input.budgets,
         rejected_feedback: &input.rejected_feedback,
         dismissed_insight_keys: &input.dismissed_insight_keys,
@@ -256,9 +262,12 @@ fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
             input.personal_instructions.as_deref(),
         ),
     };
-    let message = format!(
-        "Curation input:\n```json\n{}\n```",
-        serde_json::to_string_pretty(&brief).map_err(|err| CuratorError::Agent(err.into()))?
+    let message = shown(&brief)?;
+    brief.insights = None;
+    let subagent_prompt = format!(
+        "{}\n\n{CURATOR_SUBAGENT}\n\n{}",
+        input.system_prompt,
+        shown(&brief)?
     );
     // No tool reads the work dir (file tools resolve against their own roots); nitpicker still
     // wants one.
@@ -270,24 +279,33 @@ fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
         result,
         tools,
         message,
+        subagent_prompt,
         work_dir,
     })
+}
+
+fn shown(brief: &Brief<'_>) -> Result<String, CuratorError> {
+    let json = serde_json::to_string_pretty(brief).map_err(|e| CuratorError::Agent(e.into()))?;
+    Ok(format!("Curation input:\n```json\n{json}\n```"))
 }
 
 pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
     let Prepared {
         link,
         result,
-        tools,
+        mut tools,
         message,
+        subagent_prompt,
         work_dir,
     } = prepare(&input)?;
+    add_spawn_subagent_tool(&mut tools);
     let mut config = AgentBuilder::new(
         "nocturne-curator",
         input.model,
         input.system_prompt,
-        RelayClient::new(Arc::clone(&link)).into_arc(),
+        Arc::new(RelayClient::new(Arc::clone(&link))),
     )
+    .subagent_system_prompt(subagent_prompt)
     .max_turns(input.max_turns.get())
     // Each turn extends the last one's prefix; nitpicker's summaries go unmarked.
     .cache_breakpoints(CacheBreakpoints::SystemAndLast)

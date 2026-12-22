@@ -113,12 +113,12 @@ pub(crate) fn sweep_locked(engine: &Engine<'_>, app: &AppSpec, edit_wait: Durati
             before_change: &go_on,
         },
         env: engine.env,
-        client_id: &app.client_id,
         paths: &paths,
         runner: engine.runner,
         progress: engine.progress,
         command_env: &command_env,
         app_command: &app.command,
+        client_id: &app.client_id,
     };
     let mut taken_out = 0;
     let replayed = undo::replay(

@@ -40,6 +40,9 @@ pub(crate) struct StepCx<'a> {
     pub app: &'a AppSpec,
     /// The old receipt's entries (or those of an adopted setup).
     pub old: &'a [UndoEntry],
+    /// What the step journaled before in this run, when it runs again
+    /// because its result was gone.
+    pub again: &'a [JournalEntry],
     /// What names the setup, and where an earlier one is in place.
     pub earlier: &'a Earlier,
     /// What Claude Desktop's steps reach outside the files.
@@ -55,6 +58,16 @@ impl StepCx<'_> {
     pub(crate) fn old_entry(&self, target: &Target) -> Option<&Undo> {
         self.old
             .iter()
+            .find(|entry| &entry.target() == target)
+            .map(|entry| &entry.undo)
+    }
+
+    /// What a rollback takes back for `target` by the entries that the
+    /// step journaled before in this run.
+    pub(crate) fn changed_before(&self, target: &Target) -> Option<&Undo> {
+        self.again
+            .iter()
+            .filter_map(|entry| entry.before.as_ref())
             .find(|entry| &entry.target() == target)
             .map(|entry| &entry.undo)
     }

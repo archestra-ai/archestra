@@ -34,6 +34,7 @@ use crate::fit::{
     Edit, FitOutcome, FitRejection, Limits, Spent, TargetLedger, apply, estimate_tokens, remaining,
     saturate,
 };
+use crate::guidance::RuleLoads;
 use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
 use crate::repo::{CanonicalRepo, canonical_repo};
@@ -567,6 +568,10 @@ pub struct BatchContext {
     /// so a host that does not count them fails at parse rather than reading every skill as
     /// never run.
     pub skill_pieces: BTreeMap<SkillKey, u64>,
+    /// `None` until the checkout is read: every rule file then costs as the root one.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub rule_loads: Option<RuleLoads>,
     pub weight: WeightConfig,
     /// `max(B)` over the batch's insights: the cumulative cap per target an agent loads.
     pub batch_budget_tokens: TokenBudget,
@@ -1130,7 +1135,8 @@ fn resolve_for(
     let base = frozen_base(&place, ctx)?;
     let admits = |kind| place.role.admits(kind);
     let weighed = weigh(&place.destination, &admits, &pieces, insights, ctx, floor)?;
-    let limits = limits_of(place.role, place.skill.as_ref(), weighed.budget, 0.0, ctx);
+    let load = load_of(place.role, &place.destination, place.skill.as_ref(), ctx);
+    let limits = limits_of(load, weighed.budget, 0.0, ctx);
     let spent = ledger
         .get(&place.destination)
         .map_or_else(Spent::default, |t| t.spent);
@@ -1163,8 +1169,22 @@ fn resolve_for(
     })
 }
 
-/// When agents load a file of `role`, of `skill`.
-fn load_of(role: TargetRole, skill: Option<&SkillName>, ctx: &BatchContext) -> Option<ContextLoad> {
+/// When agents load the file `at`, of `role` and of `skill`.
+fn load_of(
+    role: TargetRole,
+    at: &Destination,
+    skill: Option<&SkillName>,
+    ctx: &BatchContext,
+) -> Option<ContextLoad> {
+    if let (TargetRole::RepoRuleFile, Destination::Repo { path, .. }, Some(rules)) =
+        (role, at, &ctx.rule_loads)
+        && let Some(ran) = rules.loaded.get(path)
+    {
+        return Some(ContextLoad::Folder(SkillRuns {
+            ran: *ran,
+            eligible: rules.pieces,
+        }));
+    }
     let ran = skill
         .and_then(|name| SkillKey::of(&name.0))
         .and_then(|key| ctx.skill_pieces.get(&key).copied())
@@ -1176,16 +1196,19 @@ fn load_of(role: TargetRole, skill: Option<&SkillName>, ctx: &BatchContext) -> O
     role.context_load(runs)
 }
 
-/// What edits of a file of `role` answer to, on a budget of `budget`. `freed` is the load the
+fn load_at(file: &Resolved, ctx: &BatchContext) -> Option<ContextLoad> {
+    load_of(file.role, &file.destination, file.skill.as_ref(), ctx)
+}
+
+/// What edits of a file so loaded answer to, on a budget of `budget`. `freed` is the load the
 /// proposal takes out elsewhere, less what it adds there.
 fn limits_of(
-    role: TargetRole,
-    skill: Option<&SkillName>,
+    load: Option<ContextLoad>,
     budget: TokenBudget,
     freed: f64,
     ctx: &BatchContext,
 ) -> Limits {
-    match load_of(role, skill, ctx) {
+    match load {
         None => Limits::Free,
         Some(load) => Limits::Bounded {
             budget,
@@ -1200,7 +1223,7 @@ fn limits_of(
 /// index every session loads, at the full price, and a new skill's references, at theirs.
 fn skill_surcharge(draft: &ProposalDraft, fresh: &Resolved, ctx: &BatchContext) -> f64 {
     let (TargetRole::NewSkill | TargetRole::ExistingSkill, Some(load)) =
-        (fresh.role, load_of(fresh.role, fresh.skill.as_ref(), ctx))
+        (fresh.role, load_at(fresh, ctx))
     else {
         return 0.0;
     };
@@ -1211,7 +1234,7 @@ fn skill_surcharge(draft: &ProposalDraft, fresh: &Resolved, ctx: &BatchContext) 
     let described = f64::from(tokens(&after).saturating_sub(tokens(base)));
     let detail = match load {
         ContextLoad::Skill(runs) => ctx.weight.price(ContextLoad::Reference(runs)),
-        ContextLoad::Always | ContextLoad::Reference(_) => 0.0,
+        ContextLoad::Always | ContextLoad::Folder(_) | ContextLoad::Reference(_) => 0.0,
     };
     let references: u32 = draft
         .references
@@ -1972,7 +1995,7 @@ fn fit_file(
         .map(|f| f.protected.as_slice())
         .unwrap_or_default();
     let limits = match fresh.budget_tokens {
-        Some(budget) => limits_of(fresh.role, fresh.skill.as_ref(), budget, freed, ctx),
+        Some(budget) => limits_of(load_at(fresh, ctx), budget, freed, ctx),
         None => Limits::Free,
     };
     let mut target = TargetLedger::new(fresh.base.text().to_owned(), protected);
@@ -2813,6 +2836,7 @@ mod tests {
                 uploaders: 2,
             },
             skill_pieces: BTreeMap::new(),
+            rule_loads: None,
             weight: WeightConfig::default(),
             batch_budget_tokens: TokenBudget(3_000),
             dismissals: vec![],

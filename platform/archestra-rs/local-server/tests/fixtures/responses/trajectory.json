@@ -14,11 +14,12 @@
     {
       "id": "00000000-0000-4000-8000-000000000009",
       "ordinal": 1,
+      "lane": "main",
       "purpose": "agent",
       "input": [
         {
           "role": "user",
-          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"fff618379aa0018474a8adda0efb5292f7a00e6d\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"06c7dada-6e91-4a59-8ed0-62f60db44479\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/06c7dada-6e91-4a59-8ed0-62f60db44479.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"e2bd2a4d-dc7f-44ea-8a7d-021aed1ca86a\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/e2bd2a4d-dc7f-44ea-8a7d-021aed1ca86a.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
+          "content": "Curation input:\n```json\n{\n  \"canonical_repo\": \"github.com/acme/nocturne-demo\",\n  \"commit_sha\": \"c1a78725d97fec0fa5701e5f5a1f5a937d6aa12e\",\n  \"repo_checkout\": true,\n  \"evidence_root\": \"/evidence\",\n  \"corpus_stats\": {\n    \"eligible_pieces\": 2,\n    \"uploaders\": 1\n  },\n  \"insights\": [\n    {\n      \"insight_id\": \"81f3432f-527a-4b7d-86c5-9278ca868b95\",\n      \"kind\": \"problem\",\n      \"what\": \"strict mode is set by hand\",\n      \"description\": \"Each rerun sets the strict flag by hand.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/81f3432f-527a-4b7d-86c5-9278ca868b95.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    },\n    {\n      \"insight_id\": \"901d3b5c-aeaf-428d-8613-40d3deb47e1e\",\n      \"kind\": \"problem\",\n      \"what\": \"tests need strict mode\",\n      \"description\": \"The suite passes without strict mode; strict mode finds the flaky mocks.\",\n      \"sessions\": 2,\n      \"pieces\": 2,\n      \"days\": 2,\n      \"evidence_file\": \"/evidence/901d3b5c-aeaf-428d-8613-40d3deb47e1e.md\",\n      \"evidence_lines\": 18,\n      \"weight\": 0.5697159968434247,\n      \"people\": 1,\n      \"audience\": \"team\"\n    }\n  ],\n  \"budgets\": {\n    \"team_people\": 1\n  },\n  \"rejected_feedback\": [],\n  \"dismissed_insight_keys\": [],\n  \"merged_proposals\": []\n}\n```"
         }
       ],
       "output": {
@@ -65,6 +66,7 @@
     {
       "id": "00000000-0000-4000-8000-000000000010",
       "ordinal": 2,
+      "lane": "main",
       "purpose": "agent",
       "input": [
         {
@@ -131,6 +133,7 @@
     {
       "id": "00000000-0000-4000-8000-000000000011",
       "ordinal": 5,
+      "lane": "main",
       "purpose": "agent",
       "input": [
         {

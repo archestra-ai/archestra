@@ -533,6 +533,13 @@ pub enum Mark {
 pub enum Entry {
     /// A line that only says something.
     Note(String),
+    /// A line that only says the counts of something or, in their place
+    /// while a run works on them, how far the run is. `room`: the counts.
+    /// The menu keeps their room: it is as wide with either text.
+    Counts {
+        text: String,
+        room: String,
+    },
     Separator,
     Item {
         label: String,
@@ -553,8 +560,12 @@ pub enum Entry {
         /// ([`help`]).
         help: Option<String>,
     },
-    /// A line that opens more lines. `detail` shows at its right edge;
-    /// `icon` is the picture before the label.
+    /// A line that opens more lines. `icon` is the picture before the
+    /// label. `detail` shows at its right edge, in the room that the menu
+    /// has there: the menu is as wide as its lines are with no detail, and
+    /// a detail never makes it wider. With too little room it is cut
+    /// ([`fitted`]), so it says the most first: "68 new". An empty
+    /// detail: the line has one at other times, and nothing to say now.
     Submenu {
         label: String,
         detail: Option<String>,
@@ -764,11 +775,13 @@ fn lines(state: &State) -> Vec<Entry> {
         if let Some(sessions) = sessions {
             entries.push(Entry::Submenu {
                 label: UPLOAD_SESSIONS.to_owned(),
-                detail: match (&sessions.uploading, sessions.waiting) {
-                    (Some(_), _) => Some("Uploading".to_owned()),
-                    (None, 0) => None,
-                    (None, waiting) => Some(format!("{waiting} new")),
-                },
+                // Empty with nothing new: the line stays one with a
+                // detail, which a menu draws in a way of its own.
+                detail: Some(match (&sessions.uploading, sessions.waiting) {
+                    (Some(_), _) => "Uploading".to_owned(),
+                    (None, 0) => String::new(),
+                    (None, waiting) => format!("{waiting} new"),
+                }),
                 icon: None,
                 entries: sessions_entries(sessions),
             });
@@ -1331,6 +1344,146 @@ fn host_connect(context: &ContextLine) -> Action {
 /// run) is, as a line with no picture is.
 pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
     action.is_none() && !icon.is_some_and(|icon| icon.sign.is_some())
+}
+
+/// As much of `detail` as `fits`: what a line shows of its detail in the
+/// room that the menu has for it. The whole detail; else fewer of its
+/// words, from the first ("68" of "68 new"); else its first word cut
+/// ([`cut`]). `None`: there is no room for any of it.
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn fitted(detail: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    if fits(detail) {
+        return Some(detail.to_owned());
+    }
+    let words: Vec<&str> = detail.split(' ').collect();
+    let fewer = (1..words.len())
+        .rev()
+        .map(|kept| words[..kept].join(" "))
+        .find(|part| fits(part));
+    fewer.or_else(|| cut(words.first()?, fits))
+}
+
+/// As much of `text` as `fits`, cut at its end with an ellipsis: what a
+/// line shows of a label in the room that the menu has for it. `None`:
+/// not one character of it fits with the ellipsis.
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn cut(text: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    if fits(text) {
+        return Some(text.to_owned());
+    }
+    let characters: Vec<char> = text.chars().collect();
+    (1..characters.len())
+        .rev()
+        .map(|kept| {
+            let kept: String = characters[..kept].iter().collect();
+            format!("{}…", kept.trim_end())
+        })
+        .find(|part| fits(part))
+}
+
+/// A line that comes and goes with a count, with the count in its label:
+/// the line that sends the sessions that a periodic check kept. It must
+/// not make the menu wider while it is there: its label is cut to the room
+/// that the other lines of the menu give it ([`cut`]).
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn comes_and_goes(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Item {
+            action: Some(Action::UploadChecked),
+            ..
+        }
+    )
+}
+
+/// A line that must not make its menu wider: a line with a detail, whose
+/// detail is cut to the room of the menu ([`fitted`]), and a line that
+/// comes and goes with a count ([`comes_and_goes`]), whose label is.
+#[cfg(any(target_os = "macos", test))]
+pub fn is_cut(entry: &Entry) -> bool {
+    comes_and_goes(entry)
+        || matches!(
+            entry,
+            Entry::Submenu {
+                detail: Some(_),
+                ..
+            }
+        )
+}
+
+/// The lines of a menu as they count for its width, without what is cut
+/// ([`is_cut`]): with no detail, and with no label on a line that comes and
+/// goes. Two menus with the same lines here are as wide, so a desktop that
+/// measures a menu keeps what it measured for them. They are without what
+/// changes no width: the lines behind a line, and the frame of a sign that
+/// pulses, which turns at every beat of a run.
+#[cfg(any(target_os = "macos", test))]
+pub fn width_lines(entries: &[Entry]) -> Vec<Entry> {
+    entries
+        .iter()
+        .map(|entry| {
+            let mut line = match entry {
+                Entry::Submenu { label, icon, .. } => Entry::Submenu {
+                    label: label.clone(),
+                    detail: None,
+                    icon: *icon,
+                    entries: Vec::new(),
+                },
+                entry => entry.clone(),
+            };
+            match &mut line {
+                Entry::Item { label, icon, .. } => {
+                    if comes_and_goes(entry) {
+                        label.clear();
+                    }
+                    if let Some(icon) = icon {
+                        icon.faded = false;
+                    }
+                }
+                Entry::Submenu {
+                    icon: Some(icon), ..
+                }
+                | Entry::Stated { icon, .. } => icon.faded = false,
+                _ => {}
+            }
+            line
+        })
+        .collect()
+}
+
+/// A label with its detail at the right end of `room`, the width that the
+/// labels of its menu have, as `width` measures a text: for a menu with no
+/// place for a detail but a column that makes it wider (Windows). The
+/// label, spaces, then as much of the detail as fits after two spaces
+/// ([`fitted`]). With room for none of it: the label alone.
+#[cfg(any(windows, test))]
+pub fn spaced(label: &str, detail: &str, room: f64, width: impl Fn(&str) -> f64) -> String {
+    let space = width(" ");
+    let free = room - width(label);
+    let shown = (space > 0.0)
+        .then(|| fitted(detail, |part| width(part) + 2.0 * space <= free))
+        .flatten();
+    match shown {
+        Some(detail) => {
+            let spaces = ((free - width(&detail)) / space).floor() as usize;
+            format!("{label}{}{detail}", " ".repeat(spaces))
+        }
+        None => label.to_owned(),
+    }
+}
+
+/// How many spaces after `text` make it as wide as `room`, as `width`
+/// measures a text: for a menu with no other way to keep the room of a
+/// line (Windows). The fewest that leave none of the room out: less than
+/// one space too many.
+#[cfg(any(windows, test))]
+pub fn padding(text: &str, room: &str, width: impl Fn(&str) -> f64) -> usize {
+    let missing = width(room) - width(text);
+    let space = width(" ");
+    if missing <= 0.0 || space <= 0.0 {
+        return 0;
+    }
+    (missing / space).ceil() as usize
 }
 
 /// A line whose click leaves the menu open, on a system whose menu can
@@ -2097,21 +2250,25 @@ pub const NOCTURNE_PROPOSALS: &str = "Nocturne proposals";
 
 /// "Upload sessions": the upload, the filter and the periodic upload.
 fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
-    let mut entries = vec![Entry::Note(format!(
+    // One line says where the sessions are, and the line under it starts
+    // the upload or stops it: an upload that starts or ends moves no line
+    // under the pointer of an open menu. While it runs, how far it is takes
+    // the place of the counts, which are the ones of before it, and keeps
+    // their room: the menu is as wide as with them.
+    let counts = format!(
         "{} new · {} uploaded · {} left out",
         sessions.waiting, sessions.uploaded, sessions.left_out
-    ))];
-    match &sessions.uploading {
-        Some(how_far) => {
-            entries.push(Entry::Note(how_far.clone()));
-            entries.push(item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None));
-        }
-        None => entries.push(item(
-            UPLOAD_ALL.to_owned(),
-            Action::UploadSessions,
-            Mark::None,
-        )),
-    }
+    );
+    let mut entries = vec![
+        Entry::Counts {
+            text: sessions.uploading.clone().unwrap_or_else(|| counts.clone()),
+            room: counts,
+        },
+        match &sessions.uploading {
+            Some(_) => item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None),
+            None => item(UPLOAD_ALL.to_owned(), Action::UploadSessions, Mark::None),
+        },
+    ];
     entries.push(item(
         FILTER_SESSIONS.to_owned(),
         Action::FilterSessions,
@@ -2327,7 +2484,9 @@ mod tests {
     fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
         for entry in entries {
             match entry {
-                Entry::Note(text) => lines.push(format!("{indent}{text}")),
+                Entry::Note(text) | Entry::Counts { text, .. } => {
+                    lines.push(format!("{indent}{text}"));
+                }
                 Entry::Separator => lines.push(format!("{indent}---")),
                 Entry::Item {
                     label,
@@ -2373,6 +2532,7 @@ mod tests {
                 } => {
                     let detail = detail
                         .as_ref()
+                        .filter(|detail| !detail.is_empty())
                         .map(|detail| format!(" | {detail}"))
                         .unwrap_or_default();
                     // The logo, then the sign: "[codex] ", "[On] ",
@@ -2571,6 +2731,242 @@ mod tests {
             .filter(|line| line.contains("Upload"))
             .collect();
         assert_eq!(lines, ["Upload sessions | 12 new >"]);
+    }
+
+    /// A font for the tests: each digit has a width of its own, as in the
+    /// font of the menu of macOS, and every other character is 6 wide.
+    fn uneven(text: &str) -> f64 {
+        text.chars()
+            .map(|character| match character.to_digit(10) {
+                Some(digit) => 5.0 + f64::from(digit) / 4.0,
+                None => 6.0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_detail_is_cut_to_the_room_that_the_menu_has_for_it() {
+        let shown = |detail: &str, room: f64| fitted(detail, |part| uneven(part) <= room);
+        // Room for all of it.
+        assert_eq!(shown("68 new", uneven("68 new")).as_deref(), Some("68 new"));
+        // Less: the count alone, with no word after it.
+        assert_eq!(
+            shown("68 new", uneven("68 new") - 1.0).as_deref(),
+            Some("68")
+        );
+        // Less than its first word: as many of its characters as fit, and
+        // an ellipsis.
+        assert_eq!(
+            shown("Uploading", uneven("Uplo…")).as_deref(),
+            Some("Uplo…")
+        );
+        assert_eq!(shown("123456 new", uneven("123…")).as_deref(), Some("123…"));
+        // No room for one character and the ellipsis: nothing.
+        assert_eq!(shown("68 new", uneven("6…") - 1.0), None);
+        assert_eq!(shown("7", 0.0), None);
+        // What it gives always fits: the menu never gets wider for it.
+        for room in 0..120 {
+            let room = f64::from(room);
+            for detail in ["1234 new", "Uploading", "7"] {
+                if let Some(part) = shown(detail, room) {
+                    assert!(uneven(&part) <= room, "{detail} in {room}: {part}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn upload_sessions_is_a_line_with_a_detail_also_with_nothing_new() {
+        let line = |sessions: SessionsLine| {
+            let mut state = state();
+            state.sessions = Some(sessions);
+            let detail = menu(&state).into_iter().find_map(|entry| match entry {
+                Entry::Submenu { label, detail, .. } if label == UPLOAD_SESSIONS => detail,
+                _ => None,
+            });
+            (detail, top(&state))
+        };
+        // Nothing new: an empty detail, not none. The line says nothing
+        // after its label, and stays the kind of line that it is with a
+        // count.
+        let (detail, lines) = line(SessionsLine::default());
+        assert_eq!(detail.as_deref(), Some(""));
+        assert!(
+            lines.contains(&"Upload sessions >".to_owned()),
+            "{lines:#?}"
+        );
+        let (detail, _) = line(SessionsLine {
+            waiting: 68,
+            ..SessionsLine::default()
+        });
+        assert_eq!(detail.as_deref(), Some("68 new"));
+        let (detail, _) = line(SessionsLine {
+            waiting: 68,
+            uploading: Some("Uploading 2 of 68".to_owned()),
+            ..SessionsLine::default()
+        });
+        assert_eq!(detail.as_deref(), Some("Uploading"));
+    }
+
+    #[test]
+    fn the_line_of_the_checked_sessions_is_cut_to_the_room_of_the_menu() {
+        let mut state = state();
+        state.sessions = Some(SessionsLine {
+            waiting: 575,
+            checked: 540,
+            periodic: Some(true),
+            ..SessionsLine::default()
+        });
+        // It comes and goes with its count: it is the one line of the menu
+        // whose label is cut.
+        let cut: Vec<String> = menu(&state)
+            .iter()
+            .filter(|entry| comes_and_goes(entry))
+            .map(|entry| match entry {
+                Entry::Item { label, .. } => label.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(cut, ["Upload 540 checked sessions"]);
+        // With less room it is cut at its end, with an ellipsis and no
+        // space before it.
+        let shown = |room: f64| super::cut(&cut[0], |part| uneven(part) <= room);
+        assert_eq!(shown(uneven(&cut[0])).as_deref(), Some(cut[0].as_str()));
+        assert_eq!(
+            shown(uneven("Upload 540 check…")).as_deref(),
+            Some("Upload 540 check…")
+        );
+        assert_eq!(
+            shown(uneven("Upload 540 …")).as_deref(),
+            Some("Upload 540…")
+        );
+        assert_eq!(shown(uneven("U…") - 1.0), None);
+    }
+
+    #[test]
+    fn a_menu_is_measured_for_the_same_lines_whatever_its_counts_and_its_pulse_are() {
+        let with = |waiting: usize, checked: usize, faded: bool| {
+            menu(&State {
+                signs: true,
+                faded,
+                host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+                sessions: Some(SessionsLine {
+                    waiting,
+                    checked,
+                    periodic: Some(true),
+                    ..SessionsLine::default()
+                }),
+                proposals: vec![ProposalLine {
+                    label: "rule to ~/.claude/CLAUDE.md".into(),
+                    url: "https://acme.example.com/nocturne/proposals/p1".into(),
+                }],
+                ..state()
+            })
+        };
+        // The two frames of a pulse are two menus, and so are two counts.
+        assert_ne!(with(68, 5, false), with(68, 5, true));
+        assert_ne!(with(68, 5, false), with(1234, 540, false));
+        // They are measured for the same lines: what was measured for one
+        // holds for the other.
+        let lines = width_lines(&with(68, 5, false));
+        assert_eq!(lines, width_lines(&with(68, 5, true)));
+        assert_eq!(lines, width_lines(&with(1234, 540, true)));
+        // A line that is not cut counts as it is: another host is other
+        // lines.
+        let mut other = with(68, 5, false);
+        for entry in &mut other {
+            if let Entry::Item { label, .. } = entry
+                && label == "acme.example.com"
+            {
+                *label = "a-longer-name.example.com".to_owned();
+            }
+        }
+        assert_ne!(with(68, 5, false), other);
+        assert_ne!(lines, width_lines(&other));
+        // The lines that are cut are the ones with a count.
+        let cut: Vec<bool> = with(68, 5, false).iter().map(is_cut).collect();
+        assert_eq!(cut.iter().filter(|cut| **cut).count(), 3, "{cut:?}");
+    }
+
+    #[test]
+    fn a_label_and_its_detail_share_the_room_of_the_labels() {
+        // The labels of the menu are 180 wide: the detail ends there.
+        let line = spaced("Upload sessions", "68 new", 180.0, uneven);
+        assert!(line.starts_with("Upload sessions  "), "{line:?}");
+        assert!(line.ends_with(" 68 new"), "{line:?}");
+        assert!(uneven(&line) <= 180.0 && uneven(&line) > 180.0 - uneven(" "));
+        // Less room: less of the detail, and the line is no wider.
+        let line = spaced("Upload sessions", "68 new", 120.0, uneven);
+        assert!(line.ends_with(" 68") && uneven(&line) <= 120.0, "{line:?}");
+        // The label alone fills the room, or nothing can be measured: no
+        // detail.
+        for room in [uneven("Upload sessions"), 100.0, 0.0] {
+            let line = spaced("Upload sessions", "68 new", room, uneven);
+            assert_eq!(line, "Upload sessions");
+        }
+        assert_eq!(spaced("Upload", "68 new", 180.0, |_| 0.0), "Upload");
+    }
+
+    #[test]
+    fn spaces_after_a_text_keep_the_room_of_another_and_no_more() {
+        let room = "68 new · 31 uploaded · 2 left out";
+        for text in ["Uploading", "Uploading 2 of 68"] {
+            let padded = format!("{text}{}", " ".repeat(padding(text, room, uneven)));
+            assert!(uneven(&padded) >= uneven(room), "{text}");
+            assert!(uneven(&padded) < uneven(room) + uneven(" "), "{text}");
+        }
+        // A text as wide as the room or wider, and a font that cannot be
+        // measured, get no space.
+        assert_eq!(padding(room, room, uneven), 0);
+        assert_eq!(padding("Uploading 2 of 68", "0 new", uneven), 0);
+        assert_eq!(padding("Uploading", room, |_| 0.0), 0);
+    }
+
+    #[test]
+    fn an_upload_that_starts_or_ends_moves_no_line_under_upload_sessions() {
+        let idle = SessionsLine {
+            waiting: 3,
+            uploaded: 31,
+            left_out: 2,
+            ..SessionsLine::default()
+        };
+        let uploading = SessionsLine {
+            uploading: Some("Uploading 1 of 3".to_owned()),
+            ..idle.clone()
+        };
+        let lines = |sessions: &SessionsLine| drawn(&sessions_entries(sessions));
+        assert_eq!(
+            lines(&idle)[..2],
+            [
+                "3 new · 31 uploaded · 2 left out",
+                "Upload all -> UploadSessions"
+            ]
+        );
+        // How far the upload is takes the place of the counts, and Stop the
+        // place of the upload: every other line is where it was.
+        assert_eq!(
+            lines(&uploading)[..2],
+            ["Uploading 1 of 3", "Stop upload -> StopUpload"]
+        );
+        assert_eq!(lines(&uploading)[2..], lines(&idle)[2..]);
+        // The line keeps the room of the counts, so the menu is as wide as
+        // with them. It is the same kind of line with the counts
+        // themselves.
+        let counts = "3 new · 31 uploaded · 2 left out".to_owned();
+        assert_eq!(
+            sessions_entries(&uploading)[0],
+            Entry::Counts {
+                text: "Uploading 1 of 3".to_owned(),
+                room: counts.clone(),
+            }
+        );
+        assert_eq!(
+            sessions_entries(&idle)[0],
+            Entry::Counts {
+                text: counts.clone(),
+                room: counts,
+            }
+        );
     }
 
     #[test]

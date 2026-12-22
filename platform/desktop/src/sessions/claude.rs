@@ -76,18 +76,32 @@ fn claude(path: Option<&OsString>) -> Result<PathBuf, SessionsError> {
     })
 }
 
+/// Claude Code updates the marketplaces of its setup by itself in a session:
+/// git keeps the credential of Archestra's marketplace out of the
+/// credential helpers of the user ([`crate::connect::git_credentials`]).
+fn keep_from_credential_helpers(home: &Path, command: &mut Command) {
+    let addresses = crate::connect::receipt::load(home, "claude-code")
+        .ok()
+        .flatten()
+        .map(|receipt| crate::connect::git_credentials::registered_addresses(&receipt.undo))
+        .unwrap_or_default();
+    crate::connect::git_credentials::keep_from_credential_store(command, &addresses);
+}
+
 /// `archestra sessions filter`: Claude Code in this terminal, with the
 /// privacy prompt. It leaves the private sessions out and uploads the rest.
 pub(super) fn filter(home: &Path) -> Result<ExitCode, SessionsError> {
     let path = user_path();
     let claude = claude(path.as_ref())?;
     let program = program_word(home, path.as_ref());
-    let status = Command::new(claude)
+    let mut command = Command::new(claude);
+    command
         .arg(privacy::prompt(&program, Run::Filter, &privacy::list(home)))
         .arg("--allowedTools")
         .arg(allowed_tools(&program))
-        .current_dir(home)
-        .status()?;
+        .current_dir(home);
+    keep_from_credential_helpers(home, &mut command);
+    let status = command.status()?;
     Ok(if status.success() {
         ExitCode::SUCCESS
     } else {
@@ -164,7 +178,8 @@ pub fn review(home: &Path) -> Result<Option<Reviewed>, SessionsError> {
         let claude = claude(path.as_ref())?;
         let program = program_word(home, path.as_ref());
         let log = fs::File::create(&log_path)?;
-        let status = Command::new(claude)
+        let mut command = Command::new(claude);
+        command
             .arg("-p")
             .arg(privacy::prompt(
                 &program,
@@ -177,8 +192,9 @@ pub fn review(home: &Path) -> Result<Option<Reviewed>, SessionsError> {
             .env("PATH", path.unwrap_or_default())
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
-            .stderr(log)
-            .status()?;
+            .stderr(log);
+        keep_from_credential_helpers(home, &mut command);
+        let status = command.status()?;
         if !status.success() {
             failure = Some(format!("Claude Code ended with {status}."));
         }

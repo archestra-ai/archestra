@@ -642,7 +642,7 @@ cursor_skills_installed=0
 cursor_skills_edited=0
 if command -v git >/dev/null 2>&1; then
   if [ -d "$CURSOR_SKILLS_DIR/.git" ]; then
-    if git -C "$CURSOR_SKILLS_DIR" remote set-url origin ${sh(ctx.skills.cloneUrl)} && git -C "$CURSOR_SKILLS_DIR" fetch -q origin; then
+    if cli_redacted git -C "$CURSOR_SKILLS_DIR" remote set-url origin ${sh(ctx.skills.cloneUrl)} && cli_redacted git -C "$CURSOR_SKILLS_DIR" fetch -q origin; then
       if git -C "$CURSOR_SKILLS_DIR" merge --ff-only -q '@{u}' >/dev/null 2>&1; then
         cursor_skills_installed=1
       # A rebuilt marketplace has new history. Follow it unless the folder has
@@ -657,7 +657,7 @@ if command -v git >/dev/null 2>&1; then
     fi
   elif [ ! -e "$CURSOR_SKILLS_DIR" ]; then
     mkdir -p "$(dirname "$CURSOR_SKILLS_DIR")"
-    if git clone -q ${sh(ctx.skills.cloneUrl)} "$CURSOR_SKILLS_DIR"; then
+    if cli_redacted git clone -q ${sh(ctx.skills.cloneUrl)} "$CURSOR_SKILLS_DIR"; then
       cursor_skills_installed=1
     fi
   else

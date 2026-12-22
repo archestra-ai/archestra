@@ -92,6 +92,7 @@ impl Writer {
                 })
                 .collect(),
             friction: i64::from(m.meta.friction),
+            loads: m.meta.loads.clone(),
             triage: m.triage.cloned(),
             miner_state: MinerState {
                 checkpoint: m.checkpoint.clone(),

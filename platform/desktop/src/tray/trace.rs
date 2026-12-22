@@ -92,7 +92,9 @@ fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
     };
     for entry in entries {
         match entry {
-            Entry::Note(text) => lines.push(format!("{indent}{text} (no action)")),
+            Entry::Note(text) | Entry::Counts { text, .. } => {
+                lines.push(format!("{indent}{text} (no action)"));
+            }
             Entry::Separator => lines.push(format!("{indent}---")),
             Entry::Item {
                 label,
@@ -125,6 +127,7 @@ fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
                 });
                 let detail = detail
                     .as_ref()
+                    .filter(|detail| !detail.is_empty())
                     .map(|detail| format!(" | {detail}"))
                     .unwrap_or_default();
                 lines.push(format!("{indent}{picture}{label}{detail} >"));

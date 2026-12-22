@@ -42,7 +42,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::menu_icons::MenuIcons;
-use crate::tray::model::{Action, Entry};
+use crate::tray::model::{self, Action, Entry};
 
 /// The class of the windows of a popup menu.
 const MENU_CLASS: &str = "#32768";
@@ -422,10 +422,49 @@ fn fits(open: HMENU, fresh: HMENU, measure: &Measure) -> bool {
         return false;
     }
     // The menu is as wide as its widest label plus its widest text after a
-    // tab: each new text must fit in those two columns.
-    let (label, after) = measure.columns(open, count);
-    let (fresh_label, fresh_after) = measure.columns(fresh, count);
+    // tab: each new text must fit in those two columns. The spaces that
+    // keep room after a text ([`Measure::padded`]) are room of the open
+    // menu, and need none in the new one: such a text may be a pixel or
+    // two wider with them than the line that it stands for.
+    let (label, after) = measure.columns(open, count, false);
+    let (fresh_label, fresh_after) = measure.columns(fresh, count, true);
     fresh_label <= label && fresh_after <= after
+}
+
+/// A text of a line as the menu draws it: `&&` is one `&` there
+/// (`menu_text` writes it so). A text is measured as it is drawn, or the
+/// room of a label with an `&` counts one character too many.
+fn drawn(text: &[u16]) -> Vec<u16> {
+    let ampersand = u16::from(b'&');
+    let mut drawn = Vec::with_capacity(text.len());
+    let mut characters = text.iter().copied().peekable();
+    while let Some(character) = characters.next() {
+        if character == ampersand && characters.peek() == Some(&ampersand) {
+            characters.next();
+        }
+        drawn.push(character);
+    }
+    drawn
+}
+
+/// The place of the last line of `menu`.
+pub(super) fn last(menu: HMENU) -> i32 {
+    // SAFETY: plain call on a valid menu.
+    unsafe { GetMenuItemCount(menu) - 1 }
+}
+
+/// Gives the line at `index` of `menu` the text `text`.
+pub(super) fn set_text(menu: HMENU, index: i32, text: &str) {
+    let mut text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_STRING,
+        dwTypeData: text.as_mut_ptr(),
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is valid; the structure holds the text, which ends
+    // with a zero and lives for the call (the menu copies it).
+    unsafe { SetMenuItemInfoW(menu, index as u32, TRUE, &item) };
 }
 
 /// The text of a line. `None`: a line with no text, or no line.
@@ -452,7 +491,7 @@ fn text_of(menu: HMENU, index: i32) -> Option<Vec<u16>> {
 }
 
 /// Measures the texts of lines in the font of menus, at a scale.
-struct Measure {
+pub(super) struct Measure {
     context: HDC,
     font: HFONT,
     before: *mut core::ffi::c_void,
@@ -460,7 +499,7 @@ struct Measure {
 
 impl Measure {
     /// The font of menus at the scale `dpi`. `None`: it cannot be read.
-    fn at(dpi: u32) -> Option<Self> {
+    pub(super) fn at(dpi: u32) -> Option<Self> {
         let mut metrics = NONCLIENTMETRICSW {
             cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
             ..NONCLIENTMETRICSW::default()
@@ -503,10 +542,56 @@ impl Measure {
         size.cx
     }
 
+    /// How wide `text` is.
+    fn of(&self, text: &str) -> f64 {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        f64::from(self.width(&text))
+    }
+
+    /// `text` with spaces after it until it is as wide as `room`
+    /// ([`model::padding`]): the line keeps the room of that text in the
+    /// menu.
+    pub(super) fn padded(&self, text: &str, room: &str) -> String {
+        let spaces = model::padding(text, room, |text| self.of(text));
+        format!("{text}{}", " ".repeat(spaces))
+    }
+
+    /// `label` with as much of `detail` as fits at the right end of
+    /// `room`, the width of the labels of its menu ([`model::spaced`]).
+    pub(super) fn spaced(&self, label: &str, detail: &str, room: i32) -> String {
+        model::spaced(label, detail, f64::from(room), |text| self.of(text))
+    }
+
+    /// As much of `label` as fits in `room` ([`model::cut`]). With room
+    /// for none of it, the whole label: a line says what it does.
+    pub(super) fn cut(&self, label: &str, room: i32) -> String {
+        model::cut(label, |part| self.of(part) <= f64::from(room))
+            .unwrap_or_else(|| label.to_owned())
+    }
+
+    /// How wide the widest label of the lines of `menu` is.
+    pub(super) fn labels(&self, menu: HMENU) -> i32 {
+        // SAFETY: plain call on a valid menu.
+        let count = unsafe { GetMenuItemCount(menu) };
+        self.columns(menu, count, false).0
+    }
+
     /// The widest label of the `count` lines of `menu`, and the widest text
-    /// after a tab.
-    fn columns(&self, menu: HMENU, count: i32) -> (i32, i32) {
+    /// after a tab. `shown`: of what each text shows alone, without the
+    /// spaces at its end that keep room ([`Self::padded`]).
+    fn columns(&self, menu: HMENU, count: i32, shown: bool) -> (i32, i32) {
         let tab = u16::from(b'\t');
+        let space = u16::from(b' ');
+        let width = |text: &[u16]| {
+            let end = match shown {
+                true => text
+                    .iter()
+                    .rposition(|&c| c != space)
+                    .map_or(0, |at| at + 1),
+                false => text.len(),
+            };
+            self.width(&drawn(&text[..end]))
+        };
         (0..count)
             .filter_map(|index| text_of(menu, index))
             .fold((0, 0), |(label, after), text| {
@@ -514,7 +599,7 @@ impl Measure {
                     Some(at) => (&text[..at], &text[at + 1..]),
                     None => (&text[..], &text[..0]),
                 };
-                (label.max(self.width(left)), after.max(self.width(right)))
+                (label.max(width(left)), after.max(width(right)))
             })
     }
 }
@@ -647,5 +732,23 @@ mod tests {
         assert_eq!(kept(false, false, 1), None);
         assert_eq!(kept(false, false, 2), None);
         assert_eq!(kept(false, false, 0), None);
+    }
+
+    #[test]
+    fn a_text_is_measured_as_the_menu_draws_it() {
+        fn wide(text: &str) -> Vec<u16> {
+            text.encode_utf16().collect()
+        }
+        // `menu_text` doubles each `&`: the menu draws one.
+        assert_eq!(
+            drawn(&wide("Research && Development")),
+            wide("Research & Development")
+        );
+        assert_eq!(drawn(&wide("A &&&& B")), wide("A && B"));
+        assert_eq!(
+            drawn(&wide("Upload sessions  68")),
+            wide("Upload sessions  68")
+        );
+        assert_eq!(drawn(&wide("")), wide(""));
     }
 }

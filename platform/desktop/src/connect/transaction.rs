@@ -446,6 +446,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             command_env: &self.command_env,
             app: self.app,
             old,
+            again: &[],
             earlier: &self.earlier,
             desktop: self.engine.options.desktop.services(),
             cancel: &self.engine.options.cancel,
@@ -457,12 +458,12 @@ impl<'r, 'a> RunCx<'r, 'a> {
         UndoCx {
             edit: self.edit_cx(&go_on),
             env: self.engine.env,
-            client_id: &self.app.client_id,
             paths: &self.paths,
             runner: self.engine.runner,
             progress: self.engine.progress,
             command_env: &self.command_env,
             app_command: &self.app.command,
+            client_id: &self.app.client_id,
         }
     }
 }
@@ -667,7 +668,9 @@ impl AppSession<'_, '_> {
             self.checkpoint(index, StopAt::BeforeChange)?;
             self.close_app()
         };
+        let again = writer.slot(index).to_vec();
         let mut cx = run.step_cx(old, &before_change);
+        cx.again = &again;
         // A part that is off: what it takes out of an earlier setup is not
         // shown as a setup.
         if quiet {
@@ -986,6 +989,20 @@ impl AppSession<'_, '_> {
         );
         let mut run = RunCx::new(self.engine, &self.app, paths.clone());
         run.earlier = earlier;
+        // Every command of the run can make the app fetch a marketplace of
+        // the plan: git keeps the credential of each out of the credential
+        // helpers of the user.
+        let marketplaces: Vec<&str> = plan
+            .steps
+            .iter()
+            .filter_map(|step| match &step.action {
+                Action::ClaudeCodeMarketplace(marketplace)
+                | Action::CodexMarketplace(marketplace) => Some(marketplace.clone_url.as_str()),
+                _ => None,
+            })
+            .collect();
+        run.command_env =
+            super::git_credentials::without_credential_store(&run.command_env, &marketplaces);
         if plan.needs_git && self.engine.runner.find("git", &run.command_env).is_none() {
             return Err(ConnectError::GitMissing {
                 revoke_token: plan.revoke_token.clone(),
@@ -1045,6 +1062,9 @@ impl AppSession<'_, '_> {
             .collect();
         for gone in leftovers.iter().chain(&settled) {
             take_over_made(gone, &mut entries);
+        }
+        for gone in &mut leftovers {
+            take_over_no_helper(gone, &mut entries);
         }
         leftovers.extend(swept_entries);
         let mut receipt = Receipt {
@@ -1574,6 +1594,34 @@ fn with_swept(plan: &Plan, swept: &[Part]) -> Plan {
         steps,
         ..plan.clone()
     }
+}
+
+/// A marketplace that the new plan has under another name: its entry takes
+/// over the setting of git for an address that the entry which goes had,
+/// and that entry then gives none back
+/// ([`super::git_credentials`]).
+fn take_over_no_helper(gone: &mut UndoEntry, entries: &mut [UndoEntry]) {
+    let Some(old) = gone.no_helper_mut() else {
+        return;
+    };
+    old.retain(|setting| {
+        let mut taken = false;
+        for new in entries
+            .iter_mut()
+            .filter_map(UndoEntry::no_helper_mut)
+            .flatten()
+        {
+            if new.address == setting.address {
+                // Written by a setup, in this run or before it: the setup's.
+                new.was_present = new.was_present && setting.was_present;
+                if new.file.is_none() {
+                    new.file.clone_from(&setting.file);
+                }
+                taken = true;
+            }
+        }
+        !taken
+    });
 }
 
 fn take_over_made(gone: &UndoEntry, entries: &mut [UndoEntry]) {

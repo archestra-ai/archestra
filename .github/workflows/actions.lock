@@ -198,8 +198,6 @@ workflows:
     '.github/workflows/queue-flaky-test-fixes.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.5.0'
-    '.github/workflows/random-issue-pr-assignee.yml':
-        - 'actions/github-script@v9.0.0'
     '.github/workflows/refresh-os-packages.yml':
         - 'actions/checkout@v7.0.1'
         - 'archestra-ai/.github@v1.54.0'

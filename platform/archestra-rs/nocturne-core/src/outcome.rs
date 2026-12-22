@@ -330,15 +330,16 @@ pub fn decisions(
 }
 
 impl CuratedScope {
-    /// The proposals the scope routed, by the scope and the call that submitted it: the key a
+    /// The proposals the scope routed, by the scope, and the turn and call that submitted it: the key a
     /// review score is kept under.
     pub fn routed(&self) -> impl Iterator<Item = (String, &Routed)> {
         self.receipts.iter().filter_map(|receipt| match receipt {
             Receipt::SubmitProposal {
+                turn,
                 call_id,
                 routed: Some(routed),
                 ..
-            } => Some((format!("{}:{call_id}", self.key), routed)),
+            } => Some((format!("{}:{turn}:{call_id}", self.key), routed)),
             _ => None,
         })
     }

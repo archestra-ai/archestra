@@ -75,6 +75,11 @@ export const nocturneCuratorTurnsTable = pgTable(
         onDelete: "cascade",
       }),
     ordinal: integer("ordinal").notNull(),
+    /**
+     * The conversation it is of: `main`, or a subagent's (`main.2`); null for
+     * a turn kept before there were subagents.
+     */
+    lane: text("lane"),
     purpose: text("purpose").$type<NocturneCuratorTurnPurpose>().notNull(),
     /** What the turn added after the last answer; null for input no store takes. */
     input: jsonb("input").$type<NocturneCuratorTurnInput>(),

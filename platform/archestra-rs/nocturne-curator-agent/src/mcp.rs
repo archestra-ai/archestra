@@ -125,8 +125,10 @@ impl McpTools {
         };
         let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         let id = format!("mcp_{n}");
-        self.link
-            .expect_call(name, &arguments, id.clone(), HOST_TOOLS.contains(&name));
+        self.link.count_turn();
+        if HOST_TOOLS.contains(&name) {
+            self.link.expect_call(name, &arguments, id.clone());
+        }
         let shown = Value::Object(arguments.clone());
         if let Some(observer) = &self.observer {
             observer.call(&id, name, &shown);
@@ -147,7 +149,7 @@ impl McpTools {
         if let Some(observer) = &self.observer {
             observer.result(&id, name, &text, is_error);
         }
-        // Each call is a turn here: an accepted finish ends the run, and so does the refused one
+        // The turns are not seen here, so each call is judged as one: an accepted finish ends the run, and so does the refused one
         // that makes a finish loop.
         let refused = name == FINISH_TOOL && is_error;
         let looping = self.link.observe_finish_turn(refused).is_some();

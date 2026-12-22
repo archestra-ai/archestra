@@ -1155,6 +1155,8 @@ export const NocturneTrajectoryTurnSchema = z.object({
   id: z.string().uuid(),
   /** A turn asked again after a restart repeats its ordinal. */
   ordinal: z.number().int(),
+  /** `main`, or a subagent's (`main.2`); null when not known. */
+  lane: z.string().nullable(),
   purpose: NocturneCuratorTurnPurposeSchema,
   input: NocturneCuratorTurnInputSchema.nullable(),
   output: NocturneCuratorTurnOutputSchema,

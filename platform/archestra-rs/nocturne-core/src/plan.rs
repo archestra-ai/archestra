@@ -22,6 +22,7 @@ use crate::feedback::{Label, Rejected, scope_feedback};
 use crate::partition::InsightId;
 use crate::person::PersonAlias;
 use crate::run::{EntryRef, RunEntry, RunInsight};
+use crate::session::PieceLoads;
 use crate::sink::{BatchContext, CorpusStats, LivePiece, OrgId, OwnerId, PromptHash};
 use crate::weight::{
     PieceFriction, TokenBudget, Weight, WeightConfig, WeightError, WeightInputs, weight,
@@ -56,6 +57,12 @@ pub struct CorpusPiece {
     pub friction: u32,
     /// The skills its tasks and problems name.
     pub skills: Vec<String>,
+    /// How many problems its record holds.
+    pub problems: u32,
+    /// The skills those problems are about, as the Miner wrote them.
+    pub blamed: Vec<String>,
+    /// `None` for a record made before these were counted.
+    pub loads: Option<PieceLoads>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -395,7 +402,9 @@ pub fn plan(request: PlanRequest, floor: TeamFloor) -> Result<Plan, PlanError> {
             canonical_repo: piece.canonical_repo,
             skipped: piece.skipped,
             friction: friction(piece.friction),
-            skills: piece.skills,
+            skills: (piece.skills.into_iter())
+                .chain(piece.loads.into_iter().flat_map(|loads| loads.skills))
+                .collect(),
         };
         facts.insert(key, fact);
     }
@@ -618,6 +627,7 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
                 people: count(&routed.insight.owners),
                 audience: routed.audience,
                 facts,
+                decided: Vec::new(),
             })
         })
         .collect();
@@ -660,6 +670,7 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
         citations,
         corpus,
         skill_pieces: p.stats.skill_pieces,
+        rule_loads: None,
         weight: p.config,
         batch_budget_tokens: budget,
         dismissals: fed.dismissals,
@@ -771,6 +782,9 @@ pub(crate) mod tests {
                     skipped: false,
                     friction: 3,
                     skills: Vec::new(),
+                    problems: 0,
+                    blamed: Vec::new(),
+                    loads: None,
                 })
                 .collect(),
             run,

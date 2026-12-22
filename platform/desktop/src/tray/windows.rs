@@ -783,7 +783,14 @@ fn menu_changed(window: HWND) {
     let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-        let menu = build_menu(entries, &mut actions, &mut icons, &mut stated)?;
+        let measure = open_menu::Measure::at(tray_dpi(window));
+        let menu = build_menu(
+            entries,
+            &mut actions,
+            &mut icons,
+            &mut stated,
+            measure.as_ref(),
+        )?;
         Some((menu, actions, icons))
     });
     if let Some(actions) = changed {
@@ -866,7 +873,17 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
     let mut stated = Vec::new();
-    let Some(menu) = build_menu(&entries, &mut actions, &mut icons, &mut stated) else {
+    let menu = {
+        let measure = open_menu::Measure::at(tray_dpi(window));
+        build_menu(
+            &entries,
+            &mut actions,
+            &mut icons,
+            &mut stated,
+            measure.as_ref(),
+        )
+    };
+    let Some(menu) = menu else {
         return open_menu::Closed::Nothing;
     };
     menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
@@ -913,18 +930,24 @@ const STATED_IDS: usize = 0x4000;
 /// A menu of the entries, its submenus included. The id of an item is its
 /// place in `actions`, plus 1. The line of an app has its logo before its
 /// label, from `icons`. `stated` gets the help text of each line of a
-/// state that has one, with the id of the line.
+/// state that has one, with the id of the line. `measure`: the font of
+/// the menu, for the room of a detail and of a line in the place of
+/// another; with none, a line shows no detail and keeps no room.
 fn build_menu(
     entries: &[Entry],
     actions: &mut Vec<Action>,
     icons: &mut menu_icons::MenuIcons,
     stated: &mut Vec<(u32, String)>,
+    measure: Option<&open_menu::Measure>,
 ) -> Option<HMENU> {
     // SAFETY: plain call; null is the failure.
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
         return None;
     }
+    // The lines that must not make the menu wider: their place, their
+    // label, and the detail of a line that has one.
+    let mut cut: Vec<(i32, &str, Option<&str>)> = Vec::new();
     for entry in entries {
         let append = |flags: u32, id: usize, text: Option<&str>| {
             let text = text.map(wide);
@@ -935,6 +958,14 @@ fn build_menu(
         };
         match entry {
             Entry::Note(text) => append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(text))),
+            Entry::Counts { text, room } => {
+                // Spaces after a text in the place of the counts keep
+                // their room: the menu is as wide with either, and an open
+                // menu, which cannot change its size, takes both.
+                let text =
+                    measure.map_or_else(|| text.clone(), |measure| measure.padded(text, room));
+                append(MF_STRING | MF_GRAYED, 0, Some(&menu_text(&text)));
+            }
             Entry::Separator => append(MF_SEPARATOR, 0, None),
             Entry::Item {
                 label,
@@ -974,7 +1005,15 @@ fn build_menu(
                 } else {
                     0
                 };
-                append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
+                // A line that comes and goes with a count gets its label
+                // once the menu has all its lines, cut to the room that
+                // they leave.
+                if measure.is_some() && model::comes_and_goes(entry) {
+                    append(MF_STRING | checked | greyed, id, Some(""));
+                    cut.push((open_menu::last(menu), label, None));
+                } else {
+                    append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
+                }
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
                 }
@@ -995,17 +1034,21 @@ fn build_menu(
                 icon,
                 entries,
             } => {
-                let Some(submenu) = build_menu(entries, actions, icons, stated) else {
+                let Some(submenu) = build_menu(entries, actions, icons, stated, measure) else {
                     continue;
                 };
-                let text = match detail {
-                    // A tab puts the detail at the right edge.
-                    Some(detail) => format!("{}\t{}", menu_text(label), menu_text(detail)),
-                    None => menu_text(label),
-                };
-                append(MF_STRING | MF_POPUP, submenu as usize, Some(&text));
+                // The label alone: its detail comes once the menu has all
+                // its lines, in the room that they leave.
+                append(
+                    MF_STRING | MF_POPUP,
+                    submenu as usize,
+                    Some(&menu_text(label)),
+                );
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
+                }
+                if let Some(detail) = detail.as_ref().filter(|detail| !detail.is_empty()) {
+                    cut.push((open_menu::last(menu), label, Some(detail)));
                 }
             }
             Entry::Switch {
@@ -1062,6 +1105,21 @@ fn build_menu(
                 append(MF_STRING, id, Some(&menu_text(label)));
                 icons.set_on_last(menu, *icon);
             }
+        }
+    }
+    // A detail shows after its label, at the right end of the room that
+    // the labels of the menu have: the menu is as wide as with no detail.
+    // A text after a tab, the place of Windows for it, has a column of
+    // its own, which makes the menu wider. A line that comes and goes
+    // with a count has as much of its label as that room takes.
+    if let Some(measure) = measure.filter(|_| !cut.is_empty()) {
+        let room = measure.labels(menu);
+        for (place, label, detail) in cut {
+            let text = match detail {
+                Some(detail) => measure.spaced(label, detail, room),
+                None => measure.cut(label, room),
+            };
+            open_menu::set_text(menu, place, &menu_text(&text));
         }
     }
     Some(menu)

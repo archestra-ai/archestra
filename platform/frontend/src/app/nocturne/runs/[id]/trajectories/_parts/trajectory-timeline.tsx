@@ -120,6 +120,11 @@ function Turn({
     <NocturneCard className="flex flex-col gap-3 p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">#{turn.ordinal}</span>
+        {turn.lane && turn.lane !== "main" && (
+          <Badge variant="outline">
+            Subagent {turn.lane.replace("main.", "")}
+          </Badge>
+        )}
         {turn.purpose === "compaction" && (
           <Badge variant="secondary">Summary</Badge>
         )}

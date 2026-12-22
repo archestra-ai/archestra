@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     BatchContext, Checkout, Destination, ProposalDraft, Rejected, RepoPath, Resolved,
-    contains_token, load_of, meaningful_fact, normalize_fact, physical,
+    contains_token, load_at, meaningful_fact, normalize_fact, physical,
 };
 use crate::commands::{self, Resolution};
 use crate::fit::{Edit, apply, estimate_tokens};
@@ -150,7 +150,7 @@ pub(super) fn freed(
     }
     let mut freed = 0.0;
     for (other, _) in others {
-        let Some(load) = load_of(other.role, other.skill.as_ref(), ctx) else {
+        let Some(load) = load_at(other, ctx) else {
             continue;
         };
         let now = match &other.destination {

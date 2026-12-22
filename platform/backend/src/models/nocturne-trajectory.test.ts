@@ -63,6 +63,7 @@ describe("NocturneTrajectoryModel", () => {
     NocturneTrajectoryModel.appendTurn({
       trajectoryId,
       ordinal,
+      lane: "main",
       purpose: "agent",
       input: [{ role: "user", content: "the brief" }],
       output: {
@@ -345,6 +346,7 @@ describe("NocturneTrajectoryModel", () => {
       NocturneTrajectoryModel.appendTurn({
         trajectoryId: id,
         ordinal,
+        lane: "main",
         purpose: "agent",
         input: null,
         output: {
@@ -362,6 +364,7 @@ describe("NocturneTrajectoryModel", () => {
     const answer = (callId: string) =>
       NocturneTrajectoryModel.appendHostResult({
         trajectoryId: id,
+        ordinal: 1,
         hostResult: {
           callId,
           tool: "submit_proposal",

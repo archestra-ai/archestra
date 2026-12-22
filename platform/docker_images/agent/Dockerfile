@@ -61,7 +61,8 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # DHI's +dhi2 for CVE-2026-119252.
 # The base also ships perl +dhi5 (CVE-2026-151128, CVE-2026-151129) and krb5
 # +dhi1 (CVE-2026-144713, CVE-2026-144714): upgrade every installed binary of
-# those source packages, whichever ones the base carries.
+# those source packages, whichever ones the base carries. The same goes for
+# sqlite3, which the base ships as +dhi8.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl git jq less \
@@ -70,7 +71,7 @@ RUN apt-get update -qq \
  && apt-get install -y --no-install-recommends \
       libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
  && apt-get install -y --no-install-recommends --only-upgrade \
-      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" { print $1 }') \
+      $(dpkg-query -W -f='${binary:Package} ${source:Package}\n' | awk '$2 == "perl" || $2 == "krb5" || $2 == "sqlite3" { print $1 }') \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -81,10 +82,14 @@ RUN apt-get update -qq \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
- && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5"' | sort -u > /tmp/base-versions \
- && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions \
+ && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "perl" || $1 == "krb5" || $1 == "sqlite3"' | sort -u > /tmp/base-versions \
+ && grep -q '^perl ' /tmp/base-versions && grep -q '^krb5 ' /tmp/base-versions && grep -q '^sqlite3 ' /tmp/base-versions \
  && while read -r source version; do \
-      case "$source" in perl) floor='5.40.1-6+deb13u1+dhi6' ;; *) floor='1.21.3-5+deb13u2+dhi2' ;; esac; \
+      case "$source" in \
+        perl) floor='5.40.1-6+deb13u1+dhi6' ;; \
+        krb5) floor='1.21.3-5+deb13u2+dhi2' ;; \
+        *) floor='3.46.1-7+deb13u2+dhi9' ;; \
+      esac; \
       dpkg --compare-versions "$version" ge "$floor" || exit 1; \
     done < /tmp/base-versions \
  && rm /tmp/base-versions \

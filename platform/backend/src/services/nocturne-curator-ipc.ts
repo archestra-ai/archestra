@@ -71,9 +71,13 @@ export type ProviderTurn = Array<
   { role: "assistant" } & Record<string, unknown>
 >;
 
+/** `main`, or a subagent's: `main.2` is the second `main` spawned. */
+const AgentLaneSchema = z.string().regex(/^main(\.\d+)*$/);
+
 export const ChatTurnRequestSchema: z.ZodType<Wire.ChatTurnRequest> =
   z.strictObject({
     token: z.string(),
+    lane: AgentLaneSchema,
     purpose: z.enum(["agent", "compaction"]),
     /** Where the agent's nitpicker put the turn's cache breakpoints. */
     cache: z.enum(["none", "system", "system_and_last"]),
@@ -160,6 +164,7 @@ export const HostToolRequestSchema: z.ZodType<Wire.HostToolRequest<unknown>> =
     token: z.string(),
     hostTool: z.enum(["resolve_target", "submit_proposal"]),
     args: z.unknown(),
+    lane: AgentLaneSchema,
     toolCallId: z.string().min(1),
   });
 
@@ -179,7 +184,8 @@ export type CuratorTurnRecord = Wire.ChatTurnReply & {
 };
 
 /**
- * A turn as the store keeps it. A compaction turn that failed is kept too: an
+ * A turn as the store keeps it. A failed turn the scope went on after (a
+ * summary, a subagent's) is kept too: an
  * agent started again fails it the same way, so its conversation does not
  * take another path from there.
  */
@@ -192,18 +198,32 @@ export type ReplayedTurn =
   | { kind: "answered"; turn: CuratorTurnRecord }
   | { kind: "failed" };
 
-export type CompactionFailure = NocturneCuratorCompactionFailure;
+/** Where a turn stands: the `nth` (from 0) its lane asked for. */
+export type TurnPlace = { lane: Wire.AgentLane; nth: number };
+
+/**
+ * A turn's number in the scope, and its answer when it is kept; `diverged`
+ * when the lane now asks something else than it did and the scope's other
+ * lanes may rest on what it did: the scope starts over.
+ */
+export type PlacedTurn =
+  | { kind: "placed"; ordinal: number; kept?: ReplayedTurn }
+  | { kind: "diverged" };
+
+/** Why a kept turn has no answer though the scope went on. */
+export type SurvivedFailure = NocturneCuratorCompactionFailure;
 
 /**
  * Where the relay keeps the scope's model turns, so an agent started again
  * after a crash gets each answered turn back instead of a new provider call.
- * A turn is keyed by its ordinal, the count of model turns the agent asked
- * for before it: compaction empties the conversation, so the conversation
- * cannot number its turns. `request` hashes the turn's whole conversation: a
- * different conversation at an ordinal is not answered from the store.
+ * A turn is keyed by its lane and its place in it, the count of model turns
+ * the lane asked for before it: compaction empties the conversation, so the
+ * conversation cannot number its turns, and lanes run at once, so the scope
+ * cannot either. `request` hashes the turn's whole conversation: a different
+ * conversation at a place is not answered from the store.
  */
 export interface CuratorTurnStore {
-  replay(ordinal: number, request: string): ReplayedTurn | undefined;
+  place(at: TurnPlace, request: string): Promise<PlacedTurn>;
   /**
    * Whether a turn the store does not hold may go to the model: false when
    * what the brief quotes no longer stands. Then nothing is sent or kept,
@@ -231,6 +251,7 @@ export interface CuratorTurnStore {
 
 /** What a turn the store keeps was asked with, for its trajectory. */
 export type AskedTurn = {
+  lane: Wire.AgentLane;
   purpose: NocturneCuratorTurnPurpose;
   /** Null for input no store takes. */
   input: NocturneCuratorTurnInput | null;

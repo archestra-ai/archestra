@@ -11,7 +11,8 @@ use thiserror::Error;
 
 use crate::corpus::Day;
 use crate::hash::sha256_hex;
-use crate::text::{between, strip, truthy};
+use crate::rules::{self, LoadedRules, SectionId};
+use crate::text::{between, head, strip, truthy};
 
 /// What an event of a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +74,21 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub ran_before: Vec<String>,
+    /// The projects' rule files that came into the context, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub rules: Vec<LoadedRules>,
+    /// The skills the agent could have loaded, as the harness listed them to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub skills_listed: Vec<ListedSkill>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ListedSkill {
+    pub name: String,
+    pub description: String,
 }
 
 /// A compaction of the agent's context: the events before `at` were summed up.
@@ -206,6 +222,19 @@ pub struct PieceLoads {
     pub skills: Vec<String>,
     /// The folder it ran in and those its calls name: a rule file is read by who works under it.
     pub folders: Vec<String>,
+    /// The folders of the projects' rule files whose text is in the session; none when its
+    /// harness does not write them down, so nothing is known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub rules: Vec<String>,
+    /// The sections of those files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub sections: Vec<SectionId>,
+    /// Those the Miner says the work had use for; none when no Miner was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub used: Option<Vec<SectionId>>,
 }
 
 impl PieceLoads {
@@ -232,9 +261,18 @@ impl PieceLoads {
                 }
             }
         }
+        let rules: BTreeSet<String> = (session.rules.iter())
+            .filter_map(|file| folder_of(&cwd, &file.path))
+            .collect();
+        let sections: BTreeSet<SectionId> = (session.rules.iter())
+            .flat_map(|file| file.sections.iter().map(|s| s.id.clone()))
+            .collect();
         Self {
             skills: skills.into_iter().collect(),
             folders: folders.into_iter().collect(),
+            rules: rules.into_iter().collect(),
+            sections: sections.into_iter().collect(),
+            used: None,
         }
     }
 }
@@ -412,6 +450,14 @@ impl Session {
                 compactions: Vec::new(),
                 first_prompt,
                 ran_before,
+                rules: (self.rules.iter())
+                    .filter(|file| (from..=to).contains(&file.at))
+                    .map(|file| LoadedRules {
+                        at: file.at - from,
+                        ..file.clone()
+                    })
+                    .collect(),
+                skills_listed: self.skills_listed.clone(),
             });
             (from, start, first_prompt) = (to, end, first_prompt + prompts);
         }
@@ -591,6 +637,8 @@ struct Calls {
     next: Seq,
     /// Every id issued so far, to tell a reused id from a new one across cuts and gaps too.
     issued: HashSet<ToolUseId>,
+    /// The rule files opened by calls whose result has not come back.
+    opening: HashMap<ToolUseId, String>,
     pending: HashMap<ToolUseId, Pending>,
     /// The positions of the failures not yet recovered, by call, in increasing order.
     failures: HashMap<CallKey, Vec<Seq>>,
@@ -645,6 +693,7 @@ impl Calls {
     /// A compaction or an unreadable line: what was pending or failing before it is unknown.
     fn cut(&mut self) {
         self.pending.clear();
+        self.opening.clear();
         self.failures.clear();
     }
 }
@@ -659,12 +708,15 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
         }
         return;
     }
-    let Some(msg) = rec.get("message").and_then(Value::as_object) else {
-        return;
-    };
     if truthy(rec.get("isSidechain")) {
         return;
     }
+    if let Some(attachment) = rec.get("attachment").and_then(Value::as_object) {
+        return read_attachment(t, attachment);
+    }
+    let Some(msg) = rec.get("message").and_then(Value::as_object) else {
+        return;
+    };
     if let Some(cwd) = rec.get("cwd").and_then(Value::as_str)
         && !cwd.is_empty()
         && t.cwd.is_empty()
@@ -706,6 +758,11 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
                         let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
                         let summary = tool_summary(b.get("input"));
                         t.events.push(event(Role::Tool, &summary, name));
+                        if let (Some(id), Some(path)) =
+                            (ToolUseId::of(b.get("id")), rules::opened_by(name, &summary))
+                        {
+                            calls.opening.insert(id, path);
+                        }
                         calls.issue(
                             ToolUseId::of(b.get("id")),
                             CallKey {
@@ -719,6 +776,72 @@ fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
             }
         }
         _ => {}
+    }
+}
+
+/// What the harness put into the context: the rule files and the list of skills.
+fn read_attachment(t: &mut Session, attachment: &Map<String, Value>) {
+    let text = |x: &Value, key: &str| {
+        let text = x.get(key).and_then(Value::as_str);
+        text.unwrap_or_default().to_owned()
+    };
+    let items = |key: &str| {
+        attachment
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    match attachment.get("type").and_then(Value::as_str) {
+        Some("instructions") => {
+            for file in items("files") {
+                add_rules(t, text(file, "path"), &text(file, "content"));
+            }
+        }
+        // A hook that brings in the rule file of a folder says so as the harness does.
+        Some("hook_additional_context") => {
+            for context in items("content").filter_map(Value::as_str) {
+                let file = context
+                    .strip_prefix("Contents of ")
+                    .and_then(|rest| rest.split_once(":\n"));
+                if let Some((path, content)) = file {
+                    add_rules(t, path.to_owned(), content);
+                }
+            }
+        }
+        Some("skill_listing") => {
+            let content = attachment.get("content").and_then(Value::as_str);
+            for line in content.unwrap_or_default().lines() {
+                // `- plugin:name: what it is for`
+                let Some((name, description)) = line
+                    .strip_prefix("- ")
+                    .and_then(|line| line.split_once(": "))
+                else {
+                    continue;
+                };
+                if !t.skills_listed.iter().any(|s| s.name == name) {
+                    t.skills_listed.push(ListedSkill {
+                        name: name.to_owned(),
+                        description: head(description, LISTED_CHARS).to_owned(),
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The characters of a listed skill's description kept: what it is for and when to use it.
+const LISTED_CHARS: usize = 400;
+
+fn add_rules(t: &mut Session, path: String, text: &str) {
+    let sections = rules::sections(text);
+    if rules::is_project_rules(&path) && !sections.is_empty() {
+        t.rules.push(LoadedRules {
+            at: t.events.len(),
+            path,
+            sections,
+        });
     }
 }
 
@@ -749,6 +872,13 @@ fn read_user(
         let kind = b.get("type").and_then(Value::as_str);
         if kind == Some("tool_result") {
             let is_error = truthy(b.get("is_error"));
+            let opened = ToolUseId::of(b.get("tool_use_id"))
+                .and_then(|id| calls.opening.remove(&id))
+                .filter(|_| !is_error);
+            if let Some(path) = opened {
+                let text = rules::unnumbered(&block_text(b.get("content")));
+                add_rules(t, path, &text);
+            }
             if is_error {
                 t.events
                     .push(event(Role::Error, &block_text(b.get("content")), ""));
@@ -927,6 +1057,46 @@ mod tests {
             "type": "user", "timestamp": ts, "cwd": "/work/demo",
             "message": {"role": "user", "content": text},
         }))
+    }
+
+    #[test]
+    fn a_piece_has_the_rule_files_and_skills_the_harness_showed_and_the_agent_opened() {
+        let rules = |topic: &str| {
+            format!("# {topic}\nRun the focused checks of {topic} before you push.\n")
+        };
+        let attached = |a: Value| json!({"type": "attachment", "attachment": a}).to_string();
+        let said = |kind: &str, content: Value| {
+            json!({"type": kind, "cwd": "/w/app", "message": {"content": content}}).to_string()
+        };
+        let read = |id: &str, path: &str| json!([{"type": "tool_use", "id": id, "name": "Read", "input": {"file_path": path}}]);
+        let result = |id: &str, error: bool, text: &str| json!([{"type": "tool_result", "tool_use_id": id, "is_error": error, "content": text}]);
+        let file = [
+            attached(json!({"type": "instructions", "files": [
+                {"path": "/w/app/AGENTS.md", "content": rules("app")},
+                {"path": "/Users/ann/.claude/CLAUDE.md", "content": rules("ann")},
+            ]})),
+            attached(json!({"type": "skill_listing", "content": "- ops:release: Cut a release.\n- review: Read a diff.\n"})),
+            said("user", json!("fix the page")),
+            attached(json!({"type": "hook_additional_context", "content": [
+                format!("Contents of /w/app/web/AGENTS.md:\n\n{}", rules("web")), "a reminder",
+            ]})),
+            said("assistant", read("a", "/w/app/api/AGENTS.md")),
+            said("user", result("a", false, &rules("api"))),
+            said("assistant", read("b", "/w/app/docs/AGENTS.md")),
+            said("user", result("b", true, &rules("docs"))),
+        ]
+        .join("\n");
+
+        let session = Session::read_claude_code("s", file.as_bytes());
+
+        let loads = session.meta("s").loads;
+        assert_eq!(loads.rules, ["w/app", "w/app/api", "w/app/web"]);
+        assert_eq!(loads.sections.len(), 3);
+        assert_eq!(loads.used, None);
+        let names: Vec<&str> = (session.skills_listed.iter())
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["ops:release", "review"]);
     }
 
     #[test]

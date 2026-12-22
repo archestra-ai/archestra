@@ -12,6 +12,7 @@ use crate::prompts::{MINER, Prompt};
 use crate::render::render_events;
 use crate::repo::canonical_repo;
 use crate::risk::{Risk, RiskKind};
+use crate::rules::{SectionId, outline};
 use crate::session::{Event, Role, Session, add_skills};
 use crate::sink::ContentHash;
 use crate::text::{clip, head, json_object, objects, or_none, python_json, text_of, truthy};
@@ -194,6 +195,11 @@ fn content_hash(fields: &[&str]) -> ContentHash {
 pub struct Record {
     pub tasks: Vec<Task>,
     pub problems: Vec<Problem>,
+    /// The sections of the loaded rule files the work had use for, as the Miner names them; none
+    /// when it was not asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub used: Option<Vec<SectionId>>,
     /// The numbers of the next new ids, `t<task>` and `p<problem>`: an id is never given twice
     /// in one session, also when the model drops an entry. Only the Miner reads it: a record
     /// the host builds (evidence, stored rows) leaves it out.
@@ -346,7 +352,7 @@ pub fn miner_prompt(session: &Session, part: Part, prev: Option<&Record>) -> Pro
         MINER,
         format!(
             "SESSION (since the last review):\n{}\n\nRECORD FROM THE LAST REVIEW:\n{record}\n",
-            render(session, &events, &ran, done)
+            render(session, &events, &ran, done, part.to)
         ),
     )
 }
@@ -520,9 +526,17 @@ fn parse_miner_answer(
             problems.push(problem);
         }
     }
+    let mut used: BTreeSet<SectionId> = prev.used.iter().flatten().cloned().collect();
+    let ids = d
+        .get("used")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    used.extend(ids.filter_map(|id| Some(SectionId(id.as_str()?.trim().to_owned()))));
     Ok(MinerOutcome::Record(Record {
         tasks,
         problems,
+        used: Some(used.into_iter().collect()),
         next_ids: next,
     }))
 }
@@ -760,16 +774,32 @@ fn bump<K: PartialEq>(counts: &mut Vec<(K, usize)>, key: K) {
 }
 
 /// The part as text for the model, whole.
-fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String {
+fn render(t: &Session, events: &[&Event], ran: &[String], done: usize, to: usize) -> String {
     let mut s = format!("Session: {}\nProject: {}\n", t.id, t.cwd);
     if !t.title.is_empty() {
         s += &format!("Title: {}\n", t.title);
     }
     s += &format!(
-        "Date: {}\n\nSKILLS THAT RAN: {}\n\n",
+        "Date: {}\n\nSKILLS THAT RAN: {}\n",
         head(t.start.as_deref().unwrap_or_default(), 10),
         or_none(ran.join(", "), "none")
     );
+    // What a skill that ran is for; of the others the name alone, there are many.
+    let (told, rest): (Vec<_>, Vec<_>) =
+        (t.skills_listed.iter()).partition(|s| ran.contains(&s.name));
+    for skill in told {
+        s += &format!("- {}: {}\n", skill.name, skill.description);
+    }
+    let names: Vec<&str> = rest.iter().map(|s| s.name.as_str()).collect();
+    if !names.is_empty() {
+        s += &format!("\nOTHER SKILLS AVAILABLE: {}\n", names.join(", "));
+    }
+    let loaded = t.rules.partition_point(|file| file.at <= to);
+    let outline = outline(&t.rules[..loaded]);
+    if !outline.is_empty() {
+        s += &format!("\nRULE FILES LOADED:\n{outline}");
+    }
+    s.push('\n');
     s += &metrics(events);
     if done > 0 {
         s += &format!("[... the first {done} prompts were reviewed before ...]\n");

@@ -21,6 +21,7 @@ mod prompts;
 mod render;
 mod repo;
 mod risk;
+mod rules;
 mod session;
 mod text;
 
@@ -59,7 +60,10 @@ pub use prompts::{AgentScope, CURATOR_SUBAGENT, Prompt, curator_agent_system_pro
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
 pub use risk::RiskKind;
-pub use session::{Compaction, Event, PieceLoads, PieceMeta, Role, Session, SessionReadError};
+pub use rules::{LoadedRules, RuleSection, SectionId};
+pub use session::{
+    Compaction, Event, ListedSkill, PieceLoads, PieceMeta, Role, Session, SessionReadError,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -105,11 +109,11 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "2e71a748b945";
+pub const PIPELINE_VERSION: &str = "04b5af868174";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
-pub const MINER_VERSION: &str = "4d7e10b6d2e5";
+pub const MINER_VERSION: &str = "4f0d3c03518e";
 
 /// A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
 /// with `id`.

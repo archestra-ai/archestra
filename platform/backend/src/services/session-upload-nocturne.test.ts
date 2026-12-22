@@ -801,7 +801,9 @@ describe("mineSession with a decision model", () => {
       { makeSecret, makeLlmProviderApiKey },
       () => ANSWERS.lowSignal,
     );
-    const model = serveModel('{"tasks": [{"id": "", "did": "read the log"}]}');
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "read the log"}], "used": ["a1b2c3"]}',
+    );
     const id = await upload({
       ...owner,
       prompts: 3,
@@ -815,6 +817,7 @@ describe("mineSession with a decision model", () => {
     expect(model.prompts).toHaveLength(1);
     const [record] = await db.select().from(schema.nocturneRecordsTable);
     expect(record.tasks).toHaveLength(1);
+    expect(record.loads?.used).toEqual(["a1b2c3"]);
     expect(record.triage).toMatchObject({
       outcome: { kind: "oversized" },
       probabilities: null,

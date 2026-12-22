@@ -42,6 +42,14 @@ struct Fake {
     running: AtomicBool,
     quits: AtomicUsize,
     opens: AtomicUsize,
+    /// The LLM proxy does not answer: a check fails, and says nothing of
+    /// the credential.
+    proxy_down: AtomicBool,
+    /// Claude Desktop does not quit.
+    stays_open: AtomicBool,
+    /// The program is not signed in to the deployment: it has no header
+    /// that names the person.
+    signed_out: AtomicBool,
 }
 
 impl Services for Fake {
@@ -51,6 +59,9 @@ impl Services for Fake {
             check.headers.clone(),
             check.url.to_owned(),
         ));
+        if self.proxy_down.load(Ordering::SeqCst) {
+            return Checked::Failed("The LLM proxy did not answer".to_owned());
+        }
         if self
             .accepted
             .lock()
@@ -67,6 +78,9 @@ impl Services for Fake {
     fn identity(&self, _: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
         assert_eq!(deployment, BASE_URL);
         self.identities.fetch_add(1, Ordering::SeqCst);
+        if self.signed_out.load(Ordering::SeqCst) {
+            return Err(format!("This computer is signed out of {deployment}."));
+        }
         Ok(BTreeMap::from([(
             "X-Archestra-Virtual-Key".to_owned(),
             "Bearer cli_at_identity".to_owned(),
@@ -88,6 +102,9 @@ impl Services for Fake {
 
     fn quit(&self, _: &Location<'_>) -> Result<(), String> {
         self.quits.fetch_add(1, Ordering::SeqCst);
+        if self.stays_open.load(Ordering::SeqCst) {
+            return Err("Claude Desktop did not quit".to_owned());
+        }
         self.running.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -919,6 +936,133 @@ fn what_an_installer_left_of_parts_that_are_off_goes_from_the_profile() {
     assert_eq!(parts, ["proxy"]);
 }
 
+/// A plan reaches only what this computer keeps for its own deployment: a
+/// step that names another one (its sign-in, the Claude subscription kept
+/// for it) is refused, and nothing is read, sent or changed.
+#[test]
+fn a_step_that_names_another_deployment_than_the_plans_is_refused() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/desktop-plans/claude-desktop-all-macos.json");
+    let fixture = std::fs::read_to_string(path).expect("fixture");
+    let named = format!("\"deployment\": \"{BASE_URL}\"");
+    assert_eq!(fixture.matches(&named).count(), 3, "the three steps");
+    for nth in 0..3 {
+        // The nth step that names a deployment names another one.
+        let mut seen = 0;
+        let text: String = fixture
+            .split_inclusive('\n')
+            .map(|line| {
+                if line.contains(&named) {
+                    seen += 1;
+                    if seen == nth + 1 {
+                        return line.replace(BASE_URL, "https://other.example.com");
+                    }
+                }
+                line.to_owned()
+            })
+            .collect();
+        let run = Run::new();
+        let before = run.files();
+        // What is kept for the other deployment would be the prize.
+        run.fake
+            .accepted
+            .lock()
+            .expect("accepted")
+            .push(FRESH.to_owned());
+        // The third is the local server, a step of the setup with the LLM
+        // proxy off: a step that is not of the fitted plan never runs.
+        let off: &[Part] = if nth == 2 { &[Part::Proxy] } else { &[] };
+        let refused = run
+            .connect(&Plan::from_json(&text).expect("plan").without_parts(off))
+            .expect_err("another deployment");
+        assert!(
+            refused.contains("another deployment than the one of the plan"),
+            "{nth}: {refused}"
+        );
+        assert!(run.fake.checks.lock().expect("checks").is_empty());
+        assert_eq!(run.fake.identities.load(Ordering::SeqCst), 0);
+        assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+        assert_eq!(run.files(), before);
+    }
+}
+
+/// The end of the sign-in to a deployment takes what is kept for it from
+/// the store, also with no receipt to name it. Not while Claude Desktop is
+/// still connected to it: its helper reads what is kept.
+#[test]
+fn what_is_kept_for_a_deployment_goes_only_once_desktop_is_off_it() {
+    use crate::connect::removal::forget_what_was_kept_for;
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&plan("all-macos")).expect("connect");
+    // A logout whose disconnect of Claude Desktop did not work.
+    forget_what_was_kept_for(run.home.path(), BASE_URL);
+    assert!(run.kept().is_some());
+    // Another deployment's end is not this one's.
+    run.disconnect();
+    forget_what_was_kept_for(run.home.path(), "https://other.example.com");
+    assert!(run.kept().is_some());
+    forget_what_was_kept_for(run.home.path(), BASE_URL);
+    assert_eq!(run.kept(), None);
+}
+
+/// The LLM proxy does not answer for a moment. That says nothing of the
+/// Claude subscription that the program keeps: the run ends with the
+/// reason, keeps the subscription, and opens no sign-in for one that works.
+#[test]
+fn a_check_that_fails_for_another_reason_keeps_the_claude_sign_in() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&plan("all-macos")).expect("connect");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+
+    run.fake.proxy_down.store(true, Ordering::SeqCst);
+    let failed = run
+        .connect(&plan("all-macos"))
+        .expect_err("the proxy is down");
+    assert!(failed.contains("The LLM proxy did not answer"), "{failed}");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    assert_eq!(run.kept().map(|kept| kept.token).as_deref(), Some(FRESH));
+
+    run.fake.proxy_down.store(false, Ordering::SeqCst);
+    run.connect(&plan("all-macos")).expect("it answers again");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+}
+
+/// The person signs in to Claude in the browser, and then Claude Desktop
+/// does not quit. The run changes nothing of Desktop, and the sign-in is
+/// kept: the next run does not ask for it again.
+#[test]
+fn a_desktop_that_does_not_quit_does_not_cost_the_sign_in_to_claude() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.fake.stays_open.store(true, Ordering::SeqCst);
+    let failed = run
+        .connect(&plan("all-macos"))
+        .expect_err("Claude Desktop stays open");
+    assert!(failed.contains("did not quit"), "{failed}");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    assert!(!run.desktop_dir().join("configLibrary").exists());
+    assert_eq!(run.kept().map(|kept| kept.token).as_deref(), Some(FRESH));
+
+    run.fake.stays_open.store(false, Ordering::SeqCst);
+    run.connect(&plan("all-macos")).expect("it quits now");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+}
+
 /// A run that no person asked for closes no app. The person may have
 /// opened Claude Desktop since the tray icon looked: its newer setup waits,
 /// and nothing of Desktop changes, whether the newer setup adds something
@@ -1105,16 +1249,24 @@ fn a_plan_as_the_deployment_sends_it_gets_the_setup_of_the_llm_proxy_alone() {
     assert!(run.json(&format!("configLibrary/{PROFILE_ID}.json"))["managedMcpServers"].is_array());
 }
 
+/// A computer with no sign-in of the program, and a key of Archestra for
+/// the LLM proxy: the key needs nothing beside it, and Desktop signs in to
+/// the gateway itself.
 #[test]
 fn a_setup_with_no_sign_in_of_the_program_leaves_the_gateway_to_desktops_own_sign_in() {
+    const KEY: &str = "arch_virtual_key_value";
     let run = Run::new();
     let before = run.files();
+    run.fake.signed_out.store(true, Ordering::SeqCst);
     run.fake
         .accepted
         .lock()
         .expect("accepted")
-        .push(FRESH.to_owned());
+        .push(KEY.to_owned());
     run.connect(&plan("no-grant-macos")).expect("connect");
+    // No header of a sign-in was asked for, and no sign-in to Claude.
+    assert_eq!(run.fake.identities.load(Ordering::SeqCst), 0);
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
     let profile = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
     assert_eq!(
         profile["managedMcpServers"],
@@ -1126,11 +1278,43 @@ fn a_setup_with_no_sign_in_of_the_program_leaves_the_gateway_to_desktops_own_sig
         }])
     );
     assert!(!run.standard_config().exists());
+    assert!(run.nowhere(KEY));
     run.disconnect();
-    // The Claude sign-in outlasts a disconnect that keeps the setup.
-    let mut after = run.files();
-    after.retain(|name, _| !name.contains("connect/claude-desktop"));
-    assert_eq!(after, before);
+    // A key of Archestra goes with the setup.
+    assert_eq!(run.files(), before);
+}
+
+/// A computer with no sign-in of the program, and a Claude subscription:
+/// the proxy takes a subscription only with the program's sign-in beside
+/// it. The parts say what they need, and nothing is asked, sent or
+/// written.
+#[test]
+fn a_claude_subscription_with_no_sign_in_of_the_program_says_what_it_needs() {
+    let run = Run::new();
+    let before = run.files();
+    run.fake.signed_out.store(true, Ordering::SeqCst);
+    run.connect(&plan("no-grant-subscription-macos"))
+        .expect("connect");
+    assert_eq!(run.fake.identities.load(Ordering::SeqCst), 0);
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    assert!(run.fake.checks.lock().expect("checks").is_empty());
+    assert_eq!(run.files(), before);
+    let parts = run.parts();
+    assert_eq!(
+        parts
+            .iter()
+            .map(|part| (part.0.as_str(), part.1.as_str()))
+            .collect::<Vec<_>>(),
+        [("tools", "needs_step"), ("proxy", "needs_step")]
+    );
+    for part in &parts {
+        assert!(
+            part.2
+                .as_deref()
+                .is_some_and(|text| text.contains("archestra login")),
+            "{parts:?}"
+        );
+    }
 }
 
 /// With the LLM proxy off and no sign-in of the program, nothing can sign

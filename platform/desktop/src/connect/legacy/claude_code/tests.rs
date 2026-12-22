@@ -522,6 +522,32 @@ fn assert_holds_no_value(setup: &LegacySetup) {
     assert!(!stored.contains("profile-1"), "{stored}");
 }
 
+/// Claude Desktop shares the allow rules of a gateway with Claude Code. An
+/// installer's Claude Code, which has no receipt, keeps its rules as one
+/// with a receipt does: the setup of another app sees them as kept, shares
+/// them, and leaves them in the list when it goes.
+#[cfg(unix)]
+#[test]
+fn the_rules_of_an_installers_claude_code_count_as_kept_for_other_apps() {
+    let home = Home::new();
+    home.write(".claude/settings.json", USER_SETTINGS);
+    let old = Old::all();
+    old.install(&home, None);
+    let env = Environment::new(home.path());
+    let settings = home.file(".claude/settings.json");
+    let at = keys(&["permissions", "allow"]);
+    let kept = |app: &str| -> Vec<String> {
+        crate::connect::undo::list_items_of_other_apps(&env, app, &settings, &at)
+            .into_iter()
+            .flat_map(|list| list.added)
+            .collect()
+    };
+    // For Claude Desktop, Claude Code keeps them.
+    assert_eq!(kept("claude-desktop"), old.rules());
+    // Claude Code does not keep them from itself.
+    assert!(kept("claude-code").is_empty());
+}
+
 #[test]
 fn the_whole_setup_of_bash_is_found_and_removed() {
     let home = Home::new();

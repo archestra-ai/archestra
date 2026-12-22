@@ -69,8 +69,17 @@ import { skillsPart } from "./startup-descriptor";
  * Step ids are fixed: a later revision that changes a step keeps its id.
  */
 export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
-  const ctx = input.context;
   const grantBaseUrl = input.grant ? input.plan.baseUrl : null;
+  // The proxy takes a Claude subscription only with a credential of
+  // Archestra beside it, which names the person. The program sends its
+  // sign-in for that: a computer with none cannot use the LLM proxy with a
+  // subscription, and the part says so in place of a setup that fails.
+  const needsSignIn = Boolean(
+    input.context.proxy && subscription(input.context.proxy) && !input.grant,
+  );
+  const ctx: SetupScriptContext = needsSignIn
+    ? { ...input.context, proxy: null }
+    : input.context;
   const steps: ConnectStep[] = ctx.proxy
     ? [
         // First: it may sign the person in to Claude in the browser, while
@@ -91,7 +100,24 @@ export function buildClaudeDesktopPlan(input: ConnectPlanInput): ConnectPlan {
         ...withoutProxy(standardSteps(ctx, grantBaseUrl)),
         ...sharedSteps(ctx),
       ]
-    : [...standardSteps(ctx, grantBaseUrl), ...sharedSteps(ctx)];
+    : [
+        ...(needsSignIn
+          ? [
+              {
+                id: "claude-desktop.proxy.needs-sign-in",
+                part: "proxy" as const,
+                type: "note" as const,
+                level: "warn" as const,
+                byHand: true,
+                text: PROXY_NEEDS_SIGN_IN,
+              },
+            ]
+          : []),
+        ...standardSteps(ctx, grantBaseUrl),
+        // Only with tools to allow: without the program's sign-in there
+        // are none here.
+        ...(grantBaseUrl ? sharedSteps(ctx) : []),
+      ];
   const ending = buildEnding(ctx, "Claude Desktop", {
     proxyDetail: ctx.proxy
       ? `Claude Desktop runs in third-party mode through the ${ctx.proxy.providerLabel} proxy`
@@ -285,6 +311,10 @@ function standardSteps(
 /** Said in place of the tools, where nothing can sign Desktop in to them. */
 const TOOLS_NEED_SIGN_IN =
   "Without the LLM proxy, Claude Desktop takes these tools only through archestra's sign-in on this computer. Run `archestra login`, or turn the LLM proxy on.";
+
+/** Said in place of the LLM proxy, where nothing names the person to it. */
+const PROXY_NEEDS_SIGN_IN =
+  "With a Claude subscription, Claude Desktop uses the LLM proxy only through archestra's sign-in on this computer. Run `archestra login`, then connect Claude Desktop again.";
 
 /** Said in place of the skills and plugins, with the LLM proxy off. */
 const SKILLS_NEED_PROXY =

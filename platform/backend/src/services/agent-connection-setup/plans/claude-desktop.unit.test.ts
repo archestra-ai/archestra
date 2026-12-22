@@ -207,7 +207,8 @@ describe("buildClaudeDesktopPlan", () => {
   });
 
   test("with the LLM proxy and no sign-in of the program, the gateway is a server Desktop signs in to itself", () => {
-    const built = plan(context({ skills: null }), null);
+    // A key of Archestra needs no sign-in of the program beside it.
+    const built = plan(context({ skills: null, proxy: VIRTUAL_KEY }), null);
     expect(step(built, "claude-desktop.mcp", "jsonSet")).toMatchObject({
       file: PROFILE,
       at: ["managedMcpServers"],
@@ -290,6 +291,35 @@ describe("buildClaudeDesktopPlan", () => {
     expect(
       built.steps.some((s) => s.type === "claudeDesktopLocalGateway"),
     ).toBe(false);
+  });
+
+  test("a Claude subscription with no sign-in of the program says what the LLM proxy needs, and sets none up", () => {
+    const built = plan(context({ skills: null }), null);
+    expect(
+      step(built, "claude-desktop.proxy.needs-sign-in", "note"),
+    ).toMatchObject({
+      part: "proxy",
+      level: "warn",
+      byHand: true,
+      text: expect.stringContaining("archestra login"),
+    });
+    // No step asks for a sign-in that is not there, or writes a profile
+    // that would leave Desktop with no model.
+    expect(built.steps.map((s) => s.type)).not.toContain(
+      "claudeDesktopCredential",
+    );
+    expect(built.steps.map((s) => s.type)).not.toContain(
+      "claudeDesktopProfile",
+    );
+    expect(JSON.stringify(built.steps)).not.toContain("inferenceProvider");
+    expect(built.ending.parts.map((part) => part.name)).not.toContain(
+      "LLM proxy",
+    );
+    // Nothing is written at all: the tools need the sign-in as well.
+    expect(built.steps.map((s) => [s.id, s.type])).toEqual([
+      ["claude-desktop.proxy.needs-sign-in", "note"],
+      ["claude-desktop.mcp.local", "note"],
+    ]);
   });
 
   test("with the LLM proxy on, the computer has the profile's setup and not the local server", () => {

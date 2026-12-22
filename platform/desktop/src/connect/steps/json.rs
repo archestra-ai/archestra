@@ -348,7 +348,12 @@ pub(super) fn list_add(
     // What the setups of the other apps keep in this list: an element that
     // one of them added is shared with it, not the person's own.
     let others =
-        crate::connect::undo::list_items_of_other_apps(cx.env.home(), &cx.app.client_id, &file, at);
+        crate::connect::undo::list_items_of_other_apps(cx.env, &cx.app.client_id, &file, at);
+    let kept_elsewhere = |value: &String| {
+        others
+            .iter()
+            .any(|other| other.added.contains(value) || other.borrowed.contains(value))
+    };
     edit::json_edit(
         &cx.edit,
         &file,
@@ -411,14 +416,17 @@ pub(super) fn list_add(
                 blank: blank_of(document, snapshot),
             };
             // What an earlier setup that no receipt keeps added is the
-            // setup's too, where its part has such a setup in place.
+            // setup's too, where its part has such a setup in place. Not
+            // what the setup of another app keeps: that one is shared.
             let earlier = cx.earlier.found(step.part);
             let owned: Vec<String> = values
                 .iter()
                 .filter(|value| {
                     added.contains(value)
                         || old_owned.contains(value)
-                        || (earlier && current.as_ref().is_some_and(|items| items.contains(value)))
+                        || (earlier
+                            && !kept_elsewhere(value)
+                            && current.as_ref().is_some_and(|items| items.contains(value)))
                 })
                 .cloned()
                 .collect();
@@ -433,10 +441,7 @@ pub(super) fn list_add(
                 if owned.contains(value) || !there {
                     continue;
                 }
-                let kept_elsewhere = others
-                    .iter()
-                    .any(|other| other.added.contains(value) || other.borrowed.contains(value));
-                if kept_elsewhere {
+                if kept_elsewhere(value) {
                     borrowed.push(value.clone());
                 } else if old_borrowed.contains(value) {
                     owned.push(value.clone());

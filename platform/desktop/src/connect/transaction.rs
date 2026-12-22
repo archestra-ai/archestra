@@ -456,7 +456,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
     fn undo_cx(&self) -> UndoCx<'_> {
         UndoCx {
             edit: self.edit_cx(&go_on),
-            home: self.engine.env.home(),
+            env: self.engine.env,
             client_id: &self.app.client_id,
             paths: &self.paths,
             runner: self.engine.runner,

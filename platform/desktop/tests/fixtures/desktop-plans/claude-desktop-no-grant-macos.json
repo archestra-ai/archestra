@@ -19,10 +19,10 @@
       "deployment": "https://archestra.example.com",
       "url": "https://archestra.example.com/v1/anthropic/profile-123",
       "headers": {
-        "X-Archestra-Agent-Id": "anthropic_claude_desktop",
-        "anthropic-beta": "oauth-2025-04-20"
+        "X-Archestra-Agent-Id": "anthropic_claude_desktop"
       },
-      "model": "claude-haiku-4-5-20251001"
+      "model": "claude-haiku-4-5-20251001",
+      "key": "arch_virtual_key_value"
     },
     {
       "id": "claude-desktop.profile",
@@ -110,8 +110,7 @@
         "inferenceCustomHeaders"
       ],
       "value": {
-        "X-Archestra-Agent-Id": "anthropic_claude_desktop",
-        "anthropic-beta": "oauth-2025-04-20"
+        "X-Archestra-Agent-Id": "anthropic_claude_desktop"
       }
     },
     {

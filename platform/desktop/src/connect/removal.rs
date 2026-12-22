@@ -257,8 +257,18 @@ pub fn forget_app(
 /// goes, or the program is uninstalled. A connect of Claude Desktop that
 /// did not end can have kept the person's Claude subscription with no
 /// receipt and no remembered setup to name it, so this asks for neither.
+/// A Claude Desktop that is still connected to the deployment (its
+/// disconnect did not work) keeps what it reads: its helper would have
+/// nothing to print.
 pub fn forget_what_was_kept_for(home: &Path, base_url: &str) {
-    super::desktop::secret::forget(home, super::desktop::CLIENT_ID, base_url);
+    let origin = super::remote::origin_of(base_url);
+    let still_connected = receipt::load(home, super::desktop::CLIENT_ID)
+        .ok()
+        .flatten()
+        .is_some_and(|receipt| super::remote::origin_of(&receipt.base_url) == origin);
+    if !still_connected {
+        super::desktop::secret::forget(home, super::desktop::CLIENT_ID, base_url);
+    }
 }
 
 /// A context forgets a client for good: the setup that it remembers is

@@ -752,9 +752,9 @@ pub(crate) struct Undone {
 /// What an undo needs.
 pub(crate) struct UndoCx<'a> {
     pub edit: EditCx<'a>,
-    /// The home folder, and the app whose setup is undone: what another
+    /// The environment, and the app whose setup is undone: what another
     /// app's setup shares with it stays ([`list_items_of_other_apps`]).
-    pub home: &'a Path,
+    pub env: &'a super::paths::Environment,
     pub client_id: &'a str,
     pub paths: &'a Paths,
     pub runner: &'a dyn CommandRunner,
@@ -1135,18 +1135,27 @@ pub(crate) fn put_back_items(
 /// `at` of `file`: each entry with the elements it added or shares. Two
 /// apps can need the same elements of one list (Claude Code and Claude
 /// Desktop both set the allow rules of a gateway in Claude Code's
-/// settings): an element goes when the last setup that needs it goes.
+/// settings): an element goes when the last setup that needs it goes. A
+/// setup from before receipts counts as one with a receipt does
+/// ([`super::legacy::find`]): an installer's Claude Code needs its rules
+/// as much.
 pub(crate) fn list_items_of_other_apps(
-    home: &Path,
+    env: &super::paths::Environment,
     this: &str,
     file: &Path,
     at: &[String],
 ) -> Vec<JsonListItems> {
+    let home = env.home();
     super::apps::APPS
         .iter()
         .filter(|app| app.id != this)
-        .filter_map(|app| super::receipt::load(home, app.id).ok().flatten())
-        .flat_map(|receipt| receipt.undo)
+        .flat_map(|app| match super::receipt::load(home, app.id) {
+            Ok(Some(receipt)) => receipt.undo,
+            Ok(None) => super::legacy::find(app.id, env)
+                .map(|setup| setup.entries)
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        })
         .filter_map(|entry| match entry.undo {
             Undo::JsonListItems(list) if list.file == file && list.at == at => Some(list),
             _ => None,
@@ -1164,7 +1173,7 @@ fn undo_list_items(
     let json_error = StepError::json(&e.file);
     // What the setup of another app still needs stays in the list.
     let kept_by_others: Vec<String> =
-        list_items_of_other_apps(cx.home, cx.client_id, &e.file, &e.at)
+        list_items_of_other_apps(cx.env, cx.client_id, &e.file, &e.at)
             .into_iter()
             .flat_map(|other| other.added.into_iter().chain(other.borrowed))
             .collect();

@@ -65,11 +65,17 @@ const FIXTURES: Record<string, SetupScriptContext> = {
   // No LLM proxy offered: Desktop stays signed in to Claude.ai.
   "no-proxy-macos": context({ proxy: null }),
   "mcp-only-macos": context({ proxy: null, skills: null }),
-  "no-grant-macos": context({ skills: null }),
+  // With no sign-in of the program: a key of Archestra still works, and a
+  // Claude subscription says what it needs.
+  "no-grant-macos": context({ skills: null, proxy: VIRTUAL_KEY }),
+  "no-grant-subscription-macos": context({ skills: null }),
 };
 
 /** The fixtures of a program with no sign-in of its own (no CLI grant). */
-const NO_GRANT_FIXTURES = new Set(["no-grant-macos"]);
+const NO_GRANT_FIXTURES = new Set([
+  "no-grant-macos",
+  "no-grant-subscription-macos",
+]);
 
 describe("Claude Desktop plan fixtures for the archestra program", () => {
   test.each(Object.entries(FIXTURES))(

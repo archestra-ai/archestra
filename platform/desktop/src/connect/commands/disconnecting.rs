@@ -133,7 +133,21 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
         host,
     );
     let names: Vec<&str> = going.iter().map(|part| part.label()).collect();
-    if fitted == Exit::Done {
+    // The run can end well with the plan not applied (the deployment
+    // refused it, or wants an approval): only a setup that has nothing of
+    // the parts any more went through.
+    let applied = fitted == Exit::Done
+        && receipt::load(&home, app.id)
+            .ok()
+            .flatten()
+            .is_some_and(|now| {
+                going.iter().all(|part| now.off.contains(part))
+                    && now
+                        .undo
+                        .iter()
+                        .all(|entry| entry.part.is_none_or(|part| !going.contains(&part)))
+            });
+    if applied {
         host.terminal.say("");
         host.terminal.say(&format!(
             "{}: {} off. The rest stays connected. `archestra connect {} --part <part>` turns a part on again.",
@@ -187,11 +201,7 @@ pub fn disconnect_all(host: &mut Host<'_>) -> bool {
             for (app, _) in remembered::of_context(home, context) {
                 removal::forget_remembered(home, context, app.id, RevokeWait::COMMAND);
             }
-            // Only where nothing is connected to it any more: an app that
-            // could not be disconnected still reads what is kept.
-            if out {
-                removal::forget_what_was_kept_for(home, &context.base_url);
-            }
+            removal::forget_what_was_kept_for(home, &context.base_url);
         }
     }
     out

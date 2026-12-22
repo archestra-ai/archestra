@@ -402,3 +402,36 @@ fn a_claude_sign_in_kept_by_a_connect_that_failed_goes_with_the_logout() {
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
     assert!(!has_credential(&home, &world.mock.base_url));
 }
+
+/// The deployment no longer gives the setup it kept. A run for the fresh
+/// plan can then end well with nothing applied: the part is not said to be
+/// off on that word alone. It comes off as for any app, and the setup has
+/// nothing of it left.
+#[test]
+fn a_part_of_claude_desktop_is_off_only_once_nothing_of_it_is_left() {
+    const PROFILE: &str = "Library/Application Support/Claude-3p/configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json";
+    let (world, claude) = world();
+    connect(&world, &claude);
+    let home = world.computer.home();
+    world
+        .mock
+        .answer_refresh_with(StatusCode::GONE, "This setup has ended.");
+
+    let (exit, said) = part_off(&world, &claude, Part::Proxy);
+    assert_eq!(exit, Exit::Done, "{said}");
+    let kept = receipt::load(&home, "claude-desktop")
+        .expect("a readable receipt")
+        .expect("still connected");
+    assert_eq!(kept.off, [Part::Proxy], "{said}");
+    assert!(
+        kept.undo
+            .iter()
+            .all(|entry| entry.part != Some(Part::Proxy)),
+        "{said}"
+    );
+    let left = std::fs::read(home.join(PROFILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .unwrap_or_default();
+    assert_eq!(left.get("inferenceProvider"), None, "{left}\n{said}");
+}

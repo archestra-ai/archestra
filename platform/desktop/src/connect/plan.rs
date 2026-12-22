@@ -1178,6 +1178,20 @@ impl Step {
         if let Some(error) = path_error {
             return Err(error);
         }
+        // A step that uses what this computer keeps for a deployment (its
+        // sign-in, the credential of its LLM proxy) names the deployment of
+        // the plan: a plan of one Archestra never reaches what is kept for
+        // another. The addresses a step sends them to are the deployment's
+        // to say: its LLM proxy and its gateway can have a host of their
+        // own.
+        let of_this_plan = |deployment: &str| -> Result<(), String> {
+            use crate::connect::remote::origin_of;
+            if origin_of(deployment) == origin_of(&plan.base_url) {
+                Ok(())
+            } else {
+                Err("it names another deployment than the one of the plan".to_owned())
+            }
+        };
         match &self.action {
             Action::JsonSet(JsonSet { app_keys, .. }) if !app_keys.is_empty() => {
                 Err("it names app keys, which only tomlSet takes".to_owned())
@@ -1272,6 +1286,7 @@ impl Step {
                 Ok(())
             }
             Action::ClaudeDesktopCredential(credential) => {
+                of_this_plan(&credential.deployment)?;
                 if !crate::bridge::config::is_secure_base_url(&credential.deployment) {
                     return Err(
                         "the address of its deployment is not one archestra uses".to_owned()
@@ -1312,6 +1327,7 @@ impl Step {
                     !text.is_empty()
                         && !text.chars().any(|c| c.is_control() || c == '"' || c == '%')
                 };
+                of_this_plan(&gateway.deployment)?;
                 if !crate::bridge::config::is_secure_base_url(&gateway.deployment)
                     || !argument(&gateway.deployment)
                 {
@@ -1339,6 +1355,7 @@ impl Step {
                     return Err("the gateway has no name".to_owned());
                 }
                 let argument = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
+                of_this_plan(&gateway.deployment)?;
                 if !crate::bridge::config::is_secure_base_url(&gateway.deployment)
                     || !argument(&gateway.deployment)
                 {

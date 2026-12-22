@@ -92,8 +92,10 @@ pub(crate) fn apply(
         })),
     )];
     record(&entries)?;
+    // Before Claude Desktop is closed for the changes of its files: the
+    // store is not one of them, and a Desktop that does not close must not
+    // cost the person the sign-in to Claude they just made in the browser.
     if before.as_ref() != Some(&kept) {
-        (cx.edit.before_change)()?;
         secret::write(home, &account, &kept).map_err(|reason| {
             StepError::Failed(format!(
                 "archestra could not keep the credential of the LLM proxy: {reason}"
@@ -200,9 +202,7 @@ fn obtain(
         };
     }
     // The subscription the program keeps, then the one an installer of
-    // before wrote into the profile, while the proxy takes it. A check that
-    // does not pass for another reason is no reason to keep one either:
-    // the sign-in gives a fresh one.
+    // before wrote into the profile, while the proxy takes it.
     let stored = secret::read(home, account)
         .ok()
         .flatten()
@@ -217,11 +217,25 @@ fn obtain(
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         });
-    let kept = stored
+    // Only a subscription that the proxy refuses is given up. A check that
+    // fails for another reason (the proxy does not answer, a limit) says
+    // nothing of the subscription: the run ends with that reason, and
+    // opens no sign-in for a subscription that works.
+    let mut kept = None;
+    for token in stored
         .into_iter()
         .chain(in_profile)
         .filter(|token| token.starts_with(SUBSCRIPTION_PREFIX))
-        .find(|token| check(token) == Checked::Accepted);
+    {
+        match check(&token) {
+            Checked::Accepted => {
+                kept = Some(token);
+                break;
+            }
+            Checked::Refused => {}
+            Checked::Failed(reason) => return Err(failed(reason)),
+        }
+    }
     if let Some(token) = kept {
         cx.progress.line(Line::Ok(
             "Claude Desktop keeps its sign-in to your Claude subscription.".to_owned(),

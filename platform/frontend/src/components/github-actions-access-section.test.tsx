@@ -325,6 +325,7 @@ function credential(
 ): archestraApiTypes.ListRuntimeCredentialsResponses["200"][number] {
   return {
     id: crypto.randomUUID(),
+    labels: [],
     kind: "github_app",
     githubUrl: "https://api.github.com",
     gitlabUrl: null,

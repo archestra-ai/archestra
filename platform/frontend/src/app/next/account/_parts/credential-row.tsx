@@ -20,6 +20,7 @@ import {
 } from "@/components/kit/menu";
 import { TABLE_ROW_ACTION_CLASS, Td, Tr } from "@/components/kit/table";
 import { Truncate } from "@/components/kit/truncate";
+import { LabelTags } from "@/components/label-tags";
 import Link from "@/components/link";
 import {
   RuntimeCredentialIcon,
@@ -34,6 +35,7 @@ import {
   formatMissingPermissions,
   holdsItemGrant,
 } from "@/lib/auth/auth.utils";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import {
   type RuntimeCredentialDefinition,
   useDeleteRuntimeCredential,
@@ -93,7 +95,10 @@ export function CredentialRow({
     organizationScope ? { credential: ["update"] } : {},
     definition.id,
   );
-  const deleteReason = useRefusal({ credential: ["delete"] }, definition.id);
+  // Managed as code: its edit, sharing and delete are locked; its value is not.
+  const lockedReason = useIacManagedLockReason(definition.labels);
+  const deleteRefusal = useRefusal({ credential: ["delete"] }, definition.id);
+  const deleteReason = lockedReason ?? deleteRefusal;
   // The dialog also holds the access tab, so managing who has access opens
   // it even without the right to edit the credential itself.
   const canEdit =
@@ -124,6 +129,7 @@ export function CredentialRow({
                 </Chip>
               )}
               {definition.builtIn && <Chip tone="muted">Built-in</Chip>}
+              <LabelTags labels={definition.labels} />
             </div>
             {definition.description ? (
               <Truncate className="text-xs text-muted-foreground">
@@ -185,7 +191,11 @@ export function CredentialRow({
                   </MenuItem>
                 )}
                 {canEdit && (
-                  <MenuItem icon={<Pencil />} onSelect={onEdit}>
+                  <MenuItem
+                    icon={<Pencil />}
+                    reason={lockedReason}
+                    onSelect={onEdit}
+                  >
                     Edit
                   </MenuItem>
                 )}

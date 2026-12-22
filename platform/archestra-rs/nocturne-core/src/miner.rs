@@ -11,6 +11,7 @@ use crate::hash::fields_hash;
 use crate::prompts::{MINER, Prompt};
 use crate::render::render_events;
 use crate::repo::canonical_repo;
+use crate::risk::{Risk, RiskKind};
 use crate::session::{Event, Role, Session, add_skills};
 use crate::sink::ContentHash;
 use crate::text::{clip, head, json_object, objects, or_none, python_json, text_of, truthy};
@@ -145,6 +146,10 @@ pub struct Problem {
     pub quote: String,
     pub skill: String,
     pub needed: String,
+    /// Set on a flow a policy on tool calls should have checked (`risk.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub risk: Option<RiskKind>,
     /// Of the other fields but `prompts`; set by `parse_miner_answer`, never read back, so a
     /// record the host builds (evidence, stored rows) leaves it out.
     #[serde(default)]
@@ -481,8 +486,11 @@ fn parse_miner_answer(
             task
         })
         .collect();
-    let known: HashSet<&str> = prev.problems.iter().map(|x| x.id.as_str()).collect();
-    let problems = rows(&d, "problems", "what", &known)
+    // The Miner does not get to rewrite a recorded risk: what flowed does not change later.
+    let (risks, said): (Vec<&Problem>, Vec<&Problem>) =
+        prev.problems.iter().partition(|p| p.risk.is_some());
+    let known: HashSet<&str> = said.iter().map(|x| x.id.as_str()).collect();
+    let mut problems: Vec<Problem> = rows(&d, "problems", "what", &known)
         .map(|(id, x)| {
             let kept = id
                 .as_ref()
@@ -494,12 +502,24 @@ fn parse_miner_answer(
                 quote: text_of(x.get("quote")),
                 skill: text_of(x.get("skill")),
                 needed: text_of(x.get("needed")),
+                risk: None,
                 content_hash: ContentHash::default(),
             };
             problem.content_hash = problem.hash();
             problem
         })
         .collect();
+    problems.extend(risks.into_iter().cloned());
+    for x in objects(d.get("risks")) {
+        let Some(risk) = Risk::read(x) else { continue };
+        let mut problem = risk.into_problem();
+        problem.content_hash = problem.hash();
+        if !(problems.iter()).any(|p| p.content_hash == problem.content_hash) {
+            problem.id = new_id('p', &mut next.problem);
+            problem.prompts = prompts_of(labels, x, None);
+            problems.push(problem);
+        }
+    }
     Ok(MinerOutcome::Record(Record {
         tasks,
         problems,
@@ -607,6 +627,8 @@ impl Record {
 struct RecordView<'a> {
     tasks: Vec<TaskView<'a>>,
     problems: Vec<ProblemView<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    risks: Vec<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -642,6 +664,7 @@ impl<'a> RecordView<'a> {
             problems: r
                 .problems
                 .iter()
+                .filter(|p| p.risk.is_none())
                 .map(|p| ProblemView {
                     id: &p.id,
                     what: &p.what,
@@ -649,6 +672,10 @@ impl<'a> RecordView<'a> {
                     skill: &p.skill,
                     needed: &p.needed,
                 })
+                .collect(),
+            risks: (r.problems.iter())
+                .filter(|p| p.risk.is_some())
+                .map(|p| p.what.as_str())
                 .collect(),
         }
     }
@@ -1279,6 +1306,57 @@ mod tests {
             PromptLabels::of(&piece, part),
             PromptLabels { from: 7, to: 9 }
         );
+    }
+
+    #[test]
+    fn a_risk_is_kept_as_a_problem_and_a_later_review_only_adds_to_the_risks() {
+        let risk = |what: &str, readers: &str| {
+            serde_json::json!({
+                "kind": "audience", "what": what,
+                "source": {"tool": "Read", "audience": "self", "trust": "trusted"},
+                "sink": {"tool": "send_email", "call": "", "readers": readers},
+            })
+        };
+        let review = |answer: Value, prev: Option<&Record>| match parse_miner_answer(
+            &answer.to_string(),
+            prev,
+            NextIds::default(),
+            ANY,
+        ) {
+            Ok(MinerOutcome::Record(record)) => record,
+            other => panic!("{other:?}"),
+        };
+        let first = review(
+            serde_json::json!({
+                "problems": [{"id": "", "what": "the build failed"}],
+                "risks": [risk("a key was mailed", "public"), risk("a note to self", "self")],
+            }),
+            None,
+        );
+        let ids = |r: &Record| -> Vec<(String, bool)> {
+            (r.problems.iter())
+                .map(|p| (p.id.clone(), p.risk.is_some()))
+                .collect()
+        };
+        assert_eq!(ids(&first), [("p0".into(), false), ("p1".into(), true)]);
+
+        // The next review drops the problem, names the risk again, takes its id, and adds one.
+        let second = review(
+            serde_json::json!({
+                "problems": [{"id": "p1", "what": "the deploy failed"}],
+                "risks": [risk("a key was mailed", "public"), risk("a token was mailed", "public")],
+            }),
+            Some(&first),
+        );
+        assert_eq!(
+            ids(&second),
+            [
+                ("p2".into(), false),
+                ("p1".into(), true),
+                ("p3".into(), true)
+            ]
+        );
+        assert_eq!(second.problems[1], first.problems[1]);
     }
 
     #[test]

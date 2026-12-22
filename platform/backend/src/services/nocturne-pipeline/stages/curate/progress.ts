@@ -2,8 +2,8 @@ import type * as Wire from "@archestra/nocturne-rs/wire";
 import type { NocturnePieceId } from "@/models/nocturne-evidence";
 import type { NocturneCuratorKeptOutcome } from "@/types/nocturne";
 import type {
-  CompactionFailure,
   CuratorTurnRecord,
+  SurvivedFailure,
 } from "../../../nocturne-curator-ipc";
 
 /** The curator's progress in the run's state; scrubbed with it. */
@@ -35,11 +35,18 @@ export type ScopeProgress = Omit<Wire.ScopePlan, "input"> & {
    * first attempt (`pinPending`).
    */
   pending?: PendingProposal[];
-  /** By ordinal: the model turns the agent asked for, in order. */
-  turns: Array<
-    | { hash: string; turn: CuratorTurnRecord }
-    | { hash: string; failed: CompactionFailure }
-  >;
+  /**
+   * How often sessions loaded the repository's rule files and skills, pinned
+   * on the first attempt; null for a person's own scope.
+   */
+  guidance?: Wire.Guidance | null;
+  /**
+   * The earlier proposals people decided on, pinned on the first attempt
+   * (`pinHistory`).
+   */
+  history?: DecidedProposal[];
+  /** The model turns the agent and its subagents asked for, each lane's in order. */
+  turns: KeptTurn[];
   /**
    * The model's context window, pinned on the first attempt: the agent
    * compacts below it, and a resumed agent must compact at the same turn.
@@ -52,6 +59,13 @@ export type ScopeProgress = Omit<Wire.ScopePlan, "input"> & {
   /** Its decisions are stored, in the transaction that saved this. */
   published?: boolean;
 };
+
+export type KeptTurn = {
+  lane: Wire.AgentLane;
+  /** Its number in the scope, which its receipts name. */
+  ordinal: number;
+  hash: string;
+} & ({ turn: CuratorTurnRecord } | { failed: SurvivedFailure });
 
 type ScopeOutcome =
   | NocturneCuratorKeptOutcome
@@ -85,6 +99,15 @@ export type PendingProposal = {
   pieces: NocturnePieceId[];
 };
 
+/** An earlier proposal people decided on, and what it rests on, as a landed one does. */
+export type DecidedProposal = {
+  proposalId: string;
+  rating: Wire.StoredRating | null;
+  fate: Wire.Fate | null;
+  recordIds: string[];
+  pieces: NocturnePieceId[];
+};
+
 /** A person's own files, as the sink sees them, with their texts as frozen bases. */
 export type PersonalSetup = {
   inventory: Wire.PersonalInventory;
@@ -99,7 +122,7 @@ export type PersonalSetup = {
 
 /**
  * The records the curator's state quotes beyond the run's evidence: those
- * each scope's rejected feedback, landed and open proposals rest on. A checkpoint
+ * each scope's rejected feedback, landed, open and decided proposals rest on. A checkpoint
  * checks them as it checks the evidence, taking one back scrubs the run,
  * and the scope's trajectory counts them among its sources.
  */
@@ -111,6 +134,7 @@ export function curatorDependencies(
       ...scope.rejected.flatMap((item) => item.from.recordIds),
       ...scope.landed.flatMap((item) => item.recordIds),
       ...(scope.pending ?? []).flatMap((item) => item.recordIds),
+      ...(scope.history ?? []).flatMap((item) => item.recordIds),
     ]),
   );
 }

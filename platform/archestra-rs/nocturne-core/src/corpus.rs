@@ -157,6 +157,11 @@ pub struct PieceFacts {
 pub struct SkillKey(String);
 
 impl SkillKey {
+    /// The skills a Miner's `skill` field names: it lists several when a task used several.
+    pub fn all(names: &str) -> impl Iterator<Item = Self> {
+        names.split([',', ';']).filter_map(Self::of)
+    }
+
     pub fn of(name: &str) -> Option<Self> {
         let name = name.trim().trim_start_matches('/');
         let name = name.rsplit(':').next().unwrap_or(name).trim();
@@ -231,11 +236,8 @@ impl Corpus {
             ];
             // A piece without a repository is in the cross-repo scope once, not twice.
             let distinct: BTreeSet<&Scope> = scopes.iter().collect();
-            let skills: BTreeSet<SkillKey> = piece
-                .skills
-                .iter()
-                .filter_map(|s| SkillKey::of(s))
-                .collect();
+            let skills: BTreeSet<SkillKey> =
+                piece.skills.iter().flat_map(|s| SkillKey::all(s)).collect();
             for scope in distinct {
                 let s = stats.entry(scope.clone()).or_default();
                 s.eligible_pieces += 1;
@@ -461,7 +463,7 @@ mod tests {
         let corpus = Corpus::build(
             vec![
                 ran("a", &["release", "/release", "ops:Release", ""]),
-                ran("b", &["release", "review"]),
+                ran("b", &["release; review"]),
                 PieceFacts {
                     skipped: true,
                     ..ran("c", &["release"])

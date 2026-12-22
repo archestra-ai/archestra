@@ -9,13 +9,15 @@ import type {
   CuratorHostTools,
   CuratorTurnStore,
   HostToolCall,
-  ReplayedTurn,
+  PlacedTurn,
   StoredTurn,
+  TurnPlace,
 } from "../../../nocturne-curator-ipc";
 import { errorName } from "../../../nocturne-run-support";
 import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { baseOf, runGit, type ScopeCheckout } from "./checkout";
+import { standingHistory } from "./history";
 import { standingLanded } from "./landed";
 import { standingPending } from "./pending";
 import {
@@ -40,6 +42,13 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     bases: [],
     git: [],
   };
+  /** The number of the next turn no store holds. */
+  private nextOrdinal: number;
+  /**
+   * The scope started over: what the agents of this start still in flight
+   * answer is not kept.
+   */
+  private over = false;
   /** Null once the trajectory's logging stopped. */
   private trajectoryId: string | null;
 
@@ -83,44 +92,70 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       ),
     };
     this.trajectoryId = params.trajectoryId;
+    this.nextOrdinal =
+      Math.max(-1, ...scope.turns.map((turn) => turn.ordinal)) + 1;
   }
 
-  replay(ordinal: number, request: string): ReplayedTurn | undefined {
-    const { scope } = this.params;
-    const kept = scope.turns[ordinal];
+  async place(at: TurnPlace, request: string): Promise<PlacedTurn> {
+    if (this.over) return { kind: "diverged" };
+    const { run, scope } = this.params;
+    const lane = scope.turns.filter((turn) => turn.lane === at.lane);
+    const kept = lane[at.nth];
     if (kept?.hash === request) {
-      return "failed" in kept
-        ? { kind: "failed" }
-        : { kind: "answered", turn: kept.turn };
+      return {
+        kind: "placed",
+        ordinal: kept.ordinal,
+        kept:
+          "failed" in kept
+            ? { kind: "failed" }
+            : { kind: "answered", turn: kept.turn },
+      };
     }
     if (kept) {
       // The conversation went another way from here: what came after it is
-      // not this conversation's.
-      scope.turns.length = ordinal;
-      scope.receipts = scope.receipts.filter((r) => r.turn < ordinal);
+      // not this conversation's. With several lanes, which of their turns
+      // came after it is not known.
+      if (scope.turns.some((turn) => turn.lane !== at.lane)) {
+        await this.startOver();
+        logger.info(
+          { runId: run.runId, scope: scope.key, lane: at.lane },
+          "[nocturne] The curator starts the scope over: a resumed agent left its kept turns",
+        );
+        return { kind: "diverged" };
+      }
+      scope.turns = scope.turns.filter((turn) => turn.ordinal < kept.ordinal);
+      scope.receipts = scope.receipts.filter((r) => r.turn < kept.ordinal);
+      this.nextOrdinal = kept.ordinal;
     }
-    return undefined;
+    return { kind: "placed", ordinal: this.nextOrdinal++ };
   }
 
   /**
-   * A landed or open proposal the brief quotes is checked again before each
+   * A landed, open or decided proposal the agent reads is checked again before each
    * call: one no longer done, or that lost a cited piece, is dropped and the scope
    * starts over, as a resumed one would.
    */
   async admit(): Promise<boolean> {
     const { run, scope } = this.params;
-    const landed = await standingLanded(run.organizationId, scope);
-    const pending = await standingPending(run.organizationId, scope);
+    if (this.over) return false;
+    const [landed, pending, history] = await Promise.all([
+      standingLanded(run.organizationId, scope),
+      standingPending(run.organizationId, scope),
+      standingHistory(run.organizationId, scope, { ratings: false }),
+    ]);
+    // Another lane may have started the scope over meanwhile.
+    if (this.over) return false;
     if (
       landed.length === scope.landed.length &&
-      pending.length === (scope.pending?.length ?? 0)
+      pending.length === (scope.pending?.length ?? 0) &&
+      history.length === (scope.history?.length ?? 0)
     ) {
       return true;
     }
     scope.landed = landed;
     if (scope.pending) scope.pending = pending;
-    startOver(scope);
-    await this.save();
+    if (scope.history) scope.history = history;
+    await this.startOver();
     logger.info(
       { runId: run.runId, scope: scope.key },
       "[nocturne] The curator starts the scope over without a proposal taken back",
@@ -134,15 +169,16 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     stored: StoredTurn,
     asked: AskedTurn,
   ): Promise<void> {
+    if (this.over) return;
     const { scope } = this.params;
-    scope.turns.length = ordinal;
+    const place = { lane: asked.lane, ordinal, hash: request };
     // Its provider attempts were counted as they were billed.
     switch (stored.kind) {
       case "failed":
-        scope.turns.push({ hash: request, failed: stored.reason });
+        scope.turns.push({ ...place, failed: stored.reason });
         break;
       case "answered":
-        scope.turns.push({ hash: request, turn: stored.turn });
+        scope.turns.push({ ...place, turn: stored.turn });
         break;
     }
     await this.save();
@@ -166,6 +202,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       NocturneTrajectoryModel.appendTurn({
         trajectoryId,
         ordinal,
+        lane: asked.lane,
         purpose: asked.purpose,
         input: asked.input,
         output:
@@ -218,6 +255,12 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   // === private ===
+
+  private async startOver(): Promise<void> {
+    this.over = true;
+    startOver(this.params.scope);
+    await this.save();
+  }
 
   /**
    * What could not be searched or read is tried again by the next call; a
@@ -285,7 +328,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     call: HostToolCall,
   ): Promise<Wire.ToolResult> {
     const { receipt, result } = await this.decide(asked, call);
-    if (receipt) {
+    if (receipt && !this.over) {
       this.params.scope.receipts.push(receipt);
       await this.save();
     }

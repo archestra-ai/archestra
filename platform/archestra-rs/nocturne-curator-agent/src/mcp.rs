@@ -125,8 +125,9 @@ impl McpTools {
         };
         let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         let id = format!("mcp_{n}");
-        self.link
-            .expect_call(name, &arguments, id.clone(), HOST_TOOLS.contains(&name));
+        if HOST_TOOLS.contains(&name) {
+            self.link.expect_call(name, &arguments, id.clone());
+        }
         let shown = Value::Object(arguments.clone());
         if let Some(observer) = &self.observer {
             observer.call(&id, name, &shown);
@@ -147,7 +148,7 @@ impl McpTools {
         if let Some(observer) = &self.observer {
             observer.result(&id, name, &text, is_error);
         }
-        // Each call is a turn here: an accepted finish ends the run, and so does the refused one
+        // The turns are not seen here, so each call is judged as one: an accepted finish ends the run, and so does the refused one
         // that makes a finish loop.
         let refused = name == FINISH_TOOL && is_error;
         let looping = self.link.observe_finish_turn(refused).is_some();
@@ -302,7 +303,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_counts_as_a_turn_and_a_failure_is_a_result_the_model_reads() {
+    async fn a_failure_is_a_result_the_model_reads() {
         let server = server();
         let ok = server
             .answer(&rpc(
@@ -327,7 +328,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unknown["result"]["isError"], true);
-        assert_eq!(server.link.agent_turns(), 2);
     }
 
     #[tokio::test]

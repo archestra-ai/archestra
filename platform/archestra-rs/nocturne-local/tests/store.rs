@@ -59,6 +59,7 @@ fn record(session: &str, day: &str) -> NewRecord {
             prompt_hashes: vec![format!("{session}-prompt")],
         }],
         friction: 0,
+        loads: nocturne_core::PieceLoads::default(),
         triage: None,
         miner_state: MinerState {
             checkpoint: MinerCheckpoint {

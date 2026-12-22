@@ -1,7 +1,7 @@
 //! One coding agent session as the Miner reads it: its typed prompts, the agent's answers, its
 //! tool calls with a short summary each, tool errors and interruptions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 
 use flate2::read::MultiGzDecoder;
@@ -190,6 +190,128 @@ pub struct PieceMeta {
     /// place in the whole session and its text. The same prompt hashes alike in whichever piece
     /// it is cut into, and one typed again hashes apart.
     pub prompt_hashes: Vec<String>,
+    pub loads: PieceLoads,
+}
+
+/// Which guidance a piece's agent had, as code counts it from the tool calls.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PieceLoads {
+    /// The skills and /commands that ran, and the skills whose `SKILL.md` was opened.
+    pub skills: Vec<String>,
+    /// The folder it ran in and those its calls name: a rule file is read by who works under it.
+    pub folders: Vec<String>,
+}
+
+impl PieceLoads {
+    /// A piece's distinct folders kept: past this it worked everywhere.
+    const MAX_FOLDERS: usize = 200;
+
+    fn of(session: &Session) -> Self {
+        let mut skills = BTreeSet::new();
+        let cwd = resolved(&[], &session.cwd);
+        let mut folders = BTreeSet::from([shown(&cwd)]);
+        for e in &session.events {
+            if let Some(name) = e.skill() {
+                skills.insert(name.to_owned());
+            }
+            if e.role != Role::Tool {
+                continue;
+            }
+            for path in paths_in(e) {
+                if let Some(folder) = path.strip_suffix("/SKILL.md") {
+                    skills.extend(folder.rsplit('/').next().map(str::to_owned));
+                }
+                if folders.len() < Self::MAX_FOLDERS {
+                    folders.extend(folder_of(&cwd, &path));
+                }
+            }
+        }
+        Self {
+            skills: skills.into_iter().collect(),
+            folders: folders.into_iter().collect(),
+        }
+    }
+}
+
+impl Event {
+    /// The skill or /command the event runs.
+    pub(crate) fn skill(&self) -> Option<&str> {
+        let name = match self.role {
+            Role::Tool if self.tool == "Skill" => strip(&self.text),
+            Role::User => {
+                let typed = self.text.strip_prefix('/')?;
+                typed.split(crate::text::is_space).next()?
+            }
+            _ => return None,
+        };
+        (!name.is_empty()).then_some(name)
+    }
+}
+
+/// The files a tool call names, and `<folder>/` for one it goes to: its file, or the words of a
+/// command that read as a path.
+fn paths_in(call: &Event) -> Vec<String> {
+    match call.tool.as_str() {
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => vec![call.text.clone()],
+        "Bash" => {
+            let mut before = "";
+            let mut paths = Vec::new();
+            for word in (call.text)
+                .split(|c: char| c.is_whitespace() || "'\"`;|&()<>=".contains(c))
+                .filter(|w| !w.is_empty())
+            {
+                let is_path = !word.starts_with('-')
+                    && !word.contains("://")
+                    && !word.contains(['$', '*', '{', '~']);
+                match before {
+                    "cd" if is_path => paths.push(format!("{word}/")),
+                    _ if is_path && word.contains('/') => paths.push(word.to_owned()),
+                    _ => {}
+                }
+                before = word;
+            }
+            paths
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The folder of the file `path`, named from `cwd`; `None` for a system path, no work of a
+/// project: not even the disk's first folder is the one `cwd` is in.
+fn folder_of(cwd: &[&str], path: &str) -> Option<String> {
+    let (folder, _) = path.rsplit_once('/')?;
+    let from = match path.starts_with('/') {
+        true => &[],
+        false => cwd,
+    };
+    let folder = resolved(from, folder);
+    let outside = path.starts_with('/') && folder.first() != cwd.first();
+    (!outside).then(|| shown(&folder))
+}
+
+/// The folders of `path` taken from `from`, its `.` and `..` followed.
+fn resolved<'a>(from: &[&'a str], path: &'a str) -> Vec<&'a str> {
+    let mut out = from.to_vec();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
+/// A folder as a record keeps it: the person's home, which names them, is `~`.
+fn shown(folder: &[&str]) -> String {
+    match folder {
+        ["Users" | "home", _, rest @ ..] => ["~"].iter().chain(rest).copied().collect::<Vec<_>>(),
+        other => other.to_vec(),
+    }
+    .join("/")
 }
 
 impl Session {
@@ -215,6 +337,7 @@ impl Session {
                     sha256_hex(key.to_string().as_bytes())
                 })
                 .collect(),
+            loads: PieceLoads::of(self),
         }
     }
 
@@ -802,6 +925,38 @@ mod tests {
             ..piece
         };
         assert_eq!(undated.meta("s1").day, None);
+    }
+
+    #[test]
+    fn a_piece_counts_the_skills_and_folders_its_calls_name() {
+        let call = |tool: &str, text: &str| event(Role::Tool, text, tool);
+        let piece = Session {
+            cwd: "/Users/ann/dev/app/platform".into(),
+            events: vec![
+                event(Role::User, "/release 1.2", ""),
+                call("Skill", "ops:deploy"),
+                call("Read", "/Users/ann/dev/app/.agents/skills/review/SKILL.md"),
+                call("Edit", "/Users/ann/dev/app/platform/web/src/a.ts"),
+                call(
+                    "Bash",
+                    "cd ../docs/pages && cat 'x.md' | tee /tmp/out/x https://a.b/c",
+                ),
+                call("Read", "/etc/ssl/cert.pem"),
+                event(Role::Error, "/Users/ann/dev/app/hidden/x", ""),
+            ],
+            ..Session::default()
+        };
+        let loads = piece.meta("s1").loads;
+        assert_eq!(loads.skills, ["ops:deploy", "release", "review"]);
+        assert_eq!(
+            loads.folders,
+            [
+                "~/dev/app/.agents/skills/review",
+                "~/dev/app/docs/pages",
+                "~/dev/app/platform",
+                "~/dev/app/platform/web/src",
+            ]
+        );
     }
 
     #[test]

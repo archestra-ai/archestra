@@ -125,7 +125,32 @@ export const nocturneEvidence = {
       hasFindings:
         record !== null &&
         (record.tasks.length > 0 || record.problems.length > 0),
+      lacksLoads: record !== null && record.loads === null,
     };
+  },
+
+  /**
+   * Give the piece's record the loads it was made without, while it still is
+   * as it was read. They are no evidence: its version stays.
+   */
+  async fillLoads(params: {
+    piece: NocturnePiece;
+    version: NocturneEvidenceVersion;
+    loads: Wire.PieceLoads;
+    lease: NocturneRunLease;
+  }): Promise<void> {
+    const { piece, lease } = params;
+    await nocturneTransaction(async (tx) => {
+      await holdRunTask(tx, lease.task);
+      await lockKey(tx, sessionLockKey(piece));
+      await holdRun(tx, lease);
+      const record = await findRecord(tx, piece);
+      if (!record || params.version !== evidenceVersionOf(record)) return;
+      await tx
+        .update(schema.nocturneRecordsTable)
+        .set({ loads: params.loads })
+        .where(eq(schema.nocturneRecordsTable.id, record.id));
+    });
   },
 
   /** Write the piece's record, only while the piece still is as it was read. */
@@ -175,6 +200,7 @@ export const nocturneEvidence = {
         entryIdFloor: floor,
         promptHashes,
         friction: record.friction,
+        loads: record.loads ?? null,
         // A review without triage clears the last one's: it no longer describes the record.
         triage: record.triage ?? null,
       };
@@ -621,6 +647,8 @@ export type NocturnePieceRead = {
   idFloor: NocturneEntryIdFloor | null;
   /** The stored record has a task or a problem, whoever wrote it. */
   hasFindings: boolean;
+  /** The stored record was made before its loads were counted. */
+  lacksLoads: boolean;
 };
 
 type NocturnePublishOutcome =
@@ -638,6 +666,7 @@ export type NocturnePublishedRecord = Omit<
   tasks: NocturneMinedTask[];
   problems: NocturneMinedProblem[];
   friction: number;
+  loads?: Wire.PieceLoads | null;
   /** Of each prompt the Miner reviewed. */
   promptHashes: NocturnePromptHash[];
   /** The pre-Miner triage of the review, when one ran. */
@@ -872,6 +901,7 @@ async function findRecord(
       problems: table.problems,
       entryIdFloor: table.entryIdFloor,
       promptHashes: table.promptHashes,
+      loads: table.loads,
     })
     .from(table)
     .where(

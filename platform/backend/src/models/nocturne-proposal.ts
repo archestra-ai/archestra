@@ -6,7 +6,7 @@ import {
   NocturneProposalBodySchema,
   type NocturneScope,
 } from "@archestra/shared/nocturne";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import db, { schema } from "@/database";
 import type { NocturnePieceSnapshot } from "@/types/nocturne";
@@ -20,6 +20,24 @@ import {
   proposalPieces,
   qualified,
 } from "./nocturne-visibility";
+
+type ProposalRow = typeof schema.nocturneProposalsTable.$inferSelect;
+type LabelRow = typeof schema.nocturneLabelsTable.$inferSelect;
+type ApplyRow = typeof schema.nocturneAppliesTable.$inferSelect;
+
+/** A proposal with what people decided on it. */
+export type NocturneDecidedProposal = Pick<
+  ProposalRow,
+  "id" | "runId" | "createdAt"
+> & {
+  insightIds: string[];
+  change: Pick<
+    ProposalRow,
+    "changeKind" | "scope" | "repo" | "target" | "body" | "citations"
+  >;
+  rating: Pick<LabelRow, "label" | "feedback"> | null;
+  apply: Pick<ApplyRow, "state" | "sink" | "ref"> | null;
+};
 
 class NocturneProposalModel {
   /**
@@ -137,6 +155,49 @@ class NocturneProposalModel {
       .select({ id: table.id, ...storedColumns() })
       .from(table)
       .where(inArray(table.id, ids))
+      .orderBy(asc(table.createdAt), asc(table.id));
+  }
+
+  /**
+   * The proposals people rated or applied, or of `ids` those they did,
+   * whoever may see them (`findIdentities`).
+   */
+  static async findDecided(
+    organizationId: string,
+    ids?: string[],
+  ): Promise<NocturneDecidedProposal[]> {
+    if (ids?.length === 0) return [];
+    const table = schema.nocturneProposalsTable;
+    const labels = schema.nocturneLabelsTable;
+    const applies = schema.nocturneAppliesTable;
+    const { insightIds } = identityColumns();
+    return db
+      .select({
+        id: table.id,
+        runId: table.runId,
+        createdAt: table.createdAt,
+        insightIds,
+        change: storedColumns(),
+        rating: { label: labels.label, feedback: labels.feedback },
+        apply: { state: applies.state, sink: applies.sink, ref: applies.ref },
+      })
+      .from(table)
+      .leftJoin(
+        labels,
+        and(
+          eq(labels.organizationId, table.organizationId),
+          eq(labels.targetType, "proposal"),
+          eq(labels.targetId, table.id),
+        ),
+      )
+      .leftJoin(applies, eq(applies.proposalId, table.id))
+      .where(
+        and(
+          eq(table.organizationId, organizationId),
+          ids ? inArray(table.id, ids) : undefined,
+          or(isNotNull(labels.id), isNotNull(applies.id)),
+        ),
+      )
       .orderBy(asc(table.createdAt), asc(table.id));
   }
 

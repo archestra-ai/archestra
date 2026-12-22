@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::fit::estimate_tokens;
 use crate::repo::CanonicalRepo;
 use crate::sink::{
     Checkout, Grounding, Package, RepoPath, TargetRef, doc_lines, follow_links, grounding_key,
@@ -94,6 +95,8 @@ pub struct CheckoutIndex {
     pub docs: Vec<RepoPath>,
     /// `git grep` globs of the files whose strings are no facts, for the host to exclude.
     pub not_facts: Vec<String>,
+    /// The rule files and skills, each with its estimated tokens.
+    pub guidance: BTreeMap<RepoPath, u32>,
 }
 
 /// One grounding value the host looks up: `pattern` is the POSIX ERE (`git grep -E`) of the
@@ -177,7 +180,13 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
         .filter(|(p, _)| rule_files.contains(**p) || skills.contains(**p))
         .map(|(p, text)| ((*p).clone(), doc_lines(text).map(|(n, _)| n).collect()))
         .collect();
+    let guidance = texts
+        .iter()
+        .filter(|(p, _)| rule_files.contains(**p) || skills.contains(**p))
+        .map(|(p, text)| ((*p).clone(), estimate_tokens(text)))
+        .collect();
     CheckoutIndex {
+        guidance,
         checkout: Checkout {
             repo,
             files,

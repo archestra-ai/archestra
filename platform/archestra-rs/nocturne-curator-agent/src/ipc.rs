@@ -169,6 +169,7 @@ pub struct CuratorOutput {
 #[serde(rename_all = "camelCase")]
 pub struct ChatTurnRequest {
     pub token: BearerToken,
+    pub lane: AgentLane,
     pub purpose: TurnPurpose,
     /// Where the turn's prompt-cache breakpoints go, as nitpicker chose them for this request.
     #[cfg_attr(feature = "ts", ts(type = r#""none" | "system" | "system_and_last""#))]
@@ -177,6 +178,33 @@ pub struct ChatTurnRequest {
     pub tools: Vec<WireTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<WireToolChoice>,
+}
+
+/// One conversation of the scope's run: the agent's own (`main`), or a subagent's, named after the
+/// one that spawned it (`main.2` is its second). Turns of a conversation come one after another,
+/// those of several at once.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(transparent)]
+pub struct AgentLane(String);
+
+impl AgentLane {
+    pub fn main() -> Self {
+        Self("main".to_owned())
+    }
+
+    pub fn is_main(&self) -> bool {
+        self.0 == "main"
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The lane of its `nth` subagent, from 1.
+    pub fn child(&self, nth: usize) -> Self {
+        Self(format!("{}.{nth}", self.0))
+    }
 }
 
 /// What a model turn is for. A failed compaction turn does not end the run: the agent goes on
@@ -282,6 +310,8 @@ pub struct HostToolRequest<A> {
     pub token: BearerToken,
     pub host_tool: HostToolName,
     pub args: A,
+    /// The conversation whose latest turn made the call.
+    pub lane: AgentLane,
     /// The model's id for the call; the host keys its receipts on it.
     pub tool_call_id: String,
 }
@@ -416,6 +446,7 @@ mod tests {
     fn a_turn_frame_carries_its_cache_breakpoints() {
         let frame = json!({
             "token": "t",
+            "lane": "main",
             "purpose": "agent",
             "cache": "system_and_last",
             "messages": [{"role": "user", "content": "brief"}],

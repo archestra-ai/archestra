@@ -109,6 +109,7 @@ const NocturneTrajectoryModel = {
   async appendTurn(params: {
     trajectoryId: string;
     ordinal: number;
+    lane: string;
     purpose: NocturneCuratorTurnPurpose;
     input: NocturneCuratorTurnInput | null;
     output: NocturneCuratorTurnOutput;
@@ -215,6 +216,7 @@ const NocturneTrajectoryModel = {
           .select({
             id: turns.id,
             ordinal: turns.ordinal,
+            lane: turns.lane,
             purpose: turns.purpose,
             input: turns.input,
             output: turns.output,

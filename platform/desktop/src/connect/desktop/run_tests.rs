@@ -1086,7 +1086,7 @@ fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
         said.contains(&format!(
             "{PROFILE_ID}.json (for https://archestra.example.com)"
         )) && said.contains("An installer of Archestra")
-            && said.contains("take deploymentMode out of"),
+            && said.contains("set deploymentMode back to its value in"),
         "{said}"
     );
     assert!(!said.contains(INSTALLER) && !said.contains(PASSED_ON));
@@ -1144,7 +1144,7 @@ fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
         "{said}"
     );
     // The profile that Desktop has on is not that installer's.
-    assert!(!said.contains("take deploymentMode out of"), "{said}");
+    assert!(!said.contains("set deploymentMode back"), "{said}");
 }
 
 /// The hosts of a deployment are those of its own places, with the gateway
@@ -1219,6 +1219,30 @@ fn a_connect_tells_of_the_profile_from_before_an_installer() {
     // An installer that ran over a setup of Archestra's.
     let run = connect(PROFILE_ID);
     assert!(!run.progress.text().contains("used the profile"));
+
+    // With the LLM proxy too, each later connect finds the setup's own
+    // profile, and has nothing to tell.
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.installers_setup(PROFILE_ID);
+    run.write(
+        &format!("configLibrary/{MINE}.json"),
+        &json!({ "inferenceProvider": "bedrock" }),
+    );
+    run.write(
+        "configLibrary/_meta.json.before-archestra",
+        &json!({ "appliedId": MINE, "entries": [{ "id": MINE, "name": "Mine" }] }),
+    );
+    for _ in 0..3 {
+        run.connect_taking_over(&plan("all-macos"))
+            .expect("connect");
+    }
+    let said = run.progress.text();
+    assert_eq!(said.matches("used the profile").count(), 1, "{said}");
 }
 
 /// With only some parts going, the receipt gets no entry for what an

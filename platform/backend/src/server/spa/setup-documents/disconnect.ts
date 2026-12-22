@@ -519,7 +519,9 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - Delete the setup's profiles in configLibrary, and the copies, that step 1 found. Leave
   every other file there.
 - In configLibrary/_meta.json, remove the entry of each profile you deleted, and remove
-  appliedId if it is the id of one. A copy alone changes nothing here.
+  appliedId if it is the id of one. A copy alone changes nothing here. If there is no file
+  configLibrary/${CLAUDE_DESKTOP_PROFILE_ID}.json, a run before this one can have
+  stopped halfway: remove the entry and appliedId with that id too.
 - Only if you removed appliedId: in claude_desktop_config.json, set deploymentMode to its
   value in claude_desktop_config.json.before-archestra, or remove the key if the backup has
   none or does not exist.

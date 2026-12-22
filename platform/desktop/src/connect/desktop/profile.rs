@@ -395,7 +395,8 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
             format!("{} ({of})", file.display())
         })
         .collect();
-    // Without its profile, that mode would leave Desktop with nothing.
+    // Without its profile, that mode would leave Desktop with nothing. The
+    // person can have been in it before the installer, on their own profile.
     let config = library.parent().map(|dir| dir.join(APP_CONFIG));
     let mode = config
         .filter(|config| {
@@ -404,7 +405,12 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
                     document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
                 })
         })
-        .map(|config| format!(", and take {MODE} out of {}", config.display()))
+        .map(|config| {
+            let config = config.display();
+            format!(
+                ", and in {config} set {MODE} back to its value in {config}{BACKUP}, or take it out if there is none"
+            )
+        })
         .unwrap_or_default();
     Some(format!(
         "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. If you do not use it any more, quit Claude Desktop, delete what is listed here, take the same ids out of {}{mode}.",

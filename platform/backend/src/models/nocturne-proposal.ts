@@ -9,7 +9,7 @@ import {
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import db, { schema } from "@/database";
-import type { NocturnePieceSnapshot } from "@/types/nocturne";
+import type { NocturnePieceRef, NocturnePieceSnapshot } from "@/types/nocturne";
 import {
   type NocturneOwnerFilter,
   type NocturneViewer,
@@ -199,6 +199,22 @@ class NocturneProposalModel {
         ),
       )
       .orderBy(asc(table.createdAt), asc(table.id));
+  }
+
+  /** The pieces the live citations of each of these proposals name, by its id. */
+  static async findPieces(
+    organizationId: string,
+    ids: string[],
+  ): Promise<Map<string, NocturnePieceRef[]>> {
+    if (ids.length === 0) return new Map();
+    const table = schema.nocturneProposalsTable;
+    const rows = await db
+      .select({ id: table.id, pieces: proposalPieces() })
+      .from(table)
+      .where(
+        and(eq(table.organizationId, organizationId), inArray(table.id, ids)),
+      );
+    return new Map(rows.map(({ id, pieces }) => [id, pieces]));
   }
 
   /** The proposal, when it is of the viewer's organization. */

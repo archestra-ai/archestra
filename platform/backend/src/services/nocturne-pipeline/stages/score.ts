@@ -85,13 +85,18 @@ type Scoring = {
 };
 
 /**
- * The proposals the scope routed, keyed by the scope and the call that
+ * The proposals the scope routed, keyed by the scope, and the turn and call that
  * submitted it: the key the core publishes its score by.
  */
 function routedProposals({ key, receipts }: ScopeProgress) {
   return receipts.flatMap((receipt) =>
     receipt.tool === "submit_proposal" && receipt.routed
-      ? [{ key: `${key}:${receipt.callId}`, routed: receipt.routed }]
+      ? [
+          {
+            key: `${key}:${receipt.turn}:${receipt.callId}`,
+            routed: receipt.routed,
+          },
+        ]
       : [],
   );
 }

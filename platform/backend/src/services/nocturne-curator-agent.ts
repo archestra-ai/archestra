@@ -316,7 +316,13 @@ export async function startCuratorRelay(params: {
   // sent them. Keyed by content, since compaction drops earlier answers from
   // the conversation. They never leave the host; an agent started again
   // rebuilds them turn by turn from the store.
-  const providerTurns = new Map<string, ProviderTurn>();
+  // By lane: two agents may give the same answer from different reasoning.
+  const providerTurns = new Map<Wire.AgentLane, Map<string, ProviderTurn>>();
+  const answersOf = (lane: Wire.AgentLane) => {
+    const answers = providerTurns.get(lane) ?? new Map<string, ProviderTurn>();
+    providerTurns.set(lane, answers);
+    return answers;
+  };
 
   const failAt = (
     reason: CuratorRunFailure,
@@ -394,7 +400,7 @@ export async function startCuratorRelay(params: {
     const survivable = compaction || request.lane !== MAIN_LANE;
     const failedReply = compaction ? COMPACTION_FAILED : SUBAGENT_FAILED;
     const answer = (turn: CuratorTurnRecord) => {
-      providerTurns.set(answerKey(turn), turn.providerTurn);
+      answersOf(request.lane).set(answerKey(turn), turn.providerTurn);
       if (!compaction) lastTurns.set(request.lane, ordinal);
       answered++;
       asking.delete(ordinal);
@@ -450,7 +456,7 @@ export async function startCuratorRelay(params: {
     try {
       turn = await relayChatTurn(
         request,
-        providerTurns,
+        answersOf(request.lane),
         params.chat,
         params.abortSignal,
       );
@@ -465,6 +471,9 @@ export async function startCuratorRelay(params: {
         return errorReply("the turn was not kept");
       }
       if (error instanceof ProtocolError) {
+        if (request.lane !== MAIN_LANE) {
+          return survived({ kind: "failed", reason: "model_failed" });
+        }
         fail({ kind: "protocol", detail: error.message });
         return errorReply(error.message);
       }

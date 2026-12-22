@@ -47,6 +47,9 @@ pub enum RelayError {
     Host(String),
     #[error("cannot relay the conversation: {0}")]
     Unsupported(String),
+    /// Another agent's identical call at the same moment took this one's id.
+    #[error("the call to {0} was not made; make it again")]
+    Taken(String),
 }
 
 /// Why the agent stopped before finishing cleanly.
@@ -211,6 +214,12 @@ impl HostLink {
         lock(&self.stop).get_or_insert(StopReason::FinishLoop(message));
     }
 
+    /// An agent program that makes its own model calls shows only its tool calls: each is a turn.
+    #[cfg_attr(not(feature = "claude"), allow(dead_code))]
+    pub(crate) fn count_turn(&self) {
+        self.agent_turns.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// A host tool's call an agent program made itself, which no relayed turn named: its id for
     /// [`Self::call_host_tool`] to find.
     #[cfg_attr(not(feature = "claude"), allow(dead_code))]
@@ -279,9 +288,9 @@ impl HostLink {
         raw_arguments: &JsonObject,
         args: A,
     ) -> Result<R, RelayError> {
-        let call = self.take_call(tool_name, raw_arguments).ok_or_else(|| {
-            RelayError::Unsupported(format!("no pending model call to {tool_name}"))
-        })?;
+        let call = self
+            .take_call(tool_name, raw_arguments)
+            .ok_or_else(|| RelayError::Taken(tool_name.to_owned()))?;
         let request = HostToolRequest {
             token: self.token.clone(),
             host_tool,

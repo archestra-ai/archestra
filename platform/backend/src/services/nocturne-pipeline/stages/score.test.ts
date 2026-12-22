@@ -136,7 +136,7 @@ async function score(run: RunContext, state: CuratorStage): Promise<void> {
 
 /** The key a score of the proposal submitted by call `callId` is kept under. */
 function keyOf(callId: string): string {
-  return `${SCOPE}:${callId}`;
+  return `${SCOPE}:0:${callId}`;
 }
 
 /** A routed rule of weight 0.5 for `AGENTS.md` (or `path`), resting on insight `i1`. */
@@ -176,12 +176,12 @@ function curatorStage(
 ): CuratorStage {
   const scope = {
     key: SCOPE,
-    receipts: proposals.map((proposal, turn) => ({
+    receipts: proposals.map((proposal, i) => ({
       tool: "submit_proposal" as const,
-      turn,
+      turn: 0,
       // The call's id is the fingerprint here, to name a score by it.
       callId: proposal.fingerprint,
-      result: { status: "accepted" as const, proposal_ref: `ref-${turn}` },
+      result: { status: "accepted" as const, proposal_ref: `ref-${i}` },
       routed: proposal,
       ledger: null,
     })),

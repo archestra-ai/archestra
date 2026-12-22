@@ -337,6 +337,7 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     await this.logging((trajectoryId) =>
       NocturneTrajectoryModel.appendHostResult({
         trajectoryId,
+        ordinal: call.turn,
         hostResult: {
           callId: call.toolCallId,
           tool:

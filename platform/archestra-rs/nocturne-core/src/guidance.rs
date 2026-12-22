@@ -103,7 +103,7 @@ pub fn guidance(request: &GuidanceRequest) -> Guidance {
     let mut card = format!(
         "# Guidance files of the repository, by tokens x sessions that loaded them\n\n\
          Counted from tool calls over {} session pieces, {troubled} of them with a problem. A nested rule file counts as loaded when the piece worked under its folder.\n\n\
-         | file | tokens | loaded | loaded in pieces with a problem | problems blamed on it |\n|---|---|---|---|---|\n",
+         | file | tokens | loaded | loaded in pieces with a problem | pieces with a problem blamed on it |\n|---|---|---|---|---|\n",
         seen.len(),
     );
     for (path, tokens, n) in rows {

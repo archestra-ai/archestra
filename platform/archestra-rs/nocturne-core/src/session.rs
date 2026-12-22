@@ -245,7 +245,9 @@ impl Event {
             }
             _ => return None,
         };
-        (!name.is_empty()).then_some(name)
+        // `/Users/ann/notes.md` opens a prompt too; a skill of a folder is `folder:name`.
+        let is_path = name.contains('/') && !name.contains(':');
+        (!name.is_empty() && !is_path).then_some(name)
     }
 }
 
@@ -256,6 +258,8 @@ fn paths_in(call: &Event) -> Vec<String> {
         "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => vec![call.text.clone()],
         "Bash" => {
             let mut before = "";
+            // Where a `cd` of the command went: its later paths are taken from there.
+            let mut base = String::new();
             let mut paths = Vec::new();
             for word in (call.text)
                 .split(|c: char| c.is_whitespace() || "'\"`;|&()<>=".contains(c))
@@ -265,8 +269,11 @@ fn paths_in(call: &Event) -> Vec<String> {
                     && !word.contains("://")
                     && !word.contains(['$', '*', '{', '~']);
                 match before {
-                    "cd" if is_path => paths.push(format!("{word}/")),
-                    _ if is_path && word.contains('/') => paths.push(word.to_owned()),
+                    "cd" if is_path => {
+                        base = format!("{}/", from(&base, word));
+                        paths.push(base.clone());
+                    }
+                    _ if is_path && word.contains('/') => paths.push(from(&base, word)),
                     _ => {}
                 }
                 before = word;
@@ -274,6 +281,14 @@ fn paths_in(call: &Event) -> Vec<String> {
             paths
         }
         _ => Vec::new(),
+    }
+}
+
+/// `path` as a command that went to `base` names it.
+fn from(base: &str, path: &str) -> String {
+    match path.starts_with('/') {
+        true => path.to_owned(),
+        false => format!("{base}{path}"),
     }
 }
 
@@ -934,6 +949,7 @@ mod tests {
             cwd: "/Users/ann/dev/app/platform".into(),
             events: vec![
                 event(Role::User, "/release 1.2", ""),
+                event(Role::User, "/Users/ann/notes.md says why", ""),
                 call("Skill", "ops:deploy"),
                 call("Read", "/Users/ann/dev/app/.agents/skills/review/SKILL.md"),
                 call("Edit", "/Users/ann/dev/app/platform/web/src/a.ts"),
@@ -941,6 +957,7 @@ mod tests {
                     "Bash",
                     "cd ../docs/pages && cat 'x.md' | tee /tmp/out/x https://a.b/c",
                 ),
+                call("Bash", "cd web && cat lib/b.ts"),
                 call("Read", "/etc/ssl/cert.pem"),
                 event(Role::Error, "/Users/ann/dev/app/hidden/x", ""),
             ],
@@ -954,6 +971,8 @@ mod tests {
                 "~/dev/app/.agents/skills/review",
                 "~/dev/app/docs/pages",
                 "~/dev/app/platform",
+                "~/dev/app/platform/web",
+                "~/dev/app/platform/web/lib",
                 "~/dev/app/platform/web/src",
             ]
         );

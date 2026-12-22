@@ -364,6 +364,7 @@ describe("NocturneTrajectoryModel", () => {
     const answer = (callId: string) =>
       NocturneTrajectoryModel.appendHostResult({
         trajectoryId: id,
+        ordinal: 1,
         hostResult: {
           callId,
           tool: "submit_proposal",

@@ -76,7 +76,7 @@ export async function standingHistory(
 ): Promise<DecidedProposal[]> {
   const pinned = scope.history ?? [];
   const ids = pinned.map((item) => item.proposalId);
-  const now = await basisOf(organizationId, ids);
+  const now = await NocturneProposalModel.findPieces(organizationId, ids);
   const rated = ratings
     ? new Map(
         (await NocturneProposalModel.findDecided(organizationId, ids)).map(
@@ -85,7 +85,7 @@ export async function standingHistory(
       )
     : null;
   return pinned.filter(({ proposalId, pieces, rating }) => {
-    const standing = new Set(now.get(proposalId)?.pieces);
+    const standing = new Set(now.get(proposalId)?.map(nocturnePieceId));
     if (!pieces.length || !pieces.every((piece) => standing.has(piece))) {
       return false;
     }

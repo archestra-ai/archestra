@@ -125,6 +125,7 @@ impl McpTools {
         };
         let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         let id = format!("mcp_{n}");
+        self.link.count_turn();
         if HOST_TOOLS.contains(&name) {
             self.link.expect_call(name, &arguments, id.clone());
         }
@@ -303,7 +304,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failure_is_a_result_the_model_reads() {
+    async fn a_call_counts_as_a_turn_and_a_failure_is_a_result_the_model_reads() {
         let server = server();
         let ok = server
             .answer(&rpc(
@@ -328,6 +329,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(unknown["result"]["isError"], true);
+        assert_eq!(server.link.agent_turns(), 2);
     }
 
     #[tokio::test]

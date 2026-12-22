@@ -71,6 +71,9 @@ fn archestra_endpoint() -> Option<ArchestraEndpoint> {
 const ARCHESTRA_ANNOTATOR_URL_ENV: &str = "APPA_ARCHESTRA_ANNOTATOR_URL";
 const BRIDGE_TOKEN_ENV: &str = "APPA_ARCHESTRA_BRIDGE_TOKEN";
 
+/// Where the host serves every battery's scripts, under the same bearer.
+pub(crate) const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
+
 /// Compile a hosted document, resolving every `token_env` it names through `lookup`.
 pub(crate) fn compile(
     content: &str,
@@ -94,7 +97,6 @@ pub(crate) fn compile(
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-const HELPERS_URL_ENV: &str = "APPA_ARCHESTRA_HELPERS_URL";
 const WORKSPACE_ENTRY: &str = "batteries/google-workspace/appa.toml";
 const DRIVE_ACCOUNT: &str = "google-workspace.drive-account";
 
@@ -732,8 +734,15 @@ pub(crate) fn refuse_url_externals(document: &toml::Table) -> Result<(), String>
 
 pub(crate) fn refuse_host_variables(document: &toml::Table) -> Result<(), String> {
     for (section, name, binding) in external_bindings(document) {
-        if let Some(toml::Value::String(var)) = binding.get("token_env")
-            && var.starts_with(HOST_VARIABLE_PREFIX)
+        let named = match binding.get("token_env") {
+            Some(toml::Value::Array(vars)) => vars.as_slice(),
+            Some(var) => std::slice::from_ref(var),
+            None => &[],
+        };
+        if named
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .any(|var| var.starts_with(HOST_VARIABLE_PREFIX))
         {
             return Err(format!(
                 "externals.{section}.{name:?}: token_env may not name a {HOST_VARIABLE_PREFIX} variable, which the host keeps for itself"

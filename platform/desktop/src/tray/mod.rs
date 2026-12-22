@@ -512,22 +512,38 @@ fn list_among_the_apps(home: &Path) {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const AGENT_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What the agent found at the Archestra at `base_url`, as the menu takes
-/// it. `None`: no agent answers the local API, or one whose look the menu
-/// cannot take: its watch does not turn (what it found is old), or its ask
-/// for the proposals got no answer. `Some(None)`: one answers, and found
-/// nothing there yet (it starts, or the context changed just now).
+/// What the agent found at an Archestra, as a check.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-fn from_agent(home: &Path, base_url: &str) -> Option<Option<snapshot::Check>> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    check: snapshot::Check,
+    /// The regular answer ([`crate::agent::watch::Observation::is_whole`]):
+    /// the menu takes the check as it is. For any other one (no answer, no
+    /// manifest, no answer to the ask for the proposals) the tray icon
+    /// asks Archestra itself: it may reach what the agent does not, and
+    /// its own check knows what to make of an answer with no manifest.
+    whole: bool,
+}
+
+/// What the agent found at the Archestra at `base_url`. `None`: no agent
+/// answers the local API, or its watch does not turn (what it found is
+/// old). `Some(None)`: one answers, and found nothing there yet (it
+/// starts, or the context changed just now).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn from_agent(home: &Path, base_url: &str) -> Option<Option<Found>> {
     let state = crate::agent::api::state(home).filter(|state| !state.is_stale())?;
     let origin = crate::connect::remote::origin_of(base_url);
-    let Some(observation) = state
-        .observation
-        .filter(|observation| crate::connect::remote::origin_of(&observation.base_url) == origin)
-    else {
-        return Some(None);
-    };
-    (!observation.proposals_failed).then(|| Some(snapshot::check_of(home, &observation)))
+    Some(
+        state
+            .observation
+            .filter(|observation| {
+                crate::connect::remote::origin_of(&observation.base_url) == origin
+            })
+            .map(|observation| Found {
+                check: snapshot::check_of(home, &observation),
+                whole: observation.is_whole(),
+            }),
+    )
 }
 
 /// How long the tray icon waits for an agent that answers to find the
@@ -545,21 +561,23 @@ struct Looked {
     check: Option<snapshot::Check>,
     /// What the agent had found then ([`from_agent`]). The wait for the
     /// next check ends when the agent found something else.
-    agent: Option<Option<snapshot::Check>>,
+    agent: Option<Option<Found>>,
     /// The wait until the next check ([`snapshot::check_wait`]).
     wait: std::time::Duration,
 }
 
 /// What the tray icon knows of the Archestra at `base_url`. The agent asks
 /// Archestra ([`crate::agent::watch`]), and the tray icon reads what it
-/// found from the local API. The tray icon asks Archestra itself:
+/// found from the local API. It takes the regular answer as it is
+/// ([`Found::whole`]), and keeps what the Archestra offers in its context,
+/// as its own check does. The tray icon asks Archestra itself:
 ///
 /// - where no agent answers (none runs yet, or one of an older program),
-///   what it found is old, or its ask for the proposals got no answer (it
-///   may not have the device key that this session has);
-/// - when the agent says that Archestra does not answer: the agent may not
-///   reach it where this session does (a proxy that only the session
-///   knows);
+///   or what it found is old;
+/// - when the agent found anything else than the regular answer: the agent
+///   may not reach Archestra, or not have the device key, where this
+///   session does (a proxy or a credential store that only the session
+///   has);
 /// - after it was `woken` (a run ended, a sign-in, a switch of the
 ///   context): what the agent found is from before that. The agent was
 ///   asked to ask again too ([`wait_for_the_next_check`]);
@@ -590,24 +608,25 @@ fn look_with(
         };
     };
     let mut agent = from_agent(home, base_url);
-    let check = match &agent {
-        _ if woken => own_check(home, base_url),
-        Some(Some(found)) if found.reachable => found.clone(),
-        Some(Some(_)) | None => own_check(home, base_url),
-        Some(None) => {
-            crate::agent::api::ask_again(home);
-            let found = crate::bridge::wait::wait_until(first_look, AGENT_FIRST_LOOK_EVERY, || {
-                Ok::<_, std::convert::Infallible>(from_agent(home, base_url).flatten())
-            })
-            .ok()
-            .flatten();
-            if found.is_some() {
-                agent = Some(found.clone());
-            }
-            found
-                .filter(|found| found.reachable)
-                .unwrap_or_else(|| own_check(home, base_url))
+    if !woken && agent == Some(None) {
+        // The agent found nothing there yet: it asks now, and the tray
+        // icon waits a moment for it.
+        crate::agent::api::ask_again(home);
+        let found = crate::bridge::wait::wait_until(first_look, AGENT_FIRST_LOOK_EVERY, || {
+            Ok::<_, std::convert::Infallible>(from_agent(home, base_url).flatten())
+        })
+        .ok()
+        .flatten();
+        if found.is_some() {
+            agent = Some(found);
         }
+    }
+    let check = match agent.as_ref().and_then(Option::as_ref) {
+        Some(found) if !woken && found.whole => {
+            snapshot::keep_offer(home, &found.check);
+            found.check.clone()
+        }
+        _ => own_check(home, base_url),
     };
     Looked {
         wait: snapshot::check_wait(Some(&check), fastrand::f64()),
@@ -934,10 +953,11 @@ impl io::Write for LazyLog {
 mod tests {
     use super::*;
 
-    /// With an agent that answers, the tray icon takes what the agent found
-    /// at the current Archestra and asks no Archestra itself. It asks
-    /// itself when the agent found nothing in the moment it waits, says
-    /// that Archestra does not answer, found it long ago, or after a wake.
+    /// With an agent that answers, the tray icon takes the regular answer
+    /// that the agent found at the current Archestra, keeps what it offers,
+    /// and asks no Archestra itself. It asks itself for any other answer,
+    /// when the agent found nothing in the moment it waits or found it
+    /// long ago, and after a wake.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_tray_reads_what_the_agent_found() {
@@ -948,6 +968,9 @@ mod tests {
         let watch = std::sync::Arc::new(Watch::default());
         crate::agent::api::serve(home, std::sync::Arc::clone(&watch)).expect("serve");
         let base_url = "http://127.0.0.1:9";
+        let mut contexts = crate::contexts::Contexts::empty();
+        contexts.add(base_url, Some("local"));
+        crate::contexts::save(home, &contexts).expect("contexts");
         let found = |base_url: &str| Observation {
             reachable: true,
             apps: Some(vec![ObservedApp {
@@ -976,7 +999,15 @@ mod tests {
                 .as_ref()
                 .is_some_and(|check| check.offered.as_deref() == Some(&[][..]))
         };
+        let kept_offer = || {
+            crate::contexts::load(home)
+                .ready()
+                .expect("contexts")
+                .by_address(base_url)
+                .and_then(|context| context.offer().cloned())
+        };
         let moment = Duration::from_millis(100);
+        assert_eq!(kept_offer(), None);
         watch.keep(found(base_url));
         let looked = look_with(home, Some(base_url), false, moment, own);
         let check = looked.check.clone().expect("what the agent found");
@@ -985,7 +1016,12 @@ mod tests {
             check.offered.as_deref(),
             Some(&["claude-code".to_owned()][..])
         );
-        assert_eq!(looked.agent, Some(Some(check)));
+        assert_eq!(
+            kept_offer().map(|offer| offer.apps),
+            Some(vec!["claude-code".to_owned()]),
+            "the context keeps what the Archestra offers"
+        );
+        assert_eq!(looked.agent, Some(Some(Found { check, whole: true })));
         assert!(
             looked.wait >= Duration::from_secs(45),
             "the checks keep their minute: {:?}",
@@ -1018,25 +1054,38 @@ mod tests {
         assert!(own_ask(&looked), "from its own ask");
         assert_eq!(looked.agent, Some(None));
 
-        // The agent says that Archestra does not answer: it may be the
-        // agent that cannot reach it, so the tray icon asks itself.
-        watch.keep(Observation::unreachable(base_url));
-        let looked = look_with(home, Some(base_url), false, moment, own);
-        assert!(own_ask(&looked));
+        // Any other answer than the regular one: it may be the agent that
+        // cannot reach Archestra, or has no device key, so the tray icon
+        // asks itself.
+        for other in [
+            Observation::unreachable(base_url),
+            Observation {
+                apps: None,
+                ..found(base_url)
+            },
+            Observation {
+                before_the_program: true,
+                apps: None,
+                ..found(base_url)
+            },
+            Observation {
+                proposals_failed: true,
+                ..found(base_url)
+            },
+        ] {
+            watch.keep(other);
+            let looked = look_with(home, Some(base_url), false, moment, own);
+            assert!(own_ask(&looked));
+            assert!(
+                looked
+                    .agent
+                    .is_some_and(|agent| agent.is_some_and(|found| !found.whole))
+            );
+        }
 
         // What the agent found long ago: its watch does not turn, and the
         // tray icon asks itself.
         watch.keep_from(found(base_url), Duration::from_secs(600));
-        let looked = look_with(home, Some(base_url), false, moment, own);
-        assert!(own_ask(&looked));
-        assert_eq!(looked.agent, None, "as no agent");
-
-        // The agent reached Archestra, and its ask for the proposals got no
-        // answer: the tray icon asks itself, with the proposals.
-        watch.keep(Observation {
-            proposals_failed: true,
-            ..found(base_url)
-        });
         let looked = look_with(home, Some(base_url), false, moment, own);
         assert!(own_ask(&looked));
         assert_eq!(looked.agent, None, "as no agent");

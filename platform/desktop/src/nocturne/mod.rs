@@ -156,6 +156,9 @@ const WATCH_PAUSE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How often a process that waits for the lock of the watch tries again.
 const WATCH_LOCK_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long the agent waits for the credential store of the system to give
+/// the device key, before each poll.
+const KEY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The lock of the watch: the one process that waits for the proposals of
 /// this computer holds it for as long as it does, so that one process
@@ -195,12 +198,12 @@ impl WatchLock {
 /// never writes a change twice.
 ///
 /// It polls only while it holds the lock of the watch, and ends as soon as
-/// an agent with the local API sees Archestra
-/// ([`crate::agent::api::sees_archestra`]): that agent waits for the
-/// proposals itself, after this watch let go of the lock. An agent that
-/// cannot (behind a proxy that only the session of the tray icon knows, or
-/// with no device key from the credential store) leaves them to this
-/// watch, and so does every agent
+/// an agent with the local API says that it waits for the proposals
+/// ([`crate::agent::api::takes_the_proposals`]): that agent takes the lock
+/// after this watch let go of it. An agent that cannot (behind a proxy
+/// that only the session of the tray icon knows, or with no device key
+/// from the credential store) leaves them to this watch, and so does every
+/// agent
 /// while a tray icon from before the local API runs: the watch of that
 /// tray icon, which is this one after an update, does not end for it.
 fn watch(home: &Path) -> ! {
@@ -221,7 +224,9 @@ fn watch(home: &Path) -> ! {
         // Not next to a tray icon from before the local API: the agent
         // leaves the proposals to the watch of that one, and it starts
         // this watch from the program that is installed now.
-        if crate::agent::api::sees_archestra(home) && !crate::tray::watches_nocturne_itself(home) {
+        if crate::agent::api::takes_the_proposals(home)
+            && !crate::tray::watches_nocturne_itself(home)
+        {
             tracing::info!("the agent waits for Nocturne proposals: this watch ends");
             std::process::exit(0);
         }
@@ -249,20 +254,37 @@ fn watch(home: &Path) -> ! {
     }
 }
 
+/// What the watch of the agent takes from the agent, and tells it.
+pub(crate) struct AgentWatch<Sees, Waits, Applied> {
+    /// The agent sees Archestra: its last look read the manifest and the
+    /// proposals, and is not old.
+    pub sees_archestra: Sees,
+    /// Tells the agent whether this watch waits for the proposals. The
+    /// agent says it in its local API, and the tray icon starts a watch of
+    /// its own while it does not.
+    pub waits: Waits,
+    /// Called after proposals came and were applied.
+    pub applied: Applied,
+}
+
 /// Starts what `archestra nocturne watch` does, as a part of the agent,
 /// which waits for the proposals of this computer for as long as it runs.
-/// `applied` is called after proposals came and were applied. `applies`
-/// counts an apply that is in work, for an update and the end of the agent
-/// to wait for, and stops new ones when the agent ends.
+/// `applies` counts an apply that is in work, for an update and the end of
+/// the agent to wait for, and stops new ones when the agent ends.
 ///
 /// On a thread and a runtime of its own: each poll reads the device key
 /// from the credential store of the system, which can wait for the person,
 /// and an apply writes files. Neither holds the other parts of the agent.
-pub(crate) fn watch_in_agent(
+pub(crate) fn watch_in_agent<Sees, Waits, Applied>(
     home: &Path,
     applies: Arc<Applies>,
-    applied: impl Fn() + Send + 'static,
-) -> std::io::Result<()> {
+    agent: AgentWatch<Sees, Waits, Applied>,
+) -> std::io::Result<()>
+where
+    Sees: Fn() -> bool + Send + 'static,
+    Waits: Fn(bool) + Send + 'static,
+    Applied: Fn() + Send + 'static,
+{
     let home = home.to_owned();
     std::thread::Builder::new()
         .name("agent-nocturne".to_owned())
@@ -271,7 +293,7 @@ pub(crate) fn watch_in_agent(
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(watch_for_the_agent(&home, &applies, applied)),
+                Ok(runtime) => runtime.block_on(watch_for_the_agent(&home, &applies, &agent)),
                 Err(error) => {
                     tracing::warn!(%error, "the agent cannot wait for Nocturne proposals")
                 }
@@ -282,44 +304,97 @@ pub(crate) fn watch_in_agent(
 
 /// The watch of the agent. It does not return.
 ///
-/// It polls only with the lock of the watch: a watch of the tray icon that
-/// still runs lets go of it when it sees that this agent reaches
-/// Archestra. The watch of a tray icon from before the local API takes no
-/// lock and does not end for an agent, so the agent leaves the proposals
-/// to it for as long as that tray icon runs: after an update it starts
-/// again from this program.
+/// It waits for the proposals only while it can: the agent sees Archestra,
+/// and the credential store gives the device key in time. It says so to
+/// the agent ([`AgentWatch::waits`]), so that a watch of the tray icon
+/// runs in its place while it cannot: that one may reach an Archestra, or
+/// a credential store, that the agent does not.
 ///
-/// It lets go of the lock for each pause (no signed-in context, or no
-/// answer of Archestra): a watch of the tray icon, which may reach an
-/// Archestra that the agent does not, takes it then. What it applied
-/// itself it keeps over the pauses, with what the file has.
-async fn watch_for_the_agent(home: &Path, applies: &Applies, applied: impl Fn()) {
+/// It polls only with the lock of the watch. A watch of the tray icon that
+/// still runs lets go of it when the agent says that it waits. The watch
+/// of a tray icon from before the local API takes no lock and does not end
+/// for an agent, so the agent leaves the proposals to it for as long as
+/// that tray icon runs: after an update it starts again from this program.
+///
+/// What it applied itself it keeps over its pauses, with what the file
+/// has.
+async fn watch_for_the_agent<Sees, Waits, Applied>(
+    home: &Path,
+    applies: &Applies,
+    agent: &AgentWatch<Sees, Waits, Applied>,
+) where
+    Sees: Fn() -> bool,
+    Waits: Fn(bool),
+    Applied: Fn(),
+{
     let mut handled = Handled::default();
+    let mut lock: Option<WatchLock> = None;
     loop {
-        let lock = loop {
-            if !crate::tray::watches_nocturne_itself(home) {
-                match WatchLock::try_acquire(home) {
-                    Ok(Some(lock)) => break lock,
-                    Ok(None) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "cannot take the lock of the watch of Nocturne")
-                    }
-                }
-            }
+        let can_wait = (agent.sees_archestra)()
+            && !crate::tray::watches_nocturne_itself(home)
+            && key_answers(home);
+        (agent.waits)(can_wait);
+        if !can_wait {
+            lock = None;
             tokio::time::sleep(WATCH_LOCK_RETRY).await;
-        };
-        // What the holder before this one applied is in the file.
-        handled.add_the_file(home);
-        loop {
-            match watch_once(home, &mut handled, Some(applies)).await {
-                Watched::Applied => applied(),
-                Watched::Nothing => {}
-                Watched::Pause => break,
-            }
+            continue;
         }
-        drop(lock);
-        tokio::time::sleep(WATCH_PAUSE).await;
+        if lock.is_none() {
+            lock = WatchLock::try_acquire(home).unwrap_or_else(|error| {
+                tracing::warn!(%error, "cannot take the lock of the watch of Nocturne");
+                None
+            });
+            if lock.is_none() {
+                // A watch of the tray icon holds it until it sees that the
+                // agent waits.
+                tokio::time::sleep(WATCH_LOCK_RETRY).await;
+                continue;
+            }
+            // What the holder before this one applied is in the file.
+            handled.add_the_file(home);
+        }
+        match watch_once(home, &mut handled, Some(applies)).await {
+            Watched::Applied => (agent.applied)(),
+            Watched::Nothing => {}
+            Watched::Pause => tokio::time::sleep(WATCH_PAUSE).await,
+        }
     }
+}
+
+/// A read of the device key is in work. One that the credential store
+/// holds keeps its thread: no second one starts beside it.
+static ASKS_KEY: AtomicBool = AtomicBool::new(false);
+
+/// The credential store of the system gives the device key of the current
+/// context within [`KEY_WAIT`]. A store that waits (for the person, or for
+/// a session that the agent is not in) holds a thread of its own, not the
+/// watch with its lock. With no context, or none that is signed in, there
+/// is no key to wait for.
+fn key_answers(home: &Path) -> bool {
+    let Some(context) = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.current().cloned())
+    else {
+        return true;
+    };
+    if ASKS_KEY.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let (answer, answered) = std::sync::mpsc::channel();
+    let home = home.to_owned();
+    let asked = std::thread::Builder::new()
+        .name("agent-nocturne-key".to_owned())
+        .spawn(move || {
+            let read = device::auth(&home, &context.base_url).is_ok();
+            ASKS_KEY.store(false, Ordering::SeqCst);
+            let _ = answer.send(read);
+        });
+    if asked.is_err() {
+        ASKS_KEY.store(false, Ordering::SeqCst);
+        return false;
+    }
+    answered.recv_timeout(KEY_WAIT).unwrap_or(false)
 }
 
 enum Watched {
@@ -938,29 +1013,43 @@ mod tests {
         assert!(again.is_some());
     }
 
-    /// The agent waits for no proposal while the watch of a tray icon
-    /// holds the lock.
+    /// The agent says that it waits for the proposals only while it sees
+    /// Archestra, and takes no lock beside a watch of the tray icon that
+    /// holds it.
     #[tokio::test]
-    async fn the_agent_waits_for_the_lock_of_the_watch() {
+    async fn the_agent_waits_for_the_proposals_only_while_it_can() {
+        use std::sync::atomic::AtomicBool;
+
         let home = tempfile::tempdir().expect("home");
+        let applies = Applies::default();
+        let sees = AtomicBool::new(false);
+        let waits = AtomicBool::new(true);
+        let agent = AgentWatch {
+            sees_archestra: || sees.load(Ordering::SeqCst),
+            waits: |can: bool| waits.store(can, Ordering::SeqCst),
+            applied: || {},
+        };
+        let run_for_a_moment = || async {
+            let ran = tokio::time::timeout(
+                std::time::Duration::from_millis(300),
+                watch_for_the_agent(home.path(), &applies, &agent),
+            )
+            .await;
+            assert!(ran.is_err(), "it does not return");
+        };
+
+        // The agent does not see Archestra: it says so, and takes no lock.
+        run_for_a_moment().await;
+        assert!(!waits.load(Ordering::SeqCst));
         let held = WatchLock::try_acquire(home.path())
             .expect("the lock")
-            .expect("free");
-        let applies = Applies::default();
-        // No context: with the lock the agent would look and pause; without
-        // it, it only tries the lock again.
-        let waited = tokio::time::timeout(
-            std::time::Duration::from_millis(300),
-            watch_for_the_agent(home.path(), &applies, || {}),
-        )
-        .await;
-        assert!(waited.is_err(), "it does not return");
-        assert!(
-            WatchLock::try_acquire(home.path())
-                .expect("the lock")
-                .is_none(),
-            "the agent took no lock beside the holder"
-        );
+            .expect("the agent left it free");
+
+        // It sees Archestra: it says that it waits, and the watch of the
+        // tray icon that holds the lock keeps it until it ends.
+        sees.store(true, Ordering::SeqCst);
+        run_for_a_moment().await;
+        assert!(waits.load(Ordering::SeqCst));
         drop(held);
     }
 

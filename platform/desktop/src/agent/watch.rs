@@ -43,9 +43,7 @@ pub struct Observation {
     #[serde(default)]
     pub apps: Option<Vec<ObservedApp>>,
     /// It answered with no manifest, as an Archestra from before the
-    /// command, and nothing that it offered before stands
-    /// ([`contexts::note_no_manifest`]): each app is set up on its Connect
-    /// page.
+    /// command does.
     #[serde(default)]
     pub before_the_program: bool,
     /// It offers the sign-in of `archestra login`.
@@ -58,8 +56,7 @@ pub struct Observation {
     /// This computer is signed in to it, and the ask for the proposals got
     /// no answer: Archestra did not give one, or the credential store of
     /// the system did not give the device key. `proposals` are those of
-    /// the look before, and the agent cannot wait for the proposals to
-    /// apply either: the tray icon asks and waits itself.
+    /// the look before, and the tray icon asks itself.
     #[serde(default)]
     pub proposals_failed: bool,
 }
@@ -85,6 +82,13 @@ pub struct ObservedProposal {
 }
 
 impl Observation {
+    /// The regular answer: the manifest of the Archestra was read, and the
+    /// ask for the proposals was answered. The tray icon takes it as it is;
+    /// for any other one it asks Archestra itself.
+    pub fn is_whole(&self) -> bool {
+        self.apps.is_some() && !self.proposals_failed
+    }
+
     /// An Archestra that did not answer.
     pub fn unreachable(base_url: &str) -> Self {
         Self {
@@ -108,7 +112,7 @@ impl Observation {
 /// no answer, the ones that it found at this Archestra stay, and the
 /// observation says so ([`Observation::proposals_failed`]).
 pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) -> Observation {
-    let mut observation = observe_manifest(home, base_url).await;
+    let mut observation = observe_manifest(base_url).await;
     if observation.apps.is_some() {
         match proposals_in_time(home, base_url).await {
             Some(found) => observation.proposals = found,
@@ -125,75 +129,43 @@ pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) ->
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
-/// first, with no proposals, and keeps what it offers in its context, as
-/// the check of the tray icon does ([`crate::tray::snapshot::check`]): the
-/// menu reads it from there while this Archestra does not answer, and at
-/// the next start of the tray icon.
-async fn observe_manifest(home: &Path, base_url: &str) -> Observation {
+/// first, with no proposals. It keeps nothing: the tray icon keeps what an
+/// Archestra offers in its context, from what it takes of this
+/// ([`crate::tray::snapshot`]).
+async fn observe_manifest(base_url: &str) -> Observation {
     let unreachable = Observation::unreachable(base_url);
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
     };
-    let no_answer = || {
-        if let Err(error) = contexts::note_no_answer(home, base_url) {
-            tracing::warn!(%error, "a look with no answer was not recorded");
-        }
-    };
     match manifest::fetch(&remote).await {
-        Ok(manifest) => {
-            if let Err(error) =
-                contexts::note_answer(home, base_url, &contexts::Offer::of(&manifest))
-            {
-                tracing::warn!(%error, "what the deployment answered was not recorded");
-            }
-            Observation {
-                reachable: true,
-                apps: Some(
-                    manifest
-                        .apps
-                        .iter()
-                        .map(|app| ObservedApp {
-                            id: app.id.clone(),
-                            enabled: app.enabled,
-                            has_plan: app.has_plan,
-                            revision: app.revision,
-                        })
-                        .collect(),
-                ),
-                sign_in: manifest.cli_grant,
-                ..unreachable
-            }
-        }
-        Err(ManifestError::Remote(_)) => {
-            no_answer();
-            unreachable
-        }
-        // No manifest, as an Archestra from before the command. One whose
-        // manifest was read before is no such Archestra: a proxy answered
-        // in its place, or it is starting, and what its context keeps
-        // stands until it answers so for minutes.
-        Err(ManifestError::NotOffered { .. }) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs());
-            let stands = contexts::note_no_manifest(home, base_url, now).unwrap_or_else(|error| {
-                tracing::warn!(%error, "an answer with no manifest was not recorded");
-                true
-            });
-            Observation {
-                reachable: true,
-                before_the_program: !stands,
-                ..unreachable
-            }
-        }
+        Ok(manifest) => Observation {
+            reachable: true,
+            apps: Some(
+                manifest
+                    .apps
+                    .iter()
+                    .map(|app| ObservedApp {
+                        id: app.id.clone(),
+                        enabled: app.enabled,
+                        has_plan: app.has_plan,
+                        revision: app.revision,
+                    })
+                    .collect(),
+            ),
+            sign_in: manifest.cli_grant,
+            ..unreachable
+        },
+        Err(ManifestError::Remote(_)) => unreachable,
+        Err(ManifestError::NotOffered { .. }) => Observation {
+            reachable: true,
+            before_the_program: true,
+            ..unreachable
+        },
         // A newer format: what it offers is not known until the update.
-        Err(ManifestError::NewerFormat { .. }) => {
-            no_answer();
-            Observation {
-                reachable: true,
-                ..unreachable
-            }
-        }
+        Err(ManifestError::NewerFormat { .. }) => Observation {
+            reachable: true,
+            ..unreachable
+        },
     }
 }
 
@@ -233,8 +205,10 @@ async fn proposals_in_time(home: &Path, base_url: &str) -> Option<Vec<ObservedPr
 }
 
 /// The person's personal Nocturne proposals not applied yet: none when this
-/// computer is not signed in there. `None`: it is, and the ask got no
-/// answer. It never signs in.
+/// computer is not signed in there, or Archestra answered that it gives
+/// none (it refused the device key, or it is older than the proposals).
+/// `None`: it is signed in, and the ask got no answer (no network answer,
+/// or no device key from the credential store). It never signs in.
 async fn proposals(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>> {
     let api = contexts::load(home)
         .ready()
@@ -244,20 +218,26 @@ async fn proposals(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>>
     let Some(api) = api.filter(crate::sessions::api::Api::is_signed_in) else {
         return Some(Vec::new());
     };
-    let found = api
-        .nocturne_proposals()
-        .await
-        .inspect_err(|error| tracing::debug!(%error, "the ask for the Nocturne proposals failed"))
-        .ok()?;
-    Some(
-        found
-            .iter()
-            .map(|proposal| ObservedProposal {
-                label: crate::nocturne::menu_label(proposal),
-                url: proposal.url.clone(),
-            })
-            .collect(),
-    )
+    match api.nocturne_proposals().await {
+        Ok(found) => Some(
+            found
+                .iter()
+                .map(|proposal| ObservedProposal {
+                    label: crate::nocturne::menu_label(proposal),
+                    url: proposal.url.clone(),
+                })
+                .collect(),
+        ),
+        Err(error) if error.is_transient() => {
+            tracing::debug!(%error, "the ask for the Nocturne proposals got no answer");
+            None
+        }
+        // An answer: none to show, as `archestra nocturne tray-list` has it.
+        Err(error) => {
+            tracing::debug!(%error, "Archestra gave no Nocturne proposals");
+            Some(Vec::new())
+        }
+    }
 }
 
 /// The last observation, shared with [`super::api`], and a way to ask again
@@ -266,6 +246,9 @@ async fn proposals(home: &Path, base_url: &str) -> Option<Vec<ObservedProposal>>
 pub struct Watch {
     last: Mutex<Option<Kept>>,
     again: tokio::sync::Notify,
+    /// The agent waits for the Nocturne proposals to apply
+    /// ([`crate::nocturne::watch_in_agent`] says so).
+    waits_for_proposals: AtomicBool,
 }
 
 /// An observation that the watch keeps.
@@ -294,6 +277,22 @@ impl Watch {
     /// The next look asks the current Archestra at once.
     pub fn ask_again(&self) {
         self.again.notify_one();
+    }
+
+    /// The last look is the regular answer ([`Observation::is_whole`]) and
+    /// not older than `fresh_for`.
+    pub fn sees_archestra(&self, fresh_for: Duration) -> bool {
+        self.last_and_age()
+            .is_some_and(|(observation, age)| observation.is_whole() && age <= fresh_for)
+    }
+
+    /// The agent waits for the Nocturne proposals to apply.
+    pub fn waits_for_proposals(&self) -> bool {
+        self.waits_for_proposals.load(Ordering::SeqCst)
+    }
+
+    pub fn set_waits_for_proposals(&self, waits: bool) {
+        self.waits_for_proposals.store(waits, Ordering::SeqCst);
     }
 
     pub(crate) fn keep(&self, observation: Observation) {

@@ -506,6 +506,46 @@ fn an_app_gets_a_token_for_its_gateway_or_the_proxy_and_it_is_kept_while_it_last
     );
 }
 
+/// An app that keeps its token for a while (Claude Desktop keeps what its
+/// credential helper printed for five minutes) gets one that lasts longer:
+/// a token that the other apps still take, with two minutes left, would
+/// be refused in the minutes after.
+#[test]
+fn an_app_that_keeps_its_token_gets_one_that_outlasts_it() {
+    let (home, remote, fake) = signed_in_home();
+    let first = run(token_for(home.path(), &remote, &Purpose::Llm)).unwrap();
+    // Two minutes left of every token, the program's own too.
+    let mut file = GrantFile::read(home.path(), remote.base_url())
+        .unwrap()
+        .unwrap();
+    for held in file.tokens.values_mut() {
+        held.expires_at = now() + 120;
+    }
+    fs::write(
+        grant_path(home.path(), remote.base_url()),
+        serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+    let refreshes = fake.lock().unwrap().refreshes;
+    // Enough for an app that asks at each request.
+    let short = run(token_for(home.path(), &remote, &Purpose::Llm)).unwrap();
+    assert_eq!(short.token, first.token);
+    // Not for one that keeps it seven minutes: a new token, exchanged for
+    // a token of the program that lasts as long.
+    let lasting = run(token_lasting(home.path(), &remote, &Purpose::Llm, 420)).unwrap();
+    assert_ne!(lasting.token, first.token);
+    assert!(lasting.expires_at > now() + 420);
+    assert_eq!(fake.lock().unwrap().refreshes, refreshes + 1);
+    // The new one serves the next ask of both.
+    let again = run(token_lasting(home.path(), &remote, &Purpose::Llm, 420)).unwrap();
+    assert_eq!(again, lasting);
+    assert_eq!(
+        run(token_for(home.path(), &remote, &Purpose::Llm)).unwrap(),
+        lasting
+    );
+    assert_eq!(fake.lock().unwrap().exchanges.len(), 2);
+}
+
 #[test]
 fn a_refused_refresh_signs_this_computer_out() {
     let (home, remote, fake) = signed_in_home();

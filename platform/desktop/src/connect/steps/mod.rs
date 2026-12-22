@@ -45,6 +45,13 @@ pub(crate) struct StepCx<'a> {
     pub again: &'a [JournalEntry],
     /// What names the setup, and where an earlier one is in place.
     pub earlier: &'a Earlier,
+    /// What Claude Desktop's steps reach outside the files.
+    pub desktop: &'a dyn super::desktop::Services,
+    /// The person's request to cancel: a sign-in in the browser hears it.
+    pub cancel: &'a super::cancel::CancelRequest,
+    /// No person asked for this run: a step opens no page in the browser.
+    /// (The run closes no app that runs either.)
+    pub unattended: bool,
 }
 
 impl StepCx<'_> {
@@ -122,7 +129,17 @@ pub(crate) fn apply(
                 &set.value,
                 set.if_absent,
                 false,
-                &|current| cx.earlier.owns(step.part, current, current == &set.value),
+                // Claude Desktop's profile of the setup holds nothing of
+                // the person's: what is in the place is an earlier setup's.
+                &|current| {
+                    super::desktop::profile::of_an_earlier_setup(
+                        cx,
+                        step,
+                        &file,
+                        current,
+                        current == &set.value,
+                    )
+                },
                 record,
             )
             .map(|outcome| outcome.entries)
@@ -160,6 +177,21 @@ pub(crate) fn apply(
             super::codex_marketplace::apply(step, marketplace, cx, record)
         }
         Action::CodexModelCatalog(catalog) => model_catalog::apply(step, catalog, cx, record),
+        Action::ClaudeDesktopProfile(profile) => {
+            super::desktop::profile::apply(step, profile, cx, record)
+        }
+        Action::ClaudeDesktopCredential(credential) => {
+            super::desktop::credential::apply(step, credential, cx, record)
+        }
+        Action::ClaudeDesktopGateway(gateway) => {
+            super::desktop::gateway::apply(step, gateway, cx, record)
+        }
+        Action::ClaudeDesktopLocalGateway(gateway) => {
+            super::desktop::local_gateway::apply(step, gateway, cx, record)
+        }
+        Action::ClaudeDesktopMarketplace(marketplace) => {
+            super::desktop::marketplace::apply(step, marketplace, cx, record)
+        }
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -194,6 +226,16 @@ pub(crate) fn earlier_setup_in_place(step: &Step, cx: &StepCx<'_>) -> bool {
         // A plugin of the setup's marketplace (its reference names it).
         Action::Command(command) if Group::of(step.part) == Some(Group::Marketplace) => {
             command::unkept_present(step, command, cx)
+        }
+        // What Archestra's installer for Claude Desktop left in the
+        // setup's profile: the gateway and the marketplace of this
+        // deployment. With their part off, the run takes them out, or
+        // Desktop would go on using them.
+        Action::ClaudeDesktopGateway(gateway) => json::unkept_value(cx, &gateway.file, &gateway.at)
+            .is_some_and(|current| cx.earlier.names_setup(&current)),
+        Action::ClaudeDesktopMarketplace(marketplace) => {
+            json::unkept_value(cx, &marketplace.file, &marketplace.at)
+                .is_some_and(|current| cx.earlier.names_setup(&current))
         }
         _ => false,
     }
@@ -263,6 +305,17 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         Action::CodexModelCatalog(catalog) => cx
             .path(&catalog.path)
             .is_ok_and(|path| model_catalog::is_direct_catalog_file(&path)),
+        Action::ClaudeDesktopProfile(profile) => super::desktop::profile::holds(profile, cx),
+        Action::ClaudeDesktopCredential(credential) => {
+            super::desktop::credential::holds(credential, cx)
+        }
+        Action::ClaudeDesktopGateway(gateway) => super::desktop::gateway::holds(gateway, cx),
+        Action::ClaudeDesktopLocalGateway(gateway) => {
+            super::desktop::local_gateway::holds(gateway, cx)
+        }
+        Action::ClaudeDesktopMarketplace(marketplace) => {
+            super::desktop::marketplace::holds(marketplace, cx)
+        }
         Action::Note(_) => true,
     }
 }

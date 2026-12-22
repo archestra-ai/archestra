@@ -22,7 +22,7 @@ pub const PLAN_FORMAT: u64 = 1;
 pub(crate) const PROGRAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The step types that this program carries out.
-const STEP_TYPES: [&str; 14] = [
+const STEP_TYPES: [&str; 19] = [
     "fileWrite",
     "jsonSet",
     "jsonSetProgramCommand",
@@ -36,6 +36,11 @@ const STEP_TYPES: [&str; 14] = [
     "claudeCodeMarketplace",
     "codexMarketplace",
     "codexModelCatalog",
+    "claudeDesktopProfile",
+    "claudeDesktopCredential",
+    "claudeDesktopGateway",
+    "claudeDesktopLocalGateway",
+    "claudeDesktopMarketplace",
     "note",
 ];
 
@@ -83,6 +88,16 @@ pub struct Step {
     pub say: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Part>,
+    /// The step is of the plan only while these parts are on on this
+    /// computer: what an app takes only together with another part (Claude
+    /// Desktop reads a connector of its profile only in the mode that the
+    /// LLM proxy turns on).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub if_on: Vec<Part>,
+    /// The step is of the plan only while these parts are off on this
+    /// computer: what stands in for a step of [`Self::if_on`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub if_off: Vec<Part>,
     #[serde(flatten)]
     pub action: Action,
 }
@@ -158,6 +173,11 @@ pub enum Action {
     ClaudeCodeMarketplace(Marketplace),
     CodexMarketplace(Marketplace),
     CodexModelCatalog(ModelCatalog),
+    ClaudeDesktopProfile(DesktopProfile),
+    ClaudeDesktopCredential(DesktopCredential),
+    ClaudeDesktopGateway(DesktopGateway),
+    ClaudeDesktopLocalGateway(DesktopLocalGateway),
+    ClaudeDesktopMarketplace(DesktopMarketplace),
     Note(Note),
 }
 
@@ -437,6 +457,136 @@ impl fmt::Debug for Marketplace {
     }
 }
 
+/// Makes the setup's profile the one Claude Desktop applies
+/// (`configLibrary/_meta.json` of its third-party folder). The profile is
+/// the file `configLibrary/<id>.json`, which the other steps fill key by
+/// key. A profile with this id that an installer of before made is the
+/// setup's own: the step takes it away first, so that nothing of it stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopProfile {
+    /// The id of the profile: a UUID, the same on every computer.
+    pub profile_id: String,
+    /// The name Claude Desktop shows for the profile.
+    pub name: String,
+}
+
+/// The credential Claude Desktop sends to the LLM proxy. The program checks
+/// it with one small request to the proxy, keeps it in the credential store
+/// of the system, and names itself as the profile's credential helper
+/// (`inferenceCredentialHelper`, `inferenceCredentialHelperArgs` and
+/// `inferenceCredentialHelperTtlSec`): Claude Desktop runs `archestra token
+/// --for claude-desktop`, which prints the credential with the sign-in's
+/// own header. No credential is in a file.
+///
+/// With no `key` it is the person's Claude subscription: the program keeps
+/// the one it has while the proxy takes it, else the one an installer of
+/// before wrote into the profile, else it signs the person in with the
+/// browser.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopCredential {
+    /// The profile.
+    pub file: PathRef,
+    /// The deployment of the setup: the credential is kept for it.
+    pub deployment: String,
+    /// The address of the LLM proxy, as the profile has it.
+    pub url: String,
+    /// The headers Claude Desktop sends with each request.
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// The model of the check.
+    pub model: String,
+    /// A key of Archestra. `None`: the person's Claude subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl DesktopCredential {
+    /// The keys of the profile the step writes.
+    pub const HELPER: &str = "inferenceCredentialHelper";
+    pub const HELPER_ARGS: &str = "inferenceCredentialHelperArgs";
+    pub const HELPER_TTL: &str = "inferenceCredentialHelperTtlSec";
+    /// Where an installer of before kept the credential, in the clear.
+    pub const API_KEY: &str = "inferenceGatewayApiKey";
+    /// Where the profile has the address of the LLM proxy ([`Self::url`]).
+    pub const BASE_URL: &str = "inferenceGatewayBaseUrl";
+}
+
+impl fmt::Debug for DesktopCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopCredential")
+            .field("file", &self.file)
+            .field("deployment", &self.deployment)
+            .field("url", &self.url)
+            .field("subscription", &self.key.is_none())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The MCP gateway as a connector of Claude Desktop that needs no sign-in
+/// of its own: the program names itself as the connector's headers helper
+/// (`headersHelper`, `headersHelperArgs`, `headersHelperTtlSec`), and
+/// Claude Desktop runs `archestra token --for mcp`, which prints the
+/// gateway's header with a token of the program's sign-in. Only a setup of
+/// a signed-in program gets this step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGateway {
+    /// The profile.
+    pub file: PathRef,
+    /// The list of the managed MCP servers in it.
+    pub at: Vec<String>,
+    /// The name of the connector in Claude Desktop.
+    pub name: String,
+    /// The address of the gateway.
+    pub url: String,
+    /// The deployment of the setup: its sign-in gives the token.
+    pub deployment: String,
+}
+
+/// The MCP gateway as a local MCP server of a Claude Desktop that is signed
+/// in to Claude.ai, where it reads no connector from the setup's profile:
+/// the program names itself under `mcpServers` of Claude Desktop's own
+/// file, and Claude Desktop runs `archestra mcp-gateway`, which passes its
+/// messages to the gateway with a token of the program's sign-in. Only a
+/// setup of a signed-in program gets this step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopLocalGateway {
+    /// Claude Desktop's own `claude_desktop_config.json`.
+    pub file: PathRef,
+    /// The entry of the server in it: `mcpServers`, then its name.
+    pub at: Vec<String>,
+    /// The address of the gateway.
+    pub url: String,
+    /// The deployment of the setup: its sign-in gives the token.
+    pub deployment: String,
+}
+
+/// The organization's marketplace in the setup's profile, pinned to the
+/// revision it has now: Claude Desktop installs a marketplace by itself
+/// only when it names a commit.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopMarketplace {
+    pub file: PathRef,
+    pub at: Vec<String>,
+    pub name: String,
+    /// Carries the link of the snapshot: never printed.
+    pub clone_url: String,
+}
+
+impl fmt::Debug for DesktopMarketplace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopMarketplace")
+            .field("file", &self.file)
+            .field("at", &self.at)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Writes Codex's model catalog with direct tool calls for every model
 /// (`codexModelCatalog`): the catalog that Codex last downloaded, else the
 /// one the app's own command came with. An app whose `config.toml` names
@@ -449,9 +599,15 @@ pub struct ModelCatalog {
 
 /// Prints one line. It has no undo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Note {
     pub level: NoteLevel,
     pub text: String,
+    /// The note's part is not in place until the person does what the note
+    /// says: the part shows that it needs a step, with this text, and not
+    /// that it is connected.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,7 +772,9 @@ fn keep_the_marketplace(steps: &mut [Step], off: &[Part]) {
     for step in steps.iter_mut() {
         let marketplace = matches!(
             step.action,
-            Action::ClaudeCodeMarketplace(_) | Action::CodexMarketplace(_)
+            Action::ClaudeCodeMarketplace(_)
+                | Action::CodexMarketplace(_)
+                | Action::ClaudeDesktopMarketplace(_)
         );
         if let (true, Some(part), Some(other)) = (marketplace, step.part, on.first())
             && SHARING.contains(&part)
@@ -756,10 +914,28 @@ impl Plan {
     /// marketplace stays while Skills or Plugins installs from it.
     pub fn without_parts(&self, off: &[Part]) -> Self {
         let mut plan = self.clone();
+        // First the steps that depend on another part: what is left is a
+        // plan like any other, for the parts that are off as well.
+        let fitting = |steps: &[Step]| -> Vec<Step> {
+            steps
+                .iter()
+                .filter(|step| {
+                    step.if_on.iter().all(|part| !off.contains(part))
+                        && step.if_off.iter().all(|part| off.contains(part))
+                })
+                .cloned()
+                .map(|mut step| {
+                    step.if_on.clear();
+                    step.if_off.clear();
+                    step
+                })
+                .collect()
+        };
+        plan.steps = fitting(&self.steps);
         if off.is_empty() {
             return plan;
         }
-        let mut steps = self.all_steps().to_vec();
+        let mut steps = fitting(self.all_steps());
         keep_the_marketplace(&mut steps, off);
         plan.steps = steps.clone();
         plan.set_aside = Some(SetAside {
@@ -776,6 +952,14 @@ impl Plan {
             named.is_empty() || named.iter().any(|part| !off.contains(part))
         });
         plan
+    }
+
+    /// A step still waits to be kept or left out by what is on
+    /// ([`Self::without_parts`] decides it).
+    pub fn has_open_steps(&self) -> bool {
+        self.all_steps()
+            .iter()
+            .any(|step| !step.if_on.is_empty() || !step.if_off.is_empty())
     }
 
     /// The steps of the whole plan, with those of the parts that are off.
@@ -810,6 +994,9 @@ impl Plan {
                 Action::CodexMarketplace(_) => {
                     bases.insert(Base::CodexHome);
                 }
+                Action::ClaudeDesktopProfile(_) => {
+                    bases.insert(Base::ClaudeDesktopDir);
+                }
                 _ => {}
             }
         }
@@ -829,6 +1016,8 @@ enum Place {
     File(PathRef),
     Block(String),
     Marketplace(String),
+    /// A place only one step type changes, by its name.
+    Own(&'static str),
 }
 
 impl Place {
@@ -879,6 +1068,35 @@ impl Place {
                     removal: false,
                 },
             ],
+            // The list of profiles: no other step changes that file.
+            Action::ClaudeDesktopProfile(_) => vec![
+                Self::Own("claudeDesktopProfile"),
+                Self::File(PathRef {
+                    base: Base::ClaudeDesktopDir,
+                    rel: super::desktop::META_REL.to_owned(),
+                }),
+            ],
+            Action::ClaudeDesktopCredential(DesktopCredential { file, .. }) => [
+                DesktopCredential::HELPER,
+                DesktopCredential::HELPER_ARGS,
+                DesktopCredential::HELPER_TTL,
+            ]
+            .into_iter()
+            .map(|name| Self::Json {
+                file: file.clone(),
+                at: key(&[name.to_owned()]),
+                removal: false,
+            })
+            .collect(),
+            Action::ClaudeDesktopGateway(DesktopGateway { file, at, .. })
+            | Action::ClaudeDesktopLocalGateway(DesktopLocalGateway { file, at, .. })
+            | Action::ClaudeDesktopMarketplace(DesktopMarketplace { file, at, .. }) => {
+                vec![Self::Json {
+                    file: file.clone(),
+                    at: key(at),
+                    removal: false,
+                }]
+            }
             Action::Command(_) | Action::Note(_) => Vec::new(),
         }
     }
@@ -914,6 +1132,7 @@ impl Place {
             (Self::Block(a), Self::Block(b)) | (Self::Marketplace(a), Self::Marketplace(b)) => {
                 a == b
             }
+            (Self::Own(a), Self::Own(b)) => a == b,
             _ => false,
         }
     }
@@ -961,6 +1180,20 @@ impl Step {
         if let Some(error) = path_error {
             return Err(error);
         }
+        // A step that uses what this computer keeps for a deployment (its
+        // sign-in, the credential of its LLM proxy) names the deployment of
+        // the plan: a plan of one Archestra never reaches what is kept for
+        // another. The addresses a step sends them to are the deployment's
+        // to say: its LLM proxy and its gateway can have a host of their
+        // own.
+        let of_this_plan = |deployment: &str| -> Result<(), String> {
+            use crate::connect::remote::origin_of;
+            if origin_of(deployment) == origin_of(&plan.base_url) {
+                Ok(())
+            } else {
+                Err("it names another deployment than the one of the plan".to_owned())
+            }
+        };
         match &self.action {
             Action::JsonSet(JsonSet { app_keys, .. }) if !app_keys.is_empty() => {
                 Err("it names app keys, which only tomlSet takes".to_owned())
@@ -1042,6 +1275,110 @@ impl Step {
                     .map(|_| ())
                     .map_err(|_| "its clone URL is not a URL".to_owned())
             }
+            Action::ClaudeDesktopProfile(profile) => {
+                if !super::desktop::is_uuid(&profile.profile_id) {
+                    return Err(format!(
+                        "the profile id \"{}\" is not a UUID",
+                        profile.profile_id
+                    ));
+                }
+                if profile.name.trim().is_empty() || profile.name.chars().any(char::is_control) {
+                    return Err("the profile has no name a person can read".to_owned());
+                }
+                Ok(())
+            }
+            Action::ClaudeDesktopCredential(credential) => {
+                of_this_plan(&credential.deployment)?;
+                if !crate::bridge::config::is_secure_base_url(&credential.deployment) {
+                    return Err(
+                        "the address of its deployment is not one archestra uses".to_owned()
+                    );
+                }
+                if !crate::bridge::config::is_secure_base_url(&credential.url) {
+                    return Err(
+                        "the address of its LLM proxy must start with https:// (http:// works only for this computer)"
+                            .to_owned(),
+                    );
+                }
+                let token = |text: &str| {
+                    !text.is_empty()
+                        && text
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                };
+                if credential.headers.iter().any(|(name, value)| {
+                    !token(name) || value.chars().any(|c| c.is_control() || !c.is_ascii())
+                }) {
+                    return Err("a header of its LLM proxy cannot be sent".to_owned());
+                }
+                if !token(&credential.model.replace([':', '/', '@'], "-")) {
+                    return Err("the model of its check has no name".to_owned());
+                }
+                if credential.key.as_deref().is_some_and(str::is_empty) {
+                    return Err("its key is empty".to_owned());
+                }
+                Ok(())
+            }
+            Action::ClaudeDesktopGateway(gateway) => {
+                check_at(&gateway.at)?;
+                if gateway.name.trim().is_empty() || gateway.name.chars().any(char::is_control) {
+                    return Err("the gateway has no name".to_owned());
+                }
+                // Claude Desktop passes neither to its helper otherwise.
+                let argument = |text: &str| {
+                    !text.is_empty()
+                        && !text.chars().any(|c| c.is_control() || c == '"' || c == '%')
+                };
+                of_this_plan(&gateway.deployment)?;
+                if !crate::bridge::config::is_secure_base_url(&gateway.deployment)
+                    || !argument(&gateway.deployment)
+                {
+                    return Err(
+                        "the address of its deployment is not one archestra uses".to_owned()
+                    );
+                }
+                if !crate::bridge::config::is_http_url(&gateway.url) || !argument(&gateway.url) {
+                    return Err(
+                        "the address of the gateway cannot be an argument of Claude Desktop's helper"
+                            .to_owned(),
+                    );
+                }
+                Ok(())
+            }
+            Action::ClaudeDesktopLocalGateway(gateway) => {
+                check_at(&gateway.at)?;
+                // The name of the server is the last key: Claude Desktop
+                // shows it, and names the server's tools with it.
+                if gateway.at.len() < 2
+                    || gateway.at.last().is_none_or(|name| {
+                        name.trim().is_empty() || name.chars().any(char::is_control)
+                    })
+                {
+                    return Err("the gateway has no name".to_owned());
+                }
+                let argument = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
+                of_this_plan(&gateway.deployment)?;
+                if !crate::bridge::config::is_secure_base_url(&gateway.deployment)
+                    || !argument(&gateway.deployment)
+                {
+                    return Err(
+                        "the address of its deployment is not one archestra uses".to_owned()
+                    );
+                }
+                if !crate::bridge::config::is_http_url(&gateway.url) || !argument(&gateway.url) {
+                    return Err("the address of the gateway is not one archestra uses".to_owned());
+                }
+                Ok(())
+            }
+            Action::ClaudeDesktopMarketplace(marketplace) => {
+                check_at(&marketplace.at)?;
+                if marketplace.name.is_empty() || marketplace.name.chars().any(char::is_control) {
+                    return Err("the marketplace has no name".to_owned());
+                }
+                reqwest::Url::parse(&marketplace.clone_url)
+                    .map(|_| ())
+                    .map_err(|_| "its clone URL is not a URL".to_owned())
+            }
             // The catalog comes from the app's own command.
             Action::CodexModelCatalog(_) if app.command.is_empty() => Err(format!(
                 "it reads the model catalog with the app's own command, and {} has none",
@@ -1071,9 +1408,14 @@ impl Action {
                     visit(&present.file);
                 }
             }
+            Self::ClaudeDesktopCredential(step) => visit(&step.file),
+            Self::ClaudeDesktopGateway(step) => visit(&step.file),
+            Self::ClaudeDesktopLocalGateway(step) => visit(&step.file),
+            Self::ClaudeDesktopMarketplace(step) => visit(&step.file),
             Self::ProfileBlock(_)
             | Self::ClaudeCodeMarketplace(_)
             | Self::CodexMarketplace(_)
+            | Self::ClaudeDesktopProfile(_)
             | Self::Note(_) => {}
         }
     }

@@ -139,6 +139,16 @@
       {
         "kind": "path",
         "path": {
+          "base": "applications",
+          "rel": "Claude.app"
+        },
+        "os": [
+          "macos"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
           "base": "home",
           "rel": "Library/Application Support/Claude"
         },

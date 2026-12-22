@@ -51,7 +51,7 @@ pub(super) const APP_REMOVED: &str = "App removed, setup left behind";
 /// Runs `archestra connect`.
 pub fn connect(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
     let mut handed_over = false;
-    let exit = match run(args, host, &mut handed_over) {
+    let exit = match run(args, &[], host, &mut handed_over) {
         Ok(exit) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
@@ -67,17 +67,39 @@ pub fn connect(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
 
 /// [`connect`] as a step of another run, which ends the events itself.
 pub(super) fn connect_within(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
+    connect_within_or_handed_over(args, &[], host).0
+}
+
+/// [`connect_within`], and whether a newer program took the run over: it
+/// ran the whole command again and ended the events, so the caller is
+/// done.
+///
+/// `parts_off`: parts that this run turns off for the named app, which is
+/// connected: its fresh plan is fitted without them, and its receipt keeps
+/// them off from then on. `archestra disconnect <app> --part` asks for it,
+/// for an app whose other parts depend on the one that goes off.
+pub(super) fn connect_within_or_handed_over(
+    args: &ConnectArgs,
+    parts_off: &[Part],
+    host: &mut Host<'_>,
+) -> (Exit, bool) {
     let mut handed_over = false;
-    match run(args, host, &mut handed_over) {
+    let exit = match run(args, parts_off, host, &mut handed_over) {
         Ok(exit) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
         }
-    }
+    };
+    (exit, handed_over)
 }
 
-fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Result<Exit, Stop> {
+fn run(
+    args: &ConnectArgs,
+    parts_off: &[Part],
+    host: &mut Host<'_>,
+    handed_over: &mut bool,
+) -> Result<Exit, Stop> {
     if args.sign_in {
         return sign_in_only(args, host);
     }
@@ -86,7 +108,10 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         env,
         runner,
         progress: host.progress,
-        options: host.options.clone(),
+        options: crate::connect::Options {
+            unattended: args.unattended || host.options.unattended,
+            ..host.options.clone()
+        },
     };
     let terminal: &mut dyn Terminal = &mut *host.terminal;
     let home = env.home().to_path_buf();
@@ -426,6 +451,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             label: &row.app.label,
             spec,
             turn_on: args.parts.clone(),
+            turn_off: parts_off.to_vec(),
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -513,18 +539,25 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         // The parts each client keeps off on this computer, but the ones this
         // run turns on. A fresh approval keeps them off, unless it starts
         // from the Connect page's choices. Read now, while the old receipt
-        // is still here.
+        // is still here. The parts that this run turns off are off in a
+        // setup that it makes anew too (the kept one is gone in Archestra):
+        // it does not set up what the person asked to take out.
         let offs: Vec<(String, Vec<Part>)> = first
             .iter()
             .map(|(row, _)| {
                 let id = &row.app.id;
-                let off = match wanted.iter().find(|(wanted, _)| wanted == id) {
+                let mut off: Vec<Part> = match wanted.iter().find(|(wanted, _)| wanted == id) {
                     Some((_, parts)) => parts.off.clone(),
                     None => moving::kept_off(&home, &remote, context.as_ref(), id)
                         .into_iter()
                         .filter(|part| !args.parts.contains(part))
                         .collect(),
                 };
+                for part in parts_off {
+                    if !off.contains(part) {
+                        off.push(*part);
+                    }
+                }
                 (id.clone(), off)
             })
             .collect();
@@ -2247,12 +2280,13 @@ fn apply(
         // The setup an earlier version wrote, as it is now (its startup
         // check may have refreshed while the person approved): what the plan
         // does not take over goes once the new setup is in place.
-        adopted: row
-            .legacy
-            .as_ref()
-            .and_then(|_| legacy::find(id, engine.env))
-            .map(|setup| setup.entries)
-            .unwrap_or_default(),
+        adopted: legacy::taken_over(
+            id,
+            engine.env,
+            row.legacy.is_some(),
+            &plan,
+            receipt::load(&home, id).ok().flatten().as_ref(),
+        ),
     };
     // With the plan and the lock in hand, and nothing changed yet.
     let room = match moving::make_room(id, &row.app.label, engine) {

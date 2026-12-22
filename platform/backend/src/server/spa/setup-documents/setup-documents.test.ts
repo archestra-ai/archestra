@@ -80,6 +80,53 @@ describe("setup documents and the archestra program", () => {
     ).toBeLessThan(program.indexOf("### If the startup check is installed"));
   });
 
+  test("disconnect.md gives the user the program's command for Claude Desktop, and keeps the steps by hand", async () => {
+    await serve("0.5.12");
+    const today = await read("/disconnect.md?client=claude-desktop");
+    await serve("0.5.13");
+    const program = await read("/disconnect.md?client=claude-desktop");
+
+    expect(today).not.toContain("archestra disconnect");
+    expect(program).toContain(
+      "When it lists claude-desktop with its deployment at http://127.0.0.1:3611,",
+    );
+    // The agent runs in Claude Desktop, which the command closes: it looks
+    // with the list, and the command itself is the user's to run.
+    expect(program).toContain(
+      "Do not run the command yourself. It closes Claude Desktop, the app you run in,",
+    );
+    // What an installer left beside the program's setup: the agent only
+    // looks, and the user gets the steps for after the command. No second
+    // run of the prompt, which the command can leave without a model.
+    expect(program).toContain("Look for it now");
+    expect(program).toContain("the user removes it after the command");
+    expect(program).toContain(
+      "hold only if that profile file is still there after the\ncommand",
+    );
+    // Another deployment's profile has the same id, and a third-party mode
+    // with another profile applied is the person's own.
+    expect(program).toContain("Leave out what names another host");
+    expect(program).toContain(
+      "Give the step for deploymentMode only when appliedId was the\nid of an installer's profile",
+    );
+    expect(program).not.toContain("once more");
+    expect(program).not.toContain("Run archestra disconnect claude-desktop");
+    expect(program).toContain("\n\narchestra disconnect claude-desktop\n\n");
+    // Desktop has no startup check, and the program keeps the sign-in to
+    // Claude unless it is told to forget it.
+    expect(program).toContain(
+      "revokes this computer's setup on http://127.0.0.1:3611, and opens Claude Desktop again.",
+    );
+    expect(program).not.toContain("startup check");
+    expect(program).toContain("with --forget at its end, it removes that too.");
+    // The program's steps come first; every line of today's text follows,
+    // in its order, for a setup the program does not list.
+    expect(
+      program.indexOf("### If the archestra program lists it"),
+    ).toBeLessThan(program.indexOf("### Otherwise, by hand"));
+    expect(isSubsequence(lines(today), lines(program))).toBe(true);
+  });
+
   test("disconnect.md finds the program's setup by this deployment, also when the connection goes to another host", async () => {
     await serve("0.2.0");
     const text = await read(

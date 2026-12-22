@@ -1770,10 +1770,12 @@ pub fn chosen_label(part: crate::connect::plan::Part) -> &'static str {
 }
 
 /// The line of a client that is on this computer: its logo with the sign
-/// of its state. A click opens the client ([`Action::Open`]). While a run
-/// works on the client, and for a client with no command to run, the line
-/// only says the state: a line of a state then, not an item with no action,
-/// which the desktops draw disabled, with its sign in grey.
+/// of its state. A click opens the client ([`Action::Open`]): in a terminal
+/// with its command, or as the app it is (Claude Desktop). While a run
+/// works on the client, and for a client that the program cannot open (no
+/// command, and no app that it starts), the line only says the state: a
+/// line of a state then, not an item with no action, which the desktops
+/// draw disabled, with its sign in grey.
 /// `None`: not installed, or the program cannot connect it to the current
 /// deployment.
 fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
@@ -1799,7 +1801,7 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
     };
     let help = Some(app_help(app, words));
     let opens = !any_in_work(std::slice::from_ref(app))
-        && crate::connect::apps::find(app.id).is_some_and(|known| known.command.is_some());
+        && crate::connect::apps::find(app.id).is_some_and(crate::connect::apps::App::can_open);
     Some(if opens {
         Entry::Item {
             subtitle: None,
@@ -4183,10 +4185,24 @@ mod tests {
                 ..
             }
         )));
+        // Claude Desktop has no command for a terminal: a click opens the
+        // app itself, connected or not.
+        let desktop = with(vec![
+            app("claude-desktop", "Claude Desktop", AppStatus::Connected),
+            app("claude-desktop", "Claude Desktop", AppStatus::NotConnected),
+        ]);
+        assert_eq!(
+            clients(&desktop),
+            [
+                "[claude-desktop] Claude Desktop · Connected -> Open { app: \"claude-desktop\" }",
+                "[claude-desktop] Claude Desktop · Not connected -> Open { app: \"claude-desktop\" }"
+            ]
+        );
         // While a run works on a client its line only says the state. It
         // is a line of a state then: an item with no action is drawn
         // disabled, with its logo and sign in grey. So is the line of a
-        // client with no command to run.
+        // client that the program cannot open: no command to run, and no
+        // app that it starts.
         let busy = with(vec![
             app("codex", "Codex", AppStatus::Connecting),
             app("claude-code", "Claude Code", AppStatus::Disconnecting),

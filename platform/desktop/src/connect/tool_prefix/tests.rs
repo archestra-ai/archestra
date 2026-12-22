@@ -94,6 +94,7 @@ impl Setup {
                         file: setup.settings_path(),
                         at: allow_path(),
                         added: owned.to_vec(),
+                        borrowed: Vec::new(),
                         removed: Vec::new(),
                         created_list: false,
                         created_parents: 0,
@@ -117,6 +118,7 @@ impl Setup {
             parts: Vec::new(),
             sign_in: None,
             off: Vec::new(),
+            origins: Vec::new(),
         };
         receipt.save(setup.home()).expect("receipt");
         setup
@@ -303,6 +305,121 @@ fn owned_rules_move_in_place_and_every_other_rule_stays() {
     rest.push(OTHER.to_owned());
     assert_eq!(setup.allow(), rest);
     assert!(!setup.descriptor_path().exists());
+}
+
+/// Claude Desktop connected first, and Claude Code shares the allow rules
+/// of the gateway with it: its receipt added none of them. A new prefix
+/// moves the shared rules as it moves owned ones, or Claude Code would ask
+/// for each helper under its new name. They are this setup's own from then
+/// on.
+#[test]
+fn rules_shared_with_another_apps_setup_move_to_the_new_prefix_too() {
+    let setup = Setup::new(&strings(&OWNED), Some(&settings(&everything(), &[], &[])));
+    let mut receipt = setup.receipt();
+    let Undo::JsonListItems(entry) = &mut receipt.undo[0].undo else {
+        panic!("the permissions entry");
+    };
+    entry.borrowed = std::mem::take(&mut entry.added);
+    receipt.save(setup.home()).expect("receipt");
+
+    assert_eq!(setup.sync("acme__"), Ok(Synced::Changed));
+
+    let allow = setup.allow();
+    for rule in branded() {
+        assert!(allow.contains(&rule), "{rule} in {allow:?}");
+    }
+    for rule in OWNED {
+        assert!(!allow.contains(&rule.to_owned()), "{rule} in {allow:?}");
+    }
+    assert_eq!(setup.owned(), branded());
+    let Undo::JsonListItems(entry) = &setup.receipt().undo[0].undo else {
+        panic!("the permissions entry");
+    };
+    assert!(entry.borrowed.is_empty());
+    assert_eq!(setup.descriptor_prefix(), "acme__");
+}
+
+/// Claude Desktop's setup, beside Claude Code's: the rules of the same
+/// gateway in the same list, as its own (`added`) or shared (`borrowed`).
+fn desktop_keeps(setup: &Setup, added: &[String], borrowed: &[String]) {
+    let mut desktop = setup.receipt();
+    desktop.client_id = "claude-desktop".to_owned();
+    desktop
+        .undo
+        .retain(|entry| matches!(entry.undo, Undo::JsonListItems(_)));
+    let Undo::JsonListItems(entry) = &mut desktop.undo[0].undo else {
+        panic!("the permissions entry");
+    };
+    entry.added = added.to_vec();
+    entry.borrowed = borrowed.to_vec();
+    desktop.save(setup.home()).expect("receipt");
+}
+
+fn desktops_rules(setup: &Setup) -> (Vec<String>, Vec<String>) {
+    let desktop = receipt::load(setup.home(), "claude-desktop")
+        .expect("readable")
+        .expect("receipt");
+    match &desktop.undo[0].undo {
+        Undo::JsonListItems(entry) => (entry.added.clone(), entry.borrowed.clone()),
+        _ => panic!("the permissions entry"),
+    }
+}
+
+/// Claude Desktop's setup keeps the same rules of the gateway, for its
+/// Code sessions. Its receipt follows the move: with the old names in it,
+/// the setup that leaves first would take the rules from the other.
+#[test]
+fn the_receipt_of_another_app_that_keeps_the_rules_follows_the_move() {
+    // Shared by Claude Desktop, then its own.
+    for own in [false, true] {
+        let setup = Setup::new(&strings(&OWNED), Some(&settings(&everything(), &[], &[])));
+        if own {
+            desktop_keeps(&setup, &strings(&OWNED), &[]);
+        } else {
+            desktop_keeps(&setup, &[], &strings(&OWNED));
+        }
+
+        assert_eq!(setup.sync("acme__"), Ok(Synced::Changed));
+
+        assert_eq!(setup.owned(), branded());
+        let (added, borrowed) = desktops_rules(&setup);
+        if own {
+            assert_eq!((added, borrowed), (branded(), Vec::new()));
+        } else {
+            assert_eq!((added, borrowed), (Vec::new(), branded()));
+        }
+        // No lock of the other app is left behind.
+        assert!(!setup.home().join(".archestra/connect/locks").exists());
+    }
+}
+
+/// Claude Desktop's newer setup put the rules under the new prefix into
+/// the list before Claude Code started. The sync takes the old names out,
+/// and shares the new ones with that setup: they are not the user's own,
+/// and Claude Code's setup still needs them when Desktop's leaves.
+#[test]
+fn a_new_name_that_another_apps_setup_put_there_is_shared_with_it() {
+    let mut allow = everything();
+    allow.extend(branded());
+    let setup = Setup::new(&strings(&OWNED), Some(&settings(&allow, &[], &[])));
+    desktop_keeps(&setup, &branded(), &[]);
+
+    assert_eq!(setup.sync("acme__"), Ok(Synced::Changed));
+
+    let allow = setup.allow();
+    for rule in OWNED {
+        assert!(!allow.contains(&rule.to_owned()), "{rule} in {allow:?}");
+    }
+    for rule in branded() {
+        assert!(allow.contains(&rule), "{rule} in {allow:?}");
+    }
+    assert!(setup.owned().is_empty());
+    let Undo::JsonListItems(entry) = &setup.receipt().undo[0].undo else {
+        panic!("the permissions entry");
+    };
+    assert_eq!(entry.borrowed, branded());
+    assert_eq!(desktops_rules(&setup), (branded(), Vec::new()));
+    assert_eq!(setup.descriptor_prefix(), "acme__");
 }
 
 #[test]

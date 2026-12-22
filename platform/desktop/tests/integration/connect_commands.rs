@@ -2423,6 +2423,11 @@ mod operations_of_a_deployment;
 #[path = "connect_parts.rs"]
 mod parts_of_an_app;
 
+/// Claude Desktop: its Claude sign-in is kept across disconnects. The
+/// program finds the app itself, which is an app of macOS here.
+#[cfg(target_os = "macos")]
+#[path = "connect_desktop.rs"]
+mod claude_desktop;
 /// Puts a stand-in for the ChatGPT app on the test computer: the program
 /// counts the app itself, not a folder of data that a removed app left.
 #[cfg(target_os = "macos")]

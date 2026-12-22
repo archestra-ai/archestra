@@ -575,6 +575,7 @@ fn permissions(
                     file: settings,
                     at,
                     added,
+                    borrowed: Vec::new(),
                     removed: Vec::new(),
                     created_list,
                     created_parents,

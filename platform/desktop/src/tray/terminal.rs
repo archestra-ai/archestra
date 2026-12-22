@@ -30,10 +30,10 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Starts an app of the desktop (ChatGPT), which has no terminal: by its
-/// bundle identifier on macOS (`open -b`), by the program the Store puts in
-/// `%LOCALAPPDATA%\Microsoft\WindowsApps` on Windows. Linux has no such
-/// app. An error: it did not start.
+/// Starts an app of the desktop (ChatGPT, Claude Desktop), which has no
+/// terminal: by its bundle identifier on macOS (`open -b`), by the program
+/// the Store puts in `%LOCALAPPDATA%\Microsoft\WindowsApps` on Windows.
+/// Linux has no such app. An error: it did not start.
 pub fn open_app(
     app: &crate::connect::apps::DesktopApp,
     env: &crate::connect::paths::Environment,
@@ -50,8 +50,14 @@ fn open_app_on_this_system(
     // that macOS knows starts.
     let mut last = None;
     for bundle_id in app.bundle_ids {
+        // `open` hands the app its own environment on top of the one of
+        // the login session, so it runs with none: the app starts as the
+        // Dock starts it. With the `HOME` of a run that has a home folder
+        // of its own, an app does not find the login keychain and signs
+        // the person out.
         let status = std::process::Command::new("/usr/bin/open")
             .args(["-b", bundle_id])
+            .env_clear()
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

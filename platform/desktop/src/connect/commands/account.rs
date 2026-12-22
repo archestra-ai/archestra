@@ -38,6 +38,9 @@ pub struct LogoutArgs {
 pub enum TokenFor {
     Mcp,
     Llm,
+    /// Claude Desktop's credential helper: the credential of its LLM proxy,
+    /// with the sign-in's header beside it.
+    ClaudeDesktop,
 }
 
 /// How `archestra token` prints it.
@@ -57,6 +60,19 @@ pub struct TokenArgs {
     /// The gateway (`<origin>/v1/mcp/<gateway>`), for `mcp`.
     pub resource: Option<String>,
     pub format: TokenFormat,
+    /// `--lasting <seconds>`: the token lasts that long yet, for an app
+    /// that keeps what it was given (Claude Desktop keeps a helper's
+    /// headers for five minutes). `None`: any token that still works.
+    pub lasting: Option<u64>,
+}
+
+/// `archestra mcp-gateway --url <url> --resource <url>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayArgs {
+    /// The Archestra of the sign-in.
+    pub url: String,
+    /// The gateway (`<origin>/v1/mcp/<gateway>`).
+    pub resource: String,
 }
 
 /// `archestra --no-llm-proxy <app> [<args>]`.
@@ -76,6 +92,9 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
     };
     let shown = contexts::host_of(&origin);
     if !grant::holds_sign_in(&home, &origin) {
+        // The sign-in ended by itself: a logout still leaves nothing that
+        // a setup kept for the deployment.
+        crate::connect::removal::forget_what_was_kept_for(&home, &origin);
         host.terminal
             .say(&format!("archestra is not signed in to {shown}."));
         return Exit::Done;
@@ -92,6 +111,8 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
             exit = Exit::Failed;
         }
     }
+    // Also what a connect that did not end kept for the deployment.
+    crate::connect::removal::forget_what_was_kept_for(&home, &origin);
     if args.local {
         return match grant::forget(&home, &origin) {
             Ok(()) => {
@@ -162,13 +183,20 @@ fn device_of_grant(home: &Path, origin: &str) -> bool {
 /// off for the session, or signed out, the proxy's headers are none: the
 /// app's model requests go out as they would without Archestra.
 pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
+    // An app runs this as its helper, and may start it with another `HOME`
+    // than the one the program was installed for.
+    let installed = home_of_program();
+    let home = installed.as_deref().unwrap_or(home);
+    if args.purpose == TokenFor::ClaudeDesktop {
+        return claude_desktop_token(args, home, out, err);
+    }
     let off = std::env::var(LLM_PROXY_VARIABLE).is_ok_and(|value| value == "off");
     if args.purpose == TokenFor::Llm && off {
         return print_headers(out, args, None);
     }
     let origin = origin_of(&args.url);
     let purpose = match (args.purpose, &args.resource) {
-        (TokenFor::Llm, _) => Purpose::Llm,
+        (TokenFor::Llm | TokenFor::ClaudeDesktop, _) => Purpose::Llm,
         (TokenFor::Mcp, Some(resource)) => Purpose::Mcp {
             resource: resource.clone(),
         },
@@ -187,7 +215,12 @@ pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn W
             return Exit::Usage;
         }
     };
-    match runtime().block_on(grant::token_for(home, &remote, &purpose)) {
+    match runtime().block_on(grant::token_lasting(
+        home,
+        &remote,
+        &purpose,
+        args.lasting.unwrap_or(0),
+    )) {
         Ok(held) => match args.format {
             TokenFormat::Raw => {
                 let _ = writeln!(out, "{}", held.token);
@@ -206,6 +239,62 @@ pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn W
             Exit::Failed
         }
     }
+}
+
+/// Serves the MCP gateway of the sign-in as a local MCP server, on the
+/// standard input and output, until the app that started it closes them
+/// ([`crate::connect::desktop::relay`]). Nothing but MCP messages goes to
+/// the standard output.
+pub fn mcp_gateway(args: &GatewayArgs, home: &Path, err: &mut dyn Write) -> Exit {
+    use crate::connect::desktop::relay::{Relay, Tokens};
+    // The app starts this with its own environment: see `token`.
+    let installed = home_of_program();
+    let home = installed.as_deref().unwrap_or(home).to_path_buf();
+    let remote = match Remote::new(&origin_of(&args.url)) {
+        Ok(remote) => remote.with_home(&home),
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            return Exit::Usage;
+        }
+    };
+    let http = match crate::bridge::http_client() {
+        Ok(http) => http,
+        Err(error) => {
+            let _ = writeln!(err, "archestra could not start: {error}");
+            return Exit::Failed;
+        }
+    };
+    let purpose = Purpose::Mcp {
+        resource: args.resource.clone(),
+    };
+    let tokens: Tokens = Box::new(move || {
+        let (home, remote, purpose) = (home.clone(), remote.clone(), purpose.clone());
+        Box::pin(async move {
+            grant::token_for(&home, &remote, &purpose)
+                .await
+                .map(|held| held.token)
+                .map_err(|error| error.to_string())
+        })
+    });
+    let relay = std::rc::Rc::new(Relay::new(
+        http,
+        args.resource.clone(),
+        tokens,
+        Box::new(std::io::stdout()),
+    ));
+    // The lines of the app, read on a thread of their own: the end of the
+    // input ends the server.
+    let (lines, read) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufRead::lines(std::io::stdin().lock()) {
+            let Ok(line) = line else { break };
+            if lines.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    runtime().block_on(tokio::task::LocalSet::new().run_until(relay.serve(read)));
+    Exit::Done
 }
 
 /// Runs `claude` or `codex` with the LLM proxy off for this session only:
@@ -256,11 +345,73 @@ pub fn run_without_llm_proxy(args: &RunAppArgs) -> Result<u8, String> {
 // ===================================================================
 // Internal helpers
 
+/// The home folder that the running program was installed for, when it
+/// runs from `<home>/.archestra/bin`: an app that runs it as a helper may
+/// start it with another `HOME`.
+fn home_of_program() -> Option<std::path::PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    let home = program.parent()?.parent()?.parent()?.to_path_buf();
+    (crate::layout::program_path(&home) == program).then_some(home)
+}
+
+/// What Claude Desktop reads from its credential helper: the credential it
+/// sends as its bearer token, and the headers to add. A Claude
+/// subscription goes with the header of the sign-in, which names the
+/// person; signed out, it goes alone.
+fn claude_desktop_token(
+    args: &TokenArgs,
+    home: &Path,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Exit {
+    use crate::connect::desktop::secret;
+    let kept = match secret::read(home, &secret::account(&args.url)) {
+        Ok(Some(kept)) => kept,
+        Ok(None) => {
+            let _ = writeln!(
+                err,
+                "Claude Desktop's credential for {} is not on this computer. Run `archestra connect claude-desktop` again.",
+                origin_of(&args.url)
+            );
+            return Exit::Failed;
+        }
+        Err(reason) => {
+            let _ = writeln!(err, "{reason}");
+            return Exit::Failed;
+        }
+    };
+    let mut headers = std::collections::BTreeMap::new();
+    // Signed out, a subscription goes alone. Signed in, it never does: a
+    // header that could not be read now (the network for a moment) fails
+    // the helper, so that Claude Desktop asks again. It would keep an
+    // answer with no header for minutes, and the proxy refuses that.
+    let signed_in = grant::signed_in(home, &origin_of(&args.url)).is_some();
+    if kept.subscription && signed_in {
+        match crate::connect::desktop::identity_headers(
+            home,
+            &args.url,
+            crate::connect::desktop::credential::HELPER_TOKEN_LASTS,
+        ) {
+            Ok(identity) => headers = identity,
+            Err(error) => {
+                let _ = writeln!(err, "{error}");
+                return Exit::Failed;
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "{}",
+        json!({ "token": kept.token, "headers": headers })
+    );
+    Exit::Done
+}
+
 fn print_headers(out: &mut dyn Write, args: &TokenArgs, token: Option<&str>) -> Exit {
     let headers = match (token, args.purpose) {
         (None, _) => json!({}),
         (Some(token), TokenFor::Mcp) => json!({ "Authorization": format!("Bearer {token}") }),
-        (Some(token), TokenFor::Llm) => {
+        (Some(token), TokenFor::Llm | TokenFor::ClaudeDesktop) => {
             json!({ "X-Archestra-Virtual-Key": format!("Bearer {token}") })
         }
     };
@@ -393,7 +544,7 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
 
 /// The deployment of `origin` gives a connected app its setup's fresh plan
 /// with no approval.
-fn keeps_setups(home: &Path, origin: &str) -> bool {
+pub(super) fn keeps_setups(home: &Path, origin: &str) -> bool {
     contexts::load(home).ready().is_ok_and(|contexts| {
         contexts
             .contexts
@@ -505,12 +656,54 @@ mod tests {
 
     fn args(purpose: TokenFor, format: TokenFormat) -> TokenArgs {
         TokenArgs {
+            lasting: None,
             url: "https://a.example.com".to_owned(),
             purpose,
             resource: (purpose == TokenFor::Mcp)
                 .then(|| "https://a.example.com/v1/mcp/1".to_owned()),
             format,
         }
+    }
+
+    /// Claude Desktop keeps what its helper printed for minutes. Signed
+    /// in, a subscription never goes without the header that names the
+    /// person: when that header cannot be read now, the helper fails, and
+    /// Claude Desktop asks again. Signed out, the subscription goes alone.
+    #[test]
+    fn claude_desktops_helper_fails_where_the_sign_ins_header_cannot_be_read() {
+        use crate::connect::desktop::secret::{self, Kept};
+        let home = tempfile::tempdir().expect("home");
+        // Nothing listens there: the header cannot be fetched.
+        let deployment = "http://127.0.0.1:9";
+        let subscription = Kept {
+            token: "sk-ant-oat01-of-the-person".to_owned(),
+            subscription: true,
+        };
+        secret::write(home.path(), &secret::account(deployment), &subscription).expect("kept");
+        let helper = TokenArgs {
+            url: deployment.to_owned(),
+            ..args(TokenFor::ClaudeDesktop, TokenFormat::Headers)
+        };
+        let run = || {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let exit = claude_desktop_token(&helper, home.path(), &mut out, &mut err);
+            (exit, String::from_utf8(out).expect("text"))
+        };
+
+        // Signed out: the subscription alone, as before the sign-in.
+        let (exit, printed) = run();
+        assert_eq!(exit, Exit::Done);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&printed).expect("JSON"),
+            json!({ "token": "sk-ant-oat01-of-the-person", "headers": {} })
+        );
+
+        // Signed in, and the deployment does not answer: nothing is
+        // printed for Claude Desktop to keep.
+        crate::grant::sign_in_for_tests(home.path(), deployment, "ada@example.com");
+        let (exit, printed) = run();
+        assert_eq!(exit, Exit::Failed);
+        assert_eq!(printed, "");
     }
 
     #[test]

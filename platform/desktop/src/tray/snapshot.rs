@@ -1740,9 +1740,12 @@ mod tests {
             Connect(usize),
             Disconnect(usize),
         }
-        // The clients that a command finds, with the command.
+        // The clients that a command finds, with the command. Not an app
+        // of the desktop (ChatGPT): its app finds it, and its command is
+        // the Codex that its setup runs.
         let clients: Vec<(&'static str, &'static str)> = APPS
             .iter()
+            .filter(|app| app.desktop.is_none())
             .filter_map(|app| Some((app.id, app.command?)))
             .collect();
         let ids: Vec<&'static str> = clients.iter().map(|(id, _)| *id).collect();

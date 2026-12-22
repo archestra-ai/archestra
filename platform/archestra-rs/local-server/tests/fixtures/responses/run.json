@@ -2,7 +2,7 @@
   "id": "00000000-0000-4000-8000-000000000001",
   "seq": 1,
   "status": "done",
-  "pipelineVersion": "ba538821cf4d",
+  "pipelineVersion": "0052e56cd1b5",
   "error": null,
   "startedByUserId": "me",
   "startedByName": "You",
@@ -12,6 +12,6 @@
   "sessions": 2,
   "sessionsMined": 2,
   "stage": "curator",
-  "callsDone": 8,
-  "costUsd": 0.008
+  "callsDone": 9,
+  "costUsd": 0.009000000000000001
 }

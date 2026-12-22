@@ -131332,7 +131332,8 @@
                                             "archestraDir",
                                             "claudeConfigDir",
                                             "claudeConfigHome",
-                                            "codexHome"
+                                            "codexHome",
+                                            "applications"
                                           ]
                                         },
                                         "rel": {
@@ -222606,6 +222607,64 @@
                                   "type": {
                                     "type": "string",
                                     "enum": [
+                                      "codexModelCatalog"
+                                    ]
+                                  },
+                                  "path": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "path"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
                                       "note"
                                     ]
                                   },
@@ -224137,6 +224196,64 @@
                                   "type",
                                   "name",
                                   "cloneUrl"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexModelCatalog"
+                                    ]
+                                  },
+                                  "path": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "path"
                                 ],
                                 "additionalProperties": false
                               },

@@ -124,8 +124,8 @@ pub struct ScopeInput {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScopeBudgets {
-    pub batch_budget_tokens: TokenBudget,
-    /// The distinct people a repository change needs, which the sink checks.
+    /// The distinct people a repository change needs, which the sink checks. The cap over one
+    /// file's proposals stays with the sink: read here, it passes for a budget of the whole scope.
     pub team_people: u32,
 }
 
@@ -682,7 +682,6 @@ fn pin(p: Pinning<'_>) -> ScopePlan {
             corpus_stats: corpus,
             insights: brief(briefs).0,
             budgets: ScopeBudgets {
-                batch_budget_tokens: budget,
                 team_people: p.floor.people(),
             },
             dismissed_insight_keys: fed.dismissed_insight_keys,

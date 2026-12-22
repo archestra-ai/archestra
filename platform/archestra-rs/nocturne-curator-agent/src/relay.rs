@@ -21,9 +21,10 @@ use crate::ipc::{
     BearerToken, ChatTurnReply, ChatTurnRequest, ErrorReply, HostToolName, HostToolReply,
     HostToolRequest, JsonObject, TurnPurpose, WireMessage, WireTool, WireToolCall, WireToolChoice,
 };
-use crate::tools::FINISH_TOOL;
+use crate::tools::{FINISH_TOOL, STATUS_TOOL};
 
-/// Consecutive `finish_curation` attempts with zero newly accounted insights before aborting.
+/// Attempts to end (a refused `finish_curation`, a turn of text alone) with no insight newly
+/// accounted for since the first of them, before the run stops.
 pub const FINISH_LOOP_MAX_STRIKES: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
@@ -68,7 +69,7 @@ pub struct HostLink {
     agent_turns: AtomicUsize,
     /// Set by tools when at least one new insight was accounted for since the last agent turn.
     progress_made: AtomicBool,
-    /// Consecutive turns where `finish_curation` returned without accounting for any new insight.
+    /// Attempts to end since an insight was last accounted for.
     finish_strikes: AtomicUsize,
     compaction: Mutex<CompactionBackoff>,
 }
@@ -167,13 +168,18 @@ impl HostLink {
             self.finish_strikes.store(0, Ordering::SeqCst);
             return None;
         }
-        if !had_finish_result {
-            return None;
+        match had_finish_result {
+            true => self.strike(),
+            false => None,
         }
+    }
+
+    /// Count one attempt to end that accounted for no new insight; `Some` when it is one too many.
+    fn strike(&self) -> Option<String> {
         let strikes = self.finish_strikes.fetch_add(1, Ordering::SeqCst) + 1;
         if strikes >= FINISH_LOOP_MAX_STRIKES {
             let msg = format!(
-                "{FINISH_TOOL} called {strikes} times in a row without accounting for any new insights"
+                "the agent tried to end {strikes} times without accounting for any new insight"
             );
             self.set_finish_loop(msg.clone());
             return Some(msg);
@@ -322,7 +328,7 @@ impl LLMClient for RelayClient {
                 }
             }
         }
-        let request = ChatTurnRequest {
+        let mut request = ChatTurnRequest {
             token: self.link.token.clone(),
             purpose,
             cache: completion.cache_breakpoints,
@@ -348,7 +354,28 @@ impl LLMClient for RelayClient {
             .iter()
             .any(|message| matches!(message, Message::Assistant { .. }));
         lock(&self.link.compaction).settle(compacted);
-        let reply: ChatTurnReply = self.link.exchange(&request).await?;
+        // The agent ends with its finish tool, so text alone ends nothing. nitpicker would offer
+        // only that tool from then on, however much work is left, and a model made to call a tool
+        // when it means to stop may never end its answer. So the agent is told to go on here, with
+        // all its tools; nitpicker sees one turn. A turn with a tool choice is nitpicker's last.
+        let reply = loop {
+            let reply: ChatTurnReply = self.link.exchange(&request).await?;
+            if !reply.tool_calls.is_empty() || request.tool_choice.is_some() {
+                break reply;
+            }
+            if let Some(detail) = self.link.strike() {
+                eyre::bail!("stopping after finish loop: {detail}");
+            }
+            request.messages.extend([
+                WireMessage::Assistant {
+                    content: reply.content,
+                    tool_calls: Vec::new(),
+                },
+                WireMessage::User {
+                    content: go_on_prompt(),
+                },
+            ]);
+        };
         let response = completion_response(reply)?;
         self.link.agent_turns.fetch_add(1, Ordering::SeqCst);
         let mut pending = lock(&self.link.pending_calls);
@@ -364,6 +391,12 @@ impl LLMClient for RelayClient {
         }
         Ok(response)
     }
+}
+
+fn go_on_prompt() -> String {
+    format!(
+        "Nobody reads a report here, and the curation is not over: it ends only with {FINISH_TOOL}, once every insight has an accepted proposal or a skip. Go on with the insights that have neither: {STATUS_TOOL} lists them."
+    )
 }
 
 fn completion_response(reply: ChatTurnReply) -> Result<CompletionResponse, RelayError> {

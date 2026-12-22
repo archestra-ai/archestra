@@ -4,6 +4,7 @@ import {
   CONNECT_APP_DETECT,
   CONNECT_APP_FOOTPRINT,
   CONNECT_APP_MIN_PROGRAM_VERSION,
+  CONNECT_APP_PLAN_PLATFORMS,
   CONNECT_APP_QUITS,
   CONNECT_FORMAT,
   CONNECT_MIN_PROGRAM_VERSION,
@@ -12,6 +13,7 @@ import {
   type ConnectManifest,
   connectCommandReady,
   programAcceptsDeploymentUrl,
+  programVersionAtLeast,
 } from "@archestra/shared/connect";
 import {
   INSTALLER_CLIENT_IDS,
@@ -36,6 +38,11 @@ export async function buildConnectManifest(params: {
   platform: ConnectionSetupPlatform;
   /** The program's `<system>-<cpu>`, for the hash of its file. */
   target: string | null;
+  /**
+   * The version of the program that asks, from its `User-Agent`. Null: a
+   * browser, or a client that does not say.
+   */
+  callerVersion?: string | null;
 }): Promise<ConnectManifest> {
   const [organization, programVersion, served, appTargets] = await Promise.all([
     OrganizationModel.getFirst(),
@@ -44,6 +51,25 @@ export async function buildConnectManifest(params: {
     servedProgramService.getAppTargets(),
   ]);
   const shown = organization?.connectionShownClientIds ?? null;
+  // A plan counts only for a program that can run it, on a system the plan
+  // is for: the program that asks, or else the one this deployment serves.
+  // A tray icon connects every app with a plan on its own, and one too old
+  // for an app's plan would fail at each try; for it the app is one of the
+  // Connect page, as before the plan.
+  const version = params.callerVersion ?? programVersion;
+  const forPlatform = (id: InstallerClientId) => {
+    const platforms = CONNECT_APP_PLAN_PLATFORMS[id];
+    return platforms === undefined || platforms.includes(params.platform);
+  };
+  const runsPlan = (id: InstallerClientId) => {
+    const minimum = CONNECT_APP_MIN_PROGRAM_VERSION[id];
+    return (
+      forPlatform(id) &&
+      (minimum === undefined ||
+        version === null ||
+        programVersionAtLeast(version, minimum))
+    );
+  };
   return {
     format: CONNECT_FORMAT,
     ...deploymentNames(organization),
@@ -63,9 +89,13 @@ export async function buildConnectManifest(params: {
       id,
       label: INSTALLER_CLIENT_LABELS[id],
       enabled: shown === null || shown.includes(id),
-      hasPlan: Boolean(CONNECT_PLAN_BUILDERS[id]),
+      hasPlan: Boolean(CONNECT_PLAN_BUILDERS[id]) && runsPlan(id),
       revision: CONNECTION_SETUP_REVISION[id],
-      minProgramVersion: CONNECT_APP_MIN_PROGRAM_VERSION[id] ?? null,
+      // None where the plan is not for this system: an update of the
+      // program would not bring the app's setup.
+      minProgramVersion: forPlatform(id)
+        ? (CONNECT_APP_MIN_PROGRAM_VERSION[id] ?? null)
+        : null,
       command: CONNECT_APP_COMMAND[id],
       detect: CONNECT_APP_DETECT[id].filter(
         (probe) =>
@@ -77,6 +107,16 @@ export async function buildConnectManifest(params: {
       quitsApp: CONNECT_APP_QUITS[id] ?? false,
     })),
   };
+}
+
+/**
+ * The version in the `User-Agent` of the `archestra` program
+ * (`archestra/<version>`). Null for every other client.
+ */
+export function programVersionOfUserAgent(
+  userAgent: string | undefined,
+): string | null {
+  return /^archestra\/(\d+\.\d+\.\d+[^\s]*)/.exec(userAgent ?? "")?.[1] ?? null;
 }
 
 /**
@@ -101,9 +141,11 @@ export async function buildConnectContextFile(
  * The apps this deployment sets up with `archestra connect` from a page at
  * `origin`: it has the app's plan, serves a program at least as new as the
  * deployment and the plan need, and the program accepts the address. The
- * Connect page decides the same way (`connectsWithProgram`). The setup
- * documents give the program's commands for these apps, and today's text
- * for the others.
+ * disconnect document gives the program's command for these apps, for the
+ * case that the program lists the app's setup, and today's text beside it.
+ * An app whose plan is for some systems only is one of them: the document
+ * is the same for every system, and the program lists a setup only where
+ * it made one.
  */
 export async function programConnectApps(
   origin: string,

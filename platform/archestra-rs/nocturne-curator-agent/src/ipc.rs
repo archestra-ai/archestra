@@ -307,7 +307,7 @@ mod tests {
             "repo_root": "/work/checkout",
             "corpus_stats": {"n": 12, "m": 3},
             "insights": [{"insight_id": "i-1", "title": "flaky test", "pieces": ["p1"]}],
-            "budgets": {"batch_budget_tokens": 40},
+            "budgets": {"team_people": 2},
             "rejected_feedback": [],
             "dismissed_insight_keys": ["k1"],
             "merged_proposals": [{"change": "rule", "path": "AGENTS.md", "merged_at": "2026-12-01T10:00:00Z", "rationale_excerpt": "r"}],

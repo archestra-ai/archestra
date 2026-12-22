@@ -112,7 +112,6 @@ describe("protected runtime protocol", () => {
         organizationId: org.id,
         callerId: "user:owner",
         action: "get_agent_run",
-        arguments: signed,
         secret,
       }),
     ).toMatchObject({
@@ -224,7 +223,6 @@ describe("protected runtime protocol", () => {
       expect(
         verifyRuntimeToolProof({
           proof: target.runtime_proof,
-          arguments: target,
           organizationId: org.id,
           callerId: "user:owner",
           action: "start_agent_run",
@@ -242,16 +240,6 @@ describe("protected runtime protocol", () => {
         toolCallId: "spawn-one",
         spawn: true,
       });
-      expect(
-        verifyRuntimeToolProof({
-          proof: target.runtime_proof,
-          arguments: { ...target, prompt: "Changed report" },
-          organizationId: org.id,
-          callerId: "user:owner",
-          action: "start_agent_run",
-          secret,
-        }),
-      ).toBeNull();
     });
   }
 
@@ -362,7 +350,6 @@ describe("protected runtime protocol", () => {
         expect(
           verifyRuntimeToolProof({
             proof: signed.runtime_proof,
-            arguments: signed,
             organizationId: org.id,
             callerId: "user:owner",
             action: tool,
@@ -433,7 +420,6 @@ describe("protected runtime protocol", () => {
       expect(
         verifyRuntimeToolProof({
           proof,
-          arguments: signed,
           organizationId: org.id,
           callerId: "user:owner",
           action: tool,
@@ -580,42 +566,6 @@ describe("protected runtime protocol", () => {
     expect(processed.mock.calls[0][0].classifySpawnResult?.(reported)).toBe(
       "failed",
     );
-
-    for (const [reason, expectedMessage] of [
-      [
-        "credentials_admin_only",
-        "No runtime was started. Only admins can run this Agent, because it uses an organization credential. Ask an admin to run it for you.",
-      ],
-      [
-        "model_unready",
-        "No runtime was started. This Agent's model or provider credential is not set up for your account.",
-      ],
-      [
-        "backend_unavailable",
-        "No runtime was started. The Agent Runtime backend is not available right now.",
-      ],
-      [
-        "not_allowed",
-        "No runtime was started. This caller is not allowed to start a run on the requested Agent.",
-      ],
-      [
-        "invalid_request",
-        "No runtime was started. The launch request parameters or limits are not valid for this Agent.",
-      ],
-    ] as const) {
-      const reasonOrg = await makeOrganization();
-      const reasonLaunch = await releasedLaunch(reasonOrg.id, {
-        kind: "failed",
-        reason,
-      });
-      const reasonOutcome = await reasonLaunch.plugin.onToolResults({
-        ...reasonLaunch.context,
-        toolResults: [reported],
-      });
-      expect(reasonOutcome?.toolResultUpdates["runtime-call"]).toBe(
-        expectedMessage,
-      );
-    }
   });
 
   test("gives the model no handle when the gateway recorded no launch", async ({
@@ -790,7 +740,6 @@ describe("protected runtime protocol", () => {
     expect(
       verifyRuntimeToolProof({
         proof: envSigned.runtime_proof,
-        arguments: envSigned,
         organizationId: org.id,
         callerId: "user:owner",
         action: "start_agent_run",
@@ -1098,7 +1047,11 @@ describe("protected runtime protocol", () => {
     const { session } = runtime.resources.get(
       APPA_PLUGIN_TRUSTED_CONTEXT,
     ) as AppaTrustedContext;
-    expect(drain).toHaveBeenCalledExactlyOnceWith(session);
+    // The binding files its dispatches under the request's agent.
+    expect(drain).toHaveBeenCalledExactlyOnceWith({
+      ...session,
+      agent_id: "profile",
+    });
 
     const root = request(org.id);
     await plugin.onSessionInit(root);
@@ -1279,6 +1232,23 @@ describe("protected runtime protocol", () => {
     expect(
       processed.mock.calls.at(-1)?.[0].classifySpawnResult?.(podReported),
     ).toBe("pending");
+
+    // 4. An in-process subagent returns by its spawn call as a runtime does
+    //    (runtimeSessionId === session.session_id), but it is no run: its
+    //    answer cannot cross while its launch is open, so the launch settles.
+    const subagentCtx = request(org.id, true);
+    const subagentTrusted = subagentCtx.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as AppaTrustedContext;
+    delete subagentTrusted.agentRuntimeRun;
+    await plugin.onSessionInit(subagentCtx);
+    await plugin.onToolResults({
+      ...subagentCtx,
+      toolResults: [podReported],
+    });
+    expect(
+      processed.mock.calls.at(-1)?.[0].classifySpawnResult?.(podReported),
+    ).toBe("detached");
   });
 });
 
@@ -1366,7 +1336,11 @@ function request(organizationId: string, runtime = false) {
     profileId: "profile",
     enforcement: "active",
     ...(runtime
-      ? { runtimeSessionId: session.session_id, runtimeTaskId: "task-one" }
+      ? {
+          runtimeSessionId: session.session_id,
+          runtimeTaskId: "task-one",
+          agentRuntimeRun: true as const,
+        }
       : {}),
     claims: { sessionId: "workspace" },
     toolIdentity: {

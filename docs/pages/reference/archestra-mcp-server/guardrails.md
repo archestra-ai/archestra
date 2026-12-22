@@ -168,6 +168,7 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `message` | `string` | Yes |  |
 | `with_trajectory` | `boolean` | Yes |  |
+| `session_id` | `string` | No | When the report is about another session you investigated, its session ID from list_llm_sessions. For a subagent, pass its parent session's ID: the report carries the whole session family. Attaches that session's policy decisions beside this session's. You must be able to read its logs. |
 
 
 ### get_guardrails_policy
@@ -359,10 +360,12 @@ Required RBAC permission: None
 |-----------|------|----------|-------------|
 | `offer_id` | `string` | No |  |
 | `plan` | `string` | No |  |
+| `return_mode` | `"deferred" \| "as_spoken" \| "no_return"` | No |  |
 | `label` | `object` | No |  |
 | `label.trust` | `string` | No |  |
 | `label.audience` | `string[]` | No |  |
 | `return_schema` | `object` | No |  |
+| `no_return` | `boolean` | No |  |
 
 
 ### get_guardrails_server_rules

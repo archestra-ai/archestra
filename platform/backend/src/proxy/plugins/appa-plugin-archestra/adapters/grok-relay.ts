@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { parseGrokDurableHistory } from "@/openappa/grok-durable-history";
+import { readableGrokDurableHistory } from "@/openappa/grok-durable-history";
 import { ApiError } from "@/types/api";
 import { asRecord } from "@/utils/as-record";
 import type { AppaRelayArrival, AppaRelayMessage } from "../types";
@@ -149,7 +149,7 @@ export function stripGrokRelayHistory(request: unknown): void {
               ?.map((part) => (typeof part?.text === "string" ? part.text : ""))
               .join("\n");
       if (text === undefined) continue;
-      const history = parseGrokDurableHistory(text);
+      const history = readableGrokDurableHistory(text);
       if (!history) continue;
       visit(history, true, () => {
         message.content =
@@ -320,7 +320,7 @@ export function grokRelayArrivals(request: unknown): AppaRelayArrival[] {
         changed();
       };
       if (depth === 0) {
-        const memory = parseGrokDurableHistory(text);
+        const memory = readableGrokDurableHistory(text);
         if (memory) {
           visit(memory, 1, () => set(memory.serialize()));
           continue;

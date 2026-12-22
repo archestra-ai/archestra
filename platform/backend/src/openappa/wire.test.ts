@@ -8,10 +8,7 @@ import { extractGatewayToolDeclarations } from "@/routes/proxy/utils/gateway-too
 import { resolveGatewayToolIdentity } from "@/routes/proxy/utils/gateway-tool-names";
 import { beforeEach, describe, expect, test } from "@/test";
 import { openappaActor } from "./actor";
-import {
-  collectAndStripChildReturns,
-  mintChildReturnMarker,
-} from "./child-return";
+import { collectAndStripChildReturns, childReturnMarker } from "./child-return";
 import { mintChildTrajectoryReceipt } from "./child-trajectory-receipt";
 import { mintDelegationMarker } from "./delegation";
 import {
@@ -35,7 +32,10 @@ import {
   appendChildTrajectoryReceiptToResponse,
   appendSessionReceiptToResponse,
   canonicalJson,
+  collectIssuedNativeQuestionCallIds,
   declaredToolEntries,
+  type IssuedNativeQuestionOrigin,
+  restoreIssuedNativeQuestionsOnWire,
   sessionReceiptEvidence,
   stripAppaTools,
   stripChildTrajectoryReceiptsFromRequest,
@@ -440,7 +440,7 @@ describe("child trajectory receipt text carriers", () => {
       ...scope,
       spawnerNativeId: "s1",
     });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
+    const returned = childReturnMarker();
     if (!trajectory || !returned) throw new Error("expected minted carriers");
     const response = { content: [{ type: "text", text: admitted }] };
     expect(
@@ -502,7 +502,7 @@ describe("child trajectory receipt text carriers", () => {
       ...scope,
       spawnerNativeId: "s1",
     });
-    const returned = mintChildReturnMarker({ ...scope, value: admitted });
+    const returned = childReturnMarker();
     if (!trajectory || !returned) throw new Error("expected minted carriers");
     const completeResponse = `${trajectory}\n\n${admitted}\n\n${returned}`;
     // The child-return collector recognizes a standalone notification in
@@ -1414,8 +1414,10 @@ describe("denial notice restoration", () => {
       expect(body.input[0].arguments).toBe(
         variant === "valid" ? original : argumentsText,
       );
-      expect(prepared.historicalControlToolName).toBe(
-        variant === "valid" ? name : undefined,
+      expect(prepared.historicalControl).toEqual(
+        variant === "valid"
+          ? { toolName: name, callIds: new Set(["call_control"]) }
+          : undefined,
       );
     },
   );
@@ -4328,7 +4330,6 @@ describe("APPA request preflight", () => {
       callerId: "user:u",
       parentId: "s1:a1",
       spawnerNativeId: "s1",
-      prompt,
     });
     const history = () => [
       { role: "user", content: `${prompt}\n\n${marker}` },
@@ -5241,9 +5242,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "toolu_spawn",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const notification = (id: string) =>
       `<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
@@ -5306,9 +5304,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "call_1",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const inputTokens = {
       model: "gpt-5.5",
@@ -5378,9 +5373,6 @@ describe("provider-bound sanitizer", () => {
     const stamp = stampToolCallId({
       callId: "call_1",
       sessionId: "session-1",
-      organizationId: ORG,
-      callerId: "user:alice",
-      secret: SECRET,
     });
     const inputTokens = {
       model: "gpt-5.5",
@@ -5630,6 +5622,200 @@ describe("canonicalJson", () => {
     expect(() => canonicalJson(circular)).not.toThrow();
     const result = canonicalJson(circular);
     expect(result).toContain("[depth-exceeded]");
+  });
+});
+
+describe("restoreIssuedNativeQuestionsOnWire", () => {
+  test("restores _aq2_-minted native review calls across Anthropic, Responses, Chat Completions, Bedrock, and Gemini wires", () => {
+    const origin: IssuedNativeQuestionOrigin = {
+      nativeName: "AskUserQuestion",
+      originalName: "mcp__archestra__archestra__ask_user",
+      originalArguments: {
+        question: "Open the pending HITL review.",
+        header: "Approval",
+        options: [{ label: "Approve" }, { label: "Deny" }],
+        remedy_offer_ids: ["offer-1"],
+      },
+    };
+    const anthropicId = "toolu_aq2_tu7wAkl-6a8ucB3U";
+    const anthropicBody = {
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: anthropicId,
+              name: "AskUserQuestion",
+              input: { questions: [{ question: "Run tool?" }] },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: anthropicId,
+              content:
+                'Your questions have been answered: "Run tool?"="Allow".',
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      collectIssuedNativeQuestionCallIds({
+        wire: "anthropic:messages",
+        body: anthropicBody,
+      }),
+    ).toEqual([anthropicId]);
+    expect(
+      restoreIssuedNativeQuestionsOnWire({
+        wire: "anthropic:messages",
+        body: anthropicBody,
+        originals: new Map([[anthropicId, origin]]),
+      }),
+    ).toBe(1);
+    expect(anthropicBody.messages[0].content[0]).toEqual({
+      type: "tool_use",
+      id: anthropicId,
+      name: origin.originalName,
+      input: origin.originalArguments,
+    });
+
+    const responsesId = "call_aq2_tu7wAkl-6a8ucB3U";
+    const responsesOrigin: IssuedNativeQuestionOrigin = {
+      nativeName: "request_user_input",
+      originalName: "archestra__ask_user",
+      originalNamespace: "mcp__archestra",
+      originalArguments: origin.originalArguments,
+    };
+    const responsesBody = {
+      input: [
+        {
+          type: "function_call",
+          id: "fc_1",
+          call_id: responsesId,
+          name: "request_user_input",
+          arguments: '{"questions":[]}',
+        },
+        {
+          type: "function_call_output",
+          call_id: responsesId,
+          output: '{"answers":{}}',
+        },
+      ],
+    };
+    expect(
+      restoreIssuedNativeQuestionsOnWire({
+        wire: "openai:responses",
+        body: responsesBody,
+        originals: new Map([[responsesId, responsesOrigin]]),
+      }),
+    ).toBe(1);
+    expect(responsesBody.input[0]).toEqual({
+      type: "function_call",
+      id: "fc_1",
+      call_id: responsesId,
+      name: "archestra__ask_user",
+      namespace: "mcp__archestra",
+      arguments: JSON.stringify(origin.originalArguments),
+    });
+
+    const chatId = "call_aq2_chatAkl-6a8ucB3U";
+    const chatOrigin: IssuedNativeQuestionOrigin = {
+      nativeName: "question",
+      originalName: "archestra_ask_user",
+      originalArguments: origin.originalArguments,
+    };
+    const chatBody = {
+      messages: [
+        {
+          role: "assistant",
+          tool_calls: [
+            {
+              id: chatId,
+              type: "function",
+              function: { name: "question", arguments: '{"questions":[]}' },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: chatId,
+          name: "question",
+          content: "Allow",
+        },
+      ],
+    };
+    expect(
+      restoreIssuedNativeQuestionsOnWire({
+        wire: "openai:chatCompletions",
+        body: chatBody,
+        originals: new Map([[chatId, chatOrigin]]),
+      }),
+    ).toBe(1);
+    expect(chatBody.messages[0].tool_calls?.[0]).toEqual({
+      id: chatId,
+      type: "function",
+      function: {
+        name: "archestra_ask_user",
+        arguments: JSON.stringify(origin.originalArguments),
+      },
+    });
+    expect(chatBody.messages[1].name).toBe("archestra_ask_user");
+
+    const geminiId = "aq_aq2_gem7wAkl-6a8ucB3";
+    const geminiBody = {
+      contents: [
+        {
+          role: "model",
+          parts: [
+            {
+              functionCall: {
+                id: geminiId,
+                name: "AskUserQuestion",
+                args: { questions: [] },
+              },
+            },
+          ],
+        },
+        {
+          role: "user",
+          parts: [
+            {
+              functionResponse: {
+                id: geminiId,
+                name: "AskUserQuestion",
+                response: { answer: "Allow" },
+              },
+            },
+          ],
+        },
+      ],
+    };
+    expect(
+      restoreIssuedNativeQuestionsOnWire({
+        wire: "gemini:generateContent",
+        body: geminiBody,
+        originals: new Map([[geminiId, origin]]),
+      }),
+    ).toBe(1);
+    expect(geminiBody.contents[0].parts[0]).toEqual({
+      functionCall: {
+        id: geminiId,
+        name: origin.originalName,
+        args: origin.originalArguments,
+      },
+    });
+    expect(geminiBody.contents[1].parts[0]).toEqual({
+      functionResponse: {
+        id: geminiId,
+        name: origin.originalName,
+        response: { answer: "Allow" },
+      },
+    });
   });
 });
 

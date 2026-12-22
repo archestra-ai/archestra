@@ -131,21 +131,6 @@ describe("Copilot CLI native tool identity", () => {
     expect(adapter.spawnPromptField("bash", { prompt: "x" })).toBe(undefined);
   });
 
-  test("reads a child's opening prompt after Copilot's datetime line", () => {
-    const prompt = "Say hi from the child";
-    expect(
-      adapter.childOpeningPrompt(
-        `<current_datetime>2026-10-28T23:02:45.311+04:00</current_datetime>\n\n${prompt}`,
-      ),
-    ).toBe(prompt);
-    expect(adapter.childOpeningPrompt(prompt)).toBe(prompt);
-    expect(
-      adapter.childOpeningPrompt(
-        `${prompt}\n<current_datetime>x</current_datetime>`,
-      ),
-    ).toBe(`${prompt}\n<current_datetime>x</current_datetime>`);
-  });
-
   test("names the children read_agent and write_agent address", () => {
     const root = "copilot:root";
     expect(

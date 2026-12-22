@@ -391,7 +391,7 @@ Multi-user hosts can specify the identity each session acts for by passing an em
 
 Hosts supply the principal in-process via the embedded runtime API, or over HTTP via the `principal` field in `session_start`. Wire-supplied principals are supported under kagent when `APPA_SESSION_PRINCIPAL=wire` is set (the default, `none`, rejects requests containing a principal). Because `/hook` does not authenticate incoming callers, enable `wire` only when kagent authenticates requests and `/hook` is network-isolated. OpenAPPA relies on the host for authentication and does not verify session credentials directly; hosts must provide the verified address reported by membership providers. Multi-user configurations typically omit `[policy.audience] self`, causing any unauthenticated session lacking a principal to fail `self` checks. Policies referencing `self` in boundary declarations or starting labels still require a declared `self` source at load time.
 
-Policies may omit `self` or `internal`. If a policy check requires members of an omitted audience level (for example, checking `contains = ["internal"]` after output restricted the audience to `self`), the check fails. OpenAPPA blocks the call as for any requirement gap, names the missing key, and offers each authority that permits the gap. A remedy that narrows the audience to an omitted level stays on offer, and its block feedback says that recipient checks fail after the narrowing. A sanitizer whose `from` needs members of an omitted level does not apply. OpenAPPA does not offer it, and still offers the other remedies.
+Policies may omit `self` or `internal`. If a policy check requires members of an omitted audience level (for example, checking `contains = ["internal"]` after output restricted the audience to `self`), the check fails. OpenAPPA blocks the call as for any requirement gap and offers each authority that permits the gap. When an authority is offered, the block feedback names the missing key. When no authority permits the gap, the agent receives a plain refusal, and the runtime log names the missing key. A remedy that narrows the audience to an omitted level stays on offer, and its block feedback says that recipient checks fail after the narrowing. A sanitizer whose `from` needs members of an omitted level does not apply. OpenAPPA does not offer it, and still offers the other remedies.
 
 Each selector entry uses the format `provider:selector`. The provider name corresponds to a binding under `[externals.audience.<provider>]`. The selector identifies the specific group or resource to query, matching one of the provider's declared `selectors` templates.
 
@@ -913,9 +913,33 @@ Protocol constraints:
 
 OpenAPPA rejects responses containing unknown keys, null values, empty audience objects, duplicate emitted effects, or values outside configured permits. If a response violates permits, OpenAPPA denies the call and logs the violating field and allowed set (e.g. `field=delta.audience allowed=declaration.audiences`) without echoing the unvetted value. Built-in model classifiers return the inner `answer` object directly.
 
+An annotator that uses `command` or `url` MAY return a `refusal` object instead of an `answer` object:
+
+```json
+{
+  "version": 1,
+  "refusal": {
+    "retry": "revise",
+    "arguments": ["network_hosts"]
+  }
+}
+```
+
+Refusal constraints:
+- The response MUST include `"version": 1` and either `answer` or `refusal`. The response MUST NOT include both.
+- `refusal` MUST include `retry`. Its value MUST be `"revise"`, `"later"`, or `"after_repair"`.
+  - `"revise"` indicates that the agent must change the call arguments before retrying.
+  - `"later"` indicates that the same call can succeed later without changes.
+  - `"after_repair"` indicates that an operator must repair the deployment first.
+- `refusal` MAY include `arguments` only when `retry` is `"revise"`. In all other cases, omit `arguments`.
+- When present, `arguments` MUST be a JSON array of 0 to 8 unique strings (not `null`). Each string MUST be 1 to 64 ASCII characters matching `^[A-Za-z_][A-Za-z0-9_-]*$`.
+- `refusal` MUST NOT include unknown keys.
+
+OpenAPPA treats a refusal as no answer. If the route declares `on_no_answer`, OpenAPPA uses that fallback. Otherwise, OpenAPPA refuses the call with `missing_fact` and the retry hint. OpenAPPA builds model feedback from the validated argument names. If any constraint fails, OpenAPPA discards the entire refusal and uses `after_repair` as the retry hint.
+
 Annotations are bound strictly to the specific call evaluated. Any change to call arguments requires a fresh annotation. Replaying a recorded session reuses cached annotations and membership data without re-querying annotators.
 
-If an annotator fails, times out, or returns values outside its permits, the call is denied. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
+Without `on_no_answer`, OpenAPPA denies the call if an annotator fails, times out, or returns values outside its permits. OpenAPPA checks that the answer uses permitted values; the annotator is responsible for classifying the call correctly.
 
 ### Test an annotator
 
@@ -1098,7 +1122,7 @@ trust = { from = "suspicious", to = "trusted" }
 
 The underlying implementation is responsible for removing sensitive content or verifying data integrity before returning it. The integration must withhold the raw payload until sanitization succeeds.
 
-The optional `hint` instructs the sanitizer on what data to redact or validate. Hints cannot expand authority beyond `permits`.
+The optional `hint` (maximum 512 characters) instructs the sanitizer on what data to redact or validate. Hints cannot expand authority beyond `permits`.
 
 ### Tool outputs and inputs
 
@@ -1233,7 +1257,7 @@ trust_below = "trusted"
 
 Each tag in `except_tags` MUST exist on at least one tool and MUST NOT appear in the authority's own `tags` list. OpenAPPA rejects policies that violate these constraints.
 
-The optional `hint` provides guidance for reviewers or automated classification models. Hints cannot expand authority beyond `permits`.
+The optional `hint` (maximum 512 characters) provides guidance for reviewers or automated classification models. Hints cannot expand authority beyond `permits`.
 
 ### Implementing an authority
 
@@ -1287,6 +1311,19 @@ When a tool call is blocked or a result introduces new restrictions, OpenAPPA ge
 
 A withhold plan executes the tool and suppresses its result payload from the agent (including failure messages). Successful calls still record their declared effects in trajectory history, and the withheld result does not alter the trajectory label.
 
+### Imported context
+
+A harness can carry context from other sessions into a session's history, for example when it merges a forked conversation's transcript. That context does not cross a child return. An embedding records it with `Runtime::import_context` before it forwards the history:
+
+| Source | Label the session takes |
+|---|---|
+| `ImportSource::Session { root, trajectory }` of the same deployment and principal | The source trajectory's current label. |
+| `ImportSource::Floor`, or a session source OpenAPPA cannot read | The floor: the lowest trust rank and an empty audience. |
+
+OpenAPPA records the import in the session's event log as one admitted value per source, so a replay gets the same label without reading the source logs. The import only narrows the label. OpenAPPA records each source and label pair once, also when the session's label already covers it, so a later policy revision that reorders trust ranks rebuilds the same restriction. An import releases, offers, and approves nothing, and does not change a root fork's origin.
+
+The floor is the most restrictive label: no reader is in its audience, and every trust floor above the lowest rank blocks it. OpenAPPA uses it when it cannot read the source's label: the source's log is gone or does not replay, or the source acts for another deployment or principal, whose labels mean other things. Any label is at least as permissive as the floor, so the floor never widens what the session can send.
+
 ### Subagent Returns
 
 This section applies to child agents spawned within a parent trajectory family (`subagent forks`). It does not apply to `root forks`, which run independent trajectory families from snapshot state and do not cross return boundaries. See [Subagent forks and root forks](/how-it-works#subagent-forks-and-root-forks).
@@ -1312,31 +1349,41 @@ Parents can also declare return bounds prospectively before issuing the spawn by
 { "label": {} }
 ```
 
-Prospective declarations apply strictly to the parent's next immediate child spawn within the same turn. The declaration remains valid only while the parent's label remains unchanged. If intervening tool calls alter the parent's label, the declaration lapses. Prospective declarations must immediately precede the subagent call with no intervening tool invocations. Fan-out spawns ignore prospective declarations and must configure return contracts at the spawn block.
+A prospective declaration covers one spawn: the first spawn the parent proposes after it. Other tool calls MAY run between the declaration and that spawn. The declaration lapses if the parent's label at the spawn differs from its label at the declaration, or if a turn boundary of the parent lands between them. A spawn that meets a lapsed declaration gets its plain block. An embedded host can clear an unspent prospective declaration with `Runtime::clear_return_ahead`, restoring the host's default return policy for the next spawn. A fan-out spawn spends a prospective declaration without applying it, and takes their return contract from `declares` or at the spawn block.
 
-A host can also declare the return on the spawn's own `tool_call` event, in the `declares` field. The field takes the same `label` and optional `return_schema`:
+A host can also declare the return on the spawn's own `tool_call` event, in the `declares` field. The field takes `label`, `return_schema`, `no_return`, or `deferred`:
 
 ```json
 { "declares": { "label": {} } }
 ```
 
-`declares` selects one of three returns. Without `return_schema`, the return crosses as spoken. With `return_schema`, `attest-schema` attests the return. With `deferred`, the return is a [deferred return](#deferred-returns). A void return or a named output sanitizer needs a plan from the spawn's block.
+`declares` selects one of four returns:
+- With `label` and no `return_schema`, the return crosses as spoken down to that label.
+- With `return_schema` (single spawns only; `label` defaults to `{}` when omitted), `attest-schema` attests the return.
+- With `no_return: true`, the child takes a [void return](#void-returns).
+- With `deferred: true`, the return is a [deferred return](#deferred-returns).
+
+A named output sanitizer still needs a plan from the spawn's block.
+
+In Claude Code, `PreToolUse` hooks on spawn tools (`Agent`, `Task`, `Workflow`) also accept inline `return_label`, `return_schema` (single spawns only), and `no_return` fields on the tool input. The adapter moves those fields into `declares` before evaluation and emits `hookSpecificOutput.updatedInput` with the inline fields stripped when the spawn is allowed.
 
 If the spawn is blocked, OpenAPPA applies the declaration through the block's declaration plan and checks the call again in the same hook. The call is then released, or blocked only by its other preconditions. If no declaration plan of the block fits `declares`, the block states that the declaration was not applied.
 
-A declaration that already stands for the call, with the same tool and arguments, is kept: `declares` does not replace it. A prospective declaration also takes precedence over `declares`.
+A declaration that already stands for the same call is kept: `declares` does not replace it. A declaration applied from `declares`, or from a prospective declaration, belongs to the call whose `call_id` it came with, and only that call spends it. Two calls with the same tool and arguments under different `call_id`s each declare and spend their own. A plan OpenAPPA applies itself while it checks the call, such as an automatically accepted narrowing, belongs to that call too. A plan the agent executes from a call's block belongs to no `call_id`: the next call with the same tool and arguments spends it, and takes on the declaration it carries from the blocked call. A call that owns a declaration is released only on that declaration, or on a plan that carries it. For single spawns, a prospective declaration takes precedence over `declares`.
 
-OpenAPPA refuses a `tool_call` that carries `declares` but does not start exactly one subagent. Under a deployment without `context_control` a spawn is released without a prepared child, so OpenAPPA applies no declaration there.
+A spawn that would wait behind another is refused before its declaration is applied, so the refusal leaves no declaration standing.
+
+OpenAPPA accepts `declares` on any `tool_call` that starts a single subagent or a fan-out spawn, and refuses `declares` on a call that starts no subagent. Under a deployment without `context_control` a spawn is released without a prepared child, so OpenAPPA applies no declaration there.
 
 #### Deferred returns
 
-A deferred return sets no limit for the child. The parent decides when the child stops, instead of choosing a limit before the child starts. Only an embedded host that delivers a child's answer to the parent itself declares one, and a served hook that declares it is refused. The declaration is `deferred` in `declares`, with neither `label` nor `return_schema`, on a call that carries the host's `call_id`:
+A deferred return sets no limit for the child. The parent decides when the child stops, instead of choosing a limit before the child starts. Only an embedded host that delivers a child's answer to the parent itself declares one, and a served hook that declares it is refused. The declaration is `deferred` in `declares`, with no `label`, `return_schema`, or `no_return`, on a single or fan-out spawn call that carries the host's `call_id`:
 
 ```json
 { "declares": { "deferred": true } }
 ```
 
-The child may read and accept whatever the parent's own limits allow. OpenAPPA decides the return at the child's stop:
+The child may read and accept whatever the parent's own limits allow. OpenAPPA decides each child's return at that child's stop:
 
 - An empty final message returns nothing.
 - An answer that leaves the parent's label unchanged crosses as spoken.
@@ -1355,9 +1402,9 @@ The notice names the answer's trust and whether its audience is restricted, but 
 
 Accepting returns the answer as the result of that call and combines the parent's label with the answer's label. OpenAPPA refuses an acceptance that would take the parent below a limit the parent itself stands under. Discarding crosses nothing, and a discarded answer cannot be accepted later. Repeating either call answers the recorded decision. Only the trajectory that spawned the child can decide on its answer.
 
-The spawn's own result never carries the child's words. OpenAPPA replaces it with the deferral notice once an answer is frozen, and withholds it otherwise. The notice reads the same before and after the parent decides.
+For a single spawn, the spawn's own result never carries the child's words: OpenAPPA replaces it with the deferral notice once an answer is frozen, and withholds it otherwise (`Runtime::deferred_return` reads that single spawn's notice and references). For a fan-out spawn, the spawn tool's launch receipt crosses unwithheld, clean member children cross as spoken, and each narrowing member child freezes with its own notice and Accept/Discard references. Embedded hosts read per-child deferrals across single and fan-out spawns with `Runtime::deferred_returns` (`Runtime::deferred_return` refuses a fan-out `call_id`). Each notice reads the same before and after the parent decides.
 
-OpenAPPA takes `deferred` only from `declares`, and only for a spawn that starts exactly one subagent. A declaration made for a call proposed without `deferred` does not cover the same call proposed with it, and the reverse.
+OpenAPPA takes `deferred` only from `declares`, on a single or fan-out spawn that carries a `call_id`. A declaration made for a call proposed without `deferred` does not cover the same call proposed with it, and the reverse.
 
 In the example below, a child agent can inspect internal customer data and pass its return payload through `remove_customer_details` before the parent receives it:
 
@@ -1397,12 +1444,22 @@ Because no output crosses the boundary into the parent context, the child's `tai
 
 Use void returns for child agents that perform autonomous mutations through their own tools without returning data. Void contracts govern return communication only; all tool calls issued by the child remain subject to their own policy contracts.
 
+### Parallel single spawns
+
+A child binds to the spawn that released it in one of two ways. A child that presents the `spawn_binding` of the spawn's release binds to that spawn's fork. A child that presents no binding, such as a Claude Code `SubagentStart`, binds to the one single spawn in the family that waits for its child. When two or more spawns wait, OpenAPPA refuses that child.
+
+A host states on each single spawn's `tool_call` which way its child binds, in the `spawn_naming` field (`SpawnNaming` for an embedded host). `named` says the child presents the binding. The default, `unnamed`, says it may not. A `named` spawn carries the host's `call_id`; OpenAPPA refuses one without it.
+
+OpenAPPA releases a single spawn while other single spawns of the family wait for their children only if the new spawn and every waiting spawn are `named`. An `unnamed` spawn is released only while no single spawn of the family waits, and no single spawn is released while an `unnamed` one waits. A refused spawn spends nothing. The hook holds it for up to 60 seconds and checks it again, under the same rule, each time a waiting spawn binds its child or stops waiting; after that it refuses the call, and the model can propose it again.
+
+Each released spawn keeps its own declared return. A declaration made ahead covers only the first spawn proposed after it; every later spawn is checked on its own `declares` or at its own block.
+
 ### Fan-out spawns
 
 A `fan-out spawn` launches multiple concurrent or sequential subagents under a single parent return contract (for example, Claude Code's `Workflow` tool):
 - Each child agent initializes its own fork when launched, inheriting the parent's active label at that moment.
 - Each child agent's return is validated independently against the declared return contract. If a subagent uses `StructuredOutput`, OpenAPPA checks the output payload against the return bounds.
-- Available remedy plans include direct validation, untagged `tool_output` sanitizers, and void returns (`attest-schema` is excluded because later agents may start after trust has degraded).
+- Available return policies include direct validation, untagged `tool_output` sanitizers, void returns, and [deferred returns](#deferred-returns) from an embedded host (`attest-schema` is excluded because later agents may start after trust has degraded).
 - In Claude Code, child agents are associated with the prompt context of the enclosing `Workflow`. Concurrent `Workflow` calls within the same prompt are rejected until the active workflow completes.
 
 The workflow's own result needs no separate check: the script performs no I/O, so the only data it passes to the parent is the validated child answers.

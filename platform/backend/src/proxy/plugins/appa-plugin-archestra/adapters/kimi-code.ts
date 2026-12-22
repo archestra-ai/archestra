@@ -111,16 +111,30 @@ export class AppaKimiCodeAdapter implements AppaClientAdapter {
     return `Run /mcp-config in Kimi Code. If "${serverName}" needs authentication, run /mcp-config login ${serverName} and sign in. If it is not listed, connect Kimi Code again and start a new session. Then send your message again.`;
   }
 
-  isSpawnTool(name: string): boolean {
+  isSpawnTool(name: string, namespace?: string): boolean {
+    if (namespace !== undefined || this.classifyToolName(name) !== "local") {
+      return false;
+    }
     return SPAWN_TOOLS.has(name);
   }
 
+  isFanOutSpawnTool(name: string, namespace?: string): boolean {
+    if (namespace !== undefined || this.classifyToolName(name) !== "local") {
+      return false;
+    }
+    return name === "AgentSwarm";
+  }
+
+  settlesFanOutOnResult(name: string, namespace?: string): boolean {
+    return this.isFanOutSpawnTool(name, namespace);
+  }
+
   /**
-   * A marker binds one child to the prompt it was signed for, so only a new,
-   * foreground `Agent` call can start a governed child. A resumed subagent
-   * would take the parent's new prompt without a marker; a background one
-   * returns through a file the parent reads; `AgentSwarm` builds each child's
-   * prompt from a template the marker was not signed for.
+   * A foreground `Agent` call binds its child via a prompt marker, and
+   * `AgentSwarm` binds parallel swarm members via a fan-out marker on
+   * `prompt_template`. Resumed and background `Agent` calls remain refused:
+   * a resumed subagent would take a new prompt without a marker, and a
+   * background one returns through a file on disk.
    */
   unsupportedSpawnFields(params: {
     name: string;
@@ -129,10 +143,36 @@ export class AppaKimiCodeAdapter implements AppaClientAdapter {
     if (!this.isSpawnTool(params.name)) return undefined;
     const args = argumentRecord(params.arguments) ?? {};
     if (params.name === "AgentSwarm") {
-      const fields = Object.keys(args)
-        .filter((key) => key !== "description" && key !== "subagent_type")
+      const allowed = new Set([
+        "description",
+        "prompt_template",
+        "items",
+        "subagent_type",
+      ]);
+      const unexpected = Object.keys(args)
+        .filter((key) => !allowed.has(key))
         .sort();
-      return fields.length > 0 ? fields : ["description"];
+      if (unexpected.length > 0) return unexpected;
+      const missing: string[] = [];
+      const template =
+        typeof args.prompt_template === "string" &&
+        args.prompt_template.trim().length > 0
+          ? args.prompt_template
+          : undefined;
+      if (!template) {
+        missing.push("prompt_template");
+      }
+      const items = hasDistinctSwarmItems(args.items) ? args.items : undefined;
+      if (!items) {
+        missing.push("items");
+      } else if (
+        template &&
+        items.length > 1 &&
+        !rendersDistinctSwarmPrompts(template, items)
+      ) {
+        missing.push("prompt_template");
+      }
+      return missing.length > 0 ? missing : undefined;
     }
     const fields = [
       ...(stringField(args.resume)?.trim() ? ["resume"] : []),
@@ -145,9 +185,13 @@ export class AppaKimiCodeAdapter implements AppaClientAdapter {
     name: string,
     args: Record<string, unknown>,
   ): AppaSpawnPromptField | undefined {
-    return name === "Agent" && typeof args.prompt === "string"
-      ? { field: "prompt", kind: "text" }
-      : undefined;
+    if (name === "Agent" && typeof args.prompt === "string") {
+      return { field: "prompt", kind: "text" };
+    }
+    if (name === "AgentSwarm" && typeof args.prompt_template === "string") {
+      return { field: "prompt_template", kind: "text", fanOut: true };
+    }
+    return undefined;
   }
 
   isChildCompletionResult(result: CommonToolResult): boolean {
@@ -218,6 +262,35 @@ function autoModeActive(requestBody: unknown): boolean {
 const AUTO_MODE_ENTER = "<system-reminder>\nAuto permission mode is active.";
 const AUTO_MODE_EXIT =
   "<system-reminder>\nAuto permission mode is no longer active.";
+
+function hasDistinctSwarmItems(items: unknown): items is string[] {
+  if (!Array.isArray(items) || items.length === 0) return false;
+  const trimmed = new Set<string>();
+  for (const item of items) {
+    if (typeof item !== "string") return false;
+    const normalized = item.trim();
+    if (normalized.length === 0 || trimmed.has(normalized)) return false;
+    trimmed.add(normalized);
+  }
+  return true;
+}
+
+function rendersDistinctSwarmPrompts(
+  template: string,
+  items: readonly string[],
+): boolean {
+  const usesDoubleBrace = template.includes("{{item}}");
+  const usesSingleBrace = !usesDoubleBrace && template.includes("{item}");
+  if (!usesDoubleBrace && !usesSingleBrace) return false;
+  const token = usesDoubleBrace ? "{{item}}" : "{item}";
+  const rendered = new Set<string>();
+  for (const item of items) {
+    const prompt = template.split(token).join(item).trim();
+    if (prompt.length === 0 || rendered.has(prompt)) return false;
+    rendered.add(prompt);
+  }
+  return true;
+}
 
 function argumentRecord(args: unknown): Record<string, unknown> | undefined {
   const raw = stringField(args);

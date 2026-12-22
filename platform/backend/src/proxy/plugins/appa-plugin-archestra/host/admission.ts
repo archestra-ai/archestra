@@ -8,7 +8,7 @@ import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import type { RuntimeIdentitySnapshot } from "@/models/proxy-request-context";
 import { clientSessionId, scopedSessionId } from "@/openappa/actor";
 import { resolveChildTrajectoryReferences } from "@/openappa/child-trajectory-reference";
-import { forkedSession } from "@/openappa/lineage";
+import { newestLast, sessionLineage } from "@/openappa/lineage";
 import {
   APPA_PARENT_HEADER,
   type AppaChatSource,
@@ -21,7 +21,6 @@ import {
   APPA_SUBAGENT_BINDING_HEADER,
   verifySubagentBinding,
 } from "@/openappa/subagent-binding";
-import { stampedSessions } from "@/openappa/trajectory-stamp";
 import {
   isUnenforcedSession,
   unenforcedSessionReason,
@@ -506,7 +505,7 @@ export async function admitOpenappaRequest(params: {
           codes: ingress.strippedReceiptCodes,
         })
       : [];
-    // History carrying verified stamps or session receipts identifies
+    // History carrying stamps or verified session receipts identifies
     // parent context. A new session opens as a fork of its deepest ancestor.
     const traceable =
       callerId &&
@@ -520,15 +519,6 @@ export async function admitOpenappaRequest(params: {
         body,
         sessionId: identity.sessionId,
       });
-    const stamped =
-      traceable && callerId
-        ? stampedSessions({
-            stamps: ingress.trajectoryStamps,
-            organizationId: agent.organizationId,
-            callerId,
-            secret: config.openappa.offerSigningSecret,
-          })
-        : [];
     fillAppaSessionHeaders(headers, identity);
     let session = sessionFromHeaders({
       headers,
@@ -605,18 +595,29 @@ export async function admitOpenappaRequest(params: {
     // Resolve the signed child binding first: ordinary fork tracing applies
     // only to requests that did not bind to a child trajectory.
     const traced =
-      traceable && !trajectory.child ? [...stamped, ...receiptSessions] : [];
-    const forkOf =
+      traceable && callerId && !trajectory.child
+        ? await tracedSessions({
+            organizationId: agent.organizationId,
+            callerId,
+            stamped: ingress.trajectoryStamps.map((stamp) => stamp.sessionId),
+            receiptSessions,
+          })
+        : [];
+    const lineage =
       traced.length > 0 && callerId && identity.sessionId
-        ? await forkedSession({
+        ? await sessionLineage({
             organizationId: agent.organizationId,
             sessionId: identity.sessionId,
             traced,
             scope: (session) => scopedSessionId(callerId, session),
           })
         : undefined;
-    if (forkOf && callerId) {
-      session = { ...session, fork_of: scopedSessionId(callerId, forkOf) };
+    if (lineage?.forkOf || lineage?.imports.length) {
+      session = {
+        ...session,
+        ...(lineage.forkOf && { fork_of: lineage.forkOf }),
+        ...(lineage.imports.length > 0 && { imports: lineage.imports }),
+      };
       trajectory.session = session;
     }
     if (
@@ -799,8 +800,8 @@ type AdmissionFacts = Pick<
   | "runtimeTaskId"
   | "agentRuntimeRun"
   | "chatSource"
-  | "summaryRequest"
   | "conversationId"
+  | "summaryRequest"
 >;
 
 const UUID_CONVERSATION_ID_PATTERN =
@@ -1003,4 +1004,34 @@ async function recordedReviewedSession(
     session_id: member.sessionId,
     ...(member.parentId ? { parent_id: member.parentId } : {}),
   };
+}
+
+/**
+ * The sessions a history traces back to. A stamp is only a lookup hint read
+ * under this caller's scope, so one naming no session this caller started is
+ * ignored. Receipts name sessions the caller already owns. Receipts come last,
+ * each session at its newest occurrence.
+ */
+async function tracedSessions(params: {
+  organizationId: string;
+  callerId: string;
+  stamped: readonly string[];
+  receiptSessions: readonly string[];
+}): Promise<string[]> {
+  const stamped = newestLast(params.stamped);
+  const started = await OpenAppaSessionModel.startedSessionIds({
+    organizationId: params.organizationId,
+    sessionIds: stamped.map((session) =>
+      scopedSessionId(params.callerId, session),
+    ),
+  });
+  const known = stamped.filter((session) =>
+    started.has(scopedSessionId(params.callerId, session)),
+  );
+  if (known.length < stamped.length)
+    logger.info(
+      { ignored: stamped.length - known.length },
+      "OpenAPPA ignored trajectory stamps that name no session this caller started",
+    );
+  return newestLast([...known, ...params.receiptSessions]);
 }

@@ -385,6 +385,7 @@
     "src/skills/marketplace/materialize.ts",
 
 
+    "src/archestra-mcp-server/ask-user-schema.ts",
     "src/archestra-mcp-server/run-tool-target.ts",
     "src/archestra-mcp-server/search-text.ts",
     "src/archestra-mcp-server/tool-attestation.ts",

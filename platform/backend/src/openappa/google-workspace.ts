@@ -141,6 +141,7 @@ export async function consultWorkspace(params: {
   } catch {
     return {
       kind: "failed",
+      cause: "audience_refused",
       reason: "Google Workspace could not verify the account or audience",
     };
   }

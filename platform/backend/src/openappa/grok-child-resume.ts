@@ -90,10 +90,10 @@ export async function grokChildResumeSuffix(
     // Grok assigns the new native ID after launch. The signed actor binding
     // is fixed now; the first child response seals its observed native ID.
   });
-  const marker = mintDelegationMarker({ ...common, prompt: params.prompt });
+  const marker = mintDelegationMarker(common);
   if (!receipt || !marker)
     throw new ApiError(503, "OpenAPPA could not protect this Grok resume");
-  // Ingress removes the receipt before checking the marker's prompt digest.
+  // Ingress removes the receipt before reading the marker.
   const visibleReceipt = await retainChildTrajectoryReference(session, receipt);
   return `\n\n${marker}\n\n${visibleReceipt}`;
 }

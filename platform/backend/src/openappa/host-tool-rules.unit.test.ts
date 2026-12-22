@@ -545,6 +545,8 @@ annotator = "archestra.llm-annotator"
     const names = entries.map((entry) => entry.name);
     for (const expected of [
       "host/archestra/Task",
+      "host/archestra/Workflow",
+      "host/archestra/AgentSwarm",
       "host/archestra/spawn_agent",
       "host/archestra/wait_agent",
       "host/archestra/list_agents",
@@ -787,6 +789,8 @@ annotator = "archestra.llm-annotator"
     for (const spawnOrQuestion of [
       "Agent",
       "Task",
+      "Workflow",
+      "AgentSwarm",
       "spawn_agent",
       "task",
       "read_agent",

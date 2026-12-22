@@ -135,13 +135,13 @@ export function withHostClientCodingAliases(params: {
  *   `tool/coding/shell` rule (while `start`, `monitor`, and `restart` continue
  *   through `tool/coding/shell` so executing or re-executing commands remains
  *   governed against the trajectory's current label).
- * - Subagent launch and lifecycle tools (`Agent`, `Task`, `spawn_agent`,
- *   `task`, `spawn_subagent`, `wait_agent`, `list_agents`, `close_agent`,
- *   `interrupt_agent`, `read_agent`): backfilled only when the root sets
- *   `[policy.deployment] context_control = true` AND already declares at least
- *   one bare empty-delta rule for a governed subagent launch tool, so an
- *   organization that opted out of subagents or disabled context control keeps
- *   that posture.
+ * - Subagent launch and lifecycle tools (`Agent`, `Task`, `Workflow`,
+ *   `AgentSwarm`, `spawn_agent`, `task`, `spawn_subagent`, `wait_agent`,
+ *   `list_agents`, `close_agent`, `interrupt_agent`, `read_agent`): backfilled
+ *   only when the root sets `[policy.deployment] context_control = true` AND
+ *   already declares at least one bare empty-delta rule for a governed
+ *   subagent launch tool, so an organization that opted out of subagents or
+ *   disabled context control keeps that posture.
  *
  * Any tool the operator or an included battery already names or aliases is
  * left untouched (explicit rules and `[aliases.tool.*]` mappings always win).
@@ -424,6 +424,8 @@ const HOST_CLIENT_CODING_ALIASES: Readonly<
 const HOST_CLIENT_SUBAGENT_LAUNCH_TOOL_NAMES = new Set<string>([
   "Agent",
   "Task",
+  "Workflow",
+  "AgentSwarm",
   "spawn_agent",
   "task",
   "spawn_subagent",
@@ -436,6 +438,8 @@ const HOST_CLIENT_SUBAGENT_LAUNCH_TOOL_NAMES = new Set<string>([
 const HOST_CLIENT_SUBAGENT_TOOL_NAMES = [
   "Agent",
   "Task",
+  "Workflow",
+  "AgentSwarm",
   "spawn_agent",
   "wait_agent",
   "list_agents",

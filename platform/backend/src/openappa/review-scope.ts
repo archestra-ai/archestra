@@ -1,12 +1,15 @@
 import { z } from "zod";
 
 /** One bullet of what a review's ruling would cover, as the runtime types it. */
-export type ReviewScopeItem = z.infer<typeof ReviewScopeItemSchema>;
+export type ReviewScopeItem = z.output<typeof ReviewScopeSchema>[number];
 
 /**
  * Parses a review's stored scope. `undefined` means unknown, so a caller
  * shows the review text; `[]` means the ruling accepts nothing else. A shape
- * this build does not know is unknown too, never a partial list.
+ * this build does not know is unknown too, never a partial list. A
+ * `narrowing` item, which reviews staged before the runtime stopped writing
+ * them can still hold, is accepted and dropped: accepting a narrowing is the
+ * agent's step, not the reviewer's.
  */
 export function parseReviewScope(
   json: string | undefined,
@@ -20,21 +23,11 @@ export function parseReviewScope(
   }
 }
 
-const tools = z.array(z.string());
-
 const ReviewRequirementSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("trust"), required: z.string() }),
   z.object({ type: z.literal("public_audience") }),
   z.object({ type: z.literal("audience"), readers: z.array(z.string()) }),
   z.object({ type: z.literal("effect"), excludes: z.string() }),
-]);
-
-const ReviewNarrowingSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("blocked"), tools }),
-  z.object({ type: z.literal("sign_off"), tools }),
-  z.object({ type: z.literal("recipient_checked"), tools }),
-  z.object({ type: z.literal("per_call") }),
-  z.object({ type: z.literal("unjudged") }),
 ]);
 
 const ReviewScopeItemSchema = z.discriminatedUnion("kind", [
@@ -48,11 +41,11 @@ const ReviewScopeItemSchema = z.discriminatedUnion("kind", [
     requirement: ReviewRequirementSchema,
     text: z.string(),
   }),
-  z.object({
-    kind: z.literal("narrowing"),
-    narrowing: ReviewNarrowingSchema,
-    text: z.string(),
-  }),
+  z.object({ kind: z.literal("narrowing") }),
 ]);
 
-const ReviewScopeSchema = z.array(ReviewScopeItemSchema);
+const ReviewScopeSchema = z
+  .array(ReviewScopeItemSchema)
+  .transform((items) =>
+    items.flatMap((item) => (item.kind === "narrowing" ? [] : [item])),
+  );

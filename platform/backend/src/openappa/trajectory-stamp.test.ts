@@ -2,20 +2,12 @@ import { describe, expect, test } from "vitest";
 import {
   parseTrajectoryStamp,
   restoreTrajectoryStampText,
-  stampedSessions,
   stampToolCallId,
 } from "./trajectory-stamp";
 import { restoreTrajectoryStamps } from "./wire";
 
-const secret = "test-offer-signing-secret-32chars";
-const owner = { organizationId: "org-1", callerId: "user:alice", secret };
 const stamp = (sessionId: string, callId: string) =>
-  stampToolCallId({ ...owner, sessionId, callId });
-const parsed = (id: string) => {
-  const value = parseTrajectoryStamp(id);
-  if (!value) throw new Error(`not a stamp: ${id}`);
-  return value;
-};
+  stampToolCallId({ sessionId, callId });
 
 describe("trajectory stamps", () => {
   test("a stamp carries the provider's call id and its session, in an id every provider accepts", () => {
@@ -26,9 +18,6 @@ describe("trajectory stamps", () => {
       sessionId: "0d3990dc-ace0-4952-8ac5-2d5281e7261b",
       callId: "toolu_01AbC",
     });
-    expect(stampedSessions({ ...owner, stamps: [parsed(id)] })).toEqual([
-      "0d3990dc-ace0-4952-8ac5-2d5281e7261b",
-    ]);
   });
 
   test("provider ids are not stamps", () => {
@@ -37,40 +26,18 @@ describe("trajectory stamps", () => {
     }
   });
 
-  test.for([
-    ["another caller", { ...owner, callerId: "user:mallory" }],
-    ["another organization", { ...owner, organizationId: "org-2" }],
-    [
-      "another secret",
-      { ...owner, secret: "another-signing-secret-32-chars!!" },
-    ],
-    ["no secret", { ...owner, secret: "" }],
-  ] as const)("a stamp names nothing for %s", ([, verifier]) => {
-    const genuine = parsed(stamp("session-a", "call_1"));
+  test("an id stamped with a tag before the tag was dropped still parses and restores", () => {
+    const payload = Buffer.from("session-a\u0000call_1").toString("base64url");
+    const tagged = `appat1${payload}${"T".repeat(22)}`;
 
-    expect(stampedSessions({ ...verifier, stamps: [genuine] })).toEqual([]);
-  });
-
-  test("a stamp whose session was swapped names nothing", () => {
-    const genuine = parsed(stamp("session-a", "call_1"));
-    const forged = parsed(
-      `appat1${Buffer.from("session-b\u0000call_1").toString("base64url")}${genuine.tag}`,
+    expect(parseTrajectoryStamp(tagged)).toEqual({
+      sessionId: "session-a",
+      callId: "call_1",
+    });
+    expect(restoreTrajectoryStampText(`spawned by ${tagged}.`)).toBe(
+      "spawned by call_1.",
     );
-
-    expect(forged.sessionId).toBe("session-b");
-    expect(stampedSessions({ ...owner, stamps: [forged] })).toEqual([]);
-  });
-
-  test("names each session once, the one with the latest calls last", () => {
-    const stamps = [
-      parsed(stamp("parent", "call_1")),
-      parsed(stamp("fork", "call_2")),
-      parsed(stamp("parent", "call_3")),
-      parsed(stamp("fork", "call_4")),
-      parsed(stamp("fork", "call_4")),
-    ];
-
-    expect(stampedSessions({ ...owner, stamps })).toEqual(["parent", "fork"]);
+    expect(parseTrajectoryStamp(`appat1${payload}`)).toBeUndefined();
   });
 
   test("restores the provider's ids on every wire and reports the stamps", () => {

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
   isBuiltInCatalogId,
   MCP_HUMAN_RULING_META_KEY,
@@ -70,6 +69,7 @@ import {
   chatOpenAppaSession,
   executeRemedyByOffer,
   executeYell,
+  getOpenappaSessionLineVariant,
   listPeerMessages,
   loadOfferReview,
   type OpenAppaPresenter,
@@ -135,6 +135,7 @@ import {
   getOpenAppaYell,
   openAppaYellScope,
   resolveOpenAppaYell,
+  yellSubjectSession,
 } from "@/services/openappa-yells";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError, UuidIdSchema } from "@/types";
@@ -169,12 +170,14 @@ import {
 } from "./helpers";
 import * as serverRules from "./openappa-server-rules";
 import { filterToolNamesByPermission } from "./rbac";
+import { preflightThirdPartyRunToolArgs } from "./run-tool";
 import type { ArchestraContext } from "./types";
 
 const RemedyPlanArgumentsSchema = z.object({
   // Omitted to declare, right before a subagent call, what its return may carry.
   offer_id: z.string().min(1).optional(),
   plan: z.string().optional(),
+  return_mode: z.enum(["deferred", "as_spoken", "no_return"]).optional(),
   label: z
     .object({
       trust: z.string().optional(),
@@ -182,6 +185,8 @@ const RemedyPlanArgumentsSchema = z.object({
     })
     .optional(),
   return_schema: z.record(z.string(), z.unknown()).optional(),
+  // Declared ahead of a subagent call: nothing of its return crosses back.
+  no_return: z.boolean().optional(),
 });
 
 // A call that quotes no offer declares a subagent's return, so it names what
@@ -191,14 +196,16 @@ function quotesOfferOrDeclares(
 ) {
   return (
     args.offer_id !== undefined ||
+    args.return_mode !== undefined ||
     args.label !== undefined ||
-    args.return_schema !== undefined
+    args.return_schema !== undefined ||
+    args.no_return === true
   );
 }
 const OFFER_OR_DECLARATION = {
   path: ["offer_id"],
   message:
-    "Pass the offer_id from the ruling. Omit it only to declare a subagent's return, with label.",
+    "Pass the offer_id from the ruling. Omit it only to declare a subagent's return, with return_mode, label, return_schema, or no_return: true.",
 };
 const RemedyPlanCallSchema = RemedyPlanArgumentsSchema.refine(
   quotesOfferOrDeclares,
@@ -601,21 +608,46 @@ const registry = defineArchestraTools([
     shortName: "yell",
     title: "Report OpenAPPA feedback",
     description:
-      "Send feedback about OpenAPPA, with a diagnostic archive for review in the Guardrails log. Call it when a remedy plan makes no sense, you keep getting blocked, the user keeps being asked to approve similar calls, or the user is frustrated. The report does not change how this session's calls are checked. When the deployment explicitly enables external diagnostic forwarding, also forwards the report to the shared OpenAPPA reporting service. with_trajectory includes this session's policy decisions, never raw prompts, tool arguments, or outputs. Your message is sent verbatim: say what about OpenAPPA was confusing or wrong. When a call was blocked, report the block; never put the blocked call's content (such as a task you could not file) in its place, and do not include secrets, personal data, or task content.",
+      "Send feedback about OpenAPPA, with a diagnostic archive for review in the Guardrails log. Call it when a remedy plan makes no sense, you keep getting blocked, the user keeps being asked to approve similar calls, or the user is frustrated. The report does not change how this session's calls are checked. When the deployment explicitly enables external diagnostic forwarding, also forwards the report to the shared OpenAPPA reporting service. with_trajectory includes this session's policy decisions, never raw prompts, tool arguments, or outputs. When you report on another session, such as a failed session or subagent you investigated with get_llm_session_logs, pass its session ID as session_id: the report then also carries that session's policy decisions, so reviewers see the failure and not only your investigation. Your message is sent verbatim: say what about OpenAPPA was confusing or wrong. When a call was blocked, report the block; never put the blocked call's content (such as a task you could not file) in its place, and do not include secrets, personal data, or task content.",
     schema: YellArgumentsSchema,
     async handler({ args, context }) {
+      let subject: string | undefined;
+      if (args.session_id !== undefined) {
+        if (!context.organizationId || !context.userId)
+          return errorResult(
+            "Attaching a session to a report requires a user and organization",
+          );
+        try {
+          subject = await yellSubjectSession({
+            organizationId: context.organizationId,
+            userId: context.userId,
+            sessionId: args.session_id,
+          });
+        } catch (error) {
+          if (error instanceof ApiError) return errorResult(error.message);
+          throw error;
+        }
+      }
       const identity = await yellIdentity({ args, context });
       const report = await executeYell({
         agentId: context.appId ? undefined : context.agent.id,
         session: identity.session,
         toolCallId: identity.callId,
         args,
+        ...(subject ? { subject } : {}),
         ...(identity.needsAdmission ? { needsAdmission: true } : {}),
       });
+      const driftNote = report.isError
+        ? undefined
+        : await yellModeDriftNote(identity.session);
       const result = report.isError
         ? report
         : successResult(
-            [...textParts(report), YELL_RESULT_GUARDRAILS_UNCHANGED].join("\n"),
+            [
+              ...textParts(report),
+              YELL_RESULT_GUARDRAILS_UNCHANGED,
+              ...(driftNote ? [driftNote] : []),
+            ].join("\n"),
           );
       await rememberYellResult({ ...identity, result });
       return result;
@@ -652,11 +684,12 @@ const registry = defineArchestraTools([
           "organizationSettings",
           "read",
         ));
+      const enforcement = await getGuardrailsDeployment();
       return result({
         ...root,
         suggestedDeploymentHint: deploymentHint(),
         effective,
-        enforcement: await getGuardrailsDeployment(),
+        enforcement,
         delivery: sync.source?.interval
           ? {
               mode: "pull_request",
@@ -1215,7 +1248,7 @@ const registry = defineArchestraTools([
     shortName: TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
     title: "Execute OpenAPPA remedy plan",
     description:
-      'Apply a remedy plan that the organization\'s guardrails policy offers for a blocked call. Pass the offer_id and plan from the ruling. The policy decides when the user must approve a plan. In that case, the result is review_required. Call this MCP server\'s ask_user tool with that offer ID in remedy_offer_ids. The platform renders the approval card itself and binds it to the offer server-side; the card intentionally omits the offer ID. After the user approves, call execute_remedy_plan again with the same offer and plan. An authorized result means the policy permits the plan; a narrower policy can authorize without any human review, so authorization alone is not proof the user approved. When the reviewer did approve, their selection stands over any earlier prediction of their answer. After the plan is authorized, retry the original call with exactly the authorized arguments, never regenerated or corrected ones, or use the admitted output. If the user denies the review, or the review is declined, canceled, unavailable, or unanswered, tell the user that the action stays blocked. A client decline is not a human denial. To declare what a subagent\'s return may carry, call execute_remedy_plan without offer_id right before the subagent call, for example execute_remedy_plan(label: {trust: "suspicious", audience: ["self"]}); the next subagent call then meets no block for its return.',
+      'Apply a remedy plan that the organization\'s guardrails policy offers for a blocked call. Pass the offer_id and plan from the ruling. The policy decides when the user must approve a plan. In that case, the result is review_required. Call this MCP server\'s ask_user tool with that offer ID in remedy_offer_ids. The platform renders the approval card itself and binds it to the offer server-side; the card intentionally omits the offer ID. After the user approves, call execute_remedy_plan again with the same offer and plan. An authorized result means the policy permits the plan; a narrower policy can authorize without any human review, so authorization alone is not proof the user approved. When the reviewer did approve, their selection stands over any earlier prediction of their answer. After the plan is authorized, retry the original call with exactly the authorized arguments, never regenerated or corrected ones, or use the admitted output. If the user denies the review, or the review is declined, canceled, unavailable, or unanswered, tell the user that the action stays blocked. A client decline is not a human denial. Subagents default to deferred return mode (the subagent runs under its own limits, and any answer that would narrow this session\'s label is presented with Accept and Discard offer IDs). To declare a different subagent return mode when the spawn tool cannot take inline return parameters, call execute_remedy_plan without offer_id right before the subagent call, with no other call between: return_mode: "as_spoken" (or label: {}) to pin this session\'s current label floor, label: {trust: "suspicious", audience: ["self"]} to pin an explicit floor, return_schema: {...} for schema attestation, no_return: true (or return_mode: "no_return") to take nothing back, or return_mode: "deferred" to reset to deferred mode.',
     // The proxy alone writes these members. They have no `.describe()` text,
     // so no rendering of the full schema can show the model their prose:
     // - execution: retry identity and history restoration; it does not authorize.
@@ -1241,29 +1274,9 @@ const registry = defineArchestraTools([
         return unknownOfferResult();
       }
       const submittedSemantic = RemedyPlanCallSchema.parse(submittedArguments);
+      // The retry identity: the call as the proxy released it. Only the
+      // client could make it differ from the arguments it sends here.
       const originalArguments = execution?.original_arguments;
-      let originalSemantic = submittedSemantic;
-      if (originalArguments) {
-        try {
-          originalSemantic = RemedyPlanCallSchema.parse(
-            JSON.parse(originalArguments),
-          );
-        } catch {
-          throw new ApiError(
-            400,
-            "Malformed original arguments in execution record",
-          );
-        }
-      }
-      if (
-        execution &&
-        !isDeepStrictEqual(originalSemantic, submittedSemantic)
-      ) {
-        throw new ApiError(
-          400,
-          "OpenAPPA execution arguments do not match the remedy call",
-        );
-      }
       // `plan` remains in the exact original arguments for receipt matching but
       // is not runtime remedy input.
       const { plan: _plan, ...remedy } = submittedSemantic;
@@ -1290,7 +1303,54 @@ const registry = defineArchestraTools([
         return unknownOfferResult();
       }
       const callId = execution?.call_id ?? policyCallIdOf(context);
+      if (remedy.offer_id !== undefined && remedy.return_mode !== undefined) {
+        return errorResult(
+          "`return_mode` is only for declaring ahead without an `offer_id`; omit it when executing a quoted offer.",
+        );
+      }
       if (remedy.offer_id === undefined) {
+        let aheadArgs: Record<string, unknown> = remedy;
+        if (remedy.return_mode !== undefined) {
+          const { return_mode: mode, ...rest } = remedy;
+          const hasNonEmptyLabel =
+            rest.label !== undefined &&
+            (rest.label.trust !== undefined ||
+              rest.label.audience !== undefined);
+          if (mode === "deferred") {
+            if (
+              rest.label !== undefined ||
+              rest.return_schema !== undefined ||
+              rest.no_return === true
+            ) {
+              return errorResult(
+                '`return_mode: "deferred"` cannot be combined with `label`, `return_schema`, or `no_return: true`.',
+              );
+            }
+            aheadArgs = { defer_return: true };
+          } else if (mode === "as_spoken") {
+            if (
+              hasNonEmptyLabel ||
+              rest.return_schema !== undefined ||
+              rest.no_return === true
+            ) {
+              return errorResult(
+                '`return_mode: "as_spoken"` cannot be combined with a non-empty `label`, `return_schema`, or `no_return: true`.',
+              );
+            }
+            aheadArgs = { label: {} };
+          } else {
+            if (
+              rest.label !== undefined ||
+              rest.return_schema !== undefined ||
+              rest.no_return === false
+            ) {
+              return errorResult(
+                '`return_mode: "no_return"` cannot be combined with `label`, `return_schema`, or `no_return: false`.',
+              );
+            }
+            aheadArgs = { no_return: true };
+          }
+        }
         // A return declared ahead of its spawn: no offer, so no review. The
         // runtime checks the floor and holds it for the next subagent call.
         const declared = await executeRemedyByOffer({
@@ -1303,7 +1363,7 @@ const registry = defineArchestraTools([
           controlToolName: execution?.tool_name,
           originalArguments:
             originalArguments ?? JSON.stringify(submittedSemantic),
-          args: remedy,
+          args: aheadArgs,
         });
         return declared.result;
       }
@@ -1330,10 +1390,10 @@ const registry = defineArchestraTools([
             return unansweredReviewResult(
               remedy.offer_id,
               previousOutcome,
-              previousOutcome === "review_unavailable" &&
-                (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
-                  reviewSession,
-                )),
+              await isUnavailableToBackgroundChild(
+                reviewSession,
+                previousOutcome,
+              ),
             );
           }
         }
@@ -1355,7 +1415,6 @@ const registry = defineArchestraTools([
       let ruling: "approve" | "deny" | undefined;
       let reviewOutcome: ClosedHitlReviewOutcome | undefined;
       let precheckRefusal: string | undefined;
-      let backgroundChild = false;
       if (review) {
         // Check that the reviewed call can run before prompting the user.
         // A refusal is recorded as this remedy's result.
@@ -1385,7 +1444,6 @@ const registry = defineArchestraTools([
             await OpenAppaSpawnCorrelationModel.isBackgroundChild(reviewSession)
           ) {
             // Nobody can answer a review shown to a background subagent.
-            backgroundChild = true;
             reviewOutcome = "review_unavailable";
           } else if (context.mrtr || context.elicitation) {
             const toolDescription = await reviewedToolDescription({
@@ -1536,7 +1594,10 @@ const registry = defineArchestraTools([
             return unansweredReviewResult(
               remedy.offer_id,
               reviewOutcome,
-              backgroundChild,
+              await isUnavailableToBackgroundChild(
+                reviewSession,
+                reviewOutcome,
+              ),
             );
           }
         } else {
@@ -1550,7 +1611,7 @@ const registry = defineArchestraTools([
           return unansweredReviewResult(
             remedy.offer_id,
             reviewOutcome,
-            backgroundChild,
+            await isUnavailableToBackgroundChild(reviewSession, reviewOutcome),
           );
         }
       }
@@ -1739,6 +1800,32 @@ const PREVIEW_APPROVAL_INSTRUCTION =
 /** What a yell tells the agent when the Yell tool only records. */
 const YELL_RESULT_GUARDRAILS_UNCHANGED =
   "Guardrails are unchanged for this session.";
+
+async function yellModeDriftNote(
+  session: OpenAppaSession,
+): Promise<string | undefined> {
+  const [pinnedVariant, deployment] = await Promise.all([
+    getOpenappaSessionLineVariant({
+      organizationId: session.organization_id,
+      sessionId: session.session_id,
+    }).catch(() => null),
+    getGuardrailsDeployment().catch(() => null),
+  ]);
+  if (!pinnedVariant || !deployment) return undefined;
+  if (!deployment.active || deployment.mode === "off") {
+    return `This session opened under "${pinnedVariant}" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".`;
+  }
+  const unattended = session.presenter === "runtime";
+  const expectedVariant =
+    deployment.mode === "observe"
+      ? "observe"
+      : deployment.personApproval === "auto_everywhere" ||
+          (deployment.personApproval === "auto_unattended" && unattended)
+        ? "enforce-approved"
+        : "enforce";
+  if (pinnedVariant === expectedVariant) return undefined;
+  return `This session opened under "${pinnedVariant}" mode and stays in that mode until it ends. New sessions now open under "${expectedVariant}" mode. Start a new session for that mode to take effect.`;
+}
 
 function textParts(result: CallToolResult): string[] {
   return result.content.flatMap((part) =>
@@ -2014,6 +2101,21 @@ async function claimStagedRuling(params: {
   return { ok: false, outcome: "review_invalid" };
 }
 
+/**
+ * Whether an unavailable review belongs to a background subagent, read from
+ * the session whatever path closed it: a retry under a new call id reaches the
+ * sealed closure, not the branch that sealed it.
+ */
+async function isUnavailableToBackgroundChild(
+  session: OpenAppaSession,
+  outcome: ClosedHitlReviewOutcome,
+): Promise<boolean> {
+  return (
+    outcome === "review_unavailable" &&
+    (await OpenAppaSpawnCorrelationModel.isBackgroundChild(session))
+  );
+}
+
 function unansweredReviewResult(
   offerId: string,
   outcome: ClosedHitlReviewOutcome,
@@ -2049,9 +2151,10 @@ function unansweredReviewResult(
 
 /**
  * The model-visible refusal for a reviewed call that cannot run even if approved.
- * Only Archestra built-in tools are checked through executor gates.
- * Other tools, reviews without call details, or failed prechecks continue
- * to the reviewer.
+ * Archestra built-in tools are checked through executor gates, and gateway
+ * third-party tools accessible to the caller are checked against their stored
+ * input schema. External client tools, reviews without call details, or failed
+ * prechecks continue to the reviewer.
  */
 async function precheckReviewedCall(params: {
   review: { tool?: string; arguments?: string };
@@ -2065,28 +2168,50 @@ async function precheckReviewedCall(params: {
   // (index.ts imports every tool group, including this one).
   const { getArchestraToolInputSchema, preflightArchestraToolCall } =
     await import("./index");
-  if (!getArchestraToolInputSchema(review.tool)) return undefined;
-  let refused: CallToolResult | null;
-  try {
-    refused = await preflightArchestraToolCall({
-      toolName: review.tool,
-      args,
-      context,
+  if (getArchestraToolInputSchema(review.tool)) {
+    let refused: CallToolResult | null;
+    try {
+      refused = await preflightArchestraToolCall({
+        toolName: review.tool,
+        args,
+        context,
+      });
+    } catch (error) {
+      logger.warn(
+        { err: error, tool: review.tool },
+        "OpenAPPA review precheck failed; asking the reviewer",
+      );
+      return undefined;
+    }
+    if (!refused) return undefined;
+    return precheckRefusalText({
+      tool: review.tool,
+      detail: refused.content
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join("\n"),
     });
+  }
+  const agentId = context.agentId ?? context.agent?.id;
+  if (!review.tool.includes("__") || !agentId) return undefined;
+  try {
+    const detail = await preflightThirdPartyRunToolArgs({
+      requestedName: review.tool,
+      toolArgs: args,
+      agentId,
+      organizationId: context.organizationId,
+      userId: context.userId,
+      conversationId: context.conversationId,
+      oauthClientId: context.tokenAuth?.oauthClientId,
+    });
+    if (!detail) return undefined;
+    return precheckRefusalText({ tool: review.tool, detail });
   } catch (error) {
     logger.warn(
       { err: error, tool: review.tool },
-      "OpenAPPA review precheck failed; asking the reviewer",
+      "OpenAPPA third-party review precheck failed; asking the reviewer",
     );
     return undefined;
   }
-  if (!refused) return undefined;
-  return precheckRefusalText({
-    tool: review.tool,
-    detail: refused.content
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
-      .join("\n"),
-  });
 }
 
 /**

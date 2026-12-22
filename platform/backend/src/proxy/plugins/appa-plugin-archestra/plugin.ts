@@ -5,7 +5,6 @@ import {
   AGENT_TOOL_PREFIX,
   buildElicitationMandateInstruction,
   isAgentTool,
-  isYellToolShortName,
   KIMI_CODE_CLIENT_ID,
   OPENAPPA_RUNTIME_TOOL_SHORT_NAMES,
   PROXY_STAMPED_TOOL_ARGUMENTS,
@@ -21,7 +20,7 @@ import {
   TOOL_START_AGENT_RUN_SHORT_NAME,
   truncateCharsWithEllipsis,
 } from "@archestra/shared";
-import { isOpenCodeFamilyClient } from "@archestra/shared/opencode-family";
+import { isOrdinaryAskUserQuestion } from "@/archestra-mcp-server/ask-user-schema";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import {
@@ -40,12 +39,12 @@ import OpenAppaSpawnCorrelationModel, {
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { reportAgentRuntimeObservedReads } from "@/observability/metrics/agent-runtime";
 import { childSessionId, clientSessionId } from "@/openappa/actor";
-import { policyCallId } from "@/openappa/call-id";
+import { policyCallId, recordedCallId } from "@/openappa/call-id";
 import {
   type AppaChildReturnCompletion,
-  collectAndStripChildReturns,
-  mintChildReturnMarker,
-  underPolicyCallIds,
+  childReturnMarker,
+  DEFERRED_CHILD_REPLY,
+  WITHHELD_CHILD_RETURN,
 } from "@/openappa/child-return";
 import {
   mintChildTrajectoryReceipt,
@@ -59,7 +58,6 @@ import {
   mintDelegationMarker,
   verifyDelegatedPrompt,
 } from "@/openappa/delegation";
-import { recoverDiagnosticTurn } from "@/openappa/diagnostic-recovery";
 import { openappaEncryptedChat } from "@/openappa/encrypted-chat";
 import {
   GrokChildResumeRefusal,
@@ -118,8 +116,11 @@ import {
 import {
   type AppaChildReturnRecord,
   type AppaHostedCallDecision,
+  type AppaParentDeferredReturnRecord,
   admitPeerMessage,
   approveSpawnReturn,
+  ChildReturnLookupExceeded,
+  closeHostLaunchedSpawn,
   cancelCalls,
   endChild,
   endChildTurn,
@@ -127,24 +128,39 @@ import {
   enterCapturedGuardrailsActivation,
   evaluateHostedToolCalls,
   evaluateToolCalls,
+  isWellFormedAppaId,
   loadChildAddresses,
   loadChildRejections,
   loadChildReturns,
   loadDeferredReturn,
-  loadOfferReview,
+  loadParentDeferredReturns,
   notePrompt,
   type OpenAppaSession,
   processProxyResults,
+  releaseHostLaunchedSpawn,
   returnSubagentValue,
   type SpawnReturnDeclaration,
   SpawnReturnNotReported,
+  SpawnReturnRefused,
   SUBAGENT_TOOL,
   sendPeerMessage,
+  type SpawnNaming,
+  settleFanOutCall,
   sharedPolicy,
   startRuntimeChild,
   UNDELIVERABLE_RETURN_CONTRACT,
   withCapturedGuardrailsActivation,
 } from "@/openappa/service";
+import {
+  advertiseSpawnReturnContractsOnWire,
+  collectStrippedInlineSpawnCallIds,
+  extractInlineSpawnReturn,
+  NO_RETURN_SUBAGENT_COMPLETED,
+  pickInlineSpawnReturnFields,
+  restoreInlineSpawnReturnsOnWire,
+  withInlineSpawnReturnFields,
+  withoutInlineSpawnReturnFields,
+} from "@/openappa/spawn-return-contract";
 import {
   subagentChildSession,
   subagentReturnPrefix,
@@ -163,16 +179,15 @@ import {
 } from "@/openappa/unenforced";
 import {
   type AppaWireFamily,
-  appaTurnBoundaries,
   appaWireFamily,
+  collectIssuedNativeQuestionCallIds,
+  type IssuedNativeQuestionOrigin,
   latestResponsesToolRound,
+  providerWire,
   restoreDeferredNativeCalls,
+  restoreIssuedNativeQuestionsOnWire,
 } from "@/openappa/wire";
-import {
-  isReportingToolCall,
-  rememberYellSession,
-  reportingToolSpellings,
-} from "@/openappa/yell-session";
+import { rememberYellSession } from "@/openappa/yell-session";
 import type {
   LlmProxyBeforeModelContext,
   LlmProxyBufferedModelResponseContext,
@@ -200,12 +215,14 @@ import {
 import { callerHasCandidateRuntimeSubagents } from "@/services/agent-subagent-exclusions";
 import { readGuardrailsV2Activation } from "@/services/guardrails-deployment";
 import { ApiError, type CommonToolResult } from "@/types";
+import type { InlineSpawnReturnFields } from "@/types/openappa-inline-spawn-return";
 import type {
   RuntimeLaunchFailureReason,
   RuntimeLaunchOutcome,
 } from "@/types/openappa-runtime-launch";
 import { asRecord } from "@/utils/as-record";
 import {
+  claudeAskUserQuestionSupportsOptionPreview,
   claudeCodeNativeChildIds,
   claudeDesktopReviewQuestion,
   isClaudeCodeFamilyAdapter,
@@ -219,9 +236,11 @@ import {
   claudeSideRequest,
   isClaudePendingResult,
 } from "./adapters/claude-side-request";
+import { copilotBackgroundLaunchAgentId } from "./adapters/copilot-cli";
 import { labeledQuestionRuling } from "./adapters/native-question-ruling";
 import { openCodeReviewQuestion } from "./adapters/opencode-review";
 import {
+  localToolName,
   nativeId,
   referencesChildTranscriptPath,
   resultText,
@@ -233,6 +252,7 @@ import {
   APPA_WITHDRAWN_CHILD_RETURN,
   type AppaChildTrajectory,
   type AppaClientAdapter,
+  type AppaMatchContext,
   type AppaPreflightRunToolArgs,
   type AppaRelayArrival,
   type AppaRelayMessage,
@@ -256,9 +276,6 @@ import { WireCallIds } from "./wire-call-ids";
 type AppaPluginBinding = {
   /** The request continues a provider thread that holds the system prompt. */
   threadContinue: boolean;
-  /** Limits later hooks to reporting and prevents a second recovery attempt. */
-  reportingRecovery?: boolean;
-  reportingRefusal?: string;
   session: OpenAppaSession;
   profileId: string;
   identity: AppaTrustedContext["toolIdentity"];
@@ -267,6 +284,8 @@ type AppaPluginBinding = {
   requestBody: unknown;
   runtimeSessionId?: string;
   runtimeTaskId?: string;
+  /** The request is an Agent Runtime run's own, not an in-process subagent's. */
+  agentRuntimeRun?: true;
   sessionInitialized?: boolean;
   /** True when the model's response contained tool calls awaiting client execution. */
   turnOpen: boolean;
@@ -310,6 +329,10 @@ type AppaPluginBinding = {
   spawnerNativeId: string | undefined;
   /** Server-bound child metadata needed to correlate its terminal return. */
   child?: AppaChildTrajectory;
+  /** True when the runtime bound this child to a fan-out spawn (`Workflow` / `AgentSwarm`). */
+  fanOutChild?: boolean;
+  /** Spawn call id resolved by the runtime at child start (including unmarked fan-out children). */
+  resolvedSpawnCallId?: string;
   /** Child return contract for this request, injected before the provider call. */
   returnContract?: string;
   /**
@@ -322,6 +345,31 @@ type AppaPluginBinding = {
    * enforcement was off: its results and its teammates' launches.
    */
   unenforcedCalls: UnenforcedCalls;
+  /** Validated inline return contracts extracted from spawn call arguments. */
+  inlineSpawnReturns: Map<string, SpawnReturnDeclaration>;
+  /** Raw inline return fields stripped from native spawn call arguments. */
+  strippedInlineSpawnFields: Map<string, InlineSpawnReturnFields>;
+  /** Validation refusals for malformed inline spawn return contracts. */
+  invalidInlineSpawnReturns: Map<string, string>;
+  /** Deferred body carrier rewrites recorded during tool-result inspection and re-applied on provider requests. */
+  deferredBodyRewrites: Array<{
+    completion: AppaChildReturnCompletion;
+    expectedSpawn: string | undefined;
+    aliasNames: readonly string[];
+    notice: string;
+  }>;
+  /** Fan-out task-notification rewrites recorded during tool-result inspection and re-applied on provider requests. */
+  deferredFanOutRewrites: Array<
+    | {
+        kind: "discard";
+        expectedSpawn: string;
+      }
+    | {
+        kind: "deferred";
+        expectedSpawn: string;
+        notices: readonly string[];
+      }
+  >;
   /** Optional preflight schema check for `archestra__run_tool` third-party targets. */
   preflightRunToolArgs?: AppaPreflightRunToolArgs;
 };
@@ -372,6 +420,7 @@ type IssuedNativeQuestion = {
   inspectable?: boolean;
   reviewText?: boolean;
   digest?: string;
+  source?: IssuedNativeQuestionOrigin;
 };
 
 type RecordedNativeHitlRuling = {
@@ -424,7 +473,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         : trustedContext,
     });
     const binding: AppaPluginBinding = {
-      session: trajectory.session,
+      // The Guardrails log names this agent beside each consult of the request.
+      session: { ...trajectory.session, agent_id: trustedContext.profileId },
       profileId: trustedContext.profileId,
       identity: trustedContext.toolIdentity,
       adapter: trajectory.adapter,
@@ -432,6 +482,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       requestBody: context.requestBody,
       runtimeSessionId: trustedContext.runtimeSessionId,
       runtimeTaskId: trustedContext.runtimeTaskId,
+      ...(trustedContext.agentRuntimeRun ? { agentRuntimeRun: true } : {}),
       turnOpen: false,
       pendingBackgroundSpawns: 0,
       answeredCallIds: [],
@@ -470,6 +521,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ? clientSessionId(trustedContext.session.session_id)
         : undefined,
       unenforcedCalls: { reasons: new Map(), children: new Set() },
+      inlineSpawnReturns: new Map(),
+      strippedInlineSpawnFields: new Map(),
+      invalidInlineSpawnReturns: new Map(),
+      deferredBodyRewrites: [],
+      deferredFanOutRewrites: [],
       preflightRunToolArgs: trustedContext.preflightRunToolArgs,
     };
     if (trajectory.child) {
@@ -478,6 +534,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           trajectory.adapter?.nativeConversationId(trajectory.matchContext);
       }
       binding.child = trajectory.child;
+      await releaseHostLaunchedChildSpawn({
+        binding,
+        child: trajectory.child,
+        matchContext: trajectory.matchContext,
+        canonicalize: (call) => this.canonicalize(binding, call),
+      });
       issueChildTrajectoryReceipt(
         context,
         binding.session,
@@ -499,11 +561,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const answers = context.toolResults.filter(
       (result) => !isClaudePendingResult(result),
     );
-    // The reporting-recovery pass sees a filtered subset of this request's results.
-    if (!binding.reportingRecovery)
-      binding.answeredCallIds = answers.map((result) =>
-        withoutTrajectoryStamp(result.id),
-      );
+    binding.answeredCallIds = answers.map((result) =>
+      withoutTrajectoryStamp(result.id),
+    );
     enterCapturedGuardrailsActivation("active");
     const completions = binding.request.childReturns?.completions ?? [];
     binding.unenforcedCalls = await findUnenforcedCalls({
@@ -592,75 +652,25 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const backgroundLaunches = new Set(
       Object.keys(childResultUpdates).map(withoutTrajectoryStamp),
     );
-    let childReturns: Awaited<ReturnType<typeof approveChildReturnCarriers>>;
+    const {
+      singleSpawns: nativeDeferredReturns,
+      fanOutSpawns: fanOutDeferredReturns,
+    } = await deferredNativeSpawnReturns({
+      binding,
+      session: binding.session,
+      results,
+      backgroundLaunches,
+    });
     const trustedContext = context.resources.get(
       APPA_PLUGIN_TRUSTED_CONTEXT,
     ) as AppaTrustedContext | undefined;
-    try {
-      if (trustedContext?.childReturnRefusal)
-        throw trustedContext.childReturnRefusal;
-      childReturns = await approveChildReturnCarriers({
-        binding,
-        results,
-        backgroundLaunches,
-      });
-    } catch (error) {
-      const family = appaWireFamily(context.interactionType);
-      const recovery =
-        (error instanceof ChildReturnRefusal ||
-          (error instanceof ApiError &&
-            error === trustedContext?.childReturnRefusal)) &&
-        family &&
-        !binding.threadContinue &&
-        !binding.reportingRecovery
-          ? recoverDiagnosticTurn({
-              body: binding.requestBody,
-              family,
-              refusal: error.message,
-              tools: reportingToolSpellings({
-                identity: binding.identity,
-                declarations: binding.request.declaredTools,
-                nativeQuestion: binding.adapter?.nativeQuestion?.toolName,
-              }),
-              isAllowedCall: (call) =>
-                isReportingToolCall({
-                  call,
-                  resolution: this.resolution(binding),
-                  nativeQuestion: binding.adapter?.nativeQuestion?.toolName,
-                }),
-            })
-          : undefined;
-      // Off an OpenAPPA wire, the reporting turn cannot run, so the refusal
-      // does not offer it.
-      if (!family) throw withoutReportingRecovery(error);
-      if (!recovery) throw error;
-      binding.reportingRecovery = true;
-      binding.reportingRefusal =
-        error instanceof Error ? error.message : undefined;
-      if (trustedContext) trustedContext.childReturnRefusal = undefined;
-      Object.assign(binding.request, {
-        // Any malformed frame left after filtering must fail closed here.
-        childReturns: underPolicyCallIds(
-          collectAndStripChildReturns(binding.requestBody, {
-            openCodeBackgroundReturns:
-              !!binding.adapter && isOpenCodeFamilyClient(binding.adapter.id),
-            codexMailboxReturns: binding.adapter?.id === "codex",
-            copilotAgentReports: binding.adapter?.id === "copilot-cli",
-            grokSubagentReturns: binding.adapter?.id === "grok-build",
-          }),
-        ),
-        promptOperationId: undefined,
-        ...appaTurnBoundaries({ family, body: binding.requestBody }),
-      });
-      // reportingRecovery prevents this filtered pass from recovering again.
-      const recovered = new Set([...recovery.resultIds].map(policyCallId));
-      return this.onToolResults({
-        ...context,
-        toolResults: context.toolResults.filter((result) =>
-          recovered.has(result.id),
-        ),
-      });
-    }
+    const childReturns = await approveChildReturnCarriers({
+      binding,
+      results,
+      backgroundLaunches,
+      deferredSpawns: new Set(nativeDeferredReturns.keys()),
+      translatedWire: !appaWireFamily(context.interactionType),
+    });
     Object.assign(childResultUpdates, childReturns.updates);
     if (binding.adapter?.resumesForBackgroundReturns) {
       // Only a launch result in this request's last tool round holds the turn.
@@ -679,6 +689,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     const governed = this.governedSession(binding);
     await admitRelayReports({
+      binding,
+      session: governed,
+      results,
+      updates: childResultUpdates,
+    });
+    await rewriteCodexListAgentsDeferrals({
       binding,
       session: governed,
       results,
@@ -710,8 +726,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     binding.nativeHitlRulings = nativeAnswers.rulings;
     // An unread answer leaves its review pending. Its own guidance asks again.
     binding.unreadNativeAnswerOfferIds = nativeAnswers.unreadOfferIds;
-    // An answer whose review expired is no ruling. Its own guidance has the
-    // review staged again.
+    // An answer whose review expired, or that could not be read, is no
+    // ruling. Its own guidance has the review staged again.
     binding.expiredNativeQuestionOfferIds = nativeAnswers.expiredOfferIds;
     // An inspect answer asks for the same card again. The instruction rides
     // the answer's own result text, so the request's earlier messages stay
@@ -772,15 +788,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       session: governed,
       spawnIds: runtimeSpawns,
     });
-    const deferredReturns = await loadDeferredReturns({
-      session: governed,
-      spawnIds: [...runtimeSpawns]
-        .filter(([id, spawn]) => spawn.defersReturn && !subagentReturns.has(id))
-        .map(([id]) => id),
-      controlToolName:
-        binding.request.tools?.control.name ??
-        binding.request.historicalControlToolName,
-    });
+    const deferredReturns = new Map([
+      ...(await loadDeferredReturns({
+        session: governed,
+        spawnIds: [...runtimeSpawns]
+          .filter(
+            ([id, spawn]) => spawn.defersReturn && !subagentReturns.has(id),
+          )
+          .map(([id]) => id),
+        controlToolName:
+          binding.request.tools?.control.name ??
+          binding.request.historicalControl?.toolName,
+      })),
+      ...nativeDeferredReturns,
+    ]);
     const runtimeLaunches = await OpenAppaSpawnCorrelationModel.runtimeLaunches(
       {
         organizationId: governed.organization_id,
@@ -803,14 +824,17 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // background runtime launch whose open dispatch must close before an
     // ephemeral child trajectory ends via endChild. What the gateway recorded
     // about the launch is host-authored metadata, not child output, so restore it.
+    // An in-process subagent is such a child too: it returns by its spawn call
+    // as a runtime workspace does, but its errand ends with its answer, and
+    // that answer cannot cross while the launch it made is still open. Only a
+    // run's own workspace lives on to read what the run it started returns.
     const settlesDetachedRuntimeLaunches =
       Boolean(governed.parent_id) &&
-      binding.runtimeSessionId !== governed.session_id;
+      !(
+        binding.agentRuntimeRun &&
+        binding.runtimeSessionId === governed.session_id
+      );
     const preservedLaunchResults: Record<string, string> = {};
-    const parentSpawnCallId =
-      governed.parent_id && binding.adapter?.id === "codex"
-        ? await resolveSpawnCallId(binding)
-        : undefined;
     const nonHandbackResults = results
       .filter(
         (result) =>
@@ -819,13 +843,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           !isPeerInboxResult(binding, result.name, result.namespace) &&
           !childReturns.ignored.has(result.id) &&
           !childReturns.omitted.has(result.id) &&
-          !unansweredNotices.has(result.id) &&
-          !isInheritedInFlightParentSpawnResult(
-            binding,
-            governed,
-            parentSpawnCallId,
-            result,
-          ),
+          !unansweredNotices.has(result.id),
       )
       // An answer to an issued question is recognized as the very result the
       // client sent, so a result nothing rewrote goes on as that object.
@@ -888,6 +906,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           }
           return answer.isError ? failedSpawn(answer) : "pending";
         }
+        if (isInheritedInFlightParentSpawnResult(binding, governed, answer)) {
+          return "pending";
+        }
         if (
           !binding.adapter?.isSpawnTool(
             answer.name,
@@ -898,15 +919,26 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           return undefined;
         if (binding.request.restoredNoticeCallIds?.has(answer.id))
           return "pending";
+        if (
+          binding.adapter.isFanOutSpawnTool?.(answer.name, answer.namespace) ===
+          true
+        ) {
+          return undefined;
+        }
         if (childReturns.failedSpawns.has(answer.id)) return "failed";
         return (
           binding.adapter.classifySpawnResult?.(answer) ??
           (answer.isError ? failedSpawn(answer) : "pending")
         );
       },
+      settleFanOut: (answer) =>
+        binding.adapter?.settlesFanOutOnResult?.(
+          answer.name,
+          answer.namespace,
+        ) === true,
       controlToolName:
         binding.request.tools?.control.name ??
-        binding.request.historicalControlToolName,
+        binding.request.historicalControl?.toolName,
       isVerifiedChildReturn: (answer) =>
         Object.hasOwn(childReturns.updates, answer.id),
       isControlResult: (answer) => isOwnControlResult(binding, answer),
@@ -917,6 +949,34 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       },
       lineage: binding.child?.lineage,
     });
+    if (result.fanOut) binding.fanOutChild = true;
+    if (result.spawnCallId) binding.resolvedSpawnCallId = result.spawnCallId;
+    for (const answer of results) {
+      const fanOutNotice = fanOutDeferredReturns.get(
+        withoutTrajectoryStamp(answer.id),
+      );
+      if (!fanOutNotice) continue;
+      const settled = result.toolResultUpdates[answer.id];
+      if (settled && (settled.denied || settled.code || settled.refused)) {
+        continue;
+      }
+      const base =
+        settled?.content ??
+        (typeof answer.content === "string"
+          ? answer.content
+          : JSON.stringify(answer.content ?? ""));
+      const trimmed = base.trim();
+      const combined =
+        trimmed === "" || trimmed === DEFERRED_CHILD_REPLY
+          ? fanOutNotice
+          : trimmed.includes(fanOutNotice)
+            ? base
+            : `${base}\n\n${fanOutNotice}`;
+      result.toolResultUpdates[answer.id] = {
+        content: combined,
+        outputSource: "runtime",
+      };
+    }
     for (const id of childReturns.rejectedSpawns) {
       const settled = result.toolResultUpdates[id];
       // Specialize the runtime's generic failure status using the verified
@@ -931,30 +991,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         settled.content = childReturns.updates[id];
         delete settled.refused;
       }
-    }
-    // 0 for the request's last tool result; above 0 for one the client
-    // replays from earlier in its history. One line per request: a client
-    // replays the same results on every request.
-    const unreleased = context.toolResults.flatMap((answer, index) =>
-      result.toolResultUpdates[answer.id]?.code === "unreleased_call"
-        ? [context.toolResults.length - 1 - index]
-        : [],
-    );
-    if (unreleased.length > 0) {
-      logger.info(
-        {
-          sessionId: governed.session_id,
-          callerId: governed.caller_id,
-          thread: trustedContext?.thread ?? "none",
-          count: unreleased.length,
-          minLaterResults: Math.min(...unreleased),
-          maxLaterResults: Math.max(...unreleased),
-          contiguous:
-            Math.max(...unreleased) - Math.min(...unreleased) ===
-            unreleased.length - 1,
-        },
-        "OpenAPPA has no record of releasing the calls these tool results answer",
-      );
     }
     for (const [id, notice] of unansweredNotices) {
       result.toolResultUpdates[id] = {
@@ -1014,6 +1050,37 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           denied: true,
           offers: [],
         };
+    }
+    // After the proxy's own answers replace the runtime's, so a call the proxy
+    // answered itself is not counted. `laterResults` is 0 for the request's
+    // last tool result and above 0 for one the client replays from earlier in
+    // its history. One line per request: a client replays the same results on
+    // every request.
+    const unreleased = context.toolResults.flatMap((answer, index) => {
+      const update = result.toolResultUpdates[answer.id];
+      return update?.code === "unreleased_call"
+        ? [
+            {
+              callId: answer.id,
+              tool: answer.name,
+              unreleased: update.unreleased,
+              laterResults: context.toolResults.length - 1 - index,
+            },
+          ]
+        : [];
+    });
+    if (unreleased.length > 0) {
+      logger.info(
+        {
+          sessionId: governed.session_id,
+          callerId: governed.caller_id,
+          parentId: governed.parent_id,
+          thread: trustedContext?.thread ?? "none",
+          count: unreleased.length,
+          results: unreleased,
+        },
+        "OpenAPPA has no record of releasing the calls these tool results answer",
+      );
     }
     binding.pendingRemedyContinuation = await hasRemedyOfferResult({
       binding,
@@ -1085,6 +1152,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       // same card; they replace the client's answer text entirely.
       ...continuedReviewUpdates,
       ...replayedReviewUpdates,
+      // Over the runtime's answer too: a receipt is sticky, and one an earlier
+      // request left for this call may carry what is withheld now.
+      ...Object.fromEntries(
+        [...childReturns.withheld].map((id) => [id, WITHHELD_CHILD_RETURN]),
+      ),
     };
     if (
       binding.adapter &&
@@ -1117,13 +1189,37 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // A compaction summarizes the history, so an unchecked message would
     // survive into the summary: messages are admitted before either turn.
     if (binding) {
+      if (!binding.compaction) {
+        advertiseSpawnReturnContractsOnWire({
+          body: context.request,
+          isSpawnTool: (name, namespace) =>
+            isAdvertisedSpawnDeclaration({
+              binding,
+              name,
+              namespace,
+              resolution: this.resolution(binding),
+            }),
+          isFanOutSpawnTool: (name, namespace) =>
+            !(
+              binding.request.tools?.platformToolNames?.has(name) === true ||
+              binding.identity.attestationOf(name, namespace) !== undefined
+            ) &&
+            binding.adapter?.classifyToolName(name, namespace) === "local" &&
+            binding.adapter.isFanOutSpawnTool?.(name, namespace) === true,
+        });
+      }
       if (binding.session.parent_id && !binding.sessionInitialized) {
         const started = await startRuntimeChild({
           session: this.governedSession(binding),
           spawnCallId: binding.child?.lineage?.spawnCallId,
           childNativeId: binding.child?.lineage?.childNativeId,
+          fanOut: binding.child?.lineage?.fanOut,
         });
         binding.returnContract = started.contract ?? binding.returnContract;
+        if (started.fanOut) binding.fanOutChild = true;
+        if (started.spawnCallId) {
+          binding.resolvedSpawnCallId = started.spawnCallId;
+        }
         binding.sessionInitialized = true;
       }
       // A runtime or bound subagent got its contract in its task; a wire the
@@ -1156,6 +1252,26 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             nativeId,
           });
       }
+      for (const rewrite of binding.deferredFanOutRewrites) {
+        if (rewrite.kind === "discard") {
+          discardTaskNotificationResult(context.request, rewrite.expectedSpawn);
+        } else {
+          deliverTaskNotificationDeferrals(
+            context.request,
+            rewrite.expectedSpawn,
+            rewrite.notices,
+          );
+        }
+      }
+      for (const rewrite of binding.deferredBodyRewrites) {
+        rewriteDeferredBodyCompletion({
+          requestBody: context.request,
+          completion: rewrite.completion,
+          expectedSpawn: rewrite.expectedSpawn,
+          aliasNames: rewrite.aliasNames,
+          notice: rewrite.notice,
+        });
+      }
       await admitRelayArrivals({
         binding,
         session: this.governedSession(binding),
@@ -1171,7 +1287,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     if (binding?.compaction) return;
     if (
       binding?.adapter?.id === "grok-build" &&
-      !binding.reportingRecovery &&
       !grokUsesDirectGatewayTools(binding)
     ) {
       insertRequestGuidance({
@@ -1274,22 +1389,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const binding = this.bindings.get(context.resources);
     if (!binding) return;
     enterCapturedGuardrailsActivation("active");
+    const strippedInline = consumeInlineSpawnReturns({
+      binding,
+      calls: context.toolCalls,
+      resolution: this.resolution(binding),
+    });
     const tools = binding.request.tools;
     // Ordinary questions are identified by their actual client call/result
     // frames. Only a pending review needs a proxy-issued, one-use binding.
-    if (!tools) return;
-    const illegalSpawn = unsupportedNativeSpawn(
-      binding,
-      binding.reportingRecovery
-        ? context.toolCalls.filter((call) =>
-            isReportingToolCall({
-              call,
-              resolution: this.resolution(binding),
-              nativeQuestion: binding.adapter?.nativeQuestion?.toolName,
-            }),
-          )
-        : context.toolCalls,
-    );
+    if (!tools) {
+      return strippedInline.changed
+        ? { decision: "allow", toolCalls: [...strippedInline.calls] }
+        : undefined;
+    }
+    const illegalSpawn = unsupportedNativeSpawn(binding, strippedInline.calls);
     if (illegalSpawn) {
       const message = illegalSpawnFeedback(illegalSpawn);
       return {
@@ -1308,16 +1421,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // Restore before host validation; finalization may only append the child
     // receipt, never change the arguments the other policies already checked.
     let incomingToolCalls = restoreAuthorizedSpawnRetry({
-      calls: context.toolCalls,
+      calls: strippedInline.calls,
       requestBody: binding.requestBody,
       isSpawn: (name, namespace, args) =>
         binding.adapter?.isSpawnTool(name, namespace, args) === true,
     });
-    let changed = incomingToolCalls !== context.toolCalls;
-    if (binding.reportingRecovery)
-      binding.nativeHitlRulings = binding.nativeHitlRulings.filter((entry) =>
-        isReportingReviewTool(entry.reviewedTool),
-      );
+    let changed =
+      strippedInline.changed || incomingToolCalls !== strippedInline.calls;
     if (binding.nativeHitlRulings.length > 0) {
       const blocked = context.toolCalls[0];
       if (!blocked) return;
@@ -1453,12 +1563,26 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       let inspectableReview = false;
       let reviewDigest: string | undefined;
       let askedQuestion: string | undefined;
+      let originalAskUserCall:
+        | Omit<IssuedNativeQuestionOrigin, "nativeName">
+        | undefined;
       if (
         isSpecialToolMember(binding, call, "askUser") &&
         archestraMcpBranding.getToolShortName(
           this.canonicalize(binding, call),
         ) === TOOL_ASK_USER_SHORT_NAME
       ) {
+        const rawAskUserArgs = argumentRecordOf(call.arguments);
+        if (rawAskUserArgs) {
+          originalAskUserCall = {
+            originalName: call.name,
+            ...(call.namespace ? { originalNamespace: call.namespace } : {}),
+            originalArguments: withoutStampedArguments({
+              tool: TOOL_ASK_USER_SHORT_NAME,
+              args: rawAskUserArgs,
+            }),
+          };
+        }
         const stamped = stampAskUserTrajectory(
           call,
           binding.session,
@@ -1539,6 +1663,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           ...(reviewDigest ? { digest: reviewDigest } : {}),
           ...(askedQuestion ? { askedQuestion } : {}),
           ...(reviewText ? { reviewText: true } : {}),
+          ...(originalAskUserCall
+            ? {
+                source: {
+                  nativeName: issued.question.name,
+                  ...originalAskUserCall,
+                },
+              }
+            : {}),
         });
         changed = true;
       }
@@ -1560,19 +1692,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     if (!binding || !tools) return;
     enterCapturedGuardrailsActivation("active");
     const calls = [...context.hostedToolCalls];
-    const decisions = binding.reportingRecovery
-      ? calls.map(() => ({
-          kind: "hold" as const,
-          feedback:
-            "OpenAPPA blocked this conversation. Only reporting tools and their approval flow may run; this operation did not run.",
-        }))
-      : await withCapturedGuardrailsActivation("active", () =>
-          evaluateHostedToolCalls(this.governedSession(binding), calls, {
-            ...this.resolution(binding),
-            control: tools.control,
-            lineage: binding.child?.lineage,
-          }),
-        );
+    const decisions = await withCapturedGuardrailsActivation("active", () =>
+      evaluateHostedToolCalls(this.governedSession(binding), calls, {
+        ...this.resolution(binding),
+        control: tools.control,
+        lineage: binding.child?.lineage,
+      }),
+    );
     const held = calls.flatMap((call, index) => {
       const decision: AppaHostedCallDecision = decisions[index];
       return decision.kind === "hold" ? [{ call, ...decision }] : [];
@@ -1646,7 +1772,20 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         "OpenAPPA rejected tool calls from a compaction response",
       );
     }
-    const calls = context.toolCalls;
+    const strippedInline = consumeInlineSpawnReturns({
+      binding,
+      calls: context.toolCalls,
+      resolution: this.resolution(binding),
+    });
+    const calls = strippedInline.calls;
+    const strippedInFinalizerIds = strippedInline.strippedIds;
+    const invalidInlineSpawnCalls = new Map<string, string>();
+    for (const call of calls) {
+      const invalid = binding.invalidInlineSpawnReturns.get(
+        recordedCallId(call.id),
+      );
+      if (invalid) invalidInlineSpawnCalls.set(call.id, invalid);
+    }
     const unsupported = calls.find(
       (call) =>
         !binding.identity.attestationOf(call.name, call.namespace) &&
@@ -1684,81 +1823,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // Children named by this trajectory mint under this request's own id: the
     // minted parent:child id for a child turn, the root id for a parent.
     const rootId = session.session_id;
-    const blockedTranscriptCalls = new Set<string>(
-      binding.reportingRecovery
-        ? calls
-            .filter(
-              (call) =>
-                !isReportingToolCall({
-                  call,
-                  resolution: this.resolution(binding),
-                  nativeQuestion: binding.adapter?.nativeQuestion?.toolName,
-                }),
-            )
-            .map((call) => call.id)
-        : [],
-    );
-    if (binding.reportingRecovery) {
-      for (const call of calls) {
-        if (blockedTranscriptCalls.has(call.id)) continue;
-        const [target] = normalizeToolCallsForPolicy(
-          [call],
-          this.resolution(binding),
-        );
-        if (
-          archestraMcpBranding.getToolShortName(target.toolCallName) !==
-          TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME
-        )
-          continue;
-        const offerId = toolInputOf(target.toolCallArgs).offer_id;
-        try {
-          const tool =
-            typeof offerId === "string"
-              ? ((await getHitlReview({ session: binding.session, offerId }))
-                  ?.tool ??
-                (
-                  await loadOfferReview({
-                    organizationId: binding.session.organization_id,
-                    sessionId: binding.session.session_id,
-                    offerId,
-                    presenter: binding.session.presenter ?? "unknown",
-                  })
-                )?.tool)
-              : undefined;
-          if (!isReportingReviewTool(tool)) blockedTranscriptCalls.add(call.id);
-        } catch (error) {
-          logger.warn(
-            {
-              err: error,
-              sessionId: binding.session.session_id,
-              callId: call.id,
-            },
-            "OpenAPPA withheld a reporting remedy because its review could not be loaded",
-          );
-          blockedTranscriptCalls.add(call.id);
-        }
-      }
-    }
-    if (binding.reportingRecovery && blockedTranscriptCalls.size > 0) {
-      const blocked = calls.find((call) => blockedTranscriptCalls.has(call.id));
-      const message = [
-        binding.reportingRefusal ??
-          "OpenAPPA blocked this conversation. Only reporting tools and their approval flow may run.",
-        "The requested operation did not run. Do not retry ordinary tools in this blocked conversation.",
-      ].join("\n\n");
-      return {
-        decision: "refuse",
-        refusal: {
-          refusalMessage: message,
-          contentMessage: message,
-          reason: "openappa_blocked_conversation",
-          blockedToolName: blocked?.name ?? calls[0].name,
-          blockedToolId: blocked?.id,
-          toolInput: toolInputOf(blocked?.arguments ?? {}),
-          allToolCallNames: calls.map((call) => call.name),
-        },
-      };
-    }
+    const blockedTranscriptCalls = new Set<string>();
     if (binding.adapter) {
       for (const call of calls) {
         if (blockedTranscriptCalls.has(call.id)) continue;
@@ -1799,9 +1864,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       binding,
       calls: calls.filter(
         (call) =>
-          !handbackIds.has(call.id) && !blockedTranscriptCalls.has(call.id),
+          !handbackIds.has(call.id) &&
+          !blockedTranscriptCalls.has(call.id) &&
+          !invalidInlineSpawnCalls.has(call.id),
       ),
       session,
+    });
+    const invalidRunToolCalls = await preflightInvalidRunToolCalls({
+      binding,
+      session,
+      calls: calls.filter(
+        (call) =>
+          !handbackIds.has(call.id) &&
+          !blockedTranscriptCalls.has(call.id) &&
+          !invalidInlineSpawnCalls.has(call.id) &&
+          !reusedNames.has(call.id),
+      ),
+      resolution: this.resolution(binding),
     });
     // A peer send must name a released dispatch of the sender. Admit the
     // message call first, then bind the peer record to that call id.
@@ -1810,20 +1889,86 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       organizationId: binding.session.organization_id,
       profileId: binding.profileId,
       identity: binding.identity,
-      calls: calls.filter((call) => !blockedTranscriptCalls.has(call.id)),
+      calls: calls.filter(
+        (call) =>
+          !blockedTranscriptCalls.has(call.id) &&
+          !invalidInlineSpawnCalls.has(call.id) &&
+          !invalidRunToolCalls.has(call.id),
+      ),
       resolution: this.resolution(binding),
     });
+    // Minted before the runtime rules, which reads from it how each spawn's
+    // child names it.
+    const mint = this.delegationMinter(
+      binding,
+      { ...context, toolCalls: calls },
+      session,
+    );
+    const runtimeSpawnIds = new Set(
+      [...runtimeCalls].filter(([, call]) => call.spawn).map(([id]) => id),
+    );
+    const nativeSpawnIds = new Set<string>();
+    const stampedNativeSpawnIds = new Set<string>();
+    const fanOutSpawnIds = new Set<string>();
+    const keyedFanOutSpawnIds = new Set<string>();
+    if (binding.adapter) {
+      for (const call of calls) {
+        if (
+          handbackIds.has(call.id) ||
+          blockedTranscriptCalls.has(call.id) ||
+          invalidInlineSpawnCalls.has(call.id) ||
+          invalidRunToolCalls.has(call.id) ||
+          reusedNames.has(call.id) ||
+          runtimeSpawnIds.has(call.id) ||
+          !isChildSpawnCall(binding.adapter, call)
+        ) {
+          continue;
+        }
+        nativeSpawnIds.add(call.id);
+        const isFanOut =
+          binding.adapter.isFanOutSpawnTool?.(call.name, call.namespace) ===
+          true;
+        const stamped =
+          mint !== undefined &&
+          !isGrokResume(binding.adapter, call) &&
+          markablePrompt(binding.adapter, call) !== undefined;
+        if (isFanOut) {
+          fanOutSpawnIds.add(call.id);
+          if (stamped) keyedFanOutSpawnIds.add(call.id);
+        } else if (stamped) {
+          stampedNativeSpawnIds.add(call.id);
+        }
+      }
+    }
+    const namedSpawnIds = new Set([
+      ...runtimeSpawnIds,
+      ...stampedNativeSpawnIds,
+    ]);
     const evaluateOptions = {
-      spawnCallIds: new Set(
-        [...runtimeCalls].filter(([, call]) => call.spawn).map(([id]) => id),
-      ),
-      declareSpawnReturn: (call: { id: string }) =>
-        delegationReturnDeclaration(
-          runtimeCalls.get(call.id),
-          // The session decides through its control call; a subagent's own
-          // delegations stay as spoken.
-          binding.request.tools?.control !== undefined && !session.parent_id,
-        ),
+      spawnNaming: (call: { id: string }): SpawnNaming =>
+        namedSpawnIds.has(call.id) ? "named" : "unnamed",
+      spawnCallIds: runtimeSpawnIds,
+      fanOutSpawnCallIds: fanOutSpawnIds,
+      keyedFanOutSpawnCallIds: keyedFanOutSpawnIds,
+      declareSpawnReturn: (call: {
+        id: string;
+        name: string;
+        namespace?: string;
+        arguments: string | object;
+      }) => {
+        const canDefer = binding.request.tools?.control !== undefined;
+        return (
+          binding.inlineSpawnReturns.get(recordedCallId(call.id)) ??
+          delegationReturnDeclaration(runtimeCalls.get(call.id), canDefer) ??
+          (nativeSpawnIds.has(call.id)
+            ? canDefer
+              ? ({ kind: "deferred" } as const)
+              : ({ kind: "as_spoken" } as const)
+            : undefined)
+        );
+      },
+      clearsAheadDeclaration: (call: { id: string }) =>
+        binding.inlineSpawnReturns.has(recordedCallId(call.id)),
       ...this.resolution(binding),
       isUserQuestion: (name: string, namespace?: string) => {
         const tools = binding.request.tools;
@@ -1873,26 +2018,13 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       const pinned = spawnModelOf({ binding, model: context.model, call });
       if (pinned && "refusal" in pinned) notLoaded.set(call.id, pinned.refusal);
     }
-    const invalidRunToolCalls = await preflightInvalidRunToolCalls({
-      binding,
-      session,
-      calls: calls.filter(
-        (call) =>
-          !notLoaded.has(call.id) &&
-          !handbackIds.has(call.id) &&
-          !blockedTranscriptCalls.has(call.id) &&
-          !reusedNames.has(call.id),
-      ),
-      resolution: this.resolution(binding),
-    });
-    for (const [id, feedback] of invalidRunToolCalls) {
-      notLoaded.set(id, feedback);
-    }
     const relayCandidates = calls.filter(
       (call) =>
         !notLoaded.has(call.id) &&
         !handbackIds.has(call.id) &&
         !blockedTranscriptCalls.has(call.id) &&
+        !invalidInlineSpawnCalls.has(call.id) &&
+        !invalidRunToolCalls.has(call.id) &&
         !reusedNames.has(call.id) &&
         binding.adapter?.relayMessage?.(call, binding.requestBody) !==
           undefined,
@@ -1924,6 +2056,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         notLoaded.has(call.id) ||
         handbackIds.has(call.id) ||
         blockedTranscriptCalls.has(call.id) ||
+        invalidInlineSpawnCalls.has(call.id) ||
+        invalidRunToolCalls.has(call.id) ||
         reusedNames.has(call.id) ||
         relays.has(call.id) ||
         !isPeerInboxCall(binding, call.name, call.namespace)
@@ -1937,6 +2071,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         !notLoaded.has(call.id) &&
         !handbackIds.has(call.id) &&
         !blockedTranscriptCalls.has(call.id) &&
+        !invalidInlineSpawnCalls.has(call.id) &&
+        !invalidRunToolCalls.has(call.id) &&
         !reusedNames.has(call.id) &&
         !relays.has(call.id) &&
         !withheldRelayDecisions.has(call.id) &&
@@ -1958,6 +2094,52 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       calls: rest,
       decisionById,
     });
+    const recoveredTranscriptReads = await recoverCompactedChildTranscriptReads(
+      {
+        binding,
+        session,
+        rootId,
+        calls,
+        blockedTranscriptCalls,
+      },
+    );
+    for (const id of blockedTranscriptCalls) {
+      decisionById.set(id, {
+        kind: "deny",
+        feedback:
+          recoveredTranscriptReads.get(id) ??
+          "OpenAPPA withheld raw child transcript access; use the verified child completion instead",
+        proxyNotice: true,
+      });
+    }
+    for (const [id, feedback] of invalidInlineSpawnCalls) {
+      decisionById.set(id, { kind: "deny", feedback, proxyNotice: true });
+    }
+    for (const [id, feedback] of invalidRunToolCalls) {
+      decisionById.set(id, { kind: "deny", feedback, proxyNotice: true });
+    }
+    for (const [id, feedback] of reusedNames) {
+      decisionById.set(id, { kind: "deny", feedback, proxyNotice: true });
+    }
+    for (const [id, relay] of relays) {
+      if (relay.kind === "deny") {
+        admittedRelayIds.delete(id);
+        decisionById.set(id, {
+          kind: "deny",
+          feedback: relay.feedback,
+          proxyNotice: true,
+        });
+      }
+    }
+    for (const [id, inbox] of peerInbox) {
+      if (inbox.kind === "deny") {
+        decisionById.set(id, {
+          kind: "deny",
+          feedback: inbox.feedback,
+          proxyNotice: true,
+        });
+      }
+    }
     for (const [id, decision] of decisionById) {
       // Only the notice of this call runs. The runtime holds no record of the
       // call, so the result the client sends back is answered from here and
@@ -1985,40 +2167,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     for (const [id, feedback] of notLoaded) {
       decisionById.set(id, { kind: "deny", feedback });
     }
-    for (const id of blockedTranscriptCalls) {
-      decisionById.set(id, {
-        kind: "deny",
-        feedback: binding.reportingRecovery
-          ? "OpenAPPA blocked this conversation. Only reporting tools and their approval flow may run; this operation did not run."
-          : "OpenAPPA withheld raw child transcript access; use the verified child completion instead",
-      });
-    }
-    for (const [id, feedback] of reusedNames) {
-      decisionById.set(id, { kind: "deny", feedback });
-    }
-    // The proxy refused these calls without asking the runtime, which so holds
-    // no record of them: the result the client sends back is answered with this
-    // ruling, never ruled on as the result of a call that ran. What an earlier
-    // refusal of the same id left goes, or its ruling would answer instead.
-    const proxyRefused = [...blockedTranscriptCalls, ...reusedNames.keys()];
-    for (const id of proxyRefused) {
-      const decision = decisionById.get(id);
-      if (decision?.kind === "deny")
-        await retainUnansweredNotice({
-          session,
-          callId: id,
-          notice: decision.feedback,
-        });
-    }
-    await forgetSupersededRulings(
-      session,
-      proxyRefused.map((callId) => ({ callId, keepsNotice: true })),
-    );
-    for (const [id, relay] of relays) {
-      if (relay.kind === "deny") {
-        decisionById.set(id, { kind: "deny", feedback: relay.feedback });
-      }
-    }
     for (const id of notLoaded.keys()) {
       const decision = decisionById.get(id);
       if (decision?.kind !== "deny") continue;
@@ -2027,7 +2175,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       await cacheManager.set(
         notLoadedRulingKey({ session, callId: id }),
         decision.feedback,
-        TimeInMs.Day,
+        PROXY_NOTICE_RETENTION_MS,
       );
     }
 
@@ -2046,11 +2194,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     const rewritten: { id: string; name: string }[] = [];
     const annotated: LlmProxyToolCallAnnotation[] = [];
     const runtimeProofs: LlmProxyRuntimeToolProof[] = [];
-    const mint = this.delegationMinter(
-      binding,
-      { ...context, toolCalls: calls },
-      session,
-    );
     const released: ToolCall[] = [];
     for (const call of calls) {
       if (handbackIds.has(call.id)) {
@@ -2068,11 +2211,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           feedback: handback.feedback,
           proxyNotice: true,
         });
-        await cacheManager.set(
-          unansweredNoticeKey({ session, callId: call.id }),
-          handback.feedback,
-          TimeInMs.Day,
-        );
+        await retainUnansweredNotice({
+          session,
+          callId: call.id,
+          notice: handback.feedback,
+        });
       }
       const inbox = peerInbox.get(call.id);
       if (inbox?.kind === "release") {
@@ -2081,9 +2224,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         }
         released.push(inbox.call);
         continue;
-      }
-      if (inbox?.kind === "deny") {
-        decisionById.set(call.id, { kind: "deny", feedback: inbox.feedback });
       }
       const relay = relays.get(call.id);
       if (relay?.kind === "release") {
@@ -2115,14 +2255,15 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
               503,
               "OpenAPPA could not protect this runtime call",
             );
-          runtimeProofs.push({
-            id: call.id,
-            name: call.name,
-            action: runtime.action,
-            session,
-            spawn: runtime.spawn,
-            wrapped: runtime.wrapper !== undefined,
-          });
+          if (strippedInFinalizerIds.has(call.id)) {
+            rewritten.push({ id: call.id, name: call.name });
+          } else {
+            runtimeProofs.push({
+              id: call.id,
+              name: call.name,
+              wrapped: runtime.wrapper !== undefined,
+            });
+          }
           released.push(signedCall({ call, runtime, proof }));
           continue;
         }
@@ -2145,9 +2286,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
             : undefined;
         const resumeArgs = argumentRecordOf(routedCall.arguments);
         if (
-          binding.adapter?.id === "grok-build" &&
-          routedCall.name === "spawn_subagent" &&
-          resumeArgs?.resume_from
+          binding.adapter &&
+          isGrokResume(binding.adapter, routedCall) &&
+          resumeArgs
         ) {
           try {
             if (
@@ -2173,7 +2314,6 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
                 name: call.name,
                 field: "prompt",
                 appended,
-                continuationCallerId: session.caller_id,
               },
             };
           } catch (error) {
@@ -2211,9 +2351,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           );
         }
         released.push(delegated?.call ?? routedCall);
-        // A call that gained a model is more than a marker: it is reported as
-        // released in the form the proxy authorized.
-        if (routedCall !== call)
+        // A call that gained a model or had inline return-contract fields
+        // stripped is more than a marker: it is reported as rewritten.
+        if (routedCall !== call || strippedInFinalizerIds.has(call.id))
           rewritten.push({ id: call.id, name: call.name });
         else if (delegated) annotated.push(delegated.annotation);
         await rememberYellSession({
@@ -2225,7 +2365,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       }
       // The registry pins `blocked` to the wire batch: the entry names the
       // call as given. The identity the runtime ruled on — the dispatch's
-      // target — is what the notice and the refusal describe.
+      // target — is what the notice and the refusal describe, except for a
+      // pre-policy `run_tool` schema failure where the wrapper call itself is
+      // restored so the model retries `run_tool` with corrected `tool_args`.
       const identity = invalidRunToolCalls.has(call.id)
         ? {
             name: call.name,
@@ -2288,7 +2430,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           await cacheManager.set(
             deniedCallClarificationKey({ session, callId: call.id }),
             clarification,
-            TimeInMs.Day,
+            PROXY_NOTICE_RETENTION_MS,
           );
         } catch (err) {
           // Ancillary prose must not interrupt a ruled batch or its cancellation.
@@ -2396,7 +2538,12 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
               buildNoticeArguments({
                 id: call.id,
                 tool: identity.name,
-                arguments: identity.arguments,
+                arguments: withInlineSpawnReturnFields(
+                  identity.arguments,
+                  binding.strippedInlineSpawnFields.get(
+                    recordedCallId(call.id),
+                  ),
+                ) as string | Record<string, unknown>,
                 result: contentMessage,
                 custom: identity.custom,
                 namespace: identity.namespace,
@@ -2437,12 +2584,35 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           buildNoticeArguments({
             id: call.id,
             tool: identity.name,
-            arguments: identity.arguments,
+            arguments: withInlineSpawnReturnFields(
+              identity.arguments,
+              binding.strippedInlineSpawnFields.get(recordedCallId(call.id)),
+            ) as string | Record<string, unknown>,
             result: ruling,
             custom: identity.custom,
             namespace: identity.namespace,
           }),
         ),
+      });
+    }
+
+    const releasedInlineSpawnEntries = calls.flatMap((call) => {
+      if (
+        runtimeCalls.has(call.id) ||
+        decisionById.get(call.id)?.kind !== "allow"
+      ) {
+        return [];
+      }
+      const key = recordedCallId(call.id);
+      const fields = binding.strippedInlineSpawnFields.get(key);
+      return fields ? [{ toolCallId: key, fields }] : [];
+    });
+    if (releasedInlineSpawnEntries.length > 0) {
+      await OpenAppaSpawnCorrelationModel.recordInlineSpawnReturns({
+        organizationId: session.organization_id,
+        callerId: session.caller_id,
+        sessionId: session.session_id,
+        entries: releasedInlineSpawnEntries,
       });
     }
 
@@ -2522,15 +2692,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     if (
       binding.sideRequest ||
-      (isClaudeCodeFamilyAdapter(binding.adapter?.id) &&
+      ((context.responseText !== "" ||
+        binding.runtimeSessionId === binding.session.session_id) &&
+        isClaudeCodeFamilyAdapter(binding.adapter?.id) &&
         binding.request.declaredTools?.some(
           (tool) =>
             !tool.namespace &&
             binding.adapter?.isChildHandbackTool?.(tool.name) === true,
         ))
     ) {
-      // With a native handback, intermediate text does not cross to the parent.
-      // A side request's reply does not finish its active child either.
+      // With a native handback, intermediate non-empty text does not cross to
+      // the parent. Empty native completions still run endChildTurn so void
+      // (no_return) members can record their terminal stop receipt.
       return { decision: "release" };
     }
     enterCapturedGuardrailsActivation("active");
@@ -2587,6 +2760,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         logHeldStop(binding, "child turn", stop.running);
         return { decision: "release" };
       }
+      await closeHostLaunch(binding, spawnCallId);
     } else {
       const outcome = await endChild({
         session: this.governedSession(binding),
@@ -2604,6 +2778,10 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         logHeldStop(binding, "child end", outcome.running);
         return { decision: "release" };
       }
+      if (outcome.decision === "deferred") {
+        return { decision: "replace", responseText: DEFERRED_CHILD_REPLY };
+      }
+      await closeHostLaunch(binding, spawnCallId);
       admitted =
         outcome.decision === "release" ? context.responseText : outcome.content;
       if (!outcome.crossed) {
@@ -2618,8 +2796,11 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     }
     // A teammate's end reaches its lead as an idle notice, not as the result
     // of the call that started it, and it may end many turns: it carries no
-    // return marker. The lead reads it only because it crossed here.
+    // return marker. Fan-out members (`Workflow` / `AgentSwarm`) likewise feed
+    // an orchestrator script or swarm aggregator directly without prose markers.
     if (
+      binding.fanOutChild ||
+      binding.child?.lineage?.fanOut ||
       binding.child?.lineage?.nativeConversationId ||
       (childNativeId && binding.adapter?.isTeammate?.(childNativeId))
     ) {
@@ -2627,16 +2808,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         ? { decision: "release" }
         : { decision: "replace", responseText: admitted };
     }
-    const marker = mintChildReturnMarker({
-      organizationId: binding.session.organization_id,
-      callerId: binding.session.caller_id,
-      parentId: binding.session.parent_id,
-      childId: binding.session.session_id,
-      ...(childNativeId ? { childNativeId } : {}),
-      spawnCallId,
-      value: admitted,
-      ...(binding.adapter?.id === "codex" ? { format: "inline" as const } : {}),
-    });
+    const marker = childReturnMarker(
+      binding.adapter?.id === "codex" ? "inline" : "full",
+    );
     return {
       decision: "replace",
       responseText: `${admitted}\n\n${marker}`,
@@ -2682,6 +2856,18 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
           "OpenAPPA could not resolve a child return withdrawal",
         );
       }
+    }
+    if (session) {
+      await this.restoreReplayedInlineSpawnReturns({
+        context,
+        session,
+        binding: this.bindings.get(context.resources),
+        observer: this.observers.get(context.resources),
+      });
+      await this.restoreReplayedNativeQuestions({
+        context,
+        session,
+      });
     }
     await this.guardedBeforeModel(context);
     // Insertion is idempotent, so the ordinary path is unchanged.
@@ -2775,6 +2961,136 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
   }
 
   /**
+   * Restores stripped `return_label`, `return_schema`, and `no_return`
+   * arguments onto replayed native spawn tool calls in provider-bound history
+   * so high-effort models see the exact return contracts they authored.
+   */
+  private async restoreReplayedInlineSpawnReturns(params: {
+    context: LlmProxyBeforeModelContext;
+    session: OpenAppaSession;
+    binding: AppaPluginBinding | undefined;
+    observer: AppaPluginObserver | undefined;
+  }): Promise<void> {
+    const wire = providerWire(params.context.interactionType);
+    if (!wire) return;
+    const adapter = params.binding?.adapter ?? params.observer?.adapter;
+    const identity = params.binding?.identity ?? params.observer?.identity;
+    const platformTools = params.binding?.request.tools?.platformToolNames;
+    const isSpawnTool = (
+      name: string,
+      namespace: string | undefined,
+      args: Record<string, unknown>,
+    ): boolean => {
+      if (
+        platformTools?.has(name) === true ||
+        identity?.attestationOf(name, namespace) !== undefined
+      ) {
+        return false;
+      }
+      if (adapter) {
+        return (
+          adapter.classifyToolName(name, namespace) === "local" &&
+          adapter.isSpawnTool(name, namespace, args)
+        );
+      }
+      return this.clientAdapters.some(
+        (candidate) =>
+          candidate.classifyToolName(name, namespace) === "local" &&
+          candidate.isSpawnTool(name, namespace, args),
+      );
+    };
+    const toolCallIds = collectStrippedInlineSpawnCallIds({
+      wire,
+      body: params.context.request,
+      isSpawnTool,
+    });
+    if (toolCallIds.length === 0) return;
+    let contractsByCallId: Map<string, InlineSpawnReturnFields>;
+    try {
+      contractsByCallId =
+        await OpenAppaSpawnCorrelationModel.inlineSpawnReturns({
+          organizationId: params.session.organization_id,
+          callerId: params.session.caller_id,
+          sessionId: params.session.session_id,
+          toolCallIds,
+        });
+    } catch (error) {
+      if (params.binding) throw error;
+      logger.warn(
+        { err: error },
+        "OpenAPPA could not restore inline spawn return fields while enforcement was off",
+      );
+      return;
+    }
+    restoreInlineSpawnReturnsOnWire({
+      wire,
+      body: params.context.request,
+      isSpawnTool,
+      contractsByCallId,
+    });
+  }
+
+  /**
+   * Restores `_aq2_`-minted native review question calls in provider-bound
+   * history back to the exact `ask_user` calls the model originally generated
+   * so models never mistake platform-rewritten native cards for their own calls.
+   */
+  private async restoreReplayedNativeQuestions(params: {
+    context: LlmProxyBeforeModelContext;
+    session: OpenAppaSession;
+  }): Promise<void> {
+    const wire = providerWire(params.context.interactionType);
+    if (!wire) return;
+    const callIds = collectIssuedNativeQuestionCallIds({
+      wire,
+      body: params.context.request,
+    });
+    if (callIds.length === 0) return;
+    const keyById = new Map(
+      callIds.map((id) => [
+        id,
+        nativeQuestionSourceCacheKey({ session: params.session, id }),
+      ]),
+    );
+    let stored: Map<AllowedCacheKey, IssuedNativeQuestionOrigin>;
+    try {
+      stored = await cacheManager.getMany<IssuedNativeQuestionOrigin>([
+        ...keyById.values(),
+      ]);
+    } catch (error) {
+      logger.warn(
+        { err: error },
+        "OpenAPPA could not restore replayed native approval questions",
+      );
+      return;
+    }
+    const originals = new Map<string, IssuedNativeQuestionOrigin>();
+    const renewals: Promise<unknown>[] = [];
+    for (const [id, key] of keyById) {
+      const origin = stored.get(key);
+      if (!origin) continue;
+      originals.set(id, origin);
+      renewals.push(
+        cacheManager
+          .set(key, origin, TimeInMs.Day)
+          .catch((err) =>
+            logger.warn(
+              { err },
+              "OpenAPPA could not refresh a native question source record",
+            ),
+          ),
+      );
+    }
+    if (originals.size === 0) return;
+    await Promise.all(renewals);
+    restoreIssuedNativeQuestionsOnWire({
+      wire,
+      body: params.context.request,
+      originals,
+    });
+  }
+
+  /**
    * Records what OpenAPPA must know when enforcement turns on again: a
    * session that starts now, or a governed child that runs now. A request of
    * a governed session gets an observer, which records the calls the model
@@ -2838,7 +3154,9 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     binding: AppaPluginBinding,
     context: LlmProxyToolCallsContext,
     session: OpenAppaSession,
-  ): ((prompt: string, callId: string) => string | undefined) | undefined {
+  ):
+    | ((callId: string, options?: { fanOut?: boolean }) => string | undefined)
+    | undefined {
     const spawnerNativeId = binding.spawnerNativeId;
     if (
       !binding.request.delegation ||
@@ -2856,14 +3174,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     // The spawner's current trajectory, as the client knows it: the caller
     // scope never reaches a client transcript.
     const parentId = withoutCallerScope(session, session.session_id);
-    return (prompt, callId) =>
+    return (callId, options) =>
       mintDelegationMarker({
         organizationId: session.organization_id,
         callerId: session.caller_id,
         parentId,
         spawnerNativeId,
-        prompt,
         spawnCallId: callId,
+        ...(options?.fanOut ? { fanOut: true } : {}),
         ...(binding.runtimeSessionId
           ? { runtimeSessionId: binding.runtimeSessionId }
           : {}),
@@ -2904,6 +3222,14 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     ) {
       return call;
     }
+    // A question the gateway would refuse stays its call, so the gateway
+    // refuses it rather than the client showing it.
+    if (
+      !review &&
+      !direct &&
+      !isOrdinaryAskUserQuestion(argumentRecordOf(call.arguments))
+    )
+      return call;
     const parsed = direct ?? parseAskUserArguments(call.arguments);
     if (!parsed) return call;
     if (parsed.allowMultiple && native.supportsMultiple === false) return call;
@@ -3078,7 +3404,7 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       await cacheManager.set(
         carriedRulingKey({ session: params.session, callId: params.callId }),
         params.ruling,
-        TimeInMs.Day,
+        PROXY_NOTICE_RETENTION_MS,
       );
     } catch (error) {
       logger.warn({ err: error }, "OpenAPPA could not keep a carried ruling");
@@ -3103,28 +3429,35 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
     session: OpenAppaSession,
     resources: Map<PropertyKey, unknown>,
   ): Promise<{ name: string; arguments: string } | undefined> {
-    const call = binding.adapter?.pendingServersTool
-      ? { name: binding.adapter.pendingServersTool, arguments: "{}" }
-      : binding.request.defersTools
-        ? binding.adapter?.gatewayToolsSearch?.(archestraMcpBranding.serverName)
+    const isDeclared = (name: string) =>
+      binding.request.declaredTools.some(
+        (tool) => tool.name === name && !tool.namespace,
+      );
+    const waitCall =
+      binding.adapter?.pendingServersTool &&
+      isDeclared(binding.adapter.pendingServersTool)
+        ? { name: binding.adapter.pendingServersTool, arguments: "{}" }
         : undefined;
     if (
-      !call ||
-      !binding.request.declaredTools.some(
-        (tool) => tool.name === call.name && !tool.namespace,
-      )
-    )
-      return undefined;
+      waitCall &&
+      !(await seenBefore(CacheKey.OpenAppaRemedyToolsAwaited, session))
+    ) {
+      return waitCall;
+    }
+    const searchCall = binding.request.defersTools
+      ? binding.adapter?.gatewayToolsSearch?.(archestraMcpBranding.serverName)
+      : undefined;
+    if (!searchCall || !isDeclared(searchCall.name)) return undefined;
     const grokDeferred = resources.get(GROK_DEFERRED_TOOLS) as
       | GrokDeferredToolRecovery
       | undefined;
     if (binding.adapter?.id === "grok-build" && grokDeferred) {
-      const recovery = grokDeferred.recoverySearch(call);
-      if (recovery !== undefined) return recovery ? call : undefined;
+      const recovery = grokDeferred.recoverySearch(searchCall);
+      if (recovery !== undefined) return recovery ? searchCall : undefined;
     }
-    return (await seenBefore(CacheKey.OpenAppaRemedyToolsAwaited, session))
+    return (await seenBefore(CacheKey.OpenAppaRemedyToolsSearched, session))
       ? undefined
-      : call;
+      : searchCall;
   }
 }
 
@@ -3194,6 +3527,138 @@ function waitFailure(wait: CommonToolResult): string {
   return ` The wait itself failed, and the client reported:\n${reported}\n`;
 }
 
+const PROXY_NOTICE_RETENTION_MS = 30 * TimeInMs.Day;
+
+async function recoverCompactedChildTranscriptReads(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  rootId: string;
+  calls: readonly ToolCall[];
+  blockedTranscriptCalls: ReadonlySet<string>;
+}): Promise<Map<string, string>> {
+  const { binding, session, rootId, calls, blockedTranscriptCalls } = params;
+  const recovered = new Map<string, string>();
+  const adapter = binding.adapter;
+  if (!adapter || blockedTranscriptCalls.size === 0) return recovered;
+  const candidates: Array<{
+    callId: string;
+    scopedChildId: string;
+    targetNativeId: string | undefined;
+  }> = [];
+  for (const call of calls) {
+    if (!blockedTranscriptCalls.has(call.id)) continue;
+    if (
+      adapter.classifyToolName(call.name, call.namespace) !== "local" ||
+      localToolName(call.name) !== "Read"
+    ) {
+      continue;
+    }
+    const named = adapter.namesChildren({ rootId, arguments: call.arguments });
+    if (named.length !== 1) continue;
+    const [unscopedChildId] = named;
+    const prefix = `${rootId}:`;
+    candidates.push({
+      callId: call.id,
+      scopedChildId: withCallerScope(session, unscopedChildId),
+      targetNativeId: unscopedChildId.startsWith(prefix)
+        ? unscopedChildId.slice(prefix.length)
+        : undefined,
+    });
+  }
+  if (candidates.length === 0) return recovered;
+  let returns: Awaited<ReturnType<typeof loadChildReturns>> = [];
+  try {
+    returns = await loadChildReturns({
+      organizationId: session.organization_id,
+      parentSessionId: session.session_id,
+    });
+  } catch {
+    return recovered;
+  }
+  let deferredReturns: AppaParentDeferredReturnRecord[] | undefined;
+  const loadDeferred = async (): Promise<AppaParentDeferredReturnRecord[]> => {
+    if (deferredReturns !== undefined) return deferredReturns;
+    try {
+      deferredReturns = await loadParentDeferredReturns({
+        session,
+        controlToolName:
+          binding.request.tools?.control.name ??
+          binding.request.historicalControl?.toolName,
+      });
+    } catch {
+      deferredReturns = [];
+    }
+    return deferredReturns;
+  };
+  for (const candidate of candidates) {
+    const matching = returns.filter(
+      (record) =>
+        record.childSessionId === candidate.scopedChildId ||
+        (candidate.targetNativeId !== undefined &&
+          record.childNativeId === candidate.targetNativeId),
+    );
+    if (matching.length === 0) {
+      const deferred = (await loadDeferred()).filter(
+        (record) =>
+          record.childSessionId === candidate.scopedChildId ||
+          (candidate.targetNativeId !== undefined &&
+            record.childNativeId === candidate.targetNativeId),
+      );
+      const deferredIds = new Set(
+        deferred.map((record) => record.childSessionId),
+      );
+      if (deferred.length > 0 && deferredIds.size === 1) {
+        const latestDeferred = deferred[0];
+        const label =
+          latestDeferred.childNativeId ??
+          candidate.targetNativeId ??
+          "subagent";
+        recovered.set(
+          candidate.callId,
+          `[appa] Raw child transcript access is withheld; this subagent's answer (${label}) is awaiting review:\n\n${latestDeferred.notice}`,
+        );
+      }
+      continue;
+    }
+    const childSessionIds = new Set(
+      matching.map((record) => record.childSessionId),
+    );
+    if (childSessionIds.size !== 1) continue;
+    const latest = matching[0];
+    if (latest.spawnCallId) {
+      try {
+        await approveSpawnReturn({
+          session,
+          toolCallId: latest.spawnCallId,
+          childId: latest.childSessionId,
+          value: latest.value,
+          crossedReturns: new Set(matching.map((entry) => entry.value)),
+        });
+      } catch (error) {
+        if (!(error instanceof SpawnReturnNotReported)) {
+          logger.warn(
+            {
+              err: error,
+              sessionId: session.session_id,
+              callId: candidate.callId,
+              childId: latest.childSessionId,
+            },
+            "OpenAPPA withheld compacted child transcript recovery because parent spawn return approval failed",
+          );
+          continue;
+        }
+      }
+    }
+    const label =
+      latest.childNativeId ?? candidate.targetNativeId ?? "subagent";
+    recovered.set(
+      candidate.callId,
+      `[appa] Raw child transcript access is withheld; returning the Guardrails-admitted completion for ${label}:\n\n${latest.value}`,
+    );
+  }
+  return recovered;
+}
+
 /** Without the retained notice the runtime answers its result as withheld. */
 async function retainUnansweredNotice(params: {
   session: OpenAppaSession;
@@ -3204,7 +3669,7 @@ async function retainUnansweredNotice(params: {
     await cacheManager.set(
       unansweredNoticeKey(params),
       params.notice,
-      TimeInMs.Day,
+      PROXY_NOTICE_RETENTION_MS,
     );
   } catch (err) {
     logger.warn({ err }, "OpenAPPA could not retain a denial's reason");
@@ -3411,7 +3876,8 @@ function notLoadedFeedback(params: {
 async function seenBefore(
   flag:
     | typeof CacheKey.OpenAppaRemedyToolsMissing
-    | typeof CacheKey.OpenAppaRemedyToolsAwaited,
+    | typeof CacheKey.OpenAppaRemedyToolsAwaited
+    | typeof CacheKey.OpenAppaRemedyToolsSearched,
   session: OpenAppaSession,
 ): Promise<boolean> {
   const key = sessionScopedCacheKey(
@@ -3468,7 +3934,7 @@ async function correlatedClaudeTeammateId(
           organizationId: session.organization_id,
           callerId: session.caller_id,
           spawnerNativeId: parentNativeId,
-        })?.promptDigest,
+        }) !== undefined,
     );
   const spawnCallId = marker ? marker.spawnCallId : receipt?.spawnCallId;
   if (!spawnCallId) return undefined;
@@ -3639,30 +4105,6 @@ async function preflightInvalidRunToolCalls(params: {
   return invalid;
 }
 
-function isInheritedInFlightParentSpawnResult(
-  binding: AppaPluginBinding,
-  session: OpenAppaSession,
-  parentSpawnId: string | undefined,
-  answer: LlmProxyToolResultsContext["toolResults"][number],
-): boolean {
-  if (!session.parent_id || binding.adapter?.id !== "codex") return false;
-  if (
-    !parentSpawnId ||
-    withoutTrajectoryStamp(answer.id) !== withoutTrajectoryStamp(parentSpawnId)
-  ) {
-    return false;
-  }
-  if (
-    answer.name !== "" &&
-    !binding.adapter.isSpawnTool(answer.name, answer.namespace)
-  ) {
-    return false;
-  }
-  return (
-    typeof answer.content === "string" && answer.content.trim() === "aborted"
-  );
-}
-
 async function resolveRuntimeCalls(params: {
   organizationId: string;
   profileId: string;
@@ -3776,7 +4218,7 @@ async function resolveRuntimeCalls(params: {
  */
 async function admitSubagentReturns(params: {
   session: OpenAppaSession;
-  spawnIds: ReadonlyMap<string, unknown>;
+  spawnIds: ReadonlyMap<string, { noReturn?: boolean }>;
 }): Promise<Map<string, string>> {
   const returns = await withCapturedGuardrailsActivation("active", () =>
     Promise.all(
@@ -3801,7 +4243,11 @@ async function admitSubagentReturns(params: {
       childId,
       value: latest.value,
     });
-    admitted.set(spawnCallId, latest.value);
+    const delivered =
+      latest.value === "" && params.spawnIds.get(spawnCallId)?.noReturn
+        ? NO_RETURN_SUBAGENT_COMPLETED
+        : latest.value;
+    admitted.set(spawnCallId, delivered);
   }
   return admitted;
 }
@@ -3837,24 +4283,123 @@ async function loadDeferredReturns(params: {
 }
 
 /**
- * An Archestra delegation call declares its own child's return: as spoken by
- * default, schema-attested when it names a `return_schema`. A runtime launch
- * through `start_agent_run` keeps the explicit declaration flow.
- *
- * `decides` says the proposing session can decide on an answer once its
- * subagent has stopped. Then a delegation that runs to its end in this
- * process declares a deferred return in place of an as-spoken one: the
- * subagent reads under the session's own limits, and an answer that would
- * narrow the session waits for its decision instead of being refused.
+ * Notices that stand in for the foreground `tool_result`s of this session's
+ * released native spawns whose child's answer was deferred, split into single
+ * spawns (whose result is replaced by the notice) and synchronous fan-out
+ * spawns such as `AgentSwarm` (whose result settles the fan-out window and
+ * appends any deferred member notices).
+ */
+async function deferredNativeSpawnReturns(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  results: LlmProxyToolResultsContext["toolResults"];
+  backgroundLaunches: ReadonlySet<string>;
+}): Promise<{
+  singleSpawns: Map<string, string>;
+  fanOutSpawns: Map<string, string>;
+}> {
+  const adapter = params.binding.adapter;
+  if (!adapter) {
+    return { singleSpawns: new Map(), fanOutSpawns: new Map() };
+  }
+  const released = new Set(params.binding.request.releasedSpawnCalls);
+  const named = new Set(
+    (params.binding.request.childReturns?.completions ?? [])
+      .filter((completion) => !completion.assistantOrigin)
+      .flatMap((completion) =>
+        [completion.envelopeId, completion.spawnCallId].flatMap((id) =>
+          id ? [withoutTrajectoryStamp(id)] : [],
+        ),
+      ),
+  );
+  const singleIds: string[] = [];
+  const fanOutIds: string[] = [];
+  for (const result of params.results) {
+    if (!adapter.isSpawnTool(result.name, result.namespace, result.arguments)) {
+      continue;
+    }
+    const id = withoutTrajectoryStamp(result.id);
+    if (
+      !released.has(id) ||
+      params.backgroundLaunches.has(id) ||
+      named.has(id)
+    ) {
+      continue;
+    }
+    if (adapter.isFanOutSpawnTool?.(result.name, result.namespace) === true) {
+      fanOutIds.push(id);
+    } else {
+      singleIds.push(id);
+    }
+  }
+  const controlToolName =
+    params.binding.request.tools?.control.name ??
+    params.binding.request.historicalControl?.toolName;
+  const [singleSpawns, fanOutSpawns] = await Promise.all([
+    singleIds.length > 0
+      ? loadDeferredReturns({
+          session: params.session,
+          spawnIds: singleIds,
+          controlToolName,
+        })
+      : Promise.resolve(new Map<string, string>()),
+    fanOutIds.length > 0
+      ? loadFanOutDeferredReturns({
+          session: params.session,
+          spawnIds: fanOutIds,
+          controlToolName,
+        })
+      : Promise.resolve(new Map<string, string>()),
+  ]);
+  return { singleSpawns, fanOutSpawns };
+}
+
+async function loadFanOutDeferredReturns(params: {
+  session: OpenAppaSession;
+  spawnIds: readonly string[];
+  controlToolName: string | undefined;
+}): Promise<Map<string, string>> {
+  const wanted = new Set(params.spawnIds);
+  const owned = await withCapturedGuardrailsActivation("active", () =>
+    loadParentDeferredReturns({
+      session: params.session,
+      controlToolName: params.controlToolName,
+    }),
+  );
+  const grouped = new Map<string, string[]>();
+  for (const entry of owned) {
+    if (!entry.spawnCallId || !wanted.has(entry.spawnCallId)) continue;
+    const list = grouped.get(entry.spawnCallId);
+    if (list) list.push(entry.notice);
+    else grouped.set(entry.spawnCallId, [entry.notice]);
+  }
+  return new Map(
+    [...grouped.entries()].map(([id, notices]) => [id, notices.join("\n\n")]),
+  );
+}
+
+/**
+ * An Archestra delegation call declares its own child's return: deferred by
+ * default when it runs in-process and the caller has the control tool to
+ * accept or discard a narrowing answer; schema-attested when it names a
+ * `return_schema`; and as-spoken for detached background runtime jobs
+ * (`start_agent_run` / `!call.foreground`) unless an explicit inline or ahead
+ * declaration overrides it.
  */
 function delegationReturnDeclaration(
   call: RuntimeCall | undefined,
   decides: boolean,
 ): SpawnReturnDeclaration | undefined {
-  if (!call?.spawn || !isAgentTool(call.action)) return undefined;
+  if (
+    !call?.spawn ||
+    (!isAgentTool(call.action) &&
+      call.action !== TOOL_START_AGENT_RUN_SHORT_NAME)
+  ) {
+    return undefined;
+  }
   const schema = call.args.return_schema;
   if (isRecord(schema)) return { kind: "attested", schema };
-  return decides && call.foreground
+  return isAgentTool(call.action) && decides && call.foreground
     ? { kind: "deferred" }
     : { kind: "as_spoken" };
 }
@@ -3863,7 +4408,9 @@ async function releasedRuntimeSpawns(params: {
   binding: AppaPluginBinding;
   session: OpenAppaSession;
   toolResults: LlmProxyToolResultsContext["toolResults"];
-}): Promise<Map<string, { defersReturn: boolean; delegation: boolean }>> {
+}): Promise<
+  Map<string, { defersReturn: boolean; noReturn: boolean; delegation: boolean }>
+> {
   const possible = params.toolResults.filter((answer) => {
     const name = params.binding.identity.canonicalize(
       answer.name,
@@ -3898,6 +4445,7 @@ async function releasedRuntimeSpawns(params: {
         id,
         {
           defersReturn: call.defersReturn,
+          noReturn: call.noReturn,
           delegation:
             (archestraMcpBranding.getToolShortName(call.tool) ?? call.tool) !==
             TOOL_START_AGENT_RUN_SHORT_NAME,
@@ -3968,8 +4516,17 @@ async function approveChildReturnCarriers(params: {
   results: LlmProxyToolResultsContext["toolResults"];
   /** Spawn calls answered by a launch acknowledgment: their child runs on. */
   backgroundLaunches?: ReadonlySet<string>;
+  /** Foreground single spawns whose deferred notice stands in for their result. */
+  deferredSpawns?: ReadonlySet<string>;
+  /**
+   * The body is a translation of the client's wire, so text outside a tool
+   * result can no longer be rewritten here.
+   */
+  translatedWire: boolean;
 }): Promise<{
   updates: Record<string, string>;
+  /** Results that read the withheld notice, whatever the runtime answers. */
+  withheld: Set<string>;
   /** Results of children that ran while enforcement was off, with no crossing. */
   ignored: Set<string>;
   /** Previously governed results whose bytes the client removed from history. */
@@ -3988,6 +4545,7 @@ async function approveChildReturnCarriers(params: {
     (result) =>
       params.binding.request.restoredNoticeCallIds?.has(result.id) !== true &&
       !otherTasks.has(result) &&
+      params.deferredSpawns?.has(withoutTrajectoryStamp(result.id)) !== true &&
       adapter?.isChildCompletionResult?.(result) === true,
   );
   const ignored = new Set<string>();
@@ -3995,61 +4553,119 @@ async function approveChildReturnCarriers(params: {
   const failedSpawns = new Set<string>();
   const rejectedSpawns = new Set<string>();
   const settledSpawns = new Set<string>();
-  const omissionCandidates =
-    adapter?.id === "grok-build"
-      ? nativeResults.filter(
-          (result) => result.content === GROK_OMITTED_TOOL_RESULT,
-        )
-      : [];
-  if (omissionCandidates.length > 0) {
-    const completed = await OpenAppaSessionModel.completedToolResultIds({
-      organizationId: params.binding.session.organization_id,
-      sessionId: params.binding.session.session_id,
-      callerId: params.binding.session.caller_id,
-      parentId: params.binding.session.parent_id,
-      toolCallIds: omissionCandidates.map((result) =>
-        withoutTrajectoryStamp(result.id),
-      ),
-    });
-    for (const result of omissionCandidates) {
-      if (completed.has(withoutTrajectoryStamp(result.id))) {
-        omitted.add(result.id);
-      }
-    }
-    // The fixed placeholder carries no child bytes. Keep it omitted rather
-    // than restoring the old output or submitting a new return to the runtime.
-    // Unknown/pending calls remain in completionResults and fail closed.
-    if (omitted.size > 0)
-      logger.info(
-        { count: omitted.size },
-        "Grok replayed omitted child results with completed receipts",
+  const withheld = new Set<string>();
+  const updates: Record<string, string> = Object.create(null);
+  const directSpawnResults = new Set(
+    params.results
+      .filter((result) =>
+        adapter?.isSpawnTool(result.name, result.namespace, result.arguments),
+      )
+      .map((result) => withoutTrajectoryStamp(result.id)),
+  );
+  const returned = () => ({
+    updates,
+    withheld,
+    ignored,
+    omitted,
+    failedSpawns,
+    rejectedSpawns,
+    settledSpawns,
+  });
+  // A result the proxy cannot admit reads one fixed notice, so nothing it
+  // carried reaches the parent, and the session goes on. A spawn's own result
+  // closes that spawn as failed, the runtime's terminal outcome.
+  const withholdResult = (
+    result: (typeof params.results)[number],
+    reason: string,
+  ) => {
+    if (withheld.has(result.id)) return;
+    withheld.add(result.id);
+    updates[result.id] = WITHHELD_CHILD_RETURN;
+    if (directSpawnResults.has(withoutTrajectoryStamp(result.id)))
+      failedSpawns.add(result.id);
+    logger.info(
+      {
+        sessionId: params.binding.session.session_id,
+        resultId: result.id,
+        reason,
+      },
+      "OpenAPPA withheld a subagent result",
+    );
+  };
+  const withheldEnvelopes = new Set<string>();
+  // A text slot outside a tool result is rewritten whole, so every return it
+  // carried is gone from the parent's wire, and none is approved.
+  const withheldSlots = new Set<() => void>();
+  const withholdCompletion = (
+    completion: AppaChildReturnCompletion,
+    reason: string,
+  ) => {
+    const envelopeId =
+      completion.envelopeId && withoutTrajectoryStamp(completion.envelopeId);
+    const carriers = params.results.filter(
+      (result) => withoutTrajectoryStamp(result.id) === envelopeId,
+    );
+    if (carriers.length === 0 && params.translatedWire)
+      // The return's text already went into the translation unchecked.
+      throw new ApiError(
+        409,
+        "OpenAPPA cannot withhold a subagent result outside a tool result on a translated wire.",
       );
-  }
+    completion.withhold();
+    if (envelopeId) withheldEnvelopes.add(envelopeId);
+    else withheldSlots.add(completion.withhold);
+    for (const result of carriers) withholdResult(result, reason);
+    if (carriers.length === 0)
+      logger.info(
+        {
+          sessionId: params.binding.session.session_id,
+          spawnCallId: completion.spawnCallId,
+          childNativeId: completion.childNativeId,
+          reason,
+        },
+        "OpenAPPA withheld a subagent result",
+      );
+  };
+  // Grok replaces a result too old to keep with a fixed placeholder. It
+  // carries no child bytes, so it stays omitted rather than restoring the old
+  // output or submitting a new return to the runtime.
+  if (adapter?.id === "grok-build")
+    for (const result of nativeResults)
+      if (result.content === GROK_OMITTED_TOOL_RESULT) omitted.add(result.id);
   const completionResults = nativeResults.filter(
     (result) => !omitted.has(result.id),
   );
+  // Child-result envelopes the loop below rewrites whole.
+  const rewrittenEnvelopes = new Set(
+    completionResults.map((result) => withoutTrajectoryStamp(result.id)),
+  );
   if (completions.length === 0 && completionResults.length === 0) {
-    return {
-      updates: {},
-      ignored,
-      omitted,
-      failedSpawns,
-      rejectedSpawns,
-      settledSpawns,
-    };
+    return returned();
   }
   // Display markers carry no authority. Assistant quotes are stripped from
   // the request but never treated as parent-bound completions.
   // The durable authority: the child returns this family crossed, retained by
   // the runtime at ChildEnd. Nothing the client carries proves a return.
-  const available = (
-    await withCapturedGuardrailsActivation("active", () =>
+  let records: AppaChildReturnRecord[];
+  try {
+    records = await withCapturedGuardrailsActivation("active", () =>
       loadChildReturns({
         organizationId: params.binding.session.organization_id,
         parentSessionId: params.binding.session.session_id,
       }),
-    )
-  )
+    );
+  } catch (error) {
+    if (!(error instanceof ChildReturnLookupExceeded)) throw error;
+    // Too long a history to read is no reason to stop the session: no
+    // return here can be checked, so none reaches the parent.
+    for (const completion of completions)
+      if (!completion.assistantOrigin)
+        withholdCompletion(completion, error.message);
+    for (const result of completionResults)
+      withholdResult(result, error.message);
+    return returned();
+  }
+  const available = records
     // The runtime lists the newest return first, so the lowest rank is the
     // newest.
     .map((record, rank) => ({
@@ -4095,14 +4711,6 @@ async function approveChildReturnCarriers(params: {
   const emptyByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   const rejectedByEnvelope = new Map<string, AppaChildReturnCompletion[]>();
   let rejections: Awaited<ReturnType<typeof loadChildRejections>> | undefined;
-  const unrecorded = unrecordedChildReturn(params.binding.session);
-  const directSpawnResults = new Set(
-    params.results
-      .filter((result) =>
-        adapter?.isSpawnTool(result.name, result.namespace, result.arguments),
-      )
-      .map((result) => withoutTrajectoryStamp(result.id)),
-  );
   type RankedRecord = AppaChildReturnRecord & { rank: number };
   // A return is admitted when its bytes equal a retained crossing. It is
   // attributed to every record it matches, so each of their spawns is
@@ -4112,9 +4720,123 @@ async function approveChildReturnCarriers(params: {
     record: RankedRecord;
     attributions: Array<{ record: RankedRecord; spawnCallId?: string }>;
   }> = [];
+  const fanOutSettlements = new Map<
+    string,
+    { settled: boolean; noReturn: boolean }
+  >();
+  const launchedWorkflowTaskIds = collectLaunchedWorkflowTaskIds(
+    params.binding.requestBody,
+  );
+  let parentDeferred: AppaParentDeferredReturnRecord[] | undefined;
+  let spawnAliases: AllowedSpawnAlias[] | undefined;
+  const getParentDeferred = async (): Promise<
+    AppaParentDeferredReturnRecord[]
+  > => {
+    parentDeferred ??= await withCapturedGuardrailsActivation("active", () =>
+      loadParentDeferredReturns({
+        session: params.binding.session,
+        controlToolName:
+          params.binding.request.tools?.control.name ??
+          params.binding.request.historicalControl?.toolName,
+      }),
+    );
+    return parentDeferred;
+  };
+  const getSpawnAliases = async (): Promise<AllowedSpawnAlias[]> => {
+    spawnAliases ??= await OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
+      organizationId: params.binding.session.organization_id,
+      callerId: params.binding.session.caller_id,
+      parentSessionId: params.binding.session.session_id,
+    });
+    return spawnAliases;
+  };
   for (const completion of completions) {
     // Display-only echoes never consume a child's crossing.
     if (completion.assistantOrigin) continue;
+    const expectedSpawn = completion.spawnCallId
+      ? withoutTrajectoryStamp(completion.spawnCallId)
+      : completion.envelopeId &&
+          directSpawnResults.has(withoutTrajectoryStamp(completion.envelopeId))
+        ? withoutTrajectoryStamp(completion.envelopeId)
+        : undefined;
+    if (
+      expectedSpawn !== undefined &&
+      params.deferredSpawns?.has(expectedSpawn)
+    ) {
+      settledSpawns.add(expectedSpawn);
+      if (completion.value === "" && completion.envelopeId) {
+        const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
+        emptyByEnvelope.set(envelopeId, [
+          ...(emptyByEnvelope.get(envelopeId) ?? []),
+          completion,
+        ]);
+      }
+      continue;
+    }
+    const expectedWorkflowTaskId =
+      expectedSpawn !== undefined
+        ? launchedWorkflowTaskIds.get(expectedSpawn)
+        : undefined;
+    if (
+      adapter?.isFanOutSpawnTool !== undefined &&
+      expectedSpawn !== undefined &&
+      (expectedWorkflowTaskId === undefined ||
+        completion.childNativeId === expectedWorkflowTaskId)
+    ) {
+      const verifiedTaskId =
+        completion.childNativeId && completion.childNativeId.length > 0
+          ? completion.childNativeId
+          : undefined;
+      const settlementKey = `${expectedSpawn}\0${verifiedTaskId ?? ""}`;
+      let fanOut = fanOutSettlements.get(settlementKey);
+      if (!fanOut) {
+        fanOut = await settleFanOutCall({
+          session: params.binding.session,
+          toolCallId: expectedSpawn,
+          ...(verifiedTaskId !== undefined ? { verifiedTaskId } : {}),
+        });
+        fanOutSettlements.set(settlementKey, fanOut);
+      }
+      if (fanOut.settled) {
+        settledSpawns.add(expectedSpawn);
+        if (fanOut.noReturn) {
+          discardTaskNotificationResult(
+            params.binding.requestBody,
+            expectedSpawn,
+          );
+          params.binding.deferredFanOutRewrites.push({
+            kind: "discard",
+            expectedSpawn,
+          });
+        } else {
+          const deferredFanOut = (await getParentDeferred()).filter(
+            (record) =>
+              record.spawnCallId !== undefined &&
+              withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn,
+          );
+          if (deferredFanOut.length > 0) {
+            const notices = deferredFanOut.map((record) => record.notice);
+            deliverTaskNotificationDeferrals(
+              params.binding.requestBody,
+              expectedSpawn,
+              notices,
+            );
+            params.binding.deferredFanOutRewrites.push({
+              kind: "deferred",
+              expectedSpawn,
+              notices,
+            });
+          } else if (completion.value === "" && completion.envelopeId) {
+            const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
+            emptyByEnvelope.set(envelopeId, [
+              ...(emptyByEnvelope.get(envelopeId) ?? []),
+              completion,
+            ]);
+          }
+        }
+        continue;
+      }
+    }
     // A child turn that ended with no text returned nothing. No bytes of it
     // reach the parent, so there is no crossing to find.
     if (completion.value === "") {
@@ -4127,12 +4849,6 @@ async function approveChildReturnCarriers(params: {
       }
       continue;
     }
-    const expectedSpawn = completion.spawnCallId
-      ? withoutTrajectoryStamp(completion.spawnCallId)
-      : completion.envelopeId &&
-          directSpawnResults.has(withoutTrajectoryStamp(completion.envelopeId))
-        ? withoutTrajectoryStamp(completion.envelopeId)
-        : undefined;
     const candidates = available.filter(
       (record) => record.value === completion.value,
     );
@@ -4140,9 +4856,10 @@ async function approveChildReturnCarriers(params: {
       ? withoutTrajectoryStamp(completion.envelopeId)
       : undefined;
     // A native client can frame a host rejection as a completed child result.
-    // It is not a crossing. Match the exact diagnostic (legacy clients) or
-    // fixed status against a durable rejection with this parent and child.
-    // Never accept a client-supplied failure string on its own.
+    // It is not a crossing. A durable rejection with this parent and child
+    // settles a child result whatever it shows, since that result is rewritten
+    // to the fixed failure status. Any other carrier keeps its bytes, so it
+    // must show the exact diagnostic (legacy clients) or fixed status.
     if (
       candidates.length === 0 &&
       adapter?.id === "grok-build" &&
@@ -4152,13 +4869,17 @@ async function approveChildReturnCarriers(params: {
       rejections ??= await loadChildRejections({
         organizationId: params.binding.session.organization_id,
         parentSessionId: params.binding.session.session_id,
+      }).catch((error: unknown) => {
+        if (error instanceof ChildReturnLookupExceeded) return [];
+        throw error;
       });
       const rejected = rejections.filter(
         (record) =>
           record.childNativeId === completion.childNativeId &&
           (expectedSpawn === undefined ||
             withoutTrajectoryStamp(record.spawnCallId) === expectedSpawn) &&
-          (completion.value === GROK_REJECTED_CHILD_RETURN ||
+          (rewrittenEnvelopes.has(envelopeId) ||
+            completion.value === GROK_REJECTED_CHILD_RETURN ||
             completion.value === record.notice),
       );
       if (
@@ -4193,6 +4914,61 @@ async function approveChildReturnCarriers(params: {
       }
       continue;
     }
+    if (candidates.length === 0) {
+      const aliases = await getSpawnAliases();
+      const deferredMatch = matchDeferredChildCompletion({
+        requestBody: params.binding.requestBody,
+        completion,
+        expectedSpawn,
+        parentDeferred: await getParentDeferred(),
+        aliases,
+      });
+      if (deferredMatch) {
+        const spawnCallId = deferredMatch.spawnCallId
+          ? withoutTrajectoryStamp(deferredMatch.spawnCallId)
+          : expectedSpawn;
+        const aliasNames = spawnCallId
+          ? aliases.flatMap((alias) =>
+              alias.name &&
+              withoutTrajectoryStamp(alias.spawnCallId) === spawnCallId
+                ? [alias.name]
+                : [],
+            )
+          : [];
+        const record: RankedRecord = {
+          childSessionId: deferredMatch.childSessionId,
+          ...(spawnCallId ? { spawnCallId } : {}),
+          ...(completion.childNativeId || deferredMatch.childNativeId
+            ? {
+                childNativeId:
+                  completion.childNativeId ?? deferredMatch.childNativeId,
+              }
+            : {}),
+          value: deferredMatch.notice,
+          rank: -1,
+        };
+        matched.push({
+          completion,
+          record,
+          attributions: [{ record, spawnCallId }],
+        });
+        if (spawnCallId) settledSpawns.add(spawnCallId);
+        rewriteDeferredBodyCompletion({
+          requestBody: params.binding.requestBody,
+          completion,
+          expectedSpawn: spawnCallId,
+          aliasNames,
+          notice: deferredMatch.notice,
+        });
+        params.binding.deferredBodyRewrites.push({
+          completion,
+          expectedSpawn: spawnCallId,
+          aliasNames,
+          notice: deferredMatch.notice,
+        });
+        continue;
+      }
+    }
     // Client coordinates only narrow the records whose bytes match. They
     // never refuse, and a record keeps its own spawn whatever they name.
     const narrowed = narrowByHint(
@@ -4201,12 +4977,8 @@ async function approveChildReturnCarriers(params: {
       completion.childNativeId,
     );
     if (narrowed.length === 0) {
-      const callId = completion.envelopeId ?? completion.spawnCallId;
-      throw childReturnRefusal({
-        ...unrecorded,
-        callId: callId && withoutTrajectoryStamp(callId),
-        childNativeId: completion.childNativeId,
-      });
+      withholdCompletion(completion, "no record of crossing");
+      continue;
     }
     matched.push({
       completion,
@@ -4224,26 +4996,29 @@ async function approveChildReturnCarriers(params: {
   // The newest return each child carries into this request, by spawn call.
   const arrived = new Map<string, RankedRecord & { spawnCallId: string }>();
   const byEnvelope = new Map<string, typeof matched>();
+  // A return beside a withheld one is withheld with it: it is neither
+  // forwarded nor approved.
   for (const match of matched) {
     const { completion, attributions } = match;
+    if (!completion.envelopeId && withheldSlots.has(completion.withhold))
+      continue;
     if (completion.envelopeId) {
       const envelopeId = withoutTrajectoryStamp(completion.envelopeId);
-      // A spawn's own result showing only another spawn's crossing.
-      if (
-        directSpawnResults.has(envelopeId) &&
-        !attributions.some(({ spawnCallId }) => spawnCallId === envelopeId)
-      ) {
-        throw childReturnRefusal({
-          status: 400,
-          reason: SUBSTITUTED_CHILD_RETURN,
-          callId: envelopeId,
-          childNativeId: completion.childNativeId ?? match.record.childNativeId,
-        });
-      }
+      if (withheldEnvelopes.has(envelopeId)) continue;
       byEnvelope.set(envelopeId, [
         ...(byEnvelope.get(envelopeId) ?? []),
         match,
       ]);
+      // A spawn's own result showing only another spawn's crossing: the
+      // bytes count for that record, and this spawn closes failed. The
+      // runtime writes a failed spawn's text, so the slot reads the notice.
+      if (
+        directSpawnResults.has(envelopeId) &&
+        !attributions.some(({ spawnCallId }) => spawnCallId === envelopeId)
+      )
+        for (const result of params.results)
+          if (withoutTrajectoryStamp(result.id) === envelopeId)
+            withholdResult(result, "shows another spawn's return");
     }
     for (const { record, spawnCallId } of attributions) {
       // A record with no spawn to settle is admitted and approves nothing.
@@ -4287,23 +5062,21 @@ async function approveChildReturnCarriers(params: {
       logFailedSpawn(params.binding.session, result);
     }
   }
-  const returnResults = completionResults.filter(
-    (result) => !failedSpawns.has(result.id),
-  );
-  const unrecordedResult = returnResults.find(
-    (result) =>
-      (byEnvelope.get(withoutTrajectoryStamp(result.id)) ?? []).length === 0 &&
-      !ignoredByEnvelope.has(withoutTrajectoryStamp(result.id)) &&
-      !emptyByEnvelope.has(withoutTrajectoryStamp(result.id)) &&
-      !rejectedByEnvelope.has(withoutTrajectoryStamp(result.id)) &&
-      !unenforcedReturn({ spawnCallId: withoutTrajectoryStamp(result.id) }),
-  );
-  if (unrecordedResult) {
-    throw childReturnRefusal({
-      ...unrecorded,
-      callId: withoutTrajectoryStamp(unrecordedResult.id),
-    });
+  for (const result of completionResults) {
+    if (failedSpawns.has(result.id)) continue;
+    const id = withoutTrajectoryStamp(result.id);
+    if (
+      (byEnvelope.get(id) ?? []).length === 0 &&
+      !ignoredByEnvelope.has(id) &&
+      !emptyByEnvelope.has(id) &&
+      !rejectedByEnvelope.has(id) &&
+      !unenforcedReturn({ spawnCallId: id })
+    )
+      withholdResult(result, "no record of crossing");
   }
+  const returnResults = completionResults.filter(
+    (result) => !failedSpawns.has(result.id) && !withheld.has(result.id),
+  );
   // Records every verified crossing with the runtime. The runtime re-checks
   // each value against the return its fork bound, so a client-named spawn
   // call cannot stand for a child it never opened. One at a time: the runtime
@@ -4315,9 +5088,17 @@ async function approveChildReturnCarriers(params: {
   // their own crossings.
   // A background child's return that arrives after its spawn call closed is
   // withheld from this result alone, for a client that resumes the
-  // conversation for it: the session goes on, and nothing crosses.
+  // conversation for it: the session goes on, and nothing crosses. Any other
+  // return the runtime refuses is withheld as a return with no record is, and
+  // its spawn is closed; a storage failure still fails the request, which a
+  // retry can pass.
   const withheldChildren = new Set<string>();
+  const refusedChildren = new Set<string>();
   for (const record of arrived.values()) {
+    if (record.rank < 0) {
+      settledSpawns.add(record.spawnCallId);
+      continue;
+    }
     try {
       await approveSpawnReturn({
         session: params.binding.session,
@@ -4328,27 +5109,36 @@ async function approveChildReturnCarriers(params: {
       });
     } catch (error) {
       if (
-        !(error instanceof SpawnReturnNotReported) ||
-        !adapter?.resumesForBackgroundReturns ||
-        !params.backgroundLaunches?.has(record.spawnCallId)
-      )
-        throw error;
-      logger.warn(
-        {
-          client: adapter.id,
-          spawnCallId: record.spawnCallId,
-          childId: record.childSessionId,
-        },
-        "OpenAPPA withheld a background child's return that its spawn call no longer takes",
-      );
-      withheldChildren.add(record.childSessionId);
+        error instanceof SpawnReturnNotReported &&
+        adapter?.resumesForBackgroundReturns &&
+        params.backgroundLaunches?.has(record.spawnCallId)
+      ) {
+        logger.warn(
+          {
+            client: adapter.id,
+            spawnCallId: record.spawnCallId,
+            childId: record.childSessionId,
+          },
+          "OpenAPPA withheld a background child's return that its spawn call no longer takes",
+        );
+        withheldChildren.add(record.childSessionId);
+      } else if (error instanceof SpawnReturnRefused) {
+        refusedChildren.add(record.childSessionId);
+      } else throw error;
     }
     settledSpawns.add(record.spawnCallId);
   }
+  for (const { completion, attributions } of matched)
+    if (
+      attributions.some(({ record }) =>
+        refusedChildren.has(record.childSessionId),
+      )
+    )
+      withholdCompletion(completion, "the runtime refused the return");
   // Strips unverified text and metadata beside valid returns.
   // Reconstructs result content solely from crossed values.
-  const updates: Record<string, string> = Object.create(null);
   for (const result of returnResults) {
+    if (withheld.has(result.id)) continue;
     const envelopeId = withoutTrajectoryStamp(result.id);
     const verified = byEnvelope.get(envelopeId) ?? [];
     const ignoredHere = ignoredByEnvelope.get(envelopeId) ?? [];
@@ -4385,12 +5175,9 @@ async function approveChildReturnCarriers(params: {
       ignored.add(result.id);
       continue;
     }
-    if (
-      verified.length === 0 &&
-      emptyHere.length === 0 &&
-      rejectedHere.length === 0
-    ) {
-      throw childReturnRefusal({ ...unrecorded, callId: envelopeId });
+    if (verified.length + emptyHere.length + rejectedHere.length === 0) {
+      withholdResult(result, "no record of crossing");
+      continue;
     }
     if (
       verified.some(({ attributions }) =>
@@ -4481,14 +5268,7 @@ async function approveChildReturnCarriers(params: {
             ]),
           });
   }
-  return {
-    updates,
-    ignored,
-    omitted,
-    failedSpawns,
-    rejectedSpawns,
-    settledSpawns,
-  };
+  return returned();
 }
 
 /**
@@ -4507,45 +5287,818 @@ function narrowByHint<T>(
   return unnamed.length > 0 ? unnamed : records;
 }
 
+function discardTaskNotificationResult(
+  requestBody: unknown,
+  expectedSpawn: string,
+): void {
+  rewriteTaskNotificationBlock(
+    requestBody,
+    expectedSpawn,
+    () =>
+      "<result>[appa] Workflow completed (no_return declared; result discarded).</result>",
+  );
+}
+
+function collectLaunchedWorkflowTaskIds(
+  requestBody: unknown,
+): Map<string, string> {
+  const launched = new Map<string, string>();
+  if (!requestBody || typeof requestBody !== "object") return launched;
+  const extractTaskId = (rawContent: unknown): string | undefined => {
+    const texts: string[] = [];
+    if (typeof rawContent === "string") {
+      texts.push(rawContent);
+    } else if (Array.isArray(rawContent)) {
+      for (const part of rawContent) {
+        if (typeof part === "string") texts.push(part);
+        else if (isRecord(part) && typeof part.text === "string") {
+          texts.push(part.text);
+        }
+      }
+    }
+    for (const text of texts) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      const record = asRecord(parsed);
+      const taskId =
+        typeof record?.taskId === "string" && record.taskId.length > 0
+          ? record.taskId
+          : typeof record?.task_id === "string" && record.task_id.length > 0
+            ? record.task_id
+            : undefined;
+      if (record?.status === "async_launched" && taskId) {
+        return taskId;
+      }
+    }
+    return undefined;
+  };
+  const visit = (items: unknown): void => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!isRecord(item)) continue;
+      const rawId =
+        typeof item.tool_use_id === "string"
+          ? item.tool_use_id
+          : typeof item.tool_call_id === "string"
+            ? item.tool_call_id
+            : typeof item.call_id === "string"
+              ? item.call_id
+              : undefined;
+      if (rawId) {
+        const taskId = extractTaskId(item.content ?? item.output);
+        if (taskId) {
+          launched.set(withoutTrajectoryStamp(rawId), taskId);
+        }
+      }
+      if (Array.isArray(item.content)) {
+        visit(item.content);
+      }
+    }
+  };
+  const body = requestBody as Record<string, unknown>;
+  visit(body.messages);
+  visit(body.input);
+  return launched;
+}
+
+function deliverTaskNotificationDeferrals(
+  requestBody: unknown,
+  expectedSpawn: string,
+  notices: readonly string[],
+): void {
+  const joined = notices.join("\n\n");
+  rewriteTaskNotificationBlock(
+    requestBody,
+    expectedSpawn,
+    () => `<result>${joined}</result>`,
+  );
+}
+
+function rewriteTaskNotificationBlock(
+  requestBody: unknown,
+  expectedSpawn: string,
+  replaceResult: (currentResult: string) => string,
+): void {
+  if (!requestBody || typeof requestBody !== "object") return;
+  const messages = (requestBody as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) return;
+  const rewriteText = (text: string): string =>
+    text.replace(
+      /<task-notification>[\s\S]*?<\/task-notification>/gu,
+      (block) => {
+        const idMatch = /<tool-use-id>([^<]+)<\/tool-use-id>/u.exec(block);
+        if (!idMatch || withoutTrajectoryStamp(idMatch[1]) !== expectedSpawn) {
+          return block;
+        }
+        return block.replace(
+          /<result>([\s\S]*?)<\/result>/u,
+          (_whole, inside: string) => replaceResult(inside),
+        );
+      },
+    );
+  for (const entry of messages) {
+    if (!entry || typeof entry !== "object") continue;
+    const message = entry as Record<string, unknown>;
+    if (message.role !== "user") continue;
+    if (typeof message.content === "string") {
+      message.content = rewriteText(message.content);
+    } else if (Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (
+          part &&
+          typeof part === "object" &&
+          (part as Record<string, unknown>).type === "text" &&
+          typeof (part as Record<string, unknown>).text === "string"
+        ) {
+          (part as Record<string, unknown>).text = rewriteText(
+            (part as Record<string, unknown>).text as string,
+          );
+        }
+      }
+    }
+  }
+}
+
+function isInheritedInFlightParentSpawnResult(
+  binding: AppaPluginBinding,
+  session: OpenAppaSession,
+  answer: LlmProxyToolResultsContext["toolResults"][number],
+): boolean {
+  if (!session.parent_id || binding.adapter?.id !== "codex") return false;
+  const parentSpawnId =
+    binding.resolvedSpawnCallId ?? binding.child?.lineage?.spawnCallId;
+  if (
+    !parentSpawnId ||
+    withoutTrajectoryStamp(answer.id) !== withoutTrajectoryStamp(parentSpawnId)
+  ) {
+    return false;
+  }
+  if (
+    answer.name !== "" &&
+    !binding.adapter.isSpawnTool(
+      answer.name,
+      answer.namespace,
+      answer.arguments,
+    )
+  ) {
+    return false;
+  }
+  return (
+    typeof answer.content === "string" && answer.content.trim() === "aborted"
+  );
+}
+
+function aliasMatchesAgentName(
+  alias: AllowedSpawnAlias,
+  candidate: string,
+): boolean {
+  const launchedAgentId = copilotBackgroundLaunchAgentId(alias.launchText);
+  return (
+    alias.name === candidate ||
+    alias.description === candidate ||
+    launchedAgentId === candidate ||
+    (typeof alias.name === "string" &&
+      alias.name.length > 0 &&
+      candidate.endsWith(`/${alias.name}`))
+  );
+}
+
+type CopilotLaunchCorrelation = {
+  agentToSpawn: Map<string, string | "ambiguous">;
+  spawnToAgent: Map<string, string | "ambiguous">;
+};
+
+function collectCopilotLaunchCorrelation(
+  requestBody: unknown,
+  aliases: readonly AllowedSpawnAlias[],
+): CopilotLaunchCorrelation {
+  const durableAgentToSpawn = new Map<string, string | "ambiguous">();
+  const durableSpawnToAgent = new Map<string, string | "ambiguous">();
+  const recordPair = (
+    agentMap: Map<string, string | "ambiguous">,
+    spawnMap: Map<string, string | "ambiguous">,
+    spawnId: string,
+    agentId: string,
+  ) => {
+    const priorSpawn = agentMap.get(agentId);
+    agentMap.set(
+      agentId,
+      priorSpawn !== undefined && priorSpawn !== spawnId
+        ? "ambiguous"
+        : spawnId,
+    );
+    const priorAgent = spawnMap.get(spawnId);
+    spawnMap.set(
+      spawnId,
+      priorAgent !== undefined && priorAgent !== agentId
+        ? "ambiguous"
+        : agentId,
+    );
+  };
+
+  for (const alias of aliases) {
+    const agentId = copilotBackgroundLaunchAgentId(alias.launchText);
+    if (!agentId) continue;
+    recordPair(
+      durableAgentToSpawn,
+      durableSpawnToAgent,
+      recordedCallId(alias.spawnCallId),
+      agentId,
+    );
+  }
+
+  const bodyAgentToSpawn = new Map<string, string | "ambiguous">();
+  const bodySpawnToAgent = new Map<string, string | "ambiguous">();
+  const input = asRecord(requestBody)?.input;
+  if (Array.isArray(input)) {
+    const nonTaskCallIds = new Set<string>();
+    for (const entry of input) {
+      const item = asRecord(entry);
+      if (item?.type !== "function_call") continue;
+      const callId =
+        typeof item.call_id === "string"
+          ? recordedCallId(item.call_id)
+          : undefined;
+      const name = typeof item.name === "string" ? item.name : undefined;
+      if (callId && name && localToolName(name) !== "task") {
+        nonTaskCallIds.add(callId);
+      }
+    }
+    for (const entry of input) {
+      const item = asRecord(entry);
+      if (item?.type !== "function_call_output") continue;
+      const callId =
+        typeof item.call_id === "string"
+          ? recordedCallId(item.call_id)
+          : undefined;
+      const output = typeof item.output === "string" ? item.output : undefined;
+      if (!callId || nonTaskCallIds.has(callId)) continue;
+      const agentId = copilotBackgroundLaunchAgentId(output);
+      if (!agentId) continue;
+      recordPair(bodyAgentToSpawn, bodySpawnToAgent, callId, agentId);
+    }
+  }
+
+  const agentToSpawn = new Map<string, string | "ambiguous">(
+    durableAgentToSpawn,
+  );
+  const spawnToAgent = new Map<string, string | "ambiguous">(
+    durableSpawnToAgent,
+  );
+  for (const [agentId, bodySpawn] of bodyAgentToSpawn) {
+    const durableSpawn = durableAgentToSpawn.get(agentId);
+    if (durableSpawn !== undefined) {
+      if (durableSpawn !== bodySpawn) {
+        agentToSpawn.set(agentId, "ambiguous");
+      }
+      continue;
+    }
+    if (bodySpawn === "ambiguous") {
+      agentToSpawn.set(agentId, "ambiguous");
+      continue;
+    }
+    const durableAgentForBodySpawn = durableSpawnToAgent.get(bodySpawn);
+    if (
+      durableAgentForBodySpawn !== undefined &&
+      durableAgentForBodySpawn !== agentId
+    ) {
+      agentToSpawn.set(agentId, "ambiguous");
+      spawnToAgent.set(bodySpawn, "ambiguous");
+      continue;
+    }
+    agentToSpawn.set(agentId, bodySpawn);
+  }
+  for (const [spawnId, bodyAgent] of bodySpawnToAgent) {
+    const durableAgent = durableSpawnToAgent.get(spawnId);
+    if (durableAgent !== undefined) {
+      if (durableAgent !== bodyAgent) {
+        spawnToAgent.set(spawnId, "ambiguous");
+        if (durableAgent !== "ambiguous") {
+          agentToSpawn.set(durableAgent, "ambiguous");
+        }
+        if (bodyAgent !== "ambiguous") {
+          agentToSpawn.set(bodyAgent, "ambiguous");
+        }
+      }
+      continue;
+    }
+    spawnToAgent.set(spawnId, bodyAgent);
+    if (bodyAgent === "ambiguous") {
+      for (const [agentId, mappedSpawn] of agentToSpawn) {
+        if (mappedSpawn === spawnId) {
+          agentToSpawn.set(agentId, "ambiguous");
+        }
+      }
+    }
+  }
+  return { agentToSpawn, spawnToAgent };
+}
+
+function collectCodexSpawnTaskNames(requestBody: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  const input = asRecord(requestBody)?.input;
+  if (!Array.isArray(input)) return names;
+  for (const entry of input) {
+    const item = asRecord(entry);
+    if (item?.type !== "function_call_output") continue;
+    const callId =
+      typeof item.call_id === "string"
+        ? withoutTrajectoryStamp(item.call_id)
+        : undefined;
+    if (!callId) continue;
+    let parsed: unknown = item.output;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        parsed = undefined;
+      }
+    }
+    const taskName = asRecord(parsed)?.task_name;
+    if (typeof taskName === "string" && taskName.length > 0) {
+      names.set(callId, taskName);
+    }
+  }
+  return names;
+}
+
+function findCodexMailboxAuthor(
+  requestBody: unknown,
+  envelopeId: string | undefined,
+): string | undefined {
+  if (!envelopeId) return undefined;
+  const normalized = withoutTrajectoryStamp(envelopeId);
+  const input = asRecord(requestBody)?.input;
+  if (!Array.isArray(input)) return undefined;
+  for (const entry of input) {
+    const item = asRecord(entry);
+    if (item?.type !== "agent_message") continue;
+    if (
+      typeof item.id === "string" &&
+      withoutTrajectoryStamp(item.id) === normalized &&
+      typeof item.author === "string"
+    ) {
+      return item.author;
+    }
+  }
+  return undefined;
+}
+
+async function rewriteCodexListAgentsDeferrals(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  results: LlmProxyToolResultsContext["toolResults"];
+  updates: Record<string, string>;
+}): Promise<void> {
+  if (params.binding.adapter?.id !== "codex") return;
+  const targets = params.results.filter(
+    (result) =>
+      !result.isError &&
+      params.binding.adapter?.normalizeLocalToolName(result.name) ===
+        "list_agents" &&
+      typeof result.content === "string" &&
+      result.content.includes(DEFERRED_CHILD_REPLY),
+  );
+  if (targets.length === 0) return;
+  const [parentDeferred, aliases] = await Promise.all([
+    loadParentDeferredReturns({
+      session: params.session,
+      controlToolName:
+        params.binding.request.tools?.control.name ??
+        params.binding.request.historicalControl?.toolName,
+    }),
+    OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
+      organizationId: params.session.organization_id,
+      callerId: params.session.caller_id,
+      parentSessionId: params.session.session_id,
+    }),
+  ]);
+  if (parentDeferred.length === 0) return;
+  const taskToSpawn = new Map<string, string | null>();
+  for (const [spawnId, taskName] of collectCodexSpawnTaskNames(
+    params.binding.requestBody,
+  )) {
+    taskToSpawn.set(
+      taskName,
+      taskToSpawn.has(taskName) && taskToSpawn.get(taskName) !== spawnId
+        ? null
+        : spawnId,
+    );
+  }
+  for (const target of targets) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(String(target.content));
+    } catch {
+      continue;
+    }
+    const root = asRecord(parsed);
+    if (!root || !Array.isArray(root.agents)) continue;
+    let changed = false;
+    for (const rawAgent of root.agents) {
+      const agent = asRecord(rawAgent);
+      const agentName =
+        typeof agent?.agent_name === "string" ? agent.agent_name : undefined;
+      const status = asRecord(agent?.agent_status);
+      if (
+        !agentName ||
+        !status ||
+        typeof status.completed !== "string" ||
+        status.completed.trim() !== DEFERRED_CHILD_REPLY
+      ) {
+        continue;
+      }
+      const mappedSpawn = taskToSpawn.get(agentName);
+      if (mappedSpawn === null) continue;
+      const matched = matchDeferredChildCompletion({
+        requestBody: params.binding.requestBody,
+        completion: {
+          value: DEFERRED_CHILD_REPLY,
+          childNativeId: agentName,
+          ...(mappedSpawn ? { spawnCallId: mappedSpawn } : {}),
+          assistantOrigin: false,
+        },
+        expectedSpawn: mappedSpawn,
+        parentDeferred,
+        aliases,
+      });
+      if (matched) {
+        status.completed = matched.notice;
+        changed = true;
+      }
+    }
+    if (changed) {
+      params.updates[target.id] = JSON.stringify(root);
+    }
+  }
+}
+
+function matchDeferredChildCompletion(params: {
+  requestBody?: unknown;
+  completion: Omit<AppaChildReturnCompletion, "withhold">;
+  expectedSpawn: string | undefined;
+  parentDeferred: readonly AppaParentDeferredReturnRecord[];
+  aliases: readonly AllowedSpawnAlias[];
+}): AppaParentDeferredReturnRecord | undefined {
+  const { requestBody, completion, expectedSpawn, parentDeferred, aliases } =
+    params;
+  if (parentDeferred.length === 0) return undefined;
+  const copilotAgentId = completion.replayIdentity?.childId;
+  const copilotLaunches =
+    copilotAgentId !== undefined
+      ? collectCopilotLaunchCorrelation(requestBody, aliases)
+      : undefined;
+  const copilotMappedSpawn =
+    copilotAgentId !== undefined
+      ? copilotLaunches?.agentToSpawn.get(copilotAgentId)
+      : undefined;
+  if (copilotMappedSpawn === "ambiguous") {
+    return undefined;
+  }
+  const codexMailboxAuthor =
+    completion.childNativeId === undefined && copilotAgentId === undefined
+      ? findCodexMailboxAuthor(requestBody, completion.envelopeId)
+      : undefined;
+  const candidateName =
+    completion.childNativeId ?? copilotAgentId ?? codexMailboxAuthor;
+  let aliasSpawnId: string | undefined;
+  if (candidateName) {
+    const matchedAliases = aliases.filter((alias) =>
+      aliasMatchesAgentName(alias, candidateName),
+    );
+    const uniqueAliasSpawns = [
+      ...new Set(
+        matchedAliases.map((alias) => recordedCallId(alias.spawnCallId)),
+      ),
+    ];
+    if (uniqueAliasSpawns.length > 1) {
+      return undefined;
+    }
+    if (uniqueAliasSpawns.length === 1) {
+      aliasSpawnId = uniqueAliasSpawns[0];
+    }
+  }
+  if (
+    aliasSpawnId !== undefined &&
+    copilotMappedSpawn !== undefined &&
+    aliasSpawnId !== copilotMappedSpawn
+  ) {
+    return undefined;
+  }
+  const effectiveSpawn = expectedSpawn ?? aliasSpawnId ?? copilotMappedSpawn;
+  if (
+    (copilotAgentId !== undefined || codexMailboxAuthor !== undefined) &&
+    effectiveSpawn === undefined &&
+    completion.childNativeId === undefined
+  ) {
+    return undefined;
+  }
+  const candidates = parentDeferred.filter((record) => {
+    const recordSpawn = record.spawnCallId
+      ? recordedCallId(record.spawnCallId)
+      : undefined;
+    if (copilotAgentId !== undefined && recordSpawn !== undefined) {
+      const knownAgent = copilotLaunches?.spawnToAgent.get(recordSpawn);
+      if (knownAgent !== undefined && knownAgent !== copilotAgentId) {
+        return false;
+      }
+    }
+    if (effectiveSpawn !== undefined) {
+      if (recordSpawn !== effectiveSpawn) return false;
+      if (
+        completion.childNativeId !== undefined &&
+        record.childNativeId !== undefined &&
+        record.childNativeId !== completion.childNativeId &&
+        aliasSpawnId !== recordSpawn
+      ) {
+        return false;
+      }
+      return true;
+    }
+    if (completion.childNativeId !== undefined) {
+      return record.childNativeId === completion.childNativeId;
+    }
+    return completion.value.trim() === DEFERRED_CHILD_REPLY;
+  });
+  const uniqueChildren = new Set(
+    candidates.map((record) => record.childSessionId),
+  );
+  return uniqueChildren.size === 1 ? candidates[0] : undefined;
+}
+
+const rewrittenDeferredTaskResultNotices = new WeakMap<object, Set<string>>();
+
+function rewriteDeferredBodyCompletion(params: {
+  requestBody: unknown;
+  completion: AppaChildReturnCompletion;
+  expectedSpawn: string | undefined;
+  aliasNames?: readonly string[];
+  notice: string;
+}): void {
+  const { requestBody, completion, expectedSpawn, aliasNames, notice } = params;
+  if (!requestBody || typeof requestBody !== "object") return;
+  let rewrittenNotices = rewrittenDeferredTaskResultNotices.get(requestBody);
+  if (!rewrittenNotices) {
+    rewrittenNotices = new Set<string>();
+    rewrittenDeferredTaskResultNotices.set(requestBody, rewrittenNotices);
+  }
+  let seenDeferredTaskResultSlot = 0;
+  const spawnTaskNames = collectCodexSpawnTaskNames(requestBody);
+  const envelopeId = completion.envelopeId
+    ? withoutTrajectoryStamp(completion.envelopeId)
+    : undefined;
+  const rewriteAgentMessage = (item: Record<string, unknown>): boolean => {
+    if (item.type !== "agent_message") return false;
+    const itemId =
+      typeof item.id === "string" ? withoutTrajectoryStamp(item.id) : undefined;
+    const author = typeof item.author === "string" ? item.author : undefined;
+    const matchesEnvelope = envelopeId !== undefined && itemId === envelopeId;
+    const matchesSpawnTask =
+      expectedSpawn !== undefined &&
+      author !== undefined &&
+      spawnTaskNames.get(expectedSpawn) === author;
+    const matchesAlias =
+      author !== undefined &&
+      aliasNames?.some(
+        (name) => author === name || author.endsWith(`/${name}`),
+      ) === true;
+    const matchesNativeId =
+      completion.childNativeId !== undefined &&
+      author === completion.childNativeId;
+    if (
+      !matchesEnvelope &&
+      !matchesSpawnTask &&
+      !matchesAlias &&
+      !matchesNativeId
+    ) {
+      return false;
+    }
+    if (!Array.isArray(item.content) || item.content.length !== 1) return true;
+    const part = asRecord(item.content[0]);
+    const text =
+      part?.type === "input_text" && typeof part.text === "string"
+        ? part.text
+        : undefined;
+    if (!part || !text) return true;
+    for (const newline of ["\n", "\r\n"] as const) {
+      if (!text.startsWith(`Message Type: FINAL_ANSWER${newline}`)) continue;
+      const marker = `${newline}Payload:${newline}`;
+      const markerIndex = text.indexOf(marker);
+      if (markerIndex === -1) continue;
+      const payloadStart = markerIndex + marker.length;
+      if (text.slice(payloadStart).trim() === DEFERRED_CHILD_REPLY) {
+        part.text = `${text.slice(0, payloadStart)}${notice}`;
+      }
+      return true;
+    }
+    return true;
+  };
+  const rewriteString = (
+    text: string,
+    enclosingCallId: string | undefined,
+  ): string => {
+    let next = text;
+    if (next.includes("<task-notification>")) {
+      next = next.replace(
+        /<task-notification>[\s\S]*?<\/task-notification>/gu,
+        (block) => {
+          const taskId = /<task-id>([^<]+)<\/task-id>/u.exec(block)?.[1];
+          const toolUseId = /<tool-use-id>([^<]+)<\/tool-use-id>/u.exec(
+            block,
+          )?.[1];
+          const matchesTask =
+            completion.childNativeId !== undefined &&
+            taskId === completion.childNativeId;
+          const matchesSpawn =
+            expectedSpawn !== undefined &&
+            toolUseId !== undefined &&
+            withoutTrajectoryStamp(toolUseId) === expectedSpawn;
+          if (!matchesTask && !matchesSpawn) return block;
+          return block.replace(
+            /<result>[\s\S]*?<\/result>/u,
+            `<result>${notice}</result>`,
+          );
+        },
+      );
+    }
+    if (next.includes("<subagent_notification>")) {
+      next = next.replace(
+        /<subagent_notification>\s*([\s\S]*?)\s*<\/subagent_notification>/gu,
+        (block, inside: string) => {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(inside);
+          } catch {
+            return block;
+          }
+          if (!isRecord(parsed) || !isRecord(parsed.status)) return block;
+          const agentId =
+            typeof parsed.agent_path === "string"
+              ? parsed.agent_path
+              : typeof parsed.agent_id === "string"
+                ? parsed.agent_id
+                : undefined;
+          const toolUseId =
+            typeof parsed.tool_use_id === "string"
+              ? withoutTrajectoryStamp(parsed.tool_use_id)
+              : undefined;
+          const matchesAgent =
+            completion.childNativeId !== undefined &&
+            agentId === completion.childNativeId;
+          const matchesSpawn =
+            expectedSpawn !== undefined && toolUseId === expectedSpawn;
+          if (!matchesAgent && !matchesSpawn) return block;
+          const updated = {
+            ...parsed,
+            status: { ...parsed.status, completed: notice },
+          };
+          return `<subagent_notification>\n${JSON.stringify(updated)}\n</subagent_notification>`;
+        },
+      );
+    }
+    if (next.includes("<task_result>")) {
+      if (completion.deferredTaskResultSlot !== undefined) {
+        const targetSlot = completion.deferredTaskResultSlot;
+        next = next.replace(
+          /<task_result>([\s\S]*?)<\/task_result>/gu,
+          (block, inside: string) => {
+            if (
+              inside.trim() !== DEFERRED_CHILD_REPLY &&
+              !rewrittenNotices.has(inside)
+            ) {
+              return block;
+            }
+            const currentSlot = seenDeferredTaskResultSlot++;
+            if (currentSlot !== targetSlot) return block;
+            rewrittenNotices.add(notice);
+            return `<task_result>${notice}</task_result>`;
+          },
+        );
+      } else if (next.includes("<task") && completion.childNativeId) {
+        const targetTaskId = completion.childNativeId;
+        next = next.replace(
+          /<task\b([^>]*)>([\s\S]*?)<\/task>/gu,
+          (taskBlock, rawAttrs: string) => {
+            const idMatch = /\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/u.exec(
+              rawAttrs,
+            );
+            const taskId = idMatch?.[1] ?? idMatch?.[2];
+            if (taskId !== targetTaskId) return taskBlock;
+            return taskBlock.replace(
+              /<task_result>([\s\S]*?)<\/task_result>/gu,
+              (resultBlock, inside: string) => {
+                if (
+                  inside.trim() !== DEFERRED_CHILD_REPLY &&
+                  !rewrittenNotices.has(inside)
+                ) {
+                  return resultBlock;
+                }
+                rewrittenNotices.add(notice);
+                return `<task_result>${notice}</task_result>`;
+              },
+            );
+          },
+        );
+      } else {
+        const targetCallId = expectedSpawn ?? envelopeId;
+        if (
+          targetCallId !== undefined &&
+          enclosingCallId === targetCallId &&
+          (next.includes(DEFERRED_CHILD_REPLY) || rewrittenNotices.has(notice))
+        ) {
+          next = next.replace(
+            /<task_result>([\s\S]*?)<\/task_result>/gu,
+            (block, inside: string) => {
+              if (inside.trim() !== DEFERRED_CHILD_REPLY && inside !== notice) {
+                return block;
+              }
+              rewrittenNotices.add(notice);
+              return `<task_result>${notice}</task_result>`;
+            },
+          );
+        }
+      }
+    }
+    if (
+      completion.childNativeId &&
+      next.includes("<system-reminder>") &&
+      next.includes(completion.childNativeId)
+    ) {
+      const targetId = completion.childNativeId;
+      next = next.replace(
+        /<system-reminder>\n?([\s\S]*?)\n?<\/system-reminder>/gu,
+        (block, inside: string) => {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(inside);
+          } catch {
+            return block;
+          }
+          if (!isRecord(parsed) || !isRecord(parsed.status)) return block;
+          const entry = parsed.status[targetId];
+          if (!isRecord(entry) || typeof entry.completed !== "string") {
+            return block;
+          }
+          const updated = {
+            ...parsed,
+            status: {
+              ...parsed.status,
+              [targetId]: { completed: notice },
+            },
+          };
+          return `<system-reminder>\n${JSON.stringify(updated)}\n</system-reminder>`;
+        },
+      );
+    }
+    return next;
+  };
+  const itemEnclosingCallId = (
+    item: Record<string, unknown>,
+    inherited: string | undefined,
+  ): string | undefined => {
+    for (const field of ["tool_use_id", "tool_call_id", "call_id", "id"]) {
+      const candidate = item[field];
+      if (typeof candidate === "string" && candidate.length > 0) {
+        return withoutTrajectoryStamp(candidate);
+      }
+    }
+    return inherited;
+  };
+  const visitContainer = (
+    items: unknown,
+    skipAssistant: boolean,
+    inheritedCallId?: string,
+  ): void => {
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!isRecord(item)) continue;
+      if (rewriteAgentMessage(item)) continue;
+      if (skipAssistant && item.role === "assistant") continue;
+      if (item.type === "message" && item.role === "assistant") continue;
+      if (item.role === "system" || item.role === "developer") continue;
+      const callId = itemEnclosingCallId(item, inheritedCallId);
+      for (const key of ["content", "output", "text"] as const) {
+        const val = item[key];
+        if (typeof val === "string") {
+          item[key] = rewriteString(val, callId);
+        } else if (Array.isArray(val)) {
+          visitContainer(val, false, callId);
+        }
+      }
+    }
+  };
+  const body = requestBody as Record<string, unknown>;
+  visitContainer(body.messages, true);
+  visitContainer(body.input, true);
+}
+
 /** What the model reads for a background child's return its spawn call no longer takes. */
 const LATE_BACKGROUND_RETURN =
   "[appa] Tool output withheld: this subagent returned after its call was closed, so its result does not reach this session. Start the subagent again if you still need it.";
-
-/**
- * Refuses a child return carried in the conversation history. The client
- * re-sends that history with every later request, so a retry fails the same
- * way: the SDK is told not to retry, and the user is told how to continue.
- */
-class ChildReturnRefusal extends ApiError {}
-
-/**
- * The refusal without its offer to report the failure, for a request whose
- * reporting turn cannot run.
- */
-function withoutReportingRecovery(error: unknown): unknown {
-  if (
-    !(error instanceof ChildReturnRefusal) ||
-    !error.message.includes(CHILD_RETURN_RECOVERY)
-  )
-    return error;
-  const refusal = new ChildReturnRefusal(
-    error.statusCode,
-    error.message.replace(
-      CHILD_RETURN_RECOVERY,
-      CHILD_RETURN_CONTINUE_RECOVERY,
-    ),
-  );
-  refusal.shouldRetry = error.shouldRetry;
-  return refusal;
-}
-
-function isReportingReviewTool(tool: string | undefined): boolean {
-  // The native intrinsic is unprefixed; gateway tools have branded names.
-  return (
-    tool === "yell" ||
-    isYellToolShortName(archestraMcpBranding.getToolShortName(tool ?? ""))
-  );
-}
 
 /**
  * Retrieval results about tasks that are none of this session's children: a
@@ -4559,14 +6112,15 @@ function isReportingReviewTool(tool: string | undefined): boolean {
 async function retrievalsOfOtherTasks(params: {
   binding: AppaPluginBinding;
   results: LlmProxyToolResultsContext["toolResults"];
+  translatedWire: boolean;
 }): Promise<Set<LlmProxyToolResultsContext["toolResults"][number]>> {
   // By result, not by call id: a second result under the same id clears nothing.
   const retrievals = params.results.flatMap((result) => {
     const tasks = params.binding.adapter?.retrievedOtherTasks?.(result);
     return tasks ? [{ result, tasks }] : [];
   });
-  const transcript =
-    params.binding.request.childReturns?.transcriptCommandTasks ?? [];
+  const transcripts = params.binding.request.childReturns?.transcripts ?? [];
+  const transcript = transcripts.flatMap(({ commandTasks }) => commandTasks);
   if (retrievals.length === 0 && transcript.length === 0) return new Set();
   const { session } = params.binding;
   const scope = {
@@ -4588,72 +6142,28 @@ async function retrievalsOfOtherTasks(params: {
         });
   const childAmong = (tasks: string[]) =>
     children ? tasks.find((task) => children.has(task)) : tasks[0];
-  // A transcript's result has no call of its own to refuse.
-  const framedChild = childAmong(transcript);
-  if (framedChild !== undefined)
-    throw childReturnRefusal({
-      ...unrecordedChildReturn(session),
-      callId: undefined,
-      childNativeId: framedChild,
-    });
+  // A transcript has no call of its own: the transcript itself is withheld.
+  for (const { commandTasks, withhold } of transcripts) {
+    const framedChild = childAmong(commandTasks);
+    if (framedChild === undefined) continue;
+    if (params.translatedWire)
+      // The transcript already went into the translation unchecked.
+      throw new ApiError(
+        409,
+        "OpenAPPA cannot withhold a subagent result outside a tool result on a translated wire.",
+      );
+    withhold();
+    logger.info(
+      { sessionId: session.session_id, childNativeId: framedChild },
+      "OpenAPPA withheld a memory transcript that frames a subagent as a command",
+    );
+  }
   return new Set(
     retrievals.flatMap(({ result, tasks }) =>
       childAmong(tasks) === undefined ? [result] : [],
     ),
   );
 }
-
-// A fork carries its source's subagent results, but the runtime retained
-// them under the source session, so a lookup under the fork finds none of them.
-function unrecordedChildReturn(session: AppaPluginBinding["session"]): {
-  reason: string;
-  recovery?: string;
-} {
-  return session.fork_of
-    ? { reason: FORKED_CHILD_RETURN, recovery: FORKED_CHILD_RETURN_RECOVERY }
-    : { reason: UNRECORDED_CHILD_RETURN };
-}
-
-function childReturnRefusal(params: {
-  reason: string;
-  recovery?: string;
-  callId: string | undefined;
-  childNativeId?: string;
-  status?: 400 | 409;
-}): ApiError {
-  // Rewind pickers list the user's own messages, never tool call ids, so the
-  // ids are a reference for support and logs, not the rewind target.
-  const references = [
-    params.callId ? `tool call ${params.callId}` : undefined,
-    params.childNativeId ? `subagent ${params.childNativeId}` : undefined,
-  ].filter((reference) => reference !== undefined);
-  const error = new ChildReturnRefusal(
-    params.status ?? 409,
-    [
-      "OpenAPPA blocked this request.",
-      params.reason,
-      "Each request that contains this result fails the same way.",
-      params.recovery ?? CHILD_RETURN_RECOVERY,
-      ...(references.length > 0
-        ? [`Reference: ${references.join(", ")}.`]
-        : []),
-    ].join(" "),
-  );
-  error.shouldRetry = false;
-  return error;
-}
-
-const CHILD_RETURN_CONTINUE_RECOVERY =
-  "To continue other work, start a new session, or rewind the conversation to a message you sent before this subagent started.";
-const CHILD_RETURN_RECOVERY = `You can ask your agent to report this failure, or to report it and turn OpenAPPA off for this session. ${CHILD_RETURN_CONTINUE_RECOVERY}`;
-const FORKED_CHILD_RETURN_RECOVERY =
-  "To keep this context, resume the original session. Otherwise, start a new session, or rewind the conversation to a message you sent before this subagent started.";
-const UNRECORDED_CHILD_RETURN =
-  "The conversation contains a subagent result that OpenAPPA has no record of. This can happen when the subagent ran while Guardrails enforcement was off, or when the result changed after the subagent finished.";
-const FORKED_CHILD_RETURN =
-  "The conversation contains a subagent result that OpenAPPA has no record of in this session. This conversation continues another session, and OpenAPPA checks a subagent result only in the session that ran the subagent.";
-const SUBSTITUTED_CHILD_RETURN =
-  "The conversation contains a subagent result that matches the result of a different subagent call.";
 
 /**
  * Admits the messages other agents delivered into this request. A new send
@@ -4679,28 +6189,47 @@ async function admitRelayArrivals(params: {
   if (!arrivals?.length) return;
   const { session } = params;
   const openingPrompt = params.binding.child?.lineage?.spawnPromptDigest;
-  let crossed: Promise<AppaChildReturnRecord[]> | undefined;
-  let addressed: Promise<string[]> | undefined;
+  // Undefined when the history is past the runtime's bounded lookup: then no
+  // arrival can be checked, so each one is withheld.
+  let crossed: Promise<AppaChildReturnRecord[] | undefined> | undefined;
+  let addressed: Promise<string[] | undefined> | undefined;
+  let relayed: Promise<RelayRecords | undefined> | undefined;
   const crossings = () => {
-    crossed ??= loadChildReturns({
-      organizationId: session.organization_id,
-      parentSessionId: session.session_id,
-    });
+    crossed ??= withinLookup(
+      loadChildReturns({
+        organizationId: session.organization_id,
+        parentSessionId: session.session_id,
+      }),
+    );
     return crossed;
   };
   const addresses = () => {
     addressed ??= session.parent_id
-      ? loadChildAddresses({
-          organizationId: session.organization_id,
-          childSessionId: session.session_id,
-        }).then((records) => records.map((record) => record.value))
+      ? withinLookup(
+          loadChildAddresses({
+            organizationId: session.organization_id,
+            childSessionId: session.session_id,
+          }).then((records) => records.map((record) => record.value)),
+        )
       : Promise.resolve([]);
     return addressed;
+  };
+  // Every crossing into this session, whoever the envelope names: matching
+  // another sender's record forwards bytes this session already holds.
+  const relayRecords = () => {
+    relayed ??= Promise.all([crossings(), addresses()]).then(
+      ([returns, values]) =>
+        returns && values
+          ? { returns, values: [...returns.map((r) => r.value), ...values] }
+          : undefined,
+    );
+    return relayed;
   };
   const tools = advertisedPeerTools(params.binding);
   const launches = params.binding.adapter?.teammateLaunches?.(
     params.binding.requestBody,
   );
+  const settledRelaySpawns = new Set<string>();
   let ranUnenforced: Promise<boolean> | undefined;
   // A message from a sender with a crossing may summarize a withheld return.
   // Only a sender with nothing on record passes while enforcement was off.
@@ -4716,13 +6245,15 @@ async function admitRelayArrivals(params: {
         withoutTrajectoryStamp(launch.spawnCallId),
       )
     ) {
-      return !(await crossings()).some(
-        (record) => record.childNativeId === launch.childNativeId,
+      const returns = await crossings();
+      return (
+        returns !== undefined &&
+        !returns.some((record) => record.childNativeId === launch.childNativeId)
       );
     }
     if (arrival.kind === "agent") return false;
     ranUnenforced ??= spawnRanUnenforced(params.binding);
-    return (await ranUnenforced) && (await addresses()).length === 0;
+    return (await ranUnenforced) && (await addresses())?.length === 0;
   };
   for (const arrival of arrivals) {
     if (
@@ -4747,7 +6278,6 @@ async function admitRelayArrivals(params: {
     if (await sentUnenforced(arrival)) continue;
     if (arrival.peer) {
       await admitPeerArrival({
-        binding: params.binding,
         session,
         arrival,
         tools,
@@ -4760,21 +6290,68 @@ async function admitRelayArrivals(params: {
         session,
         arrival,
         tools,
-        crossings,
-        addresses,
+        relayRecords,
       });
       continue;
     }
-    const records = await historicRelayRecords({
-      binding: params.binding,
-      session,
-      arrival,
-      crossings,
-      addresses,
-    });
-    const { withheld, unmatched } = arrival.admit(records);
+    const records = await relayRecords();
+    if (!records) {
+      arrival.replace(WITHHELD_RELAY);
+      logWithheldArrival({
+        session,
+        arrival,
+        path: "relay",
+        step: "lookup_exceeded",
+      });
+      continue;
+    }
+    const record = arrival.recorded?.(records.values);
+    if (record === undefined) {
+      const deferred = await deferredRelayNotice({
+        binding: params.binding,
+        session,
+        arrival,
+      });
+      if (deferred !== undefined) {
+        arrival.replace(deferred);
+        continue;
+      }
+    }
+    if (
+      arrival.kind === "agent" &&
+      record !== undefined &&
+      !arrival.replayOnly &&
+      !(await settleRelayChildReturns({
+        binding: params.binding,
+        session,
+        returns: records.returns,
+        record,
+        settledSpawns: settledRelaySpawns,
+      }))
+    ) {
+      arrival.replace(WITHHELD_RELAY);
+      continue;
+    }
+    const { withheld, unmatched } = arrival.admit(records.values);
     if (withheld)
       logWithheldArrival({ session, arrival, path: "relay", unmatched });
+  }
+}
+
+/** The crossings into a session, for matching what arrives in it. */
+type RelayRecords = {
+  returns: AppaChildReturnRecord[];
+  /** Child returns, then addresses from the parent. */
+  values: string[];
+};
+
+/** A lookup past the runtime's bound reads as no records, never a failure. */
+async function withinLookup<T>(lookup: Promise<T>): Promise<T | undefined> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof ChildReturnLookupExceeded) return undefined;
+    throw error;
   }
 }
 
@@ -4883,9 +6460,6 @@ async function signObservedRuntimeCalls(
       runtimeProofs.push({
         id: call.id,
         name: call.name,
-        action: runtime.action,
-        session: observer.session,
-        spawn: false,
         wrapped: runtime.wrapper !== undefined,
       });
       toolCalls.push(signedCall({ call, runtime, proof }));
@@ -4948,9 +6522,12 @@ async function admitRelayReports(params: {
   if (!adapter?.admitRelayReport) return;
   const reports = params.results.filter(
     (result) =>
-      // Ingress restored this server-issued ruling under the original call
-      // name. The message never ran, so this is not a native delivery receipt.
-      // Use the verified provenance set, never a client-supplied text prefix.
+      // Ingress restored a ruling under the original call name. The set is
+      // not provenance: a model can emit a self-naming notice call and put
+      // its own id in it. Exempting these is safe because restoration
+      // overwrites the result with the ruling text from the call's own
+      // arguments, so it only ever holds the model's own text, never child or
+      // relay bytes.
       !params.binding.request.restoredNoticeCallIds?.has(result.id) &&
       adapter.isRelayTool?.(result.name, result.namespace) &&
       (!result.isError || adapter.admitsFailedRelayReports) &&
@@ -5042,10 +6619,12 @@ async function governRelays(params: {
     const relay = adapter.relayMessage(call, binding.requestBody);
     if (!relay || relay.to.kind === "session") continue;
     if (relay.to.kind === "broadcast") {
+      await cancelCalls(session, [call.id]);
       outcomes.set(call.id, { kind: "deny", feedback: RELAY_BROADCAST });
       continue;
     }
     if (relay.value.length === 0) {
+      await cancelCalls(session, [call.id]);
       outcomes.set(call.id, { kind: "deny", feedback: RELAY_EMPTY_MESSAGE });
       continue;
     }
@@ -5055,6 +6634,7 @@ async function governRelays(params: {
       relay,
     });
     if (target.kind === "deny") {
+      await cancelCalls(session, [call.id]);
       outcomes.set(call.id, target);
       continue;
     }
@@ -5083,6 +6663,7 @@ async function governRelays(params: {
       continue;
     }
     if (!adapter.rewriteRelayMessage) {
+      await cancelCalls(session, [call.id]);
       outcomes.set(call.id, { kind: "deny", feedback: RELAY_UNGOVERNED });
       continue;
     }
@@ -5394,6 +6975,8 @@ const RELAY_UNGOVERNED =
   "OpenAPPA cannot tell which spawn started this agent, so it cannot check this message. The message was not sent.";
 const WITHHELD_RELAY =
   "[appa] Message withheld: this message has no record of crossing from its sender into this session, so its text is hidden.";
+const undeliveredPeerNotice = (messageId: string) =>
+  `[appa] A message could not be delivered. Message id: ${messageId}.`;
 const WITHHELD_PEER_READ =
   "[appa] Message withheld: this peer-message result has no record of a runtime read, so its text is hidden.";
 const PARENT_ENVELOPE_NAMES = new Set(["team-lead", "main"]);
@@ -5451,49 +7034,53 @@ function uniqueAlias(
 }
 
 async function admitPeerArrival(params: {
-  binding: AppaPluginBinding;
   session: OpenAppaSession;
   arrival: AppaRelayArrival;
   tools: { list?: string; read?: string };
 }): Promise<void> {
   const trailer = params.arrival.peer;
-  const withhold = (step: string) => {
-    params.arrival.replace(WITHHELD_RELAY);
-    logWithheldArrival({ ...params, path: "peer", step });
-  };
   if (!trailer || trailer === "malformed") {
-    withhold("peer_trailer");
+    params.arrival.replace(WITHHELD_RELAY);
+    logWithheldArrival({ ...params, path: "peer", step: "peer_trailer" });
     return;
   }
-  const senderSessionId = await resolveArrivalSender({
-    binding: params.binding,
-    session: params.session,
-    arrival: params.arrival,
-  });
-  if (!senderSessionId) {
-    withhold("peer_sender");
-    return;
-  }
-  // Name resolution is only a hint. The runtime checks the immutable release
-  // and recipient's live label under its family lock; later sender activity
-  // cannot relabel the stored body or authorize a different sender.
+  // The id is the whole key: the runtime answers with the body it stored for
+  // this recipient in this family, under the recipient's live label. The
+  // sender the envelope names and the bytes the client shows prove nothing,
+  // so the stored body is what is forwarded.
   const admitted = await admitPeerMessage({
     session: params.session,
     messageId: trailer.messageId,
-    senderSessionId,
-    value: trailer.value,
+    replay: params.arrival.replayOnly,
   });
-  if (admitted.kind === "admitted") {
-    params.arrival.replace(admitted.value);
-    return;
+  switch (admitted.kind) {
+    case "admitted":
+      if (admitted.value !== trailer.value) {
+        logger.info(
+          {
+            sessionId: params.session.session_id,
+            messageId: trailer.messageId,
+            shownLength: trailer.value.length,
+            storedLength: admitted.value.length,
+          },
+          "OpenAPPA forwarded a stored peer message whose shown text differed",
+        );
+      }
+      params.arrival.replace(admitted.value);
+      return;
+    case "held":
+      params.arrival.replace(
+        await heldPeerNotice(admitted.notices, params.tools),
+      );
+      return;
+    case "unverified":
+      // No unread record answers for this id (unknown, already read, or
+      // expired), so there is nothing to read: only this message is replaced,
+      // and the request goes on.
+      params.arrival.replace(undeliveredPeerNotice(trailer.messageId));
+      logWithheldArrival({ ...params, path: "peer", step: "peer_unverified" });
+      return;
   }
-  if (admitted.kind === "held") {
-    params.arrival.replace(
-      await heldPeerNotice(admitted.notices, params.tools),
-    );
-    return;
-  }
-  withhold(`peer_${admitted.kind}`);
 }
 
 /**
@@ -5517,7 +7104,7 @@ function logWithheldArrival(params: {
       path: params.path,
       ...unmatched,
       step: params.step ?? unmatched?.step ?? "unparsed",
-      bodyLength: Buffer.byteLength(arrival.body),
+      ...loggedBody(params.session, arrival.body),
       hasEscape: arrival.body.includes("<\\"),
       hasHarnessNote: arrival.body.includes("[harness:"),
     },
@@ -5525,75 +7112,97 @@ function logWithheldArrival(params: {
   );
 }
 
-async function historicRelayRecords(params: {
+async function settleRelayChildReturn(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  childReturns: readonly AppaChildReturnRecord[];
+  settledSpawns: Set<string>;
+}): Promise<boolean> {
+  if (params.binding.compaction || params.childReturns.length === 0) {
+    return true;
+  }
+  const latest = params.childReturns[0];
+  if (!latest?.spawnCallId) return true;
+  const spawnCallId = withoutTrajectoryStamp(latest.spawnCallId);
+  if (params.settledSpawns.has(spawnCallId)) return true;
+  params.settledSpawns.add(spawnCallId);
+  try {
+    await approveSpawnReturn({
+      session: params.session,
+      toolCallId: spawnCallId,
+      childId: latest.childSessionId,
+      value: latest.value,
+      crossedReturns: new Set(params.childReturns.map((entry) => entry.value)),
+    });
+    return true;
+  } catch (error) {
+    if (!(error instanceof SpawnReturnNotReported)) {
+      throw error;
+    }
+    logger.warn(
+      {
+        client: params.binding.adapter?.id,
+        spawnCallId,
+        childId: latest.childSessionId,
+      },
+      "OpenAPPA withheld a background child's relay return that its spawn call no longer takes",
+    );
+    return false;
+  }
+}
+
+/**
+ * Settles the spawn of every child on record for returning `record`: the
+ * record, not the envelope's sender, says whose return arrived.
+ */
+async function settleRelayChildReturns(params: {
+  binding: AppaPluginBinding;
+  session: OpenAppaSession;
+  returns: readonly AppaChildReturnRecord[];
+  record: string;
+  settledSpawns: Set<string>;
+}): Promise<boolean> {
+  const children = new Set(
+    params.returns
+      .filter((entry) => entry.value === params.record)
+      .map((entry) => entry.childSessionId),
+  );
+  let settled = true;
+  for (const child of children) {
+    settled =
+      (await settleRelayChildReturn({
+        ...params,
+        childReturns: params.returns.filter(
+          (entry) => entry.childSessionId === child,
+        ),
+      })) && settled;
+  }
+  return settled;
+}
+
+/**
+ * The notice for a message no record covers from a child whose return was
+ * deferred. The sender the envelope names only picks the notice: a wrong name
+ * shows another fixed notice, never bytes.
+ */
+async function deferredRelayNotice(params: {
   binding: AppaPluginBinding;
   session: OpenAppaSession;
   arrival: AppaRelayArrival;
-  crossings: () => Promise<AppaChildReturnRecord[]>;
-  addresses: () => Promise<string[]>;
-}): Promise<string[]> {
-  if (params.arrival.kind === "session" || params.arrival.from === "") {
-    return [];
+}): Promise<string | undefined> {
+  if (params.arrival.sender === "sibling" || namesParent(params.arrival)) {
+    return undefined;
   }
-  if (namesParent(params.arrival)) return params.addresses();
-  // A sibling's message is none of this session's children's returns.
-  const returns =
-    params.arrival.sender === "sibling" ? [] : await params.crossings();
-  const matched = returns.filter((record) =>
-    returnNamesSender(params.arrival.from, record, params.session.session_id),
-  );
-  const senders = new Set(
-    matched.map(
-      (record) =>
-        record.childNativeId ??
-        record.childSessionId.slice(params.session.session_id.length + 1),
-    ),
-  );
-  if (senders.size === 1) return matched.map((record) => record.value);
-  if (senders.size > 1) return [];
-  const aliases =
-    params.arrival.sender === "sibling"
-      ? []
-      : await OpenAppaSpawnCorrelationModel.allowedSpawnAliases({
-          organizationId: params.session.organization_id,
-          callerId: params.session.caller_id,
-          parentSessionId: params.session.session_id,
-        });
-  const named = aliases.filter(
-    (alias) =>
-      alias.name === params.arrival.from ||
-      alias.description === params.arrival.from,
-  );
-  if (named.length === 1) {
-    const values = returns
-      .filter((record) => record.spawnCallId === named[0]?.spawnCallId)
-      .map((record) => record.value);
-    if (values.length > 0) return values;
-  }
-  if (named.length > 1) return [];
   const senderSessionId = await resolveArrivalSender(params);
-  if (
-    senderSessionId &&
-    params.session.parent_id &&
-    senderSessionId !== params.session.session_id
-  ) {
-    return params.addresses();
-  }
-  return [];
-}
-
-function returnNamesSender(
-  from: string,
-  record: AppaChildReturnRecord,
-  parentSessionId: string,
-): boolean {
-  const nativeId =
-    record.childNativeId ??
-    (record.childSessionId.startsWith(`${parentSessionId}:`)
-      ? record.childSessionId.slice(parentSessionId.length + 1)
-      : undefined);
-  if (!nativeId) return false;
-  return nativeId === from || namesTeammate(from, nativeId);
+  if (!senderSessionId) return undefined;
+  const deferred = await loadParentDeferredReturns({
+    session: params.session,
+    controlToolName:
+      params.binding.request.tools?.control.name ??
+      params.binding.request.historicalControl?.toolName,
+  });
+  return deferred.find((record) => record.childSessionId === senderSessionId)
+    ?.notice;
 }
 
 /**
@@ -5694,8 +7303,7 @@ async function admitStructuredRelay(params: {
   session: OpenAppaSession;
   arrival: AppaRelayArrival;
   tools: { list?: string; read?: string };
-  crossings: () => Promise<AppaChildReturnRecord[]>;
-  addresses: () => Promise<string[]>;
+  relayRecords: () => Promise<RelayRecords | undefined>;
 }): Promise<void> {
   const { arrival } = params;
   if (arrival.harnessOnly) return;
@@ -5709,6 +7317,7 @@ async function admitStructuredRelay(params: {
       session: params.session,
       senderSessionId,
       value: arrival.body,
+      replay: arrival.replayOnly,
     });
     if (correlated.kind === "admitted") {
       arrival.replace(correlated.value);
@@ -5725,16 +7334,19 @@ async function admitStructuredRelay(params: {
       return;
     }
   }
-  const records = await historicRelayRecords({
+  const records = await params.relayRecords();
+  // A recorded body is forwarded as the record it carries.
+  if (records && arrival.recorded?.(records.values) !== undefined) {
+    arrival.admit(records.values);
+    return;
+  }
+  const deferred = await deferredRelayNotice({
     binding: params.binding,
     session: params.session,
     arrival,
-    crossings: params.crossings,
-    addresses: params.addresses,
   });
-  // A recorded body is admitted whole: every record `recorded` matches, `admit` keeps.
-  if (arrival.recorded?.(records)) {
-    arrival.admit(records);
+  if (deferred !== undefined) {
+    arrival.replace(deferred);
     return;
   }
   arrival.replace(
@@ -5974,7 +7586,7 @@ const PEER_INBOX_UNBOUND =
   "OpenAPPA cannot bind this peer-message call to the authenticated session, so it was not sent. Connect the MCP gateway and retry.";
 
 type ChildHandbackAdmission =
-  | { kind: "release"; call: ToolCall; returnText: string }
+  | { kind: "release"; call: ToolCall }
   | { kind: "deny"; feedback: string };
 
 const CONFLICTING_REMEDY_OFFERS_FEEDBACK =
@@ -6027,28 +7639,96 @@ async function holdConflictingRemedyCalls(params: {
   }
 }
 
+async function childSpawnTakesNoReturn(
+  binding: AppaPluginBinding,
+  spawnCallId: string,
+): Promise<boolean> {
+  if (!binding.session.parent_id) return false;
+  const normalizedSpawnId = recordedCallId(spawnCallId);
+  const released = await OpenAppaSpawnCorrelationModel.releasedCalls({
+    organizationId: binding.session.organization_id,
+    callerId: binding.session.caller_id,
+    sessionId: binding.session.parent_id,
+    toolCallIds: [normalizedSpawnId],
+  });
+  return released.get(normalizedSpawnId)?.noReturn === true;
+}
+
 async function admitChildHandback(params: {
   binding: AppaPluginBinding;
   call: ToolCall;
 }): Promise<ChildHandbackAdmission> {
   const { binding, call } = params;
   const adapter = binding.adapter;
-  const raw = adapter?.childHandbackValue?.(call.arguments);
+  const raw = adapter?.childHandbackValue?.(call.arguments, call.name);
   if (raw === undefined) {
     throw new ApiError(400, "OpenAPPA child handback carried no return value");
   }
   const childNativeId = binding.child?.lineage?.childNativeId;
   const spawnCallId = await resolveSpawnCallId(binding);
   if (!binding.session.parent_id || !spawnCallId) throw uncorrelatedChild();
-  if (!binding.request.turnEndOperationId) {
+  const turnEndOperationId = binding.request.turnEndOperationId;
+  if (!turnEndOperationId) {
     throw new ApiError(503, "OpenAPPA could not safely end the child turn");
+  }
+  const isStructuredOutput =
+    adapter?.normalizeLocalToolName(call.name) === "StructuredOutput";
+  const settleVoidStructuredHandback =
+    async (): Promise<ChildHandbackAdmission> => {
+      const placeholderBody = adapter?.deferredChildHandbackValue?.({
+        toolName: call.name,
+        requestBody: binding.requestBody,
+      });
+      const rewritten =
+        placeholderBody !== undefined
+          ? adapter?.rewriteChildHandback?.(
+              call.arguments,
+              placeholderBody,
+              call.name,
+            )
+          : undefined;
+      if (placeholderBody === undefined || rewritten === undefined) {
+        return {
+          kind: "deny",
+          feedback:
+            "[appa] Your parent takes no return from this session, and StructuredOutput has no host-synthesizable schema placeholder. Stop with an empty final message (send no text or explanation).",
+        };
+      }
+      const stop = await endChildTurn({
+        session: binding.session,
+        operationId: turnEndOperationId.replace(
+          /^turn_end:/,
+          "child_turn_end:",
+        ),
+        spawnCallId,
+        ...(childNativeId ? { childNativeId } : {}),
+        ...answeredCallIds(binding),
+      });
+      if (stop.decision === "held") {
+        logHeldStop(binding, "child handback", stop.running);
+        return {
+          kind: "deny",
+          feedback:
+            "OpenAPPA holds the return while a tool call is still running.",
+        };
+      }
+      return {
+        kind: "release",
+        call: {
+          ...call,
+          arguments: rewritten,
+        },
+      };
+    };
+  if (
+    isStructuredOutput &&
+    (await childSpawnTakesNoReturn(binding, spawnCallId))
+  ) {
+    return settleVoidStructuredHandback();
   }
   const outcome = await endChild({
     session: binding.session,
-    operationId: binding.request.turnEndOperationId.replace(
-      /^turn_end:/,
-      "child_end:",
-    ),
+    operationId: turnEndOperationId.replace(/^turn_end:/, "child_end:"),
     output: raw,
     spawnCallId,
     ...(childNativeId ? { childNativeId } : {}),
@@ -6060,33 +7740,83 @@ async function admitChildHandback(params: {
       feedback: "OpenAPPA holds the return while a tool call is still running.",
     };
   }
+  // The errand is over, so the report is delivered, without the answer.
+  if (outcome.decision === "deferred") {
+    const deferredBody = adapter?.deferredChildHandbackValue
+      ? adapter.deferredChildHandbackValue({
+          toolName: call.name,
+          requestBody: binding.requestBody,
+        })
+      : DEFERRED_CHILD_REPLY;
+    if (deferredBody === undefined) {
+      return {
+        kind: "deny",
+        feedback: DEFERRED_CHILD_REPLY,
+      };
+    }
+    const rewritten = adapter?.rewriteChildHandback?.(
+      call.arguments,
+      deferredBody,
+      call.name,
+    );
+    if (isStructuredOutput && rewritten === undefined) {
+      return {
+        kind: "deny",
+        feedback: DEFERRED_CHILD_REPLY,
+      };
+    }
+    return {
+      kind: "release",
+      call: {
+        ...call,
+        arguments: rewritten === undefined ? deferredBody : rewritten,
+      },
+    };
+  }
   const admitted =
     outcome.decision === "release" ? raw : (outcome.content ?? "");
   if (!outcome.crossed) {
+    if (
+      isStructuredOutput &&
+      admitted.includes("your parent takes no return from this session")
+    ) {
+      return settleVoidStructuredHandback();
+    }
     return {
       kind: "deny",
       feedback: admitted || "OpenAPPA withheld the child return",
     };
   }
-  const marker = mintChildReturnMarker({
-    organizationId: binding.session.organization_id,
-    callerId: binding.session.caller_id,
-    parentId: binding.session.parent_id,
-    childId: binding.session.session_id,
-    ...(childNativeId ? { childNativeId } : {}),
-    spawnCallId,
-    value: admitted,
-    ...(binding.adapter?.id === "codex" ? { format: "inline" as const } : {}),
-  });
-  const returnText = admitted ? `${admitted}\n\n${marker}` : marker;
-  const rewritten = adapter?.rewriteChildHandback?.(call.arguments, returnText);
+  const omitMarker =
+    isStructuredOutput ||
+    binding.fanOutChild === true ||
+    binding.child?.lineage?.fanOut === true;
+  const returnText = omitMarker
+    ? admitted
+    : (() => {
+        const marker = childReturnMarker(
+          binding.adapter?.id === "codex" ? "inline" : "full",
+        );
+        return admitted ? `${admitted}\n\n${marker}` : marker;
+      })();
+  const rewritten = adapter?.rewriteChildHandback?.(
+    call.arguments,
+    returnText,
+    call.name,
+  );
+  if (isStructuredOutput && rewritten === undefined) {
+    return {
+      kind: "deny",
+      feedback:
+        "[appa] StructuredOutput replacement is not a JSON object and cannot cross.",
+    };
+  }
   return {
     kind: "release",
     call: {
       ...call,
       arguments: rewritten === undefined ? returnText : rewritten,
     },
-    returnText,
   };
 }
 
@@ -6110,8 +7840,9 @@ function uncorrelatedChild(): ApiError {
  * unrelated parent calls.
  */
 async function resolveSpawnCallId(
-  binding: Pick<AppaPluginBinding, "child" | "session">,
+  binding: Pick<AppaPluginBinding, "child" | "session" | "resolvedSpawnCallId">,
 ): Promise<string | undefined> {
+  if (binding.resolvedSpawnCallId) return binding.resolvedSpawnCallId;
   const lineage = binding.child?.lineage;
   if (lineage?.spawnCallId) return lineage.spawnCallId;
   if (!binding.session.parent_id) return undefined;
@@ -6246,32 +7977,31 @@ function withAddedArguments(
 function withDelegationMarker(params: {
   call: ToolCall;
   adapter: AppaClientAdapter;
-  mint: (prompt: string, callId: string) => string | undefined;
+  mint: (callId: string, options?: { fanOut?: boolean }) => string | undefined;
 }): { call: ToolCall; annotation: LlmProxyToolCallAnnotation } | undefined {
   const { call } = params;
-  if (!params.adapter.isSpawnTool(call.name, call.namespace, call.arguments))
-    return undefined;
-  const args = argumentRecordOf(call.arguments);
-  const spawn = args && params.adapter.spawnPromptField(call.name, args);
-  if (!args || !spawn) return undefined;
-  const value = args[spawn.field];
+  const prompt = markablePrompt(params.adapter, call);
+  if (!prompt) return undefined;
+  const mintOptions = prompt.fanOut ? { fanOut: true } : undefined;
   let appended: string | Record<string, unknown>;
   let next: unknown;
-  if (spawn.kind === "text") {
-    if (typeof value !== "string" || value.trim().length === 0)
-      return undefined;
-    const marker = params.mint(value, call.id);
-    if (!marker) return undefined;
-    appended = `\n\n${marker}`;
-    next = value + appended;
-  } else {
-    if (!Array.isArray(value) || value.length === 0) return undefined;
-    const marker = params.mint("", call.id);
-    if (!marker) return undefined;
-    appended = { type: "text", text: marker };
-    next = [...value, appended];
+  switch (prompt.kind) {
+    case "text": {
+      const marker = params.mint(call.id, mintOptions);
+      if (!marker) return undefined;
+      appended = `\n\n${marker}`;
+      next = prompt.value + appended;
+      break;
+    }
+    case "items": {
+      const marker = params.mint(call.id, mintOptions);
+      if (!marker) return undefined;
+      appended = { type: "text", text: marker };
+      next = [...prompt.value, appended];
+      break;
+    }
   }
-  const nextArgs = { ...args, [spawn.field]: next };
+  const nextArgs = { ...prompt.args, [prompt.field]: next };
   return {
     call: {
       ...call,
@@ -6283,10 +8013,207 @@ function withDelegationMarker(params: {
     annotation: {
       id: call.id,
       name: call.name,
-      field: spawn.field,
+      field: prompt.field,
       appended,
     },
   };
+}
+
+/**
+ * Gives a child the host started without a spawn call the checked spawn it
+ * binds to. Claude Code runs a skill whose frontmatter sets `context: fork` in
+ * a subagent of its own, also when the user types the skill's command or a
+ * background `Skill` call returns before the subagent starts: no fork is
+ * prepared for that child. The parent's policy rules the launch as the call
+ * the adapter names, and the child joins it keyed by its own native id, so it
+ * forks from the parent's label and its return crosses as a spawned child's.
+ * A child that names its spawn, or a request that is not such a launch, is
+ * left as it is.
+ */
+async function releaseHostLaunchedChildSpawn(params: {
+  binding: AppaPluginBinding;
+  child: AppaChildTrajectory;
+  matchContext: AppaMatchContext;
+  canonicalize: (call: { name: string; namespace?: string }) => string;
+}): Promise<void> {
+  const { binding, child } = params;
+  const lineage = child.lineage;
+  if (
+    !lineage ||
+    lineage.source !== "native" ||
+    lineage.spawnCallId !== undefined ||
+    !lineage.childNativeId
+  ) {
+    return;
+  }
+  const rootId = binding.session.parent_id;
+  if (!rootId) return;
+  const launch = binding.adapter?.hostLaunchedSpawn?.(params.matchContext);
+  if (!launch) return;
+  const organizationId = binding.session.organization_id;
+  let parentId = rootId;
+  let grandparentId: string | null;
+  if (launch.spawnerNativeId) {
+    // A subagent launched the child: the child is that subagent's, and forks
+    // from its label rather than the root's.
+    const spawners = await OpenAppaSessionModel.familyMembersByNativeId({
+      organizationId,
+      rootSessionId: rootId,
+      nativeId: launch.spawnerNativeId,
+    });
+    const sessionId =
+      spawners.length === 1
+        ? childSessionId(spawners[0].sessionId, lineage.childNativeId)
+        : undefined;
+    if (!sessionId || !isWellFormedAppaId(sessionId)) {
+      const refusal = new ApiError(
+        409,
+        "Guardrails cannot find the subagent that started this subagent, so it cannot check it under that subagent's policy. Start it again from that subagent.",
+      );
+      refusal.shouldRetry = false;
+      throw refusal;
+    }
+    parentId = spawners[0].sessionId;
+    grandparentId = spawners[0].parentId;
+    binding.session = {
+      ...binding.session,
+      session_id: sessionId,
+      parent_id: parentId,
+    };
+    child.sessionId = withoutCallerScope(binding.session, sessionId);
+    child.parentId = withoutCallerScope(binding.session, parentId);
+  } else {
+    grandparentId = await OpenAppaSessionModel.parentId({
+      organizationId,
+      sessionId: rootId,
+    });
+  }
+  const parent = parentSessionOf(binding, parentId, grandparentId);
+  const callId = hostLaunchCallId(lineage.childNativeId);
+  const released = await releaseHostLaunchedSpawn({
+    parent,
+    callId,
+    tool: params.canonicalize({ name: launch.tool }),
+    arguments: launch.arguments,
+  });
+  if (!released.released) {
+    // A ruling stands, so asking again gets the same one; a fact the check
+    // could not obtain may be obtained on a later attempt.
+    const refusal = new ApiError(
+      released.retryLater ? 503 : 409,
+      released.reason,
+    );
+    refusal.shouldRetry = released.retryLater === true;
+    throw refusal;
+  }
+  child.lineage = { ...lineage, spawnCallId: callId, fanOut: true };
+}
+
+/** The call id a host-launched child's spawn is recorded under on its parent. */
+function hostLaunchCallId(childNativeId: string): string {
+  return `${HOST_LAUNCH_CALL_PREFIX}${childNativeId}`;
+}
+
+const HOST_LAUNCH_CALL_PREFIX = "host-launch-";
+
+/** The session `parentId` as the runtime knows it, beside the child's binding. */
+function parentSessionOf(
+  binding: AppaPluginBinding,
+  parentId: string,
+  grandparentId: string | null,
+): OpenAppaSession {
+  return {
+    organization_id: binding.session.organization_id,
+    ...(binding.session.caller_id
+      ? { caller_id: binding.session.caller_id }
+      : {}),
+    ...(binding.session.agent_id ? { agent_id: binding.session.agent_id } : {}),
+    ...(binding.session.presenter
+      ? { presenter: binding.session.presenter }
+      : {}),
+    session_id: parentId,
+    ...(grandparentId ? { parent_id: grandparentId } : {}),
+  };
+}
+
+/**
+ * Closes the launch a host-launched child joined once that child has ended.
+ * The client never shows the parent a result for that launch, so nothing
+ * else closes it, and a call left open holds the parent's own stop.
+ */
+async function closeHostLaunch(
+  binding: AppaPluginBinding,
+  spawnCallId: string,
+): Promise<void> {
+  const parentId = binding.session.parent_id;
+  if (!spawnCallId.startsWith(HOST_LAUNCH_CALL_PREFIX) || !parentId) return;
+  const organizationId = binding.session.organization_id;
+  try {
+    const grandparentId = await OpenAppaSessionModel.parentId({
+      organizationId,
+      sessionId: parentId,
+    });
+    await closeHostLaunchedSpawn({
+      parent: parentSessionOf(binding, parentId, grandparentId),
+      callId: spawnCallId,
+    });
+  } catch (error) {
+    // The child's own answer already crossed; a launch left open only holds
+    // its parent's stop, which the parent reports when it stops.
+    logger.warn(
+      { err: error, sessionId: binding.session.session_id, spawnCallId },
+      "OpenAPPA could not close a host-launched subagent's launch",
+    );
+  }
+}
+
+/** The prompt of a spawn call that a delegation marker can close, if any. */
+function markablePrompt(
+  adapter: AppaClientAdapter,
+  call: ToolCall,
+):
+  | ({ args: Record<string, unknown>; field: string; fanOut?: boolean } & (
+      | { kind: "text"; value: string }
+      | { kind: "items"; value: unknown[] }
+    ))
+  | undefined {
+  if (!adapter.isSpawnTool(call.name, call.namespace, call.arguments))
+    return undefined;
+  const args = argumentRecordOf(call.arguments);
+  const spawn = args && adapter.spawnPromptField(call.name, args);
+  if (!args || !spawn) return undefined;
+  const value = args[spawn.field];
+  switch (spawn.kind) {
+    case "text":
+      return typeof value === "string" && value.trim().length > 0
+        ? {
+            args,
+            field: spawn.field,
+            ...(spawn.fanOut ? { fanOut: true } : {}),
+            kind: "text",
+            value,
+          }
+        : undefined;
+    default:
+      return Array.isArray(value) && value.length > 0
+        ? {
+            args,
+            field: spawn.field,
+            ...(spawn.fanOut ? { fanOut: true } : {}),
+            kind: "items",
+            value,
+          }
+        : undefined;
+  }
+}
+
+/** A Grok `spawn_subagent` that resumes an earlier child under its marker. */
+function isGrokResume(adapter: AppaClientAdapter, call: ToolCall): boolean {
+  return (
+    adapter.id === "grok-build" &&
+    call.name === "spawn_subagent" &&
+    Boolean(argumentRecordOf(call.arguments)?.resume_from)
+  );
 }
 
 /**
@@ -6296,11 +8223,14 @@ function withDelegationMarker(params: {
 function isChildSpawnCall(adapter: AppaClientAdapter, call: ToolCall): boolean {
   if (!adapter.isSpawnTool(call.name, call.namespace, call.arguments))
     return false;
+  if (adapter.isFanOutSpawnTool?.(call.name, call.namespace) === true)
+    return true;
   const args = argumentRecordOf(call.arguments);
   if (args && adapter.spawnPromptField(call.name, args)) return true;
   return (
     adapter.spawnPromptField(call.name, {
       prompt: "probe",
+      prompt_template: "probe",
       message: "probe",
       items: [{ type: "text", text: "probe" }],
     }) !== undefined
@@ -6353,9 +8283,125 @@ function illegalSpawnFeedback(params: {
   const fields = params.fields.map((field) => `\`${field}\``).join(", ");
   return [
     `OpenAPPA refused this spawn before any return-contract offer. ${tool} does not accept ${fields}.`,
-    "An APPA return plan is selected with execute_remedy_plan, not by adding a field to the native spawn arguments.",
+    "Optional inline Guardrails return-contract fields are `return_label`, `return_schema`, and `no_return`; custom output-sanitizer plans use execute_remedy_plan.",
     "Re-propose the spawn with only the arguments its declaration accepts. Do not repeat the rejected field.",
   ].join(" ");
+}
+
+function isAdvertisedSpawnDeclaration(params: {
+  binding: AppaPluginBinding;
+  name: string;
+  namespace?: string;
+  resolution: ToolNameResolution;
+}): boolean {
+  const { binding, name, namespace, resolution } = params;
+  const isPlatformOrAttested =
+    binding.request.tools?.platformToolNames?.has(name) === true ||
+    binding.identity.attestationOf(name, namespace) !== undefined;
+  if (
+    !isPlatformOrAttested &&
+    binding.adapter?.classifyToolName(name, namespace) === "local"
+  ) {
+    return binding.adapter.isSpawnTool(name, namespace);
+  }
+  const [target] = normalizeToolCallsForPolicy(
+    [{ name, namespace, arguments: {} }],
+    resolution,
+  );
+  const action =
+    archestraMcpBranding.getToolShortName(target.toolCallName) ??
+    target.toolCallName;
+  return action === TOOL_START_AGENT_RUN_SHORT_NAME || isAgentTool(action);
+}
+
+function consumeInlineSpawnReturns(params: {
+  binding: AppaPluginBinding;
+  calls: readonly ToolCall[];
+  resolution: ToolNameResolution;
+}): {
+  calls: readonly ToolCall[];
+  changed: boolean;
+  strippedIds: ReadonlySet<string>;
+} {
+  const { binding, calls, resolution } = params;
+  let changed = false;
+  const strippedIds = new Set<string>();
+  const nextCalls = calls.map((call) => {
+    if (
+      binding.session.parent_id &&
+      binding.adapter?.isChildHandbackTool?.(call.name)
+    ) {
+      return call;
+    }
+    const isPlatformOrAttested =
+      binding.request.tools?.platformToolNames?.has(call.name) === true ||
+      binding.identity.attestationOf(call.name, call.namespace) !== undefined;
+    const isNativeSpawn =
+      !isPlatformOrAttested &&
+      binding.adapter?.classifyToolName(call.name, call.namespace) ===
+        "local" &&
+      binding.adapter.isSpawnTool(call.name, call.namespace, call.arguments);
+
+    if (isNativeSpawn) {
+      const args = argumentRecordOf(call.arguments);
+      if (!args) return call;
+      const fanOut =
+        binding.adapter?.isFanOutSpawnTool?.(call.name, call.namespace) ===
+        true;
+      const extracted = extractInlineSpawnReturn(args, { fanOut });
+      if (extracted.kind === "absent" && !extracted.changed) return call;
+      const key = recordedCallId(call.id);
+      const rawFields = pickInlineSpawnReturnFields(args);
+      if (rawFields) {
+        binding.strippedInlineSpawnFields.set(key, rawFields);
+      }
+      if (extracted.kind === "valid") {
+        binding.inlineSpawnReturns.set(key, extracted.declaration);
+      } else if (extracted.kind === "invalid") {
+        binding.invalidInlineSpawnReturns.set(key, extracted.message);
+      }
+      const nextArgs =
+        extracted.kind === "invalid"
+          ? (withoutInlineSpawnReturnFields(args) as Record<string, unknown>)
+          : extracted.strippedArgs;
+      changed = true;
+      strippedIds.add(call.id);
+      return {
+        ...call,
+        arguments:
+          typeof call.arguments === "string"
+            ? JSON.stringify(nextArgs)
+            : nextArgs,
+      };
+    }
+
+    const [target] = normalizeToolCallsForPolicy([call], resolution);
+    const action =
+      archestraMcpBranding.getToolShortName(target.toolCallName) ??
+      target.toolCallName;
+    if (action !== TOOL_START_AGENT_RUN_SHORT_NAME && !isAgentTool(action)) {
+      return call;
+    }
+    const targetArgs = argumentRecordOf(target.toolCallArgs);
+    if (!targetArgs) return call;
+    const extracted = extractInlineSpawnReturn(targetArgs);
+    if (extracted.kind === "absent" && !extracted.changed) return call;
+    const key = recordedCallId(call.id);
+    if (extracted.kind === "valid") {
+      binding.inlineSpawnReturns.set(key, extracted.declaration);
+    } else if (extracted.kind === "invalid") {
+      binding.invalidInlineSpawnReturns.set(key, extracted.message);
+    }
+    // Gateway delegation tools advertise `return_label`, `return_schema`, and
+    // `no_return` in their own MCP input schemas, so keep the model's arguments
+    // intact in conversation history and sign `runtime_proof` over them.
+    return call;
+  });
+  return {
+    calls: changed ? nextCalls : calls,
+    changed,
+    strippedIds,
+  };
 }
 
 /**
@@ -6518,17 +8564,23 @@ function sameAuthorizedSpawn(params: {
   ) {
     return false;
   }
-  const authorizedKeys = Object.keys(params.pending.arguments)
+  const pendingArguments = withoutInlineSpawnReturnFields(
+    params.pending.arguments,
+  ) as Record<string, unknown>;
+  const actualArguments = withoutInlineSpawnReturnFields(
+    params.arguments,
+  ) as Record<string, unknown>;
+  const authorizedKeys = Object.keys(pendingArguments)
     .filter((key) => key !== promptField)
     .sort();
-  const actualKeys = Object.keys(params.arguments)
+  const actualKeys = Object.keys(actualArguments)
     .filter((key) => key !== promptField)
     .sort();
   if (authorizedKeys.join("\0") !== actualKeys.join("\0")) return false;
   return authorizedKeys.every(
     (key) =>
-      JSON.stringify(params.arguments[key]) ===
-      JSON.stringify(params.pending.arguments[key]),
+      JSON.stringify(actualArguments[key]) ===
+      JSON.stringify(pendingArguments[key]),
   );
 }
 
@@ -6595,8 +8647,7 @@ function outputTexts(value: unknown, depth = 0): string[] {
 /**
  * A spawn result reported to the runtime as a failed spawn, by its shape. Its
  * block types and status are logged only as known values, so no result text
- * reaches the log apart from a client error's bounded prefix, and none when
- * the organization encrypts content at rest.
+ * reaches the log apart from the bounded prefix `loggedBody` allows.
  */
 function logFailedSpawn(
   session: OpenAppaSession,
@@ -6608,6 +8659,7 @@ function logFailedSpawn(
   const text = resultText(result.content) ?? "";
   const status =
     asRecord(result.content)?.status ?? parseJsonObject(text)?.status;
+  const { bodyPrefix, bodyLength } = loggedBody(session, text);
   logger.info(
     {
       sessionId: session.session_id,
@@ -6624,20 +8676,32 @@ function logFailedSpawn(
       ...(status === undefined
         ? {}
         : { status: knownOrOther(KNOWN_SPAWN_STATUSES, status) }),
-      ...(result.isError && !contentEncrypted(session)
-        ? { clientError: text.slice(0, 500) }
-        : {}),
+      resultLength: bodyLength,
+      ...(bodyPrefix === undefined ? {} : { resultPrefix: bodyPrefix }),
     },
     "OpenAPPA reported a spawn result as a failed spawn",
   );
 }
 
-/** Whether this session's content is encrypted at rest, so none of it may reach a log. */
-function contentEncrypted(session: OpenAppaSession): boolean {
-  return (
+const LOGGED_BODY_PREFIX_CHARS = 500;
+
+/**
+ * A body's length and, unless its content is encrypted at rest, its first
+ * characters, for a diagnostic log.
+ */
+function loggedBody(
+  session: OpenAppaSession,
+  body: string,
+): { bodyLength: number; bodyPrefix?: string } {
+  const encrypted =
     Boolean(config.contentEncryption.secret) ||
-    openappaEncryptedChat(session.organization_id, session.session_id) !== null
-  );
+    openappaEncryptedChat(session.organization_id, session.session_id) !== null;
+  return {
+    bodyLength: body.length,
+    ...(encrypted
+      ? {}
+      : { bodyPrefix: body.slice(0, LOGGED_BODY_PREFIX_CHARS) }),
+  };
 }
 
 /**
@@ -6740,73 +8804,6 @@ function protectNamedChildren(params: {
   }
 }
 
-/**
- * OpenAPPA's return-shape dialect already treats `type: "object"` nodes as
- * closed by default and rejects the `additionalProperties` keyword. Strip
- * redundant `additionalProperties: false` on object nodes while leaving
- * `additionalProperties: true` or schema objects intact so open-object schemas
- * still fail validation.
- */
-function normalizeReturnSchemaNode(node: unknown): unknown {
-  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
-  const record = node as Record<string, unknown>;
-  let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (
-      key === "additionalProperties" &&
-      record.type === "object" &&
-      value === false
-    ) {
-      changed = true;
-      continue;
-    }
-    if (
-      key === "properties" &&
-      value &&
-      typeof value === "object" &&
-      !Array.isArray(value)
-    ) {
-      let propsChanged = false;
-      const nextProps: Record<string, unknown> = {};
-      for (const [propKey, propSchema] of Object.entries(
-        value as Record<string, unknown>,
-      )) {
-        const normalizedProp = normalizeReturnSchemaNode(propSchema);
-        if (normalizedProp !== propSchema) propsChanged = true;
-        nextProps[propKey] = normalizedProp;
-      }
-      if (propsChanged) {
-        changed = true;
-        next[key] = nextProps;
-        continue;
-      }
-    } else if (key === "items") {
-      const normalizedItems = normalizeReturnSchemaNode(value);
-      if (normalizedItems !== value) {
-        changed = true;
-        next[key] = normalizedItems;
-        continue;
-      }
-    }
-    next[key] = value;
-  }
-  return changed ? next : node;
-}
-
-function normalizeReturnSchemaValue(value: unknown): unknown {
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      const normalized = normalizeReturnSchemaNode(parsed);
-      return normalized === parsed ? value : JSON.stringify(normalized);
-    } catch {
-      return value;
-    }
-  }
-  return normalizeReturnSchemaNode(value);
-}
-
 /** Attaches execution metadata frame to remedy calls for receipt validation. */
 function stampControlExecution(
   call: LlmProxyToolCallsContext["toolCalls"][number],
@@ -6830,19 +8827,10 @@ function stampControlExecution(
     return call;
   const argumentRecord = argumentsValue as Record<string, unknown>;
   // Replace model-written transport fields, including old signed envelopes.
-  const rawClientArguments = withoutStampedArguments({
+  const clientArguments = withoutStampedArguments({
     tool: TOOL_EXECUTE_REMEDY_PLAN_SHORT_NAME,
     args: argumentRecord,
   });
-  const normalizedReturnSchema =
-    "return_schema" in rawClientArguments
-      ? normalizeReturnSchemaValue(rawClientArguments.return_schema)
-      : undefined;
-  const clientArguments =
-    normalizedReturnSchema !== undefined &&
-    normalizedReturnSchema !== rawClientArguments.return_schema
-      ? { ...rawClientArguments, return_schema: normalizedReturnSchema }
-      : rawClientArguments;
   const execution = {
     v: 1,
     kind: "appa_remedy",
@@ -6850,7 +8838,6 @@ function stampControlExecution(
     tool_name: call.name,
     ...(call.namespace ? { namespace: call.namespace } : {}),
     original_arguments:
-      clientArguments === rawClientArguments &&
       Object.keys(clientArguments).length === Object.keys(argumentRecord).length
         ? originalArguments
         : JSON.stringify(clientArguments),
@@ -7019,9 +9006,16 @@ async function canonicalizeHitlAskUserCall(params: {
         params.binding.adapter?.id === "opencode" ||
         params.binding.adapter?.id === "kilo" ||
         params.binding.adapter?.id === KIMI_CODE_CLIENT_ID;
+      const omitsClaudeOptionPreview =
+        params.binding.adapter?.id === "claude-desktop" ||
+        (params.binding.adapter?.id === "claude-code" &&
+          !claudeAskUserQuestionSupportsOptionPreview({
+            headers: params.binding.requestHeaders,
+            requestBody: params.binding.requestBody,
+          }));
       const askedQuestion = reviewInQuestion
         ? openCodeReviewQuestion(inspectable.card, inspectable.reviewText)
-        : params.binding.adapter?.id === "claude-desktop"
+        : omitsClaudeOptionPreview
           ? claudeDesktopReviewQuestion(inspectable.card)
           : undefined;
       return {
@@ -7160,6 +9154,7 @@ function nativeDelegationGuidance(waitDeclared: boolean): string {
   return [
     NATIVE_DELEGATION_GUIDANCE_MARKER,
     `A request for a native subagent is a direct function call with namespace collaboration and name spawn_agent.${wait}`,
+    'collaboration.spawn_agent defaults to deferred return mode (the subagent runs under its own limits, and if its answer would narrow this session\'s label, you receive an Accept/Discard choice before it enters this session); because its parameter schema is reserved by the model provider, declare any explicit return contract (return_mode: "as_spoken", label, return_schema, no_return: true, or return_mode: "deferred") by calling execute_remedy_plan without offer_id right before collaboration.spawn_agent.',
     "Do not run a nested Codex CLI as that subagent, and do not report a nested CLI result as a subagent result.",
     "An explicit user request to run a shell command stays a shell command. Do not rewrite it into spawn_agent.",
   ].join(" ");
@@ -7182,15 +9177,7 @@ function appendNativeDelegationGuidance(
       )
     : undefined;
   // Replacing an unchanged block would move it behind the guidance after it.
-  if (
-    current &&
-    requestCarriesInstruction({
-      request: context.request,
-      interactionType: context.interactionType,
-      text: current,
-    })
-  )
-    return;
+  if (current && responsesCarryGuidance(context.request.input, current)) return;
   if (Array.isArray(context.request.input)) {
     // Replace our marked guidance, including stale variants for removed tools.
     context.request.input = context.request.input.flatMap((item) => {
@@ -7325,8 +9312,8 @@ async function rememberNativeQuestions(
   binding: AppaPluginBinding,
   questions: readonly IssuedNativeQuestion[],
 ): Promise<void> {
-  await Promise.all(
-    questions.map((question) =>
+  await Promise.all([
+    ...questions.map((question) =>
       cacheManager.set(
         nativeQuestionCacheKey({
           session: binding.session,
@@ -7347,7 +9334,21 @@ async function rememberNativeQuestions(
         HITL_QUESTION_TTL_MS,
       ),
     ),
-  );
+    ...questions.flatMap((question) =>
+      question.source
+        ? [
+            cacheManager.set(
+              nativeQuestionSourceCacheKey({
+                session: binding.session,
+                id: question.id,
+              }),
+              question.source,
+              TimeInMs.Day,
+            ),
+          ]
+        : [],
+    ),
+  ]);
   // The review a question asks about must outlive the question: an answer
   // that still binds to its question is read against that review, and a
   // review gone by then would turn the answer into no ruling.
@@ -7492,6 +9493,14 @@ async function recordNativeHitlRulings(params: {
               reason: "stale_card",
             });
           break;
+        case "unreadable":
+          expiredOfferIds.push(...claim.offerIds);
+          await noteAnswerNotRecorded({
+            binding: params.binding,
+            offerIds: claim.offerIds,
+            reason: "answer_unreadable",
+          });
+          break;
       }
       continue;
     }
@@ -7577,12 +9586,17 @@ async function recordNativeHitlRulings(params: {
         }
         continue;
       }
+      // As with an expired review, nothing is sealed: the next remedy call
+      // stages the review again and the user is asked again.
+      expiredOfferIds.push(...claim.offerIds);
+      await noteAnswerNotRecorded({
+        binding: params.binding,
+        offerIds: claim.offerIds,
+        reason: "answer_unreadable",
+      });
+      continue;
     }
-    if (
-      isNativeNoAnswer(reading) ||
-      reading === "unrecognized" ||
-      reading === "none"
-    ) {
+    if (isNativeNoAnswer(reading) || reading === "none") {
       for (const offerId of claim.offerIds) {
         const review = await getHitlReview({
           session: params.binding.session,
@@ -7671,13 +9685,15 @@ type HitlReviewContinuation = {
 
 type InspectableHitlAnswerOutcome =
   | { kind: "ruling"; ruling: RecordedNativeHitlRuling }
-  | { kind: "continued"; continuation: HitlReviewContinuation };
+  | { kind: "continued"; continuation: HitlReviewContinuation }
+  /** Read as no answer: the review stays open and is staged again. */
+  | { kind: "unreadable" };
 
 /**
  * Reads the answer to a card that offered Inspect. Allow and Deny record the
  * ruling; Inspect asks for the complete review as conversation text. A known
- * no-answer seals the review; an unreadable answer fails closed without the
- * form. A stale answer — a card superseded before its inspection text was
+ * no-answer seals the review; an unreadable answer records nothing and the
+ * review is staged again. A stale answer — a card superseded before its inspection text was
  * delivered, a forged marker — changes nothing.
  */
 async function recordInspectableHitlAnswer(params: {
@@ -7787,15 +9803,13 @@ async function recordInspectableHitlAnswer(params: {
     // A label this card never offered is no answer at all.
     return { kind: "ruling", ruling: await sealInspectableClosure(params) };
   }
-  // An answer the adapter cannot read closes the review without a ruling:
-  // the gateway form would show the whole question again, and a form
-  // approval must not skip the inspection the reviewer requested.
+  // An answer the adapter cannot read is no ruling. It is not taken to the
+  // gateway form either: a form approval must not skip the inspection the
+  // reviewer requested.
+  if (reading === "unrecognized") return { kind: "unreadable" };
   return {
     kind: "ruling",
-    ruling: await sealInspectableClosure({
-      ...params,
-      ...(reading === "unrecognized" ? {} : { closure: reading }),
-    }),
+    ruling: await sealInspectableClosure({ ...params, closure: reading }),
   };
 }
 
@@ -7934,6 +9948,12 @@ function nativeQuestionCacheKey(
   return `${prefix}-${scope}`;
 }
 
+function nativeQuestionSourceCacheKey(
+  params: Parameters<typeof nativeQuestionCacheKey>[0],
+): AllowedCacheKey {
+  return nativeQuestionCacheKey(params, CacheKey.OpenAppaNativeQuestionSource);
+}
+
 function ordinaryQuestionCacheKey(
   params: Parameters<typeof nativeQuestionCacheKey>[0],
 ): AllowedCacheKey {
@@ -8061,14 +10081,19 @@ async function renewContinuationLease(
 /**
  * Whether a result answers this request's declared remedy call: the same tool
  * in the same namespace, as the request's identity resolves it. A request that
- * declares no tools has only the control call its history restored.
+ * declares no tools has only the control calls its history restored, each
+ * bound to its call id by its receipt.
  */
 function isOwnControlResult(
   binding: AppaPluginBinding,
-  result: { name: string; namespace?: string },
+  result: { id: string; name: string; namespace?: string },
 ): boolean {
   if (!binding.request.tools)
-    return result.name === binding.request.historicalControlToolName;
+    return (
+      binding.request.historicalControl?.callIds.has(
+        recordedCallId(result.id),
+      ) === true
+    );
   const namespace =
     result.namespace ?? binding.request.tools.namespaces?.get(result.name);
   return isSpecialToolMember(
@@ -8082,13 +10107,7 @@ async function pendingReviewResult(
   binding: AppaPluginBinding,
   result: LlmProxyToolResultsContext["toolResults"][number],
 ): Promise<string | undefined> {
-  const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    result.isError ||
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return undefined;
+  if (result.isError || !isOwnControlResult(binding, result)) return undefined;
   const status = reviewResultStatus(result.content, 0);
   if (!status) return undefined;
   const { offerId, outcome } = status;
@@ -8492,7 +10511,7 @@ function unreadNativeAnswerGuidance(offerIds: readonly string[]): string {
 
 function expiredNativeQuestionGuidance(offerIds: readonly string[]): string {
   return [
-    "The last approval question was answered after its OpenAPPA review expired, so the platform recorded no ruling and the call stays blocked.",
+    "The platform could not record the answer to the last approval question, so there is no ruling and the call stays blocked.",
     "Call execute_remedy_plan again with the plan shown earlier in the conversation; the platform then asks the user again.",
     "Retry the blocked call only after execute_remedy_plan reports that the plan is authorized.",
     `Offer IDs: ${JSON.stringify(offerIds)}.`,
@@ -8683,21 +10702,44 @@ function requestCarriesContract(params: {
   contract: string;
 }): boolean {
   const { request, family, contract } = params;
+  if (!isRecord(request)) return false;
   switch (family) {
     case "openai:chatCompletions":
       return (
-        isRecord(request) &&
         Array.isArray(request.messages) &&
         leadingSystemCarries(request.messages, contract)
       );
     case "openai:responses":
+      return responsesCarryGuidance(request.input, contract);
     case "anthropic:messages":
-      return requestCarriesInstruction({
-        request,
-        interactionType: family,
-        text: contract,
-      });
+      return Array.isArray(request.system)
+        ? request.system.some(
+            (block) =>
+              isRecord(block) &&
+              block.type === "text" &&
+              block.text === contract,
+          )
+        : typeof request.system === "string" &&
+            request.system.includes(contract);
   }
+}
+
+function responsesCarryGuidance(input: unknown, text: string): boolean {
+  return (
+    Array.isArray(input) &&
+    input.some(
+      (item) =>
+        isRecord(item) &&
+        item.role === "developer" &&
+        Array.isArray(item.content) &&
+        item.content.some(
+          (block) =>
+            isRecord(block) &&
+            block.type === "input_text" &&
+            block.text === text,
+        ),
+    )
+  );
 }
 
 type NativeAppaGuidanceWire =
@@ -8725,49 +10767,6 @@ function nativeAppaGuidanceWire(
     return "chatCompletions:noDeveloper";
   }
   return appaWireFamily(interactionType);
-}
-
-function requestCarriesInstruction(params: {
-  request: unknown;
-  interactionType: string;
-  text: string;
-}): boolean {
-  const { request, text } = params;
-  const wire = nativeAppaGuidanceWire(params.interactionType);
-  if (!wire || !isRecord(request)) return false;
-  if (wire === "openai:responses") {
-    return (
-      Array.isArray(request.input) &&
-      request.input.some(
-        (item) =>
-          isRecord(item) &&
-          item.role === "developer" &&
-          Array.isArray(item.content) &&
-          item.content.some(
-            (block) =>
-              isRecord(block) &&
-              block.type === "input_text" &&
-              block.text === text,
-          ),
-      )
-    );
-  }
-  if (wire === "anthropic:messages") {
-    if (Array.isArray(request.system)) {
-      return request.system.some(
-        (block) =>
-          isRecord(block) && block.type === "text" && block.text === text,
-      );
-    }
-    return typeof request.system === "string" && request.system.includes(text);
-  }
-  if (wire === "chatCompletions:noDeveloper") {
-    return (
-      Array.isArray(request.messages) &&
-      leadingSystemCarries(request.messages, text)
-    );
-  }
-  return false;
 }
 
 /**
@@ -8809,16 +10808,8 @@ function insertRequestGuidance(params: {
     appendQuestionContinuation({ ...params, scope: "request" });
     return;
   }
-  if (
-    requestCarriesInstruction({
-      request,
-      interactionType: params.interactionType,
-      text: guidance,
-    })
-  ) {
-    return;
-  }
   const input = request.input;
+  if (responsesCarryGuidance(input, guidance)) return;
   const conversationStart = input.findIndex(
     (item) =>
       !(
@@ -8875,20 +10866,7 @@ function appendQuestionContinuation(params: {
       input = [];
       params.request.input = input;
     }
-    if (
-      !input.some(
-        (item) =>
-          isRecord(item) &&
-          item.role === "developer" &&
-          Array.isArray(item.content) &&
-          item.content.some(
-            (block) =>
-              isRecord(block) &&
-              block.type === "input_text" &&
-              block.text === guidance,
-          ),
-      )
-    ) {
+    if (!responsesCarryGuidance(input, guidance)) {
       input.push({
         type: "message",
         role: "developer",
@@ -8934,21 +10912,23 @@ function appendQuestionContinuation(params: {
       appendTurnGuidance(params.request, guidance);
       return;
     }
-    if (Array.isArray(params.request.system)) {
-      if (
-        !params.request.system.some(
-          (block) =>
-            isRecord(block) && block.type === "text" && block.text === guidance,
-        )
-      ) {
-        params.request.system.push({
-          type: "text",
-          text: guidance,
-        });
-      }
+    if (
+      requestCarriesContract({
+        request: params.request,
+        family: wire,
+        contract: guidance,
+      })
+    )
       return;
+    const { system } = params.request;
+    if (Array.isArray(system)) {
+      system.push({ type: "text", text: guidance });
+    } else {
+      params.request.system =
+        typeof system === "string" && system.length > 0
+          ? `${system}\n\n${guidance}`
+          : guidance;
     }
-    appendInstruction(params.request, "system", guidance);
   }
 }
 
@@ -9048,21 +11028,6 @@ function requireCodexToolCall(params: {
   params.context.request.parallel_tool_calls = false;
 }
 
-function appendInstruction(
-  request: Record<string, unknown>,
-  key: "instructions" | "system",
-  guidance: string,
-): void {
-  const instructions = request[key];
-  if (typeof instructions === "string" && instructions.includes(guidance)) {
-    return;
-  }
-  request[key] =
-    typeof instructions === "string" && instructions.length > 0
-      ? `${instructions}\n\n${guidance}`
-      : guidance;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -9100,11 +11065,10 @@ function trajectoryStamper(
     ) => LlmProxyToolCallsContext["toolCalls"][number])
   | undefined {
   const { session, stampSessionId } = binding;
-  const callerId = session.caller_id;
-  const secret = config.openappa.offerSigningSecret;
+  // An unsigned deployment runs without OpenAPPA's wire identities.
   if (
-    !callerId ||
-    secret.length === 0 ||
+    !session.caller_id ||
+    config.openappa.offerSigningSecret.length === 0 ||
     !appaWireFamily(context.interactionType) ||
     !stampSessionId ||
     shortensToolCallIds(context)
@@ -9117,9 +11081,6 @@ function trajectoryStamper(
       // such as the signed native-question ID used to claim a HITL answer.
       callId: call.wireId ?? call.id,
       sessionId: stampSessionId,
-      organizationId: session.organization_id,
-      callerId,
-      secret,
     });
     // A client that cuts longer IDs would send back one the proxy cannot match.
     return limit !== undefined && wireId.length > limit

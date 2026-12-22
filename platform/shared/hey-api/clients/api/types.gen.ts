@@ -127859,6 +127859,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 organizationId: string;
                 sessionId: string | null;
                 callerId: string | null;
+                agentId: string | null;
                 createdAt: string;
                 startedAt: string;
                 durationMs: number;
@@ -128137,6 +128138,7 @@ export type GetOpenappaExternalConsultsResponses = {
             organizationId: string;
             sessionId: string | null;
             callerId: string | null;
+            agentId: string | null;
             createdAt: string;
             startedAt: string;
             durationMs: number;
@@ -128253,6 +128255,7 @@ export type GetOpenappaExternalConsultResponses = {
             organizationId: string;
             sessionId: string | null;
             callerId: string | null;
+            agentId: string | null;
             createdAt: string;
             startedAt: string;
             durationMs: number;

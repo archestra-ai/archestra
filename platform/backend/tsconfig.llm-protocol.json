@@ -14,6 +14,7 @@
     "src/knowledge-base/embedding-clients/voyage-models.ts",
     "src/knowledge-base/connectors/pdf-utils.ts",
 
+    "src/archestra-mcp-server/ask-user-schema.ts",
     "src/archestra-mcp-server/run-tool-target.ts",
     "src/archestra-mcp-server/search-text.ts",
     "src/archestra-mcp-server/tool-attestation.ts",

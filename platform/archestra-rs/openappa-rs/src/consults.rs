@@ -44,12 +44,13 @@ impl ConsultBuffer {
 
     /// The consults this dispatch made so far that gave no answer, as the host's logs
     /// name them: which external, in which role, failed how.
-    pub(crate) fn unobtained(&self) -> Vec<Value> {
+    pub(crate) fn unobtained(&self, call_id: Option<&str>) -> Vec<Value> {
         self.buffered
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .records
             .iter()
+            .filter(|record| call_id.is_none() || record.context.call_id.as_deref() == call_id)
             .filter_map(|record| match record.outcome {
                 ExternalOutcome::Answered => None,
                 ExternalOutcome::NoAnswer(class) => Some(json!({
@@ -71,6 +72,8 @@ pub(crate) struct Attribution {
     pub organization_id: String,
     pub session_id: String,
     pub caller_id: Option<String>,
+    /// The host's agent the dispatch came through, when the host named one.
+    pub agent_id: Option<String>,
     /// The host's Log Content mode is Metadata only for this dispatch.
     pub withhold_content: bool,
 }
@@ -141,11 +144,15 @@ fn insert(
             .transpose()
             .map_err(PostgresError::from)?;
     }
+    // The column is a UUID: a value that is not one would cost the whole batch.
+    let agent_id = attribution
+        .agent_id
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok());
     pg.with_client(move |client| {
         client
             .execute(
-                "INSERT INTO openappa_external_consults (id, organization_id, session_id, caller_id, started_at, duration_ms, role, external_name, backend, request, outcome, answer, raw_response, http_status, diagnostics, diagnostics_truncated, root, trajectory, call_id, offer_id, call_digest) \
-                 SELECT c.id::uuid, $2::text, $3::text, $4::text, c.started_at, c.duration_ms, c.role, c.external_name, c.backend, c.request, c.outcome, c.answer, c.raw_response, c.http_status, c.diagnostics, c.diagnostics_truncated, c.root, c.trajectory, c.call_id, c.offer_id, c.call_digest \
+                "INSERT INTO openappa_external_consults (id, organization_id, session_id, caller_id, agent_id, started_at, duration_ms, role, external_name, backend, request, outcome, answer, raw_response, http_status, diagnostics, diagnostics_truncated, root, trajectory, call_id, offer_id, call_digest) \
+                 SELECT c.id::uuid, $2::text, $3::text, $4::text, $22::text::uuid, c.started_at, c.duration_ms, c.role, c.external_name, c.backend, c.request, c.outcome, c.answer, c.raw_response, c.http_status, c.diagnostics, c.diagnostics_truncated, c.root, c.trajectory, c.call_id, c.offer_id, c.call_digest \
                  FROM UNNEST($1::text[], $5::timestamptz[], $6::int8[], $7::text[], $8::text[], $9::text[], $10::jsonb[], $11::text[], $12::jsonb[], $13::bytea[], $14::int4[], $15::bytea[], $16::bool[], $17::text[], $18::text[], $19::text[], $20::text[], $21::text[]) \
                  AS c(id, started_at, duration_ms, role, external_name, backend, request, outcome, answer, raw_response, http_status, diagnostics, diagnostics_truncated, root, trajectory, call_id, offer_id, call_digest)",
                 &[
@@ -170,6 +177,7 @@ fn insert(
                     &columns.call_id,
                     &columns.offer_id,
                     &columns.call_digest,
+                    &agent_id,
                 ],
             )
             .map(drop)
@@ -341,6 +349,7 @@ fn outcome_name(outcome: ExternalOutcome) -> &'static str {
             NoAnswerClass::Unreachable => "unreachable",
             NoAnswerClass::Dismissed => "dismissed",
             NoAnswerClass::NonSuccess { .. } => "non_success",
+            NoAnswerClass::Refused { .. } => "refused",
             NoAnswerClass::Timeout => "timeout",
             NoAnswerClass::Saturated => "saturated",
             NoAnswerClass::Transport => "transport",
@@ -419,7 +428,7 @@ mod tests {
             ..record()
         });
         assert_eq!(
-            json!(buffer.unobtained()),
+            json!(buffer.unobtained(None)),
             json!([
                 { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
                 { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
@@ -471,6 +480,9 @@ mod tests {
             NoAnswerClass::Unreachable,
             NoAnswerClass::Dismissed,
             NoAnswerClass::NonSuccess { status: 503 },
+            NoAnswerClass::Refused {
+                retry: appa_runtime_api::RetryHint::Later,
+            },
             NoAnswerClass::Timeout,
             NoAnswerClass::Saturated,
             NoAnswerClass::Transport,
@@ -494,6 +506,7 @@ mod tests {
             organization_id: "organization".into(),
             session_id: "session".into(),
             caller_id: None,
+            agent_id: None,
             withhold_content,
         }
     }

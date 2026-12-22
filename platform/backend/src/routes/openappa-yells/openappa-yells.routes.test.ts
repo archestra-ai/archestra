@@ -197,9 +197,6 @@ describe("OpenAPPA yells", () => {
       const stamped = stampToolCallId({
         callId: "toolu_1",
         sessionId: "run-1",
-        organizationId,
-        callerId: `user:${user.id}`,
-        secret: "stamp-secret",
       });
       const call = await McpToolCallModel.create({
         agentId: agent.id,

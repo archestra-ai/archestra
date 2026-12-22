@@ -612,8 +612,9 @@ delta = {}
 name = "host/archestra/${CURSOR_WEB_SETUP_POLICY_TOOL}"
 delta = {}
 
-# Starting a subagent opens a child trajectory under this deployment's context
-# control; what each subagent hands back is checked when it returns.
+# Starting a subagent or fan-out workflow/swarm opens child trajectories under
+# this deployment's context control; what each subagent hands back is checked
+# when it returns.
 ${formatHostClientSubagentToolRules()}
 
 # OpenCode, Kilo Code, Codex, Copilot CLI, Grok, Pi and Claude Desktop Code

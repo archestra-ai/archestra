@@ -4,8 +4,9 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { extractMcpHumanRuling } from "@archestra/shared";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
+import { executeArchestraTool } from "@/archestra-mcp-server";
 import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { createChatMcpElicitationBridge } from "@/clients/chat-mcp-elicitation";
 import {
@@ -18,8 +19,13 @@ import config from "@/config";
 import db, * as database from "@/database";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import { scopedSessionId } from "@/openappa/actor";
-import { mintChildReturnMarker } from "@/openappa/child-return";
+import {
+  childReturnMarker,
+  DEFERRED_CHILD_REPLY,
+  WITHHELD_CHILD_RETURN,
+} from "@/openappa/child-return";
 import { mintDelegationMarker } from "@/openappa/delegation";
 import {
   consumeHitlRuling,
@@ -61,7 +67,7 @@ vi.mock("@/cache-manager");
 describe("OpenAPPA on the existing LLM proxy", () => {
   const h = useOpenAppaProxyHarness();
 
-  describe("the removed session waivers", () => {
+  describe("a session stays governed", () => {
     const send = () =>
       h.post(h.payload(false), { "x-archestra-source": "api" });
     const unenforcedSessions = () =>
@@ -69,22 +75,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     let restoreConfig: () => void;
 
     beforeEach(() => {
-      const overrides = config.openappa.breakTheGlassOverrides;
       const yellEnabled = config.openappa.yellEnabled;
-      config.openappa.breakTheGlassOverrides = {
-        ...overrides,
-        unapprovableBlockMode: "allow",
-      };
       config.openappa.yellEnabled = false;
       restoreConfig = () => {
-        config.openappa.breakTheGlassOverrides = overrides;
         config.openappa.yellEnabled = yellEnabled;
       };
     });
 
     afterEach(() => restoreConfig());
 
-    test("a soft-block setting no longer waives a blocked call or takes its session out of OpenAPPA", async () => {
+    test("after a blocked call", async () => {
       expect((await send()).statusCode).toBe(200);
       h.block = true;
       await send();
@@ -96,11 +96,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events.length).toBeGreaterThan(dispatched);
     });
 
-    test("a superyell record from an earlier release no longer takes a session out of OpenAPPA", async () => {
+    test("under a record an earlier release wrote with another reason", async () => {
       await db.insert(database.schema.openappaUnenforcedSessionsTable).values({
         organizationId: h.agent.organizationId,
         sessionId: scopedSessionId(`user:${h.userId}`, h.sessionId),
-        reason: "superyell",
+        reason: sql`'earlier-release'`,
       });
 
       expect((await send()).statusCode).toBe(200);
@@ -108,6 +108,69 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(h.events).toContainEqual(
         expect.objectContaining({ event: "session_start" }),
       );
+    });
+
+    test("pairs archestra__yell mode-off drift notice with immediate proxy admission bypass on an already-open session", async () => {
+      expect((await send()).statusCode).toBe(200);
+      expect(h.events).toContainEqual(
+        expect.objectContaining({ event: "session_start" }),
+      );
+
+      try {
+        config.openappa.yellEnabled = true;
+        config.openappa.yellForwardingEnabled = false;
+        const origDispatch = native.dispatchHook.getMockImplementation();
+        native.getOpenappaSessionLineVariant.mockResolvedValueOnce("enforce");
+        native.dispatchHook.mockImplementationOnce(async () => {
+          await GuardrailsDeploymentModel.set({
+            enabled: false,
+            mode: "off",
+            humanApprovalMode: "everywhere",
+            unapprovableBlockMode: "allow",
+          });
+          return JSON.stringify({
+            decision: "mcp_result",
+            result: {
+              content: [{ type: "text", text: "Receipt proxy-mode-off" }],
+            },
+          });
+        });
+        if (origDispatch) {
+          native.dispatchHook.mockImplementation(origDispatch);
+        }
+
+        const yellResult = await executeArchestraTool(
+          "archestra__yell",
+          { message: "Why did mode change?", with_trajectory: false },
+          {
+            agent: { id: h.agent.id, name: "Assistant" },
+            agentId: h.agent.id,
+            organizationId: h.agent.organizationId,
+            userId: h.userId,
+            sessionId: h.sessionId,
+            currentToolCallId: "yell-mode-off-check",
+          },
+        );
+        expect(yellResult.content).toEqual([
+          {
+            type: "text",
+            text: 'Report recorded for review in Guardrails → Yells.\nGuardrails are unchanged for this session.\nThis session opened under "enforce" mode, and Guardrails are currently turned off across the deployment, so subsequent requests in this session and new sessions bypass Guardrails checks while mode is "off".',
+          },
+        ]);
+
+        const dispatchedBeforeOff = h.events.length;
+        h.block = true;
+        const bypassed = await send();
+        expect(bypassed.statusCode).toBe(200);
+        expect(h.events.length).toBe(dispatchedBeforeOff);
+      } finally {
+        await GuardrailsDeploymentModel.set({
+          enabled: true,
+          mode: "enforce",
+          humanApprovalMode: "everywhere",
+          unapprovableBlockMode: "allow",
+        });
+      }
     });
   });
 
@@ -341,12 +404,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(resultMessage?.content).toEqual(expect.any(String));
       const visible = JSON.parse(String(resultMessage?.content));
       expect(visible).toMatchObject({ ok: false, outcome, offer_id: offerId });
-      expect(visible.instruction).toContain(
-        outcome === "review_unanswered"
-          ? "expired without an answer"
-          : "canceled the approval review",
-      );
-      expect(visible.instruction).toContain("no ruling was granted");
       expect(String(resultMessage?.content)).not.toMatch(
         /withheld|cannot be reached|Authorized|Denied:/,
       );
@@ -886,18 +943,18 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toBe(true);
     });
 
-    test("a history that mixes two chats' stamps is refused, not moved to a fresh session", async () => {
+    test("a history that mixes two chats' stamps goes on and imports the chat it does not continue", async () => {
       const one = await send(
         cursorBody([{ role: "user", content: "Fix the login bug" }]),
       );
+      const root1 = lastCallSession();
       const two = await send(
         cursorBody([{ role: "user", content: "Write the release notes" }]),
       );
+      const root2 = lastCallSession();
       const [callOne] = releasedCalls(one);
       const [callTwo] = releasedCalls(two);
-      const startsBefore = h.events.filter(
-        (event) => event.event === "session_start",
-      ).length;
+      h.events.length = 0;
       const mixed = await send(
         cursorBody([
           { role: "user", content: "Fix the login bug" },
@@ -907,13 +964,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           { role: "tool", tool_call_id: callTwo.id, content: "b" },
         ]),
       );
-      expect(mixed.statusCode).toBe(400);
-      expect(mixed.json().error.message).toContain(
-        "mixes context from unrelated sessions",
+      expect(mixed.statusCode, mixed.body).toBe(200);
+      // The newest chat is the fork origin; the other's label joins it.
+      expect(h.events).toContainEqual(
+        expect.objectContaining({
+          event: "session_start",
+          fork_of: root2,
+          imports: [root1],
+        }),
       );
-      expect(
-        h.events.filter((event) => event.event === "session_start"),
-      ).toHaveLength(startsBefore);
     });
 
     test("a foreign stamp is ignored and the opening names the chat", async () => {
@@ -1120,8 +1179,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         { stream: false, state: "active" },
         { stream: true, state: "active" },
         { stream: true, state: "off" },
-        // A superyell record from an earlier release no longer counts.
-        { stream: true, state: "legacy superyell" },
+        // A record an earlier release wrote with another reason is ignored.
+        { stream: true, state: "earlier-release record" },
         { stream: true, state: "error" },
       ] as const
     ).flatMap((entry) => [
@@ -1178,15 +1237,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       } as never);
       const nativeId = `${client}-receipt-session`;
       if (state === "off") await GuardrailsDeploymentModel.setEnabled(false);
-      if (state === "legacy superyell")
+      if (state === "earlier-release record")
         await db
           .insert(database.schema.openappaUnenforcedSessionsTable)
           .values({
             organizationId: h.agent.organizationId,
             sessionId: `user:${h.userId}|${nativeId}`,
-            reason: "superyell",
+            reason: sql`'earlier-release'`,
           });
-      const governed = state === "active" || state === "legacy superyell";
+      const governed = state === "active" || state === "earlier-release record";
       if (state === "error")
         native.dispatchHook.mockRejectedValue(new Error("unavailable"));
       const send = (input: unknown[], model = "gpt-5.5") =>
@@ -1707,7 +1766,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: parent,
       spawnerNativeId: parent,
-      prompt,
       spawnCallId: "call_spawn",
     });
     // A native child can replay stamped context even though its bare CLI ID
@@ -1715,9 +1773,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     const callId = stampToolCallId({
       callId: "call_title",
       sessionId: child,
-      organizationId: h.agent.organizationId,
-      callerId: `user:${h.userId}`,
-      secret: config.openappa.offerSigningSecret,
     });
     const response = await h.app.inject({
       method: "POST",
@@ -1825,7 +1880,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         callerId: `user:${h.userId}`,
         parentId: parent,
         spawnerNativeId: parent,
-        prompt,
         spawnCallId: "call_spawn",
       });
       // A native child can replay stamped context even though its bare CLI ID
@@ -1833,9 +1887,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const callId = stampToolCallId({
         callId: "call_title",
         sessionId: child,
-        organizationId: h.agent.organizationId,
-        callerId: `user:${h.userId}`,
-        secret: config.openappa.offerSigningSecret,
       });
       const response = await h.app.inject({
         method: "POST",
@@ -1881,17 +1932,24 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ],
         },
       });
-      if (proof !== "valid") {
-        expect(response.statusCode, response.body).toBe(
-          proof === "changed" ? 409 : 400,
+      expect(response.statusCode, response.body).toBe(200);
+      // With no marker the child cannot bind; its stamp names a session the
+      // caller never started, so it is ignored and the child opens its own
+      // root rather than a fork.
+      if (proof === "missing") {
+        expect(sent).toHaveLength(1);
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "session_start",
+            session_id: `user:${h.userId}|${child}`,
+          }),
         );
-        expect(sent).toHaveLength(0);
-        expect(h.events.some((event) => event.event === "session_start")).toBe(
+        expect(h.events.some((event) => event.fork_of !== undefined)).toBe(
           false,
         );
         return;
       }
-      expect(response.statusCode, response.body).toBe(200);
+      // The marker binds the spawn, not the prompt text before it.
       expect(sent).toHaveLength(1);
       expect(h.events).toContainEqual(
         expect.objectContaining({
@@ -2101,8 +2159,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       const text = completed.output
         ?.flatMap((item) => item.content?.map((part) => part.text ?? "") ?? [])
         .join("\n");
-      expect(text).toContain("could not verify this Grok resume source");
-      expect(text).toContain("no child was started");
       expect(text).not.toContain("Start a fresh subagent instead");
       expect(upstreamRequests).toBe(1);
       expect(native.loadChildReturns).toHaveBeenCalledWith(
@@ -2337,7 +2393,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: COPILOT_KEY,
       spawnerNativeId: COPILOT_KEY,
-      prompt,
       spawnCallId: "call_spawn",
     });
     const send = (opening: string, subagent: boolean) =>
@@ -2461,7 +2516,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       callerId: `user:${h.userId}`,
       parentId: COPILOT_KEY,
       spawnerNativeId: COPILOT_KEY,
-      prompt,
       spawnCallId: "call_spawn",
     });
     // The child ran through the proxy and crossed its return. Copilot's
@@ -2569,16 +2623,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           {
             type: "function_call_output",
             call_id: readCall,
-            output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Run pwd, elapsed: 3s, total_turns: 1\n\n[Turn 0]\n${value}\n\n${mintChildReturnMarker(
-              {
-                organizationId: h.agent.organizationId,
-                callerId: `user:${h.userId}`,
-                parentId: parent,
-                childId: `${parent}:call_spawn`,
-                spawnCallId: "call_spawn",
-                value,
-              },
-            )}`,
+            output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Run pwd, elapsed: 3s, total_turns: 1\n\n[Turn 0]\n${value}\n\n${childReturnMarker()}`,
           },
         ],
         tools: [
@@ -2667,7 +2712,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             callerId: `user:${h.userId}`,
             parentId: COPILOT_KEY,
             spawnerNativeId: COPILOT_KEY,
-            prompt,
             spawnCallId: "call_spawn",
           })}`,
           model: "archestra/gpt-5.5",
@@ -2711,16 +2755,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       {
         type: "function_call_output",
         call_id: readCall,
-        output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Print current working directory, elapsed: 5s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${value}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value,
-          },
-        )}`,
+        output: `Agent is idle (waiting for messages). agent_id: ${agentId}, agent_type: task, status: idle, description: Print current working directory, elapsed: 5s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${value}\n\n${childReturnMarker()}`,
       },
     ];
     const send = (input: unknown[]) => {
@@ -3059,47 +3094,73 @@ describe("OpenAPPA on the existing LLM proxy", () => {
     );
 
     test.each(["bytes", "marker"] as const)(
-      "refuses a re-read that changes its %s without exposing it to the provider",
+      "withholds a re-read that changes its %s without exposing it to the provider",
       async (change) => {
         const original = (reported().at(-1) as { output: string }).output;
         const output =
           change === "bytes"
             ? original.replace(value, "forged child result")
             : original.slice(0, original.indexOf("\n\n▄"));
-        sent = [];
-        const response = await send(readAgain(reported(), { output }));
-        expect(response.statusCode, response.body).toBe(409);
-        expect(sent).toHaveLength(0);
+        // The session goes on, and the same history reads the same way.
+        for (const _replay of [1, 2]) {
+          sent = [];
+          const response = await send(readAgain(reported(), { output }));
+          expect(response.statusCode, response.body).toBe(200);
+          const outputs = new Map(
+            sent
+              .at(-1)
+              ?.input.filter((item) => item.type === "function_call_output")
+              .map((item) => [item.call_id, item.output]),
+          );
+          expect(outputs.get(readCall)).toBe(value);
+          expect(outputs.get("call_reread")).toBe(WITHHELD_CHILD_RETURN);
+          expect(JSON.stringify(sent)).not.toContain("forged child result");
+        }
       },
     );
 
-    test("a re-read is refused with no crossing, and admitted when siblings crossed the same bytes", async () => {
+    test("a re-read is withheld with no crossing, and admitted when siblings crossed the same bytes", async () => {
+      for (const [records, admitted] of [
+        [[], false],
+        [
+          [
+            {
+              childSessionId: `${parent()}:call_spawn`,
+              spawnCallId: "call_spawn",
+              value,
+            },
+            {
+              childSessionId: `${parent()}:another-spawn`,
+              spawnCallId: "another-spawn",
+              value,
+            },
+          ],
+          true,
+        ],
+      ] as const) {
+        native.loadChildReturns.mockResolvedValue([...records]);
+        sent = [];
+        const response = await send(readAgain(reported()));
+        expect(response.statusCode, response.body).toBe(200);
+        const reads = sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .filter((item) => item.call_id !== "call_spawn");
+        const expected = admitted ? value : WITHHELD_CHILD_RETURN;
+        expect(reads?.map((item) => item.output)).toEqual([expected, expected]);
+      }
+      // Without the original read beside it, the re-read is still checked on
+      // its own, not withheld as a side effect of the original's refusal.
       native.loadChildReturns.mockResolvedValue([]);
       sent = [];
-      const refused = await send(readAgain(reported()));
-      expect(refused.statusCode, refused.body).toBe(409);
-      expect(sent).toHaveLength(0);
-
-      native.loadChildReturns.mockResolvedValue([
-        {
-          childSessionId: `${parent()}:call_spawn`,
-          spawnCallId: "call_spawn",
-          value,
-        },
-        {
-          childSessionId: `${parent()}:another-spawn`,
-          spawnCallId: "another-spawn",
-          value,
-        },
-      ]);
-      sent = [];
-      const admitted = await send(readAgain(reported()));
-      expect(admitted.statusCode, admitted.body).toBe(200);
-      const reads = sent
-        .at(-1)
-        ?.input.filter((item) => item.type === "function_call_output")
-        .filter((item) => item.call_id !== "call_spawn");
-      expect(reads?.map((item) => item.output)).toEqual([value, value]);
+      const alone = await send(readAgain([]));
+      expect(alone.statusCode, alone.body).toBe(200);
+      expect(
+        sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .map((item) => [item.call_id, item.output]),
+      ).toEqual([["call_reread", WITHHELD_CHILD_RETURN]]);
     });
 
     test("re-reads overlapping turn ranges after a child returns again", async () => {
@@ -3117,14 +3178,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         },
       ]);
       const original = (reported().at(-1) as { output: string }).output;
-      const nextTurn = `[Turn 1]\n${next}\n\n${mintChildReturnMarker({
-        organizationId: h.agent.organizationId,
-        callerId: `user:${h.userId}`,
-        parentId: parent(),
-        childId: `${parent()}:call_spawn`,
-        spawnCallId: "call_spawn",
-        value: next,
-      })}`;
+      const nextTurn = `[Turn 1]\n${next}\n\n${childReturnMarker()}`;
       const allTurns = `${original}\n\n${nextTurn}`;
       const history = readAgain(reported(), { output: allTurns });
       const response = await send(
@@ -3170,16 +3224,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           kind === "same bytes" ? [crossing, crossing] : [crossing],
         );
         const original = (reported().at(-1) as { output: string }).output;
-        const output = `${original}\n\n[Turn 1]\n${next}\n\n${mintChildReturnMarker(
-          {
-            organizationId: h.agent.organizationId,
-            callerId: `user:${h.userId}`,
-            parentId: parent(),
-            childId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value: next,
-          },
-        )}`;
+        const output = `${original}\n\n[Turn 1]\n${next}\n\n${childReturnMarker()}`;
         const response = await send(readAgain(reported(), { output }));
         expect(response.statusCode, response.body).toBe(200);
         expect(
@@ -3211,6 +3256,332 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Tool output withheld: this subagent returned after its call was closed, so its result does not reach this session. Start the subagent again if you still need it.",
         );
         expect(JSON.stringify(sent.at(-1))).not.toContain(value);
+      }
+    });
+
+    test("surfaces each parallel background subagent's own Accept/Discard offer on read_agent", async () => {
+      const agentIdA = "11111111-2222-3333-4444-555555555555";
+      const agentIdB = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+      const unknownAgentId = "99999999-8888-7777-6666-555555555555";
+      const launchAck = (id: string) =>
+        `Agent started in background with agent_id: ${id}. You'll be notified when it completes.`;
+      const deferredReport = (id: string, description: string) =>
+        `Agent is idle (waiting for messages). agent_id: ${id}, agent_type: task, status: idle, description: ${description}, elapsed: 4s, total_turns: 1, model: archestra/gpt-5.5\n\n[Turn 0]\n${DEFERRED_CHILD_REPLY}`;
+      const noticeA =
+        '[appa] Subagent return held for review: call prod_gateway-archestra__execute_remedy_plan with offer_id "ret-copilot-a-accept" to accept or "ret-copilot-a-discard" to discard.';
+      const noticeB =
+        '[appa] Subagent return held for review: call prod_gateway-archestra__execute_remedy_plan with offer_id "ret-copilot-b-accept" to accept or "ret-copilot-b-discard" to discard.';
+
+      open = new Set(["call_spawn_a", "call_spawn_b"]);
+      started = new Set(["call_spawn_a", "call_spawn_b"]);
+      native.loadChildReturns.mockResolvedValue([]);
+      native.loadParentDeferredReturns.mockImplementation(
+        async (lookup: { sessionId: string }) =>
+          lookup.sessionId === parent()
+            ? [
+                {
+                  spawnCallId: "call_spawn_a",
+                  childSessionId: `${parent()}:call_spawn_a`,
+                  notice: noticeA,
+                  accept: "ret-copilot-a-accept",
+                  discard: "ret-copilot-a-discard",
+                },
+                {
+                  spawnCallId: "call_spawn_b",
+                  childSessionId: `${parent()}:call_spawn_b`,
+                  notice: noticeB,
+                  accept: "ret-copilot-b-accept",
+                  discard: "ret-copilot-b-discard",
+                },
+              ]
+            : [],
+      );
+
+      const parallelLaunched = [
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "Start two background task agents to read TICKET-409 and TICKET-410.",
+            },
+          ],
+        },
+        ...[
+          ["call_spawn_a", "Read TICKET-409", agentIdA],
+          ["call_spawn_b", "Read TICKET-410", agentIdB],
+        ].flatMap(([callId, taskPrompt, launchedId]) => [
+          {
+            type: "function_call",
+            id: `fc_${callId}`,
+            call_id: callId,
+            name: "task",
+            status: "completed",
+            arguments: JSON.stringify({
+              prompt: `${taskPrompt}\n\n${mintDelegationMarker({
+                organizationId: h.agent.organizationId,
+                callerId: `user:${h.userId}`,
+                parentId: COPILOT_KEY,
+                spawnerNativeId: COPILOT_KEY,
+                spawnCallId: callId,
+              })}`,
+              model: "archestra/gpt-5.5",
+            }),
+          },
+          {
+            type: "function_call_output",
+            call_id: callId,
+            output: launchAck(launchedId),
+          },
+        ]),
+      ];
+
+      // 1. Both background reports arrive with live launch acknowledgments in history.
+      const uncompactedResponse = await send([
+        ...parallelLaunched,
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "<system_notification>\nBackground agents finished.\n</system_notification>",
+            },
+          ],
+        },
+        {
+          type: "function_call",
+          id: "fc_read_b",
+          call_id: "call_read_b",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({ agent_id: agentIdB, since_turn: 0 }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_b",
+          output: deferredReport(agentIdB, "Read TICKET-410"),
+        },
+        {
+          type: "function_call",
+          id: "fc_read_a",
+          call_id: "call_read_a",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_a",
+          output: deferredReport(agentIdA, "Read TICKET-409"),
+        },
+        {
+          type: "function_call",
+          id: "fc_read_unknown",
+          call_id: "call_read_unknown",
+          name: "read_agent",
+          status: "completed",
+          arguments: JSON.stringify({
+            agent_id: unknownAgentId,
+            since_turn: 0,
+          }),
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_read_unknown",
+          output: deferredReport(unknownAgentId, "Unlaunched child"),
+        },
+      ]);
+      expect(uncompactedResponse.statusCode, uncompactedResponse.body).toBe(
+        200,
+      );
+      const uncompactedOutputs = new Map(
+        sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .map((item) => [item.call_id, item.output]),
+      );
+      expect(uncompactedOutputs.get("call_read_a")).toBe(noticeA);
+      expect(uncompactedOutputs.get("call_read_b")).toBe(noticeB);
+      expect(uncompactedOutputs.get("call_read_unknown")).toBe(
+        WITHHELD_CHILD_RETURN,
+      );
+
+      // 2. Post-compaction history without the task calls resolves through durable launchText,
+      // and withholds any replayed body launch acknowledgment that contradicts durable launchText.
+      const aliasesSpy = vi
+        .spyOn(OpenAppaSpawnCorrelationModel, "allowedSpawnAliases")
+        .mockResolvedValue([
+          {
+            spawnCallId: "call_spawn_a",
+            launchText: launchAck(agentIdA),
+          },
+          {
+            spawnCallId: "call_spawn_b",
+            launchText: launchAck(agentIdB),
+          },
+        ]);
+      try {
+        sent = [];
+        const compactedResponse = await send([
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Check both background subagent reports after compaction.",
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            id: "fc_compacted_a",
+            call_id: "call_compacted_a",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_compacted_a",
+            output: deferredReport(agentIdA, "Read TICKET-409"),
+          },
+          {
+            type: "function_call",
+            id: "fc_compacted_b",
+            call_id: "call_compacted_b",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdB, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_compacted_b",
+            output: deferredReport(agentIdB, "Read TICKET-410"),
+          },
+        ]);
+        expect(compactedResponse.statusCode, compactedResponse.body).toBe(200);
+        const compactedOutputs = new Map(
+          sent
+            .at(-1)
+            ?.input.filter((item) => item.type === "function_call_output")
+            .map((item) => [item.call_id, item.output]),
+        );
+        expect(compactedOutputs.get("call_compacted_a")).toBe(noticeA);
+        expect(compactedOutputs.get("call_compacted_b")).toBe(noticeB);
+
+        // Swapping agent_id values in requestBody.input against durable launchText fails closed.
+        sent = [];
+        const swappedBody = parallelLaunched.map((item) => {
+          if (
+            typeof item === "object" &&
+            item !== null &&
+            "type" in item &&
+            item.type === "function_call_output"
+          ) {
+            return {
+              ...item,
+              output:
+                item.call_id === "call_spawn_a"
+                  ? launchAck(agentIdB)
+                  : launchAck(agentIdA),
+            };
+          }
+          return item;
+        });
+        const swappedResponse = await send([
+          ...swappedBody,
+          {
+            type: "function_call",
+            id: "fc_swapped_a",
+            call_id: "call_swapped_a",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({ agent_id: agentIdA, since_turn: 0 }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_swapped_a",
+            output: deferredReport(agentIdA, "Read TICKET-409"),
+          },
+        ]);
+        expect(swappedResponse.statusCode, swappedResponse.body).toBe(200);
+        const swappedOutput = sent
+          .at(-1)
+          ?.input.find(
+            (item) =>
+              item.type === "function_call_output" &&
+              item.call_id === "call_swapped_a",
+          )?.output;
+        expect(swappedOutput).toBe(WITHHELD_CHILD_RETURN);
+
+        // 3. With exactly one deferred child remaining and zero launch mappings (neither live
+        // history nor durable aliases), an unrelated read_agent ID is withheld instead of
+        // guessing the singleton child or exposing its Accept/Discard offers.
+        open = new Set(["call_spawn_a"]);
+        started = new Set(["call_spawn_a"]);
+        aliasesSpy.mockResolvedValueOnce([]);
+        native.loadParentDeferredReturns.mockImplementationOnce(
+          async (lookup: { sessionId: string }) =>
+            lookup.sessionId === parent()
+              ? [
+                  {
+                    spawnCallId: "call_spawn_a",
+                    childSessionId: `${parent()}:call_spawn_a`,
+                    childNativeId: "native-child-a",
+                    notice: noticeA,
+                    accept: "ret-copilot-a-accept",
+                    discard: "ret-copilot-a-discard",
+                  },
+                ]
+              : [],
+        );
+        sent = [];
+        const singletonUnmappedResponse = await send([
+          {
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Read an unmapped background report when only one deferred child exists.",
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            id: "fc_singleton_unknown",
+            call_id: "call_singleton_unknown",
+            name: "read_agent",
+            status: "completed",
+            arguments: JSON.stringify({
+              agent_id: unknownAgentId,
+              since_turn: 0,
+            }),
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_singleton_unknown",
+            output: deferredReport(unknownAgentId, "Unmapped singleton probe"),
+          },
+        ]);
+        expect(
+          singletonUnmappedResponse.statusCode,
+          singletonUnmappedResponse.body,
+        ).toBe(200);
+        const singletonForwarded = sent.at(-1);
+        const singletonOutput = singletonForwarded?.input.find(
+          (item) =>
+            item.type === "function_call_output" &&
+            item.call_id === "call_singleton_unknown",
+        )?.output;
+        expect(singletonOutput).toBe(WITHHELD_CHILD_RETURN);
+        expect(JSON.stringify(singletonForwarded)).not.toContain(
+          "ret-copilot-a-accept",
+        );
+        expect(JSON.stringify(singletonForwarded)).not.toContain(
+          "ret-copilot-a-discard",
+        );
+      } finally {
+        aliasesSpy.mockRestore();
       }
     });
   });

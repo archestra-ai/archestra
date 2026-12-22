@@ -86,7 +86,7 @@ export const kimiCodeSetup: ShellAgentSetup = {
             : []),
         "New sessions use the archestra model. Models from your other Kimi Code providers do not go through the LLM proxy and its guardrails.",
         "Kimi Code starts in Ask When Needed mode, so it runs gateway calls, the guardrail helpers included, without asking. It still asks before dangerous commands and still shows questions and reviews. Disconnecting restores your previous mode.",
-        "Guardrails allow foreground subagents only. A background, resumed or swarm subagent is refused; ask Kimi Code to start a new foreground subagent instead.",
+        "Guardrails allow foreground subagents and AgentSwarm fan-out spawns. A background or resumed subagent is refused; ask Kimi Code to start a new foreground subagent instead.",
         `Requires Kimi Code ${MIN_KIMI_CODE_VERSION} or newer.`,
         `To disconnect, run: ${helperText(ctx, "disconnect")}`,
       ],

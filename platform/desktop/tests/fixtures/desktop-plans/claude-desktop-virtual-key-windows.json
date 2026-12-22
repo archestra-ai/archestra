@@ -215,6 +215,29 @@
       "cloneUrl": "https://archestra.example.com/skill-marketplace/archestra_skl_token123/repo.git"
     },
     {
+      "id": "claude-desktop.marketplace.plugins",
+      "part": "plugins",
+      "ifOn": [
+        "proxy"
+      ],
+      "type": "note",
+      "level": "info",
+      "text": "Claude Desktop installs the plugins of \"acme-skills\" with its skills."
+    },
+    {
+      "id": "claude-desktop.marketplace.whole",
+      "part": "skills",
+      "ifOn": [
+        "proxy"
+      ],
+      "ifOff": [
+        "plugins"
+      ],
+      "type": "note",
+      "level": "info",
+      "text": "Claude Desktop installs a marketplace as a whole: its plugins come with its skills, also with Plugins off."
+    },
+    {
       "id": "claude-desktop.mcp.local",
       "say": "Adding Archestra tools as \"prod_gateway\"",
       "part": "tools",
@@ -236,6 +259,17 @@
     {
       "id": "claude-desktop.marketplace.needs-proxy",
       "part": "skills",
+      "ifOff": [
+        "proxy"
+      ],
+      "type": "note",
+      "level": "warn",
+      "text": "Claude Desktop takes an organization's skills and plugins only together with the LLM proxy. Turn the LLM proxy on to get them in Claude Desktop.",
+      "byHand": true
+    },
+    {
+      "id": "claude-desktop.marketplace.plugins.needs-proxy",
+      "part": "plugins",
       "ifOff": [
         "proxy"
       ],

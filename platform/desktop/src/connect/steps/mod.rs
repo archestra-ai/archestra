@@ -46,6 +46,8 @@ pub(crate) struct StepCx<'a> {
     pub desktop: &'a dyn super::desktop::Services,
     /// The person's request to cancel: a sign-in in the browser hears it.
     pub cancel: &'a super::cancel::CancelRequest,
+    /// No person asked for this run: a step opens no page in the browser.
+    pub unattended: bool,
 }
 
 impl StepCx<'_> {

@@ -449,6 +449,7 @@ impl<'r, 'a> RunCx<'r, 'a> {
             earlier: &self.earlier,
             desktop: self.engine.options.desktop.services(),
             cancel: &self.engine.options.cancel,
+            unattended: self.engine.options.unattended,
         }
     }
 
@@ -479,14 +480,17 @@ impl AppSession<'_, '_> {
     }
 
     /// The environment that the app's own folders are found in. The system
-    /// starts an app of the desktop (ChatGPT), not a shell: a `CODEX_HOME`
-    /// of the shell that runs this program is not the app's, which reads
-    /// Codex's own folder in the home folder.
+    /// starts an app of the desktop (ChatGPT, Claude Desktop), not a shell:
+    /// a `CODEX_HOME` or a `CLAUDE_CONFIG_DIR` of the shell that runs this
+    /// program is not the app's, which reads Codex's and Claude Code's own
+    /// folders in the home folder.
     fn env_of_the_app(&self) -> Environment {
         let env = self.engine.env.clone();
         match super::apps::find(&self.app.client_id) {
             // The same folder as [`super::apps::settings_folder`].
-            Some(app) if app.desktop.is_some() => env.without(CODEX_HOME),
+            Some(app) if app.desktop.is_some() => {
+                env.without(CODEX_HOME).without(CLAUDE_CONFIG_DIR)
+            }
             _ => env,
         }
     }
@@ -935,7 +939,7 @@ impl AppSession<'_, '_> {
                 .as_ref()
                 .and_then(|old| old.paths.get(Base::ClaudeConfigDir))
         {
-            let current = self.engine.env.resolve(Base::ClaudeConfigDir);
+            let current = self.env_of_the_app().resolve(Base::ClaudeConfigDir);
             if connected != current {
                 return Err(ConnectError::OtherConfigFolder {
                     connected: connected.to_path_buf(),
@@ -1502,9 +1506,16 @@ fn with_swept(plan: &Plan, swept: &[Part]) -> Plan {
             step.part
                 .is_none_or(|part| !aside.off.contains(&part) || swept.contains(&part))
         })
+        // Of a part that is off, only what takes its earlier setup out:
+        // no note, and no step that reaches outside the files for a part
+        // that the person does not use (the check of Claude Desktop's
+        // credential, which can open a sign-in in the browser).
         .filter(|step| {
             !(step.part.is_some_and(|part| swept.contains(&part))
-                && matches!(step.action, Action::Note(_)))
+                && matches!(
+                    step.action,
+                    Action::Note(_) | Action::ClaudeDesktopCredential(_)
+                ))
         })
         .map(|step| {
             let mut step = step.clone();

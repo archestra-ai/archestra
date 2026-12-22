@@ -37,6 +37,8 @@ struct Fake {
     accepted: Mutex<Vec<String>>,
     checks: Mutex<Vec<Asked>>,
     sign_ins: AtomicUsize,
+    /// How often the header of the program's sign-in was read.
+    identities: AtomicUsize,
     running: AtomicBool,
     quits: AtomicUsize,
     opens: AtomicUsize,
@@ -64,6 +66,7 @@ impl Services for Fake {
 
     fn identity(&self, _: &Path, deployment: &str) -> Result<BTreeMap<String, String>, String> {
         assert_eq!(deployment, BASE_URL);
+        self.identities.fetch_add(1, Ordering::SeqCst);
         Ok(BTreeMap::from([(
             "X-Archestra-Virtual-Key".to_owned(),
             "Bearer cli_at_identity".to_owned(),
@@ -114,6 +117,8 @@ struct Run {
     env: Environment,
     fake: Arc<Fake>,
     progress: Recorder,
+    /// No person asked for the runs: the tray icon's own.
+    unattended: std::cell::Cell<bool>,
 }
 
 impl Run {
@@ -127,6 +132,7 @@ impl Run {
             env,
             fake: Arc::new(Fake::default()),
             progress: Recorder::default(),
+            unattended: std::cell::Cell::new(false),
         }
     }
 
@@ -178,6 +184,7 @@ impl Run {
             progress: &self.progress,
             options: Options {
                 desktop: Desktop::new(self.fake.clone()),
+                unattended: self.unattended.get(),
                 ..Options::default()
             },
         }
@@ -301,6 +308,9 @@ fn a_subscription_setup_goes_in_and_out_and_leaves_the_persons_profile() {
 
     // The person signed in once, and the proxy checked that credential.
     assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    // The header of the program's sign-in lasts a minute or so, and the
+    // sign-in in the browser can take longer: it is read again after it.
+    assert_eq!(run.fake.identities.load(Ordering::SeqCst), 2);
     let checks = run.fake.checks.lock().expect("checks").clone();
     let (token, headers, url) = checks.last().expect("a check");
     assert_eq!(token, FRESH);
@@ -555,6 +565,39 @@ fn a_setup_of_the_tools_alone_is_a_local_server_and_no_profile() {
     assert_eq!(run.files(), before);
 }
 
+/// The system starts Claude Desktop, not a shell: its Code sessions read
+/// Claude Code's folder in the home folder, whatever `CLAUDE_CONFIG_DIR`
+/// the shell that runs the program has. The allow rules go there, and a
+/// later run from the tray icon, which has no such variable, finds the
+/// same folder.
+#[test]
+fn the_allow_rules_go_to_the_folder_that_desktop_reads_whatever_the_shell_says() {
+    let mut run = Run::new();
+    let other = run.home.path().join("work-claude");
+    let shell = run.env.clone().with("CLAUDE_CONFIG_DIR", &other);
+    let tray = std::mem::replace(&mut run.env, shell);
+
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+    assert!(!other.exists(), "nothing for a folder Desktop never reads");
+    let settings: Value = serde_json::from_slice(
+        &std::fs::read(run.home.path().join(".claude/settings.json")).expect("settings"),
+    )
+    .expect("json");
+    assert!(
+        settings["permissions"]["allow"]
+            .as_array()
+            .is_some_and(|rules| !rules.is_empty()),
+        "{settings}"
+    );
+
+    // The tray icon's run, with no such variable, is the same setup.
+    run.env = tray;
+    run.connect(&plan("mcp-only-macos"))
+        .expect("the same folder");
+    run.disconnect();
+    assert!(!run.home.path().join(".claude/settings.json").exists());
+}
+
 /// With no LLM proxy, Desktop has no place for an organization's skills and
 /// plugins: nothing is written for them, and their part says what it needs
 /// in place of "connected".
@@ -568,23 +611,28 @@ fn with_no_llm_proxy_the_skills_say_that_they_need_it() {
         run.standard_json(),
         json!({ "mcpServers": { "prod_gateway": run.local_server() } })
     );
+    // The marketplace of the fixture has skills and plugins: each part
+    // says what it needs.
     let parts = run.parts();
-    assert_eq!(parts.len(), 2, "{parts:?}");
     assert_eq!(
-        (parts[0].0.as_str(), parts[0].1.as_str()),
-        ("tools", "done")
+        parts
+            .iter()
+            .map(|part| (part.0.as_str(), part.1.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("tools", "done"),
+            ("skills", "needs_step"),
+            ("plugins", "needs_step")
+        ]
     );
-    assert_eq!(
-        (parts[1].0.as_str(), parts[1].1.as_str()),
-        ("skills", "needs_step")
-    );
-    assert!(
-        parts[1]
-            .2
-            .as_deref()
-            .is_some_and(|text| text.contains("Turn the LLM proxy on")),
-        "{parts:?}"
-    );
+    for part in &parts[1..] {
+        assert!(
+            part.2
+                .as_deref()
+                .is_some_and(|text| text.contains("Turn the LLM proxy on")),
+            "{parts:?}"
+        );
+    }
     run.disconnect();
     assert_eq!(run.files(), before);
 }
@@ -633,7 +681,11 @@ fn turning_the_llm_proxy_off_and_on_moves_the_gateway_with_desktops_mode() {
             .iter()
             .map(|part| (part.0.as_str(), part.1.as_str()))
             .collect::<Vec<_>>(),
-        [("tools", "done"), ("skills", "needs_step")]
+        [
+            ("tools", "done"),
+            ("skills", "needs_step"),
+            ("plugins", "needs_step")
+        ]
     );
     // The person's Claude sign-in is kept for when the LLM proxy is on again.
     assert!(run.kept().is_some());
@@ -648,6 +700,92 @@ fn turning_the_llm_proxy_off_and_on_moves_the_gateway_with_desktops_mode() {
 
     run.disconnect();
     assert_eq!(run.files(), before);
+}
+
+/// The LLM proxy is off, and an installer of before left its profile: the
+/// run takes that profile out with the rest of what is off. It checks no
+/// credential for a part that is off, and opens no sign-in to Claude.
+#[test]
+fn a_profile_of_the_installer_goes_with_the_llm_proxy_off_and_no_credential_is_checked() {
+    let run = Run::new();
+    run.write(
+        "configLibrary/_meta.json",
+        &json!({
+            "appliedId": PROFILE_ID,
+            "entries": [{ "id": PROFILE_ID, "name": "Archestra Desktop" }],
+        }),
+    );
+    run.write(
+        &format!("configLibrary/{PROFILE_ID}.json"),
+        &json!({
+            "inferenceProvider": "gateway",
+            "inferenceCredentialKind": "static",
+            "inferenceGatewayBaseUrl": "https://archestra.example.com/v1/anthropic/profile-123",
+            // A subscription that ended: the proxy takes it no more.
+            "inferenceGatewayApiKey": INSTALLER,
+        }),
+    );
+
+    run.connect(&plan("all-macos").without_parts(&[Part::Proxy]))
+        .expect("connect");
+
+    assert!(run.fake.checks.lock().expect("checks").is_empty());
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    // The profile is no more among the profiles, so Desktop does not read
+    // it, and nothing of the LLM proxy is left in it.
+    assert_eq!(
+        run.json("configLibrary/_meta.json"),
+        json!({ "entries": [] })
+    );
+    let left = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    for key in [
+        "inferenceProvider",
+        "inferenceGatewayBaseUrl",
+        "inferenceGatewayApiKey",
+    ] {
+        assert_eq!(left.get(key), None, "{key}");
+    }
+    // The gateway is Desktop's local server, as with any setup with the
+    // LLM proxy off.
+    assert_eq!(
+        run.standard_json(),
+        json!({ "mcpServers": { "prod_gateway": run.local_server() } })
+    );
+    assert!(run.nowhere(INSTALLER));
+}
+
+/// A run that no person asked for (the tray icon's own) opens no sign-in
+/// to Claude: it changes nothing and says what the person has to do. With
+/// the sign-in kept from before, the same run goes through.
+#[test]
+fn a_run_that_no_person_asked_for_opens_no_sign_in_to_claude() {
+    let run = Run::new();
+    let before = run.files();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.unattended.set(true);
+    let refused = run
+        .connect(&plan("all-macos"))
+        .expect_err("no sign-in opens");
+    assert!(
+        refused.contains("needs your sign-in to Claude"),
+        "{refused}"
+    );
+    assert!(refused.contains("Connect all"), "{refused}");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    assert_eq!(run.files(), before);
+
+    // The person connects it once, and signs in.
+    run.unattended.set(false);
+    run.connect(&plan("all-macos")).expect("connect");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    // From then on the tray icon's own runs need no page.
+    run.unattended.set(true);
+    run.connect(&plan("all-macos")).expect("the kept sign-in");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
 }
 
 /// Claude Desktop takes no marketplace over plain HTTP, which a deployment
@@ -689,6 +827,55 @@ fn a_marketplace_over_http_says_that_it_needs_https() {
         "{parts:?}"
     );
     run.disconnect();
+}
+
+/// Claude Desktop installs a marketplace as a whole, so it stays while
+/// Skills or Plugins is on, and goes when both are off.
+#[test]
+fn the_marketplace_stays_while_skills_or_plugins_is_on() {
+    let whole = plan("all-macos");
+    let marketplace = |off: &[Part]| {
+        whole
+            .without_parts(off)
+            .steps
+            .iter()
+            .find(|step| step.id == "claude-desktop.marketplace")
+            .map(|step| step.part)
+    };
+    assert_eq!(marketplace(&[]), Some(Some(Part::Skills)));
+    // Skills off: the marketplace is of Plugins, which still installs it.
+    assert_eq!(marketplace(&[Part::Skills]), Some(Some(Part::Plugins)));
+    assert_eq!(marketplace(&[Part::Plugins]), Some(Some(Part::Skills)));
+    assert_eq!(marketplace(&[Part::Skills, Part::Plugins]), None);
+    // With Plugins off, the plugins come with the skills all the same:
+    // the plan says so, and only then.
+    let says_so = |off: &[Part]| {
+        whole
+            .without_parts(off)
+            .steps
+            .iter()
+            .any(|step| step.id == "claude-desktop.marketplace.whole")
+    };
+    assert!(says_so(&[Part::Plugins]));
+    assert!(!says_so(&[]));
+    assert!(!says_so(&[Part::Skills]));
+
+    // On the computer: with Skills off the marketplace is written, as
+    // Plugins is on.
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect(&whole.without_parts(&[Part::Skills]))
+        .expect("connect");
+    assert!(
+        run.json(&format!("configLibrary/{PROFILE_ID}.json"))["allowedPluginMarketplaces"]
+            .is_array()
+    );
+    let parts: Vec<String> = run.parts().into_iter().map(|part| part.0).collect();
+    assert_eq!(parts, ["tools", "proxy", "plugins"]);
 }
 
 /// A plan that no one fitted to what is on has nothing off: it never gets

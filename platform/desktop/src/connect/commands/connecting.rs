@@ -86,7 +86,10 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         env,
         runner,
         progress: host.progress,
-        options: host.options.clone(),
+        options: crate::connect::Options {
+            unattended: args.unattended || host.options.unattended,
+            ..host.options.clone()
+        },
     };
     let terminal: &mut dyn Terminal = &mut *host.terminal;
     let home = env.home().to_path_buf();

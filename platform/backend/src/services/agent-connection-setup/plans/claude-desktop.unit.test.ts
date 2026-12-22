@@ -96,9 +96,24 @@ describe("buildClaudeDesktopPlan", () => {
       // In third-party mode: in the profile.
       ["claude-desktop.mcp", "claudeDesktopGateway", "tools", on],
       ["claude-desktop.marketplace", "claudeDesktopMarketplace", "skills", on],
+      // Desktop installs a marketplace as a whole: Plugins has a line of
+      // its own, and Skills says so where Plugins is off.
+      ["claude-desktop.marketplace.plugins", "note", "plugins", on],
+      [
+        "claude-desktop.marketplace.whole",
+        "note",
+        "skills",
+        { ifOn: ["proxy"], ifOff: ["plugins"] },
+      ],
       // Signed in to Claude.ai: what Desktop takes there.
       ["claude-desktop.mcp.local", "claudeDesktopLocalGateway", "tools", off],
       ["claude-desktop.marketplace.needs-proxy", "note", "skills", off],
+      [
+        "claude-desktop.marketplace.plugins.needs-proxy",
+        "note",
+        "plugins",
+        off,
+      ],
       // Both: one step, as two steps cannot change one place.
       ["claude-desktop.permissions", "jsonListAdd", "tools", {}],
     ]);
@@ -226,6 +241,7 @@ describe("buildClaudeDesktopPlan", () => {
       expect(built.steps.map((s) => s.id)).toEqual([
         "claude-desktop.mcp.local",
         "claude-desktop.marketplace.needs-proxy",
+        "claude-desktop.marketplace.plugins.needs-proxy",
         "claude-desktop.permissions",
       ]);
       expect(
@@ -308,6 +324,31 @@ describe("buildClaudeDesktopPlan", () => {
       const file = "file" in s ? s.file : null;
       if (file) expect(footprint).toContain(`${file.base}:${file.rel}`);
     }
+  });
+
+  test("a marketplace of skills alone, or of plugins alone, has the one part", () => {
+    const skillsOnly = plan(
+      context({ skills: { ...SKILLS, pluginNames: [] } }),
+    );
+    expect(
+      skillsOnly.steps
+        .filter((s) => s.id.startsWith("claude-desktop.marketplace"))
+        .map((s) => [s.id, s.part]),
+    ).toEqual([
+      ["claude-desktop.marketplace", "skills"],
+      ["claude-desktop.marketplace.needs-proxy", "skills"],
+    ]);
+    const pluginsOnly = plan(
+      context({ skills: { ...SKILLS, hasSkills: false } }),
+    );
+    expect(
+      pluginsOnly.steps
+        .filter((s) => s.id.startsWith("claude-desktop.marketplace"))
+        .map((s) => [s.id, s.part]),
+    ).toEqual([
+      ["claude-desktop.marketplace", "plugins"],
+      ["claude-desktop.marketplace.needs-proxy", "plugins"],
+    ]);
   });
 
   test("no two steps of the plan have one id", () => {

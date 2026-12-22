@@ -14,6 +14,7 @@ import {
   claudeCodeAppaPermissionsAreLiteral,
 } from "../agents/claude-code";
 import { buildEnding } from "../steps/ending";
+import { describeMarketplaceContents } from "../steps/marketplace-copy";
 import type {
   SetupScriptContext,
   SetupScriptMcpSection,
@@ -143,12 +144,18 @@ const STANDARD_APP_CONFIG: ConnectPathRef = {
 
 /** The steps, for a computer where the LLM proxy is on. */
 function withProxy(steps: ConnectStep[]): ConnectStep[] {
-  return steps.map((step) => ({ ...step, ifOn: ["proxy" as const] }));
+  return steps.map((step) => ({
+    ...step,
+    ifOn: [...(step.ifOn ?? []), "proxy" as const],
+  }));
 }
 
 /** The steps, for a computer where the person turned the LLM proxy off. */
 function withoutProxy(steps: ConnectStep[]): ConnectStep[] {
-  return steps.map((step) => ({ ...step, ifOff: ["proxy" as const] }));
+  return steps.map((step) => ({
+    ...step,
+    ifOff: [...(step.ifOff ?? []), "proxy" as const],
+  }));
 }
 
 /**
@@ -231,6 +238,19 @@ function standardSteps(
       byHand: true,
       text: SKILLS_NEED_PROXY,
     });
+    // Plugins has its own line where the marketplace has both, as in the
+    // other setup: it needs the LLM proxy as well.
+    const { hasSkills, hasPlugins } = describeMarketplaceContents(ctx.skills);
+    if (hasSkills && hasPlugins) {
+      steps.push({
+        id: "claude-desktop.marketplace.plugins.needs-proxy",
+        part: "plugins",
+        type: "note",
+        level: "warn",
+        byHand: true,
+        text: SKILLS_NEED_PROXY,
+      });
+    }
   }
   return steps;
 }
@@ -419,7 +439,7 @@ function toolsSteps(
 }
 
 function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
-  return [
+  const steps: ConnectStep[] = [
     {
       id: "claude-desktop.marketplace",
       part: skillsPart(skills),
@@ -431,4 +451,29 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
       cloneUrl: skills.cloneUrl,
     },
   ];
+  // Desktop installs a marketplace as a whole. With skills and plugins in
+  // it, the one step is of Skills, and Plugins has a line of its own, so
+  // that the program keeps the marketplace while either part is on. With
+  // Plugins off and Skills on, the plugins come too: a line says so.
+  const { hasSkills, hasPlugins } = describeMarketplaceContents(skills);
+  if (hasSkills && hasPlugins) {
+    steps.push(
+      {
+        id: "claude-desktop.marketplace.plugins",
+        part: "plugins",
+        type: "note",
+        level: "info",
+        text: `Claude Desktop installs the plugins of "${skills.marketplaceName}" with its skills.`,
+      },
+      {
+        id: "claude-desktop.marketplace.whole",
+        part: "skills",
+        ifOff: ["plugins"],
+        type: "note",
+        level: "info",
+        text: "Claude Desktop installs a marketplace as a whole: its plugins come with its skills, also with Plugins off.",
+      },
+    );
+  }
+  return steps;
 }

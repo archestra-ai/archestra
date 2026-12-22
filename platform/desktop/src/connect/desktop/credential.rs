@@ -22,6 +22,7 @@
 //! else takes the one an installer of before wrote into the profile, else
 //! signs the person in with the browser ([`super::sign_in`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -161,23 +162,31 @@ fn obtain(
 ) -> Result<Kept, StepError> {
     let failed = |reason: String| StepError::Failed(format!("{reason}. {UNCHANGED}"));
     // A subscription goes with the header of the program's sign-in, as the
-    // credential helper sends it: the proxy takes it only so.
-    let mut headers = credential.headers.clone();
-    if credential.key.is_none() {
-        let identity = cx
-            .desktop
-            .identity(home, &credential.deployment)
-            .map_err(|reason| failed(reason.trim_end_matches('.').to_owned()))?;
-        headers.extend(identity);
-    }
-    let check = |token: &str| {
+    // credential helper sends it: the proxy takes it only so. The header
+    // is a token that lasts a minute or so: each round of checks reads it
+    // anew, as the sign-in in the browser between two of them can take
+    // minutes.
+    let with_identity = || -> Result<BTreeMap<String, String>, StepError> {
+        let mut headers = credential.headers.clone();
+        if credential.key.is_none() {
+            let identity = cx
+                .desktop
+                .identity(home, &credential.deployment)
+                .map_err(|reason| failed(reason.trim_end_matches('.').to_owned()))?;
+            headers.extend(identity);
+        }
+        Ok(headers)
+    };
+    let headers = with_identity()?;
+    let check_with = |headers: &BTreeMap<String, String>, token: &str| {
         cx.desktop.check(&Check {
             url: &credential.url,
-            headers: &headers,
+            headers,
             model: &credential.model,
             token,
         })
     };
+    let check = |token: &str| check_with(&headers, token);
     if let Some(key) = &credential.key {
         return match check(key) {
             Checked::Accepted => Ok(Kept {
@@ -222,6 +231,13 @@ fn obtain(
             subscription: true,
         });
     }
+    // A run that no person asked for opens no page: the person would not
+    // know what it is for.
+    if cx.unattended {
+        return Err(failed(
+            "Claude Desktop needs your sign-in to Claude, which opens in the browser. Connect it yourself: \"Connect all\" in the menu of the tray icon, or `archestra connect claude-desktop`".to_owned(),
+        ));
+    }
     let token = cx
         .desktop
         .subscription(&SignInAsk {
@@ -230,7 +246,9 @@ fn obtain(
             limit: cx.edit.timings.sign_in_limit,
         })
         .map_err(failed)?;
-    match check(&token) {
+    // The sign-in took its time: the header of before may have ended.
+    let headers = with_identity()?;
+    match check_with(&headers, &token) {
         Checked::Accepted => Ok(Kept {
             token,
             subscription: true,

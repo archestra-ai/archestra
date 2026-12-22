@@ -32,6 +32,14 @@
       "byHand": true
     },
     {
+      "id": "claude-desktop.marketplace.plugins.needs-proxy",
+      "part": "plugins",
+      "type": "note",
+      "level": "warn",
+      "text": "Claude Desktop takes an organization's skills and plugins only together with the LLM proxy. Turn the LLM proxy on to get them in Claude Desktop.",
+      "byHand": true
+    },
+    {
       "id": "claude-desktop.permissions",
       "say": "Allowing the guardrail (APPA) helpers in Claude Desktop's Code sessions",
       "part": "tools",

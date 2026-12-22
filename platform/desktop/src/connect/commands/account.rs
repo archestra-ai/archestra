@@ -496,6 +496,9 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
                         yes: true,
                         grant_only: true,
                         no_open: true,
+                        // The person turned a part off: no page opens for
+                        // what stays.
+                        unattended: true,
                         ..ConnectArgs::default()
                     },
                     host,
@@ -533,7 +536,7 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
 
 /// The deployment of `origin` gives a connected app its setup's fresh plan
 /// with no approval.
-fn keeps_setups(home: &Path, origin: &str) -> bool {
+pub(super) fn keeps_setups(home: &Path, origin: &str) -> bool {
     contexts::load(home).ready().is_ok_and(|contexts| {
         contexts
             .contexts

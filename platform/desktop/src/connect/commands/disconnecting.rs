@@ -37,7 +37,7 @@ use super::{
     DisconnectArgs, Exit, Host, Stop, columns, host_of, known_app, recover_interrupted, runtime,
     usage,
 };
-use crate::connect::apps::{APPS, App};
+use crate::connect::apps::{self, APPS, App};
 use crate::connect::events::{AppState, Event, PartState};
 use crate::connect::legacy::{self, LegacySetup};
 use crate::connect::plan::Part;
@@ -57,6 +57,10 @@ const EARLIER: &str = "Set up by an earlier version";
 
 /// Runs `archestra disconnect`.
 pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
+    if let Some(exit) = fitted_off(args, host) {
+        host.progress.event(&Event::End { code: exit.code() });
+        return exit;
+    }
     let exit = match run(args, host) {
         Ok(Ran::AllOut) => Exit::Done,
         Ok(Ran::LeftBehind | Ran::StillConnected | Ran::Cancelled) => Exit::Failed,
@@ -67,6 +71,84 @@ pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
     };
     host.progress.event(&Event::End { code: exit.code() });
     exit
+}
+
+/// Turns parts of one app off where the rest of its setup depends on them
+/// ([`App::fits_its_parts`]): the parts are noted as off, and the app gets
+/// its fresh plan, fitted to what is on now, which takes them out with the
+/// rest in its order. Without it, Claude Desktop with the LLM proxy off
+/// would keep a gateway in a profile that it no longer reads, and show its
+/// tools as connected. `None`: another app, no part of it that is on, or a
+/// deployment that gives no plan without an approval; the run then takes
+/// the parts off as for any app.
+fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
+    let app = args
+        .app
+        .as_deref()
+        .and_then(apps::find)
+        .filter(|app| app.fits_its_parts())?;
+    if args.parts.is_empty() || args.list || args.forget {
+        return None;
+    }
+    let home = host.env.home().to_path_buf();
+    let before = receipt::load(&home, app.id).ok().flatten()?;
+    let going: Vec<Part> = before
+        .part_switches()
+        .into_iter()
+        .filter(|(part, on)| *on && args.parts.contains(part))
+        .map(|(part, _)| part)
+        .collect();
+    let origin = crate::connect::remote::origin_of(&before.base_url);
+    if going.is_empty() || !super::account::keeps_setups(&home, &origin) {
+        return None;
+    }
+    let mut noted = before.clone();
+    noted.turn_off(&going);
+    if let Err(error) = noted.save(&home) {
+        host.terminal.warn(&format!(
+            "{}: archestra could not note the parts that are off ({error}).",
+            app.label
+        ));
+        return Some(Exit::Failed);
+    }
+    let fitted = super::connecting::connect_within(
+        &super::ConnectArgs {
+            app: Some(app.id.to_owned()),
+            url: Some(origin),
+            yes: true,
+            grant_only: true,
+            no_open: true,
+            // The person turned a part off: no page opens for what stays.
+            unattended: true,
+            ..super::ConnectArgs::default()
+        },
+        host,
+    );
+    let names: Vec<&str> = going.iter().map(|part| part.label()).collect();
+    if fitted == Exit::Done {
+        host.terminal.say("");
+        host.terminal.say(&format!(
+            "{}: {} off. The rest stays connected. `archestra connect {} --part <part>` turns a part on again.",
+            app.label,
+            names.join(", "),
+            app.id
+        ));
+        return Some(Exit::Done);
+    }
+    // The setup is as it was: so is what the receipt says of its parts.
+    if receipt::load(&home, app.id)
+        .ok()
+        .flatten()
+        .is_some_and(|now| now.setup_id == before.setup_id && now.undo == before.undo)
+    {
+        let _ = before.save(&home);
+    }
+    host.terminal.warn(&format!(
+        "{}: {} stays on. The setup could not be fitted to it being off.",
+        app.label,
+        names.join(", ")
+    ));
+    Some(Exit::Failed)
 }
 
 /// Ends every setup for good, for `archestra uninstall`: every app is

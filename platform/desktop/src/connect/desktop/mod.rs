@@ -54,7 +54,7 @@ use std::time::Duration;
 use super::cancel::CancelRequest;
 use super::command::CommandEnv;
 use super::edit::StepError;
-use super::paths::{Base, Paths};
+use super::paths::{Base, Environment, Paths};
 use super::progress::Progress;
 
 /// The list of profiles, below [`Base::ClaudeDesktopDir`].
@@ -179,6 +179,19 @@ impl Services for System {
     fn open(&self, at: &Location<'_>) -> Result<(), String> {
         app::open(at)
     }
+}
+
+/// Claude Desktop runs now, with a session the person may work in.
+pub fn runs(env: &Environment) -> bool {
+    let command_env = CommandEnv {
+        path: env.var("PATH").map(ToOwned::to_owned),
+        pathext: env.var("PATHEXT").map(ToOwned::to_owned),
+        ..CommandEnv::default()
+    };
+    app::is_running(&Location {
+        home: env.home(),
+        command_env: &command_env,
+    })
 }
 
 /// This computer keeps the credential of Claude Desktop's LLM proxy for

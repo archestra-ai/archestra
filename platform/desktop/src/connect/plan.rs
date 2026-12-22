@@ -770,7 +770,9 @@ fn keep_the_marketplace(steps: &mut [Step], off: &[Part]) {
     for step in steps.iter_mut() {
         let marketplace = matches!(
             step.action,
-            Action::ClaudeCodeMarketplace(_) | Action::CodexMarketplace(_)
+            Action::ClaudeCodeMarketplace(_)
+                | Action::CodexMarketplace(_)
+                | Action::ClaudeDesktopMarketplace(_)
         );
         if let (true, Some(part), Some(other)) = (marketplace, step.part, on.first())
             && SHARING.contains(&part)

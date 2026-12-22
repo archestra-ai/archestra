@@ -197,4 +197,8 @@ pub struct Options {
     /// What Claude Desktop's steps reach outside the files: the network,
     /// the browser and the app. A test gives stand-ins.
     pub desktop: desktop::Desktop,
+    /// No person asked for this run (the tray icon's own connect of an app
+    /// that waits, the fresh plan of a part that goes off): a step opens
+    /// no page in the browser for it, and says what the person has to do.
+    pub unattended: bool,
 }

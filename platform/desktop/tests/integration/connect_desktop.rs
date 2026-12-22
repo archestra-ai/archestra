@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use archestra_desktop::connect::desktop::{
     Check, Checked, Desktop, Location, Services, SignInAsk, has_credential,
 };
+use archestra_desktop::connect::plan::Part;
 
 use super::*;
 
@@ -198,4 +199,87 @@ fn the_claude_sign_in_is_asked_once_and_kept_until_the_setup_is_forgotten() {
     connect(&world, &claude);
     assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 2);
     assert!(has_credential(&world.computer.home(), &world.mock.base_url));
+}
+
+/// The person turns the LLM proxy off for Claude Desktop alone, and on
+/// again. Desktop reads its profile only with the LLM proxy, so the rest
+/// of the setup follows: off, the profile goes and the gateway is Desktop's
+/// local server; on, it is the profile's connector again.
+#[test]
+fn the_llm_proxy_off_for_claude_desktop_alone_moves_its_gateway_to_the_local_server() {
+    const PROFILE: &str = "Library/Application Support/Claude-3p/configLibrary/aa157426-f6a9-5ac5-8471-3b30b42bbe8f.json";
+    const OWN: &str = "Library/Application Support/Claude/claude_desktop_config.json";
+    let (world, claude) = world();
+    connect(&world, &claude);
+    let home = world.computer.home();
+    assert!(home.join(PROFILE).exists());
+    assert!(!home.join(OWN).exists());
+
+    let env = world.computer.env(false);
+    let progress = Recorder::default();
+    let mut person = Person::away();
+    let mut host = Host {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &progress,
+        terminal: &mut person,
+        system: &Machine::default(),
+        options: options(&claude),
+    };
+    let exit = commands::disconnect(
+        &DisconnectArgs {
+            app: Some("claude-desktop".to_owned()),
+            yes: true,
+            parts: vec![Part::Proxy],
+            ..DisconnectArgs::default()
+        },
+        &mut host,
+    );
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+
+    assert!(
+        !home.join(PROFILE).exists(),
+        "no profile that Desktop does not read"
+    );
+    let own: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join(OWN)).expect("Desktop's own file"))
+            .expect("JSON");
+    assert_eq!(own["mcpServers"]["prod_gateway"]["args"][0], "mcp-gateway");
+    let kept = receipt::load(&home, "claude-desktop")
+        .expect("a readable receipt")
+        .expect("still connected");
+    assert_eq!(kept.off, [Part::Proxy]);
+    let states: Vec<(&str, &str)> = kept
+        .parts
+        .iter()
+        .map(|part| (part.part.as_str(), part.state.as_str()))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("tools", "done"),
+            ("skills", "needs_step"),
+            ("plugins", "needs_step")
+        ]
+    );
+    // No sign-in to Claude was asked for a part that went off.
+    assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
+
+    // On again: the profile is back with its connector, and the local
+    // server is gone.
+    let args = world.args(ConnectArgs {
+        app: Some("claude-desktop".to_owned()),
+        yes: true,
+        parts: vec![Part::Proxy],
+        ..ConnectArgs::default()
+    });
+    let mut person = Person::away();
+    let exit = world.connect_with(args, &mut person, &Machine::default(), options(&claude));
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let profile: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join(PROFILE)).expect("the profile"))
+            .expect("JSON");
+    assert_eq!(profile["managedMcpServers"][0]["name"], "prod_gateway");
+    assert!(!home.join(OWN).exists());
+    assert_eq!(claude.sign_ins.load(Ordering::SeqCst), 1);
 }

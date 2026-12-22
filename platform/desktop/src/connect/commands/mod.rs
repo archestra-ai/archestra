@@ -119,6 +119,11 @@ pub struct ConnectArgs {
     /// sign-in of this computer. A run that would need an approval in the
     /// browser fails instead.
     pub grant_only: bool,
+    /// `--unattended` (the tray icon's own connect of an app that waits;
+    /// not in the help): no person asked for the run. A step that would
+    /// open a page in the browser (the sign-in to Claude of Claude Desktop)
+    /// fails instead, and says what the person has to do.
+    pub unattended: bool,
 }
 
 /// `archestra disconnect [<app>] [options]`.

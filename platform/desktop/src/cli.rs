@@ -1531,6 +1531,7 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--no-open" => args.no_open = true,
             // For the tray icon: not in the help.
             "--grant-only" => args.grant_only = true,
+            "--unattended" => args.unattended = true,
             "--no-sign-in" => args.no_sign_in = true,
             "--sign-in" => args.sign_in = true,
             "--part" => {

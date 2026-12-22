@@ -11,7 +11,9 @@
 //!
 //! - The token is asked for with each message: it is the kept one until it
 //!   is about to end. No token is in Claude Desktop's files, and none is
-//!   printed.
+//!   printed. One message asks at a time: a new token is fetched under a
+//!   lock of the sign-in, and a second task that waited for that lock
+//!   would hold up the one thread that the first needs to finish.
 //! - A request that the gateway does not answer gets an error as its
 //!   answer, so the app does not wait for it. What went wrong is on the
 //!   standard error as well, which Claude Desktop keeps in its log.
@@ -66,6 +68,8 @@ pub(crate) struct Relay {
     /// The address of the gateway.
     url: String,
     tokens: Tokens,
+    /// One message asks for the token at a time.
+    token_turn: tokio::sync::Mutex<()>,
     session: RefCell<Session>,
     /// Where the app reads: one message a line.
     out: RefCell<Box<dyn Write>>,
@@ -90,6 +94,7 @@ impl Relay {
             http,
             url,
             tokens,
+            token_turn: tokio::sync::Mutex::new(()),
             session: RefCell::new(Session::default()),
             out: RefCell::new(out),
         }
@@ -162,7 +167,7 @@ impl Relay {
         asked: Option<&Value>,
         answered: &mut bool,
     ) -> Result<(), String> {
-        let token = (self.tokens)().await?;
+        let token = self.token().await?;
         let session = self.session().clone();
         let mut request = self
             .http
@@ -234,6 +239,13 @@ impl Relay {
         Err(refusal(status.as_u16(), said.as_ref()))
     }
 
+    /// The token of the sign-in for the gateway, asked for by one message
+    /// at a time.
+    async fn token(&self) -> Result<String, String> {
+        let _turn = self.token_turn.lock().await;
+        (self.tokens)().await
+    }
+
     /// Writes one message of the gateway to the app. `first`: it may be the
     /// answer to `initialize`, which names the protocol version that every
     /// later message repeats.
@@ -273,7 +285,7 @@ impl Relay {
         let Some(id) = self.session().id.clone() else {
             return;
         };
-        let Ok(token) = (self.tokens)().await else {
+        let Ok(token) = self.token().await else {
             return;
         };
         let _ = self
@@ -635,6 +647,44 @@ mod tests {
                 .starts_with("Archestra's MCP gateway did not answer"),
             "{written:?}"
         );
+    }
+
+    /// Two messages that come together ask for the token one after the
+    /// other: the second never waits inside the first one's lock.
+    #[tokio::test]
+    async fn messages_that_come_together_ask_for_the_token_in_turn() {
+        let seen = Seen::default();
+        let url = gateway(seen.clone()).await;
+        let asking = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let (now, top) = (Arc::clone(&asking), Arc::clone(&most));
+        let slow: Tokens = Box::new(move || {
+            let (now, top) = (Arc::clone(&now), Arc::clone(&top));
+            Box::pin(async move {
+                top.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                // A token that takes a while, as one that is fetched does.
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                now.fetch_sub(1, Ordering::SeqCst);
+                Ok("cli_at_token".to_owned())
+            })
+        });
+        let written = relayed(
+            url,
+            slow,
+            &[
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "a"}}),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "b"}}),
+                json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "c"}}),
+            ],
+        )
+        .await;
+        assert_eq!(most.load(Ordering::SeqCst), 1, "one at a time");
+        for id in [1, 2, 3] {
+            assert_eq!(
+                by_id(&written, &json!(id))["result"],
+                json!({"content": []})
+            );
+        }
     }
 
     #[tokio::test]

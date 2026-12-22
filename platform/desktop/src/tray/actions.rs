@@ -182,6 +182,11 @@ pub trait Desktop {
     fn open_app(&self, app: &apps::DesktopApp, env: &Environment) -> std::io::Result<()> {
         super::terminal::open_app(app, env)
     }
+    /// An app whose setup closes it runs now ([`App::closed_for_its_setup`]):
+    /// the person may work in it.
+    fn app_runs(&self, app: &App, env: &Environment) -> bool {
+        app.closed_for_its_setup() && crate::connect::desktop::runs(env)
+    }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens, with the step that waits for the person (the code to
     /// compare with the browser, the sign-in).
@@ -1129,7 +1134,11 @@ pub fn waiting_apps(
         .filter(|app| match receipt::load(home, app.id) {
             Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
             Ok(None) => {
-                remembered::load(home, context, app.id).is_none()
+                // A first setup that closes the app, and changes how the
+                // person signs in to it, is the person's to start
+                // ("Connect all", or a connect of the host).
+                !app.closed_for_its_setup()
+                    && remembered::load(home, context, app.id).is_none()
                     && crate::connect::legacy::find(app.id, env).is_none()
                     && app.is_found(env, runner)
                     // An app of the desktop is found by its app, and its
@@ -1174,7 +1183,12 @@ fn other_holds_the_settings(
 /// Connects the [`waiting_apps`] with the sign-in, with no question and no
 /// approval, when no run is in work. `true`: it ran.
 pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> bool {
-    let waiting = waiting_apps(seams.env, seams.runner, check);
+    // A newer setup of an app that must be closed for it waits while the
+    // app runs: nothing closes an app under the person's hands on its own.
+    let waiting: Vec<&'static str> = waiting_apps(seams.env, seams.runner, check)
+        .into_iter()
+        .filter(|id| apps::find(id).is_none_or(|app| !seams.desktop.app_runs(app, seams.env)))
+        .collect();
     // The caller dispatches it only while the tray icon is quiet: here no
     // run of its own may have started since.
     if waiting.is_empty() || !seams.runs.idle() {
@@ -1212,6 +1226,8 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
                 "--yes",
                 "--grant-only",
                 "--no-open",
+                // No person asked: no page opens (Claude's sign-in).
+                "--unattended",
                 "--context",
                 &context.name,
             ],
@@ -2896,6 +2912,8 @@ mod tests {
         terminals: Mutex<Vec<(PathBuf, PathBuf)>>,
         /// The apps of the desktop that started, by bundle identifier.
         apps_opened: Mutex<Vec<String>>,
+        /// The apps that run now, by id: the person may work in them.
+        apps_running: Mutex<Vec<&'static str>>,
         /// No terminal window opens.
         no_terminal: bool,
         /// The runs that started: the key of each.
@@ -3003,6 +3021,10 @@ mod tests {
                 .unwrap()
                 .push(app.bundle_ids[0].to_owned());
             Ok(())
+        }
+
+        fn app_runs(&self, app: &App, _: &Environment) -> bool {
+            self.apps_running.lock().unwrap().contains(&app.id)
         }
 
         fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
@@ -3444,7 +3466,7 @@ mod tests {
         ));
         assert_eq!(
             program.runs(),
-            ["connect claude-code --yes --grant-only --no-open --context acme"]
+            ["connect claude-code --yes --grant-only --no-open --unattended --context acme"]
         );
         assert_eq!(
             person.notices().last().map(|notice| notice.text.clone()),
@@ -3457,6 +3479,66 @@ mod tests {
             &test.seams(&program, &person)
         ));
         assert_eq!(program.runs().len(), 1);
+    }
+
+    /// The setup of Claude Desktop closes the app and changes how the
+    /// person signs in to it. The tray icon does neither on its own: the
+    /// first setup is the person's to start, and a newer setup of a
+    /// connected Claude Desktop waits until the app is closed.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn claude_desktop_is_not_closed_by_a_connect_that_no_person_asked_for() {
+        let home = home();
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        std::fs::create_dir_all(home.path().join("Applications/Claude.app/Contents/MacOS"))
+            .expect("the app");
+        let test = Test::new(home.path());
+        let offered = Check {
+            offered: Some(vec!["claude-desktop".to_owned()]),
+            ..signing_in_check()
+        };
+        let runner = crate::connect::SystemRunner;
+        // The app is here and offered, and never was connected: it waits
+        // for the person.
+        assert!(
+            apps::find("claude-desktop")
+                .expect("Claude Desktop")
+                .is_found(&test.env, &runner)
+        );
+        assert!(waiting_apps(&test.env, &runner, &offered).is_empty());
+
+        // The person connected it, and its setup is newer now.
+        write_receipt(
+            home.path(),
+            "claude-desktop",
+            "https://acme.example.com",
+            "setup",
+        );
+        let outdated = Check {
+            outdated: vec!["claude-desktop".to_owned()],
+            ..offered
+        };
+        assert_eq!(
+            waiting_apps(&test.env, &runner, &outdated),
+            ["claude-desktop"]
+        );
+        let program = Scripted::new(home.path());
+        // The person works in it: nothing closes it.
+        let person = Person::default();
+        person.apps_running.lock().unwrap().push("claude-desktop");
+        let seams = Seams {
+            runner: &runner,
+            ..test.seams(&program, &person)
+        };
+        assert!(!auto_connect(&outdated, &AutoConnect::default(), &seams));
+        assert!(program.runs().is_empty());
+        // It is closed: the newer setup goes in, and opens no page.
+        person.apps_running.lock().unwrap().clear();
+        assert!(auto_connect(&outdated, &AutoConnect::default(), &seams));
+        assert_eq!(
+            program.runs(),
+            ["connect claude-desktop --yes --grant-only --no-open --unattended --context acme"]
+        );
     }
 
     /// ChatGPT is found by its app, and its setup runs Codex: it connects
@@ -3622,7 +3704,7 @@ mod tests {
         ));
         assert_eq!(
             program.runs(),
-            ["connect claude-code --yes --grant-only --no-open --context acme"]
+            ["connect claude-code --yes --grant-only --no-open --unattended --context acme"]
         );
     }
 

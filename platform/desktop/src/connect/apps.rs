@@ -361,6 +361,22 @@ fn first_version(text: &str) -> Option<String> {
 }
 
 impl App {
+    /// The setup closes the app and starts it again, because the app reads
+    /// its settings only at its start (Claude Desktop). The tray icon does
+    /// not do that on its own: the first setup waits for the person, and a
+    /// newer one for a moment when the app is closed.
+    pub fn closed_for_its_setup(&self) -> bool {
+        self.id == super::desktop::CLIENT_ID
+    }
+
+    /// The rest of the app's setup depends on which parts are on: Claude
+    /// Desktop takes the gateway from its profile with the LLM proxy, and
+    /// as a local server without it. After a part of such an app went off,
+    /// its fresh plan is fitted to what is on.
+    pub fn fits_its_parts(&self) -> bool {
+        self.id == super::desktop::CLIENT_ID
+    }
+
     /// The program can open the app for the person: as the app of the
     /// desktop it is, or in a terminal with its command.
     pub fn can_open(&self) -> bool {

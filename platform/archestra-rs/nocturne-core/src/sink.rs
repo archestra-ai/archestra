@@ -1709,7 +1709,7 @@ pub fn submit(
     if fresh.destination != resolved.destination || fresh.base != resolved.base {
         return Err(Rejected::ResolutionMismatch);
     }
-    let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
+    let insight_ids = check_insights(draft, &fresh.scope, Some(fresh.role), ctx, floor)?;
     if !fresh.role.admits(draft.change) {
         return Err(Rejected::KindTargetMismatch {
             kind: draft.change,
@@ -2064,6 +2064,7 @@ fn fit_file(
 fn check_insights(
     draft: &ProposalDraft,
     scope: &ScopeKey,
+    role: Option<TargetRole>,
     ctx: &BatchContext,
     floor: TeamFloor,
 ) -> Result<Vec<InsightId>, Rejected> {
@@ -2112,6 +2113,12 @@ fn check_insights(
         (ChangeKind::Rule, count) if count > 1 => {
             return Err(Rejected::RuleOfSeveralInsights { count });
         }
+        // Detail of a team's recurring chore may join a skill they have, as it may open a new one:
+        // refused here, it could only become one more skill in the index.
+        (ChangeKind::SkillEdit, _)
+            if role == Some(TargetRole::SkillReference)
+                && !matches!(scope, ScopeKey::Personal { .. })
+                && recurring_insight(draft, ctx) => {}
         (ChangeKind::Rule | ChangeKind::SkillEdit, _) if !problem_cited() => {
             return Err(Rejected::NoProblemCited);
         }
@@ -5718,6 +5725,26 @@ mod tests {
         );
         let team = team_skill("# Queue\n\nRun `pnpm enqueue`.\n");
         assert!(route(&team, &mut SinkLedger::default(), &chores).is_ok());
+        // Theirs may also extend a reference of a skill they have, but not its SKILL.md.
+        let extend = |path: &str| ProposalDraft {
+            change: ChangeKind::SkillEdit,
+            target: repo_file(path),
+            ..team.clone()
+        };
+        let go = |d: &ProposalDraft, ctx: &BatchContext| {
+            route(d, &mut SinkLedger::default(), ctx).map(|_| ())
+        };
+        assert_eq!(go(&extend(REFERENCE), &chores), Ok(()));
+        assert_eq!(go(&extend(SKILL), &chores), Err(Rejected::NoProblemCited));
+        // One seen on fewer days still needs a failure.
+        let first = chores.citations[&key("a1")].day;
+        for place in chores.citations.values_mut() {
+            place.day = first;
+        }
+        assert_eq!(
+            go(&extend(REFERENCE), &chores),
+            Err(Rejected::NoProblemCited)
+        );
     }
 
     #[test]

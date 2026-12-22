@@ -157,7 +157,7 @@ pub fn submit_handoff(
     if fresh.destination != resolved.destination {
         return Err(Rejected::ResolutionMismatch);
     }
-    let insight_ids = check_insights(draft, &fresh.scope, ctx, floor)?;
+    let insight_ids = check_insights(draft, &fresh.scope, None, ctx, floor)?;
     match (brief.owner, &home) {
         (HandoffOwner::CodingAgent, Home::Person(_)) => {
             return Err(Rejected::CodingAgentNeedsRepo);

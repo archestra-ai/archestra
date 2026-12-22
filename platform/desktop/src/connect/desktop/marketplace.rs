@@ -4,9 +4,10 @@
 //! Claude Desktop installs a marketplace by itself only when it names a
 //! commit, so the program asks the marketplace for the commit of its `HEAD`
 //! and pins it. A connect again pins the revision of that day. Over
-//! `http://` (a deployment on this computer) Claude Desktop installs
-//! nothing by itself: the marketplace is only allowed, and the person
-//! installs it in the app.
+//! `http://` (a deployment on this computer) Claude Desktop takes no
+//! marketplace at all, and says so in its log: the step writes the entry as
+//! it is, and the part says what it needs in place of "connected"
+//! ([`needs_https`]).
 
 use serde_json::json;
 
@@ -40,10 +41,8 @@ pub(crate) fn apply(
             })?;
         entry["ref"] = json!(revision);
         entry["installationPreference"] = json!("auto_install");
-    } else {
-        cx.progress.line(Line::Warn(format!(
-            "Claude Desktop installs a marketplace by itself only over HTTPS. In Claude Desktop, open Settings, then Plugins, and install the \"{name}\" marketplace."
-        )));
+    } else if let Some(needed) = needs_https(marketplace) {
+        cx.progress.line(Line::Warn(needed));
     }
     let value = json!([entry]);
     set_key(
@@ -58,6 +57,19 @@ pub(crate) fn apply(
         record,
     )
     .map(|outcome| outcome.entries)
+}
+
+/// What the part needs where the marketplace is not served over HTTPS:
+/// Claude Desktop takes none from such an address, so its skills and
+/// plugins are not there. `None`: over HTTPS, where Claude Desktop installs
+/// it by itself.
+pub(crate) fn needs_https(marketplace: &DesktopMarketplace) -> Option<String> {
+    (!marketplace.clone_url.starts_with("https://")).then(|| {
+        format!(
+            "Claude Desktop takes a marketplace only over HTTPS, so it does not install \"{}\" from this Archestra. Its skills and plugins come once Archestra is served over HTTPS.",
+            marketplace.name
+        )
+    })
 }
 
 /// The profile allows the marketplace from this address.

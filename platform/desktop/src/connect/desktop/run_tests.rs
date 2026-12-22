@@ -650,6 +650,47 @@ fn turning_the_llm_proxy_off_and_on_moves_the_gateway_with_desktops_mode() {
     assert_eq!(run.files(), before);
 }
 
+/// Claude Desktop takes no marketplace over plain HTTP, which a deployment
+/// on this computer has: the skills say what they need, and the rest of
+/// the setup is in place.
+#[test]
+fn a_marketplace_over_http_says_that_it_needs_https() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    // The marketplace alone is served so: the rest is the fixture's.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/desktop-plans/claude-desktop-all-macos.json");
+    let text = std::fs::read_to_string(path).expect("fixture").replace(
+        &format!("{BASE_URL}/skill-marketplace"),
+        "http://127.0.0.1:9/skill-marketplace",
+    );
+    assert!(text.contains("http://127.0.0.1:9/skill-marketplace"));
+    run.connect(&Plan::from_json(&text).expect("plan"))
+        .expect("connect");
+    let parts = run.parts();
+    let state = |name: &str| {
+        parts
+            .iter()
+            .find(|part| part.0 == name)
+            .unwrap_or_else(|| panic!("no {name} in {parts:?}"))
+    };
+    assert_eq!(state("tools").1, "done");
+    assert_eq!(state("proxy").1, "done");
+    assert_eq!(state("skills").1, "needs_step");
+    assert!(
+        state("skills")
+            .2
+            .as_deref()
+            .is_some_and(|text| text.contains("only over HTTPS")),
+        "{parts:?}"
+    );
+    run.disconnect();
+}
+
 /// A plan that no one fitted to what is on has nothing off: it never gets
 /// both setups at once.
 #[test]

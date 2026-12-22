@@ -343,6 +343,14 @@ fn warned_at(plan: &Plan, index: usize, writer: &JournalWriter<'_>) -> Option<Wa
             text: note.text.clone(),
         });
     }
+    // A marketplace that Claude Desktop does not take as it is served.
+    if let Action::ClaudeDesktopMarketplace(marketplace) = &step.action {
+        return super::desktop::marketplace::needs_https(marketplace).map(|text| Warned {
+            step: step.id.clone(),
+            part: step.part,
+            text,
+        });
+    }
     let Action::Command(command) = &step.action else {
         return None;
     };

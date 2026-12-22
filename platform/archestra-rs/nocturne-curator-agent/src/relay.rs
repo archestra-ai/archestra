@@ -328,7 +328,15 @@ impl LLMClient for RelayClient {
             cache: completion.cache_breakpoints,
             messages: wire_messages(&completion)?,
             tools: completion.tools.iter().map(wire_tool).collect(),
-            tool_choice: completion.tool_choice.as_ref().map(wire_tool_choice),
+            // The agent ends with its finish tool, so a turn of text alone is never an answer, and
+            // after one nitpicker offers only that tool, however much work is left. A summary
+            // brings its own choice: none.
+            tool_choice: Some(
+                completion
+                    .tool_choice
+                    .as_ref()
+                    .map_or(WireToolChoice::Required, wire_tool_choice),
+            ),
         };
         // A summary makes no tool calls, and the agent turn's calls may still be pending.
         if purpose == TurnPurpose::Compaction {

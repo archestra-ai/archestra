@@ -274,6 +274,18 @@ fn a_prompt_over_the_threshold_compacts_through_the_relay() {
         names(&requests, "cache"),
         ["system_and_last", "none", "system_and_last"]
     );
+    // An agent turn must call a tool; a summary is text.
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| &request["toolChoice"])
+            .collect::<Vec<_>>(),
+        [
+            &json!({"type": "required"}),
+            &json!({"type": "none"}),
+            &json!({"type": "required"})
+        ]
+    );
     let roles = names(after["messages"].as_array().unwrap(), "role");
     assert!(
         !roles.contains(&"assistant"),

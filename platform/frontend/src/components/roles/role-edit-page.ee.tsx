@@ -24,6 +24,7 @@ import {
 } from "@/components/unsaved-changes-guard";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useAllPermissions } from "@/lib/auth/auth.query";
+import { useIacManagedLockReason } from "@/lib/hooks/use-iac-managed-lock";
 import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useRole, useUpdateRole } from "@/lib/role.query";
 import { allPermissionRows, countGranted } from "./permission-list-model.ee";
@@ -61,6 +62,7 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
       : undefined,
   });
   const labelsRef = useRef<ProfileLabelsRef>(null);
+  const lockedReason = useIacManagedLockReason(role?.labels);
   const isDirty = form.formState.isDirty;
   const selected = countGranted(form.watch("permission"), allPermissionRows);
 
@@ -160,7 +162,9 @@ export function RoleEditPage({ roleId }: { roleId: string }) {
       </p>
     );
   }
-  if (role.predefined) {
+  // Neither a built-in role nor one managed as code is edited here; the
+  // role's page says why.
+  if (role.predefined || lockedReason) {
     return <ClientRedirect to={returnHref} />;
   }
   return (

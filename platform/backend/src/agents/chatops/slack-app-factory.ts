@@ -375,6 +375,15 @@ class SlackAppFactory {
         });
       }
     }
+    // Named in the result, so the person sees why their app was not updated.
+    for (const bot of bots)
+      if (bot.appId && managed.has(bot.agentId))
+        results.push({
+          appId: bot.appId,
+          agentId: bot.agentId,
+          ok: false,
+          error: "Managed as code, so only a service account can change it",
+        });
     return results;
   }
 

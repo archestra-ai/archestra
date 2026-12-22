@@ -53,10 +53,7 @@ import {
 import { isRateLimited } from "@/agents/utils";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { hasPermission } from "@/auth";
-import {
-  assertLabelsWritable,
-  assertNotManaged,
-} from "@/auth/iac-managed-lock";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import logger from "@/logging";
@@ -75,6 +72,7 @@ import {
   MS_TEAMS_GENERATED_IMAGE_PATH,
   MS_TEAMS_SIGN_IN_PATH,
 } from "@/routes/route-paths";
+import { assertSlackAgentBotNotManaged } from "@/services/iac-managed-children";
 import { assertMessagingChannelAllowed } from "@/services/integration-overrides";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { fileStore } from "@/skills-sandbox/file-store";
@@ -2596,12 +2594,10 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         (bot) => bot.agentId === agentId,
       );
       const { labels, ...body } = request.body;
-      if (existing)
-        await assertNotManaged({
-          organizationId: request.organizationId,
-          kind: "slackAgentBot",
-          ids: [agentId],
-        });
+      await assertSlackAgentBotNotManaged({
+        organizationId: request.organizationId,
+        agentId,
+      });
       await assertLabelsWritable({
         organizationId: request.organizationId,
         kind: "slackAgentBot",
@@ -2784,10 +2780,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(404, "Agent not found");
       }
       // A new app replaces the agent's bot, which the code may own.
-      await assertNotManaged({
+      await assertSlackAgentBotNotManaged({
         organizationId: request.organizationId,
-        kind: "slackAgentBot",
-        ids: [agentId],
+        agentId,
       });
       try {
         return reply.send(
@@ -2895,10 +2890,9 @@ const chatopsRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!bot) {
         throw new ApiError(404, "This agent has no Slack bot");
       }
-      await assertNotManaged({
+      await assertSlackAgentBotNotManaged({
         organizationId: request.organizationId,
-        kind: "slackAgentBot",
-        ids: [request.params.agentId],
+        agentId: request.params.agentId,
       });
       await ChatOpsConfigModel.deleteSlackAgentBot(request.params.agentId);
       await SlackAgentBotLabelModel.syncLabels(request.params.agentId, []);

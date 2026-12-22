@@ -17,6 +17,7 @@ import { notDeleted } from "@/database/schemas/soft-deletable-table";
 import { decodeCursor } from "@/database/utils/pagination";
 import type {
   InsertScheduleTrigger,
+  LabelWithDetails,
   ScheduleTrigger,
   UpdateScheduleTrigger,
 } from "@/types";
@@ -166,37 +167,44 @@ class ScheduleTriggerModel {
           projectId: string;
           agentName: string;
         }),
+    /** Written with the row, so it never exists without its IaC lock label. */
+    labels: LabelWithDetails[] = [],
   ): Promise<ScheduleTrigger> {
-    const created =
-      "agentName" in data
-        ? await db.transaction(async (tx) => {
-            const { agentName, ...values } = data;
-            const base = `Scheduled ${agentName} run`;
-            // Serialize automatic names in this project until the insert commits.
-            await tx
-              .select({ id: schema.projectsTable.id })
-              .from(schema.projectsTable)
-              .where(eq(schema.projectsTable.id, values.projectId))
-              .for("no key update");
-            const table = schema.scheduleTriggersTable;
-            const taken = await tx
-              .select({ name: table.name })
-              .from(table)
-              .where(
-                and(
-                  eq(table.projectId, values.projectId),
-                  ilike(table.name, `${escapeLikePattern(base)}%`),
+    const created = await db.transaction(async (tx) => {
+      const row =
+        "agentName" in data
+          ? await (async () => {
+              const { agentName, ...values } = data;
+              const base = `Scheduled ${agentName} run`;
+              // Serialize automatic names in this project until the insert commits.
+              await tx
+                .select({ id: schema.projectsTable.id })
+                .from(schema.projectsTable)
+                .where(eq(schema.projectsTable.id, values.projectId))
+                .for("no key update");
+              const table = schema.scheduleTriggersTable;
+              const taken = await tx
+                .select({ name: table.name })
+                .from(table)
+                .where(
+                  and(
+                    eq(table.projectId, values.projectId),
+                    ilike(table.name, `${escapeLikePattern(base)}%`),
+                  ),
+                );
+              return insertScheduleTrigger(tx, {
+                ...values,
+                name: firstAvailableNumberedName(
+                  base,
+                  taken.map((row) => row.name),
                 ),
-              );
-            return insertScheduleTrigger(tx, {
-              ...values,
-              name: firstAvailableNumberedName(
-                base,
-                taken.map((row) => row.name),
-              ),
-            });
-          })
-        : await insertScheduleTrigger(db, data);
+              });
+            })()
+          : await insertScheduleTrigger(tx, data);
+      if (labels.length)
+        await ScheduleTriggerLabelModel.syncLabels(row.id, labels, tx);
+      return row;
+    });
     return (await ScheduleTriggerModel.findById(created.id)) ?? created;
   }
 

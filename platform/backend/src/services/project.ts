@@ -755,10 +755,17 @@ class ProjectService {
       throw new ApiError(404, "Project not found");
     }
     // The project is out of the code's hands, but its schedules may not be.
-    await assertProjectHoldsNothingManaged({
-      organizationId: params.organizationId,
-      projectId: params.id,
-    });
+    // Only a trashed project is asked: a live one is a 404 below.
+    if (
+      await ProjectModel.findDeletedByIdForOrganization({
+        id: params.id,
+        organizationId: params.organizationId,
+      })
+    )
+      await assertProjectHoldsNothingManaged({
+        organizationId: params.organizationId,
+        projectId: params.id,
+      });
 
     const purged = await withDbTransaction(async (tx) => {
       // `sql.raw`, not an interpolated value: SET is a utility command and

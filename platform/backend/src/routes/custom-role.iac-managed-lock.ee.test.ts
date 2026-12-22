@@ -6,6 +6,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { OrganizationModel } from "@/models";
 import { OrganizationRoleLabelModel } from "@/models/entity-labels";
+import ServiceAccountModel from "@/models/service-account";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import customRoleRoutes from "./custom-role.ee";
 
@@ -17,6 +18,8 @@ const LOCK = { key: "managed-by", value: "terraform" };
 describe("IaC-managed label lock on custom roles", () => {
   let app: FastifyInstanceWithZod;
   let organizationId: string;
+  /** A service account's token: the identity infrastructure as code uses. */
+  let serviceAccount: { authorization: string };
 
   const expectLocked = (response: { statusCode: number; body: string }) => {
     expect(response.statusCode, response.body).toBe(409);
@@ -40,6 +43,18 @@ describe("IaC-managed label lock on custom roles", () => {
         response: { user: admin, session },
         headers: new Headers(),
       } as never);
+      const account = await ServiceAccountModel.create({
+        organizationId,
+        name: "Terraform",
+        role: "admin",
+        createdBy: null,
+      });
+      const token = await ServiceAccountModel.createToken({
+        serviceAccountId: account.id,
+        organizationId,
+        name: "Apply",
+      });
+      serviceAccount = { authorization: token.token };
       app = createFastifyInstance();
       await app.register(authPlugin);
       await app.register(customRoleRoutes);
@@ -85,6 +100,35 @@ describe("IaC-managed label lock on custom roles", () => {
       const allowed = await request();
       expect(allowed.statusCode, allowed.body).toBeLessThan(300);
     }
+  });
+
+  test("the code creates, changes and deletes a managed role", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/roles",
+      headers: serviceAccount,
+      payload: {
+        name: "Deployer",
+        permission: { agent: ["read"] },
+        labels: [LOCK],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().labels).toEqual([expect.objectContaining(LOCK)]);
+    const roleId: string = created.json().id;
+    const edited = await app.inject({
+      method: "PUT",
+      url: `/api/roles/${roleId}`,
+      headers: serviceAccount,
+      payload: { description: "Edited by the code" },
+    });
+    expect(edited.statusCode, edited.body).toBe(200);
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: `/api/roles/${roleId}`,
+      headers: serviceAccount,
+    });
+    expect(deleted.statusCode, deleted.body).toBe(200);
   });
 
   test("a person cannot put the label on a role", async () => {

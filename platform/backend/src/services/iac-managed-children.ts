@@ -1,5 +1,5 @@
 import { assertNotManaged } from "@/auth/iac-managed-lock";
-import { ScheduleTriggerModel } from "@/models";
+import { ChatOpsConfigModel, ScheduleTriggerModel } from "@/models";
 
 /**
  * Deleting a project or agent takes what it holds with it: a project its
@@ -33,11 +33,30 @@ export async function assertAgentHoldsNothingManaged(params: {
     refusedBecause: (label) =>
       `A schedule managed as code (label ${label}) runs this agent, and deleting the agent would remove it. Remove the schedule from the code first.`,
   });
+  await assertSlackAgentBotNotManaged({
+    ...params,
+    refusedBecause: (label) =>
+      `This agent's Slack bot is managed as code (label ${label}), and deleting the agent would remove it. Remove the bot from the code first.`,
+  });
+}
+
+/**
+ * The lock on an agent's Slack bot. Its labels are keyed by the agent and
+ * live apart from the bot's config, so they count only while the bot exists:
+ * labels left behind by a removal that failed halfway lock nothing, and every
+ * path that makes a new bot replaces them.
+ */
+export async function assertSlackAgentBotNotManaged(params: {
+  organizationId: string;
+  agentId: string;
+  refusedBecause?: (label: string) => string;
+}): Promise<void> {
+  const bots = await ChatOpsConfigModel.getSlackAgentBots();
+  if (!bots.some((bot) => bot.agentId === params.agentId)) return;
   await assertNotManaged({
     organizationId: params.organizationId,
     kind: "slackAgentBot",
     ids: [params.agentId],
-    refusedBecause: (label) =>
-      `This agent's Slack bot is managed as code (label ${label}), and deleting the agent would remove it. Remove the bot from the code first.`,
+    refusedBecause: params.refusedBecause,
   });
 }

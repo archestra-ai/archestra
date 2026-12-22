@@ -860,7 +860,7 @@ describe("Slack agent bots", () => {
       expect(await SlackAgentBotLabelModel.getLabelsFor(agent.id)).toEqual([]);
     });
 
-    test("updating every app leaves it out for a person", async ({
+    test("updating every app skips it for a person, saying why", async ({
       makeInternalAgent,
     }) => {
       const managed = await makeInternalAgent({ organizationId });
@@ -883,9 +883,15 @@ describe("Slack agent bots", () => {
       });
 
       expect(migrated.statusCode, migrated.body).toBe(200);
-      expect(
-        migrated.json().migrated.map(({ appId }: { appId: string }) => appId),
-      ).toEqual(["A_HAND"]);
+      expect(migrated.json().migrated).toEqual([
+        expect.objectContaining({ appId: "A_HAND", ok: true }),
+        {
+          appId: "A_CODE",
+          agentId: managed.id,
+          ok: false,
+          error: expect.stringContaining("Managed as code"),
+        },
+      ]);
     });
   });
 });

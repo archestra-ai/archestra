@@ -182,20 +182,20 @@ export async function createScheduleTrigger(params: {
     labels: body.labels,
   });
   const name = body.name?.trim();
-  const created = await ScheduleTriggerModel.create({
-    organizationId,
-    ...(name ? { name } : { agentName }),
-    agentId,
-    projectId,
-    messageTemplate: body.messageTemplate,
-    cronExpression: body.cronExpression,
-    timezone: body.timezone,
-    enabled: body.enabled ?? true,
-    actorUserId,
-  });
-  if (!body.labels?.length) return created;
-  await ScheduleTriggerLabelModel.syncLabels(created.id, body.labels);
-  return (await ScheduleTriggerModel.findById(created.id)) ?? created;
+  return ScheduleTriggerModel.create(
+    {
+      organizationId,
+      ...(name ? { name } : { agentName }),
+      agentId,
+      projectId,
+      messageTemplate: body.messageTemplate,
+      cronExpression: body.cronExpression,
+      timezone: body.timezone,
+      enabled: body.enabled ?? true,
+      actorUserId,
+    },
+    body.labels,
+  );
 }
 
 export async function updateScheduleTrigger(params: {

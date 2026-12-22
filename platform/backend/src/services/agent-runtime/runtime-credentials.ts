@@ -142,9 +142,12 @@ export async function createRuntimeCredentialDefinition(params: {
         ...params,
         allowOrganization: definition.allowOrganization ?? false,
       })),
+    // With the row, so it never exists without its IaC lock label.
+    onCreated: async (row, tx) => {
+      if (labels?.length)
+        await CredentialDefinitionLabelModel.syncLabels(row.id, labels, tx);
+    },
   });
-  if (labels?.length)
-    await CredentialDefinitionLabelModel.syncLabels(created.id, labels);
   return {
     ...created,
     labels: await CredentialDefinitionLabelModel.getLabelsFor(created.id),

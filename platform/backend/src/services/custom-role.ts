@@ -94,15 +94,17 @@ export async function createRole(params: {
     name,
     description,
     permission,
+    // With the row, so it never exists without its IaC lock label.
+    onCreated: async (roleId, tx) => {
+      if (labels?.length)
+        await OrganizationRoleLabelModel.syncLabels(roleId, labels, tx);
+    },
   }).catch(rethrowDuplicateRoleName);
 
   OrganizationRoleModel.invalidatePermissionsCacheForRole(
     organizationId,
     created.role,
   );
-
-  if (labels?.length)
-    await OrganizationRoleLabelModel.syncLabels(created.id, labels);
 
   logger.info({ roleId: created.id }, "Role created successfully");
   return withLabels(normalizeRoleResponse(created));

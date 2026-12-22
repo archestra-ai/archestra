@@ -69,9 +69,9 @@ err()  { printf '%serror:%s %s\\n' "$ARCH_C_ERR" "$ARCH_C_RESET" "$1" >&2; }
 cli() { "$@" </dev/null 2>&1 | cat; }
 # Same, for a command handed a URL that carries a credential (the shared skills
 # clone URL). Client CLIs echo that URL when they report a registration and in
-# their git errors, so mask URL userinfo and marketplace tokens (share links,
-# skill credentials) before they land on the terminal, in scrollback, or in a
-# screenshot of a failed setup.
+# their git errors, so mask URL userinfo and the tokens of share links and of
+# setups before they land on the terminal, in scrollback, or in a screenshot of
+# a failed setup.
 cli_redacted() { "$@" </dev/null 2>&1 | sed -E 's#://[^/@[:space:]]+@#://***@#g; s#archestra_skl_[A-Za-z0-9_-]+#archestra_skl_***#g; s#archestra_mkt_[A-Za-z0-9_-]+#archestra_mkt_***#g'; }`;
 
 /** What the banner says the setup covers, in the ending's words. */
@@ -205,7 +205,7 @@ function Warn($m) { if ($ArchUseColor) { Write-Host ('warning: ' + $m) -Foregrou
 function Err($m)  { if ($ArchUseColor) { Write-Host ('error: ' + $m) -ForegroundColor Red } else { Write-Host ('error: ' + $m) } }
 # Client CLIs echo a credential-bearing URL (the shared skills clone URL) when
 # they report a registration and in their git errors. Mask URL userinfo and
-# marketplace tokens (share links, skill credentials) before printing.
+# the tokens of share links and of setups before printing.
 # Invoke-ArchRedacted keeps the command's stderr non-terminating (5.1 would
 # otherwise abort on its first stderr line); callers read $LASTEXITCODE.
 function Hide-ArchUrlCredentials($Text) { (([string]$Text) -replace '://[^/@\\s]+@', '://***@') -replace 'archestra_skl_[A-Za-z0-9_-]+', 'archestra_skl_***' -replace 'archestra_mkt_[A-Za-z0-9_-]+', 'archestra_mkt_***' }

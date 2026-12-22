@@ -524,17 +524,17 @@ const startMetricsServer = async () => {
 
 /**
  * Optional dedicated Fastify listener (ARCHESTRA_PUBLIC_ENDPOINTS_PORT) that
- * aliases the publicly-exposable endpoints on their own port. Currently that
- * is the MS Teams incoming webhook; other endpoints that must be reachable
- * from the Internet may join it later.
+ * aliases the publicly-exposable endpoints on their own port: the MS Teams
+ * incoming webhook and the webhook trigger endpoint.
  *
  * It registers the exact same route handler as the main server, and the main
  * API port keeps serving the endpoint in every configuration. The dedicated
  * port exists so a firewall can expose only the endpoints that must be
  * publicly reachable without exposing the whole API.
  *
- * As on the main port, the webhook authenticates in-route (Bot Framework JWT
- * validation), so the auth plugin is not registered here.
+ * As on the main port, both authenticate in-route (Bot Framework JWT
+ * validation, a webhook trigger's signature), so the auth plugin is not
+ * registered here.
  */
 let publicEndpointsServerInstance: FastifyInstanceWithZod | null = null;
 
@@ -550,10 +550,11 @@ const startPublicEndpointsServer = async () => {
   server.get(HEALTH_PATH, () => ({ status: "ok" }));
 
   await server.register(msTeamsWebhookRoutes);
+  await server.register(eeRoutes.webhookTriggerIngressRoutes);
 
   await server.listen({ port: publicEndpointsPort, host });
   server.log.info(
-    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook endpoint)`,
+    `Public-endpoints listener started on port ${publicEndpointsPort} (aliasing the main API port's MS Teams webhook and webhook trigger endpoints)`,
   );
 };
 

@@ -15,6 +15,7 @@ Run your agents where your team already works. An agent can answer messages in S
 | [Jira](/docs/agents/triggers-and-channels/jira) | Each Jira bot is pinned to one agent, with project bindings and project instructions. |
 | [Incoming Email](/docs/agents/triggers-and-channels/email) | Each agent gets its own email address. |
 | [Webhook (A2A)](/docs/agents/triggers-and-channels/webhook-a2a) | Each agent gets its own endpoint. |
+| [Webhook Triggers](/docs/agents/triggers-and-channels/webhook-triggers) | Each trigger runs one agent when a sender such as Sentry or Grafana posts a signed event. |
 
 <span id="assigning-channels"></span>
 

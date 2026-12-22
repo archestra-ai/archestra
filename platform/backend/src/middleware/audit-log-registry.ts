@@ -60,6 +60,7 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import WorkloadIdentityProviderModel from "@/models/workload-identity-provider";
 import { findConnectedDeviceForAudit } from "@/services/connected-device";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
@@ -1152,6 +1153,16 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     fetchById: (id, orgId) => ScheduleTriggerModel.findByIdForAudit(id, orgId),
   },
 
+  // Webhook triggers (sub-routes resolve via `resolveAuditableRouteConfig`)
+  "/api/webhook-triggers": {
+    resourceType: "webhookTrigger",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  "/api/webhook-triggers/:id": {
+    resourceType: "webhookTrigger",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+
   // The latest notification is one organization settings slot, including inactive drafts.
   "/api/site-notification": {
     resourceType: "organization",
@@ -1671,6 +1682,16 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "scheduleTrigger",
     action: "scheduleTrigger.updated",
     fetchById: (id, orgId) => ScheduleTriggerModel.findByIdForAudit(id, orgId),
+  },
+  "/api/webhook-triggers/:id/enable": {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
+  },
+  "/api/webhook-triggers/:id/disable": {
+    resourceType: "webhookTrigger",
+    action: "webhookTrigger.updated",
+    fetchById: (id, orgId) => WebhookTriggerModel.findByIdForAudit(id, orgId),
   },
   "/api/schedule-triggers/:id/run-now": {
     resourceType: "scheduleTrigger",

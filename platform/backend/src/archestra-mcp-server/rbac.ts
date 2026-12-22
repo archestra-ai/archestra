@@ -408,6 +408,18 @@ export const TOOL_PERMISSIONS: Record<
   // Starting a run creates a run row, matching RunScheduleTriggerNow.
   run_schedule_trigger_now: { resource: "project", action: "create" },
 
+  // Webhook triggers — mirror the /api/webhook-triggers routes, which are
+  // `{}`: every handler requires read or update access to the trigger's
+  // agent (services/webhook-trigger-management.ts).
+  list_webhook_triggers: null,
+  get_webhook_trigger: null,
+  create_webhook_trigger: null,
+  update_webhook_trigger: null,
+  delete_webhook_trigger: null,
+  enable_webhook_trigger: null,
+  disable_webhook_trigger: null,
+  list_webhook_trigger_deliveries: null,
+
   // Meta — permission is enforced on the target tool, not on run_tool itself
   search_tools: null,
   run_tool: null,

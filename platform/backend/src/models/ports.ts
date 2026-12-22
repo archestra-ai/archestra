@@ -172,6 +172,17 @@ export interface NocturneRunPort {
 }
 
 /**
+ * Starts one accepted webhook trigger delivery's run, and drops old
+ * deliveries (agents/webhook-trigger-delivery), for their task-queue handlers.
+ */
+export interface WebhookTriggerDeliveryPort {
+  handleWebhookTriggerDelivery: (
+    payload: Record<string, unknown>,
+  ) => Promise<void>;
+  handleWebhookTriggerDeliveryCleanup: () => Promise<void>;
+}
+
+/**
  * Loads log content the Enterprise log archive moved to a blob provider back
  * into rows, in place (log-archive/hydrate.ee). Content gone for good (a
  * deleted provider, a file a lifecycle rule removed) leaves the marker,
@@ -217,6 +228,7 @@ export interface Ports {
   ownedResourceHandoff: OwnedResourceHandoffPort;
   chatOpsMessageReplay: ChatOpsMessageReplayPort;
   nocturneRun: NocturneRunPort;
+  webhookTriggerDelivery: WebhookTriggerDeliveryPort;
   archivedLogContent: ArchivedLogContentPort;
 }
 
@@ -280,6 +292,7 @@ const PORT_NAMES = [
   "ownedResourceHandoff",
   "chatOpsMessageReplay",
   "nocturneRun",
+  "webhookTriggerDelivery",
   "archivedLogContent",
 ] as const satisfies readonly (keyof Ports)[];
 

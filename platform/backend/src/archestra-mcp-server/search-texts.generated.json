@@ -147,6 +147,10 @@
     "definitionHash": "5cdb59bb88a98f6dc5982180b777d59befc359f98620ad43741958f23cdc1edf",
     "searchText": "create virtual API key for LLM proxy, map provider keys, model pools, auto routers, expiry, spend cap, billing team"
   },
+  "create_webhook_trigger": {
+    "definitionHash": "21a68e79ae524e0aa0232406a8bdf725fbf21b8491931c118d003ed3f2c11e3f",
+    "searchText": "create webhook trigger for an agent, signed inbound URL that starts an agent run per event, Sentry PostHog Grafana GitHub Standard Webhooks, payload filters, fields, dedup, cooldown, alert automation"
+  },
   "create_workload_identity_provider": {
     "definitionHash": "21cb7215c4fd98a0c396d386cc23b76de355fad7dc99437dc13d04c3f91a17e1",
     "searchText": "add workload identity provider, trust token issuer, OIDC discovery metadata, JWK Set URL, paste public keys, federation for GitHub Actions Kubernetes partner agent platforms"
@@ -239,6 +243,10 @@
     "definitionHash": "15086dbb6d3b85e27f65f43c552f78142d266636864970493dc441198ec4c78f",
     "searchText": "delete revoke virtual API key for LLM proxy"
   },
+  "delete_webhook_trigger": {
+    "definitionHash": "e966e785bb03640865e7ea5b1b8c2f6ec47ca6ad93e539bad617ebc14965afbc",
+    "searchText": "delete remove webhook trigger, stop inbound webhook URL, discard signing secret"
+  },
   "delete_workload_identity_provider": {
     "definitionHash": "51f2e7a09045c9edf647a7d042396f72efaad957fa9c9ffd42826f795f2e9236",
     "searchText": "delete remove workload identity provider, stop trusting token issuer, cleanup unused federation provider"
@@ -254,6 +262,10 @@
   "disable_schedule_trigger": {
     "definitionHash": "e5fee5f81bbcb313e0124322b1a745cd6b5d22526bcccc93c8370cf8006866dd",
     "searchText": "disable schedule trigger, pause scheduled task, stop recurring job, turn off cron, deactivate timer automation, halt periodic run by schedule id"
+  },
+  "disable_webhook_trigger": {
+    "definitionHash": "01d9991e57d51e9ae385faae0e5ef830952027bdd732829a2c312281ea26cdab",
+    "searchText": "disable pause turn off webhook trigger, stop agent runs from incoming webhook events"
   },
   "download_file": {
     "definitionHash": "288a2f866713e9f8db0860a2d31fa5d92167510219dd2a8671eb52610a21de3a",
@@ -298,6 +310,10 @@
   "enable_schedule_trigger": {
     "definitionHash": "0c55e5d0d4c4bd5ede159b1bc3d9f9b1dbbcf09876448ebb7a1eb311df789df9",
     "searchText": "enable scheduled task trigger by id, resume reactivate turn on paused disabled schedule, cron job recurring automation, restart scheduled runs when due, unpause schedule"
+  },
+  "enable_webhook_trigger": {
+    "definitionHash": "ec6231c70b68b8faa4880fe9493bd59d25901a3c7a679cc877706c475b3f8e18",
+    "searchText": "enable turn on webhook trigger, resume accepting signed deliveries, start agent runs from events again"
   },
   "execute_remedy_plan": {
     "definitionHash": "cb457be01ca486f87a4f3139023feff64e96d80ae3d5d10de3722c79f49082ff",
@@ -551,6 +567,10 @@
     "definitionHash": "875f27a0d1eead41d968c80d9bd94b18ff3d3b92984c92afd3ada5ca6eb014a1",
     "searchText": "read one virtual API key, mapped provider keys, model pools, teams, labels, expiry"
   },
+  "get_webhook_trigger": {
+    "definitionHash": "83e3bab9537dab1892d9534c59a8757058f3e7dacfd87351ce0de562217e3871",
+    "searchText": "get one webhook trigger details, signed URL, signature scheme, filters, fields, cooldown, enabled state, whether a signing secret is set"
+  },
   "inspect_guardrails_server": {
     "definitionHash": "e0d3e21a122f6a27eb460d065cb5d64dfaa740b2b9f82632a8189410e25e9046",
     "searchText": "inspect MCP server catalog tools guardrail policy coverage, list tools with rules, read-only hints, descriptions, input schemas, rule details, audit security policies, check which tools are protected, paginated tool metadata by catalog ID"
@@ -690,6 +710,14 @@
   "list_virtual_keys": {
     "definitionHash": "80725dfc38962b444eec2ea50b570c247c48760078f96bc55353438466252950",
     "searchText": "list virtual API keys for LLM proxy, mapped provider keys, model pools, auto routers, expiry, spend cap"
+  },
+  "list_webhook_trigger_deliveries": {
+    "definitionHash": "2dced2796c2eba97f4a205e90ecb817afc6f78069b3e874a3a5bf6d79679de2a",
+    "searchText": "list webhook trigger deliveries, recent events received, delivery status queued started completed failed ignored cooldown, debug why a webhook did not run an agent"
+  },
+  "list_webhook_triggers": {
+    "definitionHash": "5f9a9b507ffe7ae932070ee707651675532db12465769c30e576b9a818f64a17",
+    "searchText": "list webhook triggers for an agent, inbound webhook URLs, signed event endpoints, Sentry PostHog Grafana GitHub alerts that start agent runs, see configured triggers"
   },
   "list_workload_agents": {
     "definitionHash": "61263e4b8cb730bbb6d3989632c108dcc9330c6e5c75d27ed28ecfa94d01ba0a",
@@ -1030,6 +1058,10 @@
   "update_virtual_key": {
     "definitionHash": "921959f3579667f738bec5c60092a0d58154e59307c310feecf3ea33809b19eb",
     "searchText": "edit virtual API key, rename, provider key mappings, model pools, auto routers, expiry, spend cap, labels"
+  },
+  "update_webhook_trigger": {
+    "definitionHash": "5dd07093f51bbe9d6e51168d3d63d335595b0ab19b778f4349b75095cbb43858",
+    "searchText": "update edit webhook trigger, change instructions, filters, payload fields, cooldown, dedup window, target agent, rename trigger"
   },
   "update_workload_identity_provider": {
     "definitionHash": "c93179612b55f97c508c936016e10921461de0640f0bb26240b4d277e965efed",

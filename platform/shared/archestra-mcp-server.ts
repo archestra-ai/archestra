@@ -271,6 +271,17 @@ export const TOOL_DISABLE_SCHEDULE_TRIGGER_SHORT_NAME =
   "disable_schedule_trigger";
 export const TOOL_RUN_SCHEDULE_TRIGGER_NOW_SHORT_NAME =
   "run_schedule_trigger_now";
+// Webhook triggers — signed URLs that start an agent run per verified event.
+export const TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME = "list_webhook_triggers";
+export const TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME = "get_webhook_trigger";
+export const TOOL_CREATE_WEBHOOK_TRIGGER_SHORT_NAME = "create_webhook_trigger";
+export const TOOL_UPDATE_WEBHOOK_TRIGGER_SHORT_NAME = "update_webhook_trigger";
+export const TOOL_DELETE_WEBHOOK_TRIGGER_SHORT_NAME = "delete_webhook_trigger";
+export const TOOL_ENABLE_WEBHOOK_TRIGGER_SHORT_NAME = "enable_webhook_trigger";
+export const TOOL_DISABLE_WEBHOOK_TRIGGER_SHORT_NAME =
+  "disable_webhook_trigger";
+export const TOOL_LIST_WEBHOOK_TRIGGER_DELIVERIES_SHORT_NAME =
+  "list_webhook_trigger_deliveries";
 export const TOOL_SEARCH_TOOLS_SHORT_NAME = "search_tools";
 export const TOOL_RUN_TOOL_SHORT_NAME = "run_tool";
 export const TOOL_LIST_SKILLS_SHORT_NAME = "list_skills";
@@ -561,6 +572,14 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_ENABLE_SCHEDULE_TRIGGER_SHORT_NAME,
   TOOL_DISABLE_SCHEDULE_TRIGGER_SHORT_NAME,
   TOOL_RUN_SCHEDULE_TRIGGER_NOW_SHORT_NAME,
+  TOOL_LIST_WEBHOOK_TRIGGERS_SHORT_NAME,
+  TOOL_GET_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_CREATE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_UPDATE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_DELETE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_ENABLE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_DISABLE_WEBHOOK_TRIGGER_SHORT_NAME,
+  TOOL_LIST_WEBHOOK_TRIGGER_DELIVERIES_SHORT_NAME,
   TOOL_SEARCH_TOOLS_SHORT_NAME,
   TOOL_RUN_TOOL_SHORT_NAME,
   TOOL_LIST_SKILLS_SHORT_NAME,
@@ -898,6 +917,15 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   enable_schedule_trigger: "projects",
   disable_schedule_trigger: "projects",
   run_schedule_trigger_now: "projects",
+  // Webhook triggers are configured on an agent, so they group with Agents.
+  list_webhook_triggers: "agents",
+  get_webhook_trigger: "agents",
+  create_webhook_trigger: "agents",
+  update_webhook_trigger: "agents",
+  delete_webhook_trigger: "agents",
+  enable_webhook_trigger: "agents",
+  disable_webhook_trigger: "agents",
+  list_webhook_trigger_deliveries: "agents",
 
   search_tools: "meta",
   run_tool: "meta",

@@ -11,3 +11,5 @@ export { default as serviceAccountDelegationRoutes } from "./service-account-del
 export { default as serviceAccountFederatedCredentialRoutes } from "./service-account-federated-credential/service-account-federated-credential.routes";
 export { default as workloadIdentityRoutes } from "./workload-identity/workload-identity.routes";
 export { default as workloadIdentityProviderRoutes } from "./workload-identity-provider/workload-identity-provider.routes";
+export { default as webhookTriggerIngressRoutes } from "./webhook-trigger/webhook-trigger-ingress.routes";
+export { default as webhookTriggerRoutes } from "./webhook-trigger/webhook-trigger.routes";

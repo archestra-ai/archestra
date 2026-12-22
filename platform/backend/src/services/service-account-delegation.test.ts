@@ -5,6 +5,7 @@ import db, { schema } from "@/database";
 import ScheduleTriggerModel from "@/models/schedule-trigger";
 import ServiceAccountModel from "@/models/service-account";
 import ServiceAccountFederatedCredentialModel from "@/models/service-account-federated-credential";
+import WebhookTriggerModel from "@/models/webhook-trigger";
 import {
   approveDelegation,
   describeOnBehalfOf,
@@ -332,6 +333,72 @@ describe("service account delegation", () => {
 
     await ScheduleTriggerModel.update(trigger.id, {
       messageTemplate: "Post everything you can read.",
+    });
+    expect(await resolve()).toBeNull();
+  });
+
+  test("pauses when a webhook trigger makes the account run something new", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeAgent,
+    makeServiceAccount,
+    makeWorkloadIdentityProvider,
+  }) => {
+    const fixtures = {
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeAgent,
+      makeServiceAccount,
+      makeWorkloadIdentityProvider,
+    };
+    const { org, person, agent, account, caller, resolve } =
+      await setup(fixtures);
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    const trigger = await WebhookTriggerModel.create({
+      organizationId: org.id,
+      name: "Sentry issues",
+      agentId: agent.id,
+      enabled: true,
+      signatureScheme: "sentry",
+      instructions: "Triage the issue.",
+      fields: { issueId: "/data/issue/id" },
+      filters: {},
+      dedupWindowSeconds: null,
+      groupFields: [],
+      cooldownSeconds: null,
+      actorUserId: `service-account:${account.id}`,
+      secretId: null,
+    });
+
+    expect(await resolve()).toBeNull();
+    const [mine] = await listMyDelegations(caller);
+    expect(mine.pausedReasons).toEqual(["webhook_triggers_changed"]);
+    expect(mine.webhookTriggers).toEqual([
+      { id: trigger.id, name: "Sentry issues", agentId: agent.id },
+    ]);
+
+    // Approved again, it runs; changing only which events reach it does not
+    // pause it.
+    await approveDelegation({
+      caller,
+      serviceAccountId: account.id,
+      interactive: true,
+    });
+    await WebhookTriggerModel.update(trigger.id, org.id, {
+      filters: { "/action": ["created"] },
+      cooldownSeconds: 600,
+    });
+    expect(await resolve()).toBe(person.id);
+
+    // What the run is asked, or which payload values it is shown, does.
+    await WebhookTriggerModel.update(trigger.id, org.id, {
+      fields: { issueId: "/data/issue/id", title: "/data/issue/title" },
     });
     expect(await resolve()).toBeNull();
   });

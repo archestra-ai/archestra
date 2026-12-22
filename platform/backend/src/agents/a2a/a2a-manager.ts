@@ -2407,6 +2407,7 @@ function agentRunTrigger(
   // Interactive is reserved for a person opening the terminal in Chat.
   if (source === "chat" || runtimeMode === "interactive") return "chat";
   if (source === "schedule-trigger") return "schedule";
+  if (source === "webhook-trigger") return "webhook";
   if (source?.startsWith("chatops:") || routeCategory === RouteCategory.CHATOPS)
     return "chatops";
   if (source === "email" || routeCategory === RouteCategory.EMAIL)

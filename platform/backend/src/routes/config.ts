@@ -27,6 +27,7 @@ import { registerProcessLocalCache } from "@/process-local-cache-registry";
 import { isAnyAgentRuntimeBackendDriverEnabled } from "@/services/agent-runtime/backends";
 import { devFeedbackService } from "@/services/dev-feedback";
 import { spiffeIssuer } from "@/services/identity-providers/enterprise-managed/spiffe-issuer";
+import { webhookTriggersAvailable } from "@/services/webhook-trigger-availability";
 import { skillSandboxRuntimeService } from "@/skills-sandbox/skill-sandbox-runtime-service";
 import { EmailProviderTypeSchema } from "@/types";
 import {
@@ -213,6 +214,8 @@ export const ConfigResponseSchema = z.strictObject({
     }),
     /** Internal UI feedback overlay; on only where its Slack channel is set. */
     devFeedbackEnabled: z.boolean(),
+    /** Enterprise webhook triggers: the flag is on and the license active. */
+    webhookTriggersEnabled: z.boolean(),
   }),
   providerBaseUrls: z.record(SupportedProvidersSchema, z.string().nullable()),
 });
@@ -304,6 +307,7 @@ export function getConfigResponse(): z.infer<typeof ConfigResponseSchema> {
         redirectUri: getGoogleDriveOAuthRedirectUri(),
       },
       devFeedbackEnabled: devFeedbackService.isAvailable,
+      webhookTriggersEnabled: webhookTriggersAvailable(),
     },
     providerBaseUrls: {
       openai: config.llm.openai.baseUrl || null,

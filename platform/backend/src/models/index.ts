@@ -198,3 +198,5 @@ export { default as UserOnboardingSeenItemModel } from "./user-onboarding-seen-i
 export { default as UserTokenModel } from "./user-token";
 export { default as VerificationModel } from "./verification";
 export { default as VirtualApiKeyModel } from "./virtual-api-key";
+export { default as WebhookTriggerModel } from "./webhook-trigger";
+export { default as WebhookTriggerDeliveryModel } from "./webhook-trigger-delivery";

@@ -133362,6 +133362,9 @@
                 "scheduleTrigger.updated",
                 "scheduleTrigger.deleted",
                 "scheduleTrigger.triggered",
+                "webhookTrigger.created",
+                "webhookTrigger.updated",
+                "webhookTrigger.deleted",
                 "serviceAccount.created",
                 "serviceAccount.updated",
                 "serviceAccount.deleted",
@@ -133721,6 +133724,9 @@
                                   "scheduleTrigger.updated",
                                   "scheduleTrigger.deleted",
                                   "scheduleTrigger.triggered",
+                                  "webhookTrigger.created",
+                                  "webhookTrigger.updated",
+                                  "webhookTrigger.deleted",
                                   "serviceAccount.created",
                                   "serviceAccount.updated",
                                   "serviceAccount.deleted",
@@ -134731,6 +134737,9 @@
                             "scheduleTrigger.updated",
                             "scheduleTrigger.deleted",
                             "scheduleTrigger.triggered",
+                            "webhookTrigger.created",
+                            "webhookTrigger.updated",
+                            "webhookTrigger.deleted",
                             "serviceAccount.created",
                             "serviceAccount.updated",
                             "serviceAccount.deleted",
@@ -183879,6 +183888,9 @@
                             },
                             "devFeedbackEnabled": {
                               "type": "boolean"
+                            },
+                            "webhookTriggersEnabled": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -183919,7 +183931,8 @@
                             "kbBm25DefaultB",
                             "kbContextualRetrievalDefaultMode",
                             "kbGoogleDriveOAuth",
-                            "devFeedbackEnabled"
+                            "devFeedbackEnabled",
+                            "webhookTriggersEnabled"
                           ],
                           "additionalProperties": false
                         },
@@ -229920,6 +229933,9 @@
                         },
                         "devFeedbackEnabled": {
                           "type": "boolean"
+                        },
+                        "webhookTriggersEnabled": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -229960,7 +229976,8 @@
                         "kbBm25DefaultB",
                         "kbContextualRetrievalDefaultMode",
                         "kbGoogleDriveOAuth",
-                        "devFeedbackEnabled"
+                        "devFeedbackEnabled",
+                        "webhookTriggersEnabled"
                       ],
                       "additionalProperties": false
                     },
@@ -275925,6 +275942,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -276609,6 +276627,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -277897,6 +277916,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -278701,6 +278721,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -279505,6 +279526,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -280309,6 +280331,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -281113,6 +281136,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -281811,6 +281835,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -282496,6 +282521,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -285400,6 +285426,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -288874,6 +288901,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -289558,6 +289586,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -290242,6 +290271,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -290926,6 +290956,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -291610,6 +291641,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -292294,6 +292326,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -292978,6 +293011,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -293662,6 +293696,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -294346,6 +294381,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -295030,6 +295066,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -295714,6 +295751,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -296398,6 +296436,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -297082,6 +297121,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -301681,6 +301721,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -306280,6 +306321,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -310874,6 +310916,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -315473,6 +315516,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -316157,6 +316201,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -317076,6 +317121,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -321685,6 +321731,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -322573,6 +322620,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -323461,6 +323509,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -324400,6 +324449,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -325506,6 +325556,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -326612,6 +326663,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -327709,6 +327761,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -328387,6 +328440,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -329182,6 +329236,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -329971,6 +330026,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -330766,6 +330822,7 @@
                                   "chatops:jira",
                                   "email",
                                   "schedule-trigger",
+                                  "webhook-trigger",
                                   "knowledge:embedding",
                                   "knowledge:reranker",
                                   "knowledge:query-expansion",
@@ -332052,6 +332109,7 @@
                               "chatops:jira",
                               "email",
                               "schedule-trigger",
+                              "webhook-trigger",
                               "knowledge:embedding",
                               "knowledge:reranker",
                               "knowledge:query-expansion",
@@ -332486,6 +332544,7 @@
                 "chatops:jira",
                 "email",
                 "schedule-trigger",
+                "webhook-trigger",
                 "knowledge:embedding",
                 "knowledge:reranker",
                 "knowledge:query-expansion",
@@ -332659,6 +332718,7 @@
                               "chatops:jira",
                               "email",
                               "schedule-trigger",
+                              "webhook-trigger",
                               "knowledge:embedding",
                               "knowledge:reranker",
                               "knowledge:query-expansion",
@@ -332704,6 +332764,7 @@
                                 "chatops:jira",
                                 "email",
                                 "schedule-trigger",
+                                "webhook-trigger",
                                 "knowledge:embedding",
                                 "knowledge:reranker",
                                 "knowledge:query-expansion",
@@ -335799,6 +335860,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -336483,6 +336545,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -337771,6 +337834,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -338575,6 +338639,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -339379,6 +339444,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -340183,6 +340249,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -340987,6 +341054,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -341685,6 +341753,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -342370,6 +342439,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -345274,6 +345344,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -348748,6 +348819,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -349432,6 +349504,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -350116,6 +350189,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -350800,6 +350874,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -351484,6 +351559,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -352168,6 +352244,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -352852,6 +352929,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -353536,6 +353614,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -354220,6 +354299,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -354904,6 +354984,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -355588,6 +355669,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -356272,6 +356354,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -356956,6 +357039,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -361555,6 +361639,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -366154,6 +366239,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -370748,6 +370834,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -375347,6 +375434,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -376031,6 +376119,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -376950,6 +377039,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -381559,6 +381649,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -382447,6 +382538,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -383335,6 +383427,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -384274,6 +384367,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -385380,6 +385474,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -386486,6 +386581,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -387583,6 +387679,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -388261,6 +388358,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -389056,6 +389154,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -389845,6 +389944,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -390640,6 +390740,7 @@
                             "chatops:jira",
                             "email",
                             "schedule-trigger",
+                            "webhook-trigger",
                             "knowledge:embedding",
                             "knowledge:reranker",
                             "knowledge:query-expansion",
@@ -591750,6 +591851,7 @@
                               "agent_changed",
                               "federated_credentials_changed",
                               "schedules_changed",
+                              "webhook_triggers_changed",
                               "service_account_has_api_keys",
                               "user_lost_agent_access",
                               "user_inactive"
@@ -592268,6 +592370,7 @@
                               "agent_changed",
                               "federated_credentials_changed",
                               "schedules_changed",
+                              "webhook_triggers_changed",
                               "service_account_has_api_keys",
                               "user_lost_agent_access",
                               "user_inactive"
@@ -592880,6 +592983,7 @@
                               "agent_changed",
                               "federated_credentials_changed",
                               "schedules_changed",
+                              "webhook_triggers_changed",
                               "service_account_has_api_keys",
                               "user_lost_agent_access",
                               "user_inactive"
@@ -654884,6 +654988,7 @@
                             "agent_changed",
                             "federated_credentials_changed",
                             "schedules_changed",
+                            "webhook_triggers_changed",
                             "service_account_has_api_keys",
                             "user_lost_agent_access",
                             "user_inactive"
@@ -654997,6 +655102,29 @@
                           ],
                           "additionalProperties": false
                         }
+                      },
+                      "webhookTriggers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "agentId"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "required": [
@@ -655009,7 +655137,8 @@
                       "serviceAccount",
                       "agents",
                       "federatedCredentials",
-                      "schedules"
+                      "schedules",
+                      "webhookTriggers"
                     ],
                     "additionalProperties": false
                   }
@@ -655313,6 +655442,7 @@
                           "agent_changed",
                           "federated_credentials_changed",
                           "schedules_changed",
+                          "webhook_triggers_changed",
                           "service_account_has_api_keys",
                           "user_lost_agent_access",
                           "user_inactive"
@@ -655634,6 +655764,7 @@
                           "agent_changed",
                           "federated_credentials_changed",
                           "schedules_changed",
+                          "webhook_triggers_changed",
                           "service_account_has_api_keys",
                           "user_lost_agent_access",
                           "user_inactive"
@@ -657888,6 +658019,3258 @@
                     "spiffe_refresh_hint"
                   ],
                   "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/webhook-triggers": {
+      "get": {
+        "operationId": "getWebhookTriggers",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "List an agent's webhook triggers.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "agentId",
+            "required": true,
+            "description": "The agent whose triggers to list."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "organizationId": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "agentId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "actorUserId": {
+                        "type": "string"
+                      },
+                      "signatureScheme": {
+                        "type": "string",
+                        "enum": [
+                          "standard_webhooks",
+                          "sentry",
+                          "grafana",
+                          "github"
+                        ]
+                      },
+                      "previousSecretExpiresAt": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "instructions": {
+                        "type": "string"
+                      },
+                      "fields": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string",
+                          "maxLength": 256,
+                          "pattern": "^(\\/([^~/]|~[01])*)+$"
+                        },
+                        "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                      },
+                      "filters": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 256
+                          }
+                        },
+                        "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                      },
+                      "dedupWindowSeconds": {
+                        "nullable": true,
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      "groupFields": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "cooldownSeconds": {
+                        "nullable": true,
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      "lastDeliveryAt": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "serviceAccountId": {
+                        "nullable": true,
+                        "description": "The service account the trigger runs as, if not a person.",
+                        "type": "string"
+                      },
+                      "hasSecret": {
+                        "type": "boolean"
+                      },
+                      "hasPreviousSecret": {
+                        "type": "boolean",
+                        "description": "A replaced secret that still verifies until it expires."
+                      },
+                      "url": {
+                        "type": "string",
+                        "description": "Where the sender posts its deliveries."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "organizationId",
+                      "name",
+                      "agentId",
+                      "enabled",
+                      "actorUserId",
+                      "signatureScheme",
+                      "previousSecretExpiresAt",
+                      "instructions",
+                      "fields",
+                      "filters",
+                      "dedupWindowSeconds",
+                      "groupFields",
+                      "cooldownSeconds",
+                      "lastDeliveryAt",
+                      "createdAt",
+                      "updatedAt",
+                      "serviceAccountId",
+                      "hasSecret",
+                      "hasPreviousSecret",
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      },
+      "post": {
+        "operationId": "createWebhookTrigger",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "Create a webhook trigger: a URL a sender (Sentry, Grafana, GitHub, or any Standard Webhooks sender) posts signed events to, each starting a run of the agent. The secret is write-only.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "instructions": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000,
+                    "description": "What the agent is asked to do. Each run's message is these instructions followed by the delivery's field values."
+                  },
+                  "fields": {
+                    "default": {},
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 256,
+                      "pattern": "^(\\/([^~/]|~[01])*)+$"
+                    },
+                    "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                  },
+                  "filters": {
+                    "default": {},
+                    "type": "object",
+                    "additionalProperties": {
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 256
+                      }
+                    },
+                    "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                  },
+                  "dedupWindowSeconds": {
+                    "nullable": true,
+                    "description": "For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 604800
+                  },
+                  "groupFields": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    },
+                    "description": "Field names whose values make a cooldown group, such as an agent id. Empty: one group for the whole trigger."
+                  },
+                  "cooldownSeconds": {
+                    "nullable": true,
+                    "description": "After a run starts, deliveries of the same group are recorded and ignored for this many seconds. Null: no cooldown.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 604800
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "signatureScheme": {
+                    "type": "string",
+                    "enum": [
+                      "standard_webhooks",
+                      "sentry",
+                      "grafana",
+                      "github"
+                    ]
+                  },
+                  "secret": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "The signing secret the sender uses. Write-only: responses only say whether one is set. Sentry: the integration's client secret (64 hex characters). Standard Webhooks: whsec_ followed by base64. Grafana and GitHub: at least 16 characters."
+                  },
+                  "enabled": {
+                    "description": "Defaults to true when a secret is given. A trigger without a secret cannot be enabled.",
+                    "type": "boolean"
+                  },
+                  "serviceAccountId": {
+                    "description": "Run as this service account instead of the caller. Takes authority to issue the account credentials, and the account must be able to use the agent.",
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "name",
+                  "instructions",
+                  "agentId",
+                  "signatureScheme"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "organizationId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "actorUserId": {
+                      "type": "string"
+                    },
+                    "signatureScheme": {
+                      "type": "string",
+                      "enum": [
+                        "standard_webhooks",
+                        "sentry",
+                        "grafana",
+                        "github"
+                      ]
+                    },
+                    "previousSecretExpiresAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      },
+                      "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 256
+                        }
+                      },
+                      "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                    },
+                    "dedupWindowSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "groupFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cooldownSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "lastDeliveryAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "serviceAccountId": {
+                      "nullable": true,
+                      "description": "The service account the trigger runs as, if not a person.",
+                      "type": "string"
+                    },
+                    "hasSecret": {
+                      "type": "boolean"
+                    },
+                    "hasPreviousSecret": {
+                      "type": "boolean",
+                      "description": "A replaced secret that still verifies until it expires."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Where the sender posts its deliveries."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "name",
+                    "agentId",
+                    "enabled",
+                    "actorUserId",
+                    "signatureScheme",
+                    "previousSecretExpiresAt",
+                    "instructions",
+                    "fields",
+                    "filters",
+                    "dedupWindowSeconds",
+                    "groupFields",
+                    "cooldownSeconds",
+                    "lastDeliveryAt",
+                    "createdAt",
+                    "updatedAt",
+                    "serviceAccountId",
+                    "hasSecret",
+                    "hasPreviousSecret",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/webhook-triggers/{id}": {
+      "get": {
+        "operationId": "getWebhookTrigger",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "Get a webhook trigger.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "organizationId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "actorUserId": {
+                      "type": "string"
+                    },
+                    "signatureScheme": {
+                      "type": "string",
+                      "enum": [
+                        "standard_webhooks",
+                        "sentry",
+                        "grafana",
+                        "github"
+                      ]
+                    },
+                    "previousSecretExpiresAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      },
+                      "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 256
+                        }
+                      },
+                      "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                    },
+                    "dedupWindowSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "groupFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cooldownSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "lastDeliveryAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "serviceAccountId": {
+                      "nullable": true,
+                      "description": "The service account the trigger runs as, if not a person.",
+                      "type": "string"
+                    },
+                    "hasSecret": {
+                      "type": "boolean"
+                    },
+                    "hasPreviousSecret": {
+                      "type": "boolean",
+                      "description": "A replaced secret that still verifies until it expires."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Where the sender posts its deliveries."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "name",
+                    "agentId",
+                    "enabled",
+                    "actorUserId",
+                    "signatureScheme",
+                    "previousSecretExpiresAt",
+                    "instructions",
+                    "fields",
+                    "filters",
+                    "dedupWindowSeconds",
+                    "groupFields",
+                    "cooldownSeconds",
+                    "lastDeliveryAt",
+                    "createdAt",
+                    "updatedAt",
+                    "serviceAccountId",
+                    "hasSecret",
+                    "hasPreviousSecret",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      },
+      "patch": {
+        "operationId": "updateWebhookTrigger",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "Update a webhook trigger. A new secret replaces the old one, which can keep verifying for a while (previousSecretValidSeconds) so the sender can switch over.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "instructions": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000,
+                    "description": "What the agent is asked to do. Each run's message is these instructions followed by the delivery's field values."
+                  },
+                  "fields": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 256,
+                      "pattern": "^(\\/([^~/]|~[01])*)+$"
+                    },
+                    "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                  },
+                  "filters": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 256
+                      }
+                    },
+                    "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                  },
+                  "dedupWindowSeconds": {
+                    "nullable": true,
+                    "description": "For senders without a delivery id (Grafana): a delivery whose field values equal one accepted within this many seconds is ignored. Null: no such check.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 604800
+                  },
+                  "groupFields": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    },
+                    "description": "Field names whose values make a cooldown group, such as an agent id. Empty: one group for the whole trigger."
+                  },
+                  "cooldownSeconds": {
+                    "nullable": true,
+                    "description": "After a run starts, deliveries of the same group are recorded and ignored for this many seconds. Null: no cooldown.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 604800
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "signatureScheme": {
+                    "description": "Changing the scheme needs a new secret in the same request.",
+                    "type": "string",
+                    "enum": [
+                      "standard_webhooks",
+                      "sentry",
+                      "grafana",
+                      "github"
+                    ]
+                  },
+                  "secret": {
+                    "description": "A new signing secret. The old one is discarded, or kept verifying for previousSecretValidSeconds.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "previousSecretValidSeconds": {
+                    "description": "With a new secret: how long the replaced secret still verifies deliveries, so a sender can be switched over without dropping any. Default 0.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 604800
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "organizationId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "actorUserId": {
+                      "type": "string"
+                    },
+                    "signatureScheme": {
+                      "type": "string",
+                      "enum": [
+                        "standard_webhooks",
+                        "sentry",
+                        "grafana",
+                        "github"
+                      ]
+                    },
+                    "previousSecretExpiresAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      },
+                      "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 256
+                        }
+                      },
+                      "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                    },
+                    "dedupWindowSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "groupFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cooldownSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "lastDeliveryAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "serviceAccountId": {
+                      "nullable": true,
+                      "description": "The service account the trigger runs as, if not a person.",
+                      "type": "string"
+                    },
+                    "hasSecret": {
+                      "type": "boolean"
+                    },
+                    "hasPreviousSecret": {
+                      "type": "boolean",
+                      "description": "A replaced secret that still verifies until it expires."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Where the sender posts its deliveries."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "name",
+                    "agentId",
+                    "enabled",
+                    "actorUserId",
+                    "signatureScheme",
+                    "previousSecretExpiresAt",
+                    "instructions",
+                    "fields",
+                    "filters",
+                    "dedupWindowSeconds",
+                    "groupFields",
+                    "cooldownSeconds",
+                    "lastDeliveryAt",
+                    "createdAt",
+                    "updatedAt",
+                    "serviceAccountId",
+                    "hasSecret",
+                    "hasPreviousSecret",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      },
+      "delete": {
+        "operationId": "deleteWebhookTrigger",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "Delete a webhook trigger, its secrets and its delivery history.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/webhook-triggers/{id}/enable": {
+      "post": {
+        "operationId": "enableWebhookTrigger",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "Enable a webhook trigger. It needs a secret.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "organizationId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "actorUserId": {
+                      "type": "string"
+                    },
+                    "signatureScheme": {
+                      "type": "string",
+                      "enum": [
+                        "standard_webhooks",
+                        "sentry",
+                        "grafana",
+                        "github"
+                      ]
+                    },
+                    "previousSecretExpiresAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      },
+                      "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 256
+                        }
+                      },
+                      "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                    },
+                    "dedupWindowSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "groupFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cooldownSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "lastDeliveryAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "serviceAccountId": {
+                      "nullable": true,
+                      "description": "The service account the trigger runs as, if not a person.",
+                      "type": "string"
+                    },
+                    "hasSecret": {
+                      "type": "boolean"
+                    },
+                    "hasPreviousSecret": {
+                      "type": "boolean",
+                      "description": "A replaced secret that still verifies until it expires."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Where the sender posts its deliveries."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "name",
+                    "agentId",
+                    "enabled",
+                    "actorUserId",
+                    "signatureScheme",
+                    "previousSecretExpiresAt",
+                    "instructions",
+                    "fields",
+                    "filters",
+                    "dedupWindowSeconds",
+                    "groupFields",
+                    "cooldownSeconds",
+                    "lastDeliveryAt",
+                    "createdAt",
+                    "updatedAt",
+                    "serviceAccountId",
+                    "hasSecret",
+                    "hasPreviousSecret",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/webhook-triggers/{id}/disable": {
+      "post": {
+        "operationId": "disableWebhookTrigger",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "Disable a webhook trigger: its URL answers 404 until enabled again.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "organizationId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "actorUserId": {
+                      "type": "string"
+                    },
+                    "signatureScheme": {
+                      "type": "string",
+                      "enum": [
+                        "standard_webhooks",
+                        "sentry",
+                        "grafana",
+                        "github"
+                      ]
+                    },
+                    "previousSecretExpiresAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "instructions": {
+                      "type": "string"
+                    },
+                    "fields": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^(\\/([^~/]|~[01])*)+$"
+                      },
+                      "description": "Values copied from each payload into the run's message: field name -> JSON Pointer. Only these values reach the agent, never the whole payload. A value must be a string, number or boolean of at most 500 characters."
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 256
+                        }
+                      },
+                      "description": "Deliveries to act on: JSON Pointer -> allowed values. A delivery starts a run only when every pointer holds one of its values (numbers and booleans compare as text); others are answered 200 and ignored."
+                    },
+                    "dedupWindowSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "groupFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "cooldownSeconds": {
+                      "nullable": true,
+                      "type": "integer",
+                      "minimum": -2147483648,
+                      "maximum": 2147483647
+                    },
+                    "lastDeliveryAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "serviceAccountId": {
+                      "nullable": true,
+                      "description": "The service account the trigger runs as, if not a person.",
+                      "type": "string"
+                    },
+                    "hasSecret": {
+                      "type": "boolean"
+                    },
+                    "hasPreviousSecret": {
+                      "type": "boolean",
+                      "description": "A replaced secret that still verifies until it expires."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "Where the sender posts its deliveries."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "organizationId",
+                    "name",
+                    "agentId",
+                    "enabled",
+                    "actorUserId",
+                    "signatureScheme",
+                    "previousSecretExpiresAt",
+                    "instructions",
+                    "fields",
+                    "filters",
+                    "dedupWindowSeconds",
+                    "groupFields",
+                    "cooldownSeconds",
+                    "lastDeliveryAt",
+                    "createdAt",
+                    "updatedAt",
+                    "serviceAccountId",
+                    "hasSecret",
+                    "hasPreviousSecret",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/webhook-triggers/{id}/deliveries": {
+      "get": {
+        "operationId": "getWebhookTriggerDeliveries",
+        "tags": [
+          "Webhook Triggers"
+        ],
+        "description": "A webhook trigger's recent deliveries, newest first: what each one was and whether its run started. Kept for 30 days.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "parameters": [
+          {
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "triggerId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "deliveryId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "queued",
+                          "dispatching",
+                          "started",
+                          "completed",
+                          "uncertain",
+                          "ignored_cooldown",
+                          "failed"
+                        ]
+                      },
+                      "reference": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            }
+                          ]
+                        }
+                      },
+                      "taskId": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "error": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "triggerId",
+                      "deliveryId",
+                      "status",
+                      "reference",
+                      "taskId",
+                      "error",
+                      "createdAt",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               }
             }

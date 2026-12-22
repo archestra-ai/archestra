@@ -91,6 +91,7 @@ const AREAS: (AuditEventArea & { entries: EntrySpec[] })[] = [
     entries: [
       ["agent", "agentTool"],
       "agentRun",
+      "webhookTrigger",
       "hook",
       ["skill", "skillShareLink"],
       "plugin",
@@ -329,4 +330,5 @@ const RESOURCE_ICONS: Record<string, LucideIcon> = {
   userLimitUsage: Gauge,
   userToken: KeyRound,
   virtualApiKey: KeyRound,
+  webhookTrigger: Webhook,
 };

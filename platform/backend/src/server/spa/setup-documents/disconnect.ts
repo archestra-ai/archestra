@@ -316,13 +316,8 @@ ${withOrigin(details.manual)}
 function programSteps(params: {
   target: DeploymentTarget;
   client: InstallerClientId;
-  /** What the program removes; a startup check too, for an app that has one. */
-  removes?: string;
-  /** What else the agent must know of the command, for this app. */
-  also?: string;
 }): { inventory: string; remove: string } {
   const { client } = params;
-  const removes = params.removes ?? "the setup and its\nstartup check";
   // The receipt names the address the program connected to: this origin.
   const { origin } = params.target;
   return {
@@ -335,9 +330,9 @@ function programSteps(params: {
     remove: `### If the archestra program lists it
 
 Run archestra disconnect ${client} (with the full path from step 1 when archestra is not on
-PATH). It asks nothing, opens no browser and needs no sign-in. It removes ${removes}
-from this computer, and revokes this computer's setup on ${origin}. The
-user's other computers stay connected.${params.also ? ` ${params.also}` : ""} A setup of an earlier version left nothing to revoke
+PATH). It asks nothing, opens no browser and needs no sign-in. It removes the setup and its
+startup check from this computer, and revokes this computer's setup on ${origin}. The
+user's other computers stay connected. A setup of an earlier version left nothing to revoke
 it with: the program removes it from this computer and says that ${origin} still lists it.
 Pass that on in your report. It keeps a value that the user changed after the
 setup, and names it. If it reports a failure, stop and tell the user what it printed: do
@@ -435,18 +430,31 @@ function claudeDesktopInstructions(
   target: DeploymentTarget,
   programApps: ReadonlySet<InstallerClientId>,
 ): string {
-  // The program closes Desktop for the change, and keeps the user's sign-in
-  // to Claude for a later connect: the agent says both before and after.
+  // The agent that reads this runs in Claude Desktop, and the program closes
+  // Desktop before it changes anything: a command that the agent starts
+  // can end with the app, with nothing removed. So the agent only looks
+  // (the list changes nothing), and the command is the user's to run.
   const program = programApps.has("claude-desktop")
-    ? programSteps({
-        target,
-        client: "claude-desktop",
-        removes: "the setup",
-        also: `It closes Claude Desktop while it changes the files and opens it again after: ask
-the user to finish active tasks first. It keeps the user's sign-in to their Claude
-subscription on this computer for a later connect; archestra disconnect claude-desktop
---forget removes that too.`,
-      })
+    ? {
+        inventory: programSteps({ target, client: "claude-desktop" }).inventory,
+        remove: `### If the archestra program lists it
+
+Do not run the command yourself. It closes Claude Desktop, the app you run in, before it
+changes anything, and a command that you start can end with the app. Ask the user to
+finish active tasks, and then to run this in a terminal outside Claude Desktop (Terminal
+on macOS):
+
+archestra disconnect claude-desktop
+
+(~/.archestra/bin/archestra when archestra is not on PATH). Tell them what it does. It asks
+nothing, opens no browser and needs no sign-in. It removes the setup from this computer,
+revokes this computer's setup on ${target.origin}, and opens Claude Desktop again. Their
+other computers stay connected. It keeps their sign-in to their Claude subscription on
+this computer for a later connect; with --forget at its end, it removes that too.
+
+That command is all that is left to do: end your report with it, and do not go on to
+step 3. The rest of this step is for a setup that the program does not list.`,
+      }
     : null;
   return instructions({
     target,

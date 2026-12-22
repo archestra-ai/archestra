@@ -622,6 +622,107 @@ fn a_setup_with_no_llm_proxy_takes_desktop_off_the_installers_third_party_mode()
     );
 }
 
+/// The first installers named their profile by an address of the setup,
+/// not by the id that the setup has now. Such a profile is the installer's
+/// as much: a connect takes Desktop off it, and it goes as a whole, with
+/// the credential in it. A disconnect does not apply it again.
+#[test]
+fn a_profile_that_the_first_installers_named_by_an_address_is_taken_over_too() {
+    const PROXY: &str = "https://archestra.example.com/v1/anthropic/profile-123";
+    // What `uuid.uuid5(uuid.NAMESPACE_URL, 'archestra-desktop:managed')`
+    // gives: the id of now, and the check of the ids of before.
+    assert_eq!(super::uuid5_of_url("archestra-desktop:managed"), PROFILE_ID);
+    let of_before = super::uuid5_of_url(&format!("archestra-desktop:{PROXY}"));
+    let installed = |run: &Run| {
+        run.write(
+            "configLibrary/_meta.json",
+            &json!({
+                "appliedId": of_before,
+                "entries": [
+                    { "id": MINE, "name": "Mine" },
+                    { "id": of_before, "name": "Archestra Desktop" },
+                ],
+            }),
+        );
+        run.write(
+            &format!("configLibrary/{of_before}.json"),
+            &json!({
+                "inferenceProvider": "gateway",
+                "inferenceGatewayBaseUrl": PROXY,
+                "inferenceGatewayApiKey": INSTALLER,
+            }),
+        );
+        run.write(
+            "claude_desktop_config.json",
+            &json!({ "deploymentMode": "3p", "preferences": { "theme": "dark" } }),
+        );
+    };
+    let gone = |run: &Run| {
+        let meta = run.json("configLibrary/_meta.json");
+        assert_eq!(meta.get("appliedId"), None, "{meta}");
+        assert_eq!(meta["entries"], json!([{ "id": MINE, "name": "Mine" }]));
+        assert_eq!(
+            run.json("claude_desktop_config.json"),
+            json!({ "preferences": { "theme": "dark" } })
+        );
+        assert!(
+            !run.desktop_dir()
+                .join(format!("configLibrary/{of_before}.json"))
+                .exists()
+        );
+        assert!(run.nowhere(INSTALLER));
+    };
+
+    // A setup with no LLM proxy: Desktop leaves the third-party mode.
+    let run = Run::new();
+    installed(&run);
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    gone(&run);
+
+    // A setup with the LLM proxy: its own profile takes the place of the
+    // one of before, and a disconnect leaves nothing of either.
+    let run = Run::new();
+    installed(&run);
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("connect");
+    let meta = run.json("configLibrary/_meta.json");
+    assert_eq!(meta["appliedId"], PROFILE_ID);
+    assert_eq!(
+        meta["entries"],
+        json!([
+            { "id": MINE, "name": "Mine" },
+            { "id": PROFILE_ID, "name": "Archestra Desktop" },
+        ])
+    );
+    assert!(
+        !run.desktop_dir()
+            .join(format!("configLibrary/{of_before}.json"))
+            .exists()
+    );
+    run.disconnect();
+    gone(&run);
+
+    // A profile of the person's own with such a name of a file, and no
+    // address that makes its id: it stays, with the mode.
+    let run = Run::new();
+    installed(&run);
+    run.write(
+        &format!("configLibrary/{of_before}.json"),
+        &json!({ "inferenceProvider": "bedrock" }),
+    );
+    let before = run.files();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    run.disconnect();
+    assert_eq!(run.files(), before);
+}
+
 /// A third-party mode with another profile than the setup's is the
 /// person's own: a setup with no LLM proxy leaves the mode and the list as
 /// they are. Only the credentials that the installer wrote into its own
@@ -1514,6 +1615,57 @@ fn desktop_is_closed_while_the_changes_of_a_run_that_died_are_put_back() {
     run.fake.stays_open.store(false, Ordering::SeqCst);
     let engine = run.engine();
     drop(engine.open(app()).expect("open"));
+    assert_eq!(run.files(), before);
+}
+
+/// A run stopped before it changed a file of Claude Desktop (the person
+/// ended it at the sign-in to Claude). Nothing of Desktop is to put back:
+/// the next run of any command does not close the app for it. Nor does a
+/// disconnect of a setup that has nothing in Desktop's files.
+#[test]
+fn desktop_stays_open_where_nothing_of_its_settings_changes() {
+    let run = Run::new();
+    let before = run.files();
+    // The run of before ended at the sign-in to Claude: its journal is
+    // there, with no change of a file in it.
+    drop(
+        crate::connect::journal::JournalWriter::start(
+            run.home.path(),
+            crate::connect::journal::Journal {
+                format: crate::connect::journal::JOURNAL_FORMAT,
+                client_id: super::CLIENT_ID.to_owned(),
+                mode: crate::connect::journal::JournalMode::Connect,
+                state: crate::connect::journal::JournalState::Applying,
+                started_at: "2026-12-22T10:00:00Z".to_owned(),
+                base_url: BASE_URL.to_owned(),
+                setup_id: Some("setup-1".to_owned()),
+                revoke_token: None,
+                paths: crate::connect::paths::Paths::resolve([], &run.env, None),
+                commit: None,
+                entries: Vec::new(),
+            },
+            0,
+        )
+        .expect("the journal"),
+    );
+
+    run.fake.running.store(true, Ordering::SeqCst);
+    let engine = run.engine();
+    let session = engine.open(app()).expect("open");
+    assert!(session.recovered().is_some());
+    drop(session);
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 0);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), 0);
+    assert_eq!(run.files(), before);
+
+    // A setup with nothing in Desktop's files: its part only says what it
+    // needs. Its disconnect leaves Desktop open.
+    run.fake.running.store(false, Ordering::SeqCst);
+    run.connect(&plan("no-grant-macos").without_parts(&[Part::Proxy]))
+        .expect("connect");
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.disconnect();
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), 0);
     assert_eq!(run.files(), before);
 }
 

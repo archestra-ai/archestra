@@ -80,7 +80,7 @@ describe("setup documents and the archestra program", () => {
     ).toBeLessThan(program.indexOf("### If the startup check is installed"));
   });
 
-  test("disconnect.md has the program remove Claude Desktop's setup first, and keeps the steps by hand", async () => {
+  test("disconnect.md gives the user the program's command for Claude Desktop, and keeps the steps by hand", async () => {
     await serve("0.5.12");
     const today = await read("/disconnect.md?client=claude-desktop");
     await serve("0.5.13");
@@ -90,17 +90,20 @@ describe("setup documents and the archestra program", () => {
     expect(program).toContain(
       "When it lists claude-desktop with its deployment at http://127.0.0.1:3611,",
     );
-    expect(program).toContain("Run archestra disconnect claude-desktop");
-    // Desktop has no startup check; the program closes it for the change,
-    // and keeps the sign-in to Claude unless it is told to forget it.
+    // The agent runs in Claude Desktop, which the command closes: it looks
+    // with the list, and the command itself is the user's to run.
     expect(program).toContain(
-      "It removes the setup\nfrom this computer, and revokes this computer's setup on http://127.0.0.1:3611.",
+      "Do not run the command yourself. It closes Claude Desktop, the app you run in,",
+    );
+    expect(program).not.toContain("Run archestra disconnect claude-desktop");
+    expect(program).toContain("\n\narchestra disconnect claude-desktop\n\n");
+    // Desktop has no startup check, and the program keeps the sign-in to
+    // Claude unless it is told to forget it.
+    expect(program).toContain(
+      "revokes this computer's setup on http://127.0.0.1:3611, and opens Claude Desktop again.",
     );
     expect(program).not.toContain("startup check");
-    expect(program).toContain(
-      "It closes Claude Desktop while it changes the files and opens it again after",
-    );
-    expect(program).toContain("archestra disconnect claude-desktop\n--forget");
+    expect(program).toContain("with --forget at its end, it removes that too.");
     // The program's steps come first; every line of today's text follows,
     // in its order, for a setup the program does not list.
     expect(

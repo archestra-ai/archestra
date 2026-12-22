@@ -46,6 +46,8 @@ const THIRD_PARTY: &str = "3p";
 /// The ids of the plan's steps that write the same places.
 const PROFILE_STEP: &str = "claude-desktop.profile";
 const MODE_STEP: &str = "claude-desktop.proxy.mode";
+/// The id of an entry that no step of a plan has.
+const EARLIER_STEP: &str = "claude-desktop.earlier";
 
 /// The keys of the profile where Archestra's installer wrote a credential
 /// in the clear: the one of the LLM proxy, and a key of Archestra among
@@ -65,6 +67,38 @@ pub(crate) fn is_the_setups(cx: &StepCx<'_>, file: &std::path::Path) -> bool {
             .is_ok_and(|dir| file == dir.join(LIBRARY).join(format!("{PROFILE_ID}.json")))
 }
 
+/// The addresses of a profile that the installer named profiles by.
+fn addresses(profile: &Document) -> Vec<String> {
+    let listed = |name: &str| -> Vec<String> {
+        profile
+            .get(&key(name))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get("url").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect()
+    };
+    profile
+        .get(&key(DesktopCredential::BASE_URL))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .into_iter()
+        .chain(listed("managedMcpServers"))
+        .chain(listed("allowedPluginMarketplaces"))
+        .collect()
+}
+
+/// `id` is one that the first installers gave their profile: made from an
+/// address in the profile itself (the LLM proxy, the gateway, the
+/// marketplace). The installer of now takes such a profile for its own
+/// too, and so does a connect.
+fn is_an_id_of_before(id: &str, profile: &Document) -> bool {
+    addresses(profile)
+        .iter()
+        .any(|address| super::uuid5_of_url(&format!("archestra-desktop:{address}")) == id)
+}
+
 /// What Archestra's installer for Claude Desktop left that a new setup
 /// must not leave as it is, as the entries of a setup from before
 /// receipts: the credentials that the installer wrote into the setup's
@@ -77,8 +111,10 @@ pub(crate) fn is_the_setups(cx: &StepCx<'_>, file: &std::path::Path) -> bool {
 /// on the installer's profile, send its credential, and never read the
 /// local server that such a plan writes.
 ///
-/// The mode and the list are the installer's only while its profile is the
-/// applied one: a third-party mode with another profile is the person's
+/// The mode and the list are the installer's only while a profile of the
+/// installer is the applied one: the setup's own ([`PROFILE_ID`]), or one
+/// that the first installers named by an address of the setup, which goes
+/// as a whole. A third-party mode with another profile is the person's
 /// own, and stays.
 pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
     let dir = env.resolve(Base::ClaudeDesktopDir);
@@ -89,7 +125,21 @@ pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
             .ok()
             .and_then(|bytes| Document::parse(&bytes).ok())
     };
-    let applied = read(&meta).is_some_and(|document| is_applied(&document, PROFILE_ID));
+    // The applied profile, when it is the installer's. An id is a name of
+    // a file here: only a UUID is read.
+    let applied: Option<String> = read(&meta)
+        .and_then(|document| {
+            document
+                .get(&key(APPLIED))
+                .and_then(Value::as_str)
+                .filter(|id| super::is_uuid(id) && is_applied(&document, id))
+                .map(str::to_owned)
+        })
+        .filter(|id| {
+            id == PROFILE_ID
+                || read(&library.join(format!("{id}.json")))
+                    .is_some_and(|profile| is_an_id_of_before(id, &profile))
+        });
     let entry = |step: &str, undo: Undo| UndoEntry {
         step_id: step.to_owned(),
         part: Some(Part::Proxy),
@@ -111,17 +161,33 @@ pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
         })
     };
     let mut entries = Vec::new();
-    if applied {
+    if let Some(id) = &applied {
         entries.push(entry(
             PROFILE_STEP,
             Undo::ClaudeDesktopProfile(DesktopProfileEntry {
                 meta,
-                id: PROFILE_ID.to_owned(),
+                id: id.clone(),
                 previous_applied: None,
                 created_file: false,
                 created_dirs: Vec::new(),
             }),
         ));
+        // A profile under an id of before is no file of a plan: it goes as
+        // the installer wrote it, with the credential in it.
+        let file = library.join(format!("{id}.json"));
+        if id != PROFILE_ID
+            && let Ok(bytes) = std::fs::read(&file)
+        {
+            entries.push(entry(
+                EARLIER_STEP,
+                Undo::File(FileUndo {
+                    path: file,
+                    replaced: FilePrior::Absent { absent: true },
+                    wrote: Some(bytes_hash(&bytes)),
+                    created_dirs: Vec::new(),
+                }),
+            ));
+        }
     }
     let profile = library.join(format!("{PROFILE_ID}.json"));
     if let Some(document) = read(&profile) {
@@ -134,7 +200,7 @@ pub(crate) fn of_installer(env: &Environment) -> Vec<UndoEntry> {
     let config = dir.join(APP_CONFIG);
     let mode = read(&config)
         .and_then(|document| document.get(&key(MODE)).cloned())
-        .filter(|mode| applied && mode.as_str() == Some(THIRD_PARTY));
+        .filter(|mode| applied.is_some() && mode.as_str() == Some(THIRD_PARTY));
     if let Some(value) = mode {
         entries.push(entry(MODE_STEP, set(config, MODE, &value)));
     }
@@ -183,8 +249,16 @@ pub(crate) fn apply(
                 Some(_) => return Err(StepError::Failed(UNKNOWN_FORM.to_owned())),
             };
             let line = json!({ "id": profile.profile_id, "name": profile.name });
+            // The profile of the earlier setup under an id of before (the
+            // first installers named it otherwise) leaves the list: the
+            // setup has one profile.
+            let of_before = old
+                .as_ref()
+                .map(|old| old.id.as_str())
+                .filter(|id| *id != profile.profile_id);
             let mut next: Vec<Value> = current
                 .iter()
+                .filter(|entry| of_before.is_none() || id_of(entry) != of_before)
                 .map(|entry| {
                     if id_of(entry) == Some(profile.profile_id.as_str()) {
                         line.clone()

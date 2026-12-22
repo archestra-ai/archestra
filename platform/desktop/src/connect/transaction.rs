@@ -552,8 +552,15 @@ impl AppSession<'_, '_> {
         // they are put back, as for a setup: the person may have opened it
         // since the run that did not finish. One that stays open keeps the
         // journal: the run of this session then says that the earlier
-        // changes wait, and the next run tries again.
-        if let Err(error) = self.close_app() {
+        // changes wait, and the next run tries again. A run that stopped
+        // before it changed a file of the app closes nothing.
+        let befores = journal
+            .entries
+            .iter()
+            .filter_map(|entry| entry.before.as_ref());
+        if self.in_the_apps_settings(befores, &journal.paths)
+            && let Err(error) = self.close_app()
+        {
             self.say(Line::Warn(format!(
                 "An earlier archestra run on {id} did not finish, and what it changed cannot be put back now: {error}."
             )));
@@ -843,6 +850,38 @@ impl AppSession<'_, '_> {
         command_env: &'l CommandEnv,
     ) -> super::desktop::Location<'l> {
         super::desktop::Location { home, command_env }
+    }
+
+    /// Whether one of `entries` is a change of the settings that the app
+    /// reads only at its start: a file in one of Claude Desktop's own
+    /// folders. Its allow rules in Claude Code's settings and its
+    /// credential in the store are not: the app stays open for those.
+    fn in_the_apps_settings<'e>(
+        &self,
+        entries: impl IntoIterator<Item = &'e UndoEntry>,
+        paths: &Paths,
+    ) -> bool {
+        if self.app.client_id != super::desktop::CLIENT_ID {
+            return false;
+        }
+        let env = self.env_of_the_app();
+        let folders: Vec<std::path::PathBuf> =
+            [Base::ClaudeDesktopDir, Base::ClaudeDesktopStandardDir]
+                .into_iter()
+                .flat_map(|base| {
+                    [
+                        paths.get(base).map(Path::to_path_buf),
+                        Some(env.resolve(base)),
+                    ]
+                })
+                .flatten()
+                .collect();
+        entries.into_iter().any(|entry| {
+            entry
+                .files()
+                .iter()
+                .any(|file| folders.iter().any(|folder| file.starts_with(folder)))
+        })
     }
 
     /// Closes the app before the first change, when it is one that reads
@@ -1173,7 +1212,7 @@ impl AppSession<'_, '_> {
         // What goes changes the app's settings as a step does: an app that
         // reads them only at its start is closed for it too. A plan whose
         // steps are all in place closes nothing by itself.
-        let closed = if leftovers.is_empty() || !journal_gone {
+        let closed = if !journal_gone || !self.in_the_apps_settings(&leftovers, &receipt.paths) {
             Ok(())
         } else {
             self.close_app()
@@ -1249,8 +1288,22 @@ impl AppSession<'_, '_> {
     ) -> Result<DisconnectOutcome, DisconnectError> {
         let sessions = self.sessions_watch();
         // Nothing of the app changes while it runs: a disconnect has no
-        // network to wait for, so it closes the app first.
-        if let Err(error) = self.close_app() {
+        // network to wait for, so it closes the app first, where what it
+        // takes out is in the app's settings. A receipt that cannot be
+        // read closes nothing: the run says what is wrong with it.
+        let in_settings = match receipt::load(self.home(), &self.app.client_id) {
+            Ok(Some(receipt)) => self.in_the_apps_settings(
+                receipt.undo.iter().filter(|entry| {
+                    parts.is_none_or(|parts| entry.part.is_some_and(|part| parts.contains(&part)))
+                }),
+                &receipt.paths,
+            ),
+            Ok(None) => adopted.as_ref().is_some_and(|entries| {
+                self.in_the_apps_settings(entries, &Paths::resolve([], self.engine.env, None))
+            }),
+            Err(_) => false,
+        };
+        if in_settings && let Err(error) = self.close_app() {
             self.open_app();
             return Err(DisconnectError::Failed {
                 message: error.to_string(),

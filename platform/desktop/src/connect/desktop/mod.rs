@@ -302,6 +302,33 @@ fn uuid4() -> String {
     )
 }
 
+/// The UUID (version 5) of `name` among the URLs: what `uuid.uuid5` of
+/// Python gives for `uuid.NAMESPACE_URL`. Archestra's installer for Claude
+/// Desktop names its profiles so.
+pub(crate) fn uuid5_of_url(name: &str) -> String {
+    const URLS: [u8; 16] = [
+        0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30,
+        0xc8,
+    ];
+    let mut named = URLS.to_vec();
+    named.extend_from_slice(name.as_bytes());
+    // SHA-1 is what version 5 is made of: it names, and protects nothing.
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY, &named);
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash.as_ref()[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
 /// Bytes from the system's random source.
 fn random_bytes<const N: usize>() -> [u8; N] {
     use aws_lc_rs::rand::SecureRandom;

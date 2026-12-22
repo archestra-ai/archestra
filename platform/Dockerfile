@@ -69,9 +69,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # x/net <0.60.0: HTTP/2 security fixes (CVE-2026-78663/78669/78660/78659).
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
-    # Keep all three security floors in the LAST `go get` before `go mod vendor`:
-    # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.5 && \
+    # vendor.mod pins grpc-gateway/v2 at 2.27.7; 2.29.0 keeps the go 1.25 directive.
+    # Keep all four security floors in the LAST `go get` before `go mod vendor`:
+    # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, compress, and grpc-gateway versions.
+    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.5 github.com/grpc-ecosystem/grpc-gateway/v2@v2.29.0 && \
     go mod vendor && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=vendor \
     -ldflags "-X github.com/docker/cli/cli/version.Version=${DOCKER_CLI_VERSION#v}" \
@@ -129,9 +130,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # CVE-2026-84304: grpc resource exhaustion fixed in >= 1.83.1.
     # CVE-2026-84445: grpc array index validation fixed in >= 1.83.2.
     # CVE-2026-116591: Dagger's transitive zstd decoder must use compress >= 1.20.2.
+    # dagger v0.21.9's go.mod brings grpc-gateway/v2 2.28.0; raise it to 2.29.0.
     # Keep these security floors in the LAST `go get` before `go mod tidy` — earlier
     # dependency updates can otherwise downgrade the explicit requirements.
-    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.5 && \
+    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.83.2 github.com/klauspost/compress@v1.20.5 github.com/grpc-ecosystem/grpc-gateway/v2@v2.29.0 && \
     go mod tidy && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags "-X github.com/dagger/dagger/engine.Version=${DAGGER_VERSION} -X github.com/dagger/dagger/engine.Tag=${DAGGER_VERSION}" \

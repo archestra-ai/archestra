@@ -1083,7 +1083,10 @@ fn a_disconnect_says_that_the_setup_of_an_installer_stays() {
     assert_eq!(after, before);
     let said = run.progress.text();
     assert!(
-        said.contains(&format!("{PROFILE_ID}.json")) && said.contains("An installer of Archestra"),
+        said.contains(&format!(
+            "{PROFILE_ID}.json (for https://archestra.example.com)"
+        )) && said.contains("An installer of Archestra")
+            && said.contains("take deploymentMode out of"),
         "{said}"
     );
     assert!(!said.contains(INSTALLER) && !said.contains(PASSED_ON));
@@ -1133,7 +1136,89 @@ fn the_copies_of_an_installer_go_with_the_setup_of_their_deployment() {
     run.disconnect();
     assert!(!own.exists() && others.exists());
     let said = run.progress.text();
-    assert!(said.contains(&*others.to_string_lossy()), "{said}");
+    assert!(
+        said.contains(&format!(
+            "{} (for https://other.example.com)",
+            others.display()
+        )),
+        "{said}"
+    );
+    // The profile that Desktop has on is not that installer's.
+    assert!(!said.contains("take deploymentMode out of"), "{said}");
+}
+
+/// The hosts of a deployment are those of its own places, with the gateway
+/// of a setup without the program's sign-in, and not one that a text of the
+/// organization names.
+#[test]
+fn the_hosts_of_a_deployment_are_those_of_its_own_places() {
+    let mut plan = plan("all-macos");
+    plan.base_url = "https://moved.example.com".to_owned();
+    let mut servers = plan.steps[0].clone();
+    let mut text = servers.clone();
+    let set = |name: &str, value: Value| {
+        serde_json::from_value(json!({
+            "type": "jsonSet",
+            "file": { "base": "claudeDesktopDir", "path": "x.json" },
+            "at": [name],
+            "value": value,
+        }))
+        .expect("an action")
+    };
+    servers.action = set(
+        "managedMcpServers",
+        json!([{ "name": "g", "url": "https://mcp.example.com/v1/mcp/g" }]),
+    );
+    text.action = set(
+        "organizationInstructions",
+        json!("Use https://staging.example.com for tests."),
+    );
+    plan.steps.extend([servers, text]);
+    let origins = super::profile::origins_of(&plan);
+    for host in ["archestra", "moved", "mcp"] {
+        let origin = format!("https://{host}.example.com");
+        assert!(origins.contains(&origin), "{origin}: {origins:?}");
+    }
+    assert!(!origins.iter().any(|origin| origin.contains("staging")));
+}
+
+/// Desktop was on a profile of the person's own when an installer ran. The
+/// connect that takes the installer's place does not guess that they want
+/// it back, and tells them where it is.
+#[test]
+fn a_connect_tells_of_the_profile_from_before_an_installer() {
+    let connect = |applied: &str| {
+        let run = Run::new();
+        run.installers_setup(PROFILE_ID);
+        run.write(
+            &format!("configLibrary/{MINE}.json"),
+            &json!({ "inferenceProvider": "bedrock" }),
+        );
+        run.write(
+            "configLibrary/_meta.json.before-archestra",
+            &json!({ "appliedId": applied, "entries": [{ "id": applied, "name": "Mine" }] }),
+        );
+        run.connect_taking_over(&plan("mcp-only-macos"))
+            .expect("the tools alone");
+        run
+    };
+    let run = connect(MINE);
+    let said = run.progress.text();
+    assert!(said.contains("used the profile \"Mine\""), "{said}");
+    // It is the person's, and still in the list.
+    assert_eq!(
+        run.json("configLibrary/_meta.json")["entries"],
+        json!([{ "id": MINE, "name": "Mine" }])
+    );
+    assert!(
+        run.desktop_dir()
+            .join(format!("configLibrary/{MINE}.json"))
+            .exists()
+    );
+
+    // An installer that ran over a setup of Archestra's.
+    let run = connect(PROFILE_ID);
+    assert!(!run.progress.text().contains("used the profile"));
 }
 
 /// With only some parts going, the receipt gets no entry for what an

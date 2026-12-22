@@ -92,24 +92,28 @@ pub(crate) fn is_the_setups_file(client_id: &str, file: &std::path::Path) -> boo
         && file.ends_with(std::path::Path::new(LIBRARY).join(format!("{PROFILE_ID}.json")))
 }
 
+/// The managed MCP servers of a profile.
+const SERVERS: &str = "managedMcpServers";
+
+/// The addresses in a list of servers or marketplaces.
+fn urls_in(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("url").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The addresses of a profile that the installer named profiles by.
 fn addresses(profile: &Document) -> Vec<String> {
-    let listed = |name: &str| -> Vec<String> {
-        profile
-            .get(&key(name))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|item| item.get("url").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect()
-    };
+    let listed = |name: &str| profile.get(&key(name)).map(urls_in).unwrap_or_default();
     profile
         .get(&key(DesktopCredential::BASE_URL))
         .and_then(Value::as_str)
         .map(str::to_owned)
         .into_iter()
-        .chain(listed("managedMcpServers"))
+        .chain(listed(SERVERS))
         .chain(listed(MARKETPLACES))
         .collect()
 }
@@ -218,20 +222,24 @@ fn profile_of(receipt: &Receipt) -> Option<&DesktopProfileEntry> {
     })
 }
 
-/// The origins of the plan's own places: its LLM proxy, its gateway and its
-/// marketplace, on or off. An address in a text (the instructions of an
-/// organization) is not one.
+/// The origins of the plan's own places: its deployment, its LLM proxy, its
+/// gateway and its marketplace, on or off. An address in a text (the
+/// instructions of an organization) is not one.
 pub(crate) fn origins_of(plan: &Plan) -> Vec<String> {
     let mut origins: Vec<String> = plan
         .all_steps()
         .iter()
-        .filter_map(|step| match &step.action {
-            Action::ClaudeDesktopCredential(step) => origin_of(&step.url),
-            Action::ClaudeDesktopGateway(step) => origin_of(&step.url),
-            Action::ClaudeDesktopLocalGateway(step) => origin_of(&step.url),
-            Action::ClaudeDesktopMarketplace(step) => origin_of(&step.clone_url),
-            _ => None,
+        .flat_map(|step| match &step.action {
+            Action::ClaudeDesktopCredential(step) => vec![step.url.clone()],
+            Action::ClaudeDesktopGateway(step) => vec![step.url.clone()],
+            Action::ClaudeDesktopLocalGateway(step) => vec![step.url.clone()],
+            Action::ClaudeDesktopMarketplace(step) => vec![step.clone_url.clone()],
+            // The gateway of a setup without the sign-in of the program.
+            Action::JsonSet(step) if step.at == key(SERVERS) => urls_in(&step.value),
+            _ => Vec::new(),
         })
+        .chain([plan.base_url.clone()])
+        .filter_map(|address| origin_of(&address))
         .collect();
     origins.sort();
     origins.dedup();
@@ -339,10 +347,11 @@ pub(crate) fn over_the_setup(receipt: &Receipt, plan: Option<&Plan>) -> Vec<Undo
     entries
 }
 
-/// The files of a setup that an installer made and that is still there
-/// once the setup of `receipt` is gone: the applied profile, when it is
-/// Archestra's, and what has a credential of an installer in it.
-pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Vec<std::path::PathBuf> {
+/// What to tell the person about a setup that an installer made and that is
+/// still there once the setup of `receipt` is gone: the applied profile,
+/// when it is Archestra's, and what has a credential of an installer in it.
+/// Each file with its deployment: it can be one that the person still uses.
+pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String> {
     let library = profile_of(receipt)
         .and_then(|had| had.meta.parent().map(std::path::Path::to_path_buf))
         .unwrap_or_else(|| {
@@ -352,9 +361,10 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Vec<std::path:
                 .map_or_else(|| env.resolve(Base::ClaudeDesktopDir), Into::into)
                 .join(LIBRARY)
         });
-    let mut files: Vec<std::path::PathBuf> = applied_of_archestra(&library)
+    let applied = applied_of_archestra(&library);
+    let mut files: Vec<std::path::PathBuf> = applied
+        .iter()
         .map(|id| library.join(format!("{id}.json")))
-        .into_iter()
         .chain(
             credentials(&library, &|_| true)
                 .iter()
@@ -363,7 +373,73 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Vec<std::path:
         .collect();
     files.sort();
     files.dedup();
-    files
+    if files.is_empty() {
+        return None;
+    }
+    let files: Vec<String> = files
+        .iter()
+        .map(|file| {
+            let mut of: Vec<String> = read(file)
+                .map(|profile| addresses(&profile))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|address| origin_of(address))
+                .collect();
+            of.sort();
+            of.dedup();
+            let of = if of.is_empty() {
+                "names no deployment".to_owned()
+            } else {
+                format!("for {}", of.join(" and "))
+            };
+            format!("{} ({of})", file.display())
+        })
+        .collect();
+    // Without its profile, that mode would leave Desktop with nothing.
+    let config = library.parent().map(|dir| dir.join(APP_CONFIG));
+    let mode = config
+        .filter(|config| {
+            applied.is_some()
+                && read(config).is_some_and(|document| {
+                    document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
+                })
+        })
+        .map(|config| format!(", and take {MODE} out of {}", config.display()))
+        .unwrap_or_default();
+    Some(format!(
+        "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. If you do not use it any more, quit Claude Desktop, delete what is listed here, take the same ids out of {}{mode}.",
+        files.join(", "),
+        library.join("_meta.json").display()
+    ))
+}
+
+/// What to tell the person when a connect takes the place of an installer
+/// (`adopted`) that ran while Desktop was on a profile of their own, by the
+/// installer's copy of the list. The profile is still in Desktop's list,
+/// but nothing applies it again: the copy is of the installer's first run,
+/// and does not say what they used last.
+pub(crate) fn was_on_another(adopted: &[UndoEntry]) -> Option<String> {
+    let taken = adopted.iter().find_map(|entry| match &entry.undo {
+        Undo::ClaudeDesktopProfile(profile) if profile.previous_applied.is_none() => Some(profile),
+        _ => None,
+    })?;
+    let library = taken.meta.parent()?;
+    let before = read(&library.join(format!("_meta.json{BACKUP}")))?;
+    let id = before.get(&key(APPLIED))?.as_str()?;
+    let profile = read(&library.join(format!("{id}.json"))).filter(|_| super::is_uuid(id))?;
+    if id == PROFILE_ID || is_an_id_of_before(id, &profile) {
+        return None;
+    }
+    let list = read(&taken.meta)?;
+    let listed = list
+        .get(&key(ENTRIES))?
+        .as_array()?
+        .iter()
+        .find(|entry| id_of(entry) == Some(id))?;
+    let name = listed.get("name").and_then(Value::as_str).unwrap_or(id);
+    Some(format!(
+        "Before an installer of Archestra ran, Claude Desktop used the profile \"{name}\". It is still in Claude Desktop's list, but archestra does not turn it on again, not at a disconnect either: choose it in Claude Desktop when you want it back."
+    ))
 }
 
 fn entry(step: &str, undo: Undo) -> UndoEntry {

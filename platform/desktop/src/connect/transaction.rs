@@ -1255,6 +1255,11 @@ impl AppSession<'_, '_> {
                 revoke_token: plan.revoke_token.clone(),
             });
         }
+        if id == super::desktop::CLIENT_ID
+            && let Some(text) = super::desktop::profile::was_on_another(&request.adopted)
+        {
+            self.say(Line::Warn(text));
+        }
         if let Some(hook) = &self.engine.options.hooks.before_journal_removal {
             hook(&journal::journal_path(&home, &id));
         }
@@ -1417,17 +1422,9 @@ impl AppSession<'_, '_> {
         // program's to take out, and the person hears that it stays.
         if let Some(before) = before
             && !receipt::receipt_path(self.home(), &self.app.client_id).exists()
+            && let Some(text) = super::desktop::profile::what_stays(self.engine.env, &before)
         {
-            let files: Vec<String> = super::desktop::profile::what_stays(self.engine.env, &before)
-                .iter()
-                .map(|file| file.display().to_string())
-                .collect();
-            if !files.is_empty() {
-                self.say(Line::Warn(format!(
-                    "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is. To remove it, quit Claude Desktop, delete what follows, and take the same ids out of _meta.json in that folder: {}.",
-                    files.join(", ")
-                )));
-            }
+            self.say(Line::Warn(text));
         }
         self.settle_sessions(sessions);
         Ok(outcome)

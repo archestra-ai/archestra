@@ -107,7 +107,7 @@ describe("setup documents and the archestra program", () => {
     // with another profile applied is the person's own.
     expect(program).toContain("Leave out what names another host");
     expect(program).toContain(
-      "Give the step for deploymentMode only when appliedId was that\nid",
+      "Give the step for deploymentMode only when appliedId was the\nid of an installer's profile",
     );
     expect(program).not.toContain("once more");
     expect(program).not.toContain("Run archestra disconnect claude-desktop");

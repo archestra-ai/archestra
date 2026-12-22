@@ -76,6 +76,7 @@ Use a dedicated [service account](/docs/reference/api#service-accounts) for auto
 An edit made in the app to an object your code manages is lost at the next apply. To stop that, enter a label in **Settings → Auth → Lock Objects Managed as Code** as `key:value`, for example `managed-by:terraform`, and put it on the objects your code manages.
 
 - An object with the label is read-only in the app for everyone, administrators included. Only a service account can change it, delete it, or remove the label.
-- Everyone can still use it: chat with the agent, send requests through the key, sync the connector.
+- Everyone can still use it: chat with the agent, send requests through the key, sync the connector, store a new value in a credential, assign a role, run a schedule now.
 - A person can clone it; the copy has no label. The trash is not locked.
+- A person cannot delete a project or agent, even from the trash, while deleting it would also remove a labelled schedule or Slack bot.
 - Only an administrator or a service account can set or clear the label. Clearing it unlocks everything.

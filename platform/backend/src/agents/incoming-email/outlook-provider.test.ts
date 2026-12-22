@@ -1633,17 +1633,14 @@ describe("validateWebhookRequest", () => {
     ["a string", "notification"],
     ["a number", 42],
     ["an array", [CLIENT_STATE]],
-  ])(
-    "rejects a notification that is %s instead of throwing",
-    async (_label, notification) => {
-      mockActiveSubscription();
-      const provider = new OutlookEmailProvider(validConfig);
+  ])("rejects a notification that is %s instead of throwing", async (_label, notification) => {
+    mockActiveSubscription();
+    const provider = new OutlookEmailProvider(validConfig);
 
-      await expect(
-        provider.validateWebhookRequest({ value: [notification] }, {}),
-      ).resolves.toBe(false);
-    },
-  );
+    await expect(
+      provider.validateWebhookRequest({ value: [notification] }, {}),
+    ).resolves.toBe(false);
+  });
 
   test("rejects a batch where a later notification has the wrong client state", async () => {
     mockActiveSubscription();

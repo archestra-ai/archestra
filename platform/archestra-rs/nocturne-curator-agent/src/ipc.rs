@@ -18,8 +18,10 @@ pub use nocturne_core::host_tools::{
 };
 pub use nocturne_core::outcome::{RunProposal, SkipReason, Skipped};
 pub use nocturne_core::partition::InsightId;
+pub use nocturne_core::pending::PendingProposal;
 pub use nocturne_core::sink::{
-    ChangeKind as Change, Grounding, GroundingKind, HandoffBrief, HandoffOwner, SkillReference,
+    ChangeKind as Change, Grounding, GroundingKind, HandoffBrief, HandoffOwner, Removal,
+    RemovalReason, SkillReference,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -84,6 +86,10 @@ pub struct CuratorInput {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub run_proposals: Vec<RunProposal>,
+    /// Earlier runs' open proposals of the scope's insights that something changed for since.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub pending_proposals: Vec<PendingProposal>,
     /// A personal scope's only: the names of the repository skills its person already has, which
     /// a new personal skill must not take. Never set for a repository scope, whose brief is
     /// shared.

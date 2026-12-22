@@ -121,6 +121,7 @@ pub fn submit_handoff(
         (ChangeKind::Handoff, Some(brief))
             if draft.edits.is_empty()
                 && draft.additional_files.is_empty()
+                && draft.removals.is_empty()
                 && draft.references.is_empty() =>
         {
             brief
@@ -221,6 +222,7 @@ pub fn submit_handoff(
         weight: fresh.weight,
         budget_tokens: Some(fresh.budget_tokens),
         support: fresh.support,
+        base_hash: None,
         fit: None,
         edits: Vec::new(),
         references: Vec::new(),

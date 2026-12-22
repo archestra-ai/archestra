@@ -141,6 +141,12 @@ export declare function scoreAsk(requestJson: string): string
 export declare function scoreSettle(settleJson: string): string
 
 /**
+ * The `PendingSettled` JSON of a `PendingRequest` JSON: which of a scope's insights their open
+ * proposals still answer, and which of those the scope's agent is told of.
+ */
+export declare function settlePending(requestJson: string): string
+
+/**
  * `raw` trimmed as the sink takes a path: a `~/` path in a person's home when `personal`, else a
  * repo-relative path; `null` when it is not one.
  */

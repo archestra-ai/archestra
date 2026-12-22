@@ -46,6 +46,8 @@ const nocturneProposalsTable = pgTable(
     fingerprint: text("fingerprint"),
     /** (scope, canonical repo, kind, resolved target): what it means to change. */
     intentKey: text("intent_key"),
+    /** The later run that found it no longer helps, and why: it is hidden. */
+    withdrawn: jsonb("withdrawn").$type<{ runId: string; reason: string }>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

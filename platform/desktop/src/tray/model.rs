@@ -502,11 +502,21 @@ pub enum Action {
 }
 
 impl Action {
-    /// The click only turns a switch of the menu: it opens no window, no
-    /// page and no approval, and the menu shows what it did. The menu
-    /// stays open then, on a system whose menu can.
-    pub fn keeps_menu_open(&self) -> bool {
+    /// The click only turns a switch of the menu, which has a check mark:
+    /// it opens no window, no page and no approval, and the menu shows
+    /// what it did. The mark turns at once, before the run of the switch
+    /// ends.
+    pub fn turns_mark(&self) -> bool {
         matches!(self, Self::ChooseParts { .. } | Self::PeriodicUpload { .. })
+    }
+
+    /// The click connects or disconnects a host: on its line, or on "Try
+    /// again" behind a connect that failed.
+    pub fn moves_host(&self) -> bool {
+        matches!(
+            self,
+            Self::UseContext { .. } | Self::ConnectContext { .. } | Self::DisconnectContext { .. }
+        )
     }
 }
 
@@ -523,6 +533,13 @@ pub enum Mark {
 pub enum Entry {
     /// A line that only says something.
     Note(String),
+    /// A line that only says the counts of something or, in their place
+    /// while a run works on them, how far the run is. `room`: the counts.
+    /// The menu keeps their room: it is as wide with either text.
+    Counts {
+        text: String,
+        room: String,
+    },
     Separator,
     Item {
         label: String,
@@ -543,8 +560,12 @@ pub enum Entry {
         /// ([`help`]).
         help: Option<String>,
     },
-    /// A line that opens more lines. `detail` shows at its right edge;
-    /// `icon` is the picture before the label.
+    /// A line that opens more lines. `icon` is the picture before the
+    /// label. `detail` shows at its right edge, in the room that the menu
+    /// has there: the menu is as wide as its lines are with no detail, and
+    /// a detail never makes it wider. With too little room it is cut
+    /// ([`fitted`]), so it says the most first: "68 new". An empty
+    /// detail: the line has one at other times, and nothing to say now.
     Submenu {
         label: String,
         detail: Option<String>,
@@ -754,11 +775,13 @@ fn lines(state: &State) -> Vec<Entry> {
         if let Some(sessions) = sessions {
             entries.push(Entry::Submenu {
                 label: UPLOAD_SESSIONS.to_owned(),
-                detail: match (&sessions.uploading, sessions.waiting) {
-                    (Some(_), _) => Some("Uploading".to_owned()),
-                    (None, 0) => None,
-                    (None, waiting) => Some(format!("{waiting} new")),
-                },
+                // Empty with nothing new: the line stays one with a
+                // detail, which a menu draws in a way of its own.
+                detail: Some(match (&sessions.uploading, sessions.waiting) {
+                    (Some(_), _) => "Uploading".to_owned(),
+                    (None, 0) => String::new(),
+                    (None, waiting) => format!("{waiting} new"),
+                }),
                 icon: None,
                 entries: sessions_entries(sessions),
             });
@@ -1321,6 +1344,177 @@ fn host_connect(context: &ContextLine) -> Action {
 /// run) is, as a line with no picture is.
 pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
     action.is_none() && !icon.is_some_and(|icon| icon.sign.is_some())
+}
+
+/// As much of `detail` as `fits`: what a line shows of its detail in the
+/// room that the menu has for it. The whole detail; else fewer of its
+/// words, from the first ("68" of "68 new"); else its first word cut
+/// ([`cut`]). `None`: there is no room for any of it.
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn fitted(detail: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    if fits(detail) {
+        return Some(detail.to_owned());
+    }
+    let words: Vec<&str> = detail.split(' ').collect();
+    let fewer = (1..words.len())
+        .rev()
+        .map(|kept| words[..kept].join(" "))
+        .find(|part| fits(part));
+    fewer.or_else(|| cut(words.first()?, fits))
+}
+
+/// As much of `text` as `fits`, cut at its end with an ellipsis: what a
+/// line shows of a label in the room that the menu has for it. `None`:
+/// not one character of it fits with the ellipsis.
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn cut(text: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    if fits(text) {
+        return Some(text.to_owned());
+    }
+    let characters: Vec<char> = text.chars().collect();
+    (1..characters.len())
+        .rev()
+        .map(|kept| {
+            let kept: String = characters[..kept].iter().collect();
+            format!("{}…", kept.trim_end())
+        })
+        .find(|part| fits(part))
+}
+
+/// A line that comes and goes with a count, with the count in its label:
+/// the line that sends the sessions that a periodic check kept. It must
+/// not make the menu wider while it is there: its label is cut to the room
+/// that the other lines of the menu give it ([`cut`]).
+#[cfg(any(target_os = "macos", windows, test))]
+pub fn comes_and_goes(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Item {
+            action: Some(Action::UploadChecked),
+            ..
+        }
+    )
+}
+
+/// A line that must not make its menu wider: a line with a detail, whose
+/// detail is cut to the room of the menu ([`fitted`]), and a line that
+/// comes and goes with a count ([`comes_and_goes`]), whose label is.
+#[cfg(any(target_os = "macos", test))]
+pub fn is_cut(entry: &Entry) -> bool {
+    comes_and_goes(entry)
+        || matches!(
+            entry,
+            Entry::Submenu {
+                detail: Some(_),
+                ..
+            }
+        )
+}
+
+/// The lines of a menu as they count for its width, without what is cut
+/// ([`is_cut`]): with no detail, and with no label on a line that comes and
+/// goes. Two menus with the same lines here are as wide, so a desktop that
+/// measures a menu keeps what it measured for them. They are without what
+/// changes no width: the lines behind a line, and the frame of a sign that
+/// pulses, which turns at every beat of a run.
+#[cfg(any(target_os = "macos", test))]
+pub fn width_lines(entries: &[Entry]) -> Vec<Entry> {
+    entries
+        .iter()
+        .map(|entry| {
+            let mut line = match entry {
+                Entry::Submenu { label, icon, .. } => Entry::Submenu {
+                    label: label.clone(),
+                    detail: None,
+                    icon: *icon,
+                    entries: Vec::new(),
+                },
+                entry => entry.clone(),
+            };
+            match &mut line {
+                Entry::Item { label, icon, .. } => {
+                    if comes_and_goes(entry) {
+                        label.clear();
+                    }
+                    if let Some(icon) = icon {
+                        icon.faded = false;
+                    }
+                }
+                Entry::Submenu {
+                    icon: Some(icon), ..
+                }
+                | Entry::Stated { icon, .. } => icon.faded = false,
+                _ => {}
+            }
+            line
+        })
+        .collect()
+}
+
+/// A label with its detail at the right end of `room`, the width that the
+/// labels of its menu have, as `width` measures a text: for a menu with no
+/// place for a detail but a column that makes it wider (Windows). The
+/// label, spaces, then as much of the detail as fits after two spaces
+/// ([`fitted`]). With room for none of it: the label alone.
+#[cfg(any(windows, test))]
+pub fn spaced(label: &str, detail: &str, room: f64, width: impl Fn(&str) -> f64) -> String {
+    let space = width(" ");
+    let free = room - width(label);
+    let shown = (space > 0.0)
+        .then(|| fitted(detail, |part| width(part) + 2.0 * space <= free))
+        .flatten();
+    match shown {
+        Some(detail) => {
+            let spaces = ((free - width(&detail)) / space).floor() as usize;
+            format!("{label}{}{detail}", " ".repeat(spaces))
+        }
+        None => label.to_owned(),
+    }
+}
+
+/// How many spaces after `text` make it as wide as `room`, as `width`
+/// measures a text: for a menu with no other way to keep the room of a
+/// line (Windows). The fewest that leave none of the room out: less than
+/// one space too many.
+#[cfg(any(windows, test))]
+pub fn padding(text: &str, room: &str, width: impl Fn(&str) -> f64) -> usize {
+    let missing = width(room) - width(text);
+    let space = width(" ");
+    if missing <= 0.0 || space <= 0.0 {
+        return 0;
+    }
+    (missing / space).ceil() as usize
+}
+
+/// A line whose click leaves the menu open, on a system whose menu can
+/// (macOS and Windows; on Linux the desktop draws the menu, and closes it
+/// at every click). The click turns something on or off that the line
+/// itself shows, and the open menu shows what it did: a switch with its
+/// check mark ([`Action::turns_mark`]), and a host with its sign, which
+/// the click connects or disconnects ([`Action::moves_host`]). A connect
+/// that needs the approval in the browser opens its page; the menu then
+/// closes when the system closes it for the browser.
+///
+/// The line is one also while a run is in work and it has no action: a
+/// switch keeps its check mark then, and a host its sign. A click on it
+/// does nothing then, and the menu stays open.
+///
+/// "Try again" behind a host whose connect failed is not one, though it
+/// connects the host: the lines behind the host change at its click
+/// (Cancel comes), and a second click would fall on one of them.
+pub fn stays_open(entry: &Entry) -> bool {
+    let Entry::Item {
+        action, mark, icon, ..
+    } = entry
+    else {
+        return false;
+    };
+    let switch = matches!(mark, Mark::Check(_));
+    let sign = icon.is_some_and(|icon| icon.sign.is_some());
+    match action {
+        Some(action) => (switch && action.turns_mark()) || (sign && action.moves_host()),
+        None => switch || sign,
+    }
 }
 
 /// The words before the name of a host in its line, on a menu with
@@ -2054,21 +2248,25 @@ pub const NOCTURNE_PROPOSALS: &str = "Nocturne proposals";
 
 /// "Upload sessions": the upload, the filter and the periodic upload.
 fn sessions_entries(sessions: &SessionsLine) -> Vec<Entry> {
-    let mut entries = vec![Entry::Note(format!(
+    // One line says where the sessions are, and the line under it starts
+    // the upload or stops it: an upload that starts or ends moves no line
+    // under the pointer of an open menu. While it runs, how far it is takes
+    // the place of the counts, which are the ones of before it, and keeps
+    // their room: the menu is as wide as with them.
+    let counts = format!(
         "{} new · {} uploaded · {} left out",
         sessions.waiting, sessions.uploaded, sessions.left_out
-    ))];
-    match &sessions.uploading {
-        Some(how_far) => {
-            entries.push(Entry::Note(how_far.clone()));
-            entries.push(item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None));
-        }
-        None => entries.push(item(
-            UPLOAD_ALL.to_owned(),
-            Action::UploadSessions,
-            Mark::None,
-        )),
-    }
+    );
+    let mut entries = vec![
+        Entry::Counts {
+            text: sessions.uploading.clone().unwrap_or_else(|| counts.clone()),
+            room: counts,
+        },
+        match &sessions.uploading {
+            Some(_) => item(STOP_UPLOAD.to_owned(), Action::StopUpload, Mark::None),
+            None => item(UPLOAD_ALL.to_owned(), Action::UploadSessions, Mark::None),
+        },
+    ];
     entries.push(item(
         FILTER_SESSIONS.to_owned(),
         Action::FilterSessions,
@@ -2284,7 +2482,9 @@ mod tests {
     fn draw(entries: &[Entry], indent: &str, lines: &mut Vec<String>) {
         for entry in entries {
             match entry {
-                Entry::Note(text) => lines.push(format!("{indent}{text}")),
+                Entry::Note(text) | Entry::Counts { text, .. } => {
+                    lines.push(format!("{indent}{text}"));
+                }
                 Entry::Separator => lines.push(format!("{indent}---")),
                 Entry::Item {
                     label,
@@ -2330,6 +2530,7 @@ mod tests {
                 } => {
                     let detail = detail
                         .as_ref()
+                        .filter(|detail| !detail.is_empty())
                         .map(|detail| format!(" | {detail}"))
                         .unwrap_or_default();
                     // The logo, then the sign: "[codex] ", "[On] ",
@@ -2530,6 +2731,242 @@ mod tests {
         assert_eq!(lines, ["Upload sessions | 12 new >"]);
     }
 
+    /// A font for the tests: each digit has a width of its own, as in the
+    /// font of the menu of macOS, and every other character is 6 wide.
+    fn uneven(text: &str) -> f64 {
+        text.chars()
+            .map(|character| match character.to_digit(10) {
+                Some(digit) => 5.0 + f64::from(digit) / 4.0,
+                None => 6.0,
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_detail_is_cut_to_the_room_that_the_menu_has_for_it() {
+        let shown = |detail: &str, room: f64| fitted(detail, |part| uneven(part) <= room);
+        // Room for all of it.
+        assert_eq!(shown("68 new", uneven("68 new")).as_deref(), Some("68 new"));
+        // Less: the count alone, with no word after it.
+        assert_eq!(
+            shown("68 new", uneven("68 new") - 1.0).as_deref(),
+            Some("68")
+        );
+        // Less than its first word: as many of its characters as fit, and
+        // an ellipsis.
+        assert_eq!(
+            shown("Uploading", uneven("Uplo…")).as_deref(),
+            Some("Uplo…")
+        );
+        assert_eq!(shown("123456 new", uneven("123…")).as_deref(), Some("123…"));
+        // No room for one character and the ellipsis: nothing.
+        assert_eq!(shown("68 new", uneven("6…") - 1.0), None);
+        assert_eq!(shown("7", 0.0), None);
+        // What it gives always fits: the menu never gets wider for it.
+        for room in 0..120 {
+            let room = f64::from(room);
+            for detail in ["1234 new", "Uploading", "7"] {
+                if let Some(part) = shown(detail, room) {
+                    assert!(uneven(&part) <= room, "{detail} in {room}: {part}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn upload_sessions_is_a_line_with_a_detail_also_with_nothing_new() {
+        let line = |sessions: SessionsLine| {
+            let mut state = state();
+            state.sessions = Some(sessions);
+            let detail = menu(&state).into_iter().find_map(|entry| match entry {
+                Entry::Submenu { label, detail, .. } if label == UPLOAD_SESSIONS => detail,
+                _ => None,
+            });
+            (detail, top(&state))
+        };
+        // Nothing new: an empty detail, not none. The line says nothing
+        // after its label, and stays the kind of line that it is with a
+        // count.
+        let (detail, lines) = line(SessionsLine::default());
+        assert_eq!(detail.as_deref(), Some(""));
+        assert!(
+            lines.contains(&"Upload sessions >".to_owned()),
+            "{lines:#?}"
+        );
+        let (detail, _) = line(SessionsLine {
+            waiting: 68,
+            ..SessionsLine::default()
+        });
+        assert_eq!(detail.as_deref(), Some("68 new"));
+        let (detail, _) = line(SessionsLine {
+            waiting: 68,
+            uploading: Some("Uploading 2 of 68".to_owned()),
+            ..SessionsLine::default()
+        });
+        assert_eq!(detail.as_deref(), Some("Uploading"));
+    }
+
+    #[test]
+    fn the_line_of_the_checked_sessions_is_cut_to_the_room_of_the_menu() {
+        let mut state = state();
+        state.sessions = Some(SessionsLine {
+            waiting: 575,
+            checked: 540,
+            periodic: Some(true),
+            ..SessionsLine::default()
+        });
+        // It comes and goes with its count: it is the one line of the menu
+        // whose label is cut.
+        let cut: Vec<String> = menu(&state)
+            .iter()
+            .filter(|entry| comes_and_goes(entry))
+            .map(|entry| match entry {
+                Entry::Item { label, .. } => label.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(cut, ["Upload 540 checked sessions"]);
+        // With less room it is cut at its end, with an ellipsis and no
+        // space before it.
+        let shown = |room: f64| super::cut(&cut[0], |part| uneven(part) <= room);
+        assert_eq!(shown(uneven(&cut[0])).as_deref(), Some(cut[0].as_str()));
+        assert_eq!(
+            shown(uneven("Upload 540 check…")).as_deref(),
+            Some("Upload 540 check…")
+        );
+        assert_eq!(
+            shown(uneven("Upload 540 …")).as_deref(),
+            Some("Upload 540…")
+        );
+        assert_eq!(shown(uneven("U…") - 1.0), None);
+    }
+
+    #[test]
+    fn a_menu_is_measured_for_the_same_lines_whatever_its_counts_and_its_pulse_are() {
+        let with = |waiting: usize, checked: usize, faded: bool| {
+            menu(&State {
+                signs: true,
+                faded,
+                host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+                sessions: Some(SessionsLine {
+                    waiting,
+                    checked,
+                    periodic: Some(true),
+                    ..SessionsLine::default()
+                }),
+                proposals: vec![ProposalLine {
+                    label: "rule to ~/.claude/CLAUDE.md".into(),
+                    url: "https://acme.example.com/nocturne/proposals/p1".into(),
+                }],
+                ..state()
+            })
+        };
+        // The two frames of a pulse are two menus, and so are two counts.
+        assert_ne!(with(68, 5, false), with(68, 5, true));
+        assert_ne!(with(68, 5, false), with(1234, 540, false));
+        // They are measured for the same lines: what was measured for one
+        // holds for the other.
+        let lines = width_lines(&with(68, 5, false));
+        assert_eq!(lines, width_lines(&with(68, 5, true)));
+        assert_eq!(lines, width_lines(&with(1234, 540, true)));
+        // A line that is not cut counts as it is: another host is other
+        // lines.
+        let mut other = with(68, 5, false);
+        for entry in &mut other {
+            if let Entry::Item { label, .. } = entry
+                && label == "acme.example.com"
+            {
+                *label = "a-longer-name.example.com".to_owned();
+            }
+        }
+        assert_ne!(with(68, 5, false), other);
+        assert_ne!(lines, width_lines(&other));
+        // The lines that are cut are the ones with a count.
+        let cut: Vec<bool> = with(68, 5, false).iter().map(is_cut).collect();
+        assert_eq!(cut.iter().filter(|cut| **cut).count(), 3, "{cut:?}");
+    }
+
+    #[test]
+    fn a_label_and_its_detail_share_the_room_of_the_labels() {
+        // The labels of the menu are 180 wide: the detail ends there.
+        let line = spaced("Upload sessions", "68 new", 180.0, uneven);
+        assert!(line.starts_with("Upload sessions  "), "{line:?}");
+        assert!(line.ends_with(" 68 new"), "{line:?}");
+        assert!(uneven(&line) <= 180.0 && uneven(&line) > 180.0 - uneven(" "));
+        // Less room: less of the detail, and the line is no wider.
+        let line = spaced("Upload sessions", "68 new", 120.0, uneven);
+        assert!(line.ends_with(" 68") && uneven(&line) <= 120.0, "{line:?}");
+        // The label alone fills the room, or nothing can be measured: no
+        // detail.
+        for room in [uneven("Upload sessions"), 100.0, 0.0] {
+            let line = spaced("Upload sessions", "68 new", room, uneven);
+            assert_eq!(line, "Upload sessions");
+        }
+        assert_eq!(spaced("Upload", "68 new", 180.0, |_| 0.0), "Upload");
+    }
+
+    #[test]
+    fn spaces_after_a_text_keep_the_room_of_another_and_no_more() {
+        let room = "68 new · 31 uploaded · 2 left out";
+        for text in ["Uploading", "Uploading 2 of 68"] {
+            let padded = format!("{text}{}", " ".repeat(padding(text, room, uneven)));
+            assert!(uneven(&padded) >= uneven(room), "{text}");
+            assert!(uneven(&padded) < uneven(room) + uneven(" "), "{text}");
+        }
+        // A text as wide as the room or wider, and a font that cannot be
+        // measured, get no space.
+        assert_eq!(padding(room, room, uneven), 0);
+        assert_eq!(padding("Uploading 2 of 68", "0 new", uneven), 0);
+        assert_eq!(padding("Uploading", room, |_| 0.0), 0);
+    }
+
+    #[test]
+    fn an_upload_that_starts_or_ends_moves_no_line_under_upload_sessions() {
+        let idle = SessionsLine {
+            waiting: 3,
+            uploaded: 31,
+            left_out: 2,
+            ..SessionsLine::default()
+        };
+        let uploading = SessionsLine {
+            uploading: Some("Uploading 1 of 3".to_owned()),
+            ..idle.clone()
+        };
+        let lines = |sessions: &SessionsLine| drawn(&sessions_entries(sessions));
+        assert_eq!(
+            lines(&idle)[..2],
+            [
+                "3 new · 31 uploaded · 2 left out",
+                "Upload all -> UploadSessions"
+            ]
+        );
+        // How far the upload is takes the place of the counts, and Stop the
+        // place of the upload: every other line is where it was.
+        assert_eq!(
+            lines(&uploading)[..2],
+            ["Uploading 1 of 3", "Stop upload -> StopUpload"]
+        );
+        assert_eq!(lines(&uploading)[2..], lines(&idle)[2..]);
+        // The line keeps the room of the counts, so the menu is as wide as
+        // with them. It is the same kind of line with the counts
+        // themselves.
+        let counts = "3 new · 31 uploaded · 2 left out".to_owned();
+        assert_eq!(
+            sessions_entries(&uploading)[0],
+            Entry::Counts {
+                text: "Uploading 1 of 3".to_owned(),
+                room: counts.clone(),
+            }
+        );
+        assert_eq!(
+            sessions_entries(&idle)[0],
+            Entry::Counts {
+                text: counts.clone(),
+                room: counts,
+            }
+        );
+    }
+
     #[test]
     fn the_personal_nocturne_proposals_are_behind_one_line_and_each_opens_its_page() {
         let mut state = state();
@@ -2677,6 +3114,28 @@ mod tests {
             .expect("Try again");
         assert!(again.contains("ConnectContext"), "{again}");
         assert!(!again.contains("Disconnect"), "{again}");
+        // Its click closes the menu, on a menu with pictures too: the lines
+        // behind the host change at it. The line of the host itself, which
+        // has the sign, leaves the menu open.
+        let behind = |entries: &[Entry]| {
+            entries.iter().find_map(|entry| match entry {
+                Entry::Submenu { entries, .. } => entries
+                    .iter()
+                    .find(|entry| matches!(entry, Entry::Item { label, .. } if label == TRY_AGAIN))
+                    .cloned(),
+                _ => None,
+            })
+        };
+        let with_signs = State {
+            signs: true,
+            ..failed
+        };
+        let again = behind(&menu(&with_signs)).expect("Try again");
+        assert!(
+            matches!(&again, Entry::Item { action: Some(action), .. } if action.moves_host()),
+            "{again:?}"
+        );
+        assert!(!stays_open(&again));
     }
 
     /// While a run connects or disconnects a host, the MCP bridge follows
@@ -3289,12 +3748,13 @@ mod tests {
         }
     }
 
-    /// A click on a switch of the menu (a part of "Choose what to
-    /// connect") leaves the menu open; every other click opens a
+    /// A click on a host, which connects or disconnects it, and a click on
+    /// a switch of the menu (a part of "Choose what to connect") leave the
+    /// menu open: the menu shows what they did. Every other click opens a
     /// window, a page or a run that the menu cannot show, or ends the tray
-    /// icon, and closes it. The lines with a check mark are those switches.
+    /// icon, and closes it. The lines with a check mark are the switches.
     #[test]
-    fn only_the_switches_leave_the_menu_open() {
+    fn only_the_hosts_and_the_switches_leave_the_menu_open() {
         fn walk(entries: &[Entry], kept: &mut Vec<String>, checked: &mut Vec<String>) {
             for entry in entries {
                 match entry {
@@ -3304,26 +3764,45 @@ mod tests {
                         mark,
                         ..
                     } => {
-                        if action.as_ref().is_some_and(Action::keeps_menu_open) {
+                        // Such a line turns a switch, or moves a host.
+                        if stays_open(entry) {
+                            let action = action.as_ref().expect("no run is in work");
+                            assert!(action.turns_mark() || action.moves_host(), "{label}");
                             kept.push(label.clone());
                         }
                         if matches!(mark, Mark::Check(_)) {
                             checked.push(label.clone());
                         }
                     }
-                    Entry::Submenu { entries, .. } => walk(entries, kept, checked),
-                    _ => {}
+                    Entry::Submenu { entries, .. } => {
+                        assert!(!stays_open(entry));
+                        walk(entries, kept, checked);
+                    }
+                    _ => assert!(!stays_open(entry), "{entry:?}"),
                 }
             }
         }
         let state = State {
+            contexts: Contexts::Ready(vec![
+                context("acme.example.com", true),
+                context("staging.example.com", false),
+            ]),
             account: Account::SignedOut,
+            signs: true,
             ..state()
         };
         let (mut kept, mut checked) = (Vec::new(), Vec::new());
         walk(&menu(&state), &mut kept, &mut checked);
-        assert_eq!(kept, ["LLM proxy", "MCP gateway", "Skills", "Plugins"]);
-        assert_eq!(checked, kept);
+        let switches = ["LLM proxy", "MCP gateway", "Skills", "Plugins"];
+        assert_eq!(
+            kept,
+            [
+                &["acme.example.com", "staging.example.com"][..],
+                &switches[..]
+            ]
+            .concat()
+        );
+        assert_eq!(checked, switches);
         for action in [
             Action::PeriodicUpload {
                 on: true,
@@ -3334,9 +3813,22 @@ mod tests {
                 ask: false,
             },
         ] {
-            assert!(action.keeps_menu_open(), "{action:?}");
+            assert!(action.turns_mark() && !action.moves_host(), "{action:?}");
+        }
+        let name = || "acme.example.com".to_owned();
+        for action in [
+            Action::UseContext { name: name() },
+            Action::ConnectContext { name: name() },
+            Action::DisconnectContext { name: name() },
+        ] {
+            assert!(action.moves_host() && !action.turns_mark(), "{action:?}");
         }
         for action in [
+            Action::Cancel {
+                app: super::super::status::NO_APP,
+            },
+            Action::RemoveContext { name: name() },
+            Action::RevokeContext { name: name() },
             Action::ManageHosts,
             Action::UploadSessions,
             Action::UploadChecked,
@@ -3346,8 +3838,65 @@ mod tests {
             Action::OpenConnectPage,
             Action::Quit,
         ] {
-            assert!(!action.keeps_menu_open(), "{action:?}");
+            assert!(!action.turns_mark() && !action.moves_host(), "{action:?}");
         }
+    }
+
+    /// While a run is in work, a host and a switch do nothing, and they
+    /// stay the lines that leave the menu open: a menu that is open keeps
+    /// them as they are through the run that their click started. A line
+    /// that never leaves the menu open is not one while it has no action
+    /// either.
+    #[test]
+    fn a_run_in_work_keeps_the_lines_that_leave_the_menu_open() {
+        fn walk(entries: &[Entry], kept: &mut Vec<String>) {
+            for entry in entries {
+                match entry {
+                    Entry::Item { label, action, .. } => {
+                        if stays_open(entry) {
+                            // The run took its action.
+                            assert_eq!(*action, None, "{label}");
+                            kept.push(label.clone());
+                        }
+                    }
+                    Entry::Submenu { entries, .. } => walk(entries, kept),
+                    _ => {}
+                }
+            }
+        }
+        let state = State {
+            contexts: Contexts::Ready(vec![
+                context("acme.example.com", true),
+                context("staging.example.com", false),
+            ]),
+            account: Account::SignedIn("ada@example.com".to_owned()),
+            signs: true,
+            busy: true,
+            apps: Vec::new(),
+            bridge: Bridge::Stopped,
+            local: LocalApp::Starting,
+            ..state()
+        };
+        let mut kept = Vec::new();
+        let menu = menu(&state);
+        walk(&menu, &mut kept);
+        assert_eq!(
+            kept,
+            [
+                "acme.example.com",
+                "staging.example.com",
+                "LLM proxy",
+                "MCP gateway",
+                "Skills",
+                "Plugins"
+            ]
+        );
+        // "Open Archestra" while the local app starts has no action, and
+        // is no such line.
+        assert!(menu.iter().any(|entry| matches!(
+            entry,
+            Entry::Item { label, action: None, .. } if label == LOCAL_APP
+        )));
     }
 
     /// "Connect all" stands at the top of the menu, over the line of the

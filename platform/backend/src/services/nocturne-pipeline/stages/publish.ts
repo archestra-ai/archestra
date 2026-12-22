@@ -44,7 +44,7 @@ export async function publishScope(params: {
       evidence: state.evidence,
       decisions: nocturneCore.curatorDecisions({
         run: runFacts(state),
-        scope,
+        scope: { ...scope, pending: scope.pending?.map((item) => item.wire) },
         scores: state.scores ?? {},
       }) as NocturneRunDecision[],
     });

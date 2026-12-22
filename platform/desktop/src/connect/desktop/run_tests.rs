@@ -1241,8 +1241,9 @@ fn a_run_that_leaves_no_profile_applied_tells_of_the_persons_own() {
     assert_eq!(told(&run), 0);
 }
 
-/// The third-party mode needs a profile. To remove an installer's setup
-/// that stays, the person gets both of their own back, or neither.
+/// The third-party mode needs a profile. The steps to remove an installer's
+/// setup that stays take both out. A profile of the person's own from
+/// before is theirs to choose, whatever mode the installer's copy has.
 #[test]
 fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
     let said = |own: bool, mode: &str| {
@@ -1254,11 +1255,6 @@ fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
         run.write(
             "claude_desktop_config.json",
             &json!({ "deploymentMode": mode }),
-        );
-        // The copy can have the mode that an earlier installer wrote.
-        run.write(
-            "claude_desktop_config.json.before-archestra",
-            &json!({ "deploymentMode": "3p" }),
         );
         if own {
             run.write(
@@ -1273,17 +1269,16 @@ fn the_steps_to_remove_an_installers_setup_leave_no_mode_without_a_profile() {
         run.disconnect();
         run.progress.text()
     };
-    for mode in ["3p", "1p"] {
-        let text = said(true, mode);
-        assert!(
-            text.contains(&format!("set appliedId there to {MINE}"))
-                && text.contains("and set deploymentMode to 3p in"),
+    let choice = format!("If you want that one again, set appliedId to {MINE} instead");
+    for (own, mode) in [(true, "3p"), (true, "1p"), (false, "3p"), (false, "1p")] {
+        let text = said(own, mode);
+        assert_eq!(text.contains(&choice), own, "{text}");
+        assert_eq!(
+            text.contains("and take deploymentMode out of"),
+            mode == "3p",
             "{text}"
         );
     }
-    assert!(!said(false, "1p").contains("deploymentMode"));
-    let text = said(false, "3p");
-    assert!(text.contains("and take deploymentMode out of"), "{text}");
 }
 
 /// With only some parts going, the receipt gets no entry for what an

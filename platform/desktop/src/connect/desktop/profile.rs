@@ -397,33 +397,32 @@ pub(crate) fn what_stays(env: &Environment, receipt: &Receipt) -> Option<String>
         .collect();
     let meta = library.join("_meta.json");
     let meta = meta.display();
-    // The third-party mode needs a profile: both of the person's own come
-    // back, or both go.
+    // The third-party mode needs a profile: it goes with the installer's.
+    // The person can have had one of their own before. The installer's
+    // copies do not say what they want now, so that is theirs to choose.
     let config = library.parent().map(|dir| dir.join(APP_CONFIG));
-    let mode_in = |file: &std::path::Path| {
-        read(file).is_some_and(|document| {
-            document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
+    let mode = config
+        .as_ref()
+        .filter(|config| {
+            applied.is_some()
+                && read(config).is_some_and(|document| {
+                    document.get(&key(MODE)).and_then(Value::as_str) == Some(THIRD_PARTY)
+                })
         })
-    };
-    let own = config.as_ref().and_then(|config| {
-        let mut copy = config.clone().into_os_string();
-        copy.push(BACKUP);
-        own_before(&library).filter(|_| mode_in(std::path::Path::new(&copy)))
-    });
-    let rest = match (&applied, &config, own) {
-        // An installer without the LLM proxy turned that mode off.
-        (Some(_), Some(config), Some((id, name))) => format!(
-            ", take their ids out of its entries, set {APPLIED} there to {id}, your profile \"{name}\" from before, and set {MODE} to {THIRD_PARTY} in {}",
-            config.display()
-        ),
-        (Some(_), Some(config), None) if mode_in(config) => format!(
-            ", take their ids out of its entries and its {APPLIED}, and take {MODE} out of {}",
-            config.display()
-        ),
-        _ => format!(", and take their ids out of its entries and its {APPLIED}"),
-    };
+        .map(|config| format!(", and take {MODE} out of {}", config.display()))
+        .unwrap_or_default();
+    let own = config
+        .filter(|_| applied.is_some())
+        .zip(own_before(&library))
+        .map(|(config, (id, name))| {
+            format!(
+                " Before an installer ran, Claude Desktop used your profile \"{name}\". If you want that one again, set {APPLIED} to {id} instead, and {MODE} to {THIRD_PARTY} in {}.",
+                config.display()
+            )
+        })
+        .unwrap_or_default();
     Some(format!(
-        "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. If you do not use it any more, quit Claude Desktop, delete what is listed here, open {meta}{rest}.",
+        "An installer of Archestra set Claude Desktop up too, and archestra leaves that as it is: {}. If you do not use it any more, quit Claude Desktop, delete what is listed here, take their ids out of {meta} (its entries and its {APPLIED}){mode}.{own}",
         files.join(", "),
     ))
 }

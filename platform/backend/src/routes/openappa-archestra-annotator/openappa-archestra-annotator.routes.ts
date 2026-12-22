@@ -102,6 +102,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   );
 };
 export default routes;
+
 // === Internal ===
 
 /**

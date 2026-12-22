@@ -94,7 +94,7 @@ impl MissingFacts {
             "refused": noted.refused,
             "tool": noted.tool,
             "retry": noted.retry,
-            "unobtained": consults.unobtained(),
+            "unobtained": consults.unobtained(None),
         }))
     }
 }

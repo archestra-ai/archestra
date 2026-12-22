@@ -3,7 +3,7 @@ import AnthropicProvider from "@anthropic-ai/sdk";
 import { ArchestraInternalErrorCode } from "@archestra/shared";
 import { describe, expect, test, vi } from "vitest";
 import {
-  mintChildReturnMarker,
+  childReturnMarker,
   collectAndStripChildReturns,
 } from "@/openappa/child-return";
 import { policyView } from "@/openappa/result-view";
@@ -241,16 +241,9 @@ describe("AnthropicRequestAdapter", () => {
   ])(
     "$interactionType forwards a replay after an empty child return",
     (factory) => {
-      const returnMarker = mintChildReturnMarker({
-        organizationId: "org",
-        callerId: undefined,
-        parentId: "parent",
-        childId: "child",
-        value: "",
-      });
       const marker = {
         type: "text" as const,
-        text: `\n\n${returnMarker}`,
+        text: `\n\n${childReturnMarker()}`,
       };
       const tool = {
         type: "tool_use" as const,

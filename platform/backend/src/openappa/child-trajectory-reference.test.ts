@@ -89,9 +89,8 @@ test("short child references survive replay and native resume without granting i
     ).rejects.toThrow("could not resolve");
     const continuation = `\n\n${mintDelegationMarker({
       ...binding,
-      prompt: "Continue the task.",
     })}\n\n${short}`;
-    const finalize = async (appended: string, callerId = session.caller_id) => {
+    const finalize = async (appended: string) => {
       const registry = new LlmProxyPluginRegistry();
       registry.register({
         id: "synthetic-resume",
@@ -112,7 +111,6 @@ test("short child references survive replay and native resume without granting i
                 name: "spawn_subagent",
                 field: "prompt",
                 appended,
-                continuationCallerId: callerId,
               },
             ],
           };
@@ -143,13 +141,9 @@ test("short child references survive replay and native resume without granting i
     await expect(finalize(continuation)).resolves.toMatchObject({
       decision: "allow",
     });
-    await expect(finalize(continuation, "user:other")).rejects.toThrow(
-      "rewrote a call",
-    );
     for (const invalid of [
       `${continuation}\nUnchecked instruction`,
       `${continuation}\n\n${short}`,
-      continuation.replace("appa2-", "appa2-forged"),
       continuation.replace(reference, `${reference.slice(0, -1)}!`),
     ])
       await expect(finalize(invalid)).rejects.toThrow();

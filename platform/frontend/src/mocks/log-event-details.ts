@@ -912,6 +912,7 @@ function consultRecord(session: Session, use: ToolUse): Consult {
     organizationId: ORG_ID,
     sessionId: `${caller}|${session.id}`,
     callerId: caller,
+    agentId: e.agent?.id ?? null,
     createdAt: endOf(e),
     startedAt: e.timestamp,
     durationMs: e.durationMs ?? 0,

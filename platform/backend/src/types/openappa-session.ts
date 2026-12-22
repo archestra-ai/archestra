@@ -2,6 +2,11 @@
 export type OpenAppaSession = {
   organization_id: string;
   caller_id?: string;
+  /**
+   * The agent, MCP gateway or LLM proxy the request came through. The runtime
+   * files the consults a dispatch makes under it; no decision reads it.
+   */
+  agent_id?: string;
   session_id: string;
   parent_id?: string;
   /**
@@ -10,6 +15,11 @@ export type OpenAppaSession = {
    * session's labels.
    */
   fork_of?: string;
+  /**
+   * Sessions whose context the history carries outside this session's fork
+   * line: their current labels join this session before its event is handled.
+   */
+  imports?: string[];
   /**
    * Who presents the request, as the host authenticated it. The runtime refuses
    * an attended presenter any operation in a family an Agent Runtime opened.

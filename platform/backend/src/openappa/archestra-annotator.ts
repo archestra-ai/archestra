@@ -687,6 +687,7 @@ function logUnmappedHostClientTool(input: string): void {
     );
   }
 }
+
 function parseObject(text: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text);

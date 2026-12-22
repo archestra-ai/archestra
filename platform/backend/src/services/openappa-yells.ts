@@ -7,12 +7,48 @@ import AppModel from "@/models/app";
 import CreatedByModel from "@/models/created-by";
 import InteractionModel from "@/models/interaction";
 import McpToolCallModel from "@/models/mcp-tool-call";
+import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import ServiceAccountModel from "@/models/service-account";
 import { recordsCall } from "@/openappa/call-id";
 import { withoutTrajectoryStamp } from "@/openappa/trajectory-stamp";
 import { ApiError } from "@/types";
 import type { OpenAppaYellQuery } from "@/types/openappa-yell";
+
+/**
+ * The session a yell's `session_id` attaches, as `openappa_sessions` holds it.
+ * Readable as for `get_llm_session_logs`: `log:read` covers the caller's own
+ * sessions, `log:admin` every session in the organization.
+ */
+export async function yellSubjectSession(params: {
+  organizationId: string;
+  userId: string;
+  sessionId: string;
+}): Promise<string> {
+  const { organizationId, userId } = params;
+  if (!(await userHasPermission(userId, organizationId, "log", "read")))
+    throw new ApiError(
+      403,
+      "Attaching a session needs permission to read LLM logs",
+    );
+  const canSeeAll = await userHasPermission(
+    userId,
+    organizationId,
+    "log",
+    "admin",
+  );
+  const session = await OpenAppaSessionModel.findByClientSessionId({
+    organizationId,
+    clientSessionId: params.sessionId,
+    ...(canSeeAll ? {} : { callerId: `user:${userId}` }),
+  });
+  if (!session)
+    throw new ApiError(
+      404,
+      `No session you can read has ID "${params.sessionId}" and guardrail decisions`,
+    );
+  return session;
+}
 
 /**
  * The yells a viewer may read and resolve: with `guardrailsLog:admin`, every

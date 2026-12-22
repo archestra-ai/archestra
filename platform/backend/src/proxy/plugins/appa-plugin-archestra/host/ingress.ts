@@ -42,17 +42,15 @@ import { collectedDelegationMarkers } from "@/routes/proxy/utils/delegation-mark
 import { detectGrokClientId } from "@/routes/proxy/utils/headers/client-app";
 import { getHeaderValue } from "@/routes/proxy/utils/headers/meta-header";
 import type { SessionInfo } from "@/routes/proxy/utils/headers/session-id";
-import { ApiError } from "@/types";
 import { asRecord } from "@/utils/as-record";
 
 /**
  * Removes receipts and delegation markers before forwarding requests.
  * Markers must not reach providers or logs, even when OpenAPPA is off.
  * When active, OpenAPPA resolves extracted markers into lineage evidence.
- * A child return the proxy cannot read is withheld from a governed parent
- * only, and the proxy does not know yet whether OpenAPPA governs this
- * request. Until it does, the first refusal waits in `childReturnRefusal` and
- * that return stays as the client sent it.
+ * A child return the proxy cannot read is replaced by the withheld notice. The
+ * proxy does not know yet whether OpenAPPA governs this request: one it does
+ * not govern gets the client's text back (`childReturns.withheld`).
  */
 export function scrubOpenappaIngress(params: {
   request: FastifyRequest;
@@ -89,9 +87,6 @@ export function scrubOpenappaIngress(params: {
     strippedReceiptCodes: scrubbed?.strippedReceiptCodes ?? [],
     childTrajectoryReferences: scrubbed?.childTrajectoryReferences ?? [],
     trajectoryStamps,
-    ...(scrubbed?.childReturnRefusal
-      ? { childReturnRefusal: scrubbed.childReturnRefusal }
-      : {}),
     ...(scrubbed?.delegationMarkers
       ? { delegationMarkers: scrubbed.delegationMarkers }
       : {}),
@@ -119,34 +114,6 @@ export function scrubOpenappaIngress(params: {
  * for ingress. `translatedCallId` maps a call id of the client's wire to the
  * id the translated body carries, where the two differ.
  */
-/**
- * The delegation markers in a request's opening messages, with each prompt
- * digest taken as the client's adapter reads the opening text: a client that
- * puts its own preamble in front of a child's prompt still binds the marker
- * to the prompt the spawner handed over.
- */
-export function collectClientDelegationMarkers(params: {
-  family:
-    | Extract<AppaWireFamily, "openai:responses" | "openai:chatCompletions">
-    | AppaWireFamily;
-  body: unknown;
-  headers: Readonly<Record<string, string | string[] | undefined>>;
-}): AppaDelegationMarker[] {
-  const adapter = APPA_CLIENT_ADAPTERS.find((candidate) =>
-    candidate.matches({ headers: params.headers, requestBody: params.body }),
-  );
-  return collectDelegationMarkers({
-    family: params.family,
-    body: params.body,
-    ...(adapter?.childOpeningPrompt
-      ? {
-          openingPrompt: (text: string) =>
-            adapter.childOpeningPrompt?.(text) ?? text,
-        }
-      : {}),
-  });
-}
-
 export function scrubTranslatedClientWire(params: {
   request: FastifyRequest;
   family: Extract<
@@ -225,7 +192,6 @@ function scrubFamilyWire(params: {
 }): ScrubbedClientWire {
   const { request, family, body } = params;
   const headers = request.headers;
-  let childReturnRefusal: ApiError | undefined;
   const strippedReceiptCodes = stripSessionReceiptsFromRequest({
     family,
     body,
@@ -252,7 +218,7 @@ function scrubFamilyWire(params: {
   // client's own wire; the translated text may no longer end with them.
   const delegationMarkers =
     collectedDelegationMarkers(request) ??
-    collectClientDelegationMarkers({ family, body, headers });
+    collectDelegationMarkers({ family, body });
   const releasedSpawnCalls = collectReleasedSpawnCalls({ family, body });
   stripDelegationMarkers({ family, body });
   const childReturnOptions = {
@@ -262,18 +228,8 @@ function scrubFamilyWire(params: {
     codexMailboxReturns: nativeClient?.id === "codex",
     copilotAgentReports: nativeClient?.id === "copilot-cli",
     grokSubagentReturns: nativeClient?.id === "grok-build",
-    onRefusal: (refusal: ApiError) => {
-      childReturnRefusal ??= refusal;
-    },
   };
-  let childReturns: CollectedChildReturns;
-  try {
-    childReturns = collectAndStripChildReturns(body, childReturnOptions);
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.statusCode !== 400) throw error;
-    childReturnRefusal = error;
-    childReturns = { completions: [], transcriptCommandTasks: [] };
-  }
+  const childReturns = collectAndStripChildReturns(body, childReturnOptions);
   return {
     strippedReceiptCodes,
     childTrajectoryReceipts,
@@ -281,7 +237,6 @@ function scrubFamilyWire(params: {
     delegationMarkers,
     releasedSpawnCalls,
     childReturns,
-    ...(childReturnRefusal ? { childReturnRefusal } : {}),
   };
 }
 
@@ -298,7 +253,6 @@ export type OpenappaIngress = {
   clientCompaction: boolean;
   strippedReceiptCodes: string[];
   trajectoryStamps: TrajectoryStamp[];
-  childReturnRefusal?: ApiError;
   delegationMarkers?: AppaDelegationMarker[];
   /** The spawn calls APPA released, as the markers in the history name them. */
   releasedSpawnCalls?: string[];
@@ -319,7 +273,6 @@ type ScrubbedClientWire = {
   delegationMarkers: AppaDelegationMarker[];
   releasedSpawnCalls: string[];
   childReturns: CollectedChildReturns;
-  childReturnRefusal?: ApiError;
 };
 
 type TranslatedClientWire = {

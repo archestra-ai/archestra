@@ -1,6 +1,6 @@
 use crate::SqlError;
 use appa_eventlog::ReceiptError;
-use appa_runtime::api::RootForkRefusal;
+use appa_runtime::api::{ImportRefusal, RootForkRefusal};
 use appa_runtime_api::RefusalClass;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -153,6 +153,10 @@ pub(crate) fn remedy_refused(message: impl ToString) -> napi::Error {
 
 pub(crate) fn fork_refused(refusal: RootForkRefusal) -> napi::Error {
     failure(Failure::Refused(RefusalClass::Trajectory), refusal)
+}
+
+pub(crate) fn import_refused(refusal: ImportRefusal) -> napi::Error {
+    failure(Failure::Refused(refusal.class), refusal.detail)
 }
 
 /// The host retries: the dispatch that took the operation over answers it.

@@ -1012,7 +1012,6 @@ async function admitRuntimeProof(params: {
           callerId: context.openappaSession?.caller_id,
         }),
         action,
-        arguments: params.args,
         secret: config.openappa.offerSigningSecret,
       })
     : null;
@@ -1066,7 +1065,11 @@ async function admitRuntimeProof(params: {
   }
   return {
     kind: "accepted",
-    call: release.defersReturn ? { ...verified, defersReturn: true } : verified,
+    call: {
+      ...verified,
+      ...(release.defersReturn ? { defersReturn: true as const } : {}),
+      ...(release.noReturn ? { noReturn: true as const } : {}),
+    },
   };
 }
 

@@ -86,25 +86,37 @@ crate-type = ["cdylib"]
 # from what the view crossed (#1066), and each pinned member list stored once
 # per family, with a family's steps queued before they take a pool connection
 # (#1067); then v0.49.0, a structural analysis of a policy change (#1068);
-# then, on the release/1.5 backport line, a sanitizer whose `from` nothing can
-# answer left off the remedy menu without emptying it (#1085), a recipient check
-# over an audience level nothing answers failed as a gap instead of an
-# unrecorded integrity denial (#1099), the floor a parent should declare named
-# when its child is below it (#1093), return routes checked before subagent
-# schemas compile (#1114), and the source of a call's missing fact named and
-# recorded, with a `saturated` no-answer class (#1095), and a family's stored
-# log read without deciding its recorded batches again, an approval affecting a
-# release only if that release spends it (#1125), and the archestra battery
-# ruling the statistics and usage report tools (#1124); then the Google
-# Workspace multi-user target and host-approved principal header (#1139).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c" }
+# then a spawn's return declared as no return, ahead or by its host, and
+# shorter block feedback and remedy replies (#1070), and a warning for a
+# `delta` audience of `public` (#1076), and parallel single spawns released
+# once their children present their bindings (#1086); then an embedded peer
+# message admitted by its id alone (#1089), context imports (#1090), deferred fan-out
+# returns (#1092), and the floor a parent should declare (#1093); then a yell's
+# subject session (#1091), and a missing fact that names its source, with a
+# `saturated` no-answer class (#1095); then a narrowing within a declared floor
+# accepted at the block (#1094), batched tool-call proposals (#1096),
+# committed-step labels and a byte budget for cached logs and folded views (#1097),
+# unanswerable audience recipient checks reported as gaps (#1099), and
+# body-detached PostgreSQL view checkpoints (#1101), and rules for reading
+# and posting in an agent's own channels (#1098).
+# The annotator applies deployer instructions before worked examples (#1113).
+# Replay keeps recorded decisions instead of deciding them again (#1125).
+# A recipient check reads both sides and an unconfigured audience argument is
+# unroutable (#1127); the replacement menu judges a declaration where the
+# decision lands (#1126).
+# Rules for the workload identity provider and federated credential tools
+# (#1137), with refusal feedback that names missing SafeBash declarations
+# (#1135), declared loopback and private hosts reached through the sandbox
+# proxy (#1129), and the call and its approval reason shown first (#1130).
+# The Google Workspace multi-user target and host-approved principal header.
+appa-runtime ={ package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f37427fc44430242fcaabc87baa89b96c3a3b241", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f37427fc44430242fcaabc87baa89b96c3a3b241" }
 # The composed policy as the engine reads it, from which the host's approvers are
 # computed (`src/fragments.rs`).
-appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c" }
-appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c" }
+appa-engine = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f37427fc44430242fcaabc87baa89b96c3a3b241" }
+appa-policy = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f37427fc44430242fcaabc87baa89b96c3a3b241" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f37427fc44430242fcaabc87baa89b96c3a3b241", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "f37427fc44430242fcaabc87baa89b96c3a3b241" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

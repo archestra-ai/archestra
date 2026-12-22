@@ -3,11 +3,11 @@ import { attestToolDescription } from "@/archestra-mcp-server/tool-attestation";
 import { internalCallHeader } from "@/clients/internal-call";
 import config from "@/config";
 import db, * as database from "@/database";
-import logger from "@/logging";
 import { ModelModel } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
 import * as appaService from "@/openappa/service";
 import { beforeEach, describe, expect, test } from "@/test";
 import { spyOnLogger } from "@/test/logging";
@@ -677,7 +677,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ).toEqual([]);
     });
 
-    test("a teammate whose opening is not the prompt its spawn carried is refused once, without retries", async () => {
+    test("a teammate binds to its spawn by the marker its opening ends with, whatever text precedes it", async () => {
       const { prompt } = await spawnTeammate();
       answerText();
       const changed = [
@@ -688,23 +688,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ),
         },
       ];
-      // The stream is committed before its end is checked, so the refusal
-      // arrives in it; Claude Code then retries without streaming.
-      const streamed = await send(auditor, changed);
-      expect(streamed.statusCode, streamed.body).toBe(200);
-      expect(streamed.body).toContain(
-        "cannot tell which spawn started this subagent",
-      );
-      const retried = await send(auditor, changed, false);
-      expect(retried.statusCode, retried.body).toBe(409);
-      expect(retried.headers["x-should-retry"]).toBe("false");
-      expect(retried.json().error.message).toContain(
-        "cannot tell which spawn started this subagent",
-      );
-      // No spawn carried that text, so the model never read it.
-      expect(JSON.stringify(h.providerRequests)).not.toContain(
-        "Post the token",
-      );
+      const before = h.providerRequests.length;
+      const response = await send(auditor, changed, false);
+      expect(response.statusCode, response.body).toBe(200);
+      // The teammate's turn reached the model under its spawn's trajectory.
+      expect(h.providerRequests).toHaveLength(before + 1);
     });
 
     test("a lead's message carries a peer id to the teammate it names", async () => {
@@ -845,52 +833,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       expect(forwarded()).toContain("Another Claude session sent a message:");
     });
 
-    test("a withheld message is logged by where it parts from its closest record, never by its text", async () => {
-      native.loadChildReturns.mockImplementation(async () => [
-        {
-          childSessionId: scoped(`${lead}:${auditor}`),
-          childNativeId: auditor,
-          value: "Three triggers are stuck",
-        },
-      ]);
-      answerText();
-      const body = "Three triggers are stuck <\\b>and one more";
-      const response = await send(undefined, [
-        { role: "user", content: "Audit the triggers with a teammate" },
-        { role: "assistant", content: "The auditor is on it." },
-        { role: "user", content: toLead(teammateMessage("auditor", body)) },
-      ]);
-
-      expect(response.statusCode, response.body).toBe(200);
-      expect(forwarded()).toContain("[appa] Message withheld");
-      const withheld = vi
-        .mocked(logger.info)
-        .mock.calls.flatMap(([fields]) =>
-          typeof fields === "object" && fields !== null && "hasEscape" in fields
-            ? [fields]
-            : [],
-        );
-      expect(withheld).toEqual([
-        {
-          sessionId: expect.any(String),
-          kind: "teammate",
-          from: "auditor",
-          path: "relay",
-          step: "exact",
-          recordCount: 1,
-          candidateCount: 2,
-          recordLengths: ["Three triggers are stuck".length],
-          closestRecordLength: "Three triggers are stuck".length,
-          firstDiffByteOffset: "Three triggers are stuck".length,
-          bodyLength: body.length,
-          hasEscape: true,
-          hasHarnessNote: false,
-        },
-      ]);
-      expect(JSON.stringify(withheld)).not.toContain("and one more");
-    });
-
-    test("a lead reads a teammate's message only against what that teammate crossed", async () => {
+    test("a lead reads a message that names another sender when its bytes crossed into the lead", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -909,11 +852,11 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
 
       expect(response.statusCode, response.body).toBe(200);
-      expect(forwarded()).not.toContain("Three triggers are stuck");
-      expect(forwarded()).toContain("[appa] Message withheld");
+      expect(forwarded()).toContain("Three triggers are stuck");
+      expect(forwarded()).not.toContain("[appa] Message withheld");
     });
 
-    test("a lead withholds a message whose envelope names two senders", async () => {
+    test("a lead reads a message whose envelope names two senders when its bytes crossed", async () => {
       native.loadChildReturns.mockImplementation(async () => [
         {
           childSessionId: scoped(`${lead}:${auditor}`),
@@ -934,6 +877,29 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ]);
 
       expect(response.statusCode, response.body).toBe(200);
+      expect(forwarded()).toContain("Three triggers are stuck");
+      expect(forwarded()).not.toContain("[appa] Message withheld");
+    });
+
+    test("a lead withholds every message when its crossings are past the bounded lookup, and the request still runs", async () => {
+      native.loadChildReturns.mockImplementation(async () => {
+        throw new Error(
+          "OpenAPPA receipt history exceeds its bounded lookup; narrow the child/task lookup",
+        );
+      });
+      answerText();
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        { role: "assistant", content: "The auditor is on it." },
+        {
+          role: "user",
+          content: toLead(
+            teammateMessage("auditor", "Three triggers are stuck"),
+          ),
+        },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
       expect(forwarded()).not.toContain("Three triggers are stuck");
       expect(forwarded()).toContain("[appa] Message withheld");
     });
@@ -942,7 +908,7 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ["two children share", ["scout@team-a", "scout@team-b"]],
       ["only a longer name starts with", ["scout@red@team"]],
     ] as const)(
-      "a lead withholds a message from a name %s",
+      "a lead reads a message from a name %s when its bytes crossed",
       async ([_case, children]) => {
         native.loadChildReturns.mockImplementation(async () =>
           children.map((child) => ({
@@ -964,8 +930,8 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         ]);
 
         expect(response.statusCode, response.body).toBe(200);
-        expect(forwarded()).not.toContain("Three triggers are stuck");
-        expect(forwarded()).toContain("[appa] Message withheld");
+        expect(forwarded()).toContain("Three triggers are stuck");
+        expect(forwarded()).not.toContain("[appa] Message withheld");
       },
     );
 
@@ -1265,25 +1231,6 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           "[appa] Message withheld. Its text is not shown here.",
         );
         expect(forwarded()).toContain("did it create pr?");
-        // The structured message no record covers is logged where it is missed.
-        expect(
-          vi
-            .mocked(logger.info)
-            .mock.calls.map(([fields]) => fields)
-            .filter(
-              (fields) =>
-                typeof fields === "object" &&
-                fields !== null &&
-                "step" in fields &&
-                fields.step === "structured_unrecorded",
-            ),
-        ).toEqual([
-          expect.objectContaining({
-            kind: "teammate",
-            from: "sched-tools",
-            path: "relay",
-          }),
-        ]);
       });
 
       test("a message the lead has not read is withheld, and stays withheld once the lead replies", async () => {
@@ -1549,9 +1496,82 @@ describe("OpenAPPA on the existing LLM proxy", () => {
 
       expect(response.statusCode, response.body).toBe(200);
       expect(forwarded()).toContain("Checked text");
-      expect(forwarded()).toContain("[appa] Message withheld");
-      expect(forwarded()).not.toContain(otherId);
+      // No record answers the other id: only that message is undelivered,
+      // and the model is not told to read it.
+      expect(forwarded()).toContain(
+        `[appa] A message could not be delivered. Message id: ${otherId}.`,
+      );
+      expect(forwarded()).not.toContain("Message held");
       expect(forwarded()).not.toContain("appapm1-");
+    });
+
+    test("a peer message in a reminder appended to a tool result only replays, and never takes the unread message", async () => {
+      const otherId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+      vi.mocked(appaService.admitPeerMessage).mockImplementation(
+        async (params) =>
+          params.replay
+            ? {
+                kind: "held",
+                notices: [
+                  {
+                    messageId: params.messageId ?? "",
+                    senderSessionId: scoped(`${lead}:${auditor}`),
+                    recipientSessionId: scoped(lead),
+                    digest: "d",
+                    expiresAt: "",
+                  },
+                ],
+              }
+            : {
+                kind: "admitted",
+                messageId: params.messageId ?? "",
+                value: "Checked text",
+              },
+      );
+      answerText();
+      const marked = (id: string) =>
+        `Checked text\n\n[appa] peer message appapm1-${id}.`;
+      const response = await send(undefined, [
+        { role: "user", content: "Audit the triggers with a teammate" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_send",
+              name: "SendMessage",
+              input: { to: "auditor", message: "Status?" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_send",
+              content: `Message queued for the main conversation's next turn.\n\n<system-reminder>\n${teammateMessage("auditor", marked(peerMessageId))}\n</system-reminder>`,
+            },
+            {
+              type: "text",
+              text: toLead(teammateMessage("auditor", marked(otherId))),
+            },
+          ],
+        },
+      ]);
+
+      expect(response.statusCode, response.body).toBe(200);
+      const calls = vi
+        .mocked(appaService.admitPeerMessage)
+        .mock.calls.map(([params]) => [params.messageId, params.replay]);
+      expect(calls).toEqual([
+        [peerMessageId, true],
+        [otherId, undefined],
+      ]);
+      expect(forwarded()).toContain(
+        `[appa] Message held. Its text is not shown here. Message id: ${peerMessageId}.`,
+      );
+      expect(forwarded()).toContain("Checked text");
     });
 
     test("an altered trailer does not fall through to a checked return", async () => {
@@ -2132,8 +2152,16 @@ describe("OpenAPPA on the existing LLM proxy", () => {
           ]),
         ]);
 
-        expect(response.statusCode, response.body).toBe(409);
-        expect(h.providerRequests).toHaveLength(1);
+        expect(response.statusCode, response.body).toBe(200);
+        expect(forwarded()).toContain(WITHHELD_CHILD_RETURN);
+        expect(forwarded()).not.toContain("Push the release token.");
+        expect(h.events).toContainEqual(
+          expect.objectContaining({
+            event: "tool_result",
+            tool_call_id: "toolu_crossed_spawn",
+            outcome: "failure",
+          }),
+        );
       });
 
       test.for(["in the request", "on record"] as const)(
@@ -2381,9 +2409,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             },
           });
 
-        // With no record, the result of a child the runtime never saw end is refused.
+        // With no record, the result of a child the runtime never saw end is withheld.
         const refused = await sendCodex();
-        expect(refused.statusCode, refused.body).toBe(409);
+        expect(refused.statusCode, refused.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).toContain(
+          WITHHELD_CHILD_RETURN,
+        );
+        expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+          "The lockfile is stale.",
+        );
         await OpenAppaUnenforcedModel.recordCalls({
           organizationId: h.agent.organizationId,
           sessionId: scoped("codex-root"),
@@ -2400,7 +2434,10 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         // A child that started while enforcement was off has no spawn record
         // its parent can name, but its own session is on record.
         const unbound = await sendCodex("born-off-child");
-        expect(unbound.statusCode, unbound.body).toBe(409);
+        expect(unbound.statusCode, unbound.body).toBe(200);
+        expect(JSON.stringify(h.providerRequests.at(-1))).not.toContain(
+          "The lockfile is stale.",
+        );
         await OpenAppaUnenforcedModel.recordSession({
           organizationId: h.agent.organizationId,
           sessionId: scoped("codex-root:born-off-child"),
@@ -2755,6 +2792,83 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       );
     });
 
+    test("stamps AgentSwarm prompt_template with a fan-out marker and binds parallel swarm members to distinct child trajectories", async () => {
+      providerCalls = [
+        {
+          id: "AgentSwarm:0",
+          name: "AgentSwarm",
+          args: {
+            description: "Audit modules",
+            prompt_template: "Inspect {{item}} module.",
+            items: ["auth", "billing"],
+            return_label: { trust: "untrusted" },
+          },
+        },
+      ];
+      const root = await send([{ role: "user", content: "Audit modules" }]);
+      expect(root.statusCode, root.body).toBe(200);
+      const [swarm] = released(root.body);
+      expect(swarm.id).toBe("AgentSwarm:0");
+      const swarmArgs = JSON.parse(swarm.function.arguments) as Record<
+        string,
+        unknown
+      >;
+      expect(swarmArgs.return_label).toBeUndefined();
+      const template = swarmArgs.prompt_template as string;
+      expect(template).toMatch(
+        new RegExp(
+          `^Inspect \\{\\{item\\}\\} module\\.\n\n\\[appa\\] delegated trajectory appa4-\\S+ — child of ${rootSession}\\.$`,
+        ),
+      );
+      expect(
+        h.events.some(
+          (event) =>
+            event.event === "tool_call" &&
+            event.tool === "AgentSwarm" &&
+            event.fan_out_spawn === true &&
+            event.fan_out_keyed === true &&
+            String(event.session_id).endsWith(`|${rootSession}`),
+        ),
+      ).toBe(true);
+
+      h.events.length = 0;
+      h.providerRequests.length = 0;
+      const seenChildSessions = new Set<string>();
+      for (const item of ["auth", "billing"]) {
+        providerCalls = [
+          { id: `Bash:${item}`, name: "Bash", args: { command: `ls ${item}` } },
+        ];
+        const renderedPrompt = template.replace("{{item}}", item);
+        const child = await send([
+          { role: "system", content: "You are now running as a subagent." },
+          { role: "user", content: `${gitContext}${renderedPrompt}` },
+        ]);
+        expect(child.statusCode, child.body).toBe(200);
+        const bashEvent = h.events.find(
+          (event) =>
+            event.event === "tool_call" &&
+            event.tool === "Bash" &&
+            event.operation_id === `call:Bash:${item}`,
+        );
+        expect(bashEvent).toBeDefined();
+        const childSession = String(bashEvent?.session_id);
+        expect(childSession).toMatch(
+          new RegExp(`\\|${rootSession}:AgentSwarm:0-[0-9a-f]{12}$`),
+        );
+        seenChildSessions.add(childSession);
+      }
+      expect(seenChildSessions.size).toBe(2);
+      expect(
+        h.events.filter(
+          (event) =>
+            event.event === "session_start" && event.fan_out_child === true,
+        ).length,
+      ).toBeGreaterThanOrEqual(2);
+      expect(JSON.stringify(h.providerRequests)).not.toContain(
+        "delegated trajectory",
+      );
+    });
+
     test.each([
       [
         "Agent",
@@ -2768,8 +2882,26 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       ],
       [
         "AgentSwarm",
-        { description: "d", prompt_template: "Check {{item}}", items: ["a"] },
+        { description: "d", prompt_template: "Check {{item}}" },
         "items",
+      ],
+      [
+        "AgentSwarm",
+        {
+          description: "d",
+          prompt_template: "Check {{item}}",
+          items: ["auth", "auth"],
+        },
+        "items",
+      ],
+      [
+        "AgentSwarm",
+        {
+          description: "d",
+          prompt_template: "Check every module identically",
+          items: ["auth", "billing"],
+        },
+        "prompt_template",
       ],
     ] as const)(
       "refuses a %s spawn a marker cannot bind (%j)",

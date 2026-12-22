@@ -23,7 +23,7 @@ use std::{
 use crate::deployments::HostCredentials;
 
 pub(crate) const ENGINE_VERSION: &str =
-    "666f7c7be0b1dde3d7e869e4a7caa6f475467c7c:archestra-live-v3";
+    "f37427fc44430242fcaabc87baa89b96c3a3b241:archestra-live-v3";
 const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 /// A root policy can be 1 MiB, and composition adds its batteries' contracts to it.
@@ -208,7 +208,10 @@ struct StepResult {
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Why a blocked call was blocked: the reasons its feedback lists under `Why:`.
+    /// Why a blocked call was blocked, as the runtime reports it: the lines its feedback
+    /// lists under `Why:`, or for a block with no remedy, whose feedback lists none, its
+    /// recorded cause rendered as the same lines. Those count literal readers and never
+    /// name them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reasons: Vec<String>,
     /// For a step that could not run, the externals its consults asked without an answer.
@@ -290,7 +293,7 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
         .into_iter()
         .map(|step| {
             let expected = step.check.to_string();
-            let (status, actual, error) = match step.outcome {
+            let (status, actual, error, reasons) = match step.outcome {
                 StepOutcome::Passed { got, taken } | StepOutcome::Observed { got, taken } => {
                     let actual = match taken {
                         Some(kind) => {
@@ -298,12 +301,17 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
                         }
                         None => got.to_string(),
                     };
-                    (Status::Passed, Some(actual), None)
+                    (Status::Passed, Some(actual), None, Vec::new())
                 }
-                StepOutcome::Mismatch { got, feedback, .. } => {
-                    (Status::Failed, Some(got.to_string()), feedback)
+                StepOutcome::Mismatch {
+                    got,
+                    feedback,
+                    reasons,
+                    ..
+                } => (Status::Failed, Some(got.to_string()), feedback, reasons),
+                StepOutcome::CannotRun(detail) => {
+                    (Status::CannotRun, None, Some(detail), Vec::new())
                 }
-                StepOutcome::CannotRun(detail) => (Status::CannotRun, None, Some(detail)),
             };
             StepResult {
                 line: step.line,
@@ -311,7 +319,7 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
                 expected,
                 actual,
                 status,
-                reasons: error.as_deref().map(block_reasons).unwrap_or_default(),
+                reasons,
                 error,
                 unanswered: step
                     .unanswered
@@ -332,19 +340,6 @@ fn result(trace: &Trace, report: TraceReport) -> FileResult {
         steps,
         duration_ms: 0,
     }
-}
-
-/// The reasons a block's feedback lists under its `Why:` heading, one per `  - ` bullet.
-/// The rest of the feedback (the remedies and advice) speaks to the model, not to
-/// someone reading a validation result.
-fn block_reasons(feedback: &str) -> Vec<String> {
-    feedback
-        .lines()
-        .skip_while(|line| *line != "Why:")
-        .skip(1)
-        .map_while(|line| line.strip_prefix("  - "))
-        .map(str::to_string)
-        .collect()
 }
 
 /// Replay `request`, telling `progress` as each file starts and finishes.
@@ -545,7 +540,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_blocked_mismatch_lists_why_the_call_was_blocked() {
+    async fn a_blocked_mismatch_with_a_remedy_lists_why_the_call_was_blocked() {
+        let policy = format!(
+            "{POLICY}\n[[policy.authority]]\nname = 'hitl'\n\n[policy.authority.permits]\ntrust_below = 'trusted'\n\n[externals.authorities.hitl]\nbuiltin = 'hitl'\n"
+        );
+        let response = run(request(
+            &policy,
+            &[(
+                "blocked.appa",
+                "mcp/files/read {}\nexpect allow\nmcp/mail/send {}\nexpect deny",
+            )],
+        ))
+        .await;
+        let step = &response.files[0].steps[1];
+        assert_eq!(step.status, Status::Failed);
+        assert_eq!(step.actual.as_deref(), Some("authority hitl"));
+        assert_eq!(
+            step.reasons,
+            ["trust is suspicious, below the required floor trusted"]
+        );
+    }
+
+    /// A block with no remedy gives the agent no reasons; the report lists them from the
+    /// recorded cause, and `error` stays exactly the agent's text.
+    #[tokio::test]
+    async fn a_blocked_mismatch_with_no_remedy_lists_the_reasons_of_its_recorded_cause() {
         let response = run(request(
             POLICY,
             &[(
@@ -557,26 +576,11 @@ mod tests {
         let step = &response.files[0].steps[1];
         assert_eq!(step.status, Status::Failed);
         assert_eq!(step.actual.as_deref(), Some("deny"));
-        assert!(
-            step.error
-                .as_deref()
-                .is_some_and(|text| text.contains("Why:"))
-        );
-        assert_eq!(step.reasons.len(), 1, "{:?}", step.reasons);
-        assert!(step.reasons[0].contains("trusted"), "{:?}", step.reasons);
-    }
-
-    #[test]
-    fn block_reasons_reads_only_the_why_bullets() {
-        let feedback = "[appa] Blocked: mail__send cannot run yet.\n\nWhy:\n  - trust is suspicious, below the required floor trusted\n  - readers are outside the audience\n\nContinue:\n  - Submit for approval:";
+        assert!(step.error.is_some());
         assert_eq!(
-            block_reasons(feedback),
-            [
-                "trust is suspicious, below the required floor trusted",
-                "readers are outside the audience"
-            ]
+            step.reasons,
+            ["trust is suspicious, below the required floor trusted"]
         );
-        assert!(block_reasons("Blocked by the session start").is_empty());
     }
 
     #[tokio::test]

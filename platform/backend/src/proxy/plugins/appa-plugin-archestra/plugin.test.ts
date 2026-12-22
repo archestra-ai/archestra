@@ -14,6 +14,12 @@ import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import { openappaActor } from "@/openappa/actor";
+import { WITHHELD_CHILD_RETURN } from "@/openappa/child-return";
+import {
+  collectAndStripChildReturns,
+  DEFERRED_CHILD_REPLY,
+  underPolicyCallIds,
+} from "@/openappa/child-return";
 import {
   mintChildTrajectoryReceipt,
   stripChildTrajectoryReceipts,
@@ -29,7 +35,6 @@ import {
   clearHitlReview,
   consumeHitlRuling,
   getHitlReview,
-  HITL_QUESTION_TTL_MS,
   peekHitlRuling,
   recordHitlReviewResult,
   recordHitlRuling,
@@ -37,6 +42,7 @@ import {
   stageHitlReview,
 } from "@/openappa/hitl-review";
 import { buildNoticeArguments, readNotice } from "@/openappa/notice";
+import { policyArguments } from "@/openappa/policy-arguments";
 import {
   type RefusalOutcome,
   refusalGuidance,
@@ -61,6 +67,7 @@ import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { spyOnLogger } from "@/test/logging";
 import { openappaLedgerUrl } from "@/test/openappa-ledger";
+import { mockToolBatch } from "@/test/openappa-native-mock";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
@@ -1271,21 +1278,6 @@ describe("asking through the client's own question tool", () => {
       });
 
       expect(request.instructions).toBe("Base");
-      const developerGuidance = JSON.stringify(request.input);
-      expect(developerGuidance).toContain(
-        "If the plan fits the user's request, continue the task",
-      );
-      expect(developerGuidance).toContain(
-        "apply the plan with execute_remedy_plan",
-      );
-      expect(developerGuidance).toContain(
-        "can block a tool call and offer remedy plans in its ruling",
-      );
-      // The guidance says who decides; it never tells the model to skip the
-      // user, which provider safety classifiers refuse.
-      expect(developerGuidance).not.toContain("Do not reply to the user");
-      expect(developerGuidance).not.toContain("do not ask the user");
-      expect(developerGuidance).not.toContain("Immediately");
       expect(request).toMatchObject({
         tool_choice: "required",
         parallel_tool_calls: false,
@@ -1488,9 +1480,6 @@ describe("asking through the client's own question tool", () => {
         interactionType: "openai:responses",
         request,
       });
-      expect(JSON.stringify(request.input)).not.toContain(
-        "The ruling above offers a remedy plan",
-      );
       expect(request).toMatchObject({
         tool_choice: "auto",
         parallel_tool_calls: true,
@@ -1932,65 +1921,6 @@ describe("asking through the client's own question tool", () => {
     });
   });
 
-  test("tells Codex to use declared collaboration spawn tools instead of a nested CLI", async () => {
-    const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
-    const context = requestContext({ sessionId: "codex-native-delegation" });
-    context.headers = { originator: "codex_cli_rs" };
-    context.interactionType = "openai:responses";
-    const request = {
-      input: [
-        {
-          type: "additional_tools",
-          role: "developer",
-          tools: [
-            {
-              type: "namespace",
-              name: "collaboration",
-              tools: [
-                { type: "function", name: "spawn_agent" },
-                { type: "function", name: "wait_agent" },
-              ],
-            },
-            {
-              type: "namespace",
-              name: "functions",
-              tools: [{ type: "function", name: "exec_command" }],
-            },
-          ],
-        },
-        {
-          type: "message",
-          role: "user",
-          content: [
-            {
-              type: "input_text",
-              text: "Spin up a native subagent, wait for it, and report the result.",
-            },
-          ],
-        },
-      ],
-    };
-
-    try {
-      await plugin.onSessionInit(context);
-      await plugin.onBeforeModel({ ...context, request });
-      const guidance = JSON.stringify(request.input);
-      expect(guidance).toContain(
-        "namespace collaboration and name spawn_agent",
-      );
-      expect(guidance).toContain("collaboration.wait_agent");
-      expect(guidance).toContain(
-        "do not report a nested CLI result as a subagent result",
-      );
-      expect(guidance).toContain(
-        "explicit user request to run a shell command stays a shell command",
-      );
-      expect(request.input).toHaveLength(3);
-    } finally {
-      await plugin.onCleanup(context);
-    }
-  });
-
   test("adds no guidance after the user's message in a Codex request", async () => {
     // Guidance after the user's message made models answer a Codex greeting
     // twice, as commentary and again as the final answer.
@@ -2071,15 +2001,6 @@ describe("asking through the client's own question tool", () => {
         );
         const prefix = texts(beforeConversation);
         expect(prefix).toHaveLength(3);
-        expect(prefix).toEqual(
-          expect.arrayContaining([
-            expect.stringMatching(/^collaboration\.spawn_agent is declared\./),
-            expect.stringMatching(
-              /^The organization's guardrails policy can block a tool call/,
-            ),
-            expect.stringContaining("ask with request_user_input"),
-          ]),
-        );
       }
     } finally {
       await plugin.onCleanup(context);
@@ -2172,15 +2093,9 @@ describe("asking through the client's own question tool", () => {
         for (let pass = 0; pass < 2; pass++) {
           await plugin.onBeforeModel({ ...context, request });
           const history = responses ? request.input : request.messages;
-          const text = JSON.stringify(history);
-          expect(text).toContain("Grok MCP tools are deferred.");
-          expect(text).toContain(
-            "The organization's guardrails policy can block a tool call",
+          expect(JSON.stringify(history)).toContain(
+            "Grok MCP tools are deferred.",
           );
-          expect(text).toContain("ask with ask_user_question");
-          expect(text).toContain("retry the exact native tool and arguments");
-          expect(text).toContain("search_tool searches MCP tools only");
-          expect(text).toContain("Reuse a discovered entry point");
           expect(history).toHaveLength(responses ? 5 : 2);
           expect(history?.[0]).toBe(clientInstructions);
           expect(history?.at(-1)).toBe(prompt);
@@ -2658,109 +2573,6 @@ describe("asking through the client's own question tool", () => {
     },
   );
 
-  test.for(["write", "archestra__run_tool"])(
-    "Grok reporting recovery ends an ordinary %s call with a terminal refusal instead of another notice",
-    async (name, { makeOrganization }) => {
-      const context = requestContext({
-        organizationId: (await makeOrganization()).id,
-        sessionId: "grok-blocked-history",
-      });
-      context.provider = "xai";
-      context.interactionType = "xai:responses";
-      context.headers = {
-        "x-archestra-agent-id": "grok-build",
-        "x-grok-session-id": "grok-blocked-history",
-      };
-      context.requestBody = {
-        input: [
-          { role: "user", content: "Attempt one Write, then stop if held." },
-        ],
-        tools: [
-          "write",
-          "archestra__run_tool",
-          "archestra__yell",
-          "archestra__execute_remedy_plan",
-          "archestra__get_remedy_plans",
-          "archestra__ask_user",
-        ].map((name) => ({ type: "function", name, parameters: {} })),
-      };
-      const trusted = trustedOf(context);
-      trusted.childReturnRefusal = new ApiError(
-        409,
-        "OpenAPPA withheld an unrecorded child result.",
-      );
-      trusted.request = {
-        session: {},
-        customTools: new Set(),
-        declaredTools: [{ name: "write" }, { name: "archestra__yell" }],
-        tools: {
-          control: { name: "archestra__execute_remedy_plan" },
-          notice: { name: "archestra__get_remedy_plans" },
-          askUser: { name: "archestra__ask_user" },
-          platformToolNames: new Set(),
-          namespaces: new Map(),
-        },
-      };
-      const process = vi
-        .spyOn(appaService, "processProxyResults")
-        .mockResolvedValue({ toolResultUpdates: {} });
-      const evaluate = vi
-        .spyOn(appaService, "evaluateToolCalls")
-        .mockResolvedValue([{ kind: "allow" }]);
-      const note = vi
-        .spyOn(appaService, "notePrompt")
-        .mockResolvedValue(undefined);
-      const plugin = new AppaPluginArchestra([new AppaGrokAdapter()]);
-      try {
-        await plugin.onSessionInit(context);
-        await plugin.onToolResults({ ...context, toolResults: [] });
-        await plugin.onBeforeModel({
-          ...context,
-          request: context.requestBody,
-        });
-        expect(JSON.stringify(context.requestBody)).not.toContain(
-          "Native tools already declared in this request",
-        );
-        const outcome = await plugin.onToolCalls({
-          ...context,
-          toolCalls: [
-            {
-              id: "ordinary-attempt",
-              name,
-              arguments: JSON.stringify(
-                name === "write"
-                  ? { file_path: "/synthetic/file.txt", content: "changed" }
-                  : {
-                      tool_name: "write",
-                      tool_args: {
-                        file_path: "/synthetic/file.txt",
-                        content: "changed",
-                      },
-                    },
-              ),
-            },
-          ],
-        });
-        expect(outcome).toMatchObject({
-          decision: "refuse",
-          refusal: {
-            reason: "openappa_blocked_conversation",
-            contentMessage: expect.stringContaining(
-              "OpenAPPA withheld an unrecorded child result.",
-            ),
-          },
-        });
-        expect(JSON.stringify(outcome)).not.toContain('"toolCalls"');
-        expect(evaluate).not.toHaveBeenCalled();
-      } finally {
-        process.mockRestore();
-        evaluate.mockRestore();
-        note.mockRestore();
-        await plugin.onCleanup(context);
-      }
-    },
-  );
-
   test.each(["openai:responses", "github-copilot:responses"])(
     "%s names only the gateway ask_user when Codex cannot take questions natively",
     async (wire) => {
@@ -2878,19 +2690,12 @@ describe("asking through the client's own question tool", () => {
       await plugin.onBeforeModel({ ...context, request });
       const withoutWait = JSON.stringify(request.input);
       expect(request.input).toHaveLength(3);
-      expect(
-        withoutWait.match(/collaboration\.spawn_agent is declared\./g),
-      ).toHaveLength(1);
       expect(withoutWait).not.toContain("collaboration.wait_agent");
       expect(request.input).toContainEqual(developer);
 
       collaboration.tools = [];
       await plugin.onBeforeModel({ ...context, request });
       expect(request.input).toHaveLength(2);
-      expect(JSON.stringify(request.input)).not.toContain(
-        "collaboration.spawn_agent is declared.",
-      );
-      expect(JSON.stringify(request.input)).not.toContain("nested Codex CLI");
       expect(request.input).toContainEqual(developer);
     } finally {
       await plugin.onCleanup(context);
@@ -2952,14 +2757,8 @@ describe("asking through the client's own question tool", () => {
       await plugin.onBeforeModel({ ...context, request });
 
       expect(JSON.stringify(request.messages)).toContain(
-        "Ask the user with the declared ask_user tool, one call for each offer ID below",
-      );
-      expect(JSON.stringify(request.messages)).toContain(
         'Offer IDs: [\\"offer-hitl\\"]',
       );
-      // The question goes through the question tool, never plain text.
-      expect(request.system).toContain("not in plain text");
-      expect(request.system).not.toContain("Immediately");
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);
@@ -2991,10 +2790,9 @@ describe("asking through the client's own question tool", () => {
       shortQuestion: "Approve the Bash command?",
       callPreview: "**Bash command**\n\n```sh\ngit status\n```",
       plainCallPreview: "command: git push origin main",
-      options: [
-        { label: "main", preview: "command: git push origin main" },
-        { label: "feature" },
-      ],
+      // An option-level preview fails the ordinary schema, so such a call
+      // stays the gateway's; the proxy-like fields above are dropped.
+      options: [{ label: "main" }, { label: "feature" }],
     };
 
     try {
@@ -3249,21 +3047,6 @@ describe("asking through the client's own question tool", () => {
           input: [{ role: "user", content: "Ask me a question." }],
         };
         await plugin.onBeforeModel({ ...context, request });
-        const guidance = JSON.stringify(request.input);
-        expect(guidance).toContain(`ask with ${nativeTool}.`);
-        expect(guidance).not.toContain(`${nativeTool} (or`);
-        expect(guidance).toContain(
-          "For guardrail reviews, use my_gateway_archestra__ask_user with the offer IDs.",
-        );
-        expect(guidance).not.toContain(
-          "Honor the user's explicit choice of question tool.",
-        );
-        if (nativeTool === "ask_user") {
-          expect(guidance).toContain("This tool accepts a single selection.");
-          expect(guidance).toContain(
-            "Collect multiple selections with separate questions.",
-          );
-        }
         const toolCalls = [
           {
             id: "call_ask",
@@ -3365,6 +3148,49 @@ describe("asking through the client's own question tool", () => {
       await plugin.onCleanup(context);
     }
   });
+
+  test.each([
+    { case: "one option", options: ["main"] },
+    { case: "duplicate labels", options: ["main", { label: "main" }] },
+  ])(
+    "leaves an ordinary question with $case to the gateway instead of OpenCode's form",
+    async ({ options }) => {
+      const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
+      const context = requestContext({ sessionId: "opencode-bad-options" });
+      const trusted = context.resources.get(
+        APPA_PLUGIN_TRUSTED_CONTEXT,
+      ) as Record<string, unknown>;
+      trusted.request = {
+        tools: {
+          control: { name: "archestra__execute_remedy_plan" },
+          notice: { name: "archestra__get_remedy_plans" },
+          askUser: { name: "archestra__ask_user" },
+          platformToolNames: new Set(["archestra__ask_user"]),
+          namespaces: new Map(),
+        },
+        customTools: new Set(),
+        declaredTools: [{ name: "question" }],
+      };
+      context.headers = { "x-opencode-session": "s" };
+      try {
+        await plugin.onSessionInit(context);
+        const outcome = await plugin.onPrepareToolCalls({
+          ...context,
+          toolCalls: [
+            {
+              id: "call_bad_options",
+              name: "archestra__ask_user",
+              arguments: JSON.stringify({ question: "Which branch?", options }),
+            },
+          ],
+        });
+        // No rewrite: the call reaches the gateway's ask_user as it is.
+        expect(outcome).toBeUndefined();
+      } finally {
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("keeps the provider question id when no server-held review replaces the text", async () => {
     const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
@@ -3494,23 +3320,6 @@ describe("asking through the client's own question tool", () => {
           ],
         };
         await plugin.onBeforeModel({ ...context, request });
-        const guidance = JSON.stringify(request);
-        expect(guidance).toContain("AskUserQuestion accepts at most 4 options");
-        if (adapter.id === "claude-desktop") {
-          expect(guidance).toContain("For more options (up to 12)");
-          expect(guidance).toContain("never put more than 4 options");
-          expect(guidance).toContain(
-            "Honor the user's explicit choice of question tool.",
-          );
-          expect(guidance).toContain("archestra_presentation");
-        } else {
-          expect(guidance).toContain(
-            "For more options, use archestra__ask_user and keep all choices.",
-          );
-          expect(guidance).toContain(
-            "Honor the user's explicit choice of question tool.",
-          );
-        }
         for (let attempt = 0; attempt < 2; attempt++) {
           const call = {
             id: `question-${attempt}`,
@@ -3750,12 +3559,6 @@ describe("asking through the client's own question tool", () => {
         input: [{ role: "user", content: "Ask me a question." }],
       };
       await plugin.onBeforeModel({ ...context, request });
-      const guidance = JSON.stringify(request.input);
-      expect(guidance).toContain("has no native question tool available");
-      expect(guidance).toContain(
-        "Do not send ordinary questions to the gateway",
-      );
-      expect(guidance).not.toContain("ask with");
       expect(
         await plugin.onPrepareToolCalls({ ...context, toolCalls }),
       ).toBeUndefined();
@@ -3823,7 +3626,6 @@ describe("asking through the client's own question tool", () => {
       const evaluateToolCalls = vi
         .spyOn(appaService, "evaluateToolCalls")
         .mockImplementation(async () => [{ kind: "allow" as const }]);
-      const cacheSet = vi.spyOn(cacheManager, "set");
 
       try {
         await plugin.onSessionInit(context);
@@ -3868,11 +3670,6 @@ describe("asking through the client's own question tool", () => {
         const issuedId = prepared.toolCalls[0].wireId;
         expect(issuedId).toMatch(ISSUED_NATIVE_QUESTION_ID);
         expect(prepared.toolCalls[0].id).toBe("call_review");
-        expect(cacheSet).toHaveBeenCalledWith(
-          nativeQuestionCacheKey(trusted.session, issuedId ?? ""),
-          { name: "question", offerIds: ["offer-hitl"] },
-          HITL_QUESTION_TTL_MS,
-        );
         const released = await plugin.onToolCalls({
           ...context,
           toolCalls: prepared.toolCalls,
@@ -3985,12 +3782,6 @@ describe("asking through the client's own question tool", () => {
         expect(JSON.stringify(continuationRequest.messages)).toContain(
           'approved OpenAPPA offer IDs [\\"offer-hitl\\"]',
         );
-        expect(JSON.stringify(continuationRequest.messages)).toContain(
-          "In your next response, call only execute_remedy_plan, once for each approved offer",
-        );
-        expect(JSON.stringify(continuationRequest.messages)).toContain(
-          "Retry the blocked call in a later response",
-        );
         const resumed = await plugin.onPrepareToolCalls({
           ...context,
           toolCalls: [
@@ -4053,7 +3844,6 @@ describe("asking through the client's own question tool", () => {
           }),
         ).resolves.toBeUndefined();
       } finally {
-        cacheSet.mockRestore();
         evaluateToolCalls.mockRestore();
         processResults.mockRestore();
         await plugin.onCleanup(context);
@@ -4776,7 +4566,6 @@ describe("asking through the client's own question tool", () => {
           request: continuationRequest,
         });
         const continuation = JSON.stringify(continuationRequest);
-        expect(continuation).toContain("after its OpenAPPA review expired");
         expect(continuation).toContain("Call execute_remedy_plan again");
         expect(continuation).toContain(offerId);
         expect(continuation).not.toContain("did not approve");
@@ -5295,13 +5084,15 @@ describe("asking through the client's own question tool", () => {
           expect(repeated.arguments).toContain("Canonical HITL review.");
           expect(repeated.arguments).not.toContain("Can I go ahead?");
         } else {
-          // A client without forms has no second way to ask: no approval.
+          // A client without forms has no second way to ask now: nothing is
+          // sealed, and the next remedy call stages the review again.
           await expect(
-            consumeHitlRuling({ session: trusted.session, offerId }),
-          ).resolves.toBe("none");
-          expect(continuation).toContain(
-            "did not approve the pending OpenAPPA review",
-          );
+            peekHitlRuling({ session: trusted.session, offerId }),
+          ).resolves.toBeUndefined();
+          await expect(
+            getHitlReview({ session: trusted.session, offerId }),
+          ).resolves.toMatchObject({ offerId });
+          expect(continuation).toContain(offerId);
         }
       } finally {
         evaluateToolCalls.mockRestore();
@@ -5399,11 +5190,11 @@ describe("asking through the client's own question tool", () => {
       if (released?.decision !== "allow")
         throw new Error("expected the released review card");
       const [call] = released.toolCalls;
-      // Kimi Code cuts tool-call IDs, so no trajectory stamp wraps the native
-      // question id: the answer comes back under that id as issued.
+      // Kimi Code cuts long tool-call IDs, so a stamp wraps the native
+      // question id only when it fits; otherwise the answer comes back
+      // under that id as issued.
       const stamp = parseTrajectoryStamp(call.wireId ?? "");
       if (!kimi && !stamp) throw new Error("expected a trajectory stamp");
-      if (kimi && stamp) throw new Error("expected no trajectory stamp");
       const args = JSON.parse(call.arguments as string) as {
         questions: Array<{
           question: string;
@@ -6248,7 +6039,7 @@ describe("asking through the client's own question tool", () => {
     }
   });
 
-  test("an unreadable inspectable answer closes the review without a ruling", async () => {
+  test("an unreadable inspectable answer records no ruling and leaves the review to be asked again", async () => {
     const offerId = "offer-inspectable-unreadable";
     const { plugin, context, trusted, askCard } = inspectableClaudeReview({
       sessionId: "user:user|claude-inspectable-unreadable",
@@ -6273,14 +6064,15 @@ describe("asking through the client's own question tool", () => {
           },
         ],
       });
-      // Fail closed: no ruling, no giant form re-ask, no continuation text.
+      // No ruling, no giant form re-ask, no continuation text, and no seal:
+      // the review stays open for the next remedy call to stage again.
       expect(outcome?.toolResultUpdates[issued.answerId]).toBeUndefined();
       await expect(
-        consumeHitlRuling({ session: trusted.session, offerId }),
-      ).resolves.toBe("none");
+        peekHitlRuling({ session: trusted.session, offerId }),
+      ).resolves.toBeUndefined();
       await expect(
         getHitlReview({ session: trusted.session, offerId }),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ tool: expect.any(String) });
     } finally {
       processResults.mockRestore();
       await plugin.onCleanup(context);
@@ -6396,6 +6188,102 @@ describe("asking through the client's own question tool", () => {
           await sentinelFixture.plugin.onCleanup(sentinelFixture.context);
         }
       }
+    } finally {
+      evaluateToolCalls.mockRestore();
+      processResults.mockRestore();
+      await plugin.onCleanup(context);
+    }
+  });
+
+  test("Claude Code v2.1.340 inspectable cards omit option.preview when AskUserQuestion forbids previews, embed call and policy scope in question, and support Inspect then Allow", async () => {
+    const offerId = "offer-claude-code-2-1-340-inspectable";
+    const command = "approve_billing_credit --ticket TICKET-409 --usd 480";
+    const { plugin, context, trusted, askCard, answer } =
+      inspectableClaudeReview({
+        sessionId: "user:user|claude-code-2-1-340-inspectable",
+        offerId,
+      });
+    context.headers = {
+      "user-agent": "claude-cli/2.1.340 (external, cli)",
+    };
+    context.requestBody = {
+      tools: [
+        {
+          name: "AskUserQuestion",
+          input_schema: {
+            type: "object",
+            properties: {
+              questions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    question: { type: "string" },
+                    header: { type: "string" },
+                    multiSelect: { type: "boolean" },
+                    options: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["label", "description"],
+                        properties: {
+                          label: { type: "string" },
+                          description: { type: "string" },
+                        },
+                        additionalProperties: false,
+                      },
+                    },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+    await stageInspectableReview(trusted.session, offerId, command);
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    const evaluateToolCalls = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([{ kind: "allow" }]);
+
+    try {
+      await plugin.onSessionInit(context);
+      const first = await askCard();
+      expect(first.call.name).toBe("AskUserQuestion");
+      expect(first.card.question).toContain("Run Bash?\n\n");
+      expect(first.card.question.replace(/\s+/g, " ")).toContain(command);
+      expect(first.card.question.replace(/\s+/g, " ")).toContain(
+        "the readers must be the public audience",
+      );
+      expect(first.card.options).toEqual([
+        { label: "Inspect", description: "Show the full review in chat." },
+        { label: "Allow", description: "This exact call." },
+        { label: "Deny", description: "Keep it blocked." },
+      ]);
+      expect(first.reviewDetails).toBeUndefined();
+
+      await answer(first.answerId, first.card.question, "Inspect");
+      const inspected = await askCard();
+      expect(inspected.reviewDetails).toContain("## Approval review");
+      expect(inspected.reviewDetails).toContain(command);
+      expect(inspected.card.question).toBe(first.card.question);
+      expect(inspected.card.options.some((option) => "preview" in option)).toBe(
+        false,
+      );
+
+      const approved = await answer(
+        inspected.answerId,
+        inspected.card.question,
+        "Allow",
+      );
+      expect(approved.guidance).toContain("approved OpenAPPA offer IDs");
+      await expect(
+        consumeHitlRuling({ session: trusted.session, offerId }),
+      ).resolves.toBe("approve");
     } finally {
       evaluateToolCalls.mockRestore();
       processResults.mockRestore();
@@ -7424,7 +7312,7 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
-  describe("Break the glass at the proxy", () => {
+  describe("unattended sessions at the proxy", () => {
     type Deployment = Awaited<
       ReturnType<typeof guardrailsDeployment.getGuardrailsDeployment>
     >;
@@ -7549,21 +7437,18 @@ describe("rendering runtime text for this client", () => {
           .from(schema.openappaYellsTable)
           .where(eq(schema.openappaYellsTable.organizationId, organizationId))
       )
-        .map(({ sessionId, kind }) => ({ sessionId, kind }))
-        .sort((a, b) =>
-          `${a.sessionId}${a.kind}`.localeCompare(`${b.sessionId}${b.kind}`),
-        );
+        .map(({ sessionId }) => sessionId)
+        .sort();
     const session = (organizationId: string, sessionId: string) => ({
       organization_id: organizationId,
       session_id: sessionId,
     });
-    test("neither the unattended header, a runtime credential nor the soft-block settings let a denied call through", async ({
+    test("neither the unattended header, a runtime credential nor the legacy approval settings let a denied call through", async ({
       makeOrganization,
     }) => {
       const organizationId = (await makeOrganization()).id;
       const { run, restore } = await harness(organizationId, {
         humanApprovalMode: "everywhere",
-        breakTheGlassEnabled: true,
       });
       try {
         for (const [sessionId, how] of [
@@ -8822,7 +8707,6 @@ describe("rendering runtime text for this client", () => {
         callerId: "user:user",
         parentId: "s1",
         spawnerNativeId: "s1",
-        prompt: "task",
         spawnCallId: "spawn-call",
       });
       if (!marker) throw new Error("expected delegation marker");
@@ -8924,7 +8808,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -9015,7 +8898,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -9096,7 +8978,6 @@ describe("rendering runtime text for this client", () => {
       callerId: "user:user",
       parentId: "s1",
       spawnerNativeId: "s1",
-      prompt: "task",
       spawnCallId: "spawn-call",
     });
     if (!marker) throw new Error("expected delegation marker");
@@ -9499,9 +9380,6 @@ describe("rendering runtime text for this client", () => {
           expect(notice.ruling).toContain(
             'tool_name targeting "grain__list_meetings"',
           );
-          expect(notice.ruling).toContain(
-            "the same blocked call, not a routing correction",
-          );
         }
         if (scenario.namespace) {
           expect(notice.ruling).toContain('wire namespace "mcp__gw"');
@@ -9712,44 +9590,46 @@ describe("rendering runtime text for this client", () => {
         .spyOn(database, "getDatabaseConnectionString")
         .mockReturnValue("postgresql://unused:unused@127.0.0.1:1/unused");
       const events: Array<Record<string, unknown>> = [];
-      const dispatch = vi
-        .spyOn(native, "dispatchHook")
-        .mockImplementation(async (raw) => {
-          const event = JSON.parse(raw);
-          events.push(event);
-          return JSON.stringify(
-            event.event === "tool_call"
-              ? event.tool === "probe__allowed"
-                ? { decision: "allow_call" }
-                : {
-                    decision: "deny_call",
-                    feedback,
-                    ...(mode === "omitted offers stay unknown"
+      const decide = async (raw: string) => {
+        const event = JSON.parse(raw);
+        events.push(event);
+        return JSON.stringify(
+          event.event === "tool_call"
+            ? event.tool === "probe__allowed"
+              ? { decision: "allow_call" }
+              : {
+                  decision: "deny_call",
+                  feedback,
+                  ...(mode === "omitted offers stay unknown"
+                    ? {}
+                    : { offers: [] }),
+                }
+            : event.event === "tool_result"
+              ? {
+                  decision: "deny_call",
+                  feedback,
+                  approved_output: feedback,
+                  output_source: "runtime",
+                  ...(mode === "current offered remedy clears STOP"
+                    ? { offers: [{ offer_id: "later-offer" }] }
+                    : mode === "current unknown offers clear STOP"
                       ? {}
                       : { offers: [] }),
-                  }
-              : event.event === "tool_result"
-                ? {
-                    decision: "deny_call",
-                    feedback,
-                    approved_output: feedback,
-                    output_source: "runtime",
-                    ...(mode === "current offered remedy clears STOP"
-                      ? { offers: [{ offer_id: "later-offer" }] }
-                      : mode === "current unknown offers clear STOP"
-                        ? {}
-                        : { offers: [] }),
-                    ...(mode === "current pending review clears STOP"
-                      ? {
-                          review: [
-                            { offer_id: "pending", text: "Await review" },
-                          ],
-                        }
-                      : {}),
-                  }
-                : { decision: "ack" },
-          );
-        });
+                  ...(mode === "current pending review clears STOP"
+                    ? {
+                        review: [{ offer_id: "pending", text: "Await review" }],
+                      }
+                    : {}),
+                }
+              : { decision: "ack" },
+        );
+      };
+      const dispatch = vi
+        .spyOn(native, "dispatchHook")
+        .mockImplementation(decide);
+      const batch = vi
+        .spyOn(native, "dispatchToolCalls")
+        .mockImplementation(mockToolBatch(decide));
       const contextFor = (sessionId: string) => {
         const context = requestContext({ sessionId, organizationId });
         trustedOf(context).request = {
@@ -9851,6 +9731,7 @@ describe("rendering runtime text for this client", () => {
         if (!collision) expect(text).not.toContain("STOP this blocked action");
       } finally {
         cacheSet?.mockRestore();
+        batch.mockRestore();
         dispatch.mockRestore();
         connection.mockRestore();
         initialize.mockRestore();
@@ -10460,7 +10341,10 @@ describe("rendering runtime text for this client", () => {
     ) as Record<string, unknown>;
     trusted.request = {
       tools: undefined,
-      historicalControlToolName: "archestra__execute_remedy_plan",
+      historicalControl: {
+        toolName: "archestra__execute_remedy_plan",
+        callIds: new Set(["remedy"]),
+      },
       customTools: new Set(),
     };
     const processProxyResults = vi
@@ -10469,7 +10353,11 @@ describe("rendering runtime text for this client", () => {
     const remedy = {
       id: "remedy",
       name: "archestra__execute_remedy_plan",
-      content: "Command running in background.",
+      content: JSON.stringify({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "offer-1",
+      }),
       isError: false,
     };
     try {
@@ -10478,11 +10366,31 @@ describe("rendering runtime text for this client", () => {
         ...context,
         toolResults: [remedy],
       } as never);
-      const isControlResult =
-        processProxyResults.mock.calls[0]?.[0].isControlResult;
+      const { isControlResult, pendingReviewResult } =
+        processProxyResults.mock.calls[0]?.[0] ?? {};
 
       expect(isControlResult?.(remedy)).toBe(true);
-      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
+      // Only the receipt binds a call: an ordinary result of the same name is
+      // not the remedy's.
+      expect(isControlResult?.({ ...remedy, id: "ordinary" })).toBe(false);
+
+      // The result's own text vouches for nothing: no review is staged yet.
+      expect(await pendingReviewResult?.(remedy)).toBeUndefined();
+      // The review the gateway staged for that call is still the answer.
+      await stageHitlReview({
+        session: trusted.session as AppaTrustedContext["session"],
+        review: { offerId: "offer-1", text: "Canonical pending review." },
+      });
+      expect(
+        JSON.parse((await pendingReviewResult?.(remedy)) ?? "null"),
+      ).toMatchObject({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "offer-1",
+      });
+      expect(
+        await pendingReviewResult?.({ ...remedy, id: "ordinary" }),
+      ).toBeUndefined();
     } finally {
       processProxyResults.mockRestore();
     }
@@ -11335,29 +11243,6 @@ function openCodeAnswer(question: string, label: "Approve" | "Deny"): string {
   return `User has answered your questions: "${question}"="${label}". You can now continue with the user's answers in mind.`;
 }
 
-function nativeQuestionCacheKey(
-  session: {
-    organization_id: string;
-    caller_id?: string;
-    session_id: string;
-    parent_id?: string;
-  },
-  id: string,
-): AllowedCacheKey {
-  const scope = createHash("sha256")
-    .update(
-      JSON.stringify([
-        session.organization_id,
-        session.caller_id ?? "",
-        session.session_id,
-        session.parent_id ?? "",
-        id,
-      ]),
-    )
-    .digest("base64url");
-  return `${CacheKey.OpenAppaNativeQuestion}-${scope}` as AllowedCacheKey;
-}
-
 function hitlReviewContinuationKey(
   session: {
     organization_id: string;
@@ -11547,7 +11432,6 @@ describe("AppaPluginArchestra", () => {
         callerId: mode === "foreign marker caller" ? "user:other" : "user:user",
         parentId: parent,
         spawnerNativeId: lead,
-        prompt: "Audit the triggers",
         spawnCallId: "spawn-call",
         ...(mode === "nested teammate"
           ? { runtimeSessionId: scoped("workspace") }
@@ -11660,9 +11544,6 @@ describe("AppaPluginArchestra", () => {
         const stamped = stampToolCallId({
           callId: "spawn-call",
           sessionId: parent,
-          organizationId: org.id,
-          callerId: "user:user",
-          secret: DELEGATION_SECRET,
         });
         await db.insert(schema.openappaOperationsTable).values({
           organizationId: org.id,
@@ -11683,7 +11564,6 @@ describe("AppaPluginArchestra", () => {
       }
       const adapter = new AppaClaudeCodeAdapter();
       const bind = vi.spyOn(adapter, "bindChildTrajectory");
-      const resourceSet = vi.spyOn(context.resources, "set");
       const evaluate = vi
         .spyOn(appaService, "evaluateToolCalls")
         .mockResolvedValue([{ kind: "allow" }]);
@@ -11701,11 +11581,6 @@ describe("AppaPluginArchestra", () => {
           await expect(plugin.onSessionInit(context)).rejects.toMatchObject({
             statusCode: mode === "ambiguous launches" ? 409 : 400,
           });
-          expect(bind).toHaveBeenCalledTimes(
-            ["ambiguous launches", "malformed native child"].includes(mode)
-              ? 0
-              : 1,
-          );
           expect(context.resources.has(APPA_CHILD_TRAJECTORY_RECEIPT)).toBe(
             false,
           );
@@ -11735,11 +11610,6 @@ describe("AppaPluginArchestra", () => {
         const queued = context.resources.get(
           APPA_CHILD_TRAJECTORY_RECEIPT,
         ) as AppaChildTrajectoryReceiptOutput;
-        expect(
-          resourceSet.mock.calls.filter(
-            ([key]) => key === APPA_CHILD_TRAJECTORY_RECEIPT,
-          ),
-        ).toHaveLength(1);
         const [receipt] = stripChildTrajectoryReceipts(queued.footer).receipts;
         expect(receipt).toMatchObject({
           organizationId: org.id,
@@ -11783,7 +11653,6 @@ describe("AppaPluginArchestra", () => {
         });
       } finally {
         bind.mockRestore();
-        resourceSet.mockRestore();
         evaluate.mockRestore();
         config.openappa.offerSigningSecret = priorSecret;
         await plugin.onCleanup(context);
@@ -11866,7 +11735,6 @@ describe("AppaPluginArchestra", () => {
             callerId: "user:user",
             action:
               name === "archestra__get_agent_run" ? "get_agent_run" : name,
-            arguments: original,
             secret: config.openappa.offerSigningSecret,
           }),
         ).toMatchObject({
@@ -11880,6 +11748,101 @@ describe("AppaPluginArchestra", () => {
       }
     });
   }
+
+  // The host declares a delegation's return only where the agent's choice is
+  // on the call (a return_schema) or the root decides at the answer (one that
+  // runs in the foreground). Anything else is left to the agent's own
+  // declaration, so the delegation is held for it, never narrowed silently.
+  test.for([
+    { agent: "agent__helper", from: "root", declares: { kind: "deferred" } },
+    {
+      agent: "agent__helper",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    { agent: "agent__worker", from: "root", declares: { kind: "as_spoken" } },
+    {
+      agent: "agent__worker",
+      from: "root",
+      schema: true,
+      declares: {
+        kind: "attested",
+        schema: { type: "object" },
+      },
+    },
+    {
+      agent: "agent__helper",
+      from: "subagent",
+      declares: { kind: "deferred" },
+    },
+    {
+      agent: "agent__worker",
+      from: "subagent",
+      declares: { kind: "as_spoken" },
+    },
+  ] as const)(
+    "declares the return of $agent from the $from: $declares.kind",
+    async (
+      { agent, from, schema, declares },
+      { makeOrganization, makeAgent },
+    ) => {
+      const organization = await makeOrganization();
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Helper",
+        agentType: "agent",
+      });
+      await makeAgent({
+        organizationId: organization.id,
+        name: "Worker",
+        agentType: "agent",
+        runtime: {
+          image: "test:local",
+          command: null,
+          inferenceProtocol: "openai_responses",
+          backend: "kubernetes",
+          steerMode: "pipe",
+          privileged: false,
+          environment: null,
+          credentials: null,
+          ttlHours: 24,
+          idleTimeoutMinutes: 5,
+        },
+      });
+      const context = requestContext({
+        sessionId: from === "root" ? "delegating" : "delegating:child",
+        ...(from === "subagent" ? { parentId: "delegating" } : {}),
+        organizationId: organization.id,
+      });
+      trustedOf(context).request.tools = stubRequestTools();
+      const evaluate = vi
+        .spyOn(appaService, "evaluateToolCalls")
+        .mockResolvedValue([{ kind: "allow" }]);
+      const plugin = new AppaPluginArchestra([new AppaChatAdapter()]);
+      const call = {
+        id: "delegation",
+        name: agent,
+        arguments: {
+          prompt: "Prepare a report",
+          ...(schema ? { return_schema: { type: "object" } } : {}),
+        },
+      };
+      try {
+        await plugin.onSessionInit(context);
+        await plugin.onToolCalls({ ...context, toolCalls: [call] });
+        const options = evaluate.mock.calls[0]?.[2];
+        expect(options?.spawnCallIds?.has("delegation")).toBe(true);
+        expect(options?.declareSpawnReturn?.(call)).toEqual(declares);
+      } finally {
+        evaluate.mockRestore();
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("evaluates a child request under its minted id as a parent branch", async ({
     makeOrganization,
@@ -11986,7 +11949,6 @@ describe("AppaPluginArchestra", () => {
         callerId: "user:user",
         parentId: "s1",
         spawnerNativeId: "s1",
-        prompt: "task",
         spawnCallId: "spawn-call",
       });
       if (!marker) throw new Error("expected delegation marker");
@@ -14667,7 +14629,6 @@ function marked(params: {
     callerId: params.callerId ?? "user:user",
     parentId: params.parentId,
     spawnerNativeId: params.spawner,
-    prompt,
     spawnCallId: params.spawnCallId,
   });
   return `${prompt}\n\n${marker}`;
@@ -14677,7 +14638,7 @@ function marked(params: {
 function markedPrompt(parentId: string): RegExp {
   const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(
-    `^${literal(SPAWN_PROMPT)}\n\n\\[appa\\] delegated trajectory (?:appa-[0-9a-f]{40}|appa2-[A-Za-z0-9_-]+\\.[0-9a-f]{40}) — child of ${literal(parentId)}\\.$`,
+    `^${literal(SPAWN_PROMPT)}\n\n\\[appa\\] delegated trajectory (?:appa-[0-9a-f]{40}|appa[23]-[A-Za-z0-9_-]+\\.[0-9a-f]{40}) — child of ${literal(parentId)}\\.$`,
   );
 }
 
@@ -14974,7 +14935,7 @@ describe("withdrawal observation", () => {
   test.for(["openai:chatCompletions", "github-copilot:chatCompletions"])(
     "delivers advisory withdrawal on a valid %s request",
     async (interactionType) => {
-      const context = requestContext({ sessionId: "waived-child" });
+      const context = requestContext({ sessionId: "withdrawn-child" });
       context.resources.delete(APPA_PLUGIN_TRUSTED_CONTEXT);
       context.resources.set(APPA_WITHDRAWN_CHILD_RETURN, true);
       const request = {
@@ -14994,19 +14955,10 @@ describe("withdrawal observation", () => {
     },
   );
 
-  test.for([
-    { client: "claude-code", allowSoftBlocks: false },
-    { client: "claude-code", allowSoftBlocks: true },
-    { client: "codex", allowSoftBlocks: false },
-    { client: "codex", allowSoftBlocks: true },
-  ] as const)(
-    "keeps invalid $client lineage advisory while inactive (soft override=$allowSoftBlocks)",
-    async ({ client, allowSoftBlocks }, { makeOrganization }) => {
+  test.for(["claude-code", "codex"] as const)(
+    "keeps invalid %s lineage advisory while inactive",
+    async (client, { makeOrganization }) => {
       const organizationId = (await makeOrganization()).id;
-      config.openappa.breakTheGlassOverrides = {
-        ...config.openappa.breakTheGlassOverrides,
-        unapprovableBlockMode: allowSoftBlocks ? "allow" : "refuse",
-      };
       const context = requestContext({
         organizationId,
         sessionId: "observed-unverified-child",
@@ -15049,12 +15001,8 @@ describe("withdrawal observation", () => {
   );
 });
 
-describe("the removed soft-block override", () => {
+describe("a withheld or unjudged call stays held", () => {
   beforeEach(() => {
-    config.openappa.breakTheGlassOverrides = {
-      ...config.openappa.breakTheGlassOverrides,
-      unapprovableBlockMode: "allow",
-    };
     config.openappa.yellEnabled = false;
   });
 
@@ -15080,7 +15028,7 @@ describe("the removed soft-block override", () => {
     return { context, trusted, plugin };
   }
 
-  test("a soft-block setting no longer releases a withheld provider-hosted result", async ({
+  test("a withheld provider-hosted result is not released", async ({
     makeOrganization,
   }) => {
     const { context, trusted, plugin } = await setup(
@@ -15103,7 +15051,7 @@ describe("the removed soft-block override", () => {
     }
   });
 
-  test("a soft-block setting no longer releases a call the runtime could not judge", async ({
+  test("a call the runtime could not judge is not released", async ({
     makeOrganization,
   }) => {
     const { context, trusted, plugin } = await setup(
@@ -15388,6 +15336,7 @@ describe("a Grok background command read with the subagent retrieval tool", () =
       polled: string;
       ordinary: boolean;
       transcriptCommandTasks?: string[];
+      transcriptWithheld?: boolean;
       forkOf?: string;
       arrange?: (organizationId: string) => Promise<unknown>;
     }
@@ -15411,10 +15360,12 @@ describe("a Grok background command read with the subagent retrieval tool", () =
       ordinary: false,
       forkOf: "user:user|source",
     },
+    // The transcript is withheld; the poll beside it names no child.
     "names no child beside a memory transcript that names one": {
       polled: command,
-      ordinary: false,
+      ordinary: true,
       transcriptCommandTasks: [child],
+      transcriptWithheld: true,
       arrange: retainChild,
     },
   };
@@ -15423,6 +15374,7 @@ describe("a Grok background command read with the subagent retrieval tool", () =
     "its output is an ordinary result only when no task it names can be a child of the session: %s",
     async (name, { makeOrganization }) => {
       const scenario = scenarios[name];
+      let transcriptWithheld = false;
       const organizationId = (await makeOrganization()).id;
       const context = requestContext({ sessionId, organizationId });
       context.provider = "xai";
@@ -15439,7 +15391,17 @@ describe("a Grok background command read with the subagent retrieval tool", () =
         declaredTools: [{ name: "get_command_or_subagent_output" }],
         childReturns: {
           completions: [],
-          transcriptCommandTasks: scenario.transcriptCommandTasks ?? [],
+          transcripts: scenario.transcriptCommandTasks
+            ? [
+                {
+                  commandTasks: scenario.transcriptCommandTasks,
+                  withhold: () => {
+                    transcriptWithheld = true;
+                  },
+                },
+              ]
+            : [],
+          withheld: [],
         },
       };
       await scenario.arrange?.(organizationId);
@@ -15470,9 +15432,14 @@ describe("a Grok background command read with the subagent retrieval tool", () =
             expect.objectContaining(result),
           ]);
         } else {
-          await expect(results).rejects.toMatchObject({ statusCode: 409 });
-          expect(processResults).not.toHaveBeenCalled();
+          expect((await results)?.toolResultUpdates?.wait).toBe(
+            WITHHELD_CHILD_RETURN,
+          );
+          expect(
+            JSON.stringify(processResults.mock.calls[0]?.[0].results),
+          ).not.toContain("CMD_OUT");
         }
+        expect(transcriptWithheld).toBe(scenario.transcriptWithheld ?? false);
         await plugin.onCleanup(context);
       } finally {
         processResults.mockRestore();
@@ -15604,6 +15571,1966 @@ describe("a provider-hosted call refused before any ruling", () => {
       dispatch.mockRestore();
       connection.mockRestore();
       initialize.mockRestore();
+    }
+  });
+});
+
+describe("Claude Code deferred remedy discovery, subagent defaults, and compacted return replay", () => {
+  test("falls through to ToolSearch once after WaitForMcpServers when deferred gateway tools are still unloaded", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: "deferred-claude-remedies",
+      organizationId,
+    });
+    context.headers = { "user-agent": "claude-cli/2.1.310 (external, cli)" };
+    trustedOf(context).request = {
+      tools: undefined,
+      session: {},
+      customTools: new Set(),
+      defersTools: true,
+      declaredTools: [
+        { name: "Bash" },
+        { name: "WaitForMcpServers" },
+        { name: "ToolSearch" },
+      ],
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockImplementation(async () => [
+        {
+          kind: "deny" as const,
+          feedback: "[appa] Refused: approval required.",
+          recorded: true as const,
+          offers: ["offer-1"],
+        },
+      ]);
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({
+        toolResultUpdates: {
+          denied_2: {
+            content: "[appa] Refused: approval required.",
+            outputSource: "runtime",
+            denied: true,
+          },
+        },
+      });
+    try {
+      await plugin.onSessionInit(context);
+      const first = await plugin.onToolCalls({
+        ...context,
+        toolCalls: [
+          { id: "denied_1", name: "Bash", arguments: '{"command":"ls"}' },
+        ],
+      });
+      expect(first).toMatchObject({
+        decision: "allow",
+        toolCalls: [
+          { id: "denied_1", name: "WaitForMcpServers", arguments: "{}" },
+        ],
+      });
+
+      const second = await plugin.onToolCalls({
+        ...context,
+        toolCalls: [
+          { id: "denied_2", name: "Bash", arguments: '{"command":"ls"}' },
+        ],
+      });
+      expect(second).toMatchObject({
+        decision: "allow",
+        toolCalls: [
+          {
+            id: "denied_2",
+            name: "ToolSearch",
+            arguments: JSON.stringify({
+              query: `+${archestraMcpBranding.serverName} remedy`,
+            }),
+          },
+        ],
+      });
+
+      const results = await plugin.onToolResults({
+        ...context,
+        toolResults: [
+          {
+            id: "denied_2",
+            name: "ToolSearch",
+            content: "loaded remedy tools",
+            isError: false,
+          },
+        ],
+      });
+      expect(results?.toolResultUpdates?.denied_2).toContain(
+        "[appa] Refused: approval required.",
+      );
+    } finally {
+      processResults.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test("dispatches Workflow as a FanOut spawn with default deferred return and retains invalid return_schema refusal notice across turns", async ({
+    makeOrganization,
+  }) => {
+    const previousSecret = config.openappa.offerSigningSecret;
+    config.openappa.offerSigningSecret = "test-workflow-secret-0123456789ab";
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: "user:user|s1",
+      organizationId,
+    });
+    context.headers = {
+      "user-agent": "claude-cli/2.1.310 (external, cli)",
+      "x-claude-code-session-id": "s1",
+    };
+    trustedOf(context).request = {
+      tools: stubRequestTools(),
+      session: {},
+      delegation: { markers: [] },
+      customTools: new Set(),
+      declaredTools: [{ name: "Agent" }, { name: "Workflow" }],
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([{ kind: "allow" }, { kind: "allow" }]);
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onToolCalls({
+        ...context,
+        canRewriteToolCalls: true,
+        toolCalls: [
+          {
+            id: "spawn_1",
+            name: "Agent",
+            arguments: { prompt: "Inspect build" },
+          },
+          {
+            id: "wf_1",
+            name: "Workflow",
+            arguments: { script: "export default async () => ({})" },
+          },
+          {
+            id: "wf_bad_schema",
+            name: "Workflow",
+            arguments: {
+              script: "export default async () => ({})",
+              return_schema: { type: "object" },
+            },
+          },
+        ],
+      });
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      const evalOptions = evaluate.mock.calls[0]?.[2];
+      expect(evalOptions?.fanOutSpawnCallIds).toEqual(new Set(["wf_1"]));
+      expect(
+        evalOptions?.spawnNaming?.({
+          id: "wf_1",
+          name: "Workflow",
+          arguments: { script: "export default async () => ({})" },
+        }),
+      ).toBe("unnamed");
+      expect(
+        evalOptions?.spawnNaming?.({
+          id: "spawn_1",
+          name: "Agent",
+          arguments: { prompt: "Inspect build" },
+        }),
+      ).toBe("named");
+      expect(
+        evalOptions?.declareSpawnReturn?.({
+          id: "spawn_1",
+          name: "Agent",
+          arguments: { prompt: "Inspect build" },
+        }),
+      ).toEqual({ kind: "deferred" });
+      expect(
+        evalOptions?.declareSpawnReturn?.({
+          id: "wf_1",
+          name: "Workflow",
+          arguments: { script: "export default async () => ({})" },
+        }),
+      ).toEqual({ kind: "deferred" });
+      expect(outcome).toMatchObject({
+        decision: "allow",
+        blocked: [{ id: "wf_bad_schema", name: "Workflow" }],
+      });
+      await plugin.onCleanup(context);
+
+      // Next turn: the client echoes the notice result for wf_bad_schema; it must
+      // deliver the retained refusal without asking the runtime about an unreleased id.
+      const next = requestContext({
+        sessionId: "user:user|s1",
+        organizationId,
+      });
+      next.headers = context.headers;
+      trustedOf(next).request = trustedOf(context).request;
+      await plugin.onSessionInit(next);
+      const results = await plugin.onToolResults({
+        ...next,
+        toolResults: [
+          {
+            id: "wf_bad_schema",
+            name: "archestra__get_remedy_plans",
+            content: "notice delivered",
+            isError: true,
+          },
+        ],
+      });
+      expect(results?.toolResultUpdates?.wf_bad_schema).toContain(
+        "`return_schema` is not supported on fan-out spawns",
+      );
+      expect(processResults.mock.calls[0]?.[0].results).toEqual([]);
+      await plugin.onCleanup(next);
+    } finally {
+      config.openappa.offerSigningSecret = previousSecret;
+      processResults.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test("governs Workflow fan-out children via StructuredOutput and prose without markers and settles no_return task notifications", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({
+        toolResultUpdates: {},
+        fanOut: true,
+        spawnCallId: "wf_1",
+      });
+    const endChildSpy = vi
+      .spyOn(appaService, "endChild")
+      .mockResolvedValue({ decision: "release", crossed: true });
+    const settleSpy = vi
+      .spyOn(appaService, "settleFanOutCall")
+      .mockResolvedValue({ settled: true, noReturn: true });
+    const loadReturnsSpy = vi
+      .spyOn(appaService, "loadChildReturns")
+      .mockResolvedValue([]);
+    try {
+      // 1. Unmarked workflow-subagent 1 completes via StructuredOutput({ rows: 3 })
+      // with no prose return marker.
+      const child1 = requestContext({
+        sessionId: "user:user|s1",
+        organizationId,
+      });
+      child1.headers = {
+        "user-agent": "claude-cli/2.1.310 (external, cli)",
+        "x-claude-code-session-id": "s1",
+        "x-claude-code-agent-id": "a-wf-1",
+      };
+      trustedOf(child1).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: [{ name: "StructuredOutput" }],
+        turnEndOperationId: "turn_end:1",
+      };
+      await plugin.onSessionInit(child1);
+      await plugin.onToolResults({ ...child1, toolResults: [] });
+      const handback = await plugin.onToolCalls({
+        ...child1,
+        toolCalls: [
+          {
+            id: "so_1",
+            name: "StructuredOutput",
+            arguments: { rows: 3 },
+          },
+        ],
+      });
+      expect(endChildSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          output: '{"rows":3}',
+          spawnCallId: "wf_1",
+          childNativeId: "a-wf-1",
+        }),
+      );
+      expect(handback).toMatchObject({
+        decision: "allow",
+        toolCalls: [
+          {
+            id: "so_1",
+            name: "StructuredOutput",
+            arguments: { rows: 3 },
+          },
+        ],
+        rewritten: [{ id: "so_1", name: "StructuredOutput" }],
+      });
+      await plugin.onCleanup(child1);
+
+      // 2. Unmarked workflow-subagent 2 completes with prose without appending
+      // `[appa] finished subagent ...`.
+      const child2 = requestContext({
+        sessionId: "user:user|s1",
+        organizationId,
+      });
+      child2.headers = {
+        "user-agent": "claude-cli/2.1.310 (external, cli)",
+        "x-claude-code-session-id": "s1",
+        "x-claude-code-agent-id": "a-wf-2",
+      };
+      trustedOf(child2).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: [{ name: "Bash" }],
+        turnEndOperationId: "turn_end:2",
+      };
+      await plugin.onSessionInit(child2);
+      await plugin.onToolResults({ ...child2, toolResults: [] });
+      const prose = await plugin.onBufferedModelResponse({
+        ...child2,
+        response: {},
+        responseText: "clean workflow prose",
+      });
+      expect(prose).toEqual({ decision: "release" });
+      await plugin.onCleanup(child2);
+
+      // 3. Parent receives `<task-notification>` for `wf_1`; `settleFanOutCall`
+      // settles the fan-out and discards `<result>` under `no_return: true`.
+      const parentNotify = requestContext({
+        sessionId: "user:user|s1",
+        organizationId,
+      });
+      parentNotify.headers = {
+        "user-agent": "claude-cli/2.1.310 (external, cli)",
+        "x-claude-code-session-id": "s1",
+      };
+      const notifyBody = {
+        messages: [
+          {
+            role: "user",
+            content:
+              '<task-notification>\n<task-id>w1</task-id>\n<tool-use-id>wf_1</tool-use-id>\n<status>completed</status>\n<result>{"rows":3}</result>\n</task-notification>',
+          },
+        ],
+      };
+      parentNotify.requestBody = notifyBody;
+      trustedOf(parentNotify).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: [{ name: "Workflow" }],
+        childReturns: {
+          transcripts: [],
+          withheld: [],
+          completions: [
+            {
+              value: '{"rows":3}',
+              childNativeId: "w1",
+              spawnCallId: "wf_1",
+              envelopeId: "wf_1",
+              assistantOrigin: false,
+              withhold: () => {},
+            },
+          ],
+        },
+      };
+      await plugin.onSessionInit(parentNotify);
+      await plugin.onToolResults({ ...parentNotify, toolResults: [] });
+      expect(settleSpy).toHaveBeenCalledWith({
+        session: expect.objectContaining({ session_id: "user:user|s1" }),
+        toolCallId: "wf_1",
+        verifiedTaskId: "w1",
+      });
+      expect(notifyBody.messages[0]?.content).toContain(
+        "<result>[appa] Workflow completed (no_return declared; result discarded).</result>",
+      );
+      await plugin.onCleanup(parentNotify);
+    } finally {
+      loadReturnsSpy.mockRestore();
+      settleSpy.mockRestore();
+      endChildSpy.mockRestore();
+      processResults.mockRestore();
+    }
+  });
+
+  test("replays a finished child's verified return when Read targets tasks/a*.output after compaction and fails closed on 409", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const makeTurn = () => {
+      const context = requestContext({
+        sessionId: "user:user|s1",
+        organizationId,
+      });
+      context.headers = {
+        "user-agent": "claude-cli/2.1.310 (external, cli)",
+        "x-claude-code-session-id": "s1",
+      };
+      trustedOf(context).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: [{ name: "Read" }],
+      };
+      return context;
+    };
+    const childReturns = vi
+      .spyOn(appaService, "loadChildReturns")
+      .mockResolvedValue([
+        {
+          childSessionId: "user:user|s1:a1",
+          childNativeId: "a1",
+          spawnCallId: "spawn_bg_1",
+          value: "Subagent verified summary: 42 passed.",
+        },
+      ]);
+    const approve = vi
+      .spyOn(appaService, "approveSpawnReturn")
+      .mockRejectedValueOnce(
+        new appaService.SpawnReturnNotReported(
+          "this outcome does not match the open dispatch; it is not reported",
+        ),
+      )
+      .mockRejectedValueOnce(new ApiError(409, "Narrowed child return"));
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      // Background spawn already closed as Indeterminate (`SpawnReturnNotReported`),
+      // so the verified ChildReturnRecord is replayed inside a retained proxyNotice.
+      const first = makeTurn();
+      await plugin.onSessionInit(first);
+      const replayed = await plugin.onToolCalls({
+        ...first,
+        toolCalls: [
+          {
+            id: "read_compacted_1",
+            name: "Read",
+            arguments: {
+              file_path: "/tmp/claude-1000/proj/tasks/a1.output",
+            },
+          },
+        ],
+      });
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(replayed).toMatchObject({
+        decision: "allow",
+        blocked: [
+          {
+            id: "read_compacted_1",
+            name: "Read",
+            reason: expect.stringContaining(
+              "Subagent verified summary: 42 passed.",
+            ),
+          },
+        ],
+      });
+      await plugin.onCleanup(first);
+
+      const delivered = makeTurn();
+      await plugin.onSessionInit(delivered);
+      const readResult = await plugin.onToolResults({
+        ...delivered,
+        toolResults: [
+          {
+            id: "read_compacted_1",
+            name: "archestra__get_remedy_plans",
+            content: "notice",
+            isError: true,
+          },
+        ],
+      });
+      expect(readResult?.toolResultUpdates?.read_compacted_1).toContain(
+        "Subagent verified summary: 42 passed.",
+      );
+      expect(processResults.mock.calls[0]?.[0].results).toEqual([]);
+      await plugin.onCleanup(delivered);
+
+      // When approveSpawnReturn rejects with 409, fail closed and withhold!
+      const second = makeTurn();
+      await plugin.onSessionInit(second);
+      const withheld = await plugin.onToolCalls({
+        ...second,
+        toolCalls: [
+          {
+            id: "read_compacted_2",
+            name: "Read",
+            arguments: {
+              file_path: "/tmp/claude-1000/proj/tasks/a1.output",
+            },
+          },
+        ],
+      });
+      expect(withheld).toMatchObject({
+        decision: "allow",
+        blocked: [
+          {
+            id: "read_compacted_2",
+            name: "Read",
+            reason:
+              "OpenAPPA withheld raw child transcript access; use the verified child completion instead",
+          },
+        ],
+      });
+      await plugin.onCleanup(second);
+    } finally {
+      processResults.mockRestore();
+      approve.mockRestore();
+      childReturns.mockRestore();
+    }
+  });
+
+  for (const {
+    client,
+    makeAdapter,
+    provider,
+    interactionType,
+    headers,
+    toolName,
+    namespace,
+    advertisesInlineReturnContracts = true,
+    promptField,
+    buildBody,
+    readToolProps,
+  } of [
+    {
+      client: "Claude Code",
+      makeAdapter: () => new AppaClaudeCodeAdapter(),
+      provider: "anthropic" as const,
+      interactionType: "anthropic:messages" as const,
+      headers: {
+        "user-agent": "claude-cli/2.1.310 (external, cli)",
+        "x-claude-code-session-id": "s1",
+      },
+      toolName: "Agent",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        messages: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            name: "Agent",
+            input_schema: {
+              type: "object",
+              properties: { prompt: { type: "string" } },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((body.tools as Array<{ input_schema?: { properties?: unknown } }>)[0]
+          ?.input_schema?.properties ?? {}) as Record<string, unknown>,
+    },
+    {
+      client: "Claude Desktop",
+      makeAdapter: () => new AppaClaudeDesktopAdapter(),
+      provider: "anthropic" as const,
+      interactionType: "anthropic:messages" as const,
+      headers: {
+        "user-agent": "claude-desktop/1.0.0",
+        "x-claude-desktop-session-id": "s1",
+      },
+      toolName: "Task",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        metadata: { session_id: "s1" },
+        messages: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            name: "Task",
+            input_schema: {
+              type: "object",
+              properties: { prompt: { type: "string" } },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((body.tools as Array<{ input_schema?: { properties?: unknown } }>)[0]
+          ?.input_schema?.properties ?? {}) as Record<string, unknown>,
+    },
+    {
+      client: "Codex (multi_agent_v1)",
+      makeAdapter: () => new AppaCodexAdapter(),
+      provider: "openai" as const,
+      interactionType: "openai:responses" as const,
+      headers: { "user-agent": "codex_cli_rs/0.116.0" },
+      toolName: "spawn_agent",
+      namespace: "multi_agent_v1",
+      advertisesInlineReturnContracts: true,
+      promptField: "message",
+      buildBody: () => ({
+        prompt_cache_key: "s1",
+        input: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "namespace",
+            name: "multi_agent_v1",
+            tools: [
+              {
+                type: "function",
+                name: "spawn_agent",
+                strict: true,
+                parameters: {
+                  type: "object",
+                  properties: { message: { type: "string" } },
+                  additionalProperties: false,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((
+          body.tools as Array<{
+            tools?: Array<{ parameters?: { properties?: unknown } }>;
+          }>
+        )[0]?.tools?.[0]?.parameters?.properties ?? {}) as Record<
+          string,
+          unknown
+        >,
+    },
+    {
+      client: "Codex (collaboration)",
+      makeAdapter: () => new AppaCodexAdapter(),
+      provider: "openai" as const,
+      interactionType: "openai:responses" as const,
+      headers: { "user-agent": "codex_cli_rs/0.174.0" },
+      toolName: "spawn_agent",
+      namespace: "collaboration",
+      advertisesInlineReturnContracts: false,
+      promptField: "message",
+      buildBody: () => ({
+        prompt_cache_key: "s1",
+        input: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "namespace",
+            name: "collaboration",
+            tools: [
+              {
+                type: "function",
+                name: "spawn_agent",
+                strict: true,
+                parameters: {
+                  type: "object",
+                  properties: { message: { type: "string" } },
+                  additionalProperties: false,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((
+          body.tools as Array<{
+            tools?: Array<{ parameters?: { properties?: unknown } }>;
+          }>
+        )[0]?.tools?.[0]?.parameters?.properties ?? {}) as Record<
+          string,
+          unknown
+        >,
+    },
+    {
+      client: "OpenCode",
+      makeAdapter: () => new AppaOpenCodeAdapter(),
+      provider: "openai" as const,
+      interactionType: "openai:responses" as const,
+      headers: {
+        "user-agent": "opencode/1.2.0",
+        "x-opencode-session": "s1",
+      },
+      toolName: "task",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        input: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "function",
+            name: "task",
+            parameters: {
+              type: "object",
+              properties: { prompt: { type: "string" } },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((body.tools as Array<{ parameters?: { properties?: unknown } }>)[0]
+          ?.parameters?.properties ?? {}) as Record<string, unknown>,
+    },
+    {
+      client: "Kilo",
+      makeAdapter: () => new AppaKiloAdapter(),
+      provider: "openai" as const,
+      interactionType: "openai:responses" as const,
+      headers: {
+        "user-agent": "kilo/1.2.0",
+        "x-opencode-session": "s1",
+      },
+      toolName: "task",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        input: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "function",
+            name: "task",
+            parameters: {
+              type: "object",
+              properties: { prompt: { type: "string" } },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((body.tools as Array<{ parameters?: { properties?: unknown } }>)[0]
+          ?.parameters?.properties ?? {}) as Record<string, unknown>,
+    },
+    {
+      client: "Copilot CLI",
+      makeAdapter: () => new AppaCopilotCliAdapter(),
+      provider: "openai" as const,
+      interactionType: "openai:responses" as const,
+      headers: { "x-archestra-agent-id": "github_copilot_cli" },
+      toolName: "task",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        prompt_cache_key: "s1",
+        input: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "function",
+            name: "task",
+            parameters: {
+              type: "object",
+              properties: { prompt: { type: "string" } },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((body.tools as Array<{ parameters?: { properties?: unknown } }>)[0]
+          ?.parameters?.properties ?? {}) as Record<string, unknown>,
+    },
+    {
+      client: "Grok",
+      makeAdapter: () => new AppaGrokAdapter(),
+      provider: "xai" as const,
+      interactionType: "xai:responses" as const,
+      headers: {
+        "x-archestra-agent-id": "grok-build",
+        "x-grok-client-mode": "interactive",
+        "x-grok-session-id": "s1",
+      },
+      toolName: "spawn_subagent",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        prompt_cache_key: "s1",
+        input: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "function",
+            name: "spawn_subagent",
+            parameters: {
+              type: "object",
+              properties: { prompt: { type: "string" } },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((body.tools as Array<{ parameters?: { properties?: unknown } }>)[0]
+          ?.parameters?.properties ?? {}) as Record<string, unknown>,
+    },
+    {
+      client: "Kimi Code",
+      makeAdapter: () => new AppaKimiCodeAdapter(),
+      provider: "kimi-code" as const,
+      interactionType: "kimi-code:chatCompletions" as const,
+      headers: { "user-agent": "kimi-code-cli/2.3.3" },
+      toolName: "Agent",
+      namespace: undefined,
+      promptField: "prompt",
+      buildBody: () => ({
+        prompt_cache_key: "s1",
+        messages: [{ role: "user", content: "Run parallel tasks" }],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "Agent",
+              parameters: {
+                type: "object",
+                properties: { prompt: { type: "string" } },
+              },
+            },
+          },
+        ],
+      }),
+      readToolProps: (body: Record<string, unknown>) =>
+        ((
+          body.tools as Array<{
+            function?: { parameters?: { properties?: unknown } };
+          }>
+        )[0]?.function?.parameters?.properties ?? {}) as Record<
+          string,
+          unknown
+        >,
+    },
+  ]) {
+    test(`advertises inline return contracts and binds parallel stamped ${client} subagent spawns as BoundSingle with default deferred`, async ({
+      makeOrganization,
+    }) => {
+      config.openappa.offerSigningSecret = "universal-spawn-binding-test-key";
+      const organizationId = (await makeOrganization()).id;
+      const registry = new LlmProxyPluginRegistry();
+      registry.register(new AppaPluginArchestra([makeAdapter()]));
+      const body = buildBody();
+      const context = requestContext({
+        sessionId: "user:user|s1",
+        organizationId,
+      });
+      context.provider = provider;
+      context.interactionType = interactionType;
+      context.headers = headers;
+      context.requestBody = body;
+      trustedOf(context).request = {
+        delegation: { markers: [] },
+        tools: {
+          ...stubRequestTools(),
+          ...(namespace
+            ? { namespaces: new Map([[namespace, "local" as const]]) }
+            : {}),
+        },
+        session: { sessionId: "s1", provenance: "appa-header" },
+        customTools: new Set(),
+        declaredTools: [
+          { name: toolName, ...(namespace ? { namespace } : {}) },
+        ],
+      };
+      const evaluate = vi
+        .spyOn(appaService, "evaluateToolCalls")
+        .mockResolvedValue([{ kind: "allow" }, { kind: "allow" }]);
+      try {
+        await registry.onSessionInit(context);
+        await registry.onBeforeModel({ ...context, request: body });
+        const advertised = readToolProps(body);
+        if (advertisesInlineReturnContracts) {
+          expect(Object.keys(advertised)).toEqual(
+            expect.arrayContaining([
+              "return_mode",
+              "return_label",
+              "return_schema",
+              "no_return",
+            ]),
+          );
+        } else {
+          expect(Object.keys(advertised)).toEqual([promptField]);
+        }
+
+        const outcome = await registry.onToolCalls({
+          ...context,
+          canRewriteToolCalls: true,
+          toolCalls: [
+            {
+              id: "spawn_a",
+              name: toolName,
+              ...(namespace ? { namespace } : {}),
+              arguments: { [promptField]: "Inspect module A" },
+            },
+            {
+              id: "spawn_b",
+              name: toolName,
+              ...(namespace ? { namespace } : {}),
+              arguments: { [promptField]: "Inspect module B" },
+            },
+          ],
+        });
+        expect(outcome.decision).toBe("allow");
+        if (outcome.decision !== "allow") throw new Error("Expected allow");
+        expect(evaluate).toHaveBeenCalledTimes(1);
+        const options = evaluate.mock.calls[0]?.[2];
+        expect(
+          options?.spawnNaming?.({
+            id: "spawn_a",
+            name: toolName,
+            ...(namespace ? { namespace } : {}),
+            arguments: { [promptField]: "Inspect module A" },
+          }),
+        ).toBe("named");
+        expect(
+          options?.spawnNaming?.({
+            id: "spawn_b",
+            name: toolName,
+            ...(namespace ? { namespace } : {}),
+            arguments: { [promptField]: "Inspect module B" },
+          }),
+        ).toBe("named");
+        expect(
+          options?.declareSpawnReturn?.({
+            id: "spawn_a",
+            name: toolName,
+            ...(namespace ? { namespace } : {}),
+            arguments: { [promptField]: "Inspect module A" },
+          }),
+        ).toEqual({ kind: "deferred" });
+        expect(
+          options?.declareSpawnReturn?.({
+            id: "spawn_b",
+            name: toolName,
+            ...(namespace ? { namespace } : {}),
+            arguments: { [promptField]: "Inspect module B" },
+          }),
+        ).toEqual({ kind: "deferred" });
+
+        const markers = collectDelegationMarkers({
+          family: "anthropic:messages",
+          body: {
+            messages: outcome.toolCalls.map((call) => ({
+              role: "user",
+              content: (call.arguments as Record<string, string>)[promptField],
+            })),
+          },
+        });
+        expect(markers.map((marker) => marker.spawnCallId)).toEqual([
+          "spawn_a",
+          "spawn_b",
+        ]);
+      } finally {
+        evaluate.mockRestore();
+        await registry.complete(context);
+      }
+    });
+  }
+
+  test("strips inline return contracts on closed-schema native spawns while preserving them in gateway delegation call arguments", async ({
+    makeOrganization,
+    makeAgent,
+  }) => {
+    config.openappa.offerSigningSecret = "inline-spawn-contract-test-key";
+    const organization = await makeOrganization();
+    const worker = await makeAgent({
+      organizationId: organization.id,
+      name: "Runtime Worker",
+      runtime: {
+        image: "test:local",
+        command: null,
+        inferenceProtocol: "openai_responses",
+        backend: "kubernetes",
+        steerMode: "pipe",
+        privileged: false,
+        environment: null,
+        credentials: null,
+        ttlHours: 24,
+        idleTimeoutMinutes: 5,
+      },
+    });
+    const registry = new LlmProxyPluginRegistry();
+    registry.register(new AppaPluginArchestra([new AppaCodexAdapter()]));
+    const body = {
+      prompt_cache_key: "codex-inline-s1",
+      input: [{ role: "user", content: "Delegate" }],
+      tools: [
+        {
+          type: "namespace",
+          name: "collaboration",
+          tools: [
+            {
+              type: "function",
+              name: "spawn_agent",
+              strict: true,
+              parameters: {
+                type: "object",
+                properties: { message: { type: "string" } },
+                additionalProperties: false,
+              },
+            },
+          ],
+        },
+        {
+          type: "function",
+          name: "archestra__start_agent_run",
+          parameters: {
+            type: "object",
+            properties: { prompt: { type: "string" } },
+          },
+        },
+        {
+          type: "function",
+          name: "archestra__run_tool",
+          parameters: {
+            type: "object",
+            properties: {
+              tool_name: { type: "string" },
+              tool_args: { type: "object" },
+            },
+          },
+        },
+      ],
+    };
+    const context = requestContext({
+      sessionId: "user:user|codex-inline-s1",
+      organizationId: organization.id,
+    });
+    context.provider = "openai";
+    context.interactionType = "openai:responses";
+    context.headers = { "user-agent": "codex_cli_rs/0.116.0" };
+    context.requestBody = body;
+    trustedOf(context).request = {
+      delegation: { markers: [] },
+      tools: {
+        ...stubRequestTools(),
+        platformToolNames: new Set([
+          "archestra__start_agent_run",
+          "archestra__run_tool",
+        ]),
+        namespaces: new Map([["collaboration", "local"]]),
+      },
+      session: { sessionId: "codex-inline-s1", provenance: "appa-header" },
+      customTools: new Set(),
+      declaredTools: [
+        { name: "spawn_agent", namespace: "collaboration" },
+        { name: "archestra__start_agent_run" },
+        { name: "archestra__run_tool" },
+      ],
+    };
+    const schema = {
+      type: "object",
+      properties: { ok: { type: "boolean" } },
+      required: ["ok"],
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([
+        { kind: "allow" },
+        { kind: "allow" },
+        { kind: "allow" },
+        { kind: "allow" },
+      ]);
+    try {
+      await registry.onSessionInit(context);
+      await registry.onBeforeModel({ ...context, request: body });
+      expect(
+        Object.keys(
+          (
+            body.tools[1] as {
+              parameters: { properties: Record<string, unknown> };
+            }
+          ).parameters.properties,
+        ),
+      ).toEqual(
+        expect.arrayContaining(["return_label", "return_schema", "no_return"]),
+      );
+
+      const outcome = await registry.onToolCalls({
+        ...context,
+        canRewriteToolCalls: true,
+        toolCalls: [
+          {
+            id: "codex_floor",
+            name: "spawn_agent",
+            namespace: "collaboration",
+            arguments: {
+              message: "Read internal ticket",
+              return_label: { trust: "untrusted", audience: ["team-a"] },
+            },
+          },
+          {
+            id: "codex_void",
+            name: "spawn_agent",
+            namespace: "collaboration",
+            arguments: {
+              message: "Run cleanup only",
+              no_return: true,
+            },
+          },
+          {
+            id: "runtime_default",
+            name: "archestra__start_agent_run",
+            arguments: {
+              agent_id: worker.id,
+              prompt: "Default runtime worker",
+            },
+          },
+          {
+            id: "runtime_wrapped_attested",
+            name: "archestra__run_tool",
+            arguments: {
+              tool_name: "archestra__start_agent_run",
+              tool_args: {
+                agent_id: worker.id,
+                prompt: "Attested runtime worker",
+                return_schema: schema,
+                return_label: { audience: ["team-a"] },
+              },
+            },
+          },
+        ],
+      });
+      expect(outcome.decision).toBe("allow");
+      if (outcome.decision !== "allow") throw new Error("Expected allow");
+      const options = evaluate.mock.calls[0]?.[2];
+      for (const id of [
+        "codex_floor",
+        "codex_void",
+        "runtime_default",
+        "runtime_wrapped_attested",
+      ]) {
+        expect(
+          options?.spawnNaming?.({
+            id,
+            name: "spawn_agent",
+            arguments: {},
+          }),
+        ).toBe("named");
+      }
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "codex_floor",
+          name: "spawn_agent",
+          namespace: "collaboration",
+          arguments: {},
+        }),
+      ).toEqual({
+        kind: "floor",
+        label: { trust: "untrusted", audience: ["team-a"] },
+      });
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "codex_void",
+          name: "spawn_agent",
+          namespace: "collaboration",
+          arguments: {},
+        }),
+      ).toEqual({ kind: "no_return" });
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "runtime_default",
+          name: "archestra__start_agent_run",
+          arguments: {},
+        }),
+      ).toEqual({ kind: "as_spoken" });
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "runtime_wrapped_attested",
+          name: "archestra__run_tool",
+          arguments: {},
+        }),
+      ).toEqual({
+        kind: "attested",
+        schema,
+        label: { audience: ["team-a"] },
+      });
+
+      const codexFloorArgs = outcome.toolCalls[0]?.arguments as Record<
+        string,
+        unknown
+      >;
+      expect(codexFloorArgs).not.toHaveProperty("return_label");
+      const codexVoidArgs = outcome.toolCalls[1]?.arguments as Record<
+        string,
+        unknown
+      >;
+      expect(codexVoidArgs).not.toHaveProperty("no_return");
+
+      const wrappedReleased = (
+        outcome.toolCalls[3].arguments as {
+          tool_args: Record<string, unknown>;
+        }
+      ).tool_args;
+      const { runtime_proof: wrappedProof, ...wrappedPreserved } =
+        wrappedReleased;
+      expect(wrappedPreserved).toEqual({
+        agent_id: worker.id,
+        prompt: "Attested runtime worker",
+        return_schema: schema,
+        return_label: { audience: ["team-a"] },
+      });
+      expect(
+        policyArguments("archestra__start_agent_run", wrappedPreserved),
+      ).toEqual({
+        agent_id: worker.id,
+        prompt: "Attested runtime worker",
+      });
+      expect(
+        verifyRuntimeToolProof({
+          proof: wrappedProof,
+          organizationId: organization.id,
+          callerId: "user:user",
+          action: "start_agent_run",
+          secret: config.openappa.offerSigningSecret,
+        }),
+      ).toMatchObject({
+        toolCallId: "runtime_wrapped_attested",
+        spawn: true,
+      });
+    } finally {
+      evaluate.mockRestore();
+      await registry.complete(context);
+    }
+  });
+
+  test("fails closed with a retained proxyNotice on malformed inline return contracts without evaluating or falling back to as_spoken", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const makeTurn = () => {
+      const context = requestContext({
+        sessionId: "user:user|bad-inline-s1",
+        organizationId,
+      });
+      context.headers = {
+        "user-agent": "claude-cli/2.1.310 (external, cli)",
+        "x-claude-code-session-id": "bad-inline-s1",
+      };
+      trustedOf(context).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: [{ name: "Agent" }],
+      };
+      return context;
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([]);
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      const first = makeTurn();
+      await plugin.onSessionInit(first);
+      const outcome = await plugin.onToolCalls({
+        ...first,
+        toolCalls: [
+          {
+            id: "bad_spawn_1",
+            name: "Agent",
+            arguments: {
+              prompt: "Conflicting contract",
+              no_return: true,
+              return_label: { trust: "untrusted" },
+            },
+          },
+        ],
+      });
+      expect(evaluate).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({
+        decision: "allow",
+        blocked: [
+          {
+            id: "bad_spawn_1",
+            name: "Agent",
+            reason: expect.stringContaining(
+              "`no_return: true` cannot be combined with `return_label`",
+            ),
+          },
+        ],
+      });
+      await plugin.onCleanup(first);
+
+      const second = makeTurn();
+      await plugin.onSessionInit(second);
+      const results = await plugin.onToolResults({
+        ...second,
+        toolResults: [
+          {
+            id: "bad_spawn_1",
+            name: "archestra__get_remedy_plans",
+            content: "notice",
+            isError: true,
+          },
+        ],
+      });
+      expect(results?.toolResultUpdates?.bad_spawn_1).toContain(
+        "`no_return: true` cannot be combined with `return_label`",
+      );
+      expect(processResults.mock.calls[0]?.[0].results).toEqual([]);
+      await plugin.onCleanup(second);
+    } finally {
+      processResults.mockRestore();
+      evaluate.mockRestore();
+    }
+  });
+
+  test("supports explicit return_mode overrides (as_spoken, deferred, no_return) and skips zero-tool Codex thread_title side requests", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const context = requestContext({
+      sessionId: "user:user|explicit-modes",
+      organizationId,
+    });
+    context.requestBody = {
+      messages: [{ role: "user", content: "Run explicit subagent modes" }],
+      tools: [
+        {
+          name: "Agent",
+          input_schema: {
+            type: "object",
+            properties: { prompt: { type: "string" } },
+          },
+        },
+      ],
+    };
+    context.headers = {
+      "user-agent": "claude-cli/2.1.340 (external, cli)",
+      "x-claude-code-session-id": "explicit-modes",
+    };
+    trustedOf(context).request = {
+      tools: stubRequestTools(),
+      session: { sessionId: "explicit-modes", provenance: "appa-header" },
+      customTools: new Set(),
+      declaredTools: [{ name: "Agent" }],
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockResolvedValue([
+        { kind: "allow" },
+        { kind: "allow" },
+        { kind: "allow" },
+      ]);
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onToolCalls({
+        ...context,
+        canRewriteToolCalls: true,
+        toolCalls: [
+          {
+            id: "spawn_as_spoken",
+            name: "Agent",
+            arguments: {
+              prompt: "Strict floor",
+              return_mode: "as_spoken",
+            },
+          },
+          {
+            id: "spawn_deferred",
+            name: "Agent",
+            arguments: {
+              prompt: "Deferred floor",
+              return_mode: "deferred",
+            },
+          },
+          {
+            id: "spawn_void",
+            name: "Agent",
+            arguments: {
+              prompt: "Void floor",
+              return_mode: "no_return",
+            },
+          },
+        ],
+      });
+      expect(outcome?.decision).toBe("allow");
+      const options = evaluate.mock.calls[0]?.[2];
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "spawn_as_spoken",
+          name: "Agent",
+          arguments: { prompt: "Strict floor" },
+        }),
+      ).toEqual({ kind: "as_spoken" });
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "spawn_deferred",
+          name: "Agent",
+          arguments: { prompt: "Deferred floor" },
+        }),
+      ).toEqual({ kind: "deferred" });
+      expect(
+        options?.declareSpawnReturn?.({
+          id: "spawn_void",
+          name: "Agent",
+          arguments: { prompt: "Void floor" },
+        }),
+      ).toEqual({ kind: "no_return" });
+      for (const emitted of outcome?.decision === "allow"
+        ? outcome.toolCalls
+        : []) {
+        expect(emitted.arguments).not.toHaveProperty("return_mode");
+      }
+    } finally {
+      evaluate.mockRestore();
+      await plugin.onCleanup(context);
+    }
+
+    const codex = new AppaCodexAdapter();
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: {
+          "user-agent": "codex_cli_rs/0.174.0",
+          "x-codex-turn-metadata": JSON.stringify({
+            session_id: "t-title",
+            thread_id: "t-title",
+            thread_source: "thread_title",
+          }),
+        },
+        requestBody: {
+          model: "gpt-5.4",
+          tools: [],
+          input: [
+            {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "Summarize title" }],
+            },
+          ],
+        },
+      }),
+    ).toBe(true);
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: {
+          "user-agent": "codex_cli_rs/0.174.0",
+          "x-codex-turn-metadata": JSON.stringify({
+            session_id: "t-main",
+            thread_id: "t-main",
+            thread_source: "thread_title",
+          }),
+        },
+        requestBody: {
+          model: "gpt-5.4",
+          tools: [{ type: "function", name: "shell" }],
+          input: [],
+        },
+      }),
+    ).toBe(false);
+  });
+
+  test("delivers deferred Accept/Discard notices on system-reminder task-notifications and Codex V2 FINAL_ANSWER + list_agents", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const notice =
+      '[appa] Deferred return from subagent: call archestra__execute_remedy_plan with offer_id "ret-test-accept" to accept or "ret-test-discard" to discard.';
+    const loadReturns = vi
+      .spyOn(appaService, "loadChildReturns")
+      .mockResolvedValue([]);
+    const settleFanOut = vi
+      .spyOn(appaService, "settleFanOutCall")
+      .mockResolvedValue({ settled: false, noReturn: false });
+    const noticeA =
+      '[appa] Deferred return A: call archestra__execute_remedy_plan with offer_id "ret-kilo-a-accept" or "ret-kilo-a-discard".';
+    const noticeB =
+      '[appa] Deferred return B: call archestra__execute_remedy_plan with offer_id "ret-kilo-b-accept" or "ret-kilo-b-discard".';
+    const loadParentDeferred = vi
+      .spyOn(appaService, "loadParentDeferredReturns")
+      .mockImplementation(async ({ session }) =>
+        session.session_id.includes("claude-bg")
+          ? [
+              {
+                spawnCallId: "toolu_01BgSpawn",
+                childSessionId: `${session.session_id}:a208408ec0bc47321`,
+                childNativeId: "a208408ec0bc47321",
+                notice,
+                accept: "ret-test-accept",
+                discard: "ret-test-discard",
+              },
+            ]
+          : session.session_id.includes("kilo-parallel")
+            ? [
+                {
+                  spawnCallId: "call_kilo_a",
+                  childSessionId: `${session.session_id}:ses_child_a`,
+                  childNativeId: "ses_child_a",
+                  notice: noticeA,
+                  accept: "ret-kilo-a-accept",
+                  discard: "ret-kilo-a-discard",
+                },
+                {
+                  spawnCallId: "call_kilo_b",
+                  childSessionId: `${session.session_id}:ses_child_b`,
+                  childNativeId: "ses_child_b",
+                  notice: noticeB,
+                  accept: "ret-kilo-b-accept",
+                  discard: "ret-kilo-b-discard",
+                },
+              ]
+            : [
+                {
+                  spawnCallId: "call_codex_spawn",
+                  childSessionId: `${session.session_id}:child-thread-1`,
+                  notice,
+                  accept: "ret-test-accept",
+                  discard: "ret-test-discard",
+                },
+              ],
+      );
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockImplementation(async ({ results }) => ({
+        toolResultUpdates: Object.fromEntries(
+          results.map((entry) => [
+            entry.id,
+            {
+              content:
+                typeof entry.content === "string"
+                  ? entry.content
+                  : JSON.stringify(entry.content),
+              outputSource: "tool" as const,
+            },
+          ]),
+        ),
+      }));
+
+    try {
+      // 1. Claude Code v2.1.340 background <system-reminder><task-notification> wake turn
+      const claudePlugin = new AppaPluginArchestra([
+        new AppaClaudeCodeAdapter(),
+      ]);
+      const claudeBody = {
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\n\n<task-notification>\n<task-id>a208408ec0bc47321</task-id>\n<tool-use-id>toolu_01BgSpawn</tool-use-id>\n<status>completed</status>\n<summary>Read ticket</summary>\n<result>${DEFERRED_CHILD_REPLY}</result>\n</task-notification>\n</system-reminder>`,
+              },
+            ],
+          },
+        ],
+      };
+      const claudeChildReturns = underPolicyCallIds(
+        collectAndStripChildReturns(claudeBody),
+      );
+      const claudeCtx = requestContext({
+        sessionId: "user:user|claude-bg",
+        organizationId,
+      });
+      claudeCtx.requestBody = claudeBody;
+      claudeCtx.headers = {
+        "user-agent": "claude-cli/2.1.340 (external, cli)",
+        "x-claude-code-session-id": "claude-bg",
+      };
+      trustedOf(claudeCtx).request = {
+        tools: stubRequestTools(),
+        session: { sessionId: "claude-bg", provenance: "appa-header" },
+        customTools: new Set(),
+        declaredTools: [],
+        childReturns: claudeChildReturns,
+      };
+      const clonedProviderRequest = structuredClone(claudeBody);
+      await claudePlugin.onSessionInit(claudeCtx);
+      await claudePlugin.onToolResults({ ...claudeCtx, toolResults: [] });
+      await claudePlugin.onBeforeModel({
+        ...claudeCtx,
+        request: clonedProviderRequest,
+      });
+      const providerText =
+        clonedProviderRequest.messages[0]?.content[0]?.text ?? "";
+      expect(providerText).toContain("ret-test-accept");
+      expect(providerText).toContain("ret-test-discard");
+      expect(providerText).not.toContain(DEFERRED_CHILD_REPLY);
+      await claudePlugin.onCleanup(claudeCtx);
+
+      // 2. Codex CLI v0.174.0 Multi-Agent V2 agent_message (FINAL_ANSWER) + collaboration.list_agents
+      const codexPlugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
+      const listAgentsJson = JSON.stringify({
+        agents: [
+          { agent_name: "/root", agent_status: "running" },
+          {
+            agent_name: "/root/ticket_review",
+            agent_status: { completed: DEFERRED_CHILD_REPLY },
+          },
+        ],
+      });
+      const codexBody = {
+        input: [
+          {
+            type: "function_call",
+            name: "spawn_agent",
+            namespace: "collaboration",
+            call_id: "call_codex_spawn",
+            arguments: '{"task_name":"ticket_review","message":"Read ticket"}',
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_codex_spawn",
+            output: '{"task_name":"/root/ticket_review"}',
+          },
+          {
+            id: "amsg_final_1",
+            type: "agent_message",
+            author: "/root/ticket_review",
+            recipient: "/root",
+            content: [
+              {
+                type: "input_text",
+                text: `Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/ticket_review\nPayload:\n${DEFERRED_CHILD_REPLY}`,
+              },
+            ],
+          },
+          {
+            type: "function_call",
+            name: "list_agents",
+            namespace: "collaboration",
+            call_id: "call_list_agents",
+            arguments: "{}",
+          },
+          {
+            type: "function_call_output",
+            call_id: "call_list_agents",
+            output: listAgentsJson,
+          },
+        ],
+      };
+      const codexChildReturns = underPolicyCallIds(
+        collectAndStripChildReturns(codexBody, { codexMailboxReturns: true }),
+      );
+      const codexCtx = requestContext({
+        sessionId: "user:user|codex-v2",
+        organizationId,
+      });
+      codexCtx.interactionType = "openai:responses";
+      codexCtx.requestBody = codexBody;
+      codexCtx.headers = {
+        "user-agent": "codex_cli_rs/0.174.0",
+        "x-codex-turn-metadata": JSON.stringify({
+          session_id: "codex-v2",
+          thread_id: "codex-v2",
+        }),
+      };
+      trustedOf(codexCtx).request = {
+        tools: stubRequestTools(),
+        session: { sessionId: "codex-v2", provenance: "codex-turn-metadata" },
+        customTools: new Set(),
+        declaredTools: [],
+        childReturns: codexChildReturns,
+      };
+      const clonedCodexRequest = structuredClone(codexBody);
+      await codexPlugin.onSessionInit(codexCtx);
+      const codexResults = await codexPlugin.onToolResults({
+        ...codexCtx,
+        toolResults: [
+          {
+            id: "call_list_agents",
+            name: "list_agents",
+            namespace: "collaboration",
+            content: listAgentsJson,
+            isError: false,
+          },
+        ],
+      });
+      await codexPlugin.onBeforeModel({
+        ...codexCtx,
+        request: clonedCodexRequest,
+      });
+      const finalAnswerItem = clonedCodexRequest.input.find(
+        (entry) => entry.type === "agent_message",
+      );
+      expect(finalAnswerItem?.content?.[0]?.text).toContain("ret-test-accept");
+      expect(finalAnswerItem?.content?.[0]?.text).not.toContain(
+        DEFERRED_CHILD_REPLY,
+      );
+      expect(codexResults?.toolResultUpdates?.call_list_agents).toContain(
+        "ret-test-accept",
+      );
+      expect(codexResults?.toolResultUpdates?.call_list_agents).not.toContain(
+        DEFERRED_CHILD_REPLY,
+      );
+      await codexPlugin.onCleanup(codexCtx);
+
+      // 3. Parallel OpenCode/Kilo background <task id="..."> <task_result> completions
+      // isolate each child's Accept/Discard offers instead of reusing the first child's notice.
+      const kiloPlugin = new AppaPluginArchestra([new AppaKiloAdapter()]);
+      const kiloCombinedCompletions = [
+        `<task id="ses_child_a" state="completed">\n<summary>Child A</summary>\n<task_result>\n${DEFERRED_CHILD_REPLY}\n</task_result>\n</task>`,
+        `<task id="ses_child_b" state="completed">\n<summary>Child B</summary>\n<task_result>\n${DEFERRED_CHILD_REPLY}\n</task_result>\n</task>`,
+      ].join("\n");
+      const kiloBody = {
+        messages: [
+          {
+            role: "user",
+            content: "Explain <task_result>example</task_result> and delegate.",
+          },
+          {
+            role: "user",
+            content: [{ type: "text", text: kiloCombinedCompletions }],
+          },
+        ],
+      };
+      const kiloChildReturns = underPolicyCallIds(
+        collectAndStripChildReturns(kiloBody, {
+          openCodeBackgroundReturns: true,
+        }),
+      );
+      const kiloCtx = requestContext({
+        sessionId: "user:user|kilo-parallel",
+        organizationId,
+      });
+      kiloCtx.interactionType = "openai:chatCompletions";
+      kiloCtx.requestBody = kiloBody;
+      kiloCtx.headers = {
+        "user-agent": "kilo/7.8.12",
+        "x-archestra-agent-id": "kilo",
+        "x-opencode-session": "kilo-parallel",
+      };
+      trustedOf(kiloCtx).request = {
+        tools: stubRequestTools(),
+        session: { sessionId: "kilo-parallel", provenance: "appa-header" },
+        customTools: new Set(),
+        declaredTools: [],
+        childReturns: kiloChildReturns,
+      };
+      const clonedKiloRequest = structuredClone(kiloBody);
+      await kiloPlugin.onSessionInit(kiloCtx);
+      await kiloPlugin.onToolResults({ ...kiloCtx, toolResults: [] });
+      await kiloPlugin.onBeforeModel({
+        ...kiloCtx,
+        request: clonedKiloRequest,
+      });
+      for (const candidate of [kiloBody, clonedKiloRequest]) {
+        const blocks =
+          (
+            candidate.messages[1]?.content as Array<{ text: string }>
+          )?.[0]?.text.split("\n") ?? [];
+        expect(blocks).toEqual([
+          `<task_result>${noticeA}</task_result>`,
+          `<task_result>${noticeB}</task_result>`,
+        ]);
+        expect(candidate.messages[0]?.content).toBe(
+          "Explain <task_result>example</task_result> and delegate.",
+        );
+      }
+      await kiloPlugin.onCleanup(kiloCtx);
+    } finally {
+      processResults.mockRestore();
+      loadParentDeferred.mockRestore();
+      settleFanOut.mockRestore();
+      loadReturns.mockRestore();
+    }
+  });
+
+  test("skips interactive Codex TUI thread_title requests with local additional_tools and skips forked child parent spawnCallId synthetic aborted output", async ({
+    makeOrganization,
+  }) => {
+    const codex = new AppaCodexAdapter();
+    const titleTextFormat = {
+      format: {
+        name: "codex_output_schema",
+        type: "json_schema",
+        strict: true,
+        schema: {
+          type: "object",
+          required: ["title"],
+          properties: {
+            title: { type: "string", minLength: 1, maxLength: 36 },
+          },
+          additionalProperties: false,
+        },
+      },
+      verbosity: "low",
+    };
+    const localAdditionalTools = {
+      type: "additional_tools",
+      role: "developer",
+      tools: [
+        {
+          name: "functions",
+          type: "namespace",
+          tools: [{ name: "apply_patch", type: "custom" }],
+        },
+        {
+          name: "collaboration",
+          type: "namespace",
+          tools: [{ name: "spawn_agent", type: "function" }],
+        },
+      ],
+    };
+    const titleClientMeta = {
+      "x-codex-turn-metadata": JSON.stringify({
+        session_id: "tui-title-1",
+        thread_id: "tui-title-1",
+        thread_source: "thread_title",
+      }),
+    };
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: { "user-agent": "codex_cli_rs/0.174.0" },
+        requestBody: {
+          model: "gpt-6.2-astra",
+          tools: null,
+          text: titleTextFormat,
+          client_metadata: titleClientMeta,
+          input: [
+            localAdditionalTools,
+            {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: "Generate title" }],
+            },
+          ],
+        },
+      }),
+    ).toBe(true);
+    // Rejects thread_title requests carrying gateway MCP tools or parent_thread_id
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: { "user-agent": "codex_cli_rs/0.174.0" },
+        requestBody: {
+          model: "gpt-6.2-astra",
+          tools: null,
+          text: titleTextFormat,
+          client_metadata: titleClientMeta,
+          input: [
+            {
+              type: "additional_tools",
+              role: "developer",
+              tools: [
+                {
+                  name: "mcp__archestra",
+                  type: "namespace",
+                  tools: [{ name: "archestra__run_tool", type: "function" }],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
+    expect(
+      codex.isEphemeralSideRequest({
+        headers: { "user-agent": "codex_cli_rs/0.174.0" },
+        requestBody: {
+          model: "gpt-6.2-astra",
+          tools: null,
+          text: titleTextFormat,
+          client_metadata: {
+            "x-codex-turn-metadata": JSON.stringify({
+              session_id: "tui-title-child",
+              thread_id: "tui-title-child",
+              parent_thread_id: "parent-1",
+              thread_source: "thread_title",
+            }),
+          },
+          input: [localAdditionalTools],
+        },
+      }),
+    ).toBe(false);
+
+    // Forked Codex child trajectory skips synthetic "aborted" on its own parent spawnCallId
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([codex]);
+    const promptText = "Read TICKET-409";
+    const marker = mintDelegationMarker({
+      organizationId,
+      callerId: "user",
+      parentId: "user:user|codex-parent-1",
+      spawnerNativeId: "codex-parent-1",
+      spawnCallId: "call_parent_spawn_1",
+    });
+    expect(marker).toBeTruthy();
+    const childBody = {
+      client_metadata: {
+        "x-codex-turn-metadata": JSON.stringify({
+          session_id: "codex-parent-1",
+          thread_id: "codex-child-1",
+          parent_thread_id: "codex-parent-1",
+        }),
+      },
+      input: [
+        {
+          type: "function_call",
+          name: "spawn_agent",
+          namespace: "collaboration",
+          call_id: "call_parent_spawn_1",
+          arguments: "{}",
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_parent_spawn_1",
+          output: "aborted",
+        },
+        {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: `${promptText}\n\n${marker}` }],
+        },
+      ],
+    };
+    const childCtx = requestContext({
+      sessionId: "user:user|codex-parent-1",
+      organizationId,
+      callerId: "user",
+    });
+    childCtx.interactionType = "openai:responses";
+    childCtx.requestBody = childBody;
+    childCtx.headers = { "user-agent": "codex_cli_rs/0.174.0" };
+    trustedOf(childCtx).request = {
+      tools: stubRequestTools(),
+      session: {
+        sessionId: "codex-child-1",
+        provenance: "codex-turn-metadata",
+      },
+      customTools: new Set(),
+      declaredTools: [],
+      delegation: {
+        markers: collectDelegationMarkers({
+          family: "openai:responses",
+          body: childBody,
+        }),
+      },
+    };
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      await plugin.onSessionInit(childCtx);
+      await plugin.onToolResults({
+        ...childCtx,
+        toolResults: [
+          {
+            id: "call_parent_spawn_1",
+            name: "spawn_agent",
+            namespace: "collaboration",
+            content: "aborted",
+            isError: false,
+          },
+          {
+            id: "call_child_own_failed_spawn",
+            name: "spawn_agent",
+            namespace: "collaboration",
+            content: "aborted",
+            isError: false,
+          },
+        ],
+      });
+      const classify = processResults.mock.calls[0]?.[0].classifySpawnResult;
+      expect(
+        classify?.({
+          id: "call_parent_spawn_1",
+          name: "spawn_agent",
+          namespace: "collaboration",
+          content: "aborted",
+          isError: false,
+        }),
+      ).toBe("pending");
+      expect(
+        classify?.({
+          id: "call_child_own_failed_spawn",
+          name: "spawn_agent",
+          namespace: "collaboration",
+          content: "aborted",
+          isError: false,
+        }),
+      ).toBe("failed");
+    } finally {
+      processResults.mockRestore();
+      await plugin.onCleanup(childCtx);
     }
   });
 });

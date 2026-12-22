@@ -147,6 +147,8 @@ describe("Kimi Code subagents", () => {
       }),
     ).toEqual(["run_in_background"]);
     expect(adapter.isSpawnTool("AgentSwarm")).toBe(true);
+    expect(adapter.isFanOutSpawnTool("AgentSwarm")).toBe(true);
+    expect(adapter.settlesFanOutOnResult("AgentSwarm")).toBe(true);
     expect(
       adapter.unsupportedSpawnFields({
         name: "AgentSwarm",
@@ -156,13 +158,71 @@ describe("Kimi Code subagents", () => {
           items: ["a"],
         },
       }),
-    ).toEqual(["items", "prompt_template"]);
+    ).toBeUndefined();
+    expect(
+      adapter.spawnPromptField("AgentSwarm", {
+        description: "d",
+        prompt_template: "Review {{item}}",
+        items: ["a"],
+      }),
+    ).toEqual({ field: "prompt_template", kind: "text", fanOut: true });
     expect(
       adapter.unsupportedSpawnFields({
         name: "AgentSwarm",
         arguments: { description: "d" },
       }),
-    ).toEqual(["description"]);
+    ).toEqual(["prompt_template", "items"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {{item}}",
+          items: ["auth", "auth"],
+        },
+      }),
+    ).toEqual(["items"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {{item}}",
+          items: ["auth", " auth "],
+        },
+      }),
+    ).toEqual(["items"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review all modules without substituting item",
+          items: ["auth", "billing"],
+        },
+      }),
+    ).toEqual(["prompt_template"]);
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {item} module",
+          items: ["auth", "billing"],
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      adapter.unsupportedSpawnFields({
+        name: "AgentSwarm",
+        arguments: {
+          description: "d",
+          prompt_template: "Review {{item}}",
+          items: ["a"],
+          run_in_background: true,
+        },
+      }),
+    ).toEqual(["run_in_background"]);
     expect(
       adapter.unsupportedSpawnFields({ name: "Bash", arguments: {} }),
     ).toBeUndefined();

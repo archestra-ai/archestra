@@ -306,6 +306,38 @@ fn owned_rules_move_in_place_and_every_other_rule_stays() {
     assert!(!setup.descriptor_path().exists());
 }
 
+/// Claude Desktop connected first, and Claude Code shares the allow rules
+/// of the gateway with it: its receipt added none of them. A new prefix
+/// moves the shared rules as it moves owned ones, or Claude Code would ask
+/// for each helper under its new name. They are this setup's own from then
+/// on.
+#[test]
+fn rules_shared_with_another_apps_setup_move_to_the_new_prefix_too() {
+    let setup = Setup::new(&strings(&OWNED), Some(&settings(&everything(), &[], &[])));
+    let mut receipt = setup.receipt();
+    let Undo::JsonListItems(entry) = &mut receipt.undo[0].undo else {
+        panic!("the permissions entry");
+    };
+    entry.borrowed = std::mem::take(&mut entry.added);
+    receipt.save(setup.home()).expect("receipt");
+
+    assert_eq!(setup.sync("acme__"), Ok(Synced::Changed));
+
+    let allow = setup.allow();
+    for rule in branded() {
+        assert!(allow.contains(&rule), "{rule} in {allow:?}");
+    }
+    for rule in OWNED {
+        assert!(!allow.contains(&rule.to_owned()), "{rule} in {allow:?}");
+    }
+    assert_eq!(setup.owned(), branded());
+    let Undo::JsonListItems(entry) = &setup.receipt().undo[0].undo else {
+        panic!("the permissions entry");
+    };
+    assert!(entry.borrowed.is_empty());
+    assert_eq!(setup.descriptor_prefix(), "acme__");
+}
+
 #[test]
 fn a_new_name_the_user_has_already_stays_theirs() {
     let mut allow = vec![branded()[0].clone()];

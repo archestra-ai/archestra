@@ -547,11 +547,24 @@ impl AppSession<'_, '_> {
             recovery.committed = true;
             return Ok(Some(recovery));
         }
+        // An app that reads its settings only at its start is closed while
+        // they are put back, as for a setup: the person may have opened it
+        // since the run that did not finish. One that stays open keeps the
+        // journal: the run of this session then says that the earlier
+        // changes wait, and the next run tries again.
+        if let Err(error) = self.close_app() {
+            self.say(Line::Warn(format!(
+                "An earlier archestra run on {id} did not finish, and what it changed cannot be put back now: {error}."
+            )));
+            return Ok(None);
+        }
         self.say(Line::Info(format!(
             "An earlier archestra run on {id} did not finish. archestra puts back what it changed."
         )));
         let run = RunCx::new(self.engine, &self.app, journal.paths.clone());
         recovery.rollback = self.roll_back(&run, &mut journal);
+        // Open again now: this session may make no run of its own.
+        self.open_app();
         if journal.mode == JournalMode::Connect {
             recovery.revoke_token = journal.revoke_token.clone();
         }

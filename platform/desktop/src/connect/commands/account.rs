@@ -92,6 +92,9 @@ pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
     };
     let shown = contexts::host_of(&origin);
     if !grant::holds_sign_in(&home, &origin) {
+        // The sign-in ended by itself: a logout still leaves nothing that
+        // a setup kept for the deployment.
+        crate::connect::removal::forget_what_was_kept_for(&home, &origin);
         host.terminal
             .say(&format!("archestra is not signed in to {shown}."));
         return Exit::Done;
@@ -378,7 +381,12 @@ fn claude_desktop_token(
         }
     };
     let mut headers = std::collections::BTreeMap::new();
-    if kept.subscription {
+    // Signed out, a subscription goes alone. Signed in, it never does: a
+    // header that could not be read now (the network for a moment) fails
+    // the helper, so that Claude Desktop asks again. It would keep an
+    // answer with no header for minutes, and the proxy refuses that.
+    let signed_in = grant::signed_in(home, &origin_of(&args.url)).is_some();
+    if kept.subscription && signed_in {
         match crate::connect::desktop::identity_headers(
             home,
             &args.url,
@@ -387,6 +395,7 @@ fn claude_desktop_token(
             Ok(identity) => headers = identity,
             Err(error) => {
                 let _ = writeln!(err, "{error}");
+                return Exit::Failed;
             }
         }
     }
@@ -654,6 +663,47 @@ mod tests {
                 .then(|| "https://a.example.com/v1/mcp/1".to_owned()),
             format,
         }
+    }
+
+    /// Claude Desktop keeps what its helper printed for minutes. Signed
+    /// in, a subscription never goes without the header that names the
+    /// person: when that header cannot be read now, the helper fails, and
+    /// Claude Desktop asks again. Signed out, the subscription goes alone.
+    #[test]
+    fn claude_desktops_helper_fails_where_the_sign_ins_header_cannot_be_read() {
+        use crate::connect::desktop::secret::{self, Kept};
+        let home = tempfile::tempdir().expect("home");
+        // Nothing listens there: the header cannot be fetched.
+        let deployment = "http://127.0.0.1:9";
+        let subscription = Kept {
+            token: "sk-ant-oat01-of-the-person".to_owned(),
+            subscription: true,
+        };
+        secret::write(home.path(), &secret::account(deployment), &subscription).expect("kept");
+        let helper = TokenArgs {
+            url: deployment.to_owned(),
+            ..args(TokenFor::ClaudeDesktop, TokenFormat::Headers)
+        };
+        let run = || {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let exit = claude_desktop_token(&helper, home.path(), &mut out, &mut err);
+            (exit, String::from_utf8(out).expect("text"))
+        };
+
+        // Signed out: the subscription alone, as before the sign-in.
+        let (exit, printed) = run();
+        assert_eq!(exit, Exit::Done);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&printed).expect("JSON"),
+            json!({ "token": "sk-ant-oat01-of-the-person", "headers": {} })
+        );
+
+        // Signed in, and the deployment does not answer: nothing is
+        // printed for Claude Desktop to keep.
+        crate::grant::sign_in_for_tests(home.path(), deployment, "ada@example.com");
+        let (exit, printed) = run();
+        assert_eq!(exit, Exit::Failed);
+        assert_eq!(printed, "");
     }
 
     #[test]

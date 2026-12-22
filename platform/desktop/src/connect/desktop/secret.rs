@@ -128,10 +128,14 @@ pub fn forget(home: &Path, client_id: &str, deployment: &str) {
 /// already.
 pub fn delete(home: &Path, account: &str) -> Result<(), String> {
     remove_file(home, account)?;
-    if secrets::preferred() == secrets::Store::File {
-        return Ok(());
+    // The system store too, whatever this run prefers: another run may
+    // have kept it there, and [`read`] looks there once the file is gone.
+    match secrets::delete(account) {
+        Ok(()) => Ok(()),
+        // A computer with no system store has nothing there.
+        Err(_) if secrets::preferred() == secrets::Store::File => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
-    secrets::delete(account).map_err(|error| error.to_string())
 }
 
 fn remove_file(home: &Path, account: &str) -> Result<(), String> {
@@ -178,6 +182,24 @@ mod tests {
         assert_eq!(read(home.path(), &account), Ok(None));
         assert!(!file.parent().expect("folder").exists());
         delete(home.path(), &account).expect("again");
+    }
+
+    /// A run that keeps its sign-in in a file forgets a credential that
+    /// another run kept in the system store: the helper looks there once
+    /// the file is gone, and would still print it.
+    #[test]
+    fn a_forgotten_credential_leaves_the_system_store_whatever_this_run_prefers() {
+        let home = tempfile::tempdir().expect("home");
+        let account = account("https://other-run.example.com");
+        let kept = Kept {
+            token: "sk-ant-oat01-z".to_owned(),
+            subscription: true,
+        };
+        // Kept by a run with the system store; this one prefers the file.
+        secrets::write(&account, &serde_json::to_string(&kept).expect("json")).expect("store");
+        assert_eq!(read(home.path(), &account), Ok(Some(kept)));
+        delete(home.path(), &account).expect("delete");
+        assert_eq!(read(home.path(), &account), Ok(None));
     }
 
     #[test]

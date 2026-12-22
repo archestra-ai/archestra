@@ -370,7 +370,11 @@ pub(super) fn list_add(
             match &current {
                 Some(items) => {
                     for item in &old_owned {
+                        // What the plan no longer names goes, but for what
+                        // the setup of another app shares: it stays there
+                        // as that setup's.
                         if !values.contains(item)
+                            && !kept_elsewhere(item)
                             && let Some(index) = items.iter().position(|present| present == item)
                         {
                             doc = doc

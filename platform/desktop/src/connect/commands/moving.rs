@@ -64,6 +64,11 @@ pub(super) struct Client<'c> {
     /// Parts this run turns on (`archestra connect <app> --part`): they
     /// leave the parts that the kept setup keeps off on this computer.
     pub turn_on: Vec<Part>,
+    /// Parts this run turns off: they join the parts that are kept off,
+    /// and the fresh plan is fitted without them. For an app whose other
+    /// parts depend on the one that goes off
+    /// ([`crate::connect::apps::App::fits_its_parts`]).
+    pub turn_off: Vec<Part>,
 }
 
 impl Client<'static> {
@@ -73,6 +78,7 @@ impl Client<'static> {
             label: app.label,
             spec: app.spec(),
             turn_on: Vec::new(),
+            turn_off: Vec::new(),
         }
     }
 }
@@ -279,11 +285,16 @@ pub(super) fn reconnect(
         (Kept::Record, Some(record)) => choice::with_chosen(engine.env.home(), &record.off),
         (Kept::Record, None) => choice::off(engine.env.home()),
     };
-    let off: Vec<Part> = kept_off
+    let mut off: Vec<Part> = kept_off
         .iter()
         .copied()
         .filter(|part| !client.turn_on.contains(part))
         .collect();
+    for part in &client.turn_off {
+        if !off.contains(part) {
+            off.push(*part);
+        }
+    }
     // A part to turn on that the setup does not give needs the approval:
     // the setup changes in Archestra. It starts from the parts that are on
     // here, and the ones this run turns on.

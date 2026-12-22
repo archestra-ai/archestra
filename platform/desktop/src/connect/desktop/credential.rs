@@ -73,11 +73,13 @@ pub(crate) fn apply(
     let file = cx.path(&credential.file)?;
     let home = cx.env.home();
     let account = secret::account(&credential.deployment);
-    let kept = obtain(credential, cx, home, &account, &file)?;
-
-    // The store first: the helper the profile names reads it.
+    // Read once, before anything is asked of the person: a store that
+    // cannot be read ends the run here, not after a sign-in in the browser
+    // whose result could not be kept.
     let before = secret::read(home, &account)
         .map_err(|reason| StepError::Failed(format!("{reason}. {UNCHANGED}")))?;
+    let kept = obtain(credential, cx, home, before.as_ref(), &file)?;
+
     // A rollback leaves what was kept before the run; a disconnect takes
     // it away.
     let mut entries = vec![journal_change(
@@ -159,7 +161,7 @@ fn obtain(
     credential: &DesktopCredential,
     cx: &StepCx<'_>,
     home: &Path,
-    account: &str,
+    before: Option<&Kept>,
     file: &Path,
 ) -> Result<Kept, StepError> {
     let failed = |reason: String| StepError::Failed(format!("{reason}. {UNCHANGED}"));
@@ -203,11 +205,9 @@ fn obtain(
     }
     // The subscription the program keeps, then the one an installer of
     // before wrote into the profile, while the proxy takes it.
-    let stored = secret::read(home, account)
-        .ok()
-        .flatten()
+    let stored = before
         .filter(|kept| kept.subscription)
-        .map(|kept| kept.token);
+        .map(|kept| kept.token.clone());
     let in_profile = std::fs::read(file)
         .ok()
         .and_then(|bytes| Document::parse(&bytes).ok())

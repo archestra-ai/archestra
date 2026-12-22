@@ -57,8 +57,11 @@ const EARLIER: &str = "Set up by an earlier version";
 
 /// Runs `archestra disconnect`.
 pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
-    if let Some(exit) = fitted_off(args, host) {
-        host.progress.event(&Event::End { code: exit.code() });
+    if let Some((exit, handed_over)) = fitted_off(args, host) {
+        // A newer program that took the run over ended the events itself.
+        if !handed_over {
+            host.progress.event(&Event::End { code: exit.code() });
+        }
         return exit;
     }
     let exit = match run(args, host) {
@@ -74,17 +77,21 @@ pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
 }
 
 /// Turns parts of one app off where the rest of its setup depends on them
-/// ([`App::fits_its_parts`]): the parts are noted as off, and the app gets
-/// its fresh plan, fitted to what is on now, which takes them out with the
-/// rest in its order. Without it, Claude Desktop with the LLM proxy off
-/// would keep a gateway in a profile that it no longer reads, and show its
-/// tools as connected. `None`: the run takes the parts off as for any app.
-/// That is so for another app, for no part of it that is on, for the last
-/// part that connects the app (the app is then disconnected, and its setup
-/// kept), and where no fresh plan comes: from a deployment that gives none
+/// ([`App::fits_its_parts`]): the app gets its fresh plan, fitted to what
+/// is on without them, which takes them out with the rest in its order and
+/// keeps them off in the receipt. Without it, Claude Desktop with the LLM
+/// proxy off would keep a gateway in a profile that it no longer reads,
+/// and show its tools as connected. The receipt changes only with the plan
+/// that is applied: a run that stops halfway leaves both as they were.
+///
+/// `None`: the run takes the parts off as for any app. That is so for
+/// another app, for no part of it that is on, for the last part that
+/// connects the app (the app is then disconnected, and its setup kept),
+/// and where no fresh plan comes: from a deployment that gives none
 /// without an approval, or that does not answer now. A person can always
-/// turn a part off.
-fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
+/// turn a part off. `Some(_, true)`: a newer program took the run over and
+/// ended the events.
+fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<(Exit, bool)> {
     let app = args
         .app
         .as_deref()
@@ -112,16 +119,7 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
     if !stays_connected {
         return None;
     }
-    let mut noted = before.clone();
-    noted.turn_off(&going);
-    if let Err(error) = noted.save(&home) {
-        host.terminal.warn(&format!(
-            "{}: archestra could not note the parts that are off ({error}).",
-            app.label
-        ));
-        return Some(Exit::Failed);
-    }
-    let fitted = super::connecting::connect_within(
+    let (fitted, handed_over) = super::connecting::connect_within_or_handed_over(
         &super::ConnectArgs {
             app: Some(app.id.to_owned()),
             url: Some(origin),
@@ -130,8 +128,12 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
             no_open: true,
             ..super::ConnectArgs::default()
         },
+        &going,
         host,
     );
+    if handed_over {
+        return Some((fitted, true));
+    }
     let names: Vec<&str> = going.iter().map(|part| part.label()).collect();
     // The run can end well with the plan not applied (the deployment
     // refused it, or wants an approval): only a setup that has nothing of
@@ -155,15 +157,7 @@ fn fitted_off(args: &DisconnectArgs, host: &mut Host<'_>) -> Option<Exit> {
             names.join(", "),
             app.id
         ));
-        return Some(Exit::Done);
-    }
-    // The setup is as it was: so is what the receipt says of its parts.
-    if receipt::load(&home, app.id)
-        .ok()
-        .flatten()
-        .is_some_and(|now| now.setup_id == before.setup_id && now.undo == before.undo)
-    {
-        let _ = before.save(&home);
+        return Some((Exit::Done, false));
     }
     // No fresh plan (the deployment does not answer, or the run could not
     // go on): the part itself still comes off, as for any app.

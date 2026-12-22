@@ -84,12 +84,22 @@ pub(super) fn check(check: &Check<'_>) -> Checked {
     });
     match answered {
         Err(reason) => Checked::Failed(reason),
-        Ok((401, _)) => Checked::Refused,
-        Ok((status, _)) if !(200..300).contains(&status) => Checked::Failed(format!(
+        Ok((status, bytes)) => verdict(status, &bytes),
+    }
+}
+
+/// What an answer of the LLM proxy says of the credential that was sent.
+/// Only a 401 or a 403 says that the credential is not taken (one that
+/// ended or was never one, or one that its owner took back): the sign-in
+/// then gives a new one. Any other failure says nothing of it.
+fn verdict(status: u16, body: &[u8]) -> Checked {
+    match status {
+        401 | 403 => Checked::Refused,
+        status if !(200..300).contains(&status) => Checked::Failed(format!(
             "The LLM proxy answered the check with an error ({status}). Check the access to the model, the quota and the routing of the proxy"
         )),
-        Ok((_, bytes)) => {
-            let completion = serde_json::from_slice::<Value>(&bytes).is_ok_and(|answer| {
+        _ => {
+            let completion = serde_json::from_slice::<Value>(body).is_ok_and(|answer| {
                 answer.get("type").and_then(Value::as_str) == Some("message")
                     && answer
                         .get("content")
@@ -180,6 +190,24 @@ pub(super) fn plain(error: &reqwest::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A credential that is not taken asks for a new sign-in, also one
+    /// that its owner took back. A proxy that fails for another reason
+    /// does not: the credential may work.
+    #[test]
+    fn only_a_credential_that_is_not_taken_is_refused() {
+        let message = br#"{"type":"message","content":[{"type":"text","text":"OK"}]}"#;
+        assert_eq!(verdict(200, message), Checked::Accepted);
+        assert_eq!(verdict(401, b"{}"), Checked::Refused);
+        assert_eq!(verdict(403, br#"{"error":"revoked"}"#), Checked::Refused);
+        for status in [400, 404, 429, 500, 502, 529] {
+            assert!(
+                matches!(verdict(status, message), Checked::Failed(_)),
+                "{status}"
+            );
+        }
+        assert!(matches!(verdict(200, b"{}"), Checked::Failed(_)));
+    }
 
     #[test]
     fn the_revision_of_head_is_read_from_the_references() {

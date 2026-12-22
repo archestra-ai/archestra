@@ -128,7 +128,11 @@ fn sync_locked(
     let Undo::JsonListItems(entry) = &receipt.undo[index].undo else {
         return Ok(Synced::Nothing);
     };
-    let owned = entry.added.clone();
+    // The rules of the setup: the ones it added, and the ones it shares
+    // with the setup of another app for the same gateway (Claude Desktop).
+    // A new prefix moves both, or the app would prompt for every rule it
+    // shares.
+    let owned = union(&entry.added, &entry.borrowed);
     let settings = entry.file.clone();
     let moves = moves(&owned, change);
     // A launch that died between a write and its rename left a temporary
@@ -204,7 +208,7 @@ fn sync_locked(
     // The descriptor follows when no rule the setup owns keeps another
     // prefix. With a rule the user guards, later launches try again.
     let still_owned = match &receipt.undo[index].undo {
-        Undo::JsonListItems(entry) => entry.added.clone(),
+        Undo::JsonListItems(entry) => union(&entry.added, &entry.borrowed),
         _ => Vec::new(),
     };
     let descriptor = if has_stale(&still_owned, change) {
@@ -410,11 +414,16 @@ fn descriptor_with_prefix(
     Some((path, new))
 }
 
+/// The rules of the setup after a move: all are its own now. A rule that
+/// it shared is under the new prefix by this setup's doing; one that did
+/// not move is still kept by the other setup as well, and goes with the
+/// last of the two.
 fn set_owned(receipt: &mut Receipt, index: usize, owned: Vec<String>) {
     if let Some(Undo::JsonListItems(entry)) =
         receipt.undo.get_mut(index).map(|entry| &mut entry.undo)
     {
         entry.added = owned;
+        entry.borrowed.clear();
     }
 }
 

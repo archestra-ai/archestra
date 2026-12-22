@@ -51,7 +51,7 @@ pub(super) const APP_REMOVED: &str = "App removed, setup left behind";
 /// Runs `archestra connect`.
 pub fn connect(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
     let mut handed_over = false;
-    let exit = match run(args, host, &mut handed_over) {
+    let exit = match run(args, &[], host, &mut handed_over) {
         Ok(exit) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
@@ -67,17 +67,39 @@ pub fn connect(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
 
 /// [`connect`] as a step of another run, which ends the events itself.
 pub(super) fn connect_within(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
+    connect_within_or_handed_over(args, &[], host).0
+}
+
+/// [`connect_within`], and whether a newer program took the run over: it
+/// ran the whole command again and ended the events, so the caller is
+/// done.
+///
+/// `parts_off`: parts that this run turns off for the named app, which is
+/// connected: its fresh plan is fitted without them, and its receipt keeps
+/// them off from then on. `archestra disconnect <app> --part` asks for it,
+/// for an app whose other parts depend on the one that goes off.
+pub(super) fn connect_within_or_handed_over(
+    args: &ConnectArgs,
+    parts_off: &[Part],
+    host: &mut Host<'_>,
+) -> (Exit, bool) {
     let mut handed_over = false;
-    match run(args, host, &mut handed_over) {
+    let exit = match run(args, parts_off, host, &mut handed_over) {
         Ok(exit) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
         }
-    }
+    };
+    (exit, handed_over)
 }
 
-fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Result<Exit, Stop> {
+fn run(
+    args: &ConnectArgs,
+    parts_off: &[Part],
+    host: &mut Host<'_>,
+    handed_over: &mut bool,
+) -> Result<Exit, Stop> {
     if args.sign_in {
         return sign_in_only(args, host);
     }
@@ -429,6 +451,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             label: &row.app.label,
             spec,
             turn_on: args.parts.clone(),
+            turn_off: parts_off.to_vec(),
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);

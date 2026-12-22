@@ -136,6 +136,8 @@ struct Run {
     progress: Recorder,
     /// No person asked for the runs: the tray icon's own.
     unattended: std::cell::Cell<bool>,
+    /// Where a run dies, with no rollback.
+    crash: std::cell::Cell<Option<crate::connect::Stop>>,
 }
 
 impl Run {
@@ -150,6 +152,7 @@ impl Run {
             fake: Arc::new(Fake::default()),
             progress: Recorder::default(),
             unattended: std::cell::Cell::new(false),
+            crash: std::cell::Cell::new(None),
         }
     }
 
@@ -202,6 +205,10 @@ impl Run {
             options: Options {
                 desktop: Desktop::new(self.fake.clone()),
                 unattended: self.unattended.get(),
+                hooks: crate::connect::Hooks {
+                    crash: self.crash.get(),
+                    ..crate::connect::Hooks::default()
+                },
                 ..Options::default()
             },
         }
@@ -693,6 +700,59 @@ fn the_allow_rules_shared_with_claude_code_go_with_the_last_setup() {
     assert_eq!(run.files(), before);
 }
 
+/// The gateway of Claude Desktop's setup gets another name, and with it
+/// other allow rules. The rules of before that Claude Code shares stay in
+/// its settings: an update of one app's setup takes nothing from the
+/// other's.
+#[test]
+fn an_update_leaves_the_allow_rules_that_claude_code_shares() {
+    use crate::connect::undo::Undo;
+    let run = Run::new();
+    let home = run.home.path();
+    let rules = || -> Vec<String> {
+        std::fs::read(home.join(".claude/settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|settings| settings["permissions"]["allow"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rule| rule.as_str().map(str::to_owned))
+            .collect()
+    };
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+    let first = rules();
+    assert!(first.iter().all(|rule| rule.contains("prod_gateway")));
+
+    // Claude Code shares them.
+    let mut code = crate::connect::receipt::load(home, super::CLIENT_ID)
+        .expect("read")
+        .expect("a receipt");
+    code.client_id = "claude-code".to_owned();
+    code.undo
+        .retain(|entry| matches!(entry.undo, Undo::JsonListItems(_)));
+    for entry in &mut code.undo {
+        if let Undo::JsonListItems(list) = &mut entry.undo {
+            list.borrowed = std::mem::take(&mut list.added);
+        }
+    }
+    code.parts.clear();
+    code.save(home).expect("save");
+
+    // The newer setup of Claude Desktop names the gateway otherwise.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/desktop-plans/claude-desktop-mcp-only-macos.json");
+    let renamed = std::fs::read_to_string(path)
+        .expect("fixture")
+        .replace("prod_gateway", "renamed_gateway");
+    run.connect(&Plan::from_json(&renamed).expect("plan"))
+        .expect("the newer setup");
+    let now = rules();
+    for rule in &first {
+        assert!(now.contains(rule), "{rule} went from {now:?}");
+    }
+    assert!(now.iter().any(|rule| rule.contains("renamed_gateway")));
+}
+
 /// With no LLM proxy, Desktop has no place for an organization's skills and
 /// plugins: nothing is written for them, and their part says what it needs
 /// in place of "connected".
@@ -1008,6 +1068,107 @@ fn what_is_kept_for_a_deployment_goes_only_once_desktop_is_off_it() {
     assert!(run.kept().is_some());
     forget_what_was_kept_for(run.home.path(), BASE_URL);
     assert_eq!(run.kept(), None);
+}
+
+/// A run died after it changed some of Desktop's files, and the person
+/// opened Claude Desktop again. The next run puts the files back with
+/// Desktop closed, as a setup changes them, and opens it again.
+#[test]
+fn desktop_is_closed_while_the_changes_of_a_run_that_died_are_put_back() {
+    use crate::connect::{Stop, StopAt};
+    let run = Run::new();
+    let before = run.files();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    // It dies after the profile has its first keys.
+    run.crash.set(Some(Stop {
+        step: 3,
+        at: StopAt::AfterChange,
+    }));
+    assert!(run.connect(&plan("all-macos")).is_err());
+    assert!(
+        run.desktop_dir()
+            .join(format!("configLibrary/{PROFILE_ID}.json"))
+            .exists()
+    );
+    run.crash.set(None);
+
+    run.fake.running.store(true, Ordering::SeqCst);
+    let (quits, opens) = (
+        run.fake.quits.load(Ordering::SeqCst),
+        run.fake.opens.load(Ordering::SeqCst),
+    );
+    // Any next run of the app starts with the recovery.
+    let engine = run.engine();
+    let session = engine.open(app()).expect("open");
+    assert!(session.recovered().is_some());
+    drop(session);
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), quits + 1);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), opens + 1);
+    assert_eq!(run.files(), before);
+
+    // A Desktop that does not quit keeps the changes until the next run.
+    run.crash.set(Some(Stop {
+        step: 3,
+        at: StopAt::AfterChange,
+    }));
+    run.fake.running.store(false, Ordering::SeqCst);
+    assert!(run.connect(&plan("all-macos")).is_err());
+    run.crash.set(None);
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.fake.stays_open.store(true, Ordering::SeqCst);
+    let engine = run.engine();
+    let session = engine.open(app()).expect("open");
+    assert!(session.recovered().is_none());
+    drop(session);
+    assert_ne!(run.files(), before);
+    run.fake.stays_open.store(false, Ordering::SeqCst);
+    let engine = run.engine();
+    drop(engine.open(app()).expect("open"));
+    assert_eq!(run.files(), before);
+}
+
+/// The store of the credential cannot be read. The run ends there, before
+/// it asks anything of the person: a sign-in in the browser would be lost
+/// with a store that cannot keep its result either.
+#[test]
+fn a_store_that_cannot_be_read_ends_the_run_before_any_sign_in() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    // What is kept is where the file would be, and cannot be read as one.
+    let account = secret::account(BASE_URL);
+    secret::write(
+        run.home.path(),
+        &account,
+        &secret::Kept {
+            token: FRESH.to_owned(),
+            subscription: true,
+        },
+    )
+    .expect("kept");
+    let folder = run.home.path().join(".archestra/connect/claude-desktop");
+    let file = std::fs::read_dir(&folder)
+        .expect("the folder")
+        .flatten()
+        .next()
+        .expect("the file")
+        .path();
+    std::fs::remove_file(&file).expect("remove");
+    std::fs::create_dir(&file).expect("a folder in its place");
+
+    let failed = run
+        .connect(&plan("all-macos"))
+        .expect_err("the store cannot be read");
+    assert!(failed.contains("was not changed"), "{failed}");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 0);
+    assert!(run.fake.checks.lock().expect("checks").is_empty());
 }
 
 /// The LLM proxy does not answer for a moment. That says nothing of the

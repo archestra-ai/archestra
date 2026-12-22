@@ -30,6 +30,11 @@ export type ScopeProgress = Omit<Wire.ScopePlan, "input"> & {
    * told the same.
    */
   runProposals?: Wire.CuratorRunProposal[];
+  /**
+   * The earlier runs' open proposals the agent is told of, pinned on its
+   * first attempt (`pinPending`).
+   */
+  pending?: PendingProposal[];
   /** By ordinal: the model turns the agent asked for, in order. */
   turns: Array<
     | { hash: string; turn: CuratorTurnRecord }
@@ -73,6 +78,13 @@ export type LandedProposal = {
   pieces: NocturnePieceId[];
 };
 
+/** An open proposal the agent reads, and what it rests on, as a landed one does. */
+export type PendingProposal = {
+  wire: Wire.CuratorPendingProposal;
+  recordIds: string[];
+  pieces: NocturnePieceId[];
+};
+
 /** A person's own files, as the sink sees them, with their texts as frozen bases. */
 export type PersonalSetup = {
   inventory: Wire.PersonalInventory;
@@ -87,7 +99,7 @@ export type PersonalSetup = {
 
 /**
  * The records the curator's state quotes beyond the run's evidence: those
- * each scope's rejected feedback and landed proposals rest on. A checkpoint
+ * each scope's rejected feedback, landed and open proposals rest on. A checkpoint
  * checks them as it checks the evidence, taking one back scrubs the run,
  * and the scope's trajectory counts them among its sources.
  */
@@ -98,6 +110,7 @@ export function curatorDependencies(
     (progress?.scopes ?? []).flatMap((scope) => [
       ...scope.rejected.flatMap((item) => item.from.recordIds),
       ...scope.landed.flatMap((item) => item.recordIds),
+      ...(scope.pending ?? []).flatMap((item) => item.recordIds),
     ]),
   );
 }

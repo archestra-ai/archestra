@@ -387,7 +387,9 @@ class NocturneRunModel {
           decisions.flatMap((decision) =>
             decision.kind === "change"
               ? decision.insightIds
-              : [decision.insightId],
+              : decision.kind === "no_change"
+                ? [decision.insightId]
+                : [],
           ),
         ),
       ]);
@@ -401,13 +403,18 @@ class NocturneRunModel {
         standing,
         storedInsight,
       });
+      await storeWithdrawals(tx, {
+        organizationId,
+        runId: params.id,
+        decisions,
+      });
     });
   }
 
   /**
-   * Delete the proposals the run published that nobody rated or applied, as
-   * it starts over: it proposes anew, and only a later run's proposal
-   * supersedes another. An apply that failed changed nothing: it keeps none.
+   * Delete the proposals the run published that nobody rated or applied, and
+   * take back its withdrawals, as it starts over: it proposes anew, and only
+   * a later run's proposal supersedes another. An apply that failed changed nothing: it keeps none.
    */
   static async dropUnreviewedProposals(lease: NocturneRunLease): Promise<void> {
     const proposals = schema.nocturneProposalsTable;
@@ -430,6 +437,15 @@ class NocturneRunModel {
         .where(eq(proposals.runId, lease.id))
         .orderBy(proposals.id)
         .for("update");
+      await tx
+        .update(proposals)
+        .set({ withdrawn: null })
+        .where(
+          and(
+            eq(proposals.organizationId, run.organizationId),
+            sql`${proposals.withdrawn} ->> 'runId' = ${lease.id}`,
+          ),
+        );
       await tx.delete(proposals).where(
         and(
           eq(proposals.runId, lease.id),
@@ -648,7 +664,8 @@ export default NocturneRunModel;
 
 /**
  * What a run decided for the insights it curated: a change, the proposal
- * made from them, or why it made none for one.
+ * made from them, or why it made none for one; and which earlier run's open
+ * proposal no longer helps.
  */
 export type NocturneRunDecision =
   | {
@@ -671,7 +688,8 @@ export type NocturneRunDecision =
       insightId: string;
       reason: string;
       category: NocturneSkipReason | null;
-    };
+    }
+  | { kind: "withdraw"; proposalId: string; reason: string };
 
 // === internal ===
 
@@ -880,6 +898,38 @@ async function storeProposals(
     if (links.length > 0) {
       await tx.insert(schema.nocturneProposalInsightsTable).values(links);
     }
+  }
+}
+
+/**
+ * Mark the earlier runs' proposals the scope withdrew. One a person rated or
+ * applied meanwhile keeps the mark without effect: whoever reads it checks
+ * that first (`supersededAmong`).
+ */
+async function storeWithdrawals(
+  tx: Transaction,
+  params: {
+    organizationId: string;
+    runId: string;
+    decisions: NocturneRunDecision[];
+  },
+): Promise<void> {
+  const { organizationId, runId } = params;
+  const table = schema.nocturneProposalsTable;
+  const withdrawn = params.decisions
+    .flatMap((decision) => (decision.kind === "withdraw" ? [decision] : []))
+    .sort((a, b) => a.proposalId.localeCompare(b.proposalId));
+  for (const { proposalId, reason } of withdrawn) {
+    await tx
+      .update(table)
+      .set({ withdrawn: { runId, reason } })
+      .where(
+        and(
+          eq(table.id, proposalId),
+          eq(table.organizationId, organizationId),
+          ne(table.runId, runId),
+        ),
+      );
   }
 }
 

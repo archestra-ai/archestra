@@ -9,12 +9,17 @@
 //! line more, a line less), or with a text wider than the menu has room for,
 //! closes and opens again at the same point.
 //!
-//! A click on a switch ([`Action::keeps_menu_open`]) leaves the menu open. A
-//! menu of Windows ends at a click on any line, so while it is open a filter
-//! of the thread's messages (`WH_MSGFILTER`, which the loop of a menu calls
-//! with `MSGF_MENU`) takes the press and the release of the button on a
-//! switch before the menu sees them, and the press of Enter while a switch
-//! is selected. The switch then turns where it is, and its run starts.
+//! A click on a switch or on a host ([`stays_open`]) leaves the menu open.
+//! A menu of Windows ends at a click on any line, so while it is open a
+//! filter of the thread's messages (`WH_MSGFILTER`, which the loop of a
+//! menu calls with `MSGF_MENU`) takes the press and the release of the
+//! button on such a line before the menu sees them, and the press of Enter
+//! while one is selected. A switch then turns where it is, and the run of
+//! the line starts. While that run is in work, the line of a host has no
+//! action: the filter takes a click on it all the same, and the menu stays
+//! open. Such a line has a mark of its own in the menu ([`keep_last`]).
+//!
+//! [`stays_open`]: crate::tray::model::stays_open
 
 use std::cell::RefCell;
 
@@ -29,11 +34,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CheckMenuItem, DestroyMenu, EndMenu, EnumThreadWindows, GetClassNameW,
     GetMenuItemCount, GetMenuItemID, GetMenuItemInfoW, GetMenuState, HHOOK, HMENU, MENUITEMINFOW,
-    MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_GRAYED, MF_POPUP, MF_UNCHECKED, MFS_HILITE,
-    MFT_SEPARATOR, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MSG,
-    MSGF_MENU, MenuItemFromPoint, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SetMenuItemInfoW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_MSGFILTER, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_RBUTTONDOWN, WM_RBUTTONUP,
+    MF_BYPOSITION, MF_CHECKED, MF_POPUP, MF_UNCHECKED, MFS_DISABLED, MFS_GRAYED, MFS_HILITE,
+    MFT_SEPARATOR, MIIM_BITMAP, MIIM_DATA, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING,
+    MIIM_SUBMENU, MSG, MSGF_MENU, MenuItemFromPoint, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
+    SetMenuItemInfoW, SetWindowsHookExW, UnhookWindowsHookEx, WH_MSGFILTER, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 use super::menu_icons::MenuIcons;
@@ -41,6 +46,10 @@ use crate::tray::model::{self, Action, Entry};
 
 /// The class of the windows of a popup menu.
 const MENU_CLASS: &str = "#32768";
+
+/// The mark of a line that leaves the menu open, in the data of its item
+/// (`dwItemData`): the menu itself keeps it with the line.
+const KEPT: usize = 1;
 
 /// The menu that is open.
 struct Open {
@@ -63,7 +72,8 @@ struct Open {
     /// is selected in it (`WM_MENUSELECT`): an id, or a place for a line
     /// that opens a submenu.
     selected: Option<(HMENU, u32, bool)>,
-    /// The switch that the button was pressed on: its menu and its place.
+    /// The line that leaves the menu open and that the button was pressed
+    /// on: its menu and its place.
     pressed: Option<(HMENU, i32)>,
     /// The filter of the messages of the menu, until it closes.
     hook: HHOOK,
@@ -225,13 +235,13 @@ unsafe extern "system" fn filter(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
-/// The message turns a switch of the open menu: the press of the button on
-/// it, its release there, or Enter while it is selected. `true`: the menu
-/// does not see it.
+/// The message is a click on a line that leaves the open menu open: the
+/// press of the button on it, its release there, or Enter while it is
+/// selected. `true`: the menu does not see it.
 fn take(message: &MSG) -> bool {
     match message.message {
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
-            let at = switch_at(message.pt);
+            let at = kept_at(message.pt);
             OPEN.with_borrow_mut(|open| {
                 if let Some(open) = open {
                     open.pressed = at;
@@ -242,18 +252,18 @@ fn take(message: &MSG) -> bool {
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let pressed = OPEN.with_borrow_mut(|open| open.as_mut()?.pressed.take());
             // A press that ends on another line is the menu's, and so is a
-            // release with no press on a switch.
+            // release with no press on such a line.
             match pressed {
-                Some(pressed) if switch_at(message.pt) == Some(pressed) => {
-                    turn(pressed);
+                Some(pressed) if kept_at(message.pt) == Some(pressed) => {
+                    click(pressed);
                     true
                 }
                 _ => false,
             }
         }
-        WM_KEYDOWN if message.wParam == usize::from(VK_RETURN) => match selected_switch() {
+        WM_KEYDOWN if message.wParam == usize::from(VK_RETURN) => match selected_kept() {
             Some(at) => {
-                turn(at);
+                click(at);
                 true
             }
             None => false,
@@ -262,18 +272,18 @@ fn take(message: &MSG) -> bool {
     }
 }
 
-/// The switch under `point`, in the menu where the selection is: its menu
-/// and its place.
-fn switch_at(point: POINT) -> Option<(HMENU, i32)> {
+/// The line under `point` that leaves the menu open, in the menu where the
+/// selection is: its menu and its place.
+fn kept_at(point: POINT) -> Option<(HMENU, i32)> {
     let (menu, _, _) = OPEN.with_borrow(|open| open.as_ref()?.selected)?;
     // SAFETY: a null window: the menu is a popup menu, open now, and the
     // point is in the coordinates of the screen.
     let place = unsafe { MenuItemFromPoint(std::ptr::null_mut(), menu, point) };
-    (place >= 0 && switch(menu, place).is_some()).then_some((menu, place))
+    (place >= 0 && kept(menu, place).is_some()).then_some((menu, place))
 }
 
-/// The switch that the selection rests on.
-fn selected_switch() -> Option<(HMENU, i32)> {
+/// The line that leaves the menu open and that the selection rests on.
+fn selected_kept() -> Option<(HMENU, i32)> {
     let (menu, id, submenu) = OPEN.with_borrow(|open| open.as_ref()?.selected)?;
     if submenu {
         return None;
@@ -281,45 +291,97 @@ fn selected_switch() -> Option<(HMENU, i32)> {
     // SAFETY: plain calls on the menu that Windows named, open now.
     let place = (0..unsafe { GetMenuItemCount(menu) })
         .find(|place| unsafe { GetMenuItemID(menu, *place) } == id)?;
-    switch(menu, place).map(|_| (menu, place))
+    kept(menu, place).map(|_| (menu, place))
 }
 
-/// The action of the line at `place` of `menu`, when it is a switch that a
-/// click turns now: not greyed.
-fn switch(menu: HMENU, place: i32) -> Option<Action> {
-    // SAFETY: plain calls on a menu that is open now.
-    let (id, state) = unsafe {
-        (
-            GetMenuItemID(menu, place),
-            GetMenuState(menu, place as u32, MF_BYPOSITION),
-        )
+/// What a click on a line that leaves the menu open does.
+#[derive(Debug, PartialEq, Eq)]
+enum Kept {
+    /// Its run starts.
+    Runs(Action),
+    /// Nothing: a run is in work, and the line has no action.
+    Waits,
+}
+
+/// Marks the last line of `menu` as one that leaves the menu open
+/// ([`crate::tray::model::stays_open`]).
+pub(super) fn keep_last(menu: HMENU) {
+    let item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_DATA,
+        dwItemData: KEPT,
+        ..MENUITEMINFOW::default()
     };
-    if state == u32::MAX || state & (MF_GRAYED | MF_DISABLED) != 0 {
+    // SAFETY: the menu is valid; the structure is valid for the call, with
+    // its size set.
+    unsafe {
+        let last = GetMenuItemCount(menu) - 1;
+        if last >= 0 {
+            SetMenuItemInfoW(menu, last as u32, TRUE, &item);
+        }
+    }
+}
+
+/// The line at `place` of `menu`, when a click on it now leaves the menu
+/// open: a switch or a host. Not a greyed line: the menu takes no click on
+/// one, and stays open by itself.
+fn kept(menu: HMENU, place: i32) -> Option<Kept> {
+    let mut item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_DATA | MIIM_STATE | MIIM_ID,
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is open now; the structure is valid for the call,
+    // with its size set, and has no text buffer.
+    if unsafe { GetMenuItemInfoW(menu, place as u32, TRUE, &mut item) } == 0 {
         return None;
     }
-    let index = (id as usize).checked_sub(1)?;
-    OPEN.with_borrow(|open| open.as_ref()?.actions.get(index).cloned())
-        .filter(Action::keeps_menu_open)
+    let greyed = item.fState & (MFS_GRAYED | MFS_DISABLED) != 0;
+    kept_line(item.dwItemData == KEPT, greyed, item.wID, |index| {
+        OPEN.with_borrow(|open| open.as_ref()?.actions.get(index).cloned())
+    })
 }
 
-/// Turns the switch at `place` of `menu`: the lines first follow the state
-/// as it is now (a run that ended a moment ago changed the action of this
-/// one), then its check mark turns at once and its run starts.
-fn turn((menu, place): (HMENU, i32)) {
+/// What a click does on a line that has the mark of the lines that leave
+/// the menu open (`marked`), is `greyed` or not, and has the id `id`.
+/// `action_at` gives the action at a place of the actions of the menu: the
+/// id of a line with an action is that place, plus 1. `None`: the click is
+/// the menu's.
+fn kept_line(
+    marked: bool,
+    greyed: bool,
+    id: u32,
+    action_at: impl FnOnce(usize) -> Option<Action>,
+) -> Option<Kept> {
+    if !marked || greyed {
+        return None;
+    }
+    let action = (id as usize).checked_sub(1).and_then(action_at);
+    Some(action.map_or(Kept::Waits, Kept::Runs))
+}
+
+/// The click on the line at `place` of `menu`, which leaves the menu open:
+/// the lines first follow the state as it is now (a run that ended a
+/// moment ago changed the action of this one), then the run of the line
+/// starts. The check mark of a switch turns at once; the line of a host
+/// shows its run as the menu follows the state.
+fn click((menu, place): (HMENU, i32)) {
     let Some(owner) = OPEN.with_borrow(|open| open.as_ref().map(|open| open.owner)) else {
         return;
     };
     super::menu_changed(owner);
-    let Some(action) = switch(menu, place) else {
+    let Some(Kept::Runs(action)) = kept(menu, place) else {
         return;
     };
-    // SAFETY: plain calls on a menu that is open now.
-    unsafe {
-        let on = GetMenuState(menu, place as u32, MF_BYPOSITION) & MF_CHECKED != 0;
-        let mark = if on { MF_UNCHECKED } else { MF_CHECKED };
-        CheckMenuItem(menu, place as u32, MF_BYPOSITION | mark);
+    if action.turns_mark() {
+        // SAFETY: plain calls on a menu that is open now.
+        unsafe {
+            let on = GetMenuState(menu, place as u32, MF_BYPOSITION) & MF_CHECKED != 0;
+            let mark = if on { MF_UNCHECKED } else { MF_CHECKED };
+            CheckMenuItem(menu, place as u32, MF_BYPOSITION | mark);
+        }
+        redraw();
     }
-    redraw();
     super::turned(action);
 }
 
@@ -570,7 +632,8 @@ fn copy_line(from: HMENU, to: HMENU, index: i32, with_id: bool) -> bool {
     // The length of the text first, then the text.
     let mut item = MENUITEMINFOW {
         cbSize: size_of::<MENUITEMINFOW>() as u32,
-        fMask: MIIM_STRING | MIIM_STATE | MIIM_ID | MIIM_BITMAP,
+        // With the mark of a line that leaves the menu open.
+        fMask: MIIM_STRING | MIIM_STATE | MIIM_ID | MIIM_BITMAP | MIIM_DATA,
         ..MENUITEMINFOW::default()
     };
     // SAFETY: the menu is valid; the structure is valid for the call, with
@@ -620,4 +683,38 @@ fn redraw() {
     // SAFETY: the callback has the signature of `WNDENUMPROC` and keeps
     // nothing.
     unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(each), 0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A click on a switch or on a host leaves the menu open and starts
+    /// its run; one on a host during a run does nothing, and leaves it
+    /// open too. Every other line is the menu's: a click on it closes the
+    /// menu, or does nothing on a greyed line.
+    #[test]
+    fn a_marked_line_leaves_the_menu_open() {
+        let actions = [
+            Action::ManageHosts,
+            Action::DisconnectContext {
+                name: "prod".to_owned(),
+            },
+        ];
+        let kept = |marked: bool, greyed: bool, id: u32| {
+            kept_line(marked, greyed, id, |index| actions.get(index).cloned())
+        };
+        // The id of a line with an action is its place, plus 1.
+        assert_eq!(kept(true, false, 2), Some(Kept::Runs(actions[1].clone())));
+        // A host during a run: no id, or the id of a line of a state.
+        assert_eq!(kept(true, false, 0), Some(Kept::Waits));
+        assert_eq!(kept(true, false, 0x4000), Some(Kept::Waits));
+        // A switch during a run is greyed: the menu takes no click on it.
+        assert_eq!(kept(true, true, 0), None);
+        // A line with no mark, whatever its action ("Try again" connects
+        // the host too).
+        assert_eq!(kept(false, false, 1), None);
+        assert_eq!(kept(false, false, 2), None);
+        assert_eq!(kept(false, false, 0), None);
+    }
 }

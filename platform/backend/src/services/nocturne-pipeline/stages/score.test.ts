@@ -153,6 +153,7 @@ function routed(fingerprint: string, path = "AGENTS.md"): Wire.Routed {
     fit: null,
     edits: [{ append: { text: "Renew the deploy login first.\n" } }],
     references: [],
+    base_hash: null,
     additional_files: [],
     handoff: null,
     grounding: [],

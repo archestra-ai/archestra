@@ -31,7 +31,7 @@ use crate::eligibility::{
     eligibility,
 };
 use crate::fit::{
-    Edit, FitOutcome, FitRejection, Limits, Spent, TargetLedger, estimate_tokens, remaining,
+    Edit, FitOutcome, FitRejection, Limits, Spent, TargetLedger, apply, estimate_tokens, remaining,
     saturate,
 };
 use crate::hash::sha256_hex;
@@ -325,9 +325,14 @@ pub struct ProposalDraft {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub references: Vec<SkillReference>,
-    /// Only for a repository `Setup`: more files of the same repository, changed together.
+    /// Only for a repository: a `Setup`'s other files, changed together, or the guidance files
+    /// a rule or a skill change takes text out of.
     #[serde(default)]
     pub additional_files: Vec<FileEdits>,
+    /// Why the text the edits take out may go; what pays for growth elsewhere.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub removals: Vec<Removal>,
     /// Present iff `change` is `Handoff`.
     #[serde(default)]
     pub handoff: Option<HandoffBrief>,
@@ -337,7 +342,7 @@ pub struct ProposalDraft {
     pub rationale: String,
 }
 
-/// One more file of a multi-file setup, anchored on its own frozen base.
+/// One more file of a proposal, anchored on its own frozen base.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct FileEdits {
@@ -577,6 +582,11 @@ pub struct BatchContext {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub documented: BTreeSet<String>,
+    /// What a draft says is gone (`RemovalReason::Dead`) and a tracked file other than prose
+    /// still mentions.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub mentioned: BTreeSet<String>,
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub frozen: Vec<FrozenTarget>,
@@ -789,7 +799,9 @@ pub struct Routed {
     pub fit: Option<FitOutcome>,
     pub edits: Vec<Edit>,
     pub references: Vec<SkillReference>,
-    /// The other files of a multi-file setup.
+    /// The hash of the primary file's text; `None` for a new or unread file, and a handoff.
+    #[serde(default)]
+    pub base_hash: Option<ContentHash>,
     pub additional_files: Vec<RoutedFile>,
     pub handoff: Option<HandoffBrief>,
     pub grounding: Vec<Grounding>,
@@ -801,7 +813,7 @@ pub struct Routed {
     pub intent_key: IntentKey,
 }
 
-/// One more file of a routed multi-file setup.
+/// One more file of a routed proposal.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RoutedFile {
@@ -930,7 +942,7 @@ pub enum Rejected {
     )]
     RuleOfSeveralInsights { count: usize },
     #[error(
-        "a rule or a skill edit rests on a failure: cite at least one piece with a problem entry of a named insight"
+        "a rule, a skill edit or a person's own new skill rests on a failure: cite at least one piece with a problem entry of a named insight"
     )]
     NoProblemCited,
     #[error("insight {insight:?} is not one of this scope's")]
@@ -943,9 +955,17 @@ pub enum Rejected {
         "insight {insight:?}: its cited evidence comes from too few people for a repository change"
     )]
     InsightTooFewPeople { insight: InsightId },
-    #[error("only a setup of existing repository files may change additional files")]
+    #[error(
+        "additional files are more existing files of the same repository: plain files for a setup, rule and skill files a rule or a skill change takes text out of"
+    )]
     AdditionalFilesNotAllowed,
-    #[error("{path} is named twice: every file of a setup is a different file")]
+    #[error(
+        "{file}: a rule or a skill change only takes text out of its additional files: name what goes in removals, or leave the file out"
+    )]
+    AdditionalFileMustShrink { file: String },
+    #[error("removal {index}: {why}")]
+    UnverifiedRemoval { index: usize, why: String },
+    #[error("{path} is named twice: every file of a proposal is a different file")]
     DuplicateFile { path: String },
     #[error("resolve every additional file with resolve_target first, then submit")]
     AdditionalFileNotResolved,
@@ -1110,7 +1130,7 @@ fn resolve_for(
     let base = frozen_base(&place, ctx)?;
     let admits = |kind| place.role.admits(kind);
     let weighed = weigh(&place.destination, &admits, &pieces, insights, ctx, floor)?;
-    let limits = limits_of(place.role, place.skill.as_ref(), weighed.budget, ctx);
+    let limits = limits_of(place.role, place.skill.as_ref(), weighed.budget, 0.0, ctx);
     let spent = ledger
         .get(&place.destination)
         .map_or_else(Spent::default, |t| t.spent);
@@ -1143,13 +1163,8 @@ fn resolve_for(
     })
 }
 
-/// What edits of a file of `role` answer to, on a budget of `budget`.
-fn limits_of(
-    role: TargetRole,
-    skill: Option<&SkillName>,
-    budget: TokenBudget,
-    ctx: &BatchContext,
-) -> Limits {
+/// When agents load a file of `role`, of `skill`.
+fn load_of(role: TargetRole, skill: Option<&SkillName>, ctx: &BatchContext) -> Option<ContextLoad> {
     let ran = skill
         .and_then(|name| SkillKey::of(&name.0))
         .and_then(|key| ctx.skill_pieces.get(&key).copied())
@@ -1158,14 +1173,59 @@ fn limits_of(
         ran,
         eligible: ctx.corpus.eligible_pieces,
     };
-    match role.context_load(runs) {
+    role.context_load(runs)
+}
+
+/// What edits of a file of `role` answer to, on a budget of `budget`. `freed` is the load the
+/// proposal takes out elsewhere, less what it adds there.
+fn limits_of(
+    role: TargetRole,
+    skill: Option<&SkillName>,
+    budget: TokenBudget,
+    freed: f64,
+    ctx: &BatchContext,
+) -> Limits {
+    match load_of(role, skill, ctx) {
         None => Limits::Free,
         Some(load) => Limits::Bounded {
             budget,
             batch: ctx.batch_budget_tokens,
             pressure: ctx.weight.pressure(load),
+            freed,
         },
     }
+}
+
+/// The load a skill change adds beside its `SKILL.md`'s body: its frontmatter, which joins the
+/// index every session loads, at the full price, and a new skill's references, at theirs.
+fn skill_surcharge(draft: &ProposalDraft, fresh: &Resolved, ctx: &BatchContext) -> f64 {
+    let (TargetRole::NewSkill | TargetRole::ExistingSkill, Some(load)) =
+        (fresh.role, load_of(fresh.role, fresh.skill.as_ref(), ctx))
+    else {
+        return 0.0;
+    };
+    let base = fresh.base.text();
+    // Edits that do not apply are the fit's to refuse.
+    let after = apply(base, &draft.edits).map_or_else(|_| base.to_owned(), |a| a.text);
+    let tokens = |text: &str| estimate_tokens(frontmatter(text));
+    let described = f64::from(tokens(&after).saturating_sub(tokens(base)));
+    let detail = match load {
+        ContextLoad::Skill(runs) => ctx.weight.price(ContextLoad::Reference(runs)),
+        ContextLoad::Always | ContextLoad::Reference(_) => 0.0,
+    };
+    let references: u32 = draft
+        .references
+        .iter()
+        .map(|r| estimate_tokens(&r.text))
+        .fold(0, u32::saturating_add);
+    (1.0 - ctx.weight.price(load)) * described + detail * f64::from(references)
+}
+
+/// What stands between the `---` lines a skill file opens with; empty when it opens otherwise.
+fn frontmatter(text: &str) -> &str {
+    text.strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---"))
+        .map_or("", |(front, _)| front)
 }
 
 /// What the cited evidence weighs and who may see a change resting on it, wherever it goes.
@@ -1387,7 +1447,9 @@ fn repo_checkout<'a>(
 /// Follow symlinked aliases, of the file or of a folder above it, to the physical file, so
 /// aliases share one ledger and intent.
 mod handoff;
+mod removals;
 pub use handoff::{resolve_scope, submit_handoff};
+pub use removals::{Removal, RemovalReason};
 
 pub(crate) fn physical(checkout: &Checkout, path: RepoPath) -> RepoPath {
     follow_links(&checkout.symlinks, path)
@@ -1627,10 +1689,13 @@ pub fn submit(
     let others = additional_files(draft, &fresh, additional, ledger, ctx, floor)?;
     let references = check_references(draft)?;
     let novel = verify_grounding(draft, &fresh, ctx)?;
-    check_added_text(&draft.edits, &draft.references, &fresh, ctx)?;
+    let after = removals::after(draft, &fresh, &others)?;
+    check_added_text(&draft.edits, &draft.references, &fresh, &after, ctx)?;
     for (other, edits) in &others {
-        check_added_text(edits, &[], other, ctx)?;
+        check_added_text(edits, &[], other, &after, ctx)?;
     }
+    let freed =
+        removals::freed(draft, &fresh, &others, &after, ctx)? - skill_surcharge(draft, &fresh, ctx);
 
     if draft.change == ChangeKind::NewSkill {
         if !recurring_insight(draft, ctx) {
@@ -1640,13 +1705,32 @@ pub fn submit(
             return Err(Rejected::SkillAlreadyProposed);
         }
     }
+    // Each reference answers to the budget on its own; what they all load, `skill_surcharge`
+    // took. The pull request writes its text as given, so that text is what it costs.
+    for (name, r) in &references {
+        let changed = estimate_tokens(&r.text);
+        let rejection = match (r.text.trim().is_empty(), fresh.remaining_budget_tokens) {
+            (true, _) => FitRejection::NoOpEdit { edit: 0 },
+            (false, Some(cap)) if changed > cap => FitRejection::ChangedOverCap { changed, cap },
+            (false, _) => continue,
+        };
+        return Err(Rejected::FitReference {
+            file: name.clone(),
+            rejection,
+        });
+    }
     let mut scratch = ledger.clone();
-    let outcome = fit_file(&mut scratch, &fresh, &draft.edits, ctx, |rejection| {
-        Rejected::Fit { rejection }
-    })?;
+    let outcome = fit_file(
+        &mut scratch,
+        &fresh,
+        &draft.edits,
+        freed,
+        ctx,
+        |rejection| Rejected::Fit { rejection },
+    )?;
     let mut files = Vec::with_capacity(others.len());
     for (other, edits) in &others {
-        let fit = fit_file(&mut scratch, other, edits, ctx, |rejection| {
+        let fit = fit_file(&mut scratch, other, edits, 0.0, ctx, |rejection| {
             Rejected::FitFile {
                 file: other.destination.to_string(),
                 rejection,
@@ -1661,20 +1745,6 @@ pub fn submit(
     // Growing an always-on file must say something new; trimming or compressing it need not.
     if always_on(fresh.role) && outcome.net_tokens > 0 && !novel {
         return Err(Rejected::AlreadyDocumented);
-    }
-    // An empty reference of a skill no session ran yet is not pressed below its budget. The
-    // pull request writes its text as given, so that text is what it costs.
-    for (name, r) in &references {
-        let changed = estimate_tokens(&r.text);
-        let rejection = match (r.text.trim().is_empty(), fresh.remaining_budget_tokens) {
-            (true, _) => FitRejection::NoOpEdit { edit: 0 },
-            (false, Some(cap)) if changed > cap => FitRejection::ChangedOverCap { changed, cap },
-            (false, _) => continue,
-        };
-        return Err(Rejected::FitReference {
-            file: name.clone(),
-            rejection,
-        });
     }
     *ledger = scratch;
 
@@ -1733,6 +1803,7 @@ pub fn submit(
         weight: fresh.weight,
         budget_tokens: fresh.budget_tokens,
         support: fresh.support,
+        base_hash: fresh.base.hash().cloned(),
         fit: Some(outcome),
         edits: draft.edits.clone(),
         references: draft.references.clone(),
@@ -1805,9 +1876,9 @@ fn always_on(role: TargetRole) -> bool {
     matches!(role, TargetRole::RepoRuleFile | TargetRole::PersonalRule)
 }
 
-/// The other files of a multi-file setup, each resolved again: only a repository setup of an
-/// existing file has them, and each is another existing, plain file of the same repository the
-/// agent resolved first.
+/// The proposal's other files, each resolved again and each another existing file of the same
+/// repository the agent resolved first: a setup's are plain files; a rule's or a skill change's
+/// are guidance files it takes text out of (`removals::freed` holds them to that).
 fn additional_files<'a>(
     draft: &'a ProposalDraft,
     fresh: &Resolved,
@@ -1819,10 +1890,16 @@ fn additional_files<'a>(
     if draft.additional_files.is_empty() {
         return Ok(Vec::new());
     }
-    match (draft.change, fresh.role, &fresh.base) {
-        (ChangeKind::Setup, TargetRole::RepoFile, Base::Existing { .. }) => {}
+    let guidance = match (draft.change, &fresh.destination, fresh.role, &fresh.base) {
+        (ChangeKind::Setup, _, TargetRole::RepoFile, Base::Existing { .. }) => false,
+        (
+            ChangeKind::Rule | ChangeKind::SkillEdit | ChangeKind::NewSkill,
+            Destination::Repo { .. },
+            _,
+            _,
+        ) => true,
         _ => return Err(Rejected::AdditionalFilesNotAllowed),
-    }
+    };
     let mut seen = BTreeSet::from([fresh.destination.clone()]);
     draft
         .additional_files
@@ -1841,7 +1918,15 @@ fn additional_files<'a>(
                 abstain => Rejected::Abstained { abstain },
             })?;
             match (&other.destination, other.role, &other.base) {
-                (Destination::Repo { .. }, TargetRole::RepoFile, Base::Existing { .. }) => {}
+                (Destination::Repo { .. }, TargetRole::RepoFile, Base::Existing { .. })
+                    if !guidance => {}
+                (
+                    Destination::Repo { .. },
+                    TargetRole::RepoRuleFile
+                    | TargetRole::ExistingSkill
+                    | TargetRole::SkillReference,
+                    Base::Existing { .. },
+                ) if guidance => {}
                 (Destination::Repo { .. }, TargetRole::RepoFile, _)
                 | (Destination::Personal { .. }, _, _)
                 | (Destination::RepoScope { .. } | Destination::PersonalScope { .. }, _, _) => {
@@ -1876,6 +1961,7 @@ fn fit_file(
     ledger: &mut SinkLedger,
     fresh: &Resolved,
     edits: &[Edit],
+    freed: f64,
     ctx: &BatchContext,
     rejected: impl Fn(FitRejection) -> Rejected,
 ) -> Result<FitOutcome, Rejected> {
@@ -1886,7 +1972,7 @@ fn fit_file(
         .map(|f| f.protected.as_slice())
         .unwrap_or_default();
     let limits = match fresh.budget_tokens {
-        Some(budget) => limits_of(fresh.role, fresh.skill.as_ref(), budget, ctx),
+        Some(budget) => limits_of(fresh.role, fresh.skill.as_ref(), budget, freed, ctx),
         None => Limits::Free,
     };
     let mut target = TargetLedger::new(fresh.base.text().to_owned(), protected);
@@ -1995,6 +2081,12 @@ fn check_insights(
             return Err(Rejected::RuleOfSeveralInsights { count });
         }
         (ChangeKind::Rule | ChangeKind::SkillEdit, _) if !problem_cited() => {
+            return Err(Rejected::NoProblemCited);
+        }
+        // A chore several people do by hand is a procedure; one person's is a habit that works.
+        (ChangeKind::NewSkill, _)
+            if matches!(scope, ScopeKey::Personal { .. }) && !problem_cited() =>
+        {
             return Err(Rejected::NoProblemCited);
         }
         (
@@ -2168,11 +2260,13 @@ fn command_resolves(
 /// What the draft adds, beyond its grounding: every command it states must run in the checkout
 /// (a repository destination), and no line it adds may repeat one the target already has or,
 /// in a repository, one of another skill or rule file. Only docs agents read are held to the
-/// second: a setup line of a script or a config may well repeat.
+/// second: a setup line of a script or a config may well repeat. A line `applied` no longer has
+/// where it stood is moved, not repeated.
 fn check_added_text(
     edits: &[Edit],
     references: &[SkillReference],
     fresh: &Resolved,
+    applied: &removals::After,
     ctx: &BatchContext,
 ) -> Result<(), Rejected> {
     let (repo_path, file) = match &fresh.destination {
@@ -2236,9 +2330,13 @@ fn check_added_text(
                 });
             }
             let elsewhere = checkout.and_then(|c| {
-                c.doc_lines
-                    .iter()
-                    .find(|(path, set)| Some(*path) != repo_path && set.contains(&normal))
+                let moved = |path| {
+                    let now: Option<&String> = applied.get(path);
+                    now.is_some_and(|text| doc_lines(text).all(|(n, _)| n != normal))
+                };
+                c.doc_lines.iter().find(|(path, set)| {
+                    Some(*path) != repo_path && set.contains(&normal) && !moved(*path)
+                })
             });
             if let Some((path, _)) = elsewhere {
                 return Err(Rejected::DuplicatesExisting {
@@ -2716,7 +2814,7 @@ mod tests {
             },
             skill_pieces: BTreeMap::new(),
             weight: WeightConfig::default(),
-            batch_budget_tokens: TokenBudget(1_500),
+            batch_budget_tokens: TokenBudget(3_000),
             dismissals: vec![],
             checkout: Some(Checkout {
                 repo: repo(),
@@ -2745,6 +2843,7 @@ mod tests {
                 },
             )]),
             documented: BTreeSet::from(["pnpm install".to_owned()]),
+            mentioned: BTreeSet::new(),
             frozen: vec![
                 frozen("AGENTS.md", "# Agents\n\nRun `pnpm install` first.\n"),
                 frozen(".gitignore", "node_modules/\ndist/\n"),
@@ -2776,6 +2875,7 @@ mod tests {
             edits,
             references: vec![],
             additional_files: vec![],
+            removals: vec![],
             handoff: None,
             citations: keys(&["a1", "a2", "b1"]),
             grounding: ground(GroundingKind::Command, "pnpm enqueue"),
@@ -3065,7 +3165,7 @@ mod tests {
         let ctx = BatchContext {
             batch_budget_tokens: TokenBudget(7),
             weight: WeightConfig {
-                load_floor: 1.0,
+                load_share: 1.0,
                 ..WeightConfig::default()
             },
             ..ctx()
@@ -4699,6 +4799,159 @@ mod tests {
         }
     }
 
+    const NEW: &str = ".agents/skills/queue/SKILL.md";
+
+    fn team_skill(text: &str) -> ProposalDraft {
+        let target = TargetRef::RepoSkill {
+            repo: repo(),
+            skill_path: NEW.into(),
+        };
+        draft(ChangeKind::NewSkill, target, append(text))
+    }
+
+    /// A new skill for the team, about `body` tokens long, with `text` taken out of `AGENTS.md`.
+    fn paid_skill(body: usize, text: &str, because: RemovalReason) -> ProposalDraft {
+        ProposalDraft {
+            additional_files: vec![FileEdits {
+                target: repo_file("AGENTS.md"),
+                edits: vec![Edit::Replace {
+                    anchor: text.into(),
+                    with: String::new(),
+                }],
+            }],
+            removals: vec![Removal {
+                text: text.into(),
+                because,
+            }],
+            ..team_skill(&format!(
+                "Run `pnpm enqueue`.\n{}",
+                "word ".repeat(body * 4 / 5)
+            ))
+        }
+    }
+
+    /// `AGENTS.md` with a passage of 100 tokens about a script that is gone.
+    fn stale_ctx() -> (BatchContext, String) {
+        let mut ctx = ctx();
+        let stale = format!("{:x<399}\n", "Run `.agents/old/run.sh` first. ");
+        assert_eq!(estimate_tokens(&stale), 100);
+        ctx.frozen[0] = frozen("AGENTS.md", &format!("# Agents\n\n{stale}\nThe end.\n"));
+        (ctx, stale)
+    }
+
+    fn dead(names: &str) -> RemovalReason {
+        RemovalReason::Dead {
+            names: names.into(),
+        }
+    }
+
+    #[test]
+    fn dead_guidance_taken_out_of_a_rule_file_pays_for_a_longer_skill() {
+        let (ctx, stale) = stale_ctx();
+        let go = |d: &ProposalDraft, ctx: &BatchContext| route(d, &mut SinkLedger::default(), ctx);
+        let paid = |body| paid_skill(body, &stale, dead(".agents/old/run.sh"));
+        let alone = |body| ProposalDraft {
+            additional_files: vec![],
+            removals: vec![],
+            ..paid(body)
+        };
+        assert!(go(&alone(300), &ctx).is_ok());
+        assert!(matches!(
+            go(&alone(900), &ctx),
+            Err(Rejected::Fit {
+                rejection: FitRejection::GrowthOverCap { .. }
+            })
+        ));
+        let routed = go(&paid(900), &ctx).unwrap();
+        assert!(routed.additional_files[0].fit.net_tokens < 0);
+
+        // The script is there, or something other than prose still names it.
+        let mut present = ctx.clone();
+        let files = &mut present.checkout.as_mut().unwrap().files;
+        files.insert(rp("platform/.agents/old/run.sh"));
+        let mut named = ctx.clone();
+        named.mentioned.insert(".agents/old/run.sh".into());
+        for alive in [present, named] {
+            assert!(matches!(
+                go(&paid(900), &alive),
+                Err(Rejected::UnverifiedRemoval { index: 0, .. })
+            ));
+        }
+        // Another file is there to pay: with no reason given, it does not come along.
+        let unexplained = ProposalDraft {
+            removals: vec![],
+            ..paid(100)
+        };
+        assert!(matches!(
+            go(&unexplained, &ctx),
+            Err(Rejected::AdditionalFileMustShrink { .. })
+        ));
+    }
+
+    #[test]
+    fn what_may_be_no_path_of_the_repository_is_not_dead() {
+        let mut ctx = ctx();
+        let line = "Open acme/demo as text/html, then `make old`.\n";
+        ctx.frozen[0] = frozen("AGENTS.md", &format!("# Agents\n{line}"));
+        for names in ["acme/demo", "text/html", "make old", "Open", "not/there"] {
+            assert!(
+                matches!(
+                    route(
+                        &paid_skill(10, line, dead(names)),
+                        &mut SinkLedger::default(),
+                        &ctx
+                    ),
+                    Err(Rejected::UnverifiedRemoval { .. })
+                ),
+                "{names}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_passage_said_elsewhere_pays_for_no_more_than_its_quote() {
+        let (ctx, stale) = stale_ctx();
+        let stated = |file: &str, quote: &str| RemovalReason::Stated {
+            file: file.into(),
+            quote: quote.into(),
+        };
+        let go = |body, because| {
+            let d = paid_skill(body, &stale, because);
+            route(&d, &mut SinkLedger::default(), &ctx)
+        };
+        // Moved into the new skill itself.
+        assert!(go(900, stated(NEW, &"word ".repeat(80))).is_ok());
+        assert!(matches!(
+            go(900, stated(NEW, "Run `pnpm enqueue`.")),
+            Err(Rejected::Fit { .. })
+        ));
+        assert!(go(100, stated(SKILL, "Wait for CI.")).is_ok());
+        for nowhere in [stated(SKILL, "Never said."), stated("AGENTS.md", &stale)] {
+            assert!(matches!(
+                go(100, nowhere),
+                Err(Rejected::UnverifiedRemoval { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_skills_description_costs_what_every_session_loads() {
+        let ctx = ctx();
+        let longest = |described: usize| {
+            let fits = |body: &usize| {
+                let d = team_skill(&format!(
+                    "---\n{}\n---\nRun `pnpm enqueue`.\n{}",
+                    "d".repeat(described * 4),
+                    "b".repeat(body * 4)
+                ));
+                route(&d, &mut SinkLedger::default(), &ctx).is_ok()
+            };
+            (0..1_000).step_by(10).take_while(fits).last().unwrap()
+        };
+        // 40 more tokens of description cost the body well over 40 of its own.
+        assert!(longest(20) > longest(60) + 120);
+    }
+
     fn setup_ctx() -> BatchContext {
         let mut ctx = ctx();
         ctx.frozen.push(frozen("package.json", "{}\n"));
@@ -5379,17 +5632,19 @@ mod tests {
             route(&rule, &mut SinkLedger::default(), &tasks_only),
             Err(Rejected::NoProblemCited)
         );
-        // A new skill may capture a chore that never failed.
+        // One person's chore that never failed is a habit; several people's is a procedure.
         let mut chores = three_days_of_alice();
         chores.insight_problems = BTreeMap::new();
-        assert!(
+        assert_eq!(
             route(
                 &own_skill(ChangeKind::NewSkill, "deploy", &["i-a"]),
                 &mut SinkLedger::default(),
                 &chores
-            )
-            .is_ok()
+            ),
+            Err(Rejected::NoProblemCited)
         );
+        let team = team_skill("# Queue\n\nRun `pnpm enqueue`.\n");
+        assert!(route(&team, &mut SinkLedger::default(), &chores).is_ok());
     }
 
     #[test]

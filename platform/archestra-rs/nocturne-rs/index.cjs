@@ -22,6 +22,7 @@ module.exports.curatorPlan = wrapSync(nativeBinding, "curatorPlan");
 module.exports.standingFeedback = wrapSync(nativeBinding, "standingFeedback");
 module.exports.scopeEvidence = wrapSync(nativeBinding, "scopeEvidence");
 module.exports.runProposals = wrapSync(nativeBinding, "runProposals");
+module.exports.settlePending = wrapSync(nativeBinding, "settlePending");
 module.exports.excerpt = wrapSync(nativeBinding, "excerpt");
 module.exports.curatorDecisions = wrapSync(nativeBinding, "curatorDecisions");
 module.exports.decisionSpec = wrapSync(nativeBinding, "decisionSpec");

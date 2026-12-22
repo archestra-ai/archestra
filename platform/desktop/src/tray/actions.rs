@@ -678,9 +678,13 @@ impl Runs {
     }
 
     /// A run is in work that holds the menu: anything but an upload of the
-    /// sessions, which goes on beside the rest.
+    /// sessions, which goes on beside the rest. Also a connect of a host
+    /// that has not begun its run yet: it first asks the host what it
+    /// offers ([`connect_host`]), and the lines of the menu, which stays
+    /// open at the click on a host, do nothing meanwhile.
     pub fn busy(&self) -> bool {
-        self.lock().iter().any(|(job, _)| *job != Job::Sessions)
+        let runs = self.lock().iter().any(|(job, _)| *job != Job::Sessions);
+        runs || self.host().is_some()
     }
 
     /// A piece of work of the menu, on a worker, until the guard is
@@ -742,6 +746,28 @@ impl Runs {
     /// dropped.
     fn join(&self, base_url: &str) -> Marked<'_> {
         self.mark_host(base_url, HostRun::Connecting)
+    }
+
+    /// The deployment of `base_url` connects from now on, before the run
+    /// that connects it begins, until the guard is dropped. `None`: a run
+    /// is in work, or another host connects ([`Runs::busy`]); nothing is
+    /// marked then, and the failure of the last connect stays on its host.
+    /// The look and the mark are one step: of two connects at once, one
+    /// gets the mark.
+    fn join_before_the_run(&self, base_url: &str) -> Option<Marked<'_>> {
+        let jobs = self.lock();
+        if jobs.iter().any(|(job, _)| *job != Job::Sessions) {
+            return None;
+        }
+        let mut hosts = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+        if !hosts.is_empty() {
+            return None;
+        }
+        // A new run of a host: the failure of the last one is old news.
+        self.set_host_failure(None);
+        let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
+        hosts.push((number, base_url.to_owned(), HostRun::Connecting));
+        Some(Marked { runs: self, number })
     }
 
     fn mark_host(&self, base_url: &str, run: HostRun) -> Marked<'_> {
@@ -2241,6 +2267,16 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
 /// context use`). A deployment that does not answer connects as it is: the
 /// end of the run says that it cannot be reached.
 fn connect_host(context: &Context, said: Option<Said>, seams: &Seams<'_>) -> bool {
+    // The host connects from here on, before its run begins: the question
+    // of what it offers takes as long as the host takes to answer. Its line
+    // says so at once, and the menu, which stays open at the click on a
+    // host, takes no second click that would start a run beside this one
+    // ([`Runs::busy`]). With a run in work this connect does not begin, as
+    // its run would not, and it changes no line of a host.
+    let Some(_connecting) = seams.runs.join_before_the_run(&context.base_url) else {
+        busy(seams);
+        return false;
+    };
     let home = seams.env.home();
     let origin = crate::connect::remote::origin_of(&context.base_url);
     let has_credential = crate::grant::signed_in(home, &origin).is_some();
@@ -5147,6 +5183,206 @@ mod tests {
         // The next connect of the host goes well: the failure is gone.
         perform(&use_staging, &test.seams(&program, &person));
         assert_eq!(test.runs.host_failure(), None);
+    }
+
+    /// A program that waits for the test when the tray icon asks whether a
+    /// host gives this computer a credential, as a host that is slow to
+    /// answer makes it wait.
+    struct SlowOffer<'p> {
+        program: &'p Scripted,
+        asked: Mutex<std::sync::mpsc::Sender<()>>,
+        answer: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Program for SlowOffer<'_> {
+        fn run(&self, arguments: &[String], cancel: &Cancel) -> Ran {
+            self.program.run(arguments, cancel)
+        }
+
+        fn answers(&self, base_url: &str) -> Option<bool> {
+            self.program.answers(base_url)
+        }
+
+        fn offers_credential(&self, base_url: &str) -> Option<bool> {
+            self.asked.lock().unwrap().send(()).expect("asked");
+            self.answer.lock().unwrap().recv().expect("the answer");
+            self.program.offers_credential(base_url)
+        }
+
+        fn running(&self) -> RunningProgram {
+            self.program.running()
+        }
+    }
+
+    /// The menu stays open at the click on a host. From that click on the
+    /// host connects, also while the tray icon still asks it what it offers
+    /// and no run has begun: its line says so, and no line of a host takes
+    /// a click meanwhile, which would start a run beside the first one and
+    /// end in the dialog that says so.
+    #[test]
+    fn a_host_connects_from_its_click_on_before_its_run_begins() {
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        let home = home();
+        let test = Test::new(home.path());
+        let scripted = Scripted::new(home.path())
+            .offering_credential(true)
+            .then(|_, _| said(0, &[]));
+        let (asked, was_asked) = std::sync::mpsc::channel();
+        let (answer, answered) = std::sync::mpsc::channel();
+        let program = SlowOffer {
+            program: &scripted,
+            asked: Mutex::new(asked),
+            answer: Mutex::new(answered),
+        };
+        let person = Person::default();
+        // The lines of the hosts, as the menu shows them now.
+        let hosts_in_the_menu = || {
+            let state = super::super::snapshot::read(&super::super::snapshot::Sources {
+                env: &test.env,
+                runner: &NoCommands,
+                bridge: &StoppedBridge,
+                runs: &test.runs,
+                check: None,
+                asked: &[],
+                signs: true,
+            });
+            model::menu(&state)
+                .into_iter()
+                .filter(model::stays_open)
+                .filter_map(|entry| match entry {
+                    model::Entry::Item {
+                        label,
+                        action,
+                        icon: Some(icon),
+                        ..
+                    } => Some((label, icon.sign, action)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // The sign of the host that the click connects.
+        let sign_of_staging = |hosts: &[(String, Option<model::Sign>, Option<Action>)]| {
+            hosts
+                .iter()
+                .find(|(label, ..)| label.contains("staging"))
+                .and_then(|(_, sign, _)| *sign)
+        };
+        let before = hosts_in_the_menu();
+        assert!(
+            before.len() >= 2 && before.iter().all(|(.., action)| action.is_some()),
+            "{before:?}"
+        );
+        assert_eq!(
+            sign_of_staging(&before),
+            Some(model::Sign::Off),
+            "{before:?}"
+        );
+        // What the tray icon shows while the host is asked: read first, then
+        // the host answers, so that a failed check leaves no worker waiting.
+        let (idle, busy, host, meanwhile) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| perform(&use_staging, &test.seams(&program, &person)));
+            was_asked.recv().expect("the host is asked");
+            let seen = (
+                test.runs.idle(),
+                test.runs.busy(),
+                test.runs.host(),
+                hosts_in_the_menu(),
+            );
+            answer.send(()).expect("the answer");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+            seen
+        });
+        // No run had begun, and the host connected already.
+        assert!(idle && busy);
+        assert_eq!(
+            host,
+            Some((
+                "https://staging.example.com".to_owned(),
+                model::HostRun::Connecting
+            ))
+        );
+        assert_eq!(meanwhile.len(), before.len(), "{meanwhile:?}");
+        assert!(
+            meanwhile.iter().all(|(.., action)| action.is_none()),
+            "{meanwhile:?}"
+        );
+        assert_eq!(
+            sign_of_staging(&meanwhile),
+            Some(model::Sign::Working),
+            "{meanwhile:?}"
+        );
+        // The run ended: nothing is in work, and nobody was told that a run
+        // is in work.
+        assert!(test.runs.idle() && !test.runs.busy());
+        assert_eq!(test.runs.host(), None);
+        assert!(person.told.lock().unwrap().is_empty());
+        assert_eq!(scripted.runs().len(), 1, "{:?}", scripted.runs());
+    }
+
+    /// A connect of a host that comes while another run is in work (a link
+    /// from a page) does not begin. It says so, and it changes no line of a
+    /// host: the failure of the last connect stays on its host, and no host
+    /// shows as one that connects.
+    #[test]
+    fn a_connect_that_cannot_begin_leaves_the_hosts_as_they_are() {
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .offering_credential(true)
+            .then(|_, _| {
+                said(
+                    1,
+                    &[r#"{"event":"line","level":"warn","text":"It failed."}"#],
+                )
+            });
+        let person = Person::default();
+        perform(&use_staging, &test.seams(&program, &person));
+        let failure = test.runs.host_failure();
+        assert!(failure.is_some());
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        // The dialogs that the person saw.
+        let told = || person.told.lock().unwrap().clone();
+        assert!(told().is_empty(), "{:?}", told());
+
+        // Another run is in work.
+        let other = test
+            .runs
+            .begin(Job::Clients, Cancel::default())
+            .expect("no run is in work");
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(told(), [BUSY]);
+        assert_eq!(test.runs.host(), None);
+        assert_eq!(test.runs.host_failure(), failure);
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        drop(other);
+
+        // Another host connects, and its run has not begun yet.
+        let connecting = test
+            .runs
+            .join_before_the_run("https://acme.example.com")
+            .expect("nothing is in work");
+        assert!(
+            test.runs
+                .join_before_the_run("https://staging.example.com")
+                .is_none()
+        );
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(told(), [BUSY, BUSY]);
+        assert_eq!(
+            test.runs.host(),
+            Some((
+                "https://acme.example.com".to_owned(),
+                model::HostRun::Connecting
+            ))
+        );
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        drop(connecting);
+        assert!(!test.runs.busy());
     }
 
     /// "Connect all" is one run for the current deployment, with no

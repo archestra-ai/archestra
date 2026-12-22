@@ -7,8 +7,8 @@
 use serde::Deserialize;
 
 use crate::ipc::{
-    Change, EditPart, FileEdits, Grounding, HandoffBrief, InsightId, PieceKey, ResolveTargetArgs,
-    SkillReference, SubmitProposalArgs, TargetRef,
+    Change, EditPart, FileEdits, Grounding, HandoffBrief, InsightId, PieceKey, Removal,
+    RemovalReason, ResolveTargetArgs, SkillReference, SubmitProposalArgs, TargetRef,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -163,6 +163,54 @@ struct ModelFileEdits {
     edits: Vec<EditPart>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Because {
+    Dead,
+    Stated,
+}
+
+/// A removal as a model sends it: flat, the fields of the other reason blank or `null`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelRemoval {
+    text: String,
+    because: Because,
+    #[serde(default)]
+    names: Option<String>,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    quote: Option<String>,
+}
+
+impl TryFrom<ModelRemoval> for Removal {
+    type Error = String;
+
+    fn try_from(raw: ModelRemoval) -> Result<Self, Self::Error> {
+        let given = |field: Option<String>| field.filter(|value| !blank(value));
+        let because = match (
+            raw.because,
+            given(raw.names),
+            given(raw.file),
+            given(raw.quote),
+        ) {
+            (Because::Dead, Some(names), None, None) => RemovalReason::Dead { names },
+            (Because::Stated, None, Some(file), Some(quote)) => {
+                RemovalReason::Stated { file, quote }
+            }
+            (Because::Dead, ..) => return Err("a dead removal has names alone".to_owned()),
+            (Because::Stated, ..) => {
+                return Err("a stated removal has file and quote, and no names".to_owned());
+            }
+        };
+        Ok(Removal {
+            text: raw.text,
+            because,
+        })
+    }
+}
+
 /// Optional collections arrive as `null` as often as absent; a malformed element still fails.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +223,8 @@ pub(crate) struct ModelSubmitProposalArgs {
     references: Option<Vec<SkillReference>>,
     #[serde(default)]
     additional_files: Option<Vec<ModelFileEdits>>,
+    #[serde(default)]
+    removals: Option<Vec<ModelRemoval>>,
     #[serde(default)]
     handoff: Option<HandoffBrief>,
     citations: Vec<PieceKey>,
@@ -197,6 +247,12 @@ impl TryFrom<ModelSubmitProposalArgs> for SubmitProposalArgs {
                 })
             })
             .collect::<Result<_, String>>()?;
+        let removals = raw
+            .removals
+            .unwrap_or_default()
+            .into_iter()
+            .map(Removal::try_from)
+            .collect::<Result<_, _>>()?;
         Ok(SubmitProposalArgs {
             insight_ids: raw.insight_ids,
             change: raw.change,
@@ -204,6 +260,7 @@ impl TryFrom<ModelSubmitProposalArgs> for SubmitProposalArgs {
             edits: raw.edits,
             references: raw.references.unwrap_or_default(),
             additional_files,
+            removals,
             handoff: raw.handoff,
             citations: raw.citations,
             grounding: raw.grounding,
@@ -322,7 +379,21 @@ mod tests {
         );
         let mut nulled = proposal();
         nulled["additional_files"] = Value::Null;
-        assert!(submit(nulled).unwrap().additional_files.is_empty());
+        nulled["removals"] = Value::Null;
+        let without = submit(nulled.clone()).unwrap();
+        assert!(without.additional_files.is_empty() && without.removals.is_empty());
+
+        nulled["removals"] = json!([{
+            "text": "gone", "because": "dead", "names": "docs/old.md", "file": "", "quote": null
+        }]);
+        assert_eq!(
+            submit(nulled.clone()).unwrap().removals[0].because,
+            RemovalReason::Dead {
+                names: "docs/old.md".into()
+            }
+        );
+        nulled["removals"][0]["because"] = json!("stated");
+        assert!(submit(nulled.clone()).is_err());
     }
 
     #[test]

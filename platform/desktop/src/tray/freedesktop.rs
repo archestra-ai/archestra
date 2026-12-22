@@ -933,7 +933,8 @@ mod tests {
     /// or disconnects, also when the name that its line shows is not the
     /// name of its context: the panel changes the line in place.
     /// A switch of "Choose what to connect" is in its submenu: the desktop
-    /// is asked to open that one again after the click.
+    /// is asked to open that one again after the click. A host is in the
+    /// menu of the icon itself, which no desktop opens on request.
     #[test]
     fn a_switch_names_the_menu_that_holds_it() {
         // No run in work: the switches have their actions.
@@ -963,6 +964,10 @@ mod tests {
             .expect("Choose what to connect");
         assert_eq!(tree.parent_of(skills), Some(choose.id));
         assert_eq!(tree.parent_of(ROOT), None);
+        let host = id_of(&Action::UseContext {
+            name: "my_staging".to_owned(),
+        });
+        assert_eq!(tree.parent_of(host), Some(ROOT));
     }
 
     #[test]

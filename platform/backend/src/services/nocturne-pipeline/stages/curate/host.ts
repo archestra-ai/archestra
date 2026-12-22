@@ -17,6 +17,7 @@ import { nocturneCore } from "../../core";
 import type { RunContext } from "../../run/context";
 import { baseOf, runGit, type ScopeCheckout } from "./checkout";
 import { standingLanded } from "./landed";
+import { standingPending } from "./pending";
 import {
   type CuratorProgress,
   type ScopeProgress,
@@ -102,20 +103,27 @@ export class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   /**
-   * A landed proposal the brief quotes is checked again before each call: one
-   * no longer done, or that lost a cited piece, is dropped and the scope
+   * A landed or open proposal the brief quotes is checked again before each
+   * call: one no longer done, or that lost a cited piece, is dropped and the scope
    * starts over, as a resumed one would.
    */
   async admit(): Promise<boolean> {
     const { run, scope } = this.params;
     const landed = await standingLanded(run.organizationId, scope);
-    if (landed.length === scope.landed.length) return true;
+    const pending = await standingPending(run.organizationId, scope);
+    if (
+      landed.length === scope.landed.length &&
+      pending.length === (scope.pending?.length ?? 0)
+    ) {
+      return true;
+    }
     scope.landed = landed;
+    if (scope.pending) scope.pending = pending;
     startOver(scope);
     await this.save();
     logger.info(
       { runId: run.runId, scope: scope.key },
-      "[nocturne] The curator starts the scope over without a landed proposal taken back",
+      "[nocturne] The curator starts the scope over without a proposal taken back",
     );
     return false;
   }

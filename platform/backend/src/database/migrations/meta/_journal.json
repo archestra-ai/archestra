@@ -5006,6 +5006,13 @@
       "when": 1797876186387,
       "tag": "0714_aspiring_shocker",
       "breakpoints": true
+    },
+    {
+      "idx": 715,
+      "version": "7",
+      "when": 1797933631644,
+      "tag": "0715_abnormal_taskmaster",
+      "breakpoints": true
     }
   ]
 }

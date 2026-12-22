@@ -882,7 +882,13 @@ fn sync_entries(
             .then(|| menu.itemAtIndex(at))
             .flatten();
         let line = match existing {
-            Some(existing) if same_kind(&existing, entry) => {
+            // A line that gets a picture, or loses its picture, is made
+            // again: an open menu keeps the place of the picture of a line
+            // that lost it, and draws its title after that place.
+            Some(existing)
+                if same_kind(&existing, entry)
+                    && existing.image().is_some() == fresh.image().is_some() =>
+            {
                 copy_line(&fresh, &existing);
                 // A line with a view of its own draws the item again.
                 if let Some(view) = existing.view() {
@@ -917,31 +923,24 @@ fn sync_entries(
 }
 
 /// The line is of the kind of the entry: a separator, a line that opens a
-/// submenu, a switch that leaves the menu open, or another line.
+/// submenu, a line that leaves the menu open, or another line. A line that
+/// leaves the menu open ([`model::stays_open`]) has a view of its own
+/// ([`switch_line`]), as wide as its title needs, with a check mark or
+/// with none: it is of the kind of an entry with the same title and the
+/// same mark. It stays one while a run takes its action.
 fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
     match entry {
         Entry::Separator => item.isSeparatorItem(),
         Entry::Submenu { .. } => item.hasSubmenu(),
-        _ => {
-            !item.isSeparatorItem()
-                && !item.hasSubmenu()
-                && item.view().is_some() == stays_open(entry)
+        _ if item.isSeparatorItem() || item.hasSubmenu() => false,
+        _ if !model::stays_open(entry) => item.view().is_none(),
+        Entry::Item { label, mark, .. } => {
+            item.view().is_some()
+                && switch_line::has_check(item) == matches!(mark, Mark::Check(_))
+                && item.title().to_string() == *label
         }
+        _ => false,
     }
-}
-
-/// A switch whose click leaves the menu open
-/// ([`Action::keeps_menu_open`]): its line has a view of its own
-/// ([`switch_line`]). It stays one while a run greys it.
-fn stays_open(entry: &Entry) -> bool {
-    matches!(
-        entry,
-        Entry::Item {
-            mark: Mark::Check(_),
-            action,
-            ..
-        } if action.as_ref().is_none_or(Action::keeps_menu_open)
-    )
 }
 
 /// The second line of an item, under its label: the subtitle of the item
@@ -1168,8 +1167,9 @@ fn line_of(
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
             }
-            if stays_open(entry) {
-                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item)));
+            if model::stays_open(entry) {
+                let check = matches!(mark, Mark::Check(_));
+                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item, check)));
             }
             item
         }

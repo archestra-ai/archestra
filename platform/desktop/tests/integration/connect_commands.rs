@@ -565,10 +565,25 @@ impl World {
             tree.remove(".archestra/contexts.json").is_some(),
             "the context of the connect stays"
         );
+        remove_kept_offers(&mut tree);
         if !self.before.contains_key(".archestra/") {
             assert_eq!(tree.remove(".archestra/"), Some(None));
         }
         tree
+    }
+}
+
+/// Takes out what the deployment of each context last said that it offers,
+/// with its folders: a part of the context, which stays with it. Any other
+/// file there stays in the tree, and so do the folders then.
+fn remove_kept_offers(tree: &mut BTreeMap<String, Option<Vec<u8>>>) {
+    const CONTEXTS: &str = ".archestra/contexts/";
+    tree.retain(|path, _| !(path.starts_with(CONTEXTS) && path.ends_with("/offer.json")));
+    let files = tree
+        .iter()
+        .any(|(path, file)| path.starts_with(CONTEXTS) && file.is_some());
+    if !files {
+        tree.retain(|path, _| !path.starts_with(CONTEXTS));
     }
 }
 

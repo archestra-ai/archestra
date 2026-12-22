@@ -12,8 +12,10 @@ import type { CuratorProgress } from "../stages/curate/progress";
  * 6: a Grouper lane is one call, with its own unseen and earlier entries.
  * 7: curator receipts in tokens, landed proposals pinned with their records,
  *    handoffs keyed by their issue, repo skills by a free name.
+ * 9: files no agent loads have no budget, scopes are published as they end,
+ *    a person's own after the repositories'.
  */
-export const STATE_VERSION = 8;
+export const STATE_VERSION = 9;
 
 /** A record entry the run read: its record, its id there, and its content hash. */
 export type EntryRef = z.infer<typeof EntryRefSchema>;
@@ -118,6 +120,7 @@ const DoneStateSchema = z.object({
     z.literal(5),
     z.literal(6),
     z.literal(7),
+    z.literal(8),
     z.literal(STATE_VERSION),
   ]),
   stage: z.literal("done"),

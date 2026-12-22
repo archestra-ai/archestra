@@ -125847,11 +125847,7 @@ export type GetMyAiResponses = {
                 name: string;
                 enabled: boolean;
             }>;
-            notes: Array<{
-                kind: 'inline_secrets' | 'depends_on_computer' | 'already_archestra' | 'disabled';
-                count: number | null;
-            }>;
-            outcome: 'moves' | 'stays_on_computer' | 'already_archestra' | 'disabled';
+            inlineValueCount: number;
             config: {
                 [key: string]: unknown;
             };

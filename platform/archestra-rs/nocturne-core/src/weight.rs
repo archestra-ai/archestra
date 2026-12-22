@@ -1,5 +1,22 @@
-//! The weight `w(I)` of an insight and the token budget `B` it buys. The coefficients and limits
-//! are hypotheses to tune by replay, so they live in `WeightConfig`, not in constants.
+//! The weight `w(I)` of an insight, the token budget `B` it buys, and how far a file agents load
+//! may grow. The coefficients and limits are hypotheses to tune by replay, so they live in
+//! `WeightConfig`, not in constants.
+//!
+//! ```text
+//! B    = max(1, S * w^gamma)                  // the size of a diff; S = max_tokens
+//! p    = (n + 1) / (M + 10)                   // n of the M corpus pieces ran the skill
+//! c    = 1                                    // the price of a token: an always-on rule
+//!      = eps + (1 - eps) * p                  //   a skill
+//!      = (eps + (1 - eps) * p)^2              //   a skill's reference file
+//! G(T) = min(B, B * eps / c * exp(-c * T / S))  // net growth of a file of T tokens
+//! ```
+//!
+//! A token costs what it is loaded for. A rarely loaded skill still fills the context it is
+//! loaded into, so its price falls to `eps`, never to 0; that also keeps `c^2 <= c <= 1`, so a
+//! reference is never pressed harder than its skill, nor a skill harder than a rule, whatever
+//! the corpus counted. There is no ceiling: every `S / c` tokens a file has cut its growth `e`
+//! times. Only growth is pressed: a rewrite answers to `B` alone, so a full file can still be
+//! corrected and compressed.
 
 use serde::{Deserialize, Serialize};
 
@@ -94,10 +111,9 @@ pub struct WeightConfig {
     /// Convexity of `B(w)`: low weights buy disproportionately few tokens.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub gamma: f64,
-    /// `E`: the hard ceiling in estimated tokens of a file an agent loads into its context (a
-    /// rule file, a skill). No edit may grow such a file past it.
+    /// `eps`: the price of a token in a skill no session ran, of one every session loads.
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
-    pub context_cap_tokens: u32,
+    pub load_floor: f64,
 }
 
 impl Default for WeightConfig {
@@ -107,7 +123,7 @@ impl Default for WeightConfig {
             w_min: 0.20,
             max_tokens: 1_500,
             gamma: 1.5,
-            context_cap_tokens: 2_000,
+            load_floor: 0.25,
         }
     }
 }
@@ -141,10 +157,8 @@ impl WeightConfig {
         if !self.gamma.is_finite() || self.gamma < 1.0 {
             return Err(WeightError::InvalidConfig("gamma must be finite and >= 1"));
         }
-        if self.context_cap_tokens == 0 {
-            return Err(WeightError::InvalidConfig(
-                "context_cap_tokens must be >= 1",
-            ));
+        if !(self.load_floor > 0.0 && self.load_floor <= 1.0) {
+            return Err(WeightError::InvalidConfig("load_floor must be in (0, 1]"));
         }
         Ok(())
     }
@@ -154,6 +168,73 @@ impl WeightConfig {
         let b = f64::from(self.max_tokens) * w.0.powf(self.gamma);
         // `as` saturates; b is within [0, max_tokens] for a valid config.
         TokenBudget((b.round() as u32).max(1))
+    }
+
+    /// How `load` presses on a file's growth.
+    pub fn pressure(&self, load: ContextLoad) -> GrowthPressure {
+        let eps = self.load_floor;
+        let skill = |ran: SkillRuns| eps + (1.0 - eps) * ran.frequency();
+        let price = match load {
+            ContextLoad::Always => 1.0,
+            ContextLoad::Skill(ran) => skill(ran),
+            ContextLoad::Reference(ran) => skill(ran).powi(2),
+        };
+        GrowthPressure {
+            share: eps / price,
+            decay: price / f64::from(self.max_tokens),
+        }
+    }
+}
+
+/// When agents load a file into their context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextLoad {
+    /// Every session: a rule file.
+    Always,
+    /// The sessions that run the skill: its `SKILL.md`.
+    Skill(SkillRuns),
+    /// Some of those: a file its `SKILL.md` routes to.
+    Reference(SkillRuns),
+}
+
+/// `n` of the scope's `M` eligible pieces ran a skill; 0 for one that does not exist yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SkillRuns {
+    pub ran: u64,
+    pub eligible: u64,
+}
+
+impl SkillRuns {
+    /// Pieces assumed before any is seen, so a tiny corpus does not read one run as "always".
+    pub(crate) const PRIOR_PIECES: u64 = 10;
+
+    /// `p`, within (0, 1].
+    fn frequency(self) -> f64 {
+        let ran = self.ran.saturating_add(1) as f64;
+        (ran / self.eligible.saturating_add(Self::PRIOR_PIECES) as f64).min(1.0)
+    }
+}
+
+/// How the net growth a budget allows shrinks with the tokens a file already has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GrowthPressure {
+    /// The share of the budget an empty file may grow by; over 1 it binds only a large file.
+    share: f64,
+    /// Per token the file has.
+    decay: f64,
+}
+
+impl GrowthPressure {
+    /// `G`: how many tokens a file of `base` tokens may grow by, net, on `budget`.
+    pub fn allowed_growth(self, budget: TokenBudget, base: u32) -> u32 {
+        let growth = f64::from(budget.0) * self.share * (-self.decay * f64::from(base)).exp();
+        // `as` saturates and rounds down.
+        budget.0.min(growth as u32)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(share: f64, decay: f64) -> Self {
+        Self { share, decay }
     }
 }
 
@@ -341,7 +422,11 @@ mod tests {
                 ..WeightConfig::default()
             },
             WeightConfig {
-                context_cap_tokens: 0,
+                load_floor: 0.0,
+                ..WeightConfig::default()
+            },
+            WeightConfig {
+                load_floor: f64::NAN,
                 ..WeightConfig::default()
             },
             WeightConfig {
@@ -361,5 +446,57 @@ mod tests {
         assert_eq!(config.budget(Weight::new(0.0).unwrap()), TokenBudget(1));
         assert_eq!(config.budget(Weight::new(0.5).unwrap()), TokenBudget(530));
         assert_eq!(config.budget(Weight::new(1.0).unwrap()), TokenBudget(1500));
+    }
+
+    fn runs(ran: u64, eligible: u64) -> SkillRuns {
+        SkillRuns { ran, eligible }
+    }
+
+    #[test]
+    fn growth_is_pressed_by_how_often_a_file_is_loaded_and_how_large_it_is() {
+        let config = WeightConfig::default();
+        let budget = config.budget(Weight::new(0.45).unwrap());
+        assert_eq!(budget, TokenBudget(453));
+        let at = |load, base| config.pressure(load).allowed_growth(budget, base);
+        let rule = |base| at(ContextLoad::Always, base);
+        assert_eq!([0, 2_000, 4_000, 11_000].map(rule), [113, 29, 7, 0]);
+        // p = 1/4 and p near 0.
+        let common = |base| at(ContextLoad::Skill(runs(24, 90)), base);
+        assert_eq!([0, 2_000, 4_000].map(common), [258, 144, 80]);
+        let rare = |base| at(ContextLoad::Skill(runs(0, 1_000_000)), base);
+        assert_eq!([0, 2_000, 4_000].map(rare), [452, 324, 232]);
+    }
+
+    #[test]
+    fn a_reference_is_never_pressed_harder_than_its_skill_nor_a_skill_than_a_rule() {
+        let config = WeightConfig::default();
+        let budget = TokenBudget(1_500);
+        for eligible in [0, 1, 20, 400, 100_000] {
+            for ran in [0, 1, eligible / 4, eligible, eligible * 2] {
+                let mut before = [u32::MAX; 3];
+                for base in [0, 100, 1_500, 6_000, 40_000, u32::MAX] {
+                    let now = [
+                        ContextLoad::Always,
+                        ContextLoad::Skill(runs(ran, eligible)),
+                        ContextLoad::Reference(runs(ran, eligible)),
+                    ]
+                    .map(|load| config.pressure(load).allowed_growth(budget, base));
+                    assert!(
+                        now[0] <= now[1] && now[1] <= now[2],
+                        "{ran}/{eligible} {base}"
+                    );
+                    assert!(now[2] <= budget.0);
+                    assert!(now.iter().zip(before).all(|(now, before)| *now <= before));
+                    before = now;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_run_in_a_tiny_corpus_is_not_always() {
+        let config = WeightConfig::default();
+        let growth = |load| config.pressure(load).allowed_growth(TokenBudget(1_000), 0);
+        assert!(growth(ContextLoad::Skill(runs(1, 1))) > 2 * growth(ContextLoad::Always));
     }
 }

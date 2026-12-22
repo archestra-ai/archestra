@@ -83,6 +83,9 @@ export async function answer<T>(params: {
   }
 }
 
+/** Model calls of a one-shot stage (the Miner's, the Grouper's) in flight at once. */
+export const STAGE_CALL_CONCURRENCY = 20;
+
 /** One one-shot model call: the stage's instructions, then the call's data. */
 export type Ask = (params: {
   prompt: Wire.Prompt;

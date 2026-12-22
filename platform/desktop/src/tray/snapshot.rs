@@ -13,9 +13,7 @@ use super::model::{
     McpServer, PRODUCT, ProposalLine, Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
-use crate::agent::watch::{
-    CONNECT_TIMEOUT, Observation, ObservedProposal, REQUEST_TIMEOUT, observe_manifest,
-};
+use crate::agent::watch::{CONNECT_TIMEOUT, Observation, REQUEST_TIMEOUT};
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
 use crate::connect::command::CommandRunner;
@@ -24,7 +22,7 @@ use crate::connect::paths::Environment;
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
-use crate::contexts::{self, BridgeControl, Listed, host_of};
+use crate::contexts::{self, BridgeControl, Listed, Offer, host_of};
 use crate::update;
 
 /// How long the tray icon waits before it asks the current Archestra
@@ -36,6 +34,10 @@ use crate::update;
 /// one for each wait), as the checks of the update spread theirs
 /// ([`update::jittered`]).
 pub fn check_wait(last: Option<&Check>, chance: f64) -> Duration {
+    #[cfg(feature = "dev-commands")]
+    if let Some(wait) = super::trace::check_every() {
+        return wait;
+    }
     let wait = match last {
         Some(check) if !check.reachable => CHECK_AFTER_NO_ANSWER,
         _ => CHECK_EVERY,
@@ -72,22 +74,160 @@ pub struct Check {
     pub proposals: Vec<ProposalLine>,
 }
 
-/// Asks the Archestra at `base_url` itself, for its manifest
-/// ([`observe_manifest`]): only where no agent answers the local API, such
-/// as the agent of an older program. The proposals come from a run of the
-/// program ([`proposals`]): the tray icon reads no secret.
+impl Check {
+    /// The Archestra at `base_url` did not answer.
+    fn unanswered(base_url: &str) -> Self {
+        Self {
+            base_url: base_url.to_owned(),
+            reachable: false,
+            offered: None,
+            page_only: Vec::new(),
+            sign_in: false,
+            outdated: Vec::new(),
+            proposals: Vec::new(),
+        }
+    }
+
+    /// The Archestra at `base_url` answered with `manifest`. What it
+    /// offers is kept in its context ([`note_answer`]). With no proposals:
+    /// [`check`] asks for them.
+    fn answered(home: &Path, base_url: &str, manifest: &manifest::Manifest) -> Self {
+        let offer = Offer::of(manifest);
+        note_answer(home, base_url, &offer);
+        Self {
+            reachable: true,
+            offered: Some(offer.apps),
+            page_only: offer.page_only,
+            sign_in: offer.sign_in,
+            outdated: manifest
+                .apps
+                .iter()
+                .filter(|app| {
+                    receipt::load(home, &app.id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|receipt| {
+                            crate::connect::remote::origin_of(&receipt.base_url)
+                                == crate::connect::remote::origin_of(base_url)
+                                && receipt.revision < app.revision
+                        })
+                })
+                .map(|app| app.id.clone())
+                .collect(),
+            ..Self::unanswered(base_url)
+        }
+    }
+
+    /// The Archestra at `base_url` answered that it has no manifest, as one
+    /// from before `archestra connect`: it is there, and each app is set up
+    /// on its Connect page. One whose manifest was read before is no such
+    /// Archestra: a proxy answered in its place, or it is starting. What it
+    /// offers is then not in this answer, and its context keeps what it
+    /// last said, until it answers so for minutes
+    /// ([`contexts::note_no_manifest`]). `now`: in seconds since 1970.
+    fn answered_no_manifest(home: &Path, base_url: &str, now: u64) -> Self {
+        let there = Self {
+            reachable: true,
+            ..Self::unanswered(base_url)
+        };
+        let stands = contexts::note_no_manifest(home, base_url, now).unwrap_or_else(|error| {
+            tracing::warn!(%error, "an answer with no manifest was not recorded");
+            true
+        });
+        if stands {
+            return there;
+        }
+        let offer = Offer::before_the_program();
+        Self {
+            offered: Some(offer.apps),
+            page_only: offer.page_only,
+            sign_in: offer.sign_in,
+            ..there
+        }
+    }
+
+    /// What the answer says that the Archestra offers this computer.
+    /// `None`: it did not answer, or in a format that this program does not
+    /// read.
+    fn offer(&self) -> Option<Offer> {
+        Some(Offer {
+            apps: self.offered.clone()?,
+            page_only: self.page_only.clone(),
+            sign_in: self.sign_in,
+        })
+    }
+}
+
+/// What the current Archestra offers this computer: as the last check of it
+/// says, else as its manifest last said (`kept`, from its context). So the menu lists the same apps before
+/// the first check answers, and while the Archestra does not answer.
+/// `None`: no manifest of it was read yet.
+fn offer_of(kept: Option<&Offer>, check: Option<&Check>) -> Option<Offer> {
+    check.and_then(Check::offer).or_else(|| kept.cloned())
+}
+
+/// The last check got an answer that offers the sign-in.
+fn can_sign_in(check: Option<&Check>) -> bool {
+    check.is_some_and(|check| check.reachable && check.sign_in)
+}
+
+/// The reach of the current Archestra, for a computer that is signed out of
+/// it (`signed_out`) as well: one that answers with nothing to sign in with
+/// (a proxy in its place, a format of a newer program) is out of reach.
+/// "Not connected" would say that a click connects it, and none can now.
+fn reach_of(check: Option<&Check>, signed_out: bool) -> Reach {
+    match reach(check) {
+        Reach::Reachable if signed_out && !can_sign_in(check) => Reach::Unreachable,
+        reach => reach,
+    }
+}
+
+/// This computer has a credential for the Archestra at `base_url`.
+fn has_credential(home: &Path, base_url: &str) -> bool {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)).is_some()
+}
+
+/// Asks the Archestra at `base_url` itself for its manifest, as a connect
+/// does first, and as the agent does ([`crate::agent::watch`]): where the
+/// tray icon does not take what the agent found ([`super::look`]). The
+/// proposals come from a run of the program ([`proposals`]): the tray icon
+/// reads no secret.
 pub fn check(home: &Path, base_url: &str) -> Check {
+    let unreachable = Check::unanswered(base_url);
+    let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
+        return unreachable;
+    };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     else {
-        return check_of(home, &Observation::unreachable(base_url));
+        return unreachable;
     };
-    let mut observation = runtime.block_on(observe_manifest(base_url));
-    if observation.apps.is_some() {
-        observation.proposals = proposals(home, base_url);
+    match runtime.block_on(manifest::fetch(&remote)) {
+        Ok(manifest) => Check {
+            proposals: proposals(home, base_url),
+            ..Check::answered(home, base_url, &manifest)
+        },
+        Err(ManifestError::Remote(_)) => {
+            note_no_answer(home, base_url);
+            unreachable
+        }
+        Err(ManifestError::NotOffered { .. }) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            Check::answered_no_manifest(home, base_url, now)
+        }
+        // It answered, and needs a newer program: what it offers is not
+        // known until `archestra` in the background updates the program.
+        Err(ManifestError::NewerFormat { .. }) => {
+            note_no_answer(home, base_url);
+            Check {
+                reachable: true,
+                ..unreachable
+            }
+        }
     }
-    check_of(home, &observation)
 }
 
 /// The person's personal Nocturne proposals not applied yet, for the menu:
@@ -96,7 +236,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
 /// clicked are applied by [`super::nocturne_watch`], not here. The ask
 /// carries the device key, which is in the credential store of the system:
 /// `archestra nocturne tray-list` asks, as the tray icon reads no secret.
-fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
+fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
     let signed_in = contexts::load(home)
         .ready()
         .ok()
@@ -116,47 +256,64 @@ fn proposals(home: &Path, base_url: &str) -> Vec<ObservedProposal> {
         &["nocturne".to_owned(), "tray-list".to_owned()],
         &super::actions::Cancel::after(REQUEST_TIMEOUT),
     );
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        label: String,
+        url: String,
+    }
     ran.lines
         .iter()
         .rev()
         .filter(|line| !line.error)
-        .find_map(|line| serde_json::from_str::<Vec<ObservedProposal>>(&line.text).ok())
+        .find_map(|line| serde_json::from_str::<Vec<Listed>>(&line.text).ok())
         .unwrap_or_default()
+        .into_iter()
+        .filter(|listed| is_page_link(&listed.url))
+        .map(|listed| ProposalLine {
+            label: listed.label,
+            url: listed.url,
+        })
+        .collect()
 }
 
-/// What the menu takes from what the agent, or the tray icon itself, found
-/// at an Archestra. Which app is connected by an earlier revision of its
-/// setup comes from the receipts of this computer.
+/// What the menu takes from what the agent found at an Archestra
+/// ([`crate::agent::watch`]), as [`check`] takes it from an answer of its
+/// own. The agent kept what the Archestra offers in its context when it
+/// asked. Which app is connected by an earlier revision of its setup comes
+/// from the receipts of this computer.
 pub fn check_of(home: &Path, observation: &Observation) -> Check {
     let base_url = observation.base_url.as_str();
     let apps = observation.apps.as_deref();
-    let (offered, page_only) = match apps {
-        Some(apps) => (
-            Some(
+    let offer = match apps {
+        Some(apps) => {
+            let ids = |has_plan: bool| {
                 apps.iter()
-                    .filter(|app| app.enabled && app.has_plan)
+                    .filter(|app| app.enabled && app.has_plan == has_plan)
                     .map(|app| app.id.clone())
-                    .collect(),
-            ),
-            apps.iter()
-                .filter(|app| app.enabled && !app.has_plan)
-                .map(|app| app.id.clone())
-                .collect(),
-        ),
-        // An Archestra from before the command: it is there, and each app
-        // is set up on its Connect page.
-        None if observation.before_the_program => (
-            Some(Vec::new()),
-            APPS.iter().map(|app| app.id.to_owned()).collect(),
-        ),
-        None => (None, Vec::new()),
+                    .collect()
+            };
+            Some(Offer {
+                apps: ids(true),
+                page_only: ids(false),
+                sign_in: observation.sign_in,
+            })
+        }
+        // An Archestra from before the command, and nothing that it
+        // offered before stands: each app is set up on its Connect page.
+        None if observation.before_the_program => Some(Offer::before_the_program()),
+        // No answer, one in a format of a newer program, or one with no
+        // manifest while what it offered before stands.
+        None => None,
+    };
+    let (offered, page_only, sign_in) = match offer {
+        Some(offer) => (Some(offer.apps), offer.page_only, offer.sign_in),
+        None => (None, Vec::new(), false),
     };
     Check {
-        base_url: base_url.to_owned(),
         reachable: observation.reachable,
         offered,
         page_only,
-        sign_in: observation.sign_in,
+        sign_in,
         outdated: apps
             .unwrap_or_default()
             .iter()
@@ -182,6 +339,7 @@ pub fn check_of(home: &Path, observation: &Observation) -> Check {
                 url: proposal.url.clone(),
             })
             .collect(),
+        ..Check::unanswered(base_url)
     }
 }
 
@@ -214,8 +372,8 @@ pub fn answers(base_url: &str) -> bool {
 }
 
 /// Whether the Archestra at `base_url` gives this computer a credential
-/// (`archestra login`), as its manifest says. `None`: it did not answer.
-/// One from before the credential, or before the command, gives none.
+/// (`archestra login`), as its manifest says. `None`: it gave no manifest
+/// that this program reads.
 pub fn offers_credential(base_url: &str) -> Option<bool> {
     let remote = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT).ok()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -224,8 +382,25 @@ pub fn offers_credential(base_url: &str) -> Option<bool> {
         .ok()?;
     match runtime.block_on(manifest::fetch(&remote)) {
         Ok(manifest) => Some(manifest.cli_grant),
-        Err(ManifestError::Remote(_)) => None,
-        Err(_) => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// Keeps what the Archestra at `base_url` offers this computer in its
+/// context. The menu reads it from there, so it has it at the next start of
+/// the tray icon, after a switch back to this Archestra, and while this
+/// Archestra does not answer.
+fn note_answer(home: &Path, base_url: &str, offer: &Offer) {
+    if let Err(error) = contexts::note_answer(home, base_url, offer) {
+        tracing::warn!(%error, "what the deployment answered was not recorded");
+    }
+}
+
+/// The Archestra at `base_url` did not answer, or not in a format that this
+/// program reads: what its context keeps stands.
+fn note_no_answer(home: &Path, base_url: &str) {
+    if let Err(error) = contexts::note_no_answer(home, base_url) {
+        tracing::warn!(%error, "a check with no answer was not recorded");
     }
 }
 
@@ -314,6 +489,10 @@ pub fn read(sources: &Sources<'_>) -> State {
                 busy: runs.busy(),
                 sessions: None,
                 account: Account::NotOffered,
+                knows_offer: false,
+                can_sign_in: false,
+                offers_now: false,
+                has_credential: false,
                 chosen_off: Vec::new(),
                 proposals: Vec::new(),
                 signs: sources.signs,
@@ -330,6 +509,13 @@ pub fn read(sources: &Sources<'_>) -> State {
     let check = sources
         .check
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
+    let offer = offer_of(current.and_then(|current| current.offer.as_ref()), check);
+    let account = account(
+        home,
+        current.map(|current| current.base_url.as_str()),
+        offer.as_ref(),
+        runs,
+    );
     let bridge = bridge(home, current, sources);
     let mut state = State {
         contexts: Contexts::Ready(
@@ -343,21 +529,20 @@ pub fn read(sources: &Sources<'_>) -> State {
                 })
                 .collect(),
         ),
-        reach: reach(check),
+        reach: reach_of(check, account == Account::SignedOut),
         apps: with_shared_approval(
-            with_failed_run_of_all(home, apps(&listed, check, sources), sources.runs),
+            with_failed_run_of_all(home, apps(&listed, offer.as_ref(), sources), sources.runs),
             sources.runs,
         ),
         bridge,
         switching: runs.switching(),
         busy: runs.busy(),
         sessions: sessions(home, runs),
-        account: account(
-            home,
-            current.map(|current| current.base_url.as_str()),
-            check,
-            runs,
-        ),
+        account,
+        knows_offer: offer.is_some(),
+        offers_now: check.is_some_and(|check| check.offer().is_some()),
+        can_sign_in: can_sign_in(check),
+        has_credential: current.is_some_and(|current| has_credential(home, &current.base_url)),
         chosen_off: crate::connect::choice::off(home),
         proposals: check
             .map(|check| check.proposals.clone())
@@ -417,8 +602,9 @@ fn sessions(home: &Path, runs: &Runs) -> Option<SessionsLine> {
 
 /// The sign-in to the current deployment. It is read from this computer
 /// alone: a sign-in that is there shows even before the first check, and
-/// "Log in" shows once a check found that the deployment offers it.
-fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>, runs: &Runs) -> Account {
+/// "Log in" shows once the deployment said that it offers it
+/// ([`offer_of`]).
+fn account(home: &Path, base_url: Option<&str>, offer: Option<&Offer>, runs: &Runs) -> Account {
     let Some(base_url) = base_url else {
         return Account::NotOffered;
     };
@@ -432,7 +618,7 @@ fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>, runs: &Ru
     }
     match crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)) {
         Some(signed_in) => Account::SignedIn(signed_in.account.email),
-        None if check.is_some_and(|check| check.sign_in) => Account::SignedOut,
+        None if offer.is_some_and(|offer| offer.sign_in) => Account::SignedOut,
         None => Account::NotOffered,
     }
 }
@@ -502,17 +688,17 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
                 .as_ref()
                 .is_some_and(|current| current.base_url == check.base_url)
     });
-    // It answers and signs this computer in, and this computer has no
-    // credential for it (the person revoked it): not connected, as the
-    // line of the host says.
+    // It answers and signs this computer in, as it says now or said last,
+    // and this computer has no credential for it (the person revoked it):
+    // not connected, as the line of the host says.
     let signed_out = connected
-        && check.is_some_and(|check| check.reachable && check.sign_in)
+        && check.is_some_and(|check| check.reachable)
         && current.as_ref().is_some_and(|current| {
-            crate::grant::signed_in(home, &crate::connect::remote::origin_of(&current.base_url))
-                .is_none()
+            offer_of(current.offer(), check).is_some_and(|offer| offer.sign_in)
+                && !has_credential(home, &current.base_url)
         });
     let state = blank(
-        reach(check),
+        reach_of(check, signed_out),
         current
             .into_iter()
             .map(|current| ContextLine {
@@ -523,7 +709,10 @@ pub fn face(home: &Path, check: Option<&Check>, host_run: Option<(&str, HostRun)
             })
             .collect(),
     );
-    if signed_out && let Contexts::Ready(lines) = &state.contexts {
+    if signed_out
+        && can_sign_in(check)
+        && let Contexts::Ready(lines) = &state.contexts
+    {
         let shown = lines.first().map(ContextLine::shown).unwrap_or_default();
         return Face {
             tooltip: format!("{PRODUCT}\nNot connected to {shown}"),
@@ -549,19 +738,22 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
             let current = listed.iter().find(|context| context.current);
             let check = check
                 .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
+            let account = account(
+                home,
+                current.map(|current| current.base_url.as_str()),
+                offer_of(current.and_then(|current| current.offer.as_ref()), check).as_ref(),
+                runs,
+            );
+            let reach = reach_of(check, account == Account::SignedOut);
             State {
                 busy: !runs.idle(),
                 switching: runs.switching(),
-                account: account(
-                    home,
-                    current.map(|current| current.base_url.as_str()),
-                    check,
-                    runs,
-                ),
+                account,
+                can_sign_in: can_sign_in(check),
                 host_run: runs.host(),
                 host_failure: runs.host_failure(),
                 ..blank(
-                    reach(check),
+                    reach,
                     listed
                         .iter()
                         .map(|context| ContextLine {
@@ -608,6 +800,10 @@ fn blank(reach: Reach, contexts: Vec<ContextLine>) -> State {
         busy: false,
         sessions: None,
         account: Account::NotOffered,
+        knows_offer: false,
+        can_sign_in: false,
+        offers_now: false,
+        has_credential: false,
         chosen_off: Vec::new(),
         proposals: Vec::new(),
         signs: false,
@@ -634,12 +830,12 @@ fn local_app() -> LocalApp {
 
 /// Every app, in the order of the built-in list: connected, set up by an
 /// earlier version, or what stands in the way of a connect: the Archestra
-/// of the context does not offer it (when the last check knows that), or
-/// this computer does not have it. One that is disconnected and that the
+/// of the context does not offer it (`offer`: [`offer_of`]), has not said
+/// yet what it offers, or this computer does not have it. One that is disconnected and that the
 /// current deployment keeps the setup of says so. After them, the agents that the Connect
 /// page sets up by hand, so that the list has every agent of that page:
 /// one that the admin hides there is off here.
-fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<AppLine> {
+fn apps(listed: &[Listed], offer: Option<&Offer>, sources: &Sources<'_>) -> Vec<AppLine> {
     let home = sources.env.home();
     // The clients whose setup the current deployment keeps.
     let remembered: &[&crate::connect::apps::App] = listed
@@ -690,14 +886,17 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 }
                 Ok(None) => {
                     let names = |ids: &[String]| ids.iter().any(|id| id == app.id);
-                    let offered = check.and_then(|check| check.offered.as_deref());
-                    let page_only = check.is_some_and(|check| names(&check.page_only));
                     // What the deployment does not let the program
                     // connect comes first: the menu has no line for
-                    // it, on this computer or not.
-                    if page_only {
+                    // it, on this computer or not. Nor while the
+                    // deployment has not said what it offers: a line
+                    // that shows on a guess goes away again at its answer.
+                    let Some(offer) = offer else {
+                        return AppStatus::NotKnown;
+                    };
+                    if names(&offer.page_only) {
                         AppStatus::PageOnly
-                    } else if offered.is_some_and(|offered| !names(offered)) {
+                    } else if !names(&offer.apps) {
                         AppStatus::Disabled
                     } else if !app.is_found(sources.env, sources.runner) {
                         AppStatus::NotInstalled
@@ -742,11 +941,12 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
 }
 
 /// The menu has no line for a client of this status: it is not on this
-/// computer, or the deployment does not let the program connect it.
+/// computer, the deployment does not let the program connect it, or the
+/// deployment has not said yet.
 fn unlisted(status: &AppStatus) -> bool {
     matches!(
         status,
-        AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
+        AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled | AppStatus::NotKnown
     )
 }
 
@@ -940,12 +1140,84 @@ mod tests {
 
     use super::*;
 
+    /// What the agent found becomes the check that an answer to the tray
+    /// icon itself gives: the apps with a plan and those of the Connect
+    /// page, the sign-in, and nothing offered where the answer has no
+    /// manifest that stands in for it.
+    #[test]
+    fn what_the_agent_found_is_a_check_as_of_an_answer() {
+        use crate::agent::watch::ObservedApp;
+
+        let home = tempfile::tempdir().expect("home");
+        let url = "https://acme.example.com";
+        let app = |id: &str, enabled: bool, has_plan: bool| ObservedApp {
+            id: id.to_owned(),
+            enabled,
+            has_plan,
+            revision: 1,
+        };
+        let answered = check_of(
+            home.path(),
+            &Observation {
+                reachable: true,
+                apps: Some(vec![
+                    app("claude-code", true, true),
+                    app("cursor", true, false),
+                    app("codex", false, true),
+                ]),
+                sign_in: true,
+                ..Observation::unreachable(url)
+            },
+        );
+        assert!(answered.reachable && answered.sign_in);
+        assert_eq!(
+            answered.offered.as_deref(),
+            Some(&["claude-code".to_owned()][..])
+        );
+        assert_eq!(answered.page_only, ["cursor"]);
+        assert_eq!(
+            answered.offer(),
+            Some(Offer {
+                apps: vec!["claude-code".to_owned()],
+                page_only: vec!["cursor".to_owned()],
+                sign_in: true,
+            })
+        );
+
+        // An Archestra from before the command, with nothing that stands.
+        let before = check_of(
+            home.path(),
+            &Observation {
+                reachable: true,
+                before_the_program: true,
+                ..Observation::unreachable(url)
+            },
+        );
+        assert_eq!(before.offer(), Some(Offer::before_the_program()));
+
+        // An answer with no manifest that this program reads, and none:
+        // what the context keeps stands, and the check offers nothing.
+        let there = check_of(
+            home.path(),
+            &Observation {
+                reachable: true,
+                ..Observation::unreachable(url)
+            },
+        );
+        assert!(there.reachable);
+        assert_eq!(there.offer(), None);
+        assert_eq!(
+            check_of(home.path(), &Observation::unreachable(url)),
+            Check::unanswered(url)
+        );
+    }
+
     /// A proposal of the menu opens its link, so only a link to a page is
     /// a line: what else an observation names is left out.
     #[test]
     fn only_a_proposal_with_a_link_to_a_page_is_a_line() {
         let home = tempfile::tempdir().expect("home");
-        let proposal = |url: &str| ObservedProposal {
+        let proposal = |url: &str| crate::agent::watch::ObservedProposal {
             label: "rule to ~/.claude/CLAUDE.md".to_owned(),
             url: url.to_owned(),
         };
@@ -1194,13 +1466,27 @@ mod tests {
         .expect("a receipt");
     }
 
-    /// `acme` (current, linked, "Archestra") and `staging`.
+    /// What a deployment that connects these apps offers, with no app on
+    /// its Connect page only and no sign-in.
+    fn offers(apps: &[&str]) -> Offer {
+        Offer {
+            apps: apps.iter().map(|app| (*app).to_owned()).collect(),
+            page_only: Vec::new(),
+            sign_in: false,
+        }
+    }
+
+    /// `acme` (current, linked, "Archestra") and `staging`. The manifest of
+    /// `acme` last said that it connects every app; `staging` never
+    /// answered.
     fn home() -> tempfile::TempDir {
         let home = tempfile::tempdir().expect("home");
         let mut store = Store::empty();
         let acme = store.add("https://acme.example.com", Some("acme"));
         store.add("https://staging.example.com", Some("staging"));
         let context = store.by_id_mut(&acme).expect("acme");
+        let every: Vec<&str> = APPS.iter().map(|app| app.id).collect();
+        context.hear_offer(offers(&every));
         context.app_name = Some("Acme AI".to_owned());
         context.bridge_config = Some(context.new_bridge_config());
         let config = context.bridge_config_path(home.path()).expect("config");
@@ -1437,7 +1723,9 @@ mod tests {
         let state = read_with(home.path(), stopped, Some(&answered), &Runs::default());
         assert_eq!(state.reach, Reach::Reachable);
 
-        // A check of another Archestra is not this one's: nothing is known.
+        // A check of another Archestra is not this one's: whether this one
+        // answers is not known, and its apps are the ones its manifest
+        // last said.
         let other = Check {
             base_url: "https://staging.example.com".to_owned(),
             ..check
@@ -1445,6 +1733,507 @@ mod tests {
         let state = read_with(home.path(), stopped, Some(&other), &Runs::default());
         assert_eq!(state.reach, Reach::Unknown);
         assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
+    }
+
+    fn statuses(state: &State) -> Vec<(&'static str, AppStatus)> {
+        state
+            .apps
+            .iter()
+            .map(|app| (app.id, app.status.clone()))
+            .collect()
+    }
+
+    /// The menu lists the apps by what the manifest of the deployment last
+    /// said, kept in its context: the same before the first check answers
+    /// (the start of the tray icon, a switch to the deployment), while the
+    /// deployment does not answer, and while it answers in a format that
+    /// this program does not read. Before this, each of them listed every
+    /// app on this computer, and the answer took the others away again.
+    #[test]
+    fn the_apps_are_the_ones_the_deployment_last_offered_while_it_has_not_answered() {
+        let home = home();
+        let stopped = Status { running: false };
+        let answered = Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: true,
+            offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
+            page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
+            sign_in: true,
+            outdated: Vec::new(),
+            proposals: Vec::new(),
+        };
+        contexts::note_answer(
+            home.path(),
+            &answered.base_url,
+            &answered.offer().expect("it answered"),
+        )
+        .expect("kept");
+        let read = |check: Option<&Check>| read_with(home.path(), stopped, check, &Runs::default());
+        let with_the_answer = read(Some(&answered));
+        assert_eq!(
+            statuses(&with_the_answer)
+                .into_iter()
+                .filter(|(_, status)| !unlisted(status))
+                .collect::<Vec<_>>(),
+            [("claude-code", AppStatus::NotConnected)]
+        );
+        assert_eq!(with_the_answer.account, Account::SignedOut);
+        let no_answer = Check {
+            reachable: false,
+            offered: None,
+            page_only: Vec::new(),
+            sign_in: false,
+            ..answered.clone()
+        };
+        let newer_format = Check {
+            reachable: true,
+            ..no_answer.clone()
+        };
+        let of_another = Check {
+            base_url: "https://staging.example.com".to_owned(),
+            ..no_answer.clone()
+        };
+        for (case, check) in [
+            ("before the first check", None),
+            ("no answer", Some(&no_answer)),
+            ("a newer format", Some(&newer_format)),
+            ("a check of another deployment", Some(&of_another)),
+        ] {
+            let state = read(check);
+            assert_eq!(statuses(&state), statuses(&with_the_answer), "{case}");
+            assert_eq!(state.account, Account::SignedOut, "{case}");
+            assert!(!state.can_sign_in, "{case}");
+        }
+        assert!(with_the_answer.can_sign_in);
+
+        // An answer with no manifest, from a deployment that gave one: a
+        // proxy in its place. It is there, and what it offers stays, in the
+        // menu and in the context.
+        let stray = Check::answered_no_manifest(home.path(), &answered.base_url, 0);
+        assert!(stray.reachable);
+        assert_eq!(statuses(&read(Some(&stray))), statuses(&with_the_answer));
+        // Not for good: one that answers so for minutes was put back to a
+        // version from before, and then no app is there to connect. That
+        // stays known: at a start, in `archestra status`, and while it does
+        // not answer.
+        let url = &answered.base_url;
+        let at = |now: u64| Check::answered_no_manifest(home.path(), url, now);
+        for now in [60, 120, 180, 240, 299] {
+            assert_eq!(at(now).offered, None, "it stands for five minutes");
+        }
+        // A check with no answer in between: the time starts again.
+        note_no_answer(home.path(), url);
+        for now in [300, 360, 420, 480, 540, 599] {
+            assert_eq!(at(now).offered, None, "{now}");
+        }
+        let back = at(600);
+        assert_eq!(back.offered.as_deref(), Some(&[][..]));
+        for check in [Some(&back), None, Some(&no_answer), Some(&at(601))] {
+            let state = read(check);
+            assert!(
+                state
+                    .apps
+                    .iter()
+                    .all(|app| app.status == AppStatus::PageOnly),
+                "{check:?}"
+            );
+            assert_eq!(state.account, Account::NotOffered, "{check:?}");
+        }
+        assert_eq!(read(Some(&back)).reach, Reach::Reachable);
+        // Its next manifest goes again.
+        contexts::note_answer(home.path(), url, &answered.offer().expect("it answered"))
+            .expect("kept");
+        assert_eq!(statuses(&read(None)), statuses(&with_the_answer));
+
+        // The menu, the hosts window and the icon say the same of it, and
+        // the words go with the click: "Not connected" where a click signs
+        // in, "Can't reach" where it can only disconnect.
+        for (check, sign, health) in [
+            (&answered, Sign::Reached, Health::NotConnected),
+            (&newer_format, Sign::Failed, Health::Failed),
+            (&stray, Sign::Failed, Health::Failed),
+            (&no_answer, Sign::Failed, Health::Failed),
+        ] {
+            let state = read(Some(check));
+            let Contexts::Ready(lines) = &state.contexts else {
+                panic!("the contexts can be read");
+            };
+            assert_eq!(super::super::model::host_state(&lines[0], &state).0, sign);
+            let window = hosts(home.path(), Some(check), &Runs::default());
+            assert_eq!(window.hosts[0].sign, sign, "{check:?}");
+            assert_eq!(face(home.path(), Some(check), None).health, health);
+        }
+    }
+
+    /// The clients on this computer, by the commands that are found.
+    struct Installed(std::sync::Mutex<Vec<&'static str>>);
+
+    impl CommandRunner for Installed {
+        fn find(&self, name: &str, _env: &CommandEnv) -> Option<PathBuf> {
+            self.0
+                .lock()
+                .expect("the clients")
+                .contains(&name)
+                .then(|| PathBuf::from(format!("/usr/bin/{name}")))
+        }
+
+        fn run(&self, _: &Path, _: &[String], _: &CommandEnv) -> std::io::Result<CommandOutput> {
+            unreachable!("a look at the computer runs nothing")
+        }
+    }
+
+    /// The menu over time, for many orders of what happens to a tray icon:
+    /// it starts, a check answers, gets no answer or an answer that this
+    /// program cannot read, the person switches the deployment, an admin
+    /// changes what a deployment shows, a client is installed, removed,
+    /// connected or disconnected.
+    ///
+    /// Two rules hold after each of them:
+    /// - A client has a line only by what is known: it is connected here,
+    ///   or it is on this computer and the last manifest of the current
+    ///   deployment offers it. A deployment that never answered lists only
+    ///   its connected clients.
+    /// - A start of the tray icon, a check with no answer, an answer in a
+    ///   newer format and one with no manifest from a deployment that gave
+    ///   one before change no line of the menu: the menu learned
+    ///   nothing from them. Before, each of them brought back the clients
+    ///   that the deployment does not connect, and the next answer took
+    ///   them away again.
+    #[test]
+    fn no_line_of_the_menu_shows_on_a_guess_in_any_order_of_events() {
+        use super::super::model::{Entry, menu};
+
+        #[derive(Clone, Debug)]
+        struct Host {
+            url: &'static str,
+            /// What it offers now, as its admin set it.
+            now: Offer,
+        }
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Event {
+            Start,
+            Answer,
+            NoAnswer,
+            NewerFormat,
+            NoManifest,
+            Switch,
+            Admin,
+            Install(usize),
+            Remove(usize),
+            Connect(usize),
+            Disconnect(usize),
+        }
+        // The clients that a command finds, with the command.
+        let clients: Vec<(&'static str, &'static str)> = APPS
+            .iter()
+            .filter_map(|app| Some((app.id, app.command?)))
+            .collect();
+        let ids: Vec<&'static str> = clients.iter().map(|(id, _)| *id).collect();
+        // Every line of the menu with its place under the others, and no
+        // sign: what a person sees come and go. The line of a host says
+        // its state before its name ("Can't reach acme"): the same line.
+        fn shape(entries: &[Entry], indent: usize, lines: &mut Vec<String>) {
+            for entry in entries {
+                let pad = " ".repeat(indent);
+                match entry {
+                    Entry::Separator => lines.push(format!("{pad}---")),
+                    Entry::Note(label)
+                    | Entry::Item { label, .. }
+                    | Entry::Stated { label, .. }
+                    | Entry::Switch { label, .. }
+                    | Entry::Act { label, .. } => {
+                        let name = super::super::model::HOST_PREFIXES
+                            .iter()
+                            .find_map(|prefix| label.strip_prefix(prefix))
+                            .unwrap_or(label);
+                        lines.push(format!("{pad}{name}"));
+                    }
+                    Entry::Submenu { label, entries, .. } => {
+                        lines.push(format!("{pad}{label} >"));
+                        shape(entries, indent + 2, lines);
+                    }
+                }
+            }
+        }
+        let random_offer = |rng: &mut fastrand::Rng| {
+            let mut offer = Offer {
+                apps: Vec::new(),
+                page_only: Vec::new(),
+                sign_in: rng.bool(),
+            };
+            for id in &ids {
+                match rng.usize(..3) {
+                    0 => offer.apps.push((*id).to_owned()),
+                    1 => offer.page_only.push((*id).to_owned()),
+                    _ => {}
+                }
+            }
+            offer
+        };
+        let manifest_of = |offer: &Offer| -> manifest::Manifest {
+            let apps: Vec<serde_json::Value> = ids
+                .iter()
+                .map(|id| {
+                    let named = |ids: &[String]| ids.iter().any(|named| named == id);
+                    serde_json::json!({
+                        "id": id,
+                        "label": id,
+                        "enabled": named(&offer.apps) || named(&offer.page_only),
+                        "hasPlan": named(&offer.apps),
+                    })
+                })
+                .collect();
+            serde_json::from_value(serde_json::json!({
+                "format": manifest::MANIFEST_FORMAT,
+                "appName": "Acme AI",
+                "minProgramVersion": "0.0.0",
+                "cliGrant": offer.sign_in,
+                "apps": apps,
+            }))
+            .expect("a manifest")
+        };
+        let stopped = Status { running: false };
+        for seed in 0..60 {
+            let mut rng = fastrand::Rng::with_seed(seed);
+            let home = tempfile::tempdir().expect("home");
+            let mut store = Store::empty();
+            let mut hosts = [
+                Host {
+                    url: "https://acme.example.com",
+                    now: random_offer(&mut rng),
+                },
+                Host {
+                    url: "https://staging.example.com",
+                    now: random_offer(&mut rng),
+                },
+            ];
+            let context_ids: Vec<String> =
+                hosts.iter().map(|host| store.add(host.url, None)).collect();
+            let mut current = 0;
+            store.current = Some(context_ids[current].clone());
+            contexts::save(home.path(), &store).expect("contexts");
+            // What each deployment last said: what the menu may go by.
+            let mut said: Vec<Option<Offer>> = vec![None, None];
+            let installed = Installed(std::sync::Mutex::new(Vec::new()));
+            let mut connected: Vec<&'static str> = Vec::new();
+            let mut check: Option<Check> = None;
+            let mut history: Vec<Event> = Vec::new();
+            let mut before: Option<Vec<String>> = None;
+            for _ in 0..40 {
+                let event = match rng.usize(..15) {
+                    0 | 1 => Event::Start,
+                    2..=4 => Event::Answer,
+                    5 | 6 => Event::NoAnswer,
+                    7 => Event::NewerFormat,
+                    8 => Event::Switch,
+                    9 => Event::Admin,
+                    10 => Event::Install(rng.usize(..clients.len())),
+                    11 => Event::Remove(rng.usize(..clients.len())),
+                    12 => Event::Connect(rng.usize(..clients.len())),
+                    13 => Event::Disconnect(rng.usize(..clients.len())),
+                    // Of an Archestra that is known: what a proxy answers
+                    // in its place. The first answer of an unknown one
+                    // tells the menu something.
+                    _ if said[current].is_some() => Event::NoManifest,
+                    _ => Event::NoAnswer,
+                };
+                history.push(event);
+                let url = hosts[current].url;
+                match event {
+                    Event::Start => check = None,
+                    Event::Answer => {
+                        check = Some(Check::answered(
+                            home.path(),
+                            url,
+                            &manifest_of(&hosts[current].now),
+                        ));
+                        said[current] = Some(hosts[current].now.clone());
+                    }
+                    Event::NoAnswer => check = Some(Check::unanswered(url)),
+                    Event::NewerFormat => {
+                        check = Some(Check {
+                            reachable: true,
+                            ..Check::unanswered(url)
+                        });
+                    }
+                    Event::NoManifest => {
+                        check = Some(Check::answered_no_manifest(home.path(), url, 0));
+                    }
+                    // A switch takes the clients off the deployment it
+                    // leaves. The last check stays: it is of the other one.
+                    Event::Switch => {
+                        for id in connected.drain(..) {
+                            let _ = std::fs::remove_file(
+                                layout::connections_dir(home.path()).join(format!("{id}.json")),
+                            );
+                        }
+                        current = 1 - current;
+                        let mut store = contexts::load(home.path()).ready().expect("contexts");
+                        store.current = Some(context_ids[current].clone());
+                        contexts::save(home.path(), &store).expect("contexts");
+                    }
+                    Event::Admin => hosts[current].now = random_offer(&mut rng),
+                    Event::Install(at) => {
+                        let command = clients[at].1;
+                        let mut found = installed.0.lock().expect("the clients");
+                        if !found.contains(&command) {
+                            found.push(command);
+                        }
+                    }
+                    Event::Remove(at) => installed
+                        .0
+                        .lock()
+                        .expect("the clients")
+                        .retain(|c| *c != clients[at].1),
+                    Event::Connect(at) => {
+                        let id = clients[at].0;
+                        if !connected.contains(&id) {
+                            write_receipt(home.path(), id, url);
+                            connected.push(id);
+                        }
+                    }
+                    Event::Disconnect(at) => {
+                        let id = clients[at].0;
+                        connected.retain(|c| *c != id);
+                        let _ = std::fs::remove_file(
+                            layout::connections_dir(home.path()).join(format!("{id}.json")),
+                        );
+                    }
+                }
+                let env = Environment::new(home.path());
+                let state = read(&Sources {
+                    env: &env,
+                    runner: &installed,
+                    bridge: &BridgeAnswer(Cell::new(stopped)),
+                    runs: &Runs::default(),
+                    check: check.as_ref(),
+                    asked: &[],
+                    signs: true,
+                });
+                let told = || format!("seed {seed}, after {history:?}");
+                // The first rule: a line only by what is known.
+                let listed: Vec<&str> = state
+                    .apps
+                    .iter()
+                    .filter(|app| !unlisted(&app.status))
+                    .map(|app| app.id)
+                    .collect();
+                let known = said[current].as_ref();
+                let found = installed.0.lock().expect("the clients").clone();
+                let expected: Vec<&str> = APPS
+                    .iter()
+                    .map(|app| app.id)
+                    .filter(|id| {
+                        let named = |ids: &[String]| ids.iter().any(|named| named == id);
+                        let on_this_computer = clients
+                            .iter()
+                            .any(|(of, command)| of == id && found.contains(command));
+                        connected.contains(id)
+                            || known.is_some_and(|offer| {
+                                named(&offer.apps) && !named(&offer.page_only) && on_this_computer
+                            })
+                    })
+                    .collect();
+                assert_eq!(listed, expected, "{}", told());
+                let signs_in = known.is_some_and(|offer| offer.sign_in);
+                assert_eq!(state.account == Account::SignedOut, signs_in, "{}", told());
+                // The second rule: no line comes or goes when the menu
+                // learned nothing.
+                let mut lines = Vec::new();
+                shape(&menu(&state), 0, &mut lines);
+                if matches!(
+                    event,
+                    Event::Start | Event::NoAnswer | Event::NewerFormat | Event::NoManifest
+                ) && let Some(before) = &before
+                {
+                    assert_eq!(&lines, before, "{}", told());
+                }
+                before = Some(lines);
+            }
+        }
+    }
+
+    /// A deployment whose manifest no program has kept yet (a context of an
+    /// older program, a profile added while the deployment was down): until
+    /// it answers, the menu lists only the apps that are connected to it.
+    /// It does not guess the others, and it does not say that no app is
+    /// there to connect.
+    #[test]
+    fn a_deployment_that_never_answered_lists_only_its_connected_apps() {
+        let home = home();
+        let stopped = Status { running: false };
+        let store = contexts::load(home.path()).ready().expect("contexts");
+        for context in store.contexts.iter().filter(|c| c.offer().is_some()) {
+            std::fs::remove_file(context.offer_path(home.path())).expect("the offer");
+        }
+        let lines = |state: &State| {
+            super::super::model::menu(state)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    super::super::model::Entry::Item { label, .. }
+                    | super::super::model::Entry::Stated { label, .. }
+                    | super::super::model::Entry::Note(label) => Some(label),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let no_answer = Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: false,
+            offered: None,
+            page_only: Vec::new(),
+            sign_in: false,
+            outdated: Vec::new(),
+            proposals: Vec::new(),
+        };
+        for check in [None, Some(&no_answer)] {
+            let state = read_with(home.path(), stopped, check, &Runs::default());
+            assert!(
+                state
+                    .apps
+                    .iter()
+                    .all(|app| app.status == AppStatus::NotKnown),
+                "{:?}",
+                statuses(&state)
+            );
+            let lines = lines(&state);
+            assert!(
+                !lines.iter().any(|line| line.contains("Claude Code")
+                    || line.contains("Codex")
+                    || line.contains("Cursor")
+                    || line == super::super::model::NO_CLIENTS),
+                "{lines:?}"
+            );
+        }
+        // One that is connected has its line: its receipt says so.
+        write_receipt(home.path(), "codex", "https://acme.example.com");
+        let state = read_with(home.path(), stopped, None, &Runs::default());
+        assert_eq!(
+            statuses(&state)
+                .into_iter()
+                .filter(|(_, status)| !unlisted(status))
+                .collect::<Vec<_>>(),
+            [("codex", AppStatus::Connected)]
+        );
+        assert!(lines(&state).iter().any(|line| line.contains("Codex")));
+        // The first answer: the others come, and none goes away.
+        let answered = Check {
+            reachable: true,
+            offered: Some(vec!["claude-code".to_owned(), "codex".to_owned()]),
+            page_only: vec!["cursor".to_owned()],
+            ..no_answer
+        };
+        let state = read_with(home.path(), stopped, Some(&answered), &Runs::default());
+        assert_eq!(
+            statuses(&state)
+                .into_iter()
+                .filter(|(_, status)| !unlisted(status))
+                .collect::<Vec<_>>(),
+            [
+                ("claude-code", AppStatus::NotConnected),
+                ("codex", AppStatus::Connected)
+            ]
+        );
     }
 
     /// The sign-in is read from this computer: "Log in" once a check
@@ -1457,7 +2246,7 @@ mod tests {
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
-            offered: None,
+            offered: Some(Vec::new()),
             page_only: Vec::new(),
             sign_in,
             outdated: Vec::new(),
@@ -1563,6 +2352,7 @@ mod tests {
         // It signs this computer in, and this computer has no credential
         // for it (revoked): not connected, as the line of the host says.
         let offers = Check {
+            offered: Some(Vec::new()),
             sign_in: true,
             ..answered.clone()
         };

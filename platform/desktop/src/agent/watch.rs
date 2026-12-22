@@ -42,8 +42,10 @@ pub struct Observation {
     /// program reads (no answer, or a newer format).
     #[serde(default)]
     pub apps: Option<Vec<ObservedApp>>,
-    /// It answered as an Archestra from before the command: each app is
-    /// set up on its Connect page.
+    /// It answered with no manifest, as an Archestra from before the
+    /// command, and nothing that it offered before stands
+    /// ([`contexts::note_no_manifest`]): each app is set up on its Connect
+    /// page.
     #[serde(default)]
     pub before_the_program: bool,
     /// It offers the sign-in of `archestra login`.
@@ -106,7 +108,7 @@ impl Observation {
 /// no answer, the ones that it found at this Archestra stay, and the
 /// observation says so ([`Observation::proposals_failed`]).
 pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) -> Observation {
-    let mut observation = observe_manifest(base_url).await;
+    let mut observation = observe_manifest(home, base_url).await;
     if observation.apps.is_some() {
         match proposals_in_time(home, base_url).await {
             Some(found) => observation.proposals = found,
@@ -123,43 +125,75 @@ pub async fn observe(home: &Path, base_url: &str, last: Option<&Observation>) ->
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
-/// first. It reads no secret, and the proposals stay empty: the tray icon
-/// asks so where no agent answers, and gets the proposals from a run of
-/// the program ([`crate::tray::snapshot::check`]).
-pub async fn observe_manifest(base_url: &str) -> Observation {
+/// first, with no proposals, and keeps what it offers in its context, as
+/// the check of the tray icon does ([`crate::tray::snapshot::check`]): the
+/// menu reads it from there while this Archestra does not answer, and at
+/// the next start of the tray icon.
+async fn observe_manifest(home: &Path, base_url: &str) -> Observation {
     let unreachable = Observation::unreachable(base_url);
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
     };
+    let no_answer = || {
+        if let Err(error) = contexts::note_no_answer(home, base_url) {
+            tracing::warn!(%error, "a look with no answer was not recorded");
+        }
+    };
     match manifest::fetch(&remote).await {
-        Ok(manifest) => Observation {
-            reachable: true,
-            apps: Some(
-                manifest
-                    .apps
-                    .iter()
-                    .map(|app| ObservedApp {
-                        id: app.id.clone(),
-                        enabled: app.enabled,
-                        has_plan: app.has_plan,
-                        revision: app.revision,
-                    })
-                    .collect(),
-            ),
-            sign_in: manifest.cli_grant,
-            ..unreachable
-        },
-        Err(ManifestError::Remote(_)) => unreachable,
-        Err(ManifestError::NotOffered { .. }) => Observation {
-            reachable: true,
-            before_the_program: true,
-            ..unreachable
-        },
+        Ok(manifest) => {
+            if let Err(error) =
+                contexts::note_answer(home, base_url, &contexts::Offer::of(&manifest))
+            {
+                tracing::warn!(%error, "what the deployment answered was not recorded");
+            }
+            Observation {
+                reachable: true,
+                apps: Some(
+                    manifest
+                        .apps
+                        .iter()
+                        .map(|app| ObservedApp {
+                            id: app.id.clone(),
+                            enabled: app.enabled,
+                            has_plan: app.has_plan,
+                            revision: app.revision,
+                        })
+                        .collect(),
+                ),
+                sign_in: manifest.cli_grant,
+                ..unreachable
+            }
+        }
+        Err(ManifestError::Remote(_)) => {
+            no_answer();
+            unreachable
+        }
+        // No manifest, as an Archestra from before the command. One whose
+        // manifest was read before is no such Archestra: a proxy answered
+        // in its place, or it is starting, and what its context keeps
+        // stands until it answers so for minutes.
+        Err(ManifestError::NotOffered { .. }) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            let stands = contexts::note_no_manifest(home, base_url, now).unwrap_or_else(|error| {
+                tracing::warn!(%error, "an answer with no manifest was not recorded");
+                true
+            });
+            Observation {
+                reachable: true,
+                before_the_program: !stands,
+                ..unreachable
+            }
+        }
         // A newer format: what it offers is not known until the update.
-        Err(ManifestError::NewerFormat { .. }) => Observation {
-            reachable: true,
-            ..unreachable
-        },
+        Err(ManifestError::NewerFormat { .. }) => {
+            no_answer();
+            Observation {
+                reachable: true,
+                ..unreachable
+            }
+        }
     }
 }
 

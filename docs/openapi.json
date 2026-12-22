@@ -492252,7 +492252,7 @@
         "tags": [
           "Desktop Devices"
         ],
-        "description": "The MCP servers and skills the caller's computer last reported, merged across harnesses, with notes on each server and what became of each skill in the marketplace\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "The MCP servers and skills the caller's computer last reported, merged across harnesses, with what became of each skill in the marketplace\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "responses": {
           "200": {
             "description": "Default Response",
@@ -492373,42 +492373,10 @@
                               "additionalProperties": false
                             }
                           },
-                          "notes": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "kind": {
-                                  "type": "string",
-                                  "enum": [
-                                    "inline_secrets",
-                                    "depends_on_computer",
-                                    "already_archestra",
-                                    "disabled"
-                                  ]
-                                },
-                                "count": {
-                                  "nullable": true,
-                                  "type": "integer",
-                                  "minimum": -9007199254740991,
-                                  "maximum": 9007199254740991
-                                }
-                              },
-                              "required": [
-                                "kind",
-                                "count"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "outcome": {
-                            "type": "string",
-                            "enum": [
-                              "moves",
-                              "stays_on_computer",
-                              "already_archestra",
-                              "disabled"
-                            ]
+                          "inlineValueCount": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           },
                           "config": {
                             "type": "object",
@@ -492420,8 +492388,7 @@
                           "name",
                           "transport",
                           "sources",
-                          "notes",
-                          "outcome",
+                          "inlineValueCount",
                           "config"
                         ],
                         "additionalProperties": false

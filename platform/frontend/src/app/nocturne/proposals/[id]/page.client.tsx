@@ -214,9 +214,9 @@ function ProposalFacts({
       </Fact>
       <Fact
         label="Budget"
-        hint="How many tokens it may change: a token is about four characters."
+        hint="How many tokens it may change: a token is about four characters. Files no agent loads into its context, such as scripts, have no limit."
       >
-        {budgetLabel(budget)}
+        {budgetLabel(budget, fit)}
       </Fact>
       <Fact
         label="Change"
@@ -226,7 +226,7 @@ function ProposalFacts({
       </Fact>
       <Fact
         label="Size"
-        hint="The file's tokens before the change, of the most an agent loads into its context."
+        hint="The file's tokens before the change, and how many it could gain. The more often agents load a file and the larger it is, the less it may grow."
       >
         {fit ? sizeLabel(fit) : "—"}
       </Fact>

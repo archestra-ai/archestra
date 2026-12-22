@@ -308,7 +308,8 @@ impl Computer {
 
     /// Puts a real git in place of the shim, with the home folder of this
     /// computer and no config of the real one. `false`: there is no git
-    /// here, or the tests run with a git config of their own.
+    /// here, or the tests run where a git config of the real computer
+    /// would be the one that git writes to.
     #[cfg(unix)]
     fn use_real_git(&self) -> bool {
         self.use_real_git_with("")
@@ -319,10 +320,11 @@ impl Computer {
     #[cfg(unix)]
     fn use_real_git_with(&self, variables: &str) -> bool {
         use std::os::unix::fs::PermissionsExt;
-        // The program finds the file that git writes to by these.
-        if ["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
+        // The program and git find the config of the user by these: a file
+        // that they name is one of this computer, not of the scratch home.
+        if std::env::var_os("GIT_CONFIG_GLOBAL").is_some()
+            || std::env::var_os("XDG_CONFIG_HOME")
+                .is_some_and(|folder| Path::new(&folder).join("git").join("config").exists())
         {
             return false;
         }

@@ -561,7 +561,11 @@ async function applyOutcome(
           ...promptsOf(pending, problem),
         })),
         friction: piece.friction,
-        loads: piece.loads,
+        // Which rules the work had use for only a review tells.
+        loads: {
+          ...piece.loads,
+          ...(outcome.record.used && { used: outcome.record.used }),
+        },
         promptHashes: pending.promptHashes,
         triage: pending.triage,
       },

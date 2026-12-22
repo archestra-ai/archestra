@@ -681,7 +681,7 @@ describe("mineSession with a decision model", () => {
       model: "jev-1.16.0",
       skipThreshold: 0.25,
       outcome: { kind: "mine" },
-      probabilities: { friction: 0.9, chore: 0.1, sensitive: 0.01 },
+      probabilities: { friction: 0.9, chore: 0.1, setup: 0, sensitive: 0.01 },
       cost: { inputTokens: 100, outputTokens: 0 },
     });
     expect(await decisionTokens(owner.organizationId)).toEqual({
@@ -801,7 +801,9 @@ describe("mineSession with a decision model", () => {
       { makeSecret, makeLlmProviderApiKey },
       () => ANSWERS.lowSignal,
     );
-    const model = serveModel('{"tasks": [{"id": "", "did": "read the log"}]}');
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "read the log"}], "used": ["a1b2c3"]}',
+    );
     const id = await upload({
       ...owner,
       prompts: 3,
@@ -815,6 +817,7 @@ describe("mineSession with a decision model", () => {
     expect(model.prompts).toHaveLength(1);
     const [record] = await db.select().from(schema.nocturneRecordsTable);
     expect(record.tasks).toHaveLength(1);
+    expect(record.loads?.used).toEqual(["a1b2c3"]);
     expect(record.triage).toMatchObject({
       outcome: { kind: "oversized" },
       probabilities: null,
@@ -1016,11 +1019,16 @@ describe("mineSession with a decision model", () => {
 
 const NEVER = new AbortController().signal;
 
-type TriageAnswers = { friction: number; chore: number; sensitive: number };
+type TriageAnswers = {
+  friction: number;
+  chore: number;
+  setup: number;
+  sensitive: number;
+};
 
 const ANSWERS = {
-  friction: { friction: 0.9, chore: 0.1, sensitive: 0.01 },
-  lowSignal: { friction: 0.05, chore: 0.05, sensitive: 0.01 },
+  friction: { friction: 0.9, chore: 0.1, setup: 0, sensitive: 0.01 },
+  lowSignal: { friction: 0.05, chore: 0.05, setup: 0, sensitive: 0.01 },
 } satisfies Record<string, TriageAnswers>;
 
 /**

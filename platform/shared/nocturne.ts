@@ -181,6 +181,8 @@ export const NocturneTriageSchema = z.object({
     .object({
       friction: z.number().min(0).max(1),
       chore: z.number().min(0).max(1),
+      /** 0 in a triage stored before the question was asked. */
+      setup: z.number().min(0).max(1).default(0),
       sensitive: z.number().min(0).max(1),
     })
     .nullable(),

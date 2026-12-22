@@ -13,7 +13,7 @@ use crate::partition::InsightId;
 use crate::sink::{HandoffOwner, Routed};
 
 /// Bumped whenever a score question or the formula changes.
-pub const SCORE_SPEC_VERSION: &str = "nocturne-score/1";
+pub const SCORE_SPEC_VERSION: &str = "nocturne-score/2";
 
 /// Proposals scored at once: each is one short call.
 pub const SCORE_CONCURRENCY: usize = 4;
@@ -210,10 +210,11 @@ pub fn actionable_quality(distribution: &[f64]) -> f64 {
     (expected / top as f64).clamp(0.0, 1.0)
 }
 
-/// `weight * actionable_quality * (1 - max(flags))`: any one serious flaw sinks the proposal,
-/// however good the rest; the weight keeps its scale, so scored and unscored proposals compare.
-pub fn review_score(weight: f64, actionable_quality: f64, flags: &ScoreFlags) -> f64 {
-    (weight * actionable_quality * (1.0 - flags.worst())).max(0.0)
+/// `actionable_quality * (1 - max(flags))`: any one serious flaw sinks the proposal, however good
+/// the rest. The weight has no part in it: it says how often the problem came up, which tells
+/// little about how good the change is, so it only breaks ties (`review_order`).
+pub fn review_score(actionable_quality: f64, flags: &ScoreFlags) -> f64 {
+    (actionable_quality * (1.0 - flags.worst())).max(0.0)
 }
 
 /// The post-Curator review score of a proposal, as the cloud's `NocturneDecisionScoreSchema`:
@@ -232,13 +233,12 @@ pub struct DecisionScore {
     pub cost: DecisionCost,
 }
 
-/// An answered score call, of a proposal of `weight`.
+/// An answered score call.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ScoreSettle {
     pub provider: DecisionProvider,
     pub model: String,
-    pub weight: f64,
     pub answers: Answers,
     pub cost: DecisionCost,
 }
@@ -267,7 +267,7 @@ pub fn settle_score(settle: ScoreSettle) -> Result<DecisionScore, AnswerError> {
         provider: settle.provider,
         model: settle.model,
         spec_version: SCORE_SPEC_VERSION.to_owned(),
-        review_score: review_score(settle.weight, quality, &flags),
+        review_score: review_score(quality, &flags),
         actionable_quality: quality,
         distribution,
         flags,
@@ -288,7 +288,7 @@ mod tests {
     };
 
     #[test]
-    fn the_review_score_is_weight_times_quality_times_one_minus_the_worst_flag() {
+    fn the_review_score_is_quality_times_one_minus_the_worst_flag() {
         let quality = actionable_quality(&[0.0, 0.0, 0.25, 0.5, 0.25]);
         assert!((quality - 0.75).abs() < 1e-12);
         let flags = ScoreFlags {
@@ -296,7 +296,7 @@ mod tests {
             generic_platitude: 0.1,
             ..NO_FLAGS
         };
-        assert!((review_score(2.0, quality, &flags) - 2.0 * 0.75 * 0.6).abs() < 1e-12);
+        assert!((review_score(quality, &flags) - 0.75 * 0.6).abs() < 1e-12);
     }
 
     #[test]
@@ -305,10 +305,10 @@ mod tests {
             rewrites_unrelated_user_text: 1.0,
             ..NO_FLAGS
         };
-        assert_eq!(review_score(3.0, 1.0, &flaw), 0.0);
+        assert_eq!(review_score(1.0, &flaw), 0.0);
         let lowest = actionable_quality(&[1.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(lowest, 0.0);
-        assert_eq!(review_score(3.0, lowest, &NO_FLAGS), 0.0);
+        assert_eq!(review_score(lowest, &NO_FLAGS), 0.0);
         assert_eq!(actionable_quality(&[1.0]), 0.0);
     }
 
@@ -346,12 +346,11 @@ mod tests {
         let score = settle_score(ScoreSettle {
             provider: DecisionProvider::OpenAi,
             model: "m".into(),
-            weight: 0.8,
             answers,
             cost: cost(),
         })
         .unwrap();
-        assert!((score.review_score - 0.4).abs() < 1e-12);
+        assert!((score.review_score - 0.5).abs() < 1e-12);
         assert_eq!(score.actionable_quality, 1.0);
         let stored = serde_json::to_value(&score).unwrap();
         assert_eq!(stored["spec_version"], SCORE_SPEC_VERSION);
@@ -365,7 +364,6 @@ mod tests {
         let result = settle_score(ScoreSettle {
             provider: DecisionProvider::Jev,
             model: "m".into(),
-            weight: 1.0,
             answers: Answers::default(),
             cost: cost(),
         });

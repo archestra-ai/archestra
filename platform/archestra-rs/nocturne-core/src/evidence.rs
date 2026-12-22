@@ -457,6 +457,7 @@ mod tests {
 
     fn input() -> EvidenceInput {
         let record = Record {
+            used: None,
             tasks: vec![Task {
                 id: "t0".into(),
                 did: "released".into(),

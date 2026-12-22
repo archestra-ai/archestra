@@ -551,6 +551,7 @@ pub fn stored_record(tasks: &[EntryRow], problems: &[EntryRow]) -> Record {
         ..Problem::default()
     };
     Record {
+        used: None,
         next_ids: NextIds {
             task: past(tasks),
             problem: past(problems),

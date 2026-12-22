@@ -623,7 +623,13 @@ async fn run_stages<L: Llm>(
             PieceOutcome::Record(record) => record.blamed(),
             _ => Vec::new(),
         },
-        loads: Some(m.meta.loads.clone()),
+        loads: Some(nocturne_core::PieceLoads {
+            used: match &m.outcome {
+                PieceOutcome::Record(record) => record.used.clone(),
+                _ => None,
+            },
+            ..m.meta.loads.clone()
+        }),
     });
     // The plan keeps the first of a piece: as this run read it, else, also when it failed this
     // time, by the record an earlier run made of it.

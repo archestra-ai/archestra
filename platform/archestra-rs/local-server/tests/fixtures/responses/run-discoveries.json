@@ -1,20 +1,6 @@
 {
   "problems": [
     {
-      "recordId": "00000000-0000-4000-8000-000000000003",
-      "entryId": "p0",
-      "what": "ran the suite without strict mode",
-      "project": "nocturne-demo",
-      "day": "2026-12-16"
-    },
-    {
-      "recordId": "00000000-0000-4000-8000-000000000003",
-      "entryId": "p1",
-      "what": "reran by hand after flaky mocks",
-      "project": "nocturne-demo",
-      "day": "2026-12-16"
-    },
-    {
       "recordId": "00000000-0000-4000-8000-000000000002",
       "entryId": "p0",
       "what": "ran the suite without strict mode",
@@ -27,6 +13,20 @@
       "what": "reran by hand after flaky mocks",
       "project": "nocturne-demo",
       "day": "2026-12-17"
+    },
+    {
+      "recordId": "00000000-0000-4000-8000-000000000003",
+      "entryId": "p0",
+      "what": "ran the suite without strict mode",
+      "project": "nocturne-demo",
+      "day": "2026-12-16"
+    },
+    {
+      "recordId": "00000000-0000-4000-8000-000000000003",
+      "entryId": "p1",
+      "what": "reran by hand after flaky mocks",
+      "project": "nocturne-demo",
+      "day": "2026-12-16"
     }
   ],
   "insights": [

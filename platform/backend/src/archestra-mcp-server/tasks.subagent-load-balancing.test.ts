@@ -2472,6 +2472,7 @@ describe("subagent load balancing, ephemeral grants, and runtime supervisor fail
     await bindRunProviderKey({
       organizationId,
       actor: { kind: "user", id: actorId, organizationId },
+      accountUserId: actorId,
       provider: "openai",
       model: "gpt-5.4",
       companyConnectionId: actorChatgptKey.id,

@@ -52,6 +52,7 @@ import { configCache } from "@/services/config-cache";
 import { resolveOauthClientProviderMappings } from "@/services/oauth-client-providers";
 import { resolveOauthServiceAccount } from "@/services/oauth-service-account";
 import { ResourcePermissions } from "@/services/resource-permissions";
+import { resolveDelegatedUserId } from "@/services/service-account-delegation";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { assertSubscriptionCredentialForProvider } from "@/services/subscription-credential-guard";
 import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
@@ -422,9 +423,11 @@ export async function validateVirtualApiKey(params: {
   // Per-user credentials — GitHub/Microsoft Copilot, and a ChatGPT-subscription
   // (Codex) key on `openai` — hold an individual's token, so it may only be
   // served through the owner's OWN personal virtual key mapping to their OWN
-  // personal provider key. Re-checked here at runtime (not just at create/update)
-  // so a virtual key mapped before this rule existed, or one whose scope/mapping
-  // changed, can never hand the token to another user.
+  // personal provider key, or a run key of a service account the owner
+  // approved to act on their behalf for this agent. Re-checked here at runtime
+  // (not just at create/update) so a virtual key mapped before this rule
+  // existed, or one whose scope/mapping changed, can never hand the token to
+  // another user, and a revoked or paused delegation stops at the next call.
   if (
     isSupportedProvider(expectedProvider) &&
     credentialRequiresPerUserScope({ provider: expectedProvider, apiKey })
@@ -432,11 +435,15 @@ export async function validateVirtualApiKey(params: {
     const parentKey = await LlmProviderApiKeyModel.findById(
       mappedProviderKey.providerApiKeyId,
     );
+    const holderId = await perUserCredentialHolderId({
+      virtualKey: resolved.virtualKey,
+      agentId: params.agentId ?? params.agent?.id,
+    });
     if (
-      !(await VirtualApiKeyModel.isPersonal(resolved.virtualKey)) ||
+      !holderId ||
       !parentKey ||
       parentKey.userId == null ||
-      parentKey.userId !== resolved.virtualKey.authorId
+      parentKey.userId !== holderId
     ) {
       throw new ApiError(
         403,
@@ -451,6 +458,38 @@ export async function validateVirtualApiKey(params: {
     chatApiKeyId: mappedProviderKey.providerApiKeyId,
     ...(await virtualKeyIdentity(resolved.virtualKey)),
   };
+}
+
+/**
+ * The person whose per-user credential a virtual key may carry: the author of
+ * a personal key, or for a key a service account made, the person an active
+ * delegation for `agentId` acts on behalf of. Null when there is none.
+ */
+async function perUserCredentialHolderId(params: {
+  virtualKey: {
+    id: string;
+    organizationId: string;
+    authorId: string | null;
+    createdByServiceAccountId: string | null;
+  };
+  agentId: string | undefined;
+}): Promise<string | null> {
+  const { virtualKey } = params;
+  // SPDX-SnippetBegin
+  // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+  // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+  if (virtualKey.createdByServiceAccountId) {
+    if (!params.agentId) return null;
+    return resolveDelegatedUserId({
+      serviceAccountId: virtualKey.createdByServiceAccountId,
+      agentId: params.agentId,
+      organizationId: virtualKey.organizationId,
+    });
+  }
+  // SPDX-SnippetEnd
+  return (await VirtualApiKeyModel.isPersonal(virtualKey))
+    ? virtualKey.authorId
+    : null;
 }
 
 async function usableModelPoolId(params: {

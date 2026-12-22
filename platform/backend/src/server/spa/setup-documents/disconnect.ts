@@ -439,6 +439,10 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - configLibrary/_meta.json: its entry, and appliedId when that profile is active.
 - claude_desktop_config.json: deploymentMode, which the setup set. Files ending in
   .before-archestra hold the state from before the first setup.
+- claude_desktop_config.json of Desktop's own folder (the same place with Claude in
+  place of Claude-3p; %APPDATA%\\Claude on Windows): under mcpServers, the entry whose
+  command ends in archestra and whose args start with mcp-gateway. A setup made with
+  the LLM proxy off added it, with the archestra program.
 - ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR/settings.json) and
   ~/.archestra/claude-appa-permissions.json (or
   $CLAUDE_CONFIG_DIR/.archestra/claude-appa-permissions.json): permissions.allow rules
@@ -452,6 +456,8 @@ Desktop folder: ~/Library/Application Support/Claude-3p on macOS,
 - In claude_desktop_config.json, set deploymentMode to its value in
   claude_desktop_config.json.before-archestra, or remove the key if the backup has none
   or does not exist.
+- In claude_desktop_config.json of Desktop's own folder, remove that mcpServers entry,
+  if it is there. Leave every other entry.
 - Read the SERVER_NAME entry from ~/.archestra/claude-appa-permissions.json (or
   $CLAUDE_CONFIG_DIR/.archestra/claude-appa-permissions.json), remove only those recorded
   rules from permissions.allow in ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR/settings.json),

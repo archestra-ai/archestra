@@ -93,6 +93,7 @@
     "src/services/github-actions-access.ts",
     "src/services/github-app-config.ts",
     "src/services/github-pat.ts",
+    "src/services/iac-managed-children.ts",
     "src/services/identity-providers/access-token-refresh.ts",
     "src/services/identity-providers/enterprise-managed/authorization.ts",
     "src/services/identity-providers/enterprise-managed/client-authentication.ts",

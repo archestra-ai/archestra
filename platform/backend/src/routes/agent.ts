@@ -112,6 +112,7 @@ import {
   resolveDefaultEnvironmentForNewResource,
 } from "@/services/environments/environment";
 import { assertGitHubActionsAccessChange } from "@/services/github-actions-access";
+import { assertAgentHoldsNothingManaged } from "@/services/iac-managed-children";
 import { replaceAgentIdentityBindings } from "@/services/identity-providers/enterprise-managed/agent-identity";
 import { estimateMcpToolTokens } from "@/services/mcp-tool-token-estimate";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -2650,8 +2651,10 @@ const agentRoutes: FastifyPluginAsyncZod = async (fastify) => {
         throw new ApiError(400, LLM_PROXY_MANAGED_MESSAGE);
       }
 
-      // Not locked: a deleted agent is out of the code's hands
-      // (`terraform destroy` leaves it in the trash).
+      // Not locked itself: a deleted agent is out of the code's hands
+      // (`terraform destroy` leaves it in the trash). What it takes with it
+      // may not be.
+      await assertAgentHoldsNothingManaged({ organizationId, agentId: id });
       const purged = await AgentModel.purge(id, organizationId);
       if (!purged) {
         throw new ApiError(404, "Agent not found");

@@ -347,7 +347,10 @@ function fakeSlackClient() {
     web: { chat } as unknown as WebClient,
     /** The arguments of the next chat.postMessage, once it has been made. */
     async nextPost(): Promise<any> {
-      await vi.waitFor(() => expect(chat.postMessage).toHaveBeenCalled());
+      // The question is stored in the test database first: slow on a busy runner.
+      await vi.waitFor(() => expect(chat.postMessage).toHaveBeenCalled(), {
+        timeout: 10_000,
+      });
       return chat.postMessage.mock.calls.at(-1)?.[0];
     },
   };

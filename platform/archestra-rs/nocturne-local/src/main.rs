@@ -4,6 +4,9 @@
 //! on a failed run, 2 on bad usage, a missing key, or a model without a fixed list price.
 //! `render <report.json>` draws a written report's HTML again, with no key and no model call, and
 //! prints the HTML's path.
+//! `diagnose drift|loose-ends|quotes` runs a read-only diagnostic pilot over explicit input files,
+//! with no key, no model call and no network: it prints the paths of the JSON and Markdown report
+//! it wrote under `--out`, or the JSON itself without one. Exit 2 on bad usage or input.
 
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
@@ -15,6 +18,7 @@ use nocturne_local::artifacts::Artifacts;
 use nocturne_local::decision::{
     DecisionClient, DecisionProvider, DecisionSettings, read_decision_key, scrub_key_env,
 };
+use nocturne_local::diagnose::cli::Diagnose;
 use nocturne_local::job::{PIPELINE_VERSION, StoreProgress, run_end};
 use nocturne_local::llm::{ApiKey, Metered, OpenRouter, models, run_cost};
 use nocturne_local::local::{RepoRef, SessionQuery};
@@ -44,6 +48,9 @@ enum Command {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
+    /// Read-only diagnostic pilots over explicit inputs: no key, no model, no network
+    #[command(subcommand)]
+    Diagnose(Diagnose),
 }
 
 #[derive(Args)]
@@ -235,6 +242,10 @@ fn main() -> ExitCode {
             command: Some(Command::Render { report, out }),
             ..
         } => return render(report, out),
+        Cli {
+            command: Some(Command::Diagnose(command)),
+            ..
+        } => return nocturne_local::diagnose::cli::run(command),
         Cli { run: Some(run), .. } => run,
         Cli { run: None, .. } => {
             // Unreachable from clap: without a subcommand the run's required flags are required.

@@ -131,6 +131,12 @@ impl Environment {
         self
     }
 
+    /// The same environment without a variable.
+    pub fn without(mut self, name: &str) -> Self {
+        self.variables.remove(name);
+        self
+    }
+
     /// The same environment with a folder of the apps of every user.
     pub fn with_system_applications(mut self, folder: impl Into<PathBuf>) -> Self {
         self.system_applications = Some(folder.into());

@@ -455,6 +455,18 @@ impl AppSession<'_, '_> {
         self.engine.env.home()
     }
 
+    /// The environment that the app's own folders are found in. The system
+    /// starts an app of the desktop (ChatGPT), not a shell: a `CODEX_HOME`
+    /// of the shell that runs this program is not the app's, which reads
+    /// Codex's own folder in the home folder.
+    fn env_of_the_app(&self) -> Environment {
+        let env = self.engine.env.clone();
+        match super::apps::find(&self.app.client_id) {
+            Some(app) if app.desktop.is_some() => env.without(CODEX_HOME),
+            _ => env,
+        }
+    }
+
     fn say(&self, line: Line) {
         self.engine.progress.line(line);
     }
@@ -722,7 +734,11 @@ impl AppSession<'_, '_> {
         let mut probe = RunCx::new(
             self.engine,
             &self.app,
-            Paths::resolve(bases, self.engine.env, old_receipt.map(|old| &old.paths)),
+            Paths::resolve(
+                bases,
+                &self.env_of_the_app(),
+                old_receipt.map(|old| &old.paths),
+            ),
         );
         probe.earlier = earlier.clone();
         let cx = probe.step_cx(old_entries, &go_on);
@@ -841,7 +857,7 @@ impl AppSession<'_, '_> {
         }
         let paths = Paths::resolve(
             bases,
-            self.engine.env,
+            &self.env_of_the_app(),
             old_receipt.as_ref().map(|old| &old.paths),
         );
         let mut run = RunCx::new(self.engine, &self.app, paths.clone());

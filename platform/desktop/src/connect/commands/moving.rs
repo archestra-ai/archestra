@@ -37,6 +37,7 @@ use crate::connect::choice;
 use crate::connect::events::{AppState, Event, SignInState};
 use crate::connect::manifest::{self, Manifest};
 use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
+use crate::connect::progress::Line;
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote};
@@ -98,6 +99,58 @@ pub(super) enum Reconnected {
     FirstTime(Option<String>),
     /// The client is as it was.
     Failed(String),
+}
+
+/// Before the setup of the client `id` goes in place: Codex and ChatGPT
+/// change the same settings ([`apps::shares_settings_with`]), so the setup
+/// of the other comes off this computer for good, and `context` forgets
+/// what it remembers of it. So at most one of the two is set up or kept,
+/// and the setup that goes in place records what the person had. A run
+/// that fails later does not put the other back: the tray icon connects
+/// that app again where it waits.
+pub(super) fn make_room(
+    id: &str,
+    label: &str,
+    engine: &Engine<'_>,
+    context: Option<&Context>,
+) -> Result<(), String> {
+    let Some(other) = crate::connect::apps::shares_settings_with(id) else {
+        return Ok(());
+    };
+    let home = engine.env.home();
+    if let Some(context) = context {
+        removal::forget_remembered(home, context, other.id, RevokeWait::COMMAND);
+    }
+    if crate::connect::apps::shared_settings_in_use(id, engine.env).is_none() {
+        return Ok(());
+    }
+    let stays = |reason: &str| {
+        format!(
+            "{} uses the same settings as {label}, and its setup could not be removed: {reason} Run `archestra disconnect {}`, then try again.",
+            other.label, other.id
+        )
+    };
+    // A setup from before receipts comes off by what it left in the files.
+    let adopted = match receipt::load(home, other.id) {
+        Ok(None) => legacy::find(other.id, engine.env).map(|setup| setup.entries),
+        _ => None,
+    };
+    let removed = removal::forget_app(
+        engine,
+        other.spec(),
+        adopted,
+        RevokeWait::COMMAND,
+        &mut || {},
+    )
+    .map_err(|error| stays(&format!("{error}.")))?;
+    if removed.outcome.receipt.is_some() || !removed.outcome.left_behind.is_empty() {
+        return Err(stays("some of it stays."));
+    }
+    engine.progress.line(Line::Info(format!(
+        "{label} and {} use the same settings, so the setup of {} was removed first.",
+        other.label, other.label
+    )));
+    Ok(())
 }
 
 /// Connects a client again with the setup that is kept for it: its fresh
@@ -259,6 +312,11 @@ pub(super) fn reconnect(
                 .unwrap_or_default(),
         },
     };
+    // With the plan and the lock in hand, and nothing changed yet.
+    if let Err(reason) = make_room(id, client.label, engine, context) {
+        stays_off(&plan.revoke_token);
+        return Reconnected::Failed(reason);
+    }
     match session.connect(&plan, &request) {
         Ok(mut outcome) => {
             // No sign-in runs: the app says whether it holds one.
@@ -889,6 +947,15 @@ pub(super) fn make_connected(
             made.left.push((
                 app.label.to_owned(),
                 "its setup needs a newer archestra".to_owned(),
+            ));
+            continue;
+        }
+        // An app of the desktop is found by its app, and its setup runs a
+        // command (ChatGPT runs Codex).
+        if app.desktop.is_some() && !app.command_found(engine.env, engine.runner) {
+            made.left.push((
+                app.label.to_owned(),
+                "its setup runs Codex, which is not found on this computer".to_owned(),
             ));
             continue;
         }

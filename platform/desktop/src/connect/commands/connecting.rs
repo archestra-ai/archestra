@@ -25,7 +25,7 @@ use crate::connect::legacy::{self, LegacySetup};
 use crate::connect::manifest::{self, Manifest, ManifestApp};
 use crate::connect::paths::Environment;
 use crate::connect::plan::{AppSpec, Ending, PROGRAM_VERSION, Part, Plan, parts_named};
-use crate::connect::progress::{Line, Progress};
+use crate::connect::progress::Progress;
 use crate::connect::receipt::{self, PartStatus, Receipt, SignInStatus};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote, RemoteError};
@@ -262,7 +262,28 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             }
         },
         None => match choose(&rows, args.yes, terminal)? {
-            Some(chosen) => chosen.iter().map(|row| row.app.id.clone()).collect(),
+            Some(chosen) => {
+                let chosen: Vec<String> = chosen.iter().map(|row| row.app.id.clone()).collect();
+                let ids = one_of_shared_settings(chosen.clone(), &rows);
+                // Both of two clients that share their settings were
+                // chosen: the run says which one it leaves, and how to
+                // choose that one instead.
+                for left in rows
+                    .iter()
+                    .filter(|row| chosen.contains(&row.app.id) && !ids.contains(&row.app.id))
+                {
+                    if let Some(other) = apps::shares_settings_with(&left.app.id) {
+                        terminal.say(&format!(
+                            "{} and {} use the same settings, so this run leaves {} out. Run `archestra connect {}` to set it up in place of {}.",
+                            left.app.label, other.label, left.app.label, left.app.id, other.label
+                        ));
+                    }
+                }
+                if ids.is_empty() {
+                    return Ok(Exit::Done);
+                }
+                ids
+            }
             None => return Ok(Exit::Done),
         },
     };
@@ -1719,36 +1740,6 @@ fn receipt_status(
     }
 }
 
-/// Takes the setup of `other` off this computer for good, before a connect
-/// of `label`, whose setup changes the same settings
-/// ([`apps::shares_settings_with`]). A run that fails later does not put
-/// it back: the tray icon connects that app again where it waits.
-fn make_room(other: &'static apps::App, label: &str, engine: &Engine<'_>) -> Result<(), String> {
-    let stays = |reason: &str| {
-        format!(
-            "{} uses the same settings as {label}, and its setup could not be removed: {reason} Run `archestra disconnect {}`, then try again.",
-            other.label, other.id
-        )
-    };
-    // A setup from before receipts comes off by what it left in the files.
-    let adopted = match receipt::load(engine.env.home(), other.id) {
-        Ok(None) => legacy::find(other.id, engine.env).map(|setup| setup.entries),
-        _ => None,
-    };
-    let removed = removal::forget_app(
-        engine,
-        other.spec(),
-        adopted,
-        RevokeWait::COMMAND,
-        &mut || {},
-    )
-    .map_err(|error| stays(&format!("{error}.")))?;
-    if removed.outcome.receipt.is_some() || !removed.outcome.left_behind.is_empty() {
-        return Err(stays("some of it stays."));
-    }
-    Ok(())
-}
-
 /// The status of a setup an earlier version wrote: of this deployment it is
 /// behind; of another deployment it is replaced only when the person says
 /// so, as is one whose deployment is unknown.
@@ -2175,17 +2166,6 @@ fn apply(
     let Some(spec) = row.spec.clone() else {
         return Ended::Failed("this archestra does not know the app".to_owned());
     };
-    // Codex and ChatGPT change the same settings: the setup of the other
-    // goes first, for good, so that this one records what the person had.
-    if let Some(other) = apps::shared_settings_in_use(id, engine.env) {
-        if let Err(reason) = make_room(other, &row.app.label, engine) {
-            return Ended::Failed(reason);
-        }
-        engine.progress.line(Line::Info(format!(
-            "{} and {} use the same settings, so the setup of {} was removed first.",
-            row.app.label, other.label, other.label
-        )));
-    }
     let mut session = match engine.open(spec) {
         Ok(session) => session,
         Err(error) => return Ended::Failed(error.to_string()),
@@ -2250,6 +2230,12 @@ fn apply(
             .map(|setup| setup.entries)
             .unwrap_or_default(),
     };
+    // With the plan and the lock in hand, and nothing changed yet.
+    if let Err(reason) = moving::make_room(id, &row.app.label, engine, context) {
+        drop(session);
+        report_failed(&home, remote.base_url(), id, &plan.revoke_token, runtime);
+        return Ended::Failed(reason);
+    }
     match session.connect(&plan, &request) {
         Ok(outcome) => {
             drop(session);

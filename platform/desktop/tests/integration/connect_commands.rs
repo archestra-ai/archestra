@@ -2548,3 +2548,78 @@ fn chatgpt_with_no_codex_to_run_is_left_out_and_refused_by_name() {
     assert!(world.mock.starts().is_empty());
     assert_eq!(world.computer.tree(), world.before);
 }
+
+/// What the deployment keeps of a client that the person turned off ends
+/// when the client that shares its settings connects: one of Codex and
+/// ChatGPT is set up or kept, never both, so a later connect of the first
+/// takes the place of the second and leaves one setup.
+#[cfg(unix)]
+#[test]
+fn a_kept_setup_of_codex_ends_when_chatgpt_connects() {
+    let mock = MockDeployment::start();
+    let codex = json!([{ "kind": "command", "name": "codex" }]);
+    let mut offered = manifest();
+    offered["setupRefresh"] = json!(true);
+    offered["apps"] = json!([
+        app("codex", "Codex", true, true, codex.clone()),
+        app("chatgpt", "ChatGPT", true, true, codex),
+    ]);
+    mock.set_manifest(offered);
+    let mut chatgpt = plan_json("chatgpt-all-macos.json", &mock.base_url);
+    chatgpt["setupId"] = json!(SECOND_SETUP);
+    chatgpt["revokeToken"] = json!(SECOND_TOKEN);
+    let computer = Computer::for_plan(
+        &Plan::from_value(chatgpt.clone()).expect("the fixture plan"),
+        false,
+    );
+    mock.set_plan("codex", plan_json("codex-all-macos.json", &mock.base_url));
+    mock.set_plan("chatgpt", chatgpt);
+    let before = computer.tree();
+    let world = World {
+        mock,
+        computer,
+        before,
+    };
+    let home = world.computer.home();
+    let has = |id: &str| {
+        receipt::load(&home, id)
+            .expect("a readable receipt")
+            .is_some()
+    };
+    let kept = |id: &str| {
+        let contexts = contexts::load(&home).ready().expect("contexts");
+        let context = contexts.connected().expect("the connected deployment");
+        archestra_desktop::connect::remembered::load(&home, context, id).is_some()
+    };
+    let connect = |app: &str| {
+        let mut person = Person::away();
+        let exit = world.connect(
+            world.args(ConnectArgs {
+                yes: true,
+                no_sign_in: true,
+                ..named(app)
+            }),
+            &mut person,
+            &Machine::default(),
+        );
+        assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    };
+
+    connect("codex");
+    let mut person = Person::away();
+    let off = DisconnectArgs {
+        app: Some("codex".to_owned()),
+        yes: true,
+        ..DisconnectArgs::default()
+    };
+    assert_eq!(world.disconnect(off, &mut person), Exit::Done);
+    assert!(!has("codex") && kept("codex"), "{}", person.text());
+
+    connect("chatgpt");
+    assert!(has("chatgpt") && !has("codex"));
+    assert!(!kept("codex"), "what was kept for Codex ended");
+
+    connect("codex");
+    assert!(has("codex") && !has("chatgpt"));
+    assert!(!kept("chatgpt"));
+}

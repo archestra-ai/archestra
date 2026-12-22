@@ -1396,6 +1396,61 @@ pub fn comes_and_goes(entry: &Entry) -> bool {
     )
 }
 
+/// A line that must not make its menu wider: a line with a detail, whose
+/// detail is cut to the room of the menu ([`fitted`]), and a line that
+/// comes and goes with a count ([`comes_and_goes`]), whose label is.
+#[cfg(any(target_os = "macos", test))]
+pub fn is_cut(entry: &Entry) -> bool {
+    comes_and_goes(entry)
+        || matches!(
+            entry,
+            Entry::Submenu {
+                detail: Some(_),
+                ..
+            }
+        )
+}
+
+/// The lines of a menu as they count for its width, without what is cut
+/// ([`is_cut`]): with no detail, and with no label on a line that comes and
+/// goes. Two menus with the same lines here are as wide, so a desktop that
+/// measures a menu keeps what it measured for them. They are without what
+/// changes no width: the lines behind a line, and the frame of a sign that
+/// pulses, which turns at every beat of a run.
+#[cfg(any(target_os = "macos", test))]
+pub fn width_lines(entries: &[Entry]) -> Vec<Entry> {
+    entries
+        .iter()
+        .map(|entry| {
+            let mut line = match entry {
+                Entry::Submenu { label, icon, .. } => Entry::Submenu {
+                    label: label.clone(),
+                    detail: None,
+                    icon: *icon,
+                    entries: Vec::new(),
+                },
+                entry => entry.clone(),
+            };
+            match &mut line {
+                Entry::Item { label, icon, .. } => {
+                    if comes_and_goes(entry) {
+                        label.clear();
+                    }
+                    if let Some(icon) = icon {
+                        icon.faded = false;
+                    }
+                }
+                Entry::Submenu {
+                    icon: Some(icon), ..
+                }
+                | Entry::Stated { icon, .. } => icon.faded = false,
+                _ => {}
+            }
+            line
+        })
+        .collect()
+}
+
 /// A label with its detail at the right end of `room`, the width that the
 /// labels of its menu have, as `width` measures a text: for a menu with no
 /// place for a detail but a column that makes it wider (Windows). The
@@ -2784,6 +2839,51 @@ mod tests {
             Some("Upload 540…")
         );
         assert_eq!(shown(uneven("U…") - 1.0), None);
+    }
+
+    #[test]
+    fn a_menu_is_measured_for_the_same_lines_whatever_its_counts_and_its_pulse_are() {
+        let with = |waiting: usize, checked: usize, faded: bool| {
+            menu(&State {
+                signs: true,
+                faded,
+                host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+                sessions: Some(SessionsLine {
+                    waiting,
+                    checked,
+                    periodic: Some(true),
+                    ..SessionsLine::default()
+                }),
+                proposals: vec![ProposalLine {
+                    label: "rule to ~/.claude/CLAUDE.md".into(),
+                    url: "https://acme.example.com/nocturne/proposals/p1".into(),
+                }],
+                ..state()
+            })
+        };
+        // The two frames of a pulse are two menus, and so are two counts.
+        assert_ne!(with(68, 5, false), with(68, 5, true));
+        assert_ne!(with(68, 5, false), with(1234, 540, false));
+        // They are measured for the same lines: what was measured for one
+        // holds for the other.
+        let lines = width_lines(&with(68, 5, false));
+        assert_eq!(lines, width_lines(&with(68, 5, true)));
+        assert_eq!(lines, width_lines(&with(1234, 540, true)));
+        // A line that is not cut counts as it is: another host is other
+        // lines.
+        let mut other = with(68, 5, false);
+        for entry in &mut other {
+            if let Entry::Item { label, .. } = entry
+                && label == "acme.example.com"
+            {
+                *label = "a-longer-name.example.com".to_owned();
+            }
+        }
+        assert_ne!(with(68, 5, false), other);
+        assert_ne!(lines, width_lines(&other));
+        // The lines that are cut are the ones with a count.
+        let cut: Vec<bool> = with(68, 5, false).iter().map(is_cut).collect();
+        assert_eq!(cut.iter().filter(|cut| **cut).count(), 3, "{cut:?}");
     }
 
     #[test]

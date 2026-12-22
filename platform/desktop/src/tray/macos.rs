@@ -997,42 +997,13 @@ fn copy_line(from: &NSMenuItem, to: &NSMenuItem) {
 /// menu of its own: a menu whose lines changed does not always say its new
 /// width. The lines are measured again only when one of them changed.
 fn edges(mtm: MainThreadMarker, entries: &[Entry], controller: &Controller) -> Vec<Option<f64>> {
-    let is_cut = |entry: &Entry| {
-        model::comes_and_goes(entry)
-            || matches!(
-                entry,
-                Entry::Submenu {
-                    detail: Some(_),
-                    ..
-                }
-            )
-    };
-    if !entries.iter().any(is_cut) {
+    if !entries.iter().any(model::is_cut) {
         return Vec::new();
     }
-    // The lines as the menu has them without what is cut: with no detail,
-    // and with no label on a line that comes and goes. What is behind a
-    // line does not make its menu wider.
-    let lines: Vec<Entry> = entries
-        .iter()
-        .map(|entry| match entry {
-            Entry::Submenu { label, icon, .. } => Entry::Submenu {
-                label: label.clone(),
-                detail: None,
-                icon: *icon,
-                entries: Vec::new(),
-            },
-            entry => {
-                let mut line = entry.clone();
-                if let Entry::Item { label, .. } = &mut line
-                    && model::comes_and_goes(entry)
-                {
-                    label.clear();
-                }
-                line
-            }
-        })
-        .collect();
+    // The lines as they count for the width of the menu, without what is
+    // cut and without the frame of a pulse: a run that pulses asks for no
+    // new measure at each beat.
+    let lines = model::width_lines(entries);
     let font = NSFont::menuFontOfSize(0.0).pointSize();
     let known = EDGES.with_borrow(|measured| {
         measured
@@ -1044,7 +1015,7 @@ fn edges(mtm: MainThreadMarker, entries: &[Entry], controller: &Controller) -> V
         let width = menu_width(mtm, &lines, None, controller);
         let edges: Vec<Option<f64>> = (0..lines.len())
             .map(|index| {
-                is_cut(&entries[index]).then(|| {
+                model::is_cut(&entries[index]).then(|| {
                     let around = menu_width(mtm, &lines, Some((index, width)), controller) - width;
                     // A point less: AppKit says the widths in whole
                     // points, and the title must not make its line the
@@ -1130,12 +1101,15 @@ fn line_of(
             let cut = edge
                 .filter(|_| model::comes_and_goes(entry))
                 .and_then(|edge| model::cut(label, |part| text_width(part) <= edge));
+            // The whole label of a line that is cut shows when the
+            // pointer rests on it.
+            let whole = cut.as_ref().filter(|cut| *cut != label).map(|_| label);
             let label = cut.as_ref().unwrap_or(label);
             let item = titled(mtm, label);
             if let Some(subtitle) = subtitle {
                 set_subtitle(&item, label, subtitle);
             }
-            if let Some(help) = help {
+            if let Some(help) = help.as_ref().or(whole) {
                 item.setToolTip(Some(&NSString::from_str(help)));
             }
             if let Some(picture) = icon.and_then(line_picture) {

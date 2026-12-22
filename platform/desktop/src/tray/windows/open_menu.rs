@@ -431,6 +431,22 @@ fn fits(open: HMENU, fresh: HMENU, measure: &Measure) -> bool {
     fresh_label <= label && fresh_after <= after
 }
 
+/// A text of a line as the menu draws it: `&&` is one `&` there
+/// (`menu_text` writes it so). A text is measured as it is drawn, or the
+/// room of a label with an `&` counts one character too many.
+fn drawn(text: &[u16]) -> Vec<u16> {
+    let ampersand = u16::from(b'&');
+    let mut drawn = Vec::with_capacity(text.len());
+    let mut characters = text.iter().copied().peekable();
+    while let Some(character) = characters.next() {
+        if character == ampersand && characters.peek() == Some(&ampersand) {
+            characters.next();
+        }
+        drawn.push(character);
+    }
+    drawn
+}
+
 /// The place of the last line of `menu`.
 pub(super) fn last(menu: HMENU) -> i32 {
     // SAFETY: plain call on a valid menu.
@@ -574,7 +590,7 @@ impl Measure {
                     .map_or(0, |at| at + 1),
                 false => text.len(),
             };
-            self.width(&text[..end])
+            self.width(&drawn(&text[..end]))
         };
         (0..count)
             .filter_map(|index| text_of(menu, index))
@@ -716,5 +732,23 @@ mod tests {
         assert_eq!(kept(false, false, 1), None);
         assert_eq!(kept(false, false, 2), None);
         assert_eq!(kept(false, false, 0), None);
+    }
+
+    #[test]
+    fn a_text_is_measured_as_the_menu_draws_it() {
+        fn wide(text: &str) -> Vec<u16> {
+            text.encode_utf16().collect()
+        }
+        // `menu_text` doubles each `&`: the menu draws one.
+        assert_eq!(
+            drawn(&wide("Research && Development")),
+            wide("Research & Development")
+        );
+        assert_eq!(drawn(&wide("A &&&& B")), wide("A && B"));
+        assert_eq!(
+            drawn(&wide("Upload sessions  68")),
+            wide("Upload sessions  68")
+        );
+        assert_eq!(drawn(&wide("")), wide(""));
     }
 }

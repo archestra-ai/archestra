@@ -289,6 +289,9 @@ where
     std::thread::Builder::new()
         .name("agent-nocturne".to_owned())
         .spawn(move || {
+            // A watch that ended, in any way, waits for no proposal: the
+            // tray icon starts a watch of its own then.
+            let _ended = Ended(&agent.waits);
             match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -300,6 +303,15 @@ where
             }
         })?;
     Ok(())
+}
+
+/// Tells the agent that its watch waits for no proposal, when it goes.
+struct Ended<'a, Waits: Fn(bool)>(&'a Waits);
+
+impl<Waits: Fn(bool)> Drop for Ended<'_, Waits> {
+    fn drop(&mut self) {
+        (self.0)(false);
+    }
 }
 
 /// The watch of the agent. It does not return.
@@ -330,15 +342,21 @@ async fn watch_for_the_agent<Sees, Waits, Applied>(
     let mut handled = Handled::default();
     let mut lock: Option<WatchLock> = None;
     loop {
-        let can_wait = (agent.sees_archestra)()
-            && !crate::tray::watches_nocturne_itself(home)
-            && key_answers(home);
-        (agent.waits)(can_wait);
-        if !can_wait {
+        if !(agent.sees_archestra)() || crate::tray::watches_nocturne_itself(home) {
+            (agent.waits)(false);
             lock = None;
             tokio::time::sleep(WATCH_LOCK_RETRY).await;
             continue;
         }
+        // Before each poll, and not often after a read that failed: the
+        // store may ask the person each time.
+        if !key_answers(home) {
+            (agent.waits)(false);
+            lock = None;
+            tokio::time::sleep(WATCH_PAUSE).await;
+            continue;
+        }
+        (agent.waits)(true);
         if lock.is_none() {
             lock = WatchLock::try_acquire(home).unwrap_or_else(|error| {
                 tracing::warn!(%error, "cannot take the lock of the watch of Nocturne");
@@ -409,7 +427,10 @@ enum Watched {
 /// The applies of the watch of the agent: how many are in work, and
 /// whether the agent ends. The agent that ends calls [`Applies::end`] and
 /// then waits for [`Applies::in_work`] to be zero: an apply that began
-/// ends, and no other begins, so no change is left half written.
+/// ends, and no other begins, so no change is left half written. An apply
+/// in work is the write of one proposal and the record of it
+/// ([`Handled`]), not the report to Archestra, which the next agent sends
+/// again.
 #[derive(Debug, Default)]
 pub(crate) struct Applies {
     in_work: AtomicUsize,
@@ -454,8 +475,8 @@ impl Drop for InWork<'_> {
 }
 
 /// One poll, and the apply of what it brought. `applies`: the applies of
-/// the agent, which count this one and refuse it when the agent ends; the
-/// proposals then wait for the next agent.
+/// the agent, which count each write and refuse it when the agent ends;
+/// the proposals then wait for the next agent.
 async fn watch_once(home: &Path, handled: &mut Handled, applies: Option<&Applies>) -> Watched {
     let Some(context) = contexts::load(home)
         .ready()
@@ -473,12 +494,7 @@ async fn watch_once(home: &Path, handled: &mut Handled, applies: Option<&Applies
     match api.nocturne_waiting(WATCH_WAIT).await {
         Ok(proposals) if proposals.is_empty() => Watched::Nothing,
         Ok(proposals) => {
-            let _in_work = match applies.map(Applies::begin) {
-                Some(None) => return Watched::Pause,
-                Some(Some(in_work)) => Some(in_work),
-                None => None,
-            };
-            if apply_waiting(home, &api, &proposals, handled).await {
+            if apply_waiting(home, &api, &proposals, handled, applies).await {
                 Watched::Applied
             } else {
                 Watched::Pause
@@ -754,12 +770,15 @@ impl Handled {
 /// Applies or undoes the proposals that wait for this computer: their
 /// Apply or Undo button on the page was clicked. The tray icon runs this as
 /// soon as Archestra answers its long poll. False when a report did not
-/// reach Archestra.
+/// reach Archestra, or the agent ends: `applies`, of the agent, counts the
+/// write of each proposal with its record, and lets none begin when the
+/// agent ends. The proposals that are left wait for the next agent.
 pub(crate) async fn apply_waiting(
     home: &Path,
     api: &Api,
     proposals: &[Proposal],
     handled: &mut Handled,
+    applies: Option<&Applies>,
 ) -> bool {
     let mut reported = true;
     for proposal in proposals {
@@ -775,6 +794,11 @@ pub(crate) async fn apply_waiting(
         let outcome = match handled.outcome(&proposal.id, &click) {
             Some(outcome) => outcome,
             None => {
+                // Counted until the write and its record are done.
+                let _in_work = match applies.map(Applies::begin) {
+                    Some(None) => return false,
+                    in_work => in_work.flatten(),
+                };
                 let outcome = if undo {
                     undo_with_history(home, proposal)
                 } else {
@@ -1014,12 +1038,10 @@ mod tests {
     }
 
     /// The agent says that it waits for the proposals only while it sees
-    /// Archestra, and takes no lock beside a watch of the tray icon that
-    /// holds it.
+    /// Archestra, takes no lock beside a watch of the tray icon that holds
+    /// it, and waits for none any more when its watch ended.
     #[tokio::test]
     async fn the_agent_waits_for_the_proposals_only_while_it_can() {
-        use std::sync::atomic::AtomicBool;
-
         let home = tempfile::tempdir().expect("home");
         let applies = Applies::default();
         let sees = AtomicBool::new(false);
@@ -1051,6 +1073,10 @@ mod tests {
         run_for_a_moment().await;
         assert!(waits.load(Ordering::SeqCst));
         drop(held);
+
+        // A watch that ended (a panic on its thread) waits for none.
+        drop(Ended(&agent.waits));
+        assert!(!waits.load(Ordering::SeqCst));
     }
 
     /// An apply is counted while it is in work, and none begins after the
@@ -1452,7 +1478,7 @@ mod tests {
         let mut handled = Handled::default();
         let rules = home.path().join(".claude/CLAUDE.md");
 
-        assert!(apply_waiting(home.path(), &api, &all, &mut handled).await);
+        assert!(apply_waiting(home.path(), &api, &all, &mut handled, None).await);
         assert_eq!(
             std::fs::read_to_string(&rules).unwrap(),
             "- Ask before you push.\n"
@@ -1472,7 +1498,7 @@ mod tests {
 
         // Archestra did not keep the reports: the same click comes again.
         // Only the reports go again; the rule is not added twice.
-        assert!(apply_waiting(home.path(), &api, &all, &mut handled).await);
+        assert!(apply_waiting(home.path(), &api, &all, &mut handled, None).await);
         assert_eq!(
             std::fs::read_to_string(&rules).unwrap(),
             "- Ask before you push.\n"
@@ -1485,12 +1511,71 @@ mod tests {
         // The process after this one (the agent after the watch of a tray
         // icon, a new start) knows it too: the rule is not added twice.
         let mut next = Handled::load(home.path());
-        assert!(apply_waiting(home.path(), &api, &all, &mut next).await);
+        assert!(apply_waiting(home.path(), &api, &all, &mut next, None).await);
         assert_eq!(
             std::fs::read_to_string(&rules).unwrap(),
             "- Ask before you push.\n"
         );
         assert_eq!(reports.lock().unwrap().len(), 6);
+    }
+
+    /// The agent that ends writes no proposal that it did not begin: each
+    /// write passes the gate of the applies, and the proposals that are
+    /// left wait for the next agent. One that began is counted to its end.
+    #[tokio::test]
+    async fn an_agent_that_ends_writes_no_other_proposal() {
+        let (home, api, reports) = signed_in_home().await;
+        let rules = home.path().join(".claude/CLAUDE.md");
+        let waits = |id: &str, rule: &str| Proposal {
+            edits: vec![Edit {
+                old: String::new(),
+                new: format!("- {rule}\n"),
+            }],
+            apply: Some(Apply {
+                state: "running".into(),
+                error: None,
+                url: None,
+                updated_at: "2026-12-17T14:37:02.502Z".into(),
+            }),
+            ..proposal(id)
+        };
+        let first = waits(
+            "00000000-0000-4000-8000-000000000001",
+            "Ask before you push.",
+        );
+        let second = waits("00000000-0000-4000-8000-000000000002", "Be plain.");
+        let applies = Applies::default();
+        let mut handled = Handled::default();
+
+        // The agent runs: the write passes, and is no longer counted when
+        // the report goes.
+        assert!(
+            apply_waiting(
+                home.path(),
+                &api,
+                std::slice::from_ref(&first),
+                &mut handled,
+                Some(&applies)
+            )
+            .await
+        );
+        assert_eq!(applies.in_work().load(Ordering::SeqCst), 0);
+        assert_eq!(
+            std::fs::read_to_string(&rules).unwrap(),
+            "- Ask before you push.\n"
+        );
+        assert_eq!(reports.lock().unwrap().len(), 1);
+
+        // The agent ends: the second proposal is not written, and the
+        // first is not written again.
+        applies.end();
+        let all = [first, second];
+        assert!(!apply_waiting(home.path(), &api, &all, &mut handled, Some(&applies)).await);
+        assert_eq!(
+            std::fs::read_to_string(&rules).unwrap(),
+            "- Ask before you push.\n"
+        );
+        assert_eq!(applies.in_work().load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -1515,13 +1600,13 @@ mod tests {
         let mut handled = Handled::default();
 
         let apply = [asked("running", "2026-12-17T14:00:00.000Z")];
-        assert!(apply_waiting(home.path(), &api, &apply, &mut handled).await);
+        assert!(apply_waiting(home.path(), &api, &apply, &mut handled, None).await);
         assert_eq!(
             std::fs::read_to_string(&rules).unwrap(),
             "- Be brief.\n- Ask before you push.\n"
         );
         let undo = [asked("undoing", "2026-12-17T14:05:00.000Z")];
-        assert!(apply_waiting(home.path(), &api, &undo, &mut handled).await);
+        assert!(apply_waiting(home.path(), &api, &undo, &mut handled, None).await);
         assert_eq!(std::fs::read_to_string(&rules).unwrap(), "- Be brief.\n");
         assert_eq!(
             reports.lock().unwrap().last().unwrap(),

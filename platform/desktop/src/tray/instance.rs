@@ -42,8 +42,8 @@ impl TrayLock {
         let lock_path = layout::tray_lock_path(home);
         make_folder(&layout::tray_dir(home))?;
         let file = open_lock_file(&lock_path, true)?;
-        // A look at the lock ([`is_running`]) holds it for a moment: a
-        // start that does not wait still tries for that long.
+        // A look at the lock ([`is_running`]) holds it shared for a
+        // moment: a start that does not wait still tries for that long.
         let taken = wait_until(wait.max(LOOK_WAIT), POLL_INTERVAL, || {
             match file.try_lock() {
                 Ok(()) => Ok(Some(())),
@@ -330,14 +330,17 @@ pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)
 }
 
-/// `true` while a tray icon holds the lock.
+/// `true` while a tray icon holds the lock. The look takes the lock shared
+/// for a moment: another look at that moment still sees that none runs,
+/// and a tray icon that starts tries for a moment
+/// ([`TrayLock::acquire`]).
 pub fn is_running(home: &Path) -> io::Result<bool> {
     let file = match open_lock_file(&layout::tray_lock_path(home), false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    match file.try_lock() {
+    match file.try_lock_shared() {
         // Nobody holds it. Dropping the file frees it again.
         Ok(()) => Ok(false),
         Err(TryLockError::WouldBlock) => Ok(true),

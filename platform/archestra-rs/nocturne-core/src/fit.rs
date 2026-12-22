@@ -13,7 +13,8 @@
 //! A file no agent loads (a script, a config) has neither limit: only its anchors are checked.
 //!
 //! Tokens, not lines: a line is free to be as long as a paragraph, a token is not. A proposal's
-//! deletions pay for its own growth only (those of its other files as `freed`): separate proposals become separate pull requests, so
+//! deletions pay for its own growth only (those of its other files as `freed`): separate
+//! proposals become separate pull requests, so
 //! the batch sums each proposal's positive growth, never a signed net. The batch keeps raw
 //! scalars and rounds the sum once, so small proposals cannot each round to nothing.
 

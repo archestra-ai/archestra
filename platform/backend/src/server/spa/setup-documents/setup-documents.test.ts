@@ -101,7 +101,13 @@ describe("setup documents and the archestra program", () => {
     expect(program).toContain("Look for it now");
     expect(program).toContain("the user removes it after the command");
     expect(program).toContain(
-      "hold only if that profile file is still there\nafter the command",
+      "hold only if that profile file is still there after the\ncommand",
+    );
+    // Another deployment's profile has the same id, and a third-party mode
+    // with another profile applied is the person's own.
+    expect(program).toContain("Leave out what names another host");
+    expect(program).toContain(
+      "Give the step for deploymentMode only when appliedId was that\nid",
     );
     expect(program).not.toContain("once more");
     expect(program).not.toContain("Run archestra disconnect claude-desktop");

@@ -342,8 +342,7 @@ pub(super) fn reconnect(
         off,
         base_url: remote.base_url().to_owned(),
         // Beside a receipt there is no listed setup of before, only what an
-        // installer left in the way of this plan where the receipt has no
-        // setup.
+        // installer left in the way of this plan.
         adopted: legacy::taken_over(id, engine.env, on_disk.is_none(), &plan, on_disk.as_ref()),
     };
     // With the plan and the lock in hand, and nothing changed yet.

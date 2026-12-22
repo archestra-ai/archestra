@@ -833,6 +833,75 @@ fn an_installer_that_ran_after_the_setup_keeps_its_profile() {
     );
 }
 
+/// What an installer put over a setup is taken over all the same when it
+/// is not a later choice of another deployment: the installer of the same
+/// deployment, a connect that moves Desktop to the deployment of the
+/// installer, and a setup that writes the installer's own file.
+#[test]
+fn an_installer_that_ran_after_the_setup_is_taken_over_where_the_setup_is_meant() {
+    let third_party_is_gone = |run: &Run| {
+        assert_eq!(
+            run.json("claude_desktop_config.json"),
+            json!({ "preferences": { "theme": "dark" } })
+        );
+        assert_eq!(run.json("configLibrary/_meta.json").get("appliedId"), None);
+        assert!(run.nowhere(INSTALLER));
+    };
+
+    // The installer of the same deployment ran again.
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    run.installers_setup(PROFILE_ID);
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the refresh");
+    third_party_is_gone(&run);
+    assert_eq!(run.parts()[0].1, "done");
+
+    // The receipt is of another deployment, and the connect moves Desktop
+    // to the one of the installer.
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    let mut of_another = crate::connect::receipt::load(run.env.home(), super::CLIENT_ID)
+        .expect("load")
+        .expect("a receipt");
+    of_another.base_url = "https://other.example.com".to_owned();
+    of_another.deployment_id = Some("another".to_owned());
+    of_another.save(run.env.home()).expect("save");
+    run.installers_setup(PROFILE_ID);
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the move");
+    third_party_is_gone(&run);
+
+    // The installer of another deployment wrote the file that the setup
+    // writes too once its LLM proxy is on. With the LLM proxy off again,
+    // Desktop is not held in the third-party mode with no profile.
+    let run = Run::new();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("connect");
+    run.installers_setup(PROFILE_ID);
+    let file = format!("configLibrary/{PROFILE_ID}.json");
+    let mut others = run.json(&file);
+    others["inferenceGatewayBaseUrl"] = json!("https://other.example.com/v1/anthropic/p");
+    others["managedMcpServers"][0]["url"] = json!("https://other.example.com/v1/mcp/g");
+    run.write(&file, &others);
+    let before = run.files();
+    run.connect_taking_over(&plan("mcp-only-macos"))
+        .expect("the refresh leaves it");
+    assert_eq!(run.files(), before);
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    run.connect_taking_over(&plan("all-macos"))
+        .expect("the LLM proxy on");
+    run.connect_taking_over(&plan("all-macos").without_parts(&[Part::Proxy]))
+        .expect("the LLM proxy off");
+    third_party_is_gone(&run);
+}
+
 /// The first installers named their profile by an address of the setup,
 /// not by the id that the setup has now. Such a profile is the installer's
 /// as much: a connect takes Desktop off it, and it goes as a whole, with

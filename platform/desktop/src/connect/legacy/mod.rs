@@ -54,9 +54,8 @@ pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<Lega
 
 /// What an installer left of an app that [`find`] has no list for, and
 /// that would keep the app from reading the setup of `plan`: a connect
-/// takes these entries over with the rest ([`taken_over`]) when `receipt`
-/// has no setup of the app in their place (there is none, or its plan only
-/// said what its parts need). No line shows them, and no disconnect takes
+/// takes these entries over with the rest ([`taken_over`]), but for what
+/// the person installed after the setup of `receipt`, by choice. No line shows them, and no disconnect takes
 /// them out by themselves. A plan that sets nothing up in their place leaves them:
 /// the installer's setup goes on working until one does.
 fn in_the_way(
@@ -65,14 +64,8 @@ fn in_the_way(
     plan: &Plan,
     receipt: Option<&Receipt>,
 ) -> Vec<UndoEntry> {
-    use super::desktop::profile;
     match client_id {
-        super::desktop::CLIENT_ID
-            if profile::has_a_setup_for(plan)
-                && !receipt.is_some_and(|receipt| profile::is_set_up_by(&receipt.undo)) =>
-        {
-            profile::of_installer(env)
-        }
+        super::desktop::CLIENT_ID => super::desktop::profile::in_the_way(env, plan, receipt),
         _ => Vec::new(),
     }
 }

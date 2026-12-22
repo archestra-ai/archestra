@@ -7,7 +7,8 @@
 //!
 //! ```text
 //! {"get":"state"}   -> {"format":1,"version":"0.6.0","observation":{...}|null,
-//!                       "observation_age_seconds":12|null}
+//!                       "observation_age_seconds":12|null,
+//!                       "waits_for_proposals":true}
 //! {"ask":"again"}   -> {"ok":true}
 //! ```
 //!
@@ -46,7 +47,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 /// How old an observation may be: about two asks of the agent, with the
 /// time of an ask. An older one says that its watch does not turn, and the
 /// tray icon asks Archestra itself.
-const FRESH_FOR: Duration = Duration::from_secs(180);
+pub const FRESH_FOR: Duration = Duration::from_secs(180);
 
 /// What the agent says of itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +61,10 @@ pub struct State {
     /// How long ago it found it, in seconds.
     #[serde(default)]
     pub observation_age_seconds: Option<u64>,
+    /// It waits for the Nocturne proposals whose Apply button was clicked,
+    /// and applies them: the tray icon starts no watch of its own.
+    #[serde(default)]
+    pub waits_for_proposals: bool,
 }
 
 impl State {
@@ -72,15 +77,12 @@ impl State {
                 .is_some_and(|age| age > FRESH_FOR.as_secs())
     }
 
-    /// The last look of the agent reached Archestra, with its ask for the
-    /// proposals, and is not old: the agent sees Archestra as the tray icon
-    /// would.
-    pub fn sees_archestra(&self) -> bool {
-        !self.is_stale()
-            && self
-                .observation
-                .as_ref()
-                .is_some_and(|observation| observation.reachable && !observation.proposals_failed)
+    /// The observation that the menu takes as it is: the regular answer
+    /// ([`Observation::is_whole`]), and not old.
+    pub fn whole_observation(&self) -> Option<&Observation> {
+        self.observation
+            .as_ref()
+            .filter(|observation| !self.is_stale() && observation.is_whole())
     }
 }
 
@@ -144,6 +146,7 @@ fn answer(stream: &mut (impl Read + Write), watch: &Watch) -> io::Result<()> {
                 version: crate::connect::plan::PROGRAM_VERSION.to_owned(),
                 observation,
                 observation_age_seconds: age.map(|age: Duration| age.as_secs()),
+                waits_for_proposals: watch.waits_for_proposals(),
             })?
         }
         Ok(Request {
@@ -176,13 +179,14 @@ pub fn state(home: &Path) -> Option<State> {
         .filter(|state| state.format >= FORMAT)
 }
 
-/// An agent answers, and its last look reached Archestra, with its ask for
-/// the proposals: it is the one that waits for the Nocturne proposals. One
-/// that cannot (behind a proxy that only the session of the tray icon
-/// knows, or with a credential store that does not give it the device key)
-/// leaves them to the watch of the tray icon.
-pub fn sees_archestra(home: &Path) -> bool {
-    state(home).is_some_and(|state| state.sees_archestra())
+/// An agent answers, and says that it waits for the Nocturne proposals: it
+/// sees Archestra and has the device key
+/// ([`crate::nocturne::watch_in_agent`]). One that cannot (behind a proxy
+/// that only the session of the tray icon knows, or with a credential store
+/// that does not give it the key) says no, and leaves them to the watch of
+/// the tray icon.
+pub fn takes_the_proposals(home: &Path) -> bool {
+    state(home).is_some_and(|state| state.waits_for_proposals)
 }
 
 /// Asks the agent to ask the current Archestra again now, as after a switch
@@ -230,47 +234,68 @@ mod tests {
         }
     }
 
-    /// The state says how old the observation is; one that the agent let
-    /// get old, or that did not reach Archestra, is not one to rely on.
+    /// The state says how old the observation is, and whether the agent
+    /// waits for the proposals. The menu takes only the regular answer
+    /// that is not old.
     #[test]
-    fn an_old_observation_and_one_with_no_answer_are_not_relied_on() {
+    fn the_state_says_what_the_tray_can_take_from_the_agent() {
         let home = tempfile::tempdir().expect("home");
-        assert!(!sees_archestra(home.path()), "no agent runs");
+        assert!(!takes_the_proposals(home.path()), "no agent runs");
         let watch = Arc::new(Watch::default());
         serve(home.path(), Arc::clone(&watch)).expect("serve");
-        assert!(!sees_archestra(home.path()), "nothing found yet");
+        let nothing = state(home.path()).expect("the state");
+        assert_eq!(nothing.whole_observation(), None, "nothing found yet");
+        assert!(!takes_the_proposals(home.path()));
 
         let found = Observation {
             reachable: true,
+            apps: Some(Vec::new()),
             ..Observation::unreachable("https://acme.example.com")
         };
         watch.keep(found.clone());
+        watch.set_waits_for_proposals(true);
         let fresh = state(home.path()).expect("the state");
         assert!(fresh.observation_age_seconds.is_some_and(|age| age < 60));
-        assert!(!fresh.is_stale() && fresh.sees_archestra());
-        assert!(sees_archestra(home.path()));
+        assert_eq!(fresh.whole_observation(), Some(&found));
+        assert!(takes_the_proposals(home.path()));
+        assert!(watch.sees_archestra(FRESH_FOR));
+        watch.set_waits_for_proposals(false);
+        assert!(!takes_the_proposals(home.path()));
 
-        watch.keep(Observation::unreachable("https://acme.example.com"));
-        assert!(!sees_archestra(home.path()), "Archestra did not answer");
-        watch.keep(Observation {
-            proposals_failed: true,
-            ..found.clone()
-        });
-        assert!(
-            !sees_archestra(home.path()),
-            "the ask for the proposals got no answer"
-        );
+        // Any other answer is not taken as it is: none, one with no
+        // manifest, one whose ask for the proposals got no answer.
+        for other in [
+            Observation::unreachable("https://acme.example.com"),
+            Observation {
+                apps: None,
+                ..found.clone()
+            },
+            Observation {
+                proposals_failed: true,
+                ..found.clone()
+            },
+        ] {
+            watch.keep(other);
+            let state = state(home.path()).expect("the state");
+            assert_eq!(state.whole_observation(), None);
+            assert!(!watch.sees_archestra(FRESH_FOR));
+        }
 
+        // What the agent found long ago: its watch does not turn.
         watch.keep_from(found, FRESH_FOR + Duration::from_secs(5));
         let old = state(home.path()).expect("the state");
-        assert!(old.is_stale() && !old.sees_archestra());
+        assert!(old.is_stale());
+        assert_eq!(old.whole_observation(), None);
+        assert!(!watch.sees_archestra(FRESH_FOR));
 
-        // The state of an agent that does not say the age is taken as it is.
-        let unaged: State = serde_json::from_str(
-            r#"{"format":1,"version":"0.6.0","observation":{"baseUrl":"https://a.example.com","reachable":true}}"#,
+        // The state of an agent that says no age is taken as it is, and
+        // one that does not say that it waits does not.
+        let plain: State = serde_json::from_str(
+            r#"{"format":1,"version":"0.6.0","observation":{"baseUrl":"https://a.example.com","reachable":true,"apps":[]}}"#,
         )
         .expect("a state");
-        assert!(!unaged.is_stale() && unaged.sees_archestra());
+        assert!(!plain.is_stale() && plain.whole_observation().is_some());
+        assert!(!plain.waits_for_proposals);
     }
 
     /// A second agent of the same user does not take the API of the one

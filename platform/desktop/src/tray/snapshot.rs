@@ -278,9 +278,9 @@ fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
 
 /// What the menu takes from what the agent found at an Archestra
 /// ([`crate::agent::watch`]), as [`check`] takes it from an answer of its
-/// own. The agent kept what the Archestra offers in its context when it
-/// asked. Which app is connected by an earlier revision of its setup comes
-/// from the receipts of this computer.
+/// own. It keeps nothing ([`keep_offer`] does). Which app is connected by
+/// an earlier revision of its setup comes from the receipts of this
+/// computer.
 pub fn check_of(home: &Path, observation: &Observation) -> Check {
     let base_url = observation.base_url.as_str();
     let apps = observation.apps.as_deref();
@@ -340,6 +340,15 @@ pub fn check_of(home: &Path, observation: &Observation) -> Check {
             })
             .collect(),
         ..Check::unanswered(base_url)
+    }
+}
+
+/// Keeps what `check` says that its Archestra offers in the context, as
+/// [`check`] does with an answer of its own: for a check that the tray icon
+/// took from the agent.
+pub fn keep_offer(home: &Path, check: &Check) {
+    if let Some(offer) = check.offer() {
+        note_answer(home, &check.base_url, &offer);
     }
 }
 

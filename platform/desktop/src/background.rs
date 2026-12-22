@@ -154,13 +154,21 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
         }
     };
     // The applies of Nocturne proposals. The watch of the proposals runs
-    // on a thread of its own.
+    // on a thread of its own, and tells the agent whether it waits for
+    // them: the tray icon reads that from the local API.
     let applies = Arc::new(crate::nocturne::Applies::default());
     if api_runs {
-        let asked = Arc::clone(&watch);
-        if let Err(error) =
-            crate::nocturne::watch_in_agent(&home, Arc::clone(&applies), move || asked.ask_again())
-        {
+        let (sees, waits, asked) = (Arc::clone(&watch), Arc::clone(&watch), Arc::clone(&watch));
+        let started = crate::nocturne::watch_in_agent(
+            &home,
+            Arc::clone(&applies),
+            crate::nocturne::AgentWatch {
+                sees_archestra: move || sees.sees_archestra(crate::agent::api::FRESH_FOR),
+                waits: move |waits_now| waits.set_waits_for_proposals(waits_now),
+                applied: move || asked.ask_again(),
+            },
+        );
+        if let Err(error) = started {
             tracing::warn!(%error, "the agent does not wait for Nocturne proposals");
         }
     }

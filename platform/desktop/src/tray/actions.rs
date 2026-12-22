@@ -748,6 +748,28 @@ impl Runs {
         self.mark_host(base_url, HostRun::Connecting)
     }
 
+    /// The deployment of `base_url` connects from now on, before the run
+    /// that connects it begins, until the guard is dropped. `None`: a run
+    /// is in work, or another host connects ([`Runs::busy`]); nothing is
+    /// marked then, and the failure of the last connect stays on its host.
+    /// The look and the mark are one step: of two connects at once, one
+    /// gets the mark.
+    fn join_before_the_run(&self, base_url: &str) -> Option<Marked<'_>> {
+        let jobs = self.lock();
+        if jobs.iter().any(|(job, _)| *job != Job::Sessions) {
+            return None;
+        }
+        let mut hosts = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+        if !hosts.is_empty() {
+            return None;
+        }
+        // A new run of a host: the failure of the last one is old news.
+        self.set_host_failure(None);
+        let number = self.next_mark.fetch_add(1, Ordering::SeqCst);
+        hosts.push((number, base_url.to_owned(), HostRun::Connecting));
+        Some(Marked { runs: self, number })
+    }
+
     fn mark_host(&self, base_url: &str, run: HostRun) -> Marked<'_> {
         // A new run of a host: the failure of the last one is old news.
         self.set_host_failure(None);
@@ -2245,15 +2267,19 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
 /// context use`). A deployment that does not answer connects as it is: the
 /// end of the run says that it cannot be reached.
 fn connect_host(context: &Context, said: Option<Said>, seams: &Seams<'_>) -> bool {
-    let home = seams.env.home();
-    let origin = crate::connect::remote::origin_of(&context.base_url);
-    let has_credential = crate::grant::signed_in(home, &origin).is_some();
     // The host connects from here on, before its run begins: the question
     // of what it offers takes as long as the host takes to answer. Its line
     // says so at once, and the menu, which stays open at the click on a
     // host, takes no second click that would start a run beside this one
-    // ([`Runs::busy`]).
-    let _connecting = seams.runs.join(&context.base_url);
+    // ([`Runs::busy`]). With a run in work this connect does not begin, as
+    // its run would not, and it changes no line of a host.
+    let Some(_connecting) = seams.runs.join_before_the_run(&context.base_url) else {
+        busy(seams);
+        return false;
+    };
+    let home = seams.env.home();
+    let origin = crate::connect::remote::origin_of(&context.base_url);
+    let has_credential = crate::grant::signed_in(home, &origin).is_some();
     // One that gives no manifest now (a proxy in its place, no answer, a
     // version from before) connects as it is: it is the connected host
     // then, and the checks of the tray icon find what it offers. Not the
@@ -5291,8 +5317,72 @@ mod tests {
         // is in work.
         assert!(test.runs.idle() && !test.runs.busy());
         assert_eq!(test.runs.host(), None);
-        assert!(person.texts().is_empty(), "{:?}", person.texts());
+        assert!(person.told.lock().unwrap().is_empty());
         assert_eq!(scripted.runs().len(), 1, "{:?}", scripted.runs());
+    }
+
+    /// A connect of a host that comes while another run is in work (a link
+    /// from a page) does not begin. It says so, and it changes no line of a
+    /// host: the failure of the last connect stays on its host, and no host
+    /// shows as one that connects.
+    #[test]
+    fn a_connect_that_cannot_begin_leaves_the_hosts_as_they_are() {
+        let use_staging = Action::UseContext {
+            name: "staging".to_owned(),
+        };
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .offering_credential(true)
+            .then(|_, _| {
+                said(
+                    1,
+                    &[r#"{"event":"line","level":"warn","text":"It failed."}"#],
+                )
+            });
+        let person = Person::default();
+        perform(&use_staging, &test.seams(&program, &person));
+        let failure = test.runs.host_failure();
+        assert!(failure.is_some());
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        // The dialogs that the person saw.
+        let told = || person.told.lock().unwrap().clone();
+        assert!(told().is_empty(), "{:?}", told());
+
+        // Another run is in work.
+        let other = test
+            .runs
+            .begin(Job::Clients, Cancel::default())
+            .expect("no run is in work");
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(told(), [BUSY]);
+        assert_eq!(test.runs.host(), None);
+        assert_eq!(test.runs.host_failure(), failure);
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        drop(other);
+
+        // Another host connects, and its run has not begun yet.
+        let connecting = test
+            .runs
+            .join_before_the_run("https://acme.example.com")
+            .expect("nothing is in work");
+        assert!(
+            test.runs
+                .join_before_the_run("https://staging.example.com")
+                .is_none()
+        );
+        perform(&use_staging, &test.seams(&program, &person));
+        assert_eq!(told(), [BUSY, BUSY]);
+        assert_eq!(
+            test.runs.host(),
+            Some((
+                "https://acme.example.com".to_owned(),
+                model::HostRun::Connecting
+            ))
+        );
+        assert_eq!(program.runs().len(), 1, "{:?}", program.runs());
+        drop(connecting);
+        assert!(!test.runs.busy());
     }
 
     /// "Connect all" is one run for the current deployment, with no

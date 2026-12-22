@@ -527,7 +527,8 @@ impl Fixtures {
                 Value::Array(items.into_iter().map(|v| self.stable(v)).collect())
             }
             Value::Object(map) => {
-                Value::Object(map.into_iter().map(|(k, v)| (k, self.stable(v))).collect())
+                let stable = |(k, v)| (self.stable_text(k), self.stable(v));
+                Value::Object(map.into_iter().map(stable).collect())
             }
             other => other,
         }
@@ -581,7 +582,12 @@ fn shape(value: &Value) -> Value {
             json!({"array of": kinds.into_iter().collect::<Vec<_>>()})
         }
         Value::Object(map) => {
-            Value::Object(map.iter().map(|(k, v)| (k.clone(), shape(v))).collect())
+            // Which id is a key is the run's, as a value is.
+            let field = |k: &String| match is_uuid(k) {
+                true => "an id".to_owned(),
+                false => k.clone(),
+            };
+            Value::Object(map.iter().map(|(k, v)| (field(k), shape(v))).collect())
         }
     }
 }

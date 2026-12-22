@@ -465,9 +465,6 @@ export async function startCuratorRelay(params: {
         return errorReply("the turn was not kept");
       }
       if (error instanceof ProtocolError) {
-        if (survivable) {
-          return survived({ kind: "failed", reason: "model_failed" });
-        }
         fail({ kind: "protocol", detail: error.message });
         return errorReply(error.message);
       }

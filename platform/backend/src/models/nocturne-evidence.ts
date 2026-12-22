@@ -714,6 +714,7 @@ type StoredRecord = {
   problems: NocturneStoredProblem[];
   entryIdFloor: NocturneEntryIdFloor;
   promptHashes: NocturnePromptHash[];
+  loads: Wire.PieceLoads | null;
 };
 
 async function lockKey(tx: Transaction, key: string): Promise<void> {

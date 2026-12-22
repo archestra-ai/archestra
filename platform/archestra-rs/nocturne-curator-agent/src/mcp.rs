@@ -147,7 +147,11 @@ impl McpTools {
         if let Some(observer) = &self.observer {
             observer.result(&id, name, &text, is_error);
         }
-        if name == FINISH_TOOL && !is_error {
+        // Each call is a turn here: an accepted finish ends the run, and so does the refused one
+        // that makes a finish loop.
+        let refused = name == FINISH_TOOL && is_error;
+        let looping = self.link.observe_finish_turn(refused).is_some();
+        if looping || (name == FINISH_TOOL && !is_error) {
             self.finished.notify_one();
         }
         Ok(tool_result(text, is_error))
@@ -221,8 +225,6 @@ async fn handle(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use nitpicker_agent::tools::Tool;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -230,15 +232,15 @@ mod tests {
     use crate::ipc::BearerToken;
 
     /// Answers its arguments back, or fails when asked to.
-    struct Echo;
+    struct Echo(&'static str);
 
     impl Tool for Echo {
         fn name(&self) -> String {
-            "echo".into()
+            self.0.into()
         }
 
         fn definition(&self) -> rig_core::completion::ToolDefinition {
-            crate::tools::definition("echo", "echoes", json!({"type": "object"}))
+            crate::tools::definition(self.0, "echoes", json!({"type": "object"}))
         }
 
         fn call(
@@ -257,7 +259,9 @@ mod tests {
     }
 
     fn server() -> McpTools {
-        let tools: ToolMap = HashMap::from([("echo".to_owned(), Arc::new(Echo) as Arc<dyn Tool>)]);
+        let tools: ToolMap = ["echo", FINISH_TOOL]
+            .map(|name| (name.to_owned(), Arc::new(Echo(name)) as Arc<dyn Tool>))
+            .into();
         let link = Arc::new(HostLink::new(
             PathBuf::from("/nowhere"),
             BearerToken::new("t".into()),
@@ -293,9 +297,8 @@ mod tests {
             .await
             .unwrap();
         let tools = answer["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0]["name"], "echo");
-        assert_eq!(tools[0]["inputSchema"], json!({"type": "object"}));
+        let echo = tools.iter().find(|t| t["name"] == "echo").unwrap();
+        assert_eq!(echo["inputSchema"], json!({"type": "object"}));
     }
 
     #[tokio::test]
@@ -325,6 +328,35 @@ mod tests {
             .unwrap();
         assert_eq!(unknown["result"]["isError"], true);
         assert_eq!(server.link.agent_turns(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_third_refused_finish_in_a_row_without_progress_stops_the_run() {
+        let server = server();
+        let call = |name: &'static str| {
+            let server = &server;
+            async move {
+                let params = json!({"name": name, "arguments": {"fail": true}});
+                server.answer(&rpc("tools/call", params)).await.unwrap()
+            }
+        };
+        for _ in 0..2 {
+            call(FINISH_TOOL).await;
+        }
+        // An insight accounted for in between starts the count again.
+        server.link.record_progress();
+        call("echo").await;
+        for _ in 0..2 {
+            call(FINISH_TOOL).await;
+        }
+        assert_eq!(server.link.stop_reason(), None);
+        call(FINISH_TOOL).await;
+        assert!(matches!(
+            server.link.stop_reason(),
+            Some(crate::relay::StopReason::FinishLoop(_))
+        ));
+        // The run is told to end.
+        server.finished.notified().await;
     }
 
     #[tokio::test]

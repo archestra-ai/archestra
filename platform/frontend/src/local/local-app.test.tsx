@@ -34,7 +34,7 @@ const PERSONAL_PROPOSAL = "00000000-0000-4000-8000-000000000006";
 const TEAM_PROPOSAL = "00000000-0000-4000-8000-000000000007";
 const INSIGHT = "00000000-0000-4000-8000-000000000005";
 const RECORD = "00000000-0000-4000-8000-000000000002";
-/** The run's first trajectory, which its page opens; the fixture is the second one's. */
+/** The run's one trajectory, which its page opens. */
 const TRAJECTORY = "00000000-0000-4000-8000-000000000008";
 
 /** The fixture each GET answers with, by path. */

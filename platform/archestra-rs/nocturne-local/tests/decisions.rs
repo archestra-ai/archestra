@@ -5,6 +5,7 @@ mod support;
 
 use std::path::Path;
 
+use nocturne_core::NextIds;
 use nocturne_core::decisions::{PieceTriage, Questions, TRIAGE_MAX_CHARS, TriageOutcome};
 use nocturne_local::decision::{
     DecisionClient, DecisionFailure, DecisionProvider, DecisionSettings, DecisionSetupError,
@@ -189,15 +190,15 @@ async fn a_text_past_the_triage_limit_is_mined_unasked() {
     let jev = client(DecisionProvider::Jev, server.origin.clone());
     let at_limit = "ł".repeat(TRIAGE_MAX_CHARS);
 
-    let past = triage_piece(&jev, &format!("{at_limit}x"), true).await;
+    let past = triage_piece(&jev, &format!("{at_limit}x"), Some(NextIds::default())).await;
     let PieceTriage::Mine { triage, .. } = past else {
         panic!("{past:?}");
     };
     assert_eq!(triage.outcome, TriageOutcome::Oversized);
     assert!(server.requests().is_empty());
 
-    let at = triage_piece(&jev, &at_limit, true).await;
-    assert!(matches!(at, PieceTriage::LowSignal { .. }), "{at:?}");
+    let at = triage_piece(&jev, &at_limit, Some(NextIds::default())).await;
+    assert!(matches!(at, PieceTriage::Settled { .. }), "{at:?}");
     assert_eq!(server.requests().len(), 1);
 }
 
@@ -226,7 +227,7 @@ async fn a_failed_or_malformed_triage_mines() {
     ] {
         let server = FakeDecisions::start(reply).await;
         let jev = client(DecisionProvider::Jev, server.origin.clone());
-        let triaged = triage_piece(&jev, "user: hi", true).await;
+        let triaged = triage_piece(&jev, "user: hi", Some(NextIds::default())).await;
         let PieceTriage::Mine { triage, .. } = &triaged else {
             panic!("{triaged:?}");
         };

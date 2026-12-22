@@ -1,7 +1,7 @@
 //! The Miner: reviews one session, a piece of a session between two compactions, whole, and keeps its record,
 //! the tasks and the problems of the session. The host calls the model for each part.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -199,6 +199,15 @@ pub struct Record {
     pub next_ids: NextIds,
 }
 
+impl Record {
+    /// The skills its tasks and problems name, repeats and blanks with them.
+    pub fn skills(&self) -> Vec<String> {
+        let tasks = self.tasks.iter().map(|t| &t.skill);
+        let problems = self.problems.iter().map(|p| &p.skill);
+        tasks.chain(problems).cloned().collect()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct NextIds {
@@ -342,11 +351,99 @@ fn prompts_of(labels: PromptLabels, entry: &Map<String, Value>, kept: Option<&[u
     prompts.into_iter().collect()
 }
 
+/// An entry of a record as `name_entries` compares it: its id and a hash of its content.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct HashedEntry {
+    pub id: String,
+    pub hash: String,
+}
+
+/// The entries of one kind of a record mined again, and those it had.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EntryNaming {
+    /// `t` for tasks, `p` for problems.
+    pub kind: char,
+    pub before: Vec<HashedEntry>,
+    pub after: Vec<HashedEntry>,
+    /// Past every number the record ever gave, which insights may still name.
+    pub floor: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EntryNames {
+    /// Of the entries after, in order.
+    pub ids: Vec<String>,
+    /// The next free number.
+    pub next: u32,
+}
+
+/// Names the entries so that no id ever stands for another text: content the record already has
+/// keeps its id, an id never given stays, and the rest get new numbers.
+pub fn name_entries(naming: &EntryNaming) -> EntryNames {
+    let EntryNaming {
+        kind,
+        before,
+        after,
+        floor,
+    } = naming;
+    let mut held: HashMap<&str, VecDeque<&str>> = HashMap::new();
+    for e in before {
+        held.entry(&e.hash).or_default().push_back(&e.id);
+    }
+    let mut ids: Vec<Option<&str>> = (after.iter())
+        .map(|e| held.get_mut(e.hash.as_str())?.pop_front())
+        .collect();
+    let number = |id: &str| id.strip_prefix(*kind)?.parse::<u32>().ok();
+    let mut taken: HashSet<&str> = ids.iter().flatten().copied().collect();
+    for (id, e) in ids.iter_mut().zip(after) {
+        if id.is_none() && number(&e.id).is_some_and(|n| n >= *floor) && taken.insert(&e.id) {
+            *id = Some(&e.id);
+        }
+    }
+    let past = taken.iter().filter_map(|id| number(id)).max();
+    let mut next = past.map_or(*floor, |last| (last + 1).max(*floor));
+    let ids = (ids.into_iter())
+        .map(|id| id.map_or_else(|| new_id(*kind, &mut next), str::to_owned))
+        .collect();
+    EntryNames { ids, next }
+}
+
+/// How often the Miner is asked about one part: once more after an answer with no JSON.
+const MINER_ASKS: u32 = 2;
+
+/// What the host does with an answer of the Miner.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum MinerAnswer {
+    Settled(MinerOutcome),
+    /// It held no JSON: the same prompt is sent once more.
+    AskAgain,
+}
+
+/// Reads the `asked`th answer for one part (`parse_miner_answer`); the last one with no JSON
+/// fails the piece.
+pub fn miner_answer(
+    asked: u32,
+    answer: &str,
+    prev: Option<&Record>,
+    floor: NextIds,
+    labels: PromptLabels,
+) -> Result<MinerAnswer, NocturneError> {
+    match parse_miner_answer(answer, prev, floor, labels) {
+        Err(NocturneError::NoJson(_)) if asked < MINER_ASKS => Ok(MinerAnswer::AskAgain),
+        read => read.map(MinerAnswer::Settled),
+    }
+}
+
 /// Reads the Miner's answer for one part. An entry that keeps an id of `prev` keeps it; an entry
 /// with an id that `prev` does not have, or with an id used twice, is a new entry and gets the
 /// next free id, never below `floor`: a fresh review of a piece passes the `next_ids` of the
 /// record it replaces. An entry's `"from"` keeps the labels of `labels` only.
-pub fn parse_miner_answer(
+fn parse_miner_answer(
     answer: &str,
     prev: Option<&Record>,
     floor: NextIds,
@@ -408,6 +505,43 @@ pub fn parse_miner_answer(
 }
 
 impl Record {
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty() && self.problems.is_empty()
+    }
+
+    /// This record in the place of `before` (`name_entries`).
+    pub fn replacing(mut self, before: &Record) -> Self {
+        let key = |id: &str, hash: ContentHash| HashedEntry {
+            id: id.to_owned(),
+            hash: hash.0,
+        };
+        let task = |t: &Task| key(&t.id, t.hash());
+        let problem = |p: &Problem| key(&p.id, p.hash());
+        let tasks = name_entries(&EntryNaming {
+            kind: 't',
+            before: before.tasks.iter().map(task).collect(),
+            after: self.tasks.iter().map(task).collect(),
+            floor: before.next_ids.task,
+        });
+        let problems = name_entries(&EntryNaming {
+            kind: 'p',
+            before: before.problems.iter().map(problem).collect(),
+            after: self.problems.iter().map(problem).collect(),
+            floor: before.next_ids.problem,
+        });
+        for (task, id) in self.tasks.iter_mut().zip(tasks.ids) {
+            task.id = id;
+        }
+        for (problem, id) in self.problems.iter_mut().zip(problems.ids) {
+            problem.id = id;
+        }
+        self.next_ids = NextIds {
+            task: tasks.next,
+            problem: problems.next,
+        };
+        self
+    }
+
     /// The tasks and the problems of the record as entries for the Grouper, tasks first.
     pub fn entries(&self, origin: &EntryOrigin) -> Vec<Entry> {
         let short = head(&origin.session, 8);
@@ -788,6 +922,35 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_record_never_gives_an_id_to_another_text() {
+        let problem = |id: &str, what: &str| Problem {
+            id: id.into(),
+            what: what.into(),
+            ..Problem::default()
+        };
+        let before = Record {
+            problems: vec![problem("p0", "same"), problem("p1", "old text")],
+            next_ids: NextIds {
+                task: 0,
+                problem: 2,
+            },
+            ..Record::default()
+        };
+        let after = Record {
+            problems: vec![
+                problem("p1", "new text"),
+                problem("p4", "same"),
+                problem("p5", "never given"),
+            ],
+            ..Record::default()
+        }
+        .replacing(&before);
+        let ids: Vec<&str> = after.problems.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p6", "p0", "p5"]);
+        assert_eq!((after.next_ids.task, after.next_ids.problem), (0, 7));
+    }
+
+    #[test]
     fn same_miner_and_same_events_make_no_call() {
         let s = session(3);
         let last = reviewed(&s);
@@ -1051,10 +1214,22 @@ mod tests {
             parse(r#"{"skip": "a secret", "tasks": []}"#),
             Ok(MinerOutcome::Skip(SkipReason::Private))
         );
+    }
+
+    #[test]
+    fn an_answer_with_no_json_is_asked_once_more_and_a_second_fails_the_piece() {
+        let answer = |asked, a: &str| miner_answer(asked, a, None, NextIds::default(), ANY);
+        assert_eq!(answer(1, "I cannot tell."), Ok(MinerAnswer::AskAgain));
         assert!(matches!(
-            parse("I cannot tell."),
+            answer(2, "I cannot tell."),
             Err(NocturneError::NoJson(_))
         ));
+        assert_eq!(
+            answer(2, r#"{"skip": "medical"}"#),
+            Ok(MinerAnswer::Settled(MinerOutcome::Skip(
+                SkipReason::Medical
+            )))
+        );
     }
 
     #[test]

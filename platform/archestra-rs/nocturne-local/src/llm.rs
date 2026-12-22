@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nitpicker_agent::llm::{
-    CacheBreakpoints, Completion, CompletionResponse, LLMClient, LLMClientDyn, LLMProvider,
-    WithRetryExt,
+    CacheBreakpoints, Completion, CompletionResponse, FinishReason, LLMClient, LLMClientDyn,
+    LLMProvider, WithRetryExt,
 };
 use nocturne_core::Prompt;
 use nocturne_curator_agent::ipc::{WireMessage, WireTool, WireToolCall, WireToolChoice};
@@ -95,6 +95,8 @@ pub struct Usage {
 #[derive(Clone, Debug)]
 pub struct ChatReply {
     pub content: String,
+    /// `length` when the output token limit cut the answer; none when the model ended it.
+    pub finish_reason: Option<String>,
     pub tool_calls: Vec<WireToolCall>,
     pub usage: Usage,
 }
@@ -472,6 +474,8 @@ fn reply(response: CompletionResponse) -> Result<ChatReply, LlmError> {
     }
     let usage = response.usage;
     Ok(ChatReply {
+        finish_reason: matches!(response.finish_reason, FinishReason::MaxTokens)
+            .then(|| "length".to_owned()),
         content: response.text(),
         tool_calls,
         usage: Usage {

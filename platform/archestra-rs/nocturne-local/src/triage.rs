@@ -1,7 +1,8 @@
 //! The pre-Miner triage of a piece (`nocturne_core::decisions::plan_triage`): one decision call
-//! on the text the Miner would read. A local run reviews every piece afresh, so there is no
-//! earlier triage to reuse.
+//! on the text the Miner would read. Only a piece about to be mined is triaged, and a local run
+//! keeps no triage of one it then failed to mine, so there is none to reuse.
 
+use nocturne_core::NextIds;
 use nocturne_core::decisions::{
     DecisionCost, PieceTriage, TriageAnswer, TriagePlan, TriageRequest, TriageSettle, plan_triage,
     settle_triage,
@@ -9,12 +10,12 @@ use nocturne_core::decisions::{
 
 use crate::decision::{Answered, DecisionClient};
 
-/// Triage `rendered`, the Miner's user prompt for the piece. With `may_leave_empty` false (its
-/// stored record has findings an empty record would erase), low signal mines too.
+/// Triage `rendered`, the Miner's user prompt for the piece. `empty` is where an empty record of
+/// it goes on numbering; none when its stored record has findings an empty one would erase.
 pub async fn triage_piece(
     client: &DecisionClient,
     rendered: &str,
-    may_leave_empty: bool,
+    empty: Option<NextIds>,
 ) -> PieceTriage {
     let plan = plan_triage(TriageRequest {
         provider: client.provider(),
@@ -22,7 +23,7 @@ pub async fn triage_piece(
         render_version: nocturne_core::MINER_VERSION.to_owned(),
         rendered: rendered.to_owned(),
         kept: None,
-        may_leave_empty,
+        empty,
     });
     let (identity, questions, state) = match plan {
         TriagePlan::Decided { piece } => return piece,
@@ -41,7 +42,7 @@ pub async fn triage_piece(
     };
     settle_triage(TriageSettle {
         identity,
-        may_leave_empty,
+        empty,
         answer,
     })
 }

@@ -9,8 +9,8 @@ import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { nocturnePieceId } from "@/models/nocturne-evidence";
 import {
+  intentPromptsOf,
   nocturneFeedback,
-  nocturneIntentPrompt,
   sameIntent,
 } from "@/models/nocturne-feedback";
 import { nocturneTransaction } from "@/models/nocturne-write";
@@ -20,6 +20,7 @@ import { useNocturneTestApp } from "@/test/nocturne-route-app";
 import type {
   NocturneCitation,
   NocturnePieceRef,
+  NocturnePieceSnapshot,
   NocturnePromptHash,
 } from "@/types/nocturne";
 
@@ -357,26 +358,18 @@ describe("proposals up for review, and what their labels feed back", () => {
         expect(labeled.statusCode).toBe(404);
       }
 
-      // Its owner's comment keeps it from coming back, but no curator reads it.
+      // The Curator's plan tells its owner's handoff from the team's by these.
       for (const id of [personal, team]) {
         const labeled = await label(ctx.alice, "proposal", id, "bad", "No");
         expect(labeled.statusCode).toBe(200);
       }
-      const feedback = await nocturneFeedback.forCuratorScope({
-        organizationId: ctx.organizationId,
-        canonicalRepo: REPO,
-      });
-      expect(feedback.rejected.map((r) => r.targetId)).toEqual([team]);
+      const labels = await nocturneFeedback.badLabels(ctx.organizationId);
       expect(
-        feedback.dismissed
-          .map((d) => [d.targetId, d.intentKey, d.fingerprint])
-          .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-      ).toEqual(
-        [
-          [personal, "topic:reviews", "brief:reviews"],
-          [team, "issue:flaky-e2e", "brief:flaky-e2e"],
-        ].sort((a, b) => a[0].localeCompare(b[0])),
-      );
+        labels.map((l) => [l.targetId, l.scope, l.intentKey, l.fingerprint]),
+      ).toEqual([
+        [team, "team", "issue:flaky-e2e", "brief:flaky-e2e"],
+        [personal, "personal", "topic:reviews", "brief:reviews"],
+      ]);
     });
 
     test("a personal handoff citing two people's sessions is shown to neither", async () => {
@@ -801,17 +794,17 @@ describe("proposals up for review, and what their labels feed back", () => {
           intentPrompts: piece.pieceKey === "s1" ? ["h1", "h2"] : ["h9"],
         })),
       );
-      const { dismissed } = await nocturneFeedback.forCuratorScope({
-        organizationId: ctx.organizationId,
-        canonicalRepo: REPO,
-      });
+      const labels = await nocturneFeedback.badLabels(ctx.organizationId);
       const dismissal = (id: string) => {
-        const found = dismissed.find((d) => d.targetId === id);
+        const found = labels.find((l) => l.targetId === id);
         if (!found) throw new Error(`no dismissal of ${id}`);
-        return found;
+        return {
+          pieces: found.pieces,
+          prompts: intentPromptsOf(found.pieces as NocturnePieceSnapshot[]),
+        };
       };
       const of = (user: { id: string }, ...prompts: string[]) =>
-        hashes(...prompts).map((h) => nocturneIntentPrompt(user.id, h));
+        hashes(...prompts).map((h) => `${user.id}:${h}`);
       expect(dismissal(known).prompts).toEqual(
         [...of(ctx.alice, "h1", "h2"), ...of(ctx.bob, "h9")].sort(),
       );
@@ -898,11 +891,6 @@ describe("proposals up for review, and what their labels feed back", () => {
       await label(ctx.bob, "proposal", elsewhere, "bad", "Wrong repo");
       await label(ctx.carol, "insight", insight, "bad", "Not a pattern");
 
-      const feedback = await nocturneFeedback.forCuratorScope({
-        organizationId: ctx.organizationId,
-        canonicalRepo: REPO,
-      });
-
       // The records each rests on, as a resumed Curator checks them.
       const recordIds = async (
         ...refs: Array<[{ id: string }, string]>
@@ -912,73 +900,47 @@ describe("proposals up for review, and what their labels feed back", () => {
             refs.map(([user, sessionId]) => ctx.recordId(user, sessionId)),
           )
         ).sort();
-      const sorted = <T extends { pieces: NocturnePieceRef[] }>(items: T[]) =>
-        items.map((item) => ({ ...item, pieces: sortPieces(item.pieces) }));
-      expect(sorted(feedback.rejected)).toEqual([
+      const labels = await nocturneFeedback.badLabels(ctx.organizationId);
+      expect(
+        labels.map((l) => ({
+          targetId: l.targetId,
+          canonicalRepo: l.canonicalRepo,
+          target: l.target,
+          insightWhat: l.insightWhat,
+          feedback: l.feedback,
+          pieces: sortPieces(
+            l.pieces.map(({ userId, pieceKey }) => ({ userId, pieceKey })),
+          ),
+          recordIds: l.recordIds,
+        })),
+      ).toEqual([
         {
-          targetType: "insight",
           targetId: insight,
-          changeKind: null,
-          target: "Preview stacks are rebuilt by hand",
+          canonicalRepo: REPO,
+          target: null,
+          insightWhat: "Preview stacks are rebuilt by hand",
           feedback: "Not a pattern",
           pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
           recordIds: await recordIds([ctx.alice, "s2"], [ctx.bob, "b2"]),
-          labeledAt: expect.any(Date),
         },
+        expect.objectContaining({ targetId: elsewhere }),
         {
-          targetType: "proposal",
           targetId: personal,
-          changeKind: "rule",
+          canonicalRepo: REPO,
           target: "CLAUDE.md",
+          insightWhat: null,
           feedback: "Mine, and wrong",
           pieces: pieces([ctx.alice, "s3"]),
           recordIds: await recordIds([ctx.alice, "s3"]),
-          labeledAt: expect.any(Date),
         },
         {
-          targetType: "proposal",
           targetId: rejected,
-          changeKind: "rule",
+          canonicalRepo: REPO,
           target: "CLAUDE.md",
+          insightWhat: null,
           feedback: "Says nothing the README does not",
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
           recordIds: await recordIds([ctx.alice, "s1"], [ctx.bob, "b1"]),
-          labeledAt: expect.any(Date),
-        },
-      ]);
-      expect(sorted(feedback.dismissed)).toEqual([
-        {
-          targetType: "insight",
-          targetId: insight,
-          changeKind: null,
-          target: null,
-          pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
-          prompts: null,
-          additionalTargets: [],
-          intentKey: null,
-          fingerprint: null,
-        },
-        {
-          targetType: "proposal",
-          targetId: personal,
-          changeKind: "rule",
-          target: "CLAUDE.md",
-          pieces: pieces([ctx.alice, "s3"]),
-          prompts: null,
-          additionalTargets: [],
-          intentKey: null,
-          fingerprint: null,
-        },
-        {
-          targetType: "proposal",
-          targetId: rejected,
-          changeKind: "rule",
-          target: "CLAUDE.md",
-          pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
-          prompts: null,
-          additionalTargets: [],
-          intentKey: null,
-          fingerprint: null,
         },
       ]);
     });

@@ -162,7 +162,7 @@ impl HostLink {
     /// Returns `Some(message)` and sets `StopReason::FinishLoop` once `FINISH_LOOP_MAX_STRIKES`
     /// consecutive `finish_curation` attempts make zero progress (including identical calls blocked
     /// by nitpicker before reaching `FinishTool`).
-    fn observe_finish_turn(&self, had_finish_result: bool) -> Option<String> {
+    pub(crate) fn observe_finish_turn(&self, had_finish_result: bool) -> Option<String> {
         let made_progress = self.progress_made.swap(false, Ordering::SeqCst);
         if made_progress {
             self.finish_strikes.store(0, Ordering::SeqCst);

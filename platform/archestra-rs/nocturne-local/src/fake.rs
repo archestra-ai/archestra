@@ -3,20 +3,22 @@
 //! `tests/fixture.rs`, made to stand on its own: it reads the entry ids from the Grouper's prompt
 //! and the turn from the conversation, so it keeps no state between calls.
 //!
-//! Over `seed`'s home it gives two insights from two sessions in one repository: the repository
-//! scope routes the first to the repository's AGENTS.md and leaves the second to the person's own
-//! setup, which routes it to `~/.claude/CLAUDE.md`.
+//! Over `seed`'s home it gives two insights from two sessions in one repository: its scope routes
+//! the first to the repository's AGENTS.md and the second to the person's own
+//! `~/.claude/CLAUDE.md`. In the person's scope, where they go when the repository has no
+//! checkout, it routes the second the same way and skips the first.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use nocturne_core::plan::piece_id;
 use nocturne_core::{AgentScope, curator_agent_system_prompt};
 use nocturne_curator_agent::ipc::{WireMessage, WireToolCall};
 use serde_json::{Value, json};
 
 use crate::llm::{ChatReply, ChatRequest, LlmError, Stage, Usage};
-use crate::local::today;
+use crate::local::{OWNER, today};
 
 /// The sessions `seed` writes, which the script cites.
 pub const SESSIONS: [&str; 2] = ["nocturne-demo-a", "nocturne-demo-b"];
@@ -150,6 +152,7 @@ fn session_text(cwd: &Path, day: &str) -> String {
 fn reply(content: &str, tool_calls: Vec<WireToolCall>) -> ChatReply {
     ChatReply {
         content: content.to_owned(),
+        finish_reason: None,
         tool_calls,
         usage: Usage {
             input_tokens: 100,
@@ -172,11 +175,16 @@ fn call(id: &str, name: &str, arguments: Value) -> WireToolCall {
     }
 }
 
+/// The seeded sessions as the Curator's evidence names them.
+fn citations() -> [String; 2] {
+    SESSIONS.map(|session| piece_id(OWNER, session).0)
+}
+
 fn resolve(id: &str, target: Value) -> WireToolCall {
     call(
         id,
         "resolve_target",
-        json!({"target": target, "citations": SESSIONS}),
+        json!({"target": target, "citations": citations()}),
     )
 }
 
@@ -189,50 +197,44 @@ fn submit(id: &str, insight: &str, target: Value, line: &str) -> WireToolCall {
             "change": "rule",
             "target": target,
             "edits": [{"old": "", "new": format!("{line}\n")}],
-            "citations": SESSIONS,
+            "citations": citations(),
             "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
             "rationale": "Both sessions reran the suite in strict mode by hand.",
         }),
     )
 }
 
-/// Every `s<n>:<t|p><n>` entry id the text names, in order, each once.
+/// Every `<session>:<t|p><n>` entry id the text names, in order, each once.
 fn entry_ids(text: &str) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
-    let bytes = text.as_bytes();
-    let digits = |from: usize| {
-        bytes[from..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .count()
-    };
-    let mut i = 0;
-    while i < bytes.len() {
-        let piece = match bytes[i] == b's' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            true => digits(i + 1),
-            false => 0,
-        };
-        let colon = i + 1 + piece;
-        let kind = colon + 1;
-        let fits = piece > 0
-            && bytes.get(colon) == Some(&b':')
-            && matches!(bytes.get(kind), Some(b't' | b'p'));
-        let n = match fits {
-            true => digits(kind + 1),
-            false => 0,
-        };
-        if n == 0 {
-            i += 1;
-            continue;
+    for token in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_~:-".contains(c))) {
+        let numbered = token.rsplit_once(':').is_some_and(|(session, entry)| {
+            let n = entry.strip_prefix(['t', 'p']).unwrap_or_default();
+            !session.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+        });
+        if numbered && !ids.iter().any(|known| known == token) {
+            ids.push(token.to_owned());
         }
-        let end = kind + 1 + n;
-        let id = &text[i..end];
-        if !ids.iter().any(|known| known == id) {
-            ids.push(id.to_owned());
-        }
-        i = end;
     }
     ids
+}
+
+/// The id of the insight the Curator's messages list as `what`.
+fn insight_id(request: &ChatRequest, what: &str) -> String {
+    let text: String = request
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            WireMessage::User { content } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    let before = &text[..text.find(what).unwrap_or(0)];
+    let id = before
+        .rsplit("insight_id")
+        .next()
+        .and_then(|rest| rest.split('"').nth(2));
+    id.unwrap_or_default().replace('\\', "")
 }
 
 impl FakeModel {
@@ -296,23 +298,37 @@ impl FakeModel {
                     .iter()
                     .filter(|m| matches!(m, WireMessage::Assistant { .. }))
                     .count();
+                let (first, second) = (
+                    insight_id(&request, "tests need strict mode"),
+                    insight_id(&request, "strict mode is set by hand"),
+                );
                 let repo_file = json!({"kind": "repo_file", "rel_path": "AGENTS.md"});
                 let rule = json!({"kind": "personal_rule"});
+                let accepted = |submit: &str| {
+                    request.messages.iter().any(|m| {
+                        matches!(m, WireMessage::Tool { tool_call_id, content, .. }
+                            if tool_call_id == submit && content.contains("\"accepted\""))
+                    })
+                };
                 let next = match (personal, turn) {
                     (false, 0) => resolve("r1", repo_file),
-                    (false, 1) => submit("r2", "I001", repo_file, REPO_LINE),
-                    (false, _) => call(
-                        "r3",
-                        "finish_curation",
-                        json!({"skipped": [{
-                            "insight_id": "I002",
-                            "category": "no_matching_sink",
-                            "detail": "no repository file carries a habit of one shell",
-                        }]}),
-                    ),
-                    (true, 0) => resolve("p1", rule),
-                    (true, 1) => submit("p2", "I002", rule, PERSONAL_LINE),
-                    (true, _) => call("p3", "finish_curation", json!({"skipped": []})),
+                    (false, 1) => submit("r2", &first, repo_file, REPO_LINE),
+                    (false, 2) | (true, 0) => resolve("p1", rule),
+                    (false, 3) | (true, 1) => submit("p2", &second, rule, PERSONAL_LINE),
+                    _ => {
+                        let skipped: Vec<Value> = [("r2", first), ("p2", second)]
+                            .into_iter()
+                            .filter(|(submit, _)| !accepted(submit))
+                            .map(|(_, insight)| {
+                                json!({
+                                    "insight_id": insight,
+                                    "category": "no_matching_sink",
+                                    "detail": "nothing this scope may change, or changed already",
+                                })
+                            })
+                            .collect();
+                        call("done", "finish_curation", json!({"skipped": skipped}))
+                    }
                 };
                 reply("", vec![next])
             }
@@ -326,8 +342,7 @@ mod tests {
 
     #[test]
     fn the_grouper_prompt_s_entry_ids_are_found_once_each() {
-        let prompt =
-            r#"[{"id":"s0:p0"},{"id":"s12:t3"}] s0:p0 again; s1:x0 is none, ss1:p0 neither"#;
-        assert_eq!(entry_ids(prompt), ["s0:p0", "s12:t3"]);
+        let prompt = r#"[{"id":"sess-a:p0"},{"id":"0a1b2c3d~2:t3"}] sess-a:p0 again; s1:x0 and :p0 are none"#;
+        assert_eq!(entry_ids(prompt), ["sess-a:p0", "0a1b2c3d~2:t3"]);
     }
 }

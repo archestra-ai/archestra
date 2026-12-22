@@ -1,214 +1,240 @@
 import { randomUUID } from "node:crypto";
 import type * as Wire from "@archestra/nocturne-rs/wire";
-import { serialized } from "../../nocturne-run-support";
+import { rawEmbedder } from "@/knowledge-base/embedder";
+import { EmbeddingModelNotConfigured } from "@/knowledge-base/errors";
+import logger from "@/logging";
+import { evidenceVersionOf } from "@/models/nocturne-evidence";
+import NocturneInsightModel from "@/models/nocturne-insight";
+import NocturneRecordModel from "@/models/nocturne-record";
+import NocturneRunModel from "@/models/nocturne-run";
+import { NocturneModelFailed } from "../../nocturne-llm";
+import { NocturneRunError, serialized } from "../../nocturne-run-support";
 import { nocturneCore } from "../core";
-import {
-  answer,
-  askOf,
-  resolveModel,
-  STAGE_CALL_CONCURRENCY,
-} from "../run/calls";
+import { askOf, resolveModel, STAGE_CALL_CONCURRENCY } from "../run/calls";
 import type { RunContext } from "../run/context";
 import { pool } from "../run/pool";
-import type { CuratorStage, GrouperStage, RunInsight } from "../run/state";
+import type { CuratorStage, GrouperStage } from "../run/state";
 
 /**
- * The Grouper's lanes, up to STAGE_CALL_CONCURRENCY at a time, each one call;
- * then their reconciliation and (when multiple lanes ran) post-lane
- * consolidation, which the Curator starts from.
+ * The Grouper's stage, as the core's run machine (`nocturne_core::run`) steps
+ * it: from the records of the run's sessions (`sessions`), or from the state
+ * a run saved, to the insights the Curator starts from. The job reads the
+ * records, embeds, asks the model (up to STAGE_CALL_CONCURRENCY calls at a time)
+ * and saves the run where the machine says to; what to group, ask again or
+ * fail on is the machine's.
  */
 export async function group(params: {
   run: RunContext;
-  state: GrouperStage;
+  from:
+    | { sessions: string[]; notice?: string | null }
+    | { state: GrouperStage };
   signal: AbortSignal;
 }): Promise<CuratorStage> {
-  const { run, state } = params;
+  const { run, from } = params;
   const ask = askOf(
     await resolveModel(run.organizationId, "grouper"),
     "dreamer:run",
     { ...run.lease, stage: "grouper" },
   );
-  const save = serialized(() => run.checkpoint(state));
-  await pool({
-    items: Object.keys(state.lanes).sort(),
-    limit: STAGE_CALL_CONCURRENCY,
-    signal: params.signal,
-    fn: async (laneId, signal) => {
-      for (;;) {
-        const lane = state.lanes[laneId];
-        if ("output" in lane) return;
-        const call = nocturneCore.grouperNextCall(lane.state);
-        state.lanes[laneId] = call
-          ? {
-              state: await answer({
-                run,
-                ask,
-                call,
-                signal,
-                apply: (text) =>
-                  nocturneCore.grouperApply(lane.state, call.id, text),
-              }),
-            }
-          : { output: nocturneCore.grouperFinish(lane.state) };
-        await save();
-      }
-    },
-  });
-
-  const grouped = nocturneCore.lanesReconcile(
-    state.plan,
-    Object.values(state.lanes).flatMap((lane) =>
-      "output" in lane ? [lane.output] : [],
-    ),
-    await run.thresholds(),
-  );
-
-  // Every active insight goes to the Curator (preparation kept no archived
-  // one): as the lanes left it, or as it was when no lane changed it.
-  const insights = new Map<string, RunInsight>();
-  for (const [id, insight] of Object.entries(state.insights)) {
-    insights.set(id, {
-      id,
-      existing: true,
-      ...insight,
-      added: [],
-      revised: false,
-    });
-  }
-  for (const { key, ...insight } of grouped) {
-    const existing = key.kind === "existing";
-    const id = existing ? key.id : randomUUID();
-    insights.set(id, { ...insight, id, existing });
-  }
-
-  // Independent lanes cannot see each other's new insights; consolidate
-  // duplicates within each canonical_repo bucket before handing off to Curator.
-  if (Object.keys(state.lanes).length > 1) {
-    await consolidateInsights({
-      run,
-      state,
-      insights,
-      ask,
-      signal: params.signal,
-    });
-  }
-
-  const { stage, insights: _stored, plan, lanes, ...base } = state;
-  const next: CuratorStage = {
-    ...base,
-    stage: "curator",
-    insights: [...insights.values()],
+  const session = {
+    id_seed: randomUUID(),
+    now: run.now,
+    thresholds: await run.thresholds(),
   };
-  await run.checkpoint(next);
-  return next;
+  let held: { run: string | null; memo?: string } =
+    "state" in from ? { run: JSON.stringify(from.state) } : { run: null };
+  const step = (event: Wire.RunEvent, vectors?: Float32Array) => {
+    const { commands, ...next } = nocturneCore.runAdvance(event, held, vectors);
+    held = next;
+    return commands;
+  };
+  const save = serialized(() => run.checkpoint(JSON.parse(held.run ?? "null")));
+  /** Carries the commands out in order; the calls to ask are left to the caller. */
+  const carry = async (commands: Wire.RunCommand[]): Promise<Asked[]> => {
+    const asks: Asked[] = [];
+    for (const command of commands) {
+      if (command === "checkpoint") await save();
+      else if ("fail" in command) {
+        throw new NocturneRunError(command.fail.message);
+      } else if ("ask" in command) asks.push(command.ask);
+      else if ("load" in command) {
+        const records = await readRecords(run, {
+          recordIds: command.load.records,
+        });
+        asks.push(...(await carry(step({ loaded: { records } }))));
+      } else {
+        const { items, values } = await embed(run, command.embed.items);
+        asks.push(...(await carry(step({ embedded: { items } }, values))));
+      }
+    }
+    return asks;
+  };
+  const answer = async ({ call, again }: Asked, signal: AbortSignal) => {
+    if (again) {
+      logger.info(
+        { runId: run.runId, callId: call.id, again },
+        "Nocturne: the answer was cut or held no JSON object; asking again",
+      );
+    }
+    const started = Date.now();
+    try {
+      const turn = await ask({ prompt: call.prompt, signal });
+      logger.debug(
+        {
+          runId: run.runId,
+          callId: call.id,
+          promptChars: call.prompt.system.length + call.prompt.user.length,
+          answerChars: turn.text.length,
+          finishReason: turn.finishReason,
+          ms: Date.now() - started,
+        },
+        "Nocturne model call",
+      );
+      return step({
+        answered: {
+          call: call.id,
+          text: turn.text,
+          finish_reason: turn.finishReason,
+        },
+      });
+    } catch (error) {
+      if (signal.aborted || !(error instanceof NocturneModelFailed))
+        throw error;
+      return step({ ask_failed: { call: call.id, message: error.message } });
+    }
+  };
+
+  let wave = await carry(
+    step(
+      "state" in from
+        ? { resume: { session } }
+        : {
+            start: {
+              session,
+              ...(await readStart(run, from.sessions)),
+              notices: from.notice ? [from.notice] : [],
+            },
+          },
+    ),
+  );
+  while (wave.length > 0) {
+    const next: Asked[] = [];
+    await pool({
+      items: wave,
+      limit: STAGE_CALL_CONCURRENCY,
+      signal: params.signal,
+      fn: async (first, signal) => {
+        // A call asked once more keeps its place; what its answer starts waits its turn.
+        for (let asked: Asked | undefined = first; asked;) {
+          const id: string = asked.call.id;
+          const asks = await carry(await answer(asked, signal));
+          asked = asks.find((ask) => ask.call.id === id);
+          next.push(...asks.filter((ask) => ask.call.id !== id));
+        }
+      },
+    });
+    wave = next;
+  }
+  // A run with no call to make never enters the pool, which checks this.
+  params.signal.throwIfAborted();
+  const state: GrouperStage | CuratorStage = JSON.parse(held.run ?? "null");
+  if (state?.stage !== "curator") {
+    throw new Error("The Grouper's stage ended before the Curator's");
+  }
+  return state;
 }
 
 // === internal ===
 
-const QUOTES_MAX = 3;
+type Asked = Extract<Wire.RunCommand, { ask: unknown }>["ask"];
 
-async function consolidateInsights(params: {
-  run: RunContext;
-  state: GrouperStage;
-  insights: Map<string, RunInsight>;
-  ask: ReturnType<typeof askOf>;
-  signal: AbortSignal;
-}): Promise<void> {
-  const { run, state, insights, ask, signal } = params;
-  const lanesPerRepo = new Map<string, number>();
-  for (const lane of state.plan.lanes) {
-    const key = lane.repo === "cross_repo" ? "" : lane.repo.repo;
-    lanesPerRepo.set(key, (lanesPerRepo.get(key) ?? 0) + 1);
-  }
-  const entryRepo = new Map(
-    state.entries.map((entry) => [entry.id, entry.canonical_repo ?? null]),
-  );
-  const buckets = new Map<string, Wire.ConsolidateInsight[]>();
-  for (const insight of insights.values()) {
-    const repos = new Set(
-      insight.entries.map((id) => entryRepo.get(id) ?? null),
-    );
-    const repo = repos.size === 1 ? [...repos][0] : null;
-    const key = repo ?? "";
-    // Only consolidate repositories (or cross-repo pool) that actually split across >1 lane.
-    if ((lanesPerRepo.get(key) ?? 0) <= 1) continue;
-    const list = buckets.get(key) ?? [];
-    list.push({
-      id: insight.id,
-      existing: insight.existing,
-      kind: insight.kind,
-      ...(repo !== null ? { canonical_repo: repo } : {}),
-      what: insight.what,
-      description: insight.description,
-      entries_count: insight.entries.length,
-    });
-    buckets.set(key, list);
-  }
+/**
+ * What the run starts from: every insight with where and when its records
+ * are, the records of the run's sessions, and what the last finished run
+ * went through. The records of an insight the window archives are never
+ * read in full: the machine asks for those it needs.
+ */
+async function readStart(run: RunContext, sessions: string[]) {
+  const { organizationId } = run;
+  const stored = await NocturneInsightModel.findForJob(organizationId);
+  const sampled = await readRecords(run, { codingSessionIds: sessions });
+  const places = await NocturneRecordModel.findPlaces(organizationId, [
+    ...new Set(
+      stored.flatMap((insight) =>
+        insight.entries.map(({ recordId }) => recordId),
+      ),
+    ),
+  ]);
+  const seen = (await run.lastDone())?.seen ?? [];
+  return { stored, sampled, places, seen };
+}
 
-  const tasks: {
-    key: string;
-    items: Wire.ConsolidateInsight[];
-    call: Wire.Call;
-  }[] = [];
-  for (const key of [...buckets.keys()].sort()) {
-    const items = (buckets.get(key) ?? []).sort((a, b) =>
-      a.id.localeCompare(b.id),
-    );
-    const call = nocturneCore.grouperConsolidateCall(items);
-    if (call) {
-      tasks.push({
-        key,
-        items,
-        call: { ...call, id: `grouper:consolidate:${key || "none"}` },
-      });
-    }
-  }
-
-  const results = new Map<string, Wire.ConsolidateMerge[]>();
-  await pool({
-    items: tasks,
-    limit: STAGE_CALL_CONCURRENCY,
-    signal,
-    fn: async (task, taskSignal) => {
-      const merges = await answer({
-        run,
-        ask,
-        call: task.call,
-        signal: taskSignal,
-        apply: (text) => nocturneCore.grouperConsolidateApply(task.items, text),
-      });
-      results.set(task.key, merges);
-    },
+async function readRecords(
+  run: RunContext,
+  ids: { codingSessionIds?: string[]; recordIds?: string[] },
+): Promise<Wire.RecordRow[]> {
+  const records = await NocturneRecordModel.findForJob(run.organizationId, {
+    codingSessionIds: [],
+    ...ids,
   });
+  return records.map((record) => ({
+    ...record,
+    version: evidenceVersionOf(record),
+  }));
+}
 
-  for (const task of tasks) {
-    for (const merge of results.get(task.key) ?? []) {
-      const keep = insights.get(merge.keep);
-      const drop = insights.get(merge.drop);
-      if (!keep || !drop || drop.existing) continue;
-      for (const id of drop.entries) {
-        if (!keep.entries.includes(id)) keep.entries.push(id);
-      }
-      for (const id of drop.added) {
-        if (!keep.added.includes(id)) keep.added.push(id);
-      }
-      const seenQuotes = new Set(keep.quotes.map((q) => q.entry));
-      let quotesChanged = false;
-      for (const quote of drop.quotes) {
-        if (keep.quotes.length >= QUOTES_MAX) break;
-        if (!seenQuotes.has(quote.entry)) {
-          keep.quotes.push(quote);
-          seenQuotes.add(quote.entry);
-          quotesChanged = true;
-        }
-      }
-      if (merge.description && merge.description !== keep.description) {
-        keep.description = merge.description;
-        keep.revised = true;
-      } else if (quotesChanged) {
-        keep.revised = true;
-      }
-      insights.delete(merge.drop);
-    }
+/**
+ * The vectors of the items to embed, but those the model gave none; none
+ * at all when the organization has no embedding model (the lanes then split
+ * by id instead of by meaning). Each is kept as float32, packed end to end.
+ *
+ * The embedding model is resolved once for the pass. Each batch is admitted
+ * on its own, right before it is sent: a worker that lost the run sends no
+ * more (`NocturneLostClaim`), and an entry whose record was taken back
+ * meanwhile is left out, so a withdrawal during one batch reaches the next.
+ * A batch is what one wave of provider requests carries, so no request goes
+ * out after a withdrawal it could have seen.
+ */
+async function embed(
+  run: RunContext,
+  requests: Wire.EmbedItem[],
+): Promise<{ items: Wire.EmbeddedItem[]; values: Float32Array }> {
+  const vectors: Float32Array[] = [];
+  const items: Wire.EmbeddedItem[] = [];
+  const embedder = await rawEmbedder(run.organizationId, {
+    source: "dreamer:embed",
+  }).catch((error) => {
+    if (!(error instanceof EmbeddingModelNotConfigured)) throw error;
+    logger.info(
+      { runId: run.runId, items: requests.length },
+      "[Nocturne] No embedding model: the Grouper's lanes split by id",
+    );
+    return null;
+  });
+  const size = embedder?.batchSize ?? requests.length + 1;
+  for (let at = 0; embedder && at < requests.length; at += size) {
+    const batch = requests.slice(at, at + size);
+    const standing = await NocturneRunModel.admitRecords(
+      run.lease,
+      batch.flatMap(({ record }) => record ?? []),
+    );
+    const admitted = batch.filter(
+      ({ record }) => record === null || standing.has(record),
+    );
+    if (admitted.length === 0) continue;
+    const answered = await embedder.embed(admitted.map(({ text }) => text));
+    admitted.forEach(({ id }, k) => {
+      const vector = answered[k];
+      if (!vector) return;
+      vectors.push(Float32Array.from(vector));
+      items.push({ id, len: vector.length });
+    });
   }
+  const values = new Float32Array(items.reduce((sum, { len }) => sum + len, 0));
+  let offset = 0;
+  for (const vector of vectors) {
+    values.set(vector, offset);
+    offset += vector.length;
+  }
+  return { items, values };
 }

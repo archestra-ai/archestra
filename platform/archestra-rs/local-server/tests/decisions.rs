@@ -133,15 +133,10 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
     for p in proposals(&client, &run_id).await {
         assert!(p["body"]["decision_score"].is_object(), "unscored: {p}");
     }
-    let briefs = briefs(&client, &run_id).await;
-    assert_eq!(briefs.len(), 2);
-    for (scope, turns) in &briefs {
-        assert_eq!(
-            turns.contains(STEERING),
-            scope.starts_with("personal:"),
-            "{scope}"
-        );
-    }
+    let told = briefs(&client, &run_id).await;
+    assert_eq!(told.len(), 1);
+    assert!(told[0].0.starts_with("repo:"), "{}", told[0].0);
+    assert!(!told[0].1.contains(STEERING));
 
     // A page that does not know the fields keeps them.
     for field in ["decisions", "decisionKey", "personalInstructions"] {
@@ -152,16 +147,39 @@ async fn a_page_started_run_asks_the_decision_model_of_its_settings_and_none_wit
     assert_eq!(kept["hasDecisionKey"], true);
     assert_eq!(kept["personalInstructions"], STEERING);
 
-    // No provider: no decision call, nothing triaged or scored.
+    // No provider: no decision call, nothing triaged or scored. The same insights bring the
+    // same changes, and none is proposed twice.
     body["decisions"] = Value::Null;
-    let (_, off) = client.put("/api/nocturne/settings", body.clone()).await;
+    let (_, off) = client.put("/api/nocturne/settings", body).await;
     assert_eq!(off["decisions"], Value::Null);
     let before = server.requests().len();
     let (run_id, _) = run(&client).await;
     assert_eq!(server.requests().len(), before);
+    let again = client
+        .ok(&format!("/api/nocturne/proposals?runId={run_id}"))
+        .await;
+    assert_eq!(again, json!([]));
+}
+
+/// With no checkout of the repository the insights go to the person's scope, which their own
+/// steering is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_without_a_checkout_curates_the_persons_scope_with_their_steering() {
+    let local = Local::new(Duration::ZERO);
+    let client = local.client().await;
+    let mut body = common::settings_body(&local);
+    body["repos"] = json!([]);
+    body["personalInstructions"] = json!(STEERING);
+    let (status, saved) = client.put("/api/nocturne/settings", body).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (run_id, _) = run(&client).await;
     for p in proposals(&client, &run_id).await {
         assert!(p["body"].get("decision_score").is_none(), "scored: {p}");
     }
+    let told = briefs(&client, &run_id).await;
+    assert_eq!(told.len(), 1);
+    assert!(told[0].0.starts_with("personal:"), "{}", told[0].0);
+    assert!(told[0].1.contains(STEERING));
 }
 
 #[tokio::test]

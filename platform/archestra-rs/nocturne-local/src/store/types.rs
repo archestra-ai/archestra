@@ -1,6 +1,8 @@
 //! What the store reads and writes, as the page reads it: the shapes of `shared/nocturne.ts`,
 //! with dates as ISO 8601 strings. Nothing here is specific to one database.
 
+use nocturne_core::MinerCheckpoint;
+pub use nocturne_core::feedback::LabelTarget;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -131,6 +133,18 @@ pub struct RunEnd {
     /// `{"miner": {"input": n, "output": n}, ...}`.
     pub stage_tokens: Option<Value>,
     pub cost_usd: Option<f64>,
+    /// The record entries runs went through so far (`recordId:entryId:contentHash`), which
+    /// the next run's Grouper shows as earlier ones; none for a run that did not finish.
+    pub seen: Option<Vec<String>>,
+}
+
+/// What a run's Grouper starts from besides the run's own records: every insight, the oldest
+/// first, where and when their records are, and what the last finished run kept as seen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GrouperHistory {
+    pub stored: Vec<nocturne_core::run::InsightRow>,
+    pub places: Vec<nocturne_core::run::Place>,
+    pub seen: Vec<String>,
 }
 
 impl RunEnd {
@@ -143,6 +157,7 @@ impl RunEnd {
             sessions_failed: None,
             stage_tokens: None,
             cost_usd: None,
+            seen: None,
         }
     }
 }
@@ -197,6 +212,23 @@ pub struct NewRecord {
     pub friction: i64,
     /// The pre-Miner triage of the piece; none when none ran.
     pub triage: Option<nocturne_core::decisions::Triage>,
+    pub miner_state: MinerState,
+}
+
+/// What the Miner's next review of a piece goes on from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MinerState {
+    pub checkpoint: MinerCheckpoint,
+    pub record: nocturne_core::Record,
+}
+
+/// A piece with a record, as the next run plans its review.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinedPiece {
+    pub record_id: String,
+    pub record: nocturne_core::Record,
+    /// None for a record stored before it was kept.
+    pub checkpoint: Option<MinerCheckpoint>,
 }
 
 /// `NocturneRecordSummarySchema`.
@@ -358,6 +390,11 @@ pub struct InsightQuote {
 /// What a run writes for one insight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewInsight {
+    pub id: String,
+    /// An insight of an earlier run: it gets `entries` added, and its `description` and
+    /// `quotes` when `revised`.
+    pub existing: bool,
+    pub revised: bool,
     pub what: String,
     /// `problem` or `chore`.
     pub kind: String,
@@ -392,22 +429,6 @@ pub enum LabelValue {
     Bad,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LabelTarget {
-    Insight,
-    Proposal,
-}
-
-impl LabelTarget {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Insight => "insight",
-            Self::Proposal => "proposal",
-        }
-    }
-}
-
 /// `NocturneLabelWithTargetSchema`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -418,46 +439,9 @@ pub struct LabelWithTarget {
     pub target_id: String,
 }
 
-/// A piece an item cited when it was labeled, as the label keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LabeledPiece {
-    pub user_id: String,
-    pub piece_key: String,
-    /// The prompts behind the item's entries of the piece, each `<user>:<prompt hash>`; none
-    /// when an entry of it names no prompt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent_prompts: Option<Vec<String>>,
-}
-
-/// What the person said `bad` to, for the Curator: the cloud's `forCuratorScope` row.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BadLabel {
-    pub target_type: LabelTarget,
-    pub target_id: String,
-    pub feedback: String,
-    /// The repository the item was of when labeled; none for none or several.
-    pub canonical_repo: Option<String>,
-    /// The pieces it cited when labeled.
-    pub pieces: Vec<LabeledPiece>,
-    pub labeled_at: String,
-    /// The proposal's kind, path or handoff target, scope, intent key and fingerprint; none for
-    /// an insight or a proposal since gone.
-    pub change_kind: Option<String>,
-    pub target: Option<String>,
-    pub scope: Option<String>,
-    pub intent_key: Option<String>,
-    pub fingerprint: Option<String>,
-    /// The other files of a multi-file setup.
-    pub additional_targets: Vec<String>,
-    /// The insight's text; none for a proposal or an insight since gone.
-    pub insight_what: Option<String>,
-}
-
 /// A proposal the person applied and has not undone: the local `merged_proposals`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LandedApply {
-    pub proposal_id: String,
     pub change_kind: String,
     /// `personal` or `team`.
     pub scope: String,
@@ -541,25 +525,6 @@ pub struct Citation {
     pub canonical_repo: Option<String>,
     pub day: String,
     pub record_id: Option<String>,
-}
-
-/// What a run writes for one routed proposal.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NewProposal {
-    pub change_kind: String,
-    /// `personal` or `team`.
-    pub scope: String,
-    pub repo: Option<String>,
-    pub target: String,
-    /// `NocturneProposalBodySchema`.
-    pub body: Value,
-    pub sessions_n: i64,
-    pub sessions_m: i64,
-    pub citations: Vec<Citation>,
-    pub fingerprint: String,
-    pub intent_key: String,
-    /// The stored ids of the insights it was made from.
-    pub insight_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

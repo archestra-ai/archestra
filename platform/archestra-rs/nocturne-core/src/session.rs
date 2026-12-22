@@ -6,9 +6,11 @@ use std::io::{BufRead, BufReader, Read};
 
 use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use thiserror::Error;
 
+use crate::corpus::Day;
+use crate::hash::sha256_hex;
 use crate::text::{between, strip, truthy};
 
 /// What an event of a session is.
@@ -172,7 +174,50 @@ fn feed_line(t: &mut Session, calls: &mut Calls, line: &[u8]) {
     }
 }
 
+/// The characters of the first prompt that name a session with no title.
+const TITLE_CHARS: usize = 120;
+
+/// What a host keeps of a piece beside its record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PieceMeta {
+    /// The day the piece ended; none when it has none that is a date.
+    pub day: Option<Day>,
+    pub title: String,
+    /// `tool_errors + 2 * interruptions` (`PieceFriction`).
+    pub friction: u32,
+    /// Of each prompt the person typed, in order: the SHA-256 of the session's id, the prompt's
+    /// place in the whole session and its text. The same prompt hashes alike in whichever piece
+    /// it is cut into, and one typed again hashes apart.
+    pub prompt_hashes: Vec<String>,
+}
+
 impl Session {
+    /// `session_id` is that of the whole session the piece is cut from.
+    pub fn meta(&self, session_id: &str) -> PieceMeta {
+        let prompts = || self.events.iter().filter(|e| e.role == Role::User);
+        let day = self.end.as_deref().and_then(|end| end.get(..10));
+        PieceMeta {
+            day: day.and_then(|day| Day::try_from(day).ok()),
+            title: match (self.title.is_empty(), prompts().next()) {
+                (true, Some(first)) => first.text.chars().take(TITLE_CHARS).collect(),
+                _ => self.title.clone(),
+            },
+            friction: self.events.iter().fold(0, |sum, e| match e.role {
+                Role::Error => sum + 1,
+                Role::Interrupted => sum + 2,
+                _ => sum,
+            }),
+            prompt_hashes: prompts()
+                .enumerate()
+                .map(|(k, e)| {
+                    let key = json!([session_id, self.first_prompt + k, e.text]);
+                    sha256_hex(key.to_string().as_bytes())
+                })
+                .collect(),
+        }
+    }
+
     /// The minutes from the first message to the last; 0 when a timestamp is missing or unreadable.
     pub(crate) fn minutes(&self) -> f64 {
         match (
@@ -726,6 +771,37 @@ mod tests {
             "type": "user", "timestamp": ts, "cwd": "/work/demo",
             "message": {"role": "user", "content": text},
         }))
+    }
+
+    #[test]
+    fn a_pieces_meta_counts_its_friction_and_hashes_prompts_by_their_place_in_the_session() {
+        let event = |role, text: &str| Event {
+            role,
+            text: text.into(),
+            tool: String::new(),
+        };
+        let piece = Session {
+            end: Some("2026-12-16T09:00:00Z".into()),
+            events: vec![
+                event(Role::User, "fix the build"),
+                event(Role::Error, "exit 1"),
+                event(Role::Interrupted, ""),
+                event(Role::User, "fix the build"),
+            ],
+            first_prompt: 2,
+            ..Session::default()
+        };
+        let meta = piece.meta("s1");
+        assert_eq!(meta.day.unwrap().to_string(), "2026-12-16");
+        assert_eq!((meta.title.as_str(), meta.friction), ("fix the build", 3));
+        let hash =
+            |place: usize| sha256_hex(format!(r#"["s1",{place},"fix the build"]"#).as_bytes());
+        assert_eq!(meta.prompt_hashes, [hash(2), hash(3)]);
+        let undated = Session {
+            end: Some("2026-02-30".into()),
+            ..piece
+        };
+        assert_eq!(undated.meta("s1").day, None);
     }
 
     #[test]

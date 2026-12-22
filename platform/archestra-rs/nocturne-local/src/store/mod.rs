@@ -88,7 +88,7 @@ pub trait Store: Send + Sync {
         outcome: &serde_json::Value,
     ) -> Result<(), StoreError>;
     /// Writes the routed proposals of a run; returns their ids in order. One that cites a piece
-    /// withdrawn since is left out.
+    /// withdrawn since, or whose insights are gone, is left out.
     fn put_proposals(&self, run_id: &str, proposals: &[Change]) -> Result<Vec<String>, StoreError>;
     fn set_no_change(&self, insight_id: &str, no_change: &NoChange) -> Result<(), StoreError>;
 

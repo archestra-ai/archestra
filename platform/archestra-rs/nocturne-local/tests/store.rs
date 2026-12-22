@@ -238,12 +238,13 @@ fn a_deleted_record_is_withdrawn_and_takes_its_emptied_insight_along() {
     assert!(store.insight(&gone).unwrap().is_none());
     let mined = [record("sess-a", "2026-12-04")];
     assert!(store.put_records(&mined).unwrap().is_empty());
-    // Nor does a change that cites it, which keeps none of the others back.
+    // Nor does a change that cites it or an insight gone with it; neither keeps the others back.
     let no_change = NoChange {
         reason: "none".into(),
         category: None,
     };
     let mut changes = [&only_a, &both, &only_b].map(|id| proposal("personal", id, id));
+    changes[0].citations[0].piece_key = "sess-b".into();
     changes[2].citations[0].piece_key = "sess-b".into();
     for id in [&both, &only_b] {
         store.set_no_change(id, &no_change).unwrap();

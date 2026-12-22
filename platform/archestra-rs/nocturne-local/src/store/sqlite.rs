@@ -670,15 +670,13 @@ fn insight_summary(conn: &Connection, id: &str) -> Result<Option<InsightSummary>
     Ok(Some(summary))
 }
 
-/// The pieces whose evidence was taken away for good.
-fn withdrawn(conn: &Connection) -> Result<BTreeSet<String>, StoreError> {
-    let mut stmt = conn
-        .prepare("SELECT piece_key FROM nocturne_tombstones WHERE user_id = ?1")
-        .map_err(db)?;
-    stmt.query_map([OWNER], |r| r.get(0))
-        .map_err(db)?
-        .collect::<Result<_, _>>()
-        .map_err(db)
+fn is_withdrawn(tx: &Transaction<'_>, piece_key: &str) -> Result<bool, StoreError> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM nocturne_tombstones WHERE user_id = ?1 AND piece_key = ?2)",
+        [OWNER, piece_key],
+        |r| r.get(0),
+    )
+    .map_err(db)
 }
 
 /// Takes the record's entries but `kept` out of every insight, with their quotes; an insight left
@@ -926,7 +924,14 @@ impl Store for SqliteStore {
     }
 
     fn withdrawn_pieces(&self) -> Result<BTreeSet<String>, StoreError> {
-        withdrawn(&self.conn())
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT piece_key FROM nocturne_tombstones WHERE user_id = ?1")
+            .map_err(db)?;
+        stmt.query_map([OWNER], |r| r.get(0))
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)
     }
 
     fn mined_pieces(&self) -> Result<BTreeMap<String, MinedPiece>, StoreError> {
@@ -985,10 +990,9 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        let withdrawn = withdrawn(&tx)?;
         let mut out = Vec::with_capacity(records.len());
         for r in records {
-            if withdrawn.contains(&r.session_id) {
+            if is_withdrawn(&tx, &r.session_id)? {
                 continue;
             }
             let id: String = tx
@@ -1264,10 +1268,22 @@ impl Store for SqliteStore {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db)?;
         let now = now_iso();
-        let withdrawn = withdrawn(&tx)?;
         let mut out = Vec::new();
-        for p in proposals {
-            if p.citations.iter().any(|c| withdrawn.contains(&c.piece_key)) {
+        'proposals: for p in proposals {
+            for c in &p.citations {
+                if is_withdrawn(&tx, &c.piece_key)? {
+                    continue 'proposals;
+                }
+            }
+            let mut insights = Vec::new();
+            for InsightId(insight) in &p.insight_ids {
+                // It has a change now, if it still is there.
+                let sql = "UPDATE nocturne_insights SET no_change = NULL WHERE id = ?1";
+                if tx.execute(sql, [insight]).map_err(db)? > 0 {
+                    insights.push(insight);
+                }
+            }
+            if insights.is_empty() {
                 continue;
             }
             let id = new_id();
@@ -1291,16 +1307,10 @@ impl Store for SqliteStore {
                 ],
             )
             .map_err(db)?;
-            for InsightId(insight) in &p.insight_ids {
+            for insight in insights {
                 tx.execute(
                     "INSERT OR IGNORE INTO nocturne_proposal_insights (proposal_id, insight_id, created_at) VALUES (?1, ?2, ?3)",
                     params![id, insight, now],
-                )
-                .map_err(db)?;
-                // It has a change now.
-                tx.execute(
-                    "UPDATE nocturne_insights SET no_change = NULL WHERE id = ?1",
-                    [insight],
                 )
                 .map_err(db)?;
             }

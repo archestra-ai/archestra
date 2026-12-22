@@ -496,7 +496,7 @@ async fn run_stages<L: Llm>(
     // withdrawal) is stored now: those pieces are not mined.
     if let Some(w) = &mut writer {
         let to_mine: BTreeSet<usize> = prompts.iter().map(|job| job.index).collect();
-        for (i, m) in mined.iter_mut().enumerate() {
+        for (i, m) in mined.iter().enumerate() {
             if !to_mine.contains(&i) {
                 store_record(w, i, m)?;
             }
@@ -513,7 +513,14 @@ async fn run_stages<L: Llm>(
         };
         mined[i].outcome = outcome;
         if let Some(w) = &mut writer {
-            store_record(w, i, &mut mined[i])?;
+            store_record(w, i, &mined[i])?;
+        }
+    }
+    if let Some(w) = &writer {
+        // What the person deleted meanwhile goes no further, mined again or not.
+        let withdrawn = w.store().withdrawn_pieces()?;
+        for m in mined.iter_mut().filter(|m| withdrawn.contains(&m.key.0)) {
+            m.outcome = PieceOutcome::Private;
         }
     }
     for m in &mined {
@@ -747,28 +754,21 @@ fn summaries(
 }
 
 /// Stores the mined piece `index`: its record, or its withdrawal when it was private.
-fn store_record(w: &mut Writer, index: usize, m: &mut Mined) -> Result<(), StoreError> {
+fn store_record(w: &mut Writer, index: usize, m: &Mined) -> Result<(), StoreError> {
     match (&m.outcome, &m.checkpoint) {
-        (PieceOutcome::Record(record), Some(checkpoint)) => {
-            let kept = w.record(&MinedRecord {
-                index,
-                key: &m.key.0,
-                record,
-                remote: &m.remote,
-                canonical: m.canonical.as_ref().map(CanonicalRepo::as_str),
-                checkpoint,
-                day: m.day.to_string(),
-                meta: &m.meta,
-                prompts_reviewed: m.prompts,
-                triage: m.triage.as_ref(),
-                prompt_hashes: &m.prompt_hashes,
-            })?;
-            if !kept {
-                // The person deleted it meanwhile: the run lets its content go too.
-                m.outcome = PieceOutcome::Private;
-            }
-            Ok(())
-        }
+        (PieceOutcome::Record(record), Some(checkpoint)) => w.record(&MinedRecord {
+            index,
+            key: &m.key.0,
+            record,
+            remote: &m.remote,
+            canonical: m.canonical.as_ref().map(CanonicalRepo::as_str),
+            checkpoint,
+            day: m.day.to_string(),
+            meta: &m.meta,
+            prompts_reviewed: m.prompts,
+            triage: m.triage.as_ref(),
+            prompt_hashes: &m.prompt_hashes,
+        }),
         (PieceOutcome::Private, _) => w.withdraw(&m.key.0, Some("skipped")),
         // A record the piece had no longer holds.
         (PieceOutcome::TooShort, _) => w.withdraw(&m.key.0, None),

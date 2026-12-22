@@ -63,8 +63,7 @@ impl Writer {
         &self.target.run_id
     }
 
-    /// Stores the piece's record; false when the piece was withdrawn while it was mined.
-    pub fn record(&mut self, m: &MinedRecord<'_>) -> Result<bool, StoreError> {
+    pub fn record(&mut self, m: &MinedRecord<'_>) -> Result<(), StoreError> {
         let row = NewRecord {
             session_id: m.key.to_owned(),
             repo: m.canonical.unwrap_or(m.remote).to_owned(),
@@ -99,10 +98,10 @@ impl Writer {
                 record: m.record.clone(),
             },
         };
-        let stored = self.target.store.put_records(&[row])?.pop();
-        let kept = stored.is_some();
-        self.records.extend(stored.map(|id| (m.index, id)));
-        Ok(kept)
+        let stored = self.target.store.put_records(&[row])?;
+        self.records
+            .extend(stored.into_iter().map(|id| (m.index, id)));
+        Ok(())
     }
 
     /// The piece's record goes; with a `reason`, for good.

@@ -927,14 +927,18 @@ async fn a_later_run_reviews_only_what_was_said_since() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_record_deleted_while_its_session_is_mined_again_stays_deleted() {
+async fn records_deleted_while_a_run_mines_stay_deleted_and_reach_no_later_step() {
     let mut fixture = fixture(None);
     let store: Arc<dyn Store> = Arc::new(SqliteStore::in_memory().unwrap());
     let (_, first) = stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-1")).await;
     first.unwrap();
+    // One session goes on, the other is as it was.
     let project = fixture.tmp.path().join("sessions/-demo");
+    let unchanged = project.join(format!("{}.jsonl", SESSIONS[1]));
+    let before = std::fs::read(&unchanged).unwrap();
     write_sessions(&project, &fixture.repo, &[LATER]);
-    // The person deletes everything once the run has read what is new.
+    std::fs::write(&unchanged, before).unwrap();
+    // The person deletes the records of both once the run has read what is new.
     let deleting = Arc::clone(&store);
     let server = FakeDecisions::start_with(move |_| {
         for record in deleting.records(Page::new(None, None)).unwrap().data {
@@ -948,7 +952,8 @@ async fn a_record_deleted_while_its_session_is_mined_again_stays_deleted() {
     let (llm, second) =
         stored_run(&fixture.config, &store, &fixture.tmp.path().join("out-2")).await;
 
-    assert_eq!(llm.stats()[&Stage::Miner].calls, 2);
+    assert_eq!(llm.stats()[&Stage::Miner].calls, 1);
+    assert!(!llm.stats().contains_key(&Stage::Grouper));
     let counts = second.unwrap().counts;
     assert_eq!((counts.records, counts.insights), (0, 0));
     assert_eq!(stored_problems(&store), []);

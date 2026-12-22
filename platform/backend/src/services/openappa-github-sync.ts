@@ -41,6 +41,7 @@ import {
   openappaBatteriesService,
 } from "@/openappa/batteries";
 import { batteryRootChange } from "@/openappa/battery-root-change";
+import { prospectiveDeployment } from "@/openappa/battery-target";
 import {
   addedGrants,
   openappaDeclarations,
@@ -70,6 +71,7 @@ import {
 } from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
+import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import {
   checkGrantsAfterRefusal,
@@ -1428,7 +1430,11 @@ async function checkCommitPolicy(params: {
   if (!validation.valid)
     throw new ApiError(
       400,
-      "APPA rejected this policy. Use a valid, self-contained TOML policy whose battery includes this deployment can answer.",
+      [
+        "APPA rejected this policy.",
+        ...validation.errors,
+        ...waitingForCredentials(resolved.pulled),
+      ].join("\n"),
     );
   const granted = uploadedGrants(resolved);
   if (granted.length > 0)
@@ -1444,6 +1450,26 @@ async function checkCommitPolicy(params: {
         )}. A pull cannot give a credential to new code; remove the include, or unbind the variable.`,
     );
   return { local, changed: pulled.content !== previous };
+}
+
+/**
+ * A battery whose credentials are not all bound composes without the file that
+ * reads them. The policy is then refused for using what that file declares,
+ * and the refusal names the declaration, not what to do.
+ */
+function waitingForCredentials(resolution: PolicyResolution): string[] {
+  return resolution.entries.flatMap(({ name, battery }) => {
+    if (!battery) return [];
+    const missing = prospectiveDeployment(
+      battery,
+      sandboxRuntimeService.isEnabled,
+    ).credentials.filter((variable) => !resolution.credentials[variable]);
+    return missing.length > 0
+      ? [
+          `The ${name} battery waits for ${missing.join(" and ")}, and the policy cannot use everything it declares until then. Merge the battery first, connect its credentials on the Batteries page, then add the lines that use it.`,
+        ]
+      : [];
+  });
 }
 
 async function queuePolicyValidation(

@@ -14,6 +14,7 @@ import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { sandboxRuntimeService } from "@/sandbox-runtime/sandbox-runtime-service";
 import { createGitlabToken } from "@/services/git-credentials";
 import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
 import { syncAppaGithubPolicy } from "@/services/openappa-github-sync";
@@ -331,6 +332,31 @@ describe.each(["github", "gitlab"] as const)(
       expect(await push({ ...battery("notes"), ...many })).toContain(
         "batteries/notes holds 67 files; a battery has at most 64",
       );
+    });
+
+    test("a policy that uses what a battery declares only once its key is bound is refused with the reason", async () => {
+      vi.spyOn(sandboxRuntimeService, "isEnabled", "get").mockReturnValue(true);
+      const variant = `[policy]\nversion = 2\n\n[externals.audience.notes]\ncommand = ["python3", "readers.py"]\ntoken_env = "${NOTES_KEY}"\nlookup = "people"\nselectors = [{ template = "note/<id>/readers" }]\n`;
+      const files = {
+        ...battery("notes"),
+        "batteries/notes/appa-package.toml": `${manifest("notes", 'helpers = ["readers.py"]\n')}
+[battery.targets.single-user]
+policy = "single-user.toml"
+
+[battery.targets.multi-user]
+policy = "multi-user.toml"
+`,
+        "batteries/notes/single-user.toml": variant,
+        "batteries/notes/multi-user.toml": variant,
+        "batteries/notes/readers.py": "print('{}')\n",
+      };
+      expect(await push(files)).toBeNull();
+      const error = await push(
+        files,
+        `${root}\n[externals.audience.people]\nreaders = { "notes:17" = "ana@example.com" }\n`,
+      );
+      expect(error).toContain('"people" is a readers table');
+      expect(error).toContain(`The notes battery waits for ${NOTES_KEY}`);
     });
 
     test("a changed script keeps the credential its battery already reads, and runs from the stored files", async () => {

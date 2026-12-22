@@ -40,6 +40,19 @@ pub trait CommandRunner: Send + Sync {
     fn find(&self, name: &str, env: &CommandEnv) -> Option<PathBuf>;
     /// Runs `program` with `args` and waits for it.
     fn run(&self, program: &Path, args: &[String], env: &CommandEnv) -> io::Result<CommandOutput>;
+    /// [`Self::run`], ended after `limit`: an error then. For a command that
+    /// the run does without when it does not answer. The answer may have no
+    /// exit code.
+    fn run_within(
+        &self,
+        program: &Path,
+        args: &[String],
+        env: &CommandEnv,
+        limit: std::time::Duration,
+    ) -> io::Result<CommandOutput> {
+        let _ = limit;
+        self.run(program, args, env)
+    }
 }
 
 /// Starts real programs.
@@ -80,6 +93,28 @@ impl CommandRunner for SystemRunner {
             code: output.status.code(),
             output: text,
         })
+    }
+
+    fn run_within(
+        &self,
+        program: &Path,
+        args: &[String],
+        env: &CommandEnv,
+        limit: std::time::Duration,
+    ) -> io::Result<CommandOutput> {
+        let mut output = String::new();
+        let ended = run_limited(program, args, env, limit, false, &mut |line| {
+            output.push_str(line);
+            output.push('\n');
+        })?;
+        match ended {
+            Limited::Ended(success) => Ok(CommandOutput {
+                success,
+                code: None,
+                output,
+            }),
+            Limited::TimedOut | Limited::Cancelled => Err(io::ErrorKind::TimedOut.into()),
+        }
     }
 }
 
@@ -356,6 +391,38 @@ mod tests {
         let secrets = vec!["abc".to_owned(), "abcdef".to_owned(), String::new()];
         assert_eq!(redact("x abcdef y abc", &secrets), "x *** y ***");
         assert_eq!(redact("nothing", &secrets), "nothing");
+    }
+
+    /// A command that hangs is ended at the limit, and its answer is none.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_with_a_limit_gives_its_output_or_an_error() {
+        let env = CommandEnv {
+            path: std::env::var_os("PATH"),
+            pathext: None,
+            set: Vec::new(),
+            remove: Vec::new(),
+        };
+        let run = |script: &str, limit: u64| {
+            let began = std::time::Instant::now();
+            let answer = SystemRunner.run_within(
+                Path::new("/bin/sh"),
+                &["-c".to_owned(), script.to_owned()],
+                &env,
+                std::time::Duration::from_millis(limit),
+            );
+            (answer, began.elapsed())
+        };
+        let answer = run("echo codex-cli 0.152.0", 10_000).0.expect("an answer");
+        assert!(answer.success);
+        assert_eq!(answer.output, "codex-cli 0.152.0\n");
+        assert!(!run("exit 3", 10_000).0.expect("an answer").success);
+        let (answer, took) = run("echo codex-cli 0.152.0; sleep 30", 300);
+        assert_eq!(
+            answer.expect_err("no answer").kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
     }
 
     #[test]

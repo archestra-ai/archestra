@@ -131,12 +131,20 @@ async function waitingCopies(): Promise<string[]> {
 }
 
 async function disconnect(...flags: string[]) {
+  return finished(startDisconnect(...flags));
+}
+
+function startDisconnect(...flags: string[]) {
+  return execFileAsync(
+    process.execPath,
+    [path.join(cursor, "archestra", CURSOR_DISCONNECT_FILENAME), ...flags],
+    { env: environment() },
+  );
+}
+
+async function finished(run: ReturnType<typeof startDisconnect>) {
   try {
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      [path.join(cursor, "archestra", CURSOR_DISCONNECT_FILENAME), ...flags],
-      { env: environment() },
-    );
+    const { stdout } = await run;
     return { code: 0, stdout };
   } catch (error) {
     const failure = error as { code?: number; stdout?: string };
@@ -331,15 +339,30 @@ describe("Cursor cleanup helper", () => {
   });
 
   test("a person's run in a terminal and the waiting copy can both reach a closed Cursor, and the settings are restored once", async () => {
-    pollMs = "1500";
+    // As often as the person's run looks, so both find Cursor closed at about
+    // the same moment.
+    pollMs = "1000";
     await writeSettings({ isWebSearchToolEnabled: true });
     await connect();
     await writeFile(cursorRuns, "");
     await disconnect();
 
+    // Cursor closes only once the person's run says it waits. Closed earlier,
+    // the waiting copy can delete the helper before Node.js has loaded it for
+    // this run.
+    const run = startDisconnect("--wait");
+    let printed = "";
+    run.child.stdout?.on("data", (chunk) => {
+      printed += chunk;
+    });
+    const result = finished(run);
+    await expect
+      .poll(() => printed, { timeout: 10_000 })
+      .toContain("Quit Cursor to finish");
+
     await rm(cursorRuns);
     // Whichever of the two gets there first, neither fails.
-    const second = await disconnect("--wait");
+    const second = await result;
     // The output first: a failure then names what could not be done.
     expect(second.stdout).not.toContain("Could not");
     expect(second.code).toBe(0);

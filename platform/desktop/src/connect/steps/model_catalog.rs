@@ -12,6 +12,11 @@
 //! models goes into the file, with each model's `tool_mode` set to
 //! `"direct"` and `supports_search_tool` to false.
 //!
+//! While `config.toml` names the file, Codex takes its models from it and
+//! downloads no list of its own, so the list is the one of the connect. A
+//! model that comes later shows after a disconnect, a start of Codex and a
+//! connect: the plan's ending says so.
+//!
 //! The file is written and undone as a `fileWrite` step's.
 
 use std::path::Path;
@@ -32,7 +37,7 @@ const DOWNLOAD_CACHE: &str = "models_cache.json";
 const BUNDLED_ARGUMENTS: [&str; 3] = ["debug", "models", "--bundled"];
 
 /// What the person reads when the catalog is the one `codex` came with.
-pub(crate) const BUNDLED_WARNING: &str = "Codex has not downloaded its model list on this computer, so this setup uses the list that codex came with. Start Codex once, then connect again to list newer models.";
+pub(crate) const BUNDLED_WARNING: &str = "Codex has not downloaded its model list on this computer, so this setup uses the list that codex came with. To list newer models, disconnect, start Codex once, then connect again.";
 
 /// A catalog, and where it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]

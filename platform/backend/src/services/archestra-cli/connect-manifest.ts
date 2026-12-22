@@ -57,11 +57,14 @@ export async function buildConnectManifest(params: {
   // for an app's plan would fail at each try; for it the app is one of the
   // Connect page, as before the plan.
   const version = params.callerVersion ?? programVersion;
+  const forPlatform = (id: InstallerClientId) => {
+    const platforms = CONNECT_APP_PLAN_PLATFORMS[id];
+    return platforms === undefined || platforms.includes(params.platform);
+  };
   const runsPlan = (id: InstallerClientId) => {
     const minimum = CONNECT_APP_MIN_PROGRAM_VERSION[id];
-    const platforms = CONNECT_APP_PLAN_PLATFORMS[id];
     return (
-      (platforms === undefined || platforms.includes(params.platform)) &&
+      forPlatform(id) &&
       (minimum === undefined ||
         version === null ||
         programVersionAtLeast(version, minimum))
@@ -88,7 +91,11 @@ export async function buildConnectManifest(params: {
       enabled: shown === null || shown.includes(id),
       hasPlan: Boolean(CONNECT_PLAN_BUILDERS[id]) && runsPlan(id),
       revision: CONNECTION_SETUP_REVISION[id],
-      minProgramVersion: CONNECT_APP_MIN_PROGRAM_VERSION[id] ?? null,
+      // None where the plan is not for this system: an update of the
+      // program would not bring the app's setup.
+      minProgramVersion: forPlatform(id)
+        ? (CONNECT_APP_MIN_PROGRAM_VERSION[id] ?? null)
+        : null,
       command: CONNECT_APP_COMMAND[id],
       detect: CONNECT_APP_DETECT[id].filter(
         (probe) =>
@@ -133,10 +140,12 @@ export async function buildConnectContextFile(
 /**
  * The apps this deployment sets up with `archestra connect` from a page at
  * `origin`: it has the app's plan, serves a program at least as new as the
- * deployment and the plan need, and the program accepts the address. An
- * app whose plan is for some systems only is left out: the documents are
- * the same for every system. The setup documents give the program's
- * commands for these apps, and today's text for the others.
+ * deployment and the plan need, and the program accepts the address. The
+ * disconnect document gives the program's command for these apps, for the
+ * case that the program lists the app's setup, and today's text beside it.
+ * An app whose plan is for some systems only is one of them: the document
+ * is the same for every system, and the program lists a setup only where
+ * it made one.
  */
 export async function programConnectApps(
   origin: string,
@@ -145,9 +154,7 @@ export async function programConnectApps(
   const programVersion = await servedProgramService.getVersion();
   return new Set(
     INSTALLER_CLIENT_IDS.filter((id) => {
-      const hasPlan =
-        Boolean(CONNECT_PLAN_BUILDERS[id]) &&
-        CONNECT_APP_PLAN_PLATFORMS[id] === undefined;
+      const hasPlan = Boolean(CONNECT_PLAN_BUILDERS[id]);
       const appMinimum = CONNECT_APP_MIN_PROGRAM_VERSION[id];
       return [CONNECT_MIN_PROGRAM_VERSION, appMinimum].every(
         (minProgramVersion) =>

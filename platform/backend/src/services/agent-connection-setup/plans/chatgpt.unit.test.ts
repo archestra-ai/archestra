@@ -280,6 +280,12 @@ describe("buildChatGptPlan", () => {
     expect(ending.launch).toBeNull();
     expect(ending.notes).toEqual([
       "Restart ChatGPT, then start a new local Work or Codex conversation.",
+      // Codex downloads no model list of its own beside the catalog.
+      "The model list is the one of today. To list a model that comes later, disconnect ChatGPT, start it once, then connect again.",
+    ]);
+    // No catalog without the LLM proxy, so nothing to say of the list.
+    expect(plan(context({ proxy: null })).ending.notes).toEqual([
+      "Restart ChatGPT, then start a new local Work or Codex conversation.",
     ]);
   });
 

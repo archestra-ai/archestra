@@ -220,7 +220,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let whole = args.all || args.again || args.login;
     let ids: Vec<String> = match &app {
         Some(id) => vec![named(id, &manifest, &rows, &remote, env)?.app.id.clone()],
-        None if args.login => match every_connectable(&rows, &deployment) {
+        None if args.login => match every_connectable(&rows, &deployment, env) {
             Ok(ids) => ids,
             // No app to connect: the computer still signs in. The MCP
             // bridge and the uploads need only the sign-in.
@@ -243,7 +243,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         // whose apps the switch put back): the run ends well, and the MCP
         // bridge links itself as at the end of any connect, with no line:
         // the last paragraph (the notification of the tray icon) is said.
-        None if args.all => match every_unconnected(&rows, &deployment, terminal) {
+        None if args.all => match every_unconnected(&rows, &deployment, env, terminal) {
             Some(ids) => ids,
             None => {
                 if runs_installed_program(&home) {
@@ -264,7 +264,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         None => match choose(&rows, args.yes, terminal)? {
             Some(chosen) => {
                 let chosen: Vec<String> = chosen.iter().map(|row| row.app.id.clone()).collect();
-                let ids = one_of_shared_settings(chosen.clone(), &rows);
+                let ids = one_of_shared_settings(chosen.clone(), &rows, env);
                 // Both of two clients that share their settings were
                 // chosen: the run says which one it leaves, and how to
                 // choose that one instead.
@@ -272,7 +272,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     .iter()
                     .filter(|row| chosen.contains(&row.app.id) && !ids.contains(&row.app.id))
                 {
-                    if let Some(other) = apps::shares_settings_with(&left.app.id) {
+                    if let Some(other) = apps::shares_settings_with(&left.app.id, env) {
                         terminal.say(&format!(
                             "{} and {} use the same settings, so this run leaves {} out. Run `archestra connect {}` to set it up in place of {}.",
                             left.app.label, other.label, left.app.label, left.app.id, other.label
@@ -926,6 +926,7 @@ fn is_connected(home: &Path, remote: &Remote, manifest: &Manifest) -> bool {
 fn every_unconnected(
     rows: &[Row<'_>],
     deployment: &str,
+    env: &Environment,
     terminal: &mut dyn Terminal,
 ) -> Option<Vec<String>> {
     let ids: Vec<String> = rows
@@ -943,7 +944,7 @@ fn every_unconnected(
         })
         .map(|row| row.app.id.clone())
         .collect();
-    let ids = one_of_shared_settings(ids, rows);
+    let ids = one_of_shared_settings(ids, rows, env);
     if ids.is_empty() {
         // A paragraph of its own: the tray icon shows the last one, and the
         // line of the search before it is no part of it.
@@ -977,23 +978,33 @@ fn every_unconnected(
 
 /// Of two clients whose setups change the same settings
 /// ([`apps::shares_settings_with`]: Codex and ChatGPT), a run for several
-/// clients connects one: the one that is set up already, else the first of
-/// the list. Only a connect of a client by its name replaces the setup of
-/// the other.
-fn one_of_shared_settings(ids: Vec<String>, rows: &[Row<'_>]) -> Vec<String> {
-    let set_up = |id: &str| {
+/// clients connects one: the one that is set up on this computer, else the
+/// one that the deployment keeps for a client the person turned off, else
+/// the first of the list. Only a connect of a client by its name replaces
+/// the setup of the other.
+fn one_of_shared_settings(ids: Vec<String>, rows: &[Row<'_>], env: &Environment) -> Vec<String> {
+    let kept = |id: &str| {
         rows.iter()
-            .any(|row| row.app.id == id && (row.receipt.is_some() || row.legacy.is_some()))
+            .any(|row| row.app.id == id && row.status == Status::Remembered)
     };
     let place = |id: &str| ids.iter().position(|listed| listed == id);
     ids.iter()
         .filter(|id| {
-            let Some(other) = apps::shares_settings_with(id) else {
+            let Some(other) = apps::shares_settings_with(id, env) else {
                 return true;
             };
-            set_up(id)
-                || (!set_up(other.id)
-                    && place(other.id).is_none_or(|first| Some(first) > place(id)))
+            // The setups on the computer, also of a client that the
+            // deployment no longer shows.
+            if apps::shared_settings_in_use(other.id, env).is_some() {
+                return true;
+            }
+            if apps::shared_settings_in_use(id, env).is_some() {
+                return false;
+            }
+            if kept(id) != kept(other.id) {
+                return kept(id);
+            }
+            place(other.id).is_none_or(|first| Some(first) > place(id))
         })
         .cloned()
         .collect()
@@ -1001,13 +1012,17 @@ fn one_of_shared_settings(ids: Vec<String>, rows: &[Row<'_>]) -> Vec<String> {
 
 /// The clients of `archestra login`: every client on this computer that the
 /// deployment can set up, connected or not.
-fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, Stop> {
+fn every_connectable(
+    rows: &[Row<'_>],
+    deployment: &str,
+    env: &Environment,
+) -> Result<Vec<String>, Stop> {
     let ids: Vec<String> = rows
         .iter()
         .filter(|row| row.status.can_connect())
         .map(|row| row.app.id.clone())
         .collect();
-    let ids = one_of_shared_settings(ids, rows);
+    let ids = one_of_shared_settings(ids, rows, env);
     if ids.is_empty() {
         let mut text = format!(
             "archestra found no app on this computer that it can connect to {deployment}. Install Claude Code, then run `archestra login` again."
@@ -1673,7 +1688,11 @@ fn scan<'m>(
                         .as_ref()
                         .is_none_or(|receipt| receipt.setup_id != record.setup_id)
                 });
-            let status = if !app.is_found(env, runner) {
+            // An app of the desktop is the app itself, not a folder of data
+            // that a removed app left.
+            let found = app.is_found(env, runner)
+                && apps::find(&app.id).is_none_or(|known| known.installed(env, runner));
+            let status = if !found {
                 if receipt.is_some() {
                     Status::AppRemoved
                 } else {
@@ -2231,16 +2250,23 @@ fn apply(
             .unwrap_or_default(),
     };
     // With the plan and the lock in hand, and nothing changed yet.
-    if let Err(reason) = moving::make_room(id, &row.app.label, engine, context) {
-        drop(session);
-        report_failed(&home, remote.base_url(), id, &plan.revoke_token, runtime);
-        return Ended::Failed(reason);
-    }
-    match session.connect(&plan, &request) {
+    let room = match moving::make_room(id, &row.app.label, engine) {
+        Ok(room) => room,
+        Err(reason) => {
+            drop(session);
+            report_failed(&home, remote.base_url(), id, &plan.revoke_token, runtime);
+            return Ended::Failed(reason);
+        }
+    };
+    let connected = session.connect(&plan, &request);
+    // Before the session ends: it takes the folder of the locks away.
+    drop(room);
+    match connected {
         Ok(outcome) => {
             drop(session);
             reporter.applied(&outcome.receipt);
             revoke_replaced(&home, row, &outcome);
+            moving::forget_the_other(id, engine, context);
             // A setup that the context kept for the app, and that this one
             // took the place of: revoked, and forgotten.
             if let Some(context) = context {

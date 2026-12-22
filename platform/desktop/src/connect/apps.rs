@@ -251,22 +251,51 @@ pub fn find(id: &str) -> Option<&'static App> {
 /// model provider, the gateway, the marketplace). Two setups there would
 /// each undo the other's keys, so one of the two is set up at a time: a
 /// connect of one takes the place of the other's setup, and nothing
-/// connects the second on its own.
-pub fn shares_settings_with(id: &str) -> Option<&'static App> {
-    match id {
+/// connects the second on its own. `None` too where the two read other
+/// folders: a `CODEX_HOME` of the shell is Codex's, and never ChatGPT's.
+pub fn shares_settings_with(id: &str, env: &Environment) -> Option<&'static App> {
+    let other = match id {
         "codex" => find("chatgpt"),
         "chatgpt" => find("codex"),
         _ => None,
+    }?;
+    (settings_folder(id, env) == settings_folder(other.id, env)).then_some(other)
+}
+
+/// Codex's folder as app `id` reads it. The system starts an app of the
+/// desktop, not a shell: it reads Codex's own folder in the home folder,
+/// whatever the `CODEX_HOME` of the shell that runs this program.
+pub fn settings_folder(id: &str, env: &Environment) -> PathBuf {
+    match find(id) {
+        Some(app) if app.desktop.is_some() => env.home().join(".codex"),
+        _ => env.resolve(super::paths::Base::CodexHome),
     }
 }
 
 /// Whether a setup of the app that shares the settings of `id` is on this
-/// computer: a receipt, or a setup from before receipts.
+/// computer, in the folder that the setup of `id` changes: a receipt, or a
+/// setup from before receipts. A receipt that cannot be read counts.
 pub fn shared_settings_in_use(id: &str, env: &Environment) -> Option<&'static App> {
-    shares_settings_with(id).filter(|other| {
-        !matches!(super::receipt::load(env.home(), other.id), Ok(None))
-            || super::legacy::find(other.id, env).is_some()
-    })
+    let other = match id {
+        "codex" => find("chatgpt"),
+        "chatgpt" => find("codex"),
+        _ => None,
+    }?;
+    let theirs = match super::receipt::load(env.home(), other.id) {
+        Ok(Some(receipt)) => receipt
+            .paths
+            .get(super::paths::Base::CodexHome)
+            .map_or_else(
+                || settings_folder(other.id, env),
+                std::path::Path::to_path_buf,
+            ),
+        Ok(None) => {
+            super::legacy::find(other.id, env)?;
+            settings_folder(other.id, env)
+        }
+        Err(_) => settings_folder(other.id, env),
+    };
+    (theirs == settings_folder(id, env)).then_some(other)
 }
 
 /// The version of app `id` on this computer, from `<command> --version`:
@@ -649,20 +678,30 @@ mod tests {
 
     #[test]
     fn codex_and_chatgpt_share_their_settings_and_no_other_app_does() {
+        let home = tempfile::tempdir().expect("temp home");
+        let env = Environment::new(home.path().to_path_buf());
         assert_eq!(
-            shares_settings_with("codex").map(|app| app.id),
+            shares_settings_with("codex", &env).map(|app| app.id),
             Some("chatgpt")
         );
         assert_eq!(
-            shares_settings_with("chatgpt").map(|app| app.id),
+            shares_settings_with("chatgpt", &env).map(|app| app.id),
             Some("codex")
         );
         for app in APPS
             .iter()
             .filter(|app| !["codex", "chatgpt"].contains(&app.id))
         {
-            assert!(shares_settings_with(app.id).is_none(), "{}", app.id);
+            assert!(shares_settings_with(app.id, &env).is_none(), "{}", app.id);
         }
+        // A `CODEX_HOME` of the shell is Codex's own: the ChatGPT app never
+        // has it, so the two read other folders and share nothing.
+        let env = env.with("CODEX_HOME", home.path().join("work"));
+        assert_eq!(settings_folder("chatgpt", &env), home.path().join(".codex"));
+        assert_eq!(settings_folder("codex", &env), home.path().join("work"));
+        assert!(shares_settings_with("codex", &env).is_none());
+        assert!(shares_settings_with("chatgpt", &env).is_none());
+        assert!(shared_settings_in_use("chatgpt", &env).is_none());
     }
 
     #[test]

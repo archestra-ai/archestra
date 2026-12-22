@@ -462,6 +462,7 @@ impl AppSession<'_, '_> {
     fn env_of_the_app(&self) -> Environment {
         let env = self.engine.env.clone();
         match super::apps::find(&self.app.client_id) {
+            // The same folder as [`super::apps::settings_folder`].
             Some(app) if app.desktop.is_some() => env.without(CODEX_HOME),
             _ => env,
         }

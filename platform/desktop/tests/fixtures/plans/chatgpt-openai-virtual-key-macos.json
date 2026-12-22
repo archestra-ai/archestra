@@ -159,7 +159,8 @@
     "signIn": null,
     "launch": null,
     "notes": [
-      "Restart ChatGPT, then start a new local Work or Codex conversation."
+      "Restart ChatGPT, then start a new local Work or Codex conversation.",
+      "The model list is the one of today. To list a model that comes later, disconnect ChatGPT, start it once, then connect again."
     ]
   },
   "revokeToken": "archestra_cst_fixture_revoke_token"

@@ -172,6 +172,14 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
         .apps.filter((app: { hasPlan: boolean }) => app.hasPlan)
         .map((app: { id: string }) => app.id),
     ).toEqual(["claude-code", "codex"]);
+    // An older program is not told to update for it: no update brings it.
+    const older = await ctx.app.inject({
+      url: "/api/archestra-cli/connect-manifest?platform=windows",
+      headers: { "user-agent": "archestra/0.5.12" },
+    });
+    expect(
+      older.json().apps.find((app: { id: string }) => app.id === "chatgpt"),
+    ).toMatchObject({ hasPlan: false, minProgramVersion: null });
   });
 
   test("lists the Macs it serves the app for: none for a release from before the app", async () => {

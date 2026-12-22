@@ -96,7 +96,7 @@ export function buildChatGptPlan(input: ConnectPlanInput): ConnectPlan {
           }
         : null,
     launch: null,
-    notes: [RESTART_NOTE],
+    notes: ctx.proxy ? [RESTART_NOTE, MODEL_LIST_NOTE] : [RESTART_NOTE],
   });
   return {
     ...input.plan,
@@ -167,6 +167,13 @@ const MARKETPLACE_LINES = new Set(["Skills", "Plugins", "Skills, plugins"]);
 /** The app reads Codex's settings when it starts a local conversation. */
 const RESTART_NOTE =
   "Restart ChatGPT, then start a new local Work or Codex conversation.";
+
+/**
+ * With the model catalog in place, Codex downloads no model list of its
+ * own: the catalog is the list of the connect.
+ */
+const MODEL_LIST_NOTE =
+  "The model list is the one of today. To list a model that comes later, disconnect ChatGPT, start it once, then connect again.";
 
 /** Codex's settings, which the desktop app reads too. */
 const CONFIG: ConnectPathRef = { base: "codexHome", rel: "config.toml" };

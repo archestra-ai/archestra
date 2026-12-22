@@ -2408,11 +2408,23 @@ mod operations_of_a_deployment;
 #[path = "connect_parts.rs"]
 mod parts_of_an_app;
 
+/// Puts a stand-in for the ChatGPT app on the test computer: the program
+/// counts the app itself, not a folder of data that a removed app left.
+#[cfg(target_os = "macos")]
+fn with_chatgpt_app(computer: &Computer) {
+    std::fs::create_dir_all(
+        computer
+            .home()
+            .join("Applications/ChatGPT.app/Contents/MacOS"),
+    )
+    .expect("the ChatGPT app");
+}
+
 /// Codex and the ChatGPT app read one `config.toml`, so one of the two is
 /// set up at a time. A run for every client leaves ChatGPT out while Codex
 /// is set up; a connect of ChatGPT by its name takes Codex's setup off
 /// first, for good; and the disconnect leaves the home folder as it was.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 #[test]
 fn a_connect_of_chatgpt_takes_the_place_of_the_setup_of_codex() {
     let mock = MockDeployment::start();
@@ -2432,6 +2444,7 @@ fn a_connect_of_chatgpt_takes_the_place_of_the_setup_of_codex() {
     );
     mock.set_plan("codex", plan_json("codex-all-macos.json", &mock.base_url));
     mock.set_plan("chatgpt", chatgpt);
+    with_chatgpt_app(&computer);
     let before = computer.tree();
     let world = World {
         mock,
@@ -2496,10 +2509,12 @@ fn a_connect_of_chatgpt_takes_the_place_of_the_setup_of_codex() {
 /// ChatGPT is found by its app, and its setup runs Codex. With no Codex on
 /// the computer, a run for every client leaves ChatGPT out, and a connect
 /// by its name says what is missing. Nothing changes.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 #[test]
 fn chatgpt_with_no_codex_to_run_is_left_out_and_refused_by_name() {
-    let world = World::new();
+    let mut world = World::new();
+    with_chatgpt_app(&world.computer);
+    world.before = world.computer.tree();
     let mut offered = manifest();
     offered["apps"] = json!([app(
         "chatgpt",
@@ -2553,7 +2568,7 @@ fn chatgpt_with_no_codex_to_run_is_left_out_and_refused_by_name() {
 /// when the client that shares its settings connects: one of Codex and
 /// ChatGPT is set up or kept, never both, so a later connect of the first
 /// takes the place of the second and leaves one setup.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 #[test]
 fn a_kept_setup_of_codex_ends_when_chatgpt_connects() {
     let mock = MockDeployment::start();
@@ -2574,6 +2589,7 @@ fn a_kept_setup_of_codex_ends_when_chatgpt_connects() {
     );
     mock.set_plan("codex", plan_json("codex-all-macos.json", &mock.base_url));
     mock.set_plan("chatgpt", chatgpt);
+    with_chatgpt_app(&computer);
     let before = computer.tree();
     let world = World {
         mock,
@@ -2615,6 +2631,32 @@ fn a_kept_setup_of_codex_ends_when_chatgpt_connects() {
     assert_eq!(world.disconnect(off, &mut person), Exit::Done);
     assert!(!has("codex") && kept("codex"), "{}", person.text());
 
+    // Another run holds the lock of Codex (its first connect, say): a
+    // connect of ChatGPT beside it would set both up, so it is refused.
+    // What is kept for Codex stays: only a connect that went well ends it.
+    let lock = home.join(".archestra/connect/locks/codex.lock");
+    std::fs::create_dir_all(&lock).expect("the lock of another run");
+    let mut person = Person::away();
+    let refused = world.connect(
+        world.args(ConnectArgs {
+            yes: true,
+            no_sign_in: true,
+            ..named("chatgpt")
+        }),
+        &mut person,
+        &Machine::default(),
+    );
+    assert_eq!(refused, Exit::Failed, "{}", person.text());
+    let said = format!("{}\n{}", person.text(), person.warned.join("\n"));
+    assert!(
+        said.contains(
+            "Codex uses the same settings as ChatGPT, and another run changes its setup now."
+        ),
+        "{said}"
+    );
+    assert!(!has("chatgpt") && kept("codex"));
+    std::fs::remove_dir_all(&lock).expect("the other run ended");
+
     connect("chatgpt");
     assert!(has("chatgpt") && !has("codex"));
     assert!(!kept("codex"), "what was kept for Codex ended");
@@ -2622,4 +2664,25 @@ fn a_kept_setup_of_codex_ends_when_chatgpt_connects() {
     connect("codex");
     assert!(has("codex") && !has("chatgpt"));
     assert!(!kept("chatgpt"));
+
+    // The person turns Codex off, and a run for every client comes: the
+    // client that the deployment keeps is the one of the two it connects.
+    let mut person = Person::away();
+    let off = DisconnectArgs {
+        app: Some("codex".to_owned()),
+        yes: true,
+        ..DisconnectArgs::default()
+    };
+    assert_eq!(world.disconnect(off, &mut person), Exit::Done);
+    assert!(kept("codex"));
+    let mut person = Person::away();
+    let all = world.args(ConnectArgs {
+        all: true,
+        yes: true,
+        no_sign_in: true,
+        ..ConnectArgs::default()
+    });
+    let exit = world.connect(all, &mut person, &Machine::default());
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(has("codex") && !has("chatgpt"), "{}", person.text());
 }

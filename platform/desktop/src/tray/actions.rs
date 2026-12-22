@@ -1150,7 +1150,7 @@ pub fn waiting_apps(
         .iter()
         .copied()
         .filter(|id| {
-            apps::shares_settings_with(id).is_none_or(|other| {
+            apps::shares_settings_with(id, env).is_none_or(|other| {
                 let place = |id: &str| waiting.iter().position(|listed| *listed == id);
                 place(other.id).is_none_or(|first| Some(first) > place(id))
             })
@@ -1169,7 +1169,7 @@ fn other_holds_the_settings(
     env: &Environment,
 ) -> bool {
     apps::shared_settings_in_use(app.id, env).is_some()
-        || apps::shares_settings_with(app.id)
+        || apps::shares_settings_with(app.id, env)
             .is_some_and(|other| remembered::load(home, context, other.id).is_some())
 }
 

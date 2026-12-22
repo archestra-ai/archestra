@@ -117,12 +117,28 @@ export const SubmitProposalArgsSchema: z.ZodType<Wire.SubmitProposalArgs> =
     references: z
       .array(z.strictObject(NocturneSkillReferenceSchema.shape))
       .optional(),
-    /** Only for a setup: the other files of the same repo it edits at once. */
+    /** The other files of the same repo it edits at once. */
     additional_files: z
       .array(
         z.strictObject({
           target: TargetRefSchema,
           edits: z.array(z.strictObject(NocturneProposalEditSchema.shape)),
+        }),
+      )
+      .optional(),
+    /** Why each passage the edits take out may go. */
+    removals: z
+      .array(
+        z.strictObject({
+          text: z.string(),
+          because: z.discriminatedUnion("kind", [
+            z.strictObject({ kind: z.literal("dead"), names: z.string() }),
+            z.strictObject({
+              kind: z.literal("stated"),
+              file: z.string(),
+              quote: z.string(),
+            }),
+          ]),
         }),
       )
       .optional(),

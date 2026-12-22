@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::ipc::{
     CuratorInput, CuratorOutput, EVIDENCE_ROOT, InsightBrief, JsonObject, MergedProposal,
-    RunProposal,
+    PendingProposal, RunProposal,
 };
 use crate::relay::{HostLink, RelayClient, StopReason, lock};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, InsightSummary, build_tools};
@@ -84,6 +84,8 @@ struct Brief<'a> {
     merged_proposals: &'a [MergedProposal],
     #[serde(skip_serializing_if = "<[RunProposal]>::is_empty")]
     run_proposals: &'a [RunProposal],
+    #[serde(skip_serializing_if = "<[PendingProposal]>::is_empty")]
+    pending_proposals: &'a [PendingProposal],
     /// Left out when there is none: every repository scope's brief.
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     repo_skill_names: &'a [String],
@@ -247,6 +249,7 @@ fn prepare(input: &CuratorInput) -> Result<Prepared, CuratorError> {
         dismissed_insight_keys: &input.dismissed_insight_keys,
         merged_proposals: &input.merged_proposals,
         run_proposals: &input.run_proposals,
+        pending_proposals: &input.pending_proposals,
         repo_skill_names: &input.repo_skill_names,
         steering: Steering::of(
             input.org_instructions.as_deref(),

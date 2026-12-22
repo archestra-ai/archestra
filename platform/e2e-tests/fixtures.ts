@@ -14,6 +14,7 @@ import {
   UI_BASE_URL,
 } from "./consts";
 import { skipWithoutDependencies } from "./dependencies";
+import { keepOldPages } from "./old-pages";
 
 /** Type for user-specific navigation function */
 type GoToPageFn = (path?: string) => Promise<void>;
@@ -78,10 +79,10 @@ async function dismissOnboarding(page: Page): Promise<void> {
  * pages too, so the redesigned ones under /next don't replace them.
  */
 async function applyPreferences(context: BrowserContext): Promise<void> {
+  await keepOldPages(context);
   await context.addInitScript(() => {
     try {
       window.localStorage.setItem("archestra-mcp-registry-view", "cards");
-      window.localStorage.setItem("archestra-old-pages", "1");
     } catch {
       // Storage can be unavailable (opaque origins); the page then shows the
       // default view and the spec fails loudly where it looks for a card.

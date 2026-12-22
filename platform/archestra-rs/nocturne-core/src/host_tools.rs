@@ -15,8 +15,9 @@ use crate::later_edit::{self, BlameCheck, CommitId, RangeBlame};
 use crate::partition::InsightId;
 use crate::sink::{
     self, Base, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, Grounding,
-    HandoffBrief, IntentKey, LedgerTarget, OwnerId, ProposalDraft, RepoPath, Resolved,
-    ResolvedScope, Routed, SinkLedger, SkillReference, TargetRef,
+    GroundingKind, HandoffBrief, IntentKey, LedgerTarget, OwnerId, ProposalDraft, Removal,
+    RemovalReason, RepoPath, Resolved, ResolvedScope, Routed, SinkLedger, SkillReference,
+    TargetRef,
 };
 use crate::{Audience, CanonicalRepo};
 
@@ -127,9 +128,13 @@ pub struct SubmitProposalArgs {
     /// Only for a new skill; the host caps each file like the entry point.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<SkillReference>,
-    /// Only for a repository setup: more files of the repository, changed together.
+    /// Only for a repository: a setup's other files, or the guidance files a rule or a skill
+    /// change takes text out of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub additional_files: Vec<AgentFileEdits>,
+    /// Why the text the edits take out may go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removals: Vec<Removal>,
     /// Required for a handoff, absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff: Option<HandoffBrief>,
@@ -617,8 +622,20 @@ impl Tools<'_> {
         for file in &args.additional_files {
             targets.push(self.place(&file.target, &args.citations)?);
         }
-        // A resumed run may reach a submission before it names the targets again.
-        self.freeze(&targets)?;
+        // A resumed run may reach a submission before it names the targets again. What a removal
+        // says stands elsewhere is read there.
+        let stated = args.removals.iter().filter_map(|r| match &r.because {
+            RemovalReason::Stated { file, .. } => {
+                let checkout = self.request.scope.checkout.as_ref()?;
+                Some(TargetRef::RepoFile {
+                    repo: checkout.index.checkout.repo.clone(),
+                    rel_path: file.clone(),
+                })
+            }
+            RemovalReason::Dead { .. } => None,
+        });
+        let read: Vec<TargetRef> = targets.iter().cloned().chain(stated).collect();
+        self.freeze(&read)?;
         let primary = self.last_resolve(&targets[0])?.ok_or_else(|| {
             Refusal::new("not_resolved", "call resolve_target for this target first")
         })?;
@@ -651,13 +668,14 @@ impl Tools<'_> {
                     edits: file.edits.iter().map(Edit::from).collect(),
                 })
                 .collect(),
+            removals: args.removals.clone(),
             handoff: args.handoff.clone(),
             citations: args.citations.clone(),
             grounding: args.grounding.clone(),
             insight_ids: args.insight_ids.clone(),
             rationale: args.rationale.clone(),
         };
-        let context = self.context(&self.search(&draft.grounding)?);
+        let context = self.context(&self.search(&draft)?);
 
         let before = self.ledger();
         let mut after = before.clone();
@@ -774,7 +792,9 @@ impl Tools<'_> {
     /// file that states facts has it, documented when a README, doc, skill or rule file has it
     /// (D41). A repository that could not be searched refuses the draft: a value not known
     /// absent could pass as new.
-    fn search(&self, grounding: &[Grounding]) -> Result<Searched, Stop> {
+    ///
+    /// What a removal says is gone is looked up outside prose, which only claims it exists.
+    fn search(&self, draft: &ProposalDraft) -> Result<Searched, Stop> {
         let mut searched = Searched::default();
         let Some(PinnedCheckout { index, .. }) = &self.request.scope.checkout else {
             return Ok(searched);
@@ -796,7 +816,7 @@ impl Tools<'_> {
                 json(&value)
             ))),
         };
-        let lookups = checkout::lookups(grounding);
+        let lookups = checkout::lookups(&draft.grounding);
         let not_facts: Vec<String> = index
             .not_facts
             .iter()
@@ -833,6 +853,43 @@ impl Tools<'_> {
                 }
             }
             facts = open;
+        }
+        let dead: Vec<Grounding> = draft
+            .removals
+            .iter()
+            .filter_map(|r| match &r.because {
+                RemovalReason::Dead { names } => Some(Grounding {
+                    kind: GroundingKind::Command,
+                    value: names.clone(),
+                }),
+                RemovalReason::Stated { .. } => None,
+            })
+            .collect();
+        let dead = checkout::lookups(&dead);
+        let code = [
+            ":(exclude,icase,glob)**/*.md",
+            ":(exclude,icase,glob)**/*.mdx",
+        ];
+        let calls = dead
+            .iter()
+            .map(|l| grep(&l.pattern, code.map(str::to_owned).to_vec()));
+        for (run, lookup) in self.git(calls.collect())?.into_iter().zip(&dead) {
+            if found(run, &lookup.value)? {
+                searched.mentioned.insert(lookup.value.clone());
+            }
+        }
+        // A path git ignores is there once something is built.
+        let ignored = dead.iter().map(|l| GitCall {
+            args: ["check-ignore", "-q", "--no-index", "--", &l.value]
+                .map(str::to_owned)
+                .to_vec(),
+            timeout_ms: 20_000,
+            max_bytes: 1 << 20,
+        });
+        for (run, lookup) in self.git(ignored.collect())?.into_iter().zip(&dead) {
+            if found(run, &lookup.value)? {
+                searched.mentioned.insert(lookup.value.clone());
+            }
         }
         Ok(searched)
     }
@@ -932,6 +989,7 @@ impl Tools<'_> {
             context
                 .documented
                 .extend(searched.documented.iter().cloned());
+            context.mentioned.extend(searched.mentioned.iter().cloned());
             context
                 .frozen
                 .extend(self.request.facts.bases.iter().filter_map(|base| {
@@ -1017,11 +1075,13 @@ pub fn blame_call(commit: &str, path: &RepoPath, range: &LineRange) -> GitCall {
     }
 }
 
-/// The grounding values of a draft the repository has.
+/// The grounding values of a draft the repository has, and what its removals call dead that it
+/// still mentions.
 #[derive(Default)]
 struct Searched {
     facts: BTreeSet<String>,
     documented: BTreeSet<String>,
+    mentioned: BTreeSet<String>,
 }
 
 /// A scope's own ledger: the one its last accepted submission left.

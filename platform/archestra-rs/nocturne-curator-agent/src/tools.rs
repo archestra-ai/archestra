@@ -1016,7 +1016,7 @@ impl Tool for ResolveTargetTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "resolve_target",
-            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (text and size are null for a personal file whose text is not known, as is growth for a rule file or skill: only appends fit there), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; deleting stale lines on the same topic in the same change frees room, never deleting unrelated guidance). A null remaining_budget_tokens is no limit, on growth either: a file no agent loads, such as a script or a config. For repo_handoff or personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
+            "Resolve where a change for the cited evidence would land. For a file: the destination, its current text and hash, base_tokens (text and size are null for a personal file whose text is not known, as is growth for a rule file or skill: only appends fit there), remaining_budget_tokens (estimated tokens, about 4 characters each, you may insert or rewrite; deletions cost 0) and remaining_growth_tokens (how many tokens the file may grow by, net; deletions in the same change free room, and so does text taken out of other files, see removals). A null remaining_budget_tokens is no limit, on growth either: a file no agent loads, such as a script or a config. For repo_handoff or personal_handoff: the scope. Or an abstain reason. Call it before submit_proposal for every target, each additional file included.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1060,7 +1060,7 @@ impl Tool for SubmitProposalTool {
     fn definition(&self) -> ToolDefinition {
         definition(
             "submit_proposal",
-            "Submit one proposal for a resolved target: one coherent topic per call, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files.",
+            "Submit one proposal for a resolved target: one coherent topic per call, its other files in additional_files, and a handoff once per distinct problem and owner. The host validates it and answers accepted or rejected with a reason. A handoff has no edits and a handoff brief; a repository setup may change several files at once with additional_files, and a repository rule or skill change may take text out of other rule and skill files to pay for its own.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1083,7 +1083,7 @@ impl Tool for SubmitProposalTool {
                     },
                     "additional_files": {
                         "type": ["array", "null"],
-                        "description": "Only for a repository setup: more repo_file targets of the same repository, each resolved first, changed in the same pull request.",
+                        "description": "Only for a repository, each resolved first and changed in the same pull request. For a setup: more repo_file targets. For a rule, skill_edit or new_skill: rule and skill files that only get smaller, their passages in removals.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1091,6 +1091,22 @@ impl Tool for SubmitProposalTool {
                                 "edits": edits_schema()
                             },
                             "required": ["target", "edits"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "removals": {
+                        "type": ["array", "null"],
+                        "description": "Why each passage the edits take out may go; it pays for growth elsewhere. because dead: names is the path or command of the passage the repository no longer has. because stated: file has quote, verbatim, once the change is applied (a duplicate, or where the text moves to); the passage pays for no more than the quote is long. Leave the fields of the other reason out, empty or null.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string", "description": "The passage, verbatim, from the one edited file that has it."},
+                                "because": {"type": "string", "enum": ["dead", "stated"]},
+                                "names": {"type": ["string", "null"]},
+                                "file": {"type": ["string", "null"]},
+                                "quote": {"type": ["string", "null"]}
+                            },
+                            "required": ["text", "because"],
                             "additionalProperties": false
                         }
                     },
@@ -1200,7 +1216,7 @@ fn skipped_items_schema() -> Value {
                 "category": {
                     "type": "string",
                     "enum": SkipReason::ALL,
-                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
+                    "description": "already_covered: the setup already states it and no failure came after it landed; failures after it mean it did not work, so fix that instead. no_matching_sink: a real pattern no kind can carry, such as a recurring chore awaiting a scheduled task; actionable friction is a handoff, not this. not_actionable: no concrete, grounded action at all. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight. pending_stands: its entry of pending_proposals is still the right change. withdraw_pending: that proposal no longer helps; it is hidden from people."
                 },
                 "detail": {"type": "string"}
             },

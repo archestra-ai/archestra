@@ -18,6 +18,7 @@ import {
   WIREMOCK_BASE_URL,
 } from "../consts";
 import { skipWithoutDependencies } from "../dependencies";
+import { keepOldPages } from "../old-pages";
 
 export {
   LLM_MODELS_ROUTE,
@@ -1095,6 +1096,11 @@ const deleteConnector = async (
 export * from "@playwright/test";
 export const test = base.extend<TestFixtures>({
   skipWithoutDependencies: [skipWithoutDependencies, { auto: true }],
+  // Specs here drive the old pages too, like those on `fixtures.ts`.
+  context: async ({ context }, use) => {
+    await keepOldPages(context);
+    await use(context);
+  },
   makeApiRequest: async ({}, use) => {
     await use(makeApiRequest);
   },

@@ -114,6 +114,9 @@ export const nocturneCore = {
     parsed<Record<string, Wire.CuratorRunProposal[]>>(
       napi.runProposals(JSON.stringify(request)),
     ),
+  /** Which of a scope's insights their open proposals still answer, and which the agent is told. */
+  settlePending: (request: Wire.PendingRequest) =>
+    parsed<Wire.PendingSettled>(napi.settlePending(JSON.stringify(request))),
   /** A rationale as a brief quotes it: one line, cut short. */
   excerpt: napi.excerpt,
   curatorDecisions: (request: Wire.DecisionsRequest) =>

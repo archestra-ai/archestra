@@ -7,6 +7,7 @@
   "nocturne_labels.scope": "deprecated in the cloud, neither read nor written",
   "nocturne_miner_batches": "OpenRouter Batch API mining of an organization; a local run mines with plain calls",
   "nocturne_proposals.organization_id": "one person, no organization",
+  "nocturne_proposals.withdrawn": "a run settles the open proposals of earlier ones; the local Curator is not told of them",
   "nocturne_records.organization_id": "one person, no organization",
   "nocturne_records.entry_id_floor": "the next free ids, kept in nocturne_records.miner_state with the record they follow",
   "nocturne_records.miner_state": "the cloud's coding_sessions.miner_state by piece; local sessions are files, with no table of their own",

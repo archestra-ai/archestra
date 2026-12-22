@@ -1,5 +1,40 @@
-import { describe, expect, it } from "vitest";
-import { isNotKitPage, oldPartsIn } from "./not-kit-marker";
+import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useFeature } from "@/lib/config/config.query";
+import { usePathname } from "@/lib/navigation";
+import { isNotKitPage, NotKitMarker, oldPartsIn } from "./not-kit-marker";
+
+vi.mock("@/lib/navigation");
+vi.mock("@/lib/config/config.query", () => ({ useFeature: vi.fn() }));
+
+describe("NotKitMarker", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.mocked(useFeature).mockReset();
+  });
+
+  it("shows on an old page in the dev server", () => {
+    vi.mocked(usePathname).mockReturnValue("/chat");
+    render(<NotKitMarker />);
+    expect(screen.getByText("Not kit")).toBeInTheDocument();
+  });
+
+  it("stays off built pages, where it would cover their footer actions", () => {
+    vi.stubEnv("DEV", false);
+    vi.mocked(usePathname).mockReturnValue("/chat");
+    vi.mocked(useFeature).mockReturnValue(false);
+    render(<NotKitMarker />);
+    expect(screen.queryByText("Not kit")).not.toBeInTheDocument();
+  });
+
+  it("shows in a build with the feedback overlay on", () => {
+    vi.stubEnv("DEV", false);
+    vi.mocked(usePathname).mockReturnValue("/chat");
+    vi.mocked(useFeature).mockReturnValue(true);
+    render(<NotKitMarker />);
+    expect(screen.getByText("Not kit")).toBeInTheDocument();
+  });
+});
 
 describe("isNotKitPage", () => {
   it("marks every page outside /next", () => {

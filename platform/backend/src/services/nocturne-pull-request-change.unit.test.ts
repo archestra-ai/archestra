@@ -301,13 +301,13 @@ describe("changedFiles", () => {
     ).toHaveLength(2);
   });
 
-  test("refuses a file twice, a file not on the branch, and other files outside a setup change", async () => {
+  test("refuses a file twice and another file that is not on the branch", async () => {
     for (const refused of [
       setup([{ path: "./.claude/settings.json", old: "{}" }]),
       setup([{ path: "scripts/missing.sh", old: "exit 0" }]),
       setup([{ path: "../outside.sh", old: "exit 0" }]),
       {
-        ...setup([{ path: "scripts/check.sh", old: "exit 0" }]),
+        ...setup([{ path: "scripts/missing.sh", old: "" }]),
         changeKind: "rule" as const,
       },
       proposal({ changeKind: "handoff" }),

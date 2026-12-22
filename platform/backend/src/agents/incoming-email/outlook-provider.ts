@@ -207,15 +207,24 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
     // The client state is set when creating the subscription and stored in DB
     if (typeof payload === "object" && payload !== null && "value" in payload) {
       const collection = payload as ChangeNotificationCollection;
-      const notifications = collection.value;
+      const notifications: unknown = collection.value;
       if (Array.isArray(notifications) && notifications.length > 0) {
-        const notification: ChangeNotification = notifications[0];
-
-        if (!notification.clientState) {
-          logger.warn(
-            "[OutlookEmailProvider] Webhook request missing clientState",
-          );
-          return false;
+        // Every notification is processed, so every one must carry the
+        // subscription's client state. Payloads come from unauthenticated
+        // callers, so entries may be any JSON value.
+        const receivedStates: string[] = [];
+        for (const notification of notifications) {
+          const clientState =
+            typeof notification === "object" && notification !== null
+              ? (notification as ChangeNotification).clientState
+              : undefined;
+          if (typeof clientState !== "string" || !clientState) {
+            logger.warn(
+              "[OutlookEmailProvider] Webhook request missing clientState",
+            );
+            return false;
+          }
+          receivedStates.push(clientState);
         }
 
         // Fetch the active subscription from database to get the expected clientState
@@ -230,12 +239,14 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
 
         // Use constant-time comparison to prevent timing attacks
         const expectedBuffer = Buffer.from(activeSubscription.clientState);
-        const receivedBuffer = Buffer.from(notification.clientState);
-
-        if (
-          expectedBuffer.length === receivedBuffer.length &&
-          crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
-        ) {
+        const allMatch = receivedStates.every((clientState) => {
+          const receivedBuffer = Buffer.from(clientState);
+          return (
+            expectedBuffer.length === receivedBuffer.length &&
+            crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
+          );
+        });
+        if (allMatch) {
           return true;
         }
 
@@ -280,8 +291,11 @@ export class OutlookEmailProvider implements AgentIncomingEmailProvider {
     const emails: IncomingEmail[] = [];
     const client = this.getGraphClient();
 
-    for (const notif of notifications as ChangeNotification[]) {
+    for (const notif of notifications as (ChangeNotification | null)[]) {
       // Only process new message notifications
+      if (typeof notif !== "object" || notif === null) {
+        continue;
+      }
       if (notif.changeType !== "created") {
         continue;
       }

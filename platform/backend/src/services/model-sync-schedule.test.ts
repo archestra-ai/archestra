@@ -9,11 +9,13 @@ import db, { schema } from "@/database";
 import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "@/models/llm-provider-api-key-model";
 import ModelModel from "@/models/model";
+import { assertAgentModelSelectionAvailable } from "@/services/agent-runtime/agent-config-validation";
 import { systemKeyManager } from "@/services/system-key-manager";
 import { beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { useMswServer } from "@/test/msw";
 import {
+  syncApiKeyModelsOnMiss,
   syncDueModels,
   syncModelsForVisibleApiKeys,
 } from "./model-sync-schedule";
@@ -542,6 +544,97 @@ describe("scheduled LLM model sync", () => {
 
       expect(syncSystemKeys).toHaveBeenCalledWith(organizationId);
       expect(failures).toEqual([]);
+    });
+  });
+
+  describe("syncApiKeyModelsOnMiss (a picked model the key lacks)", () => {
+    beforeEach(async () => {
+      await markModelsDevFresh();
+    });
+
+    test("syncs the key now, then not again within the cooldown", async ({
+      makeLlmProviderApiKey,
+    }) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const start = new Date();
+      vi.setSystemTime(start);
+      const vllm = serveModels("new-model.test");
+      const apiKey = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "vllm",
+        baseUrl: "http://new-model.test/v1",
+      });
+
+      expect(await syncApiKeyModelsOnMiss(apiKey)).toBe(true);
+      expect(vllm.hits).toBe(1);
+      expect(await linkedModelCount(apiKey.id)).toBe(2);
+
+      // A second wrong pick inside the cooldown does not fetch the provider.
+      expect(await syncApiKeyModelsOnMiss(apiKey)).toBe(false);
+      expect(vllm.hits).toBe(1);
+
+      vi.setSystemTime(new Date(start.getTime() + 5 * TimeInMs.Minute + 1));
+      expect(await syncApiKeyModelsOnMiss(apiKey)).toBe(true);
+      expect(vllm.hits).toBe(2);
+    });
+
+    test("an agent may pick a model its key gained since the last sync", async ({
+      makeUser,
+      makeMember,
+      makeLlmProviderApiKey,
+    }) => {
+      const userId = (await makeUser()).id;
+      await makeMember(userId, organizationId, { role: "admin" });
+      // The key was synced before the provider released `new-model.test-next`;
+      // another key's sync already put the model in the catalog.
+      serveModels("new-model.test", {
+        models: ["new-model.test-small", "new-model.test-next"],
+      });
+      const apiKey = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "vllm",
+        baseUrl: "http://new-model.test/v1",
+        userId,
+      });
+      await linkModels(apiKey.id, "vllm", ["new-model.test-small"]);
+      const otherKey = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "vllm",
+        baseUrl: "http://other.test/v1",
+        userId,
+      });
+      await linkModels(otherKey.id, "vllm", ["new-model.test-next"]);
+      const next = await ModelModel.findByProviderAndModelId(
+        "vllm",
+        "new-model.test-next",
+      );
+
+      await expect(
+        assertAgentModelSelectionAvailable({
+          agent: { llmApiKeyId: apiKey.id, modelId: next?.id ?? null },
+          organizationId,
+          userId,
+        }),
+      ).resolves.toEqual({ onRuntimeConnection: false });
+      expect(await linkedModelCount(apiKey.id)).toBe(2);
+    });
+
+    test("leaves system keys to their own sync and reports a failing provider", async ({
+      makeLlmProviderApiKey,
+    }) => {
+      const syncSystemKeys = vi.spyOn(systemKeyManager, "syncSystemKeys");
+      const systemKey = await LlmProviderApiKeyModel.createSystemKey({
+        organizationId,
+        name: "Vertex AI",
+        provider: "gemini",
+      });
+      expect(await syncApiKeyModelsOnMiss(systemKey)).toBe(false);
+      expect(syncSystemKeys).not.toHaveBeenCalled();
+
+      const down = serveModels("down-on-miss.test", { status: 503 });
+      const downKey = await makeLlmProviderApiKey(organizationId, null, {
+        provider: "vllm",
+        baseUrl: "http://down-on-miss.test/v1",
+      });
+      expect(await syncApiKeyModelsOnMiss(downKey)).toBe(false);
+      expect(down.hits).toBe(1);
     });
   });
 

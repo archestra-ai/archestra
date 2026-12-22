@@ -668,12 +668,19 @@ impl AppSession<'_, '_> {
         quiet: bool,
     ) -> Result<(), StepError> {
         let stopped = Cell::new(false);
+        // The app is closed for a step that changes its own settings: for
+        // its allow rules in Claude Code's settings it stays open.
+        let in_settings = self.step_in_the_apps_settings(step);
         let before_change = || {
             if stopped.replace(true) {
                 return Ok(());
             }
             self.checkpoint(index, StopAt::BeforeChange)?;
-            self.close_app()
+            if in_settings {
+                self.close_app()
+            } else {
+                Ok(())
+            }
         };
         let again = writer.slot(index).to_vec();
         let mut cx = run.step_cx(old, &before_change);
@@ -882,6 +889,23 @@ impl AppSession<'_, '_> {
                 .iter()
                 .any(|file| folders.iter().any(|folder| file.starts_with(folder)))
         })
+    }
+
+    /// [`Self::in_the_apps_settings`], for a step of a plan: it names a
+    /// file in one of Claude Desktop's own folders.
+    fn step_in_the_apps_settings(&self, step: &super::plan::Step) -> bool {
+        if self.app.client_id != super::desktop::CLIENT_ID {
+            return false;
+        }
+        // The profile step names no file: the list of profiles is its own.
+        let mut found = matches!(step.action, Action::ClaudeDesktopProfile(_));
+        step.action.visit_paths(&mut |path| {
+            found |= matches!(
+                path.base,
+                Base::ClaudeDesktopDir | Base::ClaudeDesktopStandardDir
+            );
+        });
+        found
     }
 
     /// Closes the app before the first change, when it is one that reads

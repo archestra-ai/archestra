@@ -99,6 +99,20 @@ fn is_an_id_of_before(id: &str, profile: &Document) -> bool {
         .any(|address| super::uuid5_of_url(&format!("archestra-desktop:{address}")) == id)
 }
 
+/// Whether `current`, in the place where `step` writes, is an earlier
+/// setup's: anything in the setup's own profile ([`is_the_setups`]), and
+/// elsewhere what names the setup ([`crate::connect::earlier`]). `same`:
+/// it is what the step writes.
+pub(crate) fn of_an_earlier_setup(
+    cx: &StepCx<'_>,
+    step: &Step,
+    file: &std::path::Path,
+    current: &Value,
+    same: bool,
+) -> bool {
+    is_the_setups(cx, file) || cx.earlier.owns(step.part, current, same)
+}
+
 /// What Archestra's installer for Claude Desktop left that a new setup
 /// must not leave as it is, as the entries of a setup from before
 /// receipts: the credentials that the installer wrote into the setup's

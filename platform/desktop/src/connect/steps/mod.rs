@@ -121,9 +121,6 @@ pub(crate) fn apply(
         Action::FileWrite(write) => file_write::apply(step, write, cx, record),
         Action::JsonSet(set) => {
             let file = cx.path(&set.file)?;
-            // Claude Desktop's profile of the setup holds nothing of the
-            // person's: what is in the place is an earlier setup's.
-            let own = super::desktop::profile::is_the_setups(cx, &file);
             set_key(
                 step,
                 cx,
@@ -132,7 +129,17 @@ pub(crate) fn apply(
                 &set.value,
                 set.if_absent,
                 false,
-                &|current| own || cx.earlier.owns(step.part, current, current == &set.value),
+                // Claude Desktop's profile of the setup holds nothing of
+                // the person's: what is in the place is an earlier setup's.
+                &|current| {
+                    super::desktop::profile::of_an_earlier_setup(
+                        cx,
+                        step,
+                        &file,
+                        current,
+                        current == &set.value,
+                    )
+                },
                 record,
             )
             .map(|outcome| outcome.entries)

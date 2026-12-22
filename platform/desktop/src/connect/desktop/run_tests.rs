@@ -1739,6 +1739,128 @@ fn a_check_that_fails_for_another_reason_keeps_the_claude_sign_in() {
     assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
 }
 
+/// The person signs in to Claude in the browser, and the check that
+/// follows fails for a reason that is not the credential's: on a first
+/// connect it is the first word of the proxy at all. The sign-in is kept,
+/// so that the next run asks for no new one.
+#[test]
+fn a_sign_in_to_claude_is_kept_when_the_check_after_it_fails_for_another_reason() {
+    let run = Run::new();
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+    let before = run.files();
+    run.fake.proxy_down.store(true, Ordering::SeqCst);
+
+    let failed = run
+        .connect(&plan("all-macos"))
+        .expect_err("the proxy is down");
+    assert!(failed.contains("The LLM proxy did not answer"), "{failed}");
+    assert!(
+        failed.contains("Your sign-in to Claude is kept"),
+        "{failed}"
+    );
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+    assert_eq!(run.kept().map(|kept| kept.token).as_deref(), Some(FRESH));
+    assert_eq!(run.files(), before);
+
+    // Still down: the kept sign-in is checked, and no new one is asked.
+    assert!(run.connect(&plan("all-macos")).is_err());
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+
+    run.fake.proxy_down.store(false, Ordering::SeqCst);
+    run.connect(&plan("all-macos")).expect("it answers again");
+    assert_eq!(run.fake.sign_ins.load(Ordering::SeqCst), 1);
+}
+
+/// A connected Claude Desktop stays open while a newer setup changes only
+/// what is not in its own settings: the allow rules in Claude Code's
+/// settings. A run that no person asked for makes that change too.
+#[test]
+fn desktop_stays_open_for_a_newer_setup_that_changes_only_the_allow_rules() {
+    let run = Run::new();
+    run.connect(&plan("mcp-only-macos")).expect("connect");
+    let rules = |run: &Run| -> Vec<String> {
+        let settings: Value = serde_json::from_slice(
+            &std::fs::read(run.home.path().join(".claude/settings.json")).expect("read"),
+        )
+        .expect("JSON");
+        settings["permissions"]["allow"]
+            .as_array()
+            .expect("the rules")
+            .iter()
+            .filter_map(|rule| rule.as_str().map(str::to_owned))
+            .collect()
+    };
+    let mut newer = plan("mcp-only-macos");
+    for step in &mut newer.steps {
+        if let crate::connect::plan::Action::JsonListAdd(list) = &mut step.action {
+            list.values
+                .push("mcp__prod_gateway__archestra__a_new_helper".to_owned());
+        }
+    }
+    run.fake.running.store(true, Ordering::SeqCst);
+    run.unattended.set(true);
+    let (quits, opens) = (
+        run.fake.quits.load(Ordering::SeqCst),
+        run.fake.opens.load(Ordering::SeqCst),
+    );
+
+    run.connect(&newer).expect("the newer setup");
+
+    assert!(rules(&run).contains(&"mcp__prod_gateway__archestra__a_new_helper".to_owned()));
+    assert_eq!(run.fake.quits.load(Ordering::SeqCst), quits);
+    assert_eq!(run.fake.opens.load(Ordering::SeqCst), opens);
+}
+
+/// A profile that an installer filled for another deployment is the
+/// setup's own file all the same: its connector and its marketplace are
+/// not kept as the person's, so the link of that marketplace reaches no
+/// receipt, and a disconnect does not write them back.
+#[test]
+fn what_an_installer_of_another_deployment_left_in_the_profile_is_not_kept() {
+    const LINK: &str =
+        "https://other.example.com/skills/snapshot-token-of-the-other/marketplace.git";
+    let run = Run::new();
+    run.write(
+        "configLibrary/_meta.json",
+        &json!({
+            "appliedId": PROFILE_ID,
+            "entries": [{ "id": PROFILE_ID, "name": "Other Desktop" }],
+        }),
+    );
+    run.write(
+        &format!("configLibrary/{PROFILE_ID}.json"),
+        &json!({
+            "inferenceProvider": "gateway",
+            "inferenceGatewayBaseUrl": "https://other.example.com/v1/anthropic/profile-9",
+            "managedMcpServers": [{
+                "name": "other_gateway",
+                "transport": "http",
+                "url": "https://other.example.com/v1/mcp/other",
+                "oauth": { "mode": "dcr" },
+            }],
+            "allowedPluginMarketplaces": [{ "source": "git", "url": LINK }],
+        }),
+    );
+    run.fake
+        .accepted
+        .lock()
+        .expect("accepted")
+        .push(FRESH.to_owned());
+
+    run.connect(&plan("all-macos")).expect("connect");
+    assert!(run.nowhere("snapshot-token-of-the-other"));
+
+    run.disconnect();
+    assert!(run.nowhere("snapshot-token-of-the-other"));
+    let left = run.json(&format!("configLibrary/{PROFILE_ID}.json"));
+    assert_eq!(left.get("managedMcpServers"), None, "{left}");
+    assert_eq!(left.get("allowedPluginMarketplaces"), None, "{left}");
+}
+
 /// Claude Desktop is connected, and the check of its credential fails for
 /// a reason that is not the credential's (the person used up a limit, the
 /// proxy does not answer). Nothing of the LLM proxy changes in such a run:

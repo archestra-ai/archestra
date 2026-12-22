@@ -128,7 +128,9 @@ pub(crate) fn apply(
             &value,
             false,
             false,
-            &|current| cx.earlier.owns(step.part, current, current == &value),
+            &|current| {
+                super::profile::of_an_earlier_setup(cx, step, &file, current, current == &value)
+            },
             &mut |more| {
                 let mut all = first.clone();
                 all.extend_from_slice(more);
@@ -186,18 +188,18 @@ fn obtain(
     // is a token that lasts a minute or so: each round of checks reads it
     // anew, as the sign-in in the browser between two of them can take
     // minutes.
-    let with_identity = || -> Result<BTreeMap<String, String>, StepError> {
+    let with_identity = || -> Result<BTreeMap<String, String>, String> {
         let mut headers = credential.headers.clone();
         if credential.key.is_none() {
             let identity = cx
                 .desktop
                 .identity(home, &credential.deployment)
-                .map_err(|reason| failed(reason.trim_end_matches('.').to_owned()))?;
+                .map_err(|reason| reason.trim_end_matches('.').to_owned())?;
             headers.extend(identity);
         }
         Ok(headers)
     };
-    let headers = with_identity()?;
+    let headers = with_identity().map_err(failed)?;
     let check_with = |headers: &BTreeMap<String, String>, token: &str| {
         cx.desktop.check(&Check {
             url: &credential.url,
@@ -303,16 +305,35 @@ fn obtain(
             limit: cx.edit.timings.sign_in_limit,
         })
         .map_err(failed)?;
+    let fresh = Kept {
+        token,
+        subscription: true,
+    };
+    // The person just signed in, and what follows can fail for a reason
+    // that is not the credential's (the proxy does not answer, a limit):
+    // the sign-in is kept for the next run, which checks it and asks for
+    // no new one. Only one that the proxy refuses is given up. A key
+    // of a setup that is in place stays where it is: that setup, which
+    // this run leaves as it was, sends it.
+    let keep_for_the_next_run = |reason: String| {
+        let account = secret::account(&credential.deployment);
+        let kept = before.is_none_or(|kept| kept.subscription)
+            && secret::write(home, &account, &fresh).is_ok();
+        if kept {
+            failed(format!(
+                "{reason}. Your sign-in to Claude is kept: the next connect does not ask for it again"
+            ))
+        } else {
+            failed(reason)
+        }
+    };
     // The sign-in took its time: the header of before may have ended.
-    let headers = with_identity()?;
-    match check_with(&headers, &token) {
-        Checked::Accepted => Ok(Kept {
-            token,
-            subscription: true,
-        }),
+    let headers = with_identity().map_err(keep_for_the_next_run)?;
+    match check_with(&headers, &fresh.token) {
+        Checked::Accepted => Ok(fresh),
         Checked::Refused => Err(failed(
             "The LLM proxy did not take your Claude subscription".to_owned(),
         )),
-        Checked::Failed(reason) => Err(failed(reason)),
+        Checked::Failed(reason) => Err(keep_for_the_next_run(reason)),
     }
 }

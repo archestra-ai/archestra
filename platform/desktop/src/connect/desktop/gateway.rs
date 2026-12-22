@@ -69,7 +69,7 @@ pub(crate) fn apply(
         &value,
         false,
         false,
-        &|current| cx.earlier.owns(step.part, current, current == &value),
+        &|current| super::profile::of_an_earlier_setup(cx, step, &file, current, current == &value),
         record,
     )
     .map(|outcome| outcome.entries)

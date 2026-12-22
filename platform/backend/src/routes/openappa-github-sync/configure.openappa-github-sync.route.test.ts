@@ -18,6 +18,7 @@ import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { withIncludeEntry } from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { secretManager } from "@/secrets-manager";
 import {
@@ -199,9 +200,9 @@ function contentsOf(
   /** The refs the files are served at; any unless given. */
   refs?: () => string[],
 ) {
-  const prefix = `https://api.github.com/repos/${repo}/contents/`;
+  const prefix = `https://api.github.com/repos/${repo}/contents`;
   return http.get(
-    ({ request }) => request.url.startsWith(prefix),
+    ({ request }) => /^[/?]/.test(request.url.split(prefix)[1] ?? ""),
     ({ request }) => {
       const url = new URL(request.url);
       if (refs && !refs().includes(url.searchParams.get("ref") ?? ""))
@@ -215,24 +216,31 @@ function contentsOf(
         return request.headers.get("accept")?.includes("raw")
           ? HttpResponse.text(content)
           : HttpResponse.json({ sha: blobSha(content), path });
-      const direct = Object.keys(held).filter(
-        (file) =>
-          file.startsWith(`${path}/`) &&
-          !file.slice(path.length + 1).includes("/"),
+      const folder = path ? `${path}/` : "";
+      const below = Object.keys(held).filter((file) => file.startsWith(folder));
+      if (below.length === 0) return new HttpResponse(null, { status: 404 });
+      const names = new Set(
+        below.map((file) => file.slice(folder.length).split("/")[0] as string),
       );
-      if (direct.length === 0) return new HttpResponse(null, { status: 404 });
       return HttpResponse.json(
-        direct.map((file) => ({
-          type: "file",
-          name: file.slice(path.length + 1),
-          path: file,
-          sha: blobSha(held[file] as string),
-          size: Buffer.byteLength(held[file] as string),
-        })),
+        [...names].map((name) => {
+          const content = held[`${folder}${name}`];
+          return {
+            type: content === undefined ? "dir" : "file",
+            name,
+            path: `${folder}${name}`,
+            sha: blobSha(content ?? `${folder}${name}`),
+            size: Buffer.byteLength(content ?? ""),
+          };
+        }),
       );
     },
   );
 }
+
+/** The policy as setup writes it: the repository's battery folders included. */
+const seeded = (content: string) =>
+  withIncludeEntry(content, "batteries/*/appa.toml");
 
 function blobSha(content: string): string {
   return createHash("sha1")
@@ -541,7 +549,9 @@ describe("APPA GitHub sync", () => {
     const matchingTemplate = scenario === "matching template";
     const git = fakeGitData("example/new-policy", {
       head: {
-        "appa.toml": matchingTemplate ? current : "# The template's example\n",
+        "appa.toml": matchingTemplate
+          ? await seeded(current)
+          : "# The template's example\n",
       },
       advance: () => {
         if (scenario === "direct commit") return undefined;
@@ -668,20 +678,20 @@ describe("APPA GitHub sync", () => {
       expect(pullRequests).toBe(0);
       // Bytes the template already holds make no commit at all.
       expect(git.state.commits).toBe(matchingTemplate ? 0 : 1);
-      expect(git.files()["appa.toml"]).toBe(current);
+      expect(git.files()["appa.toml"]).toBe(await seeded(current));
       expect(response.json().source).toMatchObject({
         setupPullRequestNumber: null,
         sourceCommit: commit,
         lastSyncError: null,
       });
       expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-        current,
+        await seeded(current),
       );
       return;
     }
     expect(pullRequests).toBe(1);
     expect(templateReads).toBe(scenario === "template not ready" ? 2 : 1);
-    expect(git.written()).toEqual({ "appa.toml": current });
+    expect(git.written()).toEqual({ "appa.toml": await seeded(current) });
     expect(response.json()).toMatchObject({
       source: {
         repo: "example/new-policy",
@@ -721,11 +731,11 @@ describe("APPA GitHub sync", () => {
     expect(await OpenAppaGithubSyncModel.find(organizationId)).toMatchObject({
       setupPullRequestNumber: null,
       sourceCommit: commit,
-      content: current,
+      content: await seeded(current),
       lastSyncError: null,
     });
     expect((await guardrailsPolicyService.get(organizationId)).revision).toBe(
-      1,
+      2,
     );
     await vi.waitFor(async () => {
       const records = await db
@@ -933,6 +943,7 @@ describe("APPA GitHub sync", () => {
       expect(response.statusCode, response.body).toBe(200);
       expect(git.state.commits).toBe(1);
       expect(git.written()).toEqual({
+        // Pulled at once, so the organization's policy has the include too.
         "appa.toml": (await guardrailsPolicyService.get(organizationId))
           .content,
       });
@@ -1045,7 +1056,7 @@ describe("APPA GitHub sync", () => {
     });
     expect(response.statusCode, response.body).toBe(200);
     // The current policy is proposed over the repository's, never pulled over.
-    expect(git.written()).toEqual({ "appa.toml": current });
+    expect(git.written()).toEqual({ "appa.toml": await seeded(current) });
     // A policy with no include glob needs no listing of the whole tree, only
     // the trees along the paths it writes.
     expect(git.state.recursiveReads).toBe(0);
@@ -1078,7 +1089,7 @@ describe("APPA GitHub sync", () => {
       lastSyncError: null,
     });
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      current,
+      await seeded(current),
     );
     await vi.waitFor(async () => {
       const records = await db
@@ -1342,7 +1353,7 @@ describe("APPA GitHub sync", () => {
     });
     expect(response.statusCode, response.body).toBe(200);
     expect(git.written()).toEqual({
-      "appa.toml": root,
+      "appa.toml": await seeded(root),
       "rules/current.toml": current,
     });
     // Removed in the same commit; a file the glob does not read stays.
@@ -1406,7 +1417,7 @@ describe("APPA GitHub sync", () => {
     });
     expect(git.files()["rules/legacy.toml"]).toBeUndefined();
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      root,
+      await seeded(root),
     );
   });
 
@@ -1497,7 +1508,10 @@ describe("APPA GitHub sync", () => {
     expect(response.statusCode, response.body).toBe(200);
     // The policy, and every template file the repository lacks or holds
     // differently, in the one proposal.
-    expect(git.written()).toEqual({ "appa.toml": current, ...TEMPLATE_FILES });
+    expect(git.written()).toEqual({
+      "appa.toml": await seeded(current),
+      ...TEMPLATE_FILES,
+    });
     // The commit names who set the sync up, so the policy check can judge it.
     expect(commits.at(-1)?.message).toMatch(/\n\nRequested-by: .+@/);
     expect(response.json().source).toMatchObject({
@@ -1746,7 +1760,7 @@ describe("APPA GitHub sync", () => {
     });
     expect(response.statusCode, response.body).toBe(200);
     expect(git.written()).toEqual({
-      "appa.toml": root,
+      "appa.toml": await seeded(root),
       "rules/current.toml": current,
     });
     expect(git.removed()).toEqual(["rules/legacy.toml"]);
@@ -1757,7 +1771,7 @@ describe("APPA GitHub sync", () => {
       lastSyncError: null,
     });
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
-      root,
+      await seeded(root),
     );
   });
 
@@ -1892,7 +1906,7 @@ describe("APPA GitHub sync", () => {
     expect(files[".github/workflows/validate.yml"]).toBeUndefined();
     expect(files[".github/workflows/actions.lock"]).toBeUndefined();
     expect(files).toMatchObject({
-      "appa.toml": root,
+      "appa.toml": await seeded(root),
       "rules/current.toml": current,
       "traces/refund.appa": trace,
     });

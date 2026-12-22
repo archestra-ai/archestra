@@ -668,6 +668,7 @@ const layerTable = [
       "src/openappa/host-tool-rules.ts",
       "src/openappa/policy-moved.ts",
       "src/openappa/policy-text.ts",
+      "src/openappa/repository-batteries.ts",
       "src/openappa/replay-owner.ts",
       "src/openappa/rule-targets.ts",
       "src/openappa/template.generated.ts",

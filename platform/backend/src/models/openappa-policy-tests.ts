@@ -34,6 +34,8 @@ class OpenAppaPolicyTestsModel {
   static async enqueuePolicyValidation(
     organizationId: string,
     expectedPolicyHash: string,
+    /** The accepted commit, when a file or battery the policy includes may have changed alone. */
+    sourceCommit?: string,
   ) {
     return db.transaction(async (tx) => {
       await lockGuardrailsPolicy(tx, organizationId);
@@ -77,6 +79,7 @@ class OpenAppaPolicyTestsModel {
         policy.revision,
         policy.contentHash,
         sourceIdentity,
+        ...(sourceCommit ? [sourceCommit] : []),
       ]);
       const [completed] = await tx
         .select({ id: runs.id })

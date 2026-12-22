@@ -19,12 +19,15 @@ import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
 import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ToolModel from "@/models/tool";
+import { declaredAnnotators } from "@/openappa/battery-target";
 import {
   expandRepositoryIncludes,
   globFileNameMatches,
+  includesRepositoryBatteries,
   isRepositoryInclude,
   MAX_REPOSITORY_FILES,
   parseIncludeGlob,
+  REPOSITORY_BATTERIES_INCLUDE,
   repositoryFileHash,
   repositoryIncludePaths,
   serverCatchAllPrefixes,
@@ -32,6 +35,14 @@ import {
   serverRulesFolderOf,
   withoutRepositoryIncludes,
 } from "@/openappa/policy-text";
+import {
+  batteryFolderErrors,
+  batteryFolders,
+  inspectBatteryFolders,
+  REPOSITORY_BATTERIES_FOLDER,
+  type RepositoryBatteries,
+  type RepositoryTreeFile,
+} from "@/openappa/repository-batteries";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
 import { checkGrantsOnRefusal, githubFetch } from "@/services/openappa-github";
@@ -44,6 +55,7 @@ import {
   githubSkillSourceFromApiUrl,
 } from "@/skills/github-source";
 import { ApiError } from "@/types";
+import type { BatteryPackageFile } from "@/types/openappa-batteries";
 import type { RuntimeCredentialDefinition } from "@/types/runtime-credential-definition";
 import { mapWithConcurrency } from "@/utils/concurrency";
 
@@ -576,7 +588,14 @@ export type ExpandedRoot = {
    * that gains a tool composes again.
    */
   included: Array<{ path: string; sha256: string; tools?: string[] }>;
+  /** The repository's own batteries `content` includes, by the hash it spells. */
+  batteries: RepositoryBatteries;
 };
+
+/** The battery folders of one commit, or why the policy cannot include them. */
+type CommitBatteries = { batteries: RepositoryBatteries; errors: string[] };
+
+const NO_BATTERIES: CommitBatteries = { batteries: new Map(), errors: [] };
 
 /**
  * The bytes of the repository files a root includes. They are read at the
@@ -595,6 +614,16 @@ class OpenAppaRepositoryIncludes {
   /** The files directly in one folder at one commit, by name. */
   private readonly listings = new LRUCacheManager<Map<string, string>>({
     maxSize: 512,
+    defaultTtl: 0,
+  });
+  /** The checked battery folders of one commit: its bytes fix the result. */
+  private readonly checkedBatteries = new LRUCacheManager<CommitBatteries>({
+    maxSize: 64,
+    maxBytes: 64 * 1024 * 1024,
+    sizeOf: ({ batteries }) =>
+      [...batteries.values()]
+        .flatMap((battery) => battery.files)
+        .reduce((total, file) => total + file.text.length, 0),
     defaultTtl: 0,
   });
   /**
@@ -624,8 +653,8 @@ class OpenAppaRepositoryIncludes {
   /**
    * Fold the repository files `content` includes into it. A file given in
    * `files` is used as given, which is how a preview checks a proposed file,
-   * also a server's first one under `mcp/*.toml`; every other file is read at
-   * the accepted commit.
+   * also a server's first one under `mcp/*.toml`; every other file, and the
+   * repository's batteries, are read at the accepted commit.
    */
   async expand(params: {
     organizationId: string;
@@ -635,28 +664,44 @@ class OpenAppaRepositoryIncludes {
     serverRulesFolder?: string;
   }): Promise<ExpandedRoot> {
     const paths = repositoryIncludePaths(params.content);
-    if (paths.length === 0)
-      return { content: params.content, errors: [], included: [] };
+    const includesBatteries = includesRepositoryBatteries(params.content);
+    if (paths.length === 0 && !includesBatteries)
+      return {
+        content: params.content,
+        errors: [],
+        included: [],
+        batteries: new Map(),
+      };
     const serverRulesFolder =
       params.serverRulesFolder ??
       (await serverRulesFolderFor(params.organizationId));
     const files = new Map(params.files ?? []);
     const missing = [...new Set(paths)].filter((path) => !files.has(path));
-    if (missing.length > 0) {
+    let repository = NO_BATTERIES;
+    if (missing.length > 0 || includesBatteries) {
+      const { organizationId } = params;
       try {
-        const accepted = await this.readAccepted({
-          organizationId: params.organizationId,
-          paths: missing,
-        });
+        const [accepted, batteries] = await Promise.all([
+          missing.length > 0
+            ? this.readAccepted({ organizationId, paths: missing })
+            : new Map<string, string>(),
+          includesBatteries
+            ? this.accepted(organizationId, REPOSITORY_BATTERIES_INCLUDE).then(
+                (at) => this.readBatteries(at),
+              )
+            : NO_BATTERIES,
+        ]);
         // A given file stays as given, also among every server's files.
         for (const [path, text] of accepted)
           if (!files.has(path)) files.set(path, text);
+        repository = batteries;
       } catch (error) {
         if (error instanceof ApiError)
           return {
             content: params.content,
             errors: [error.message],
             included: [],
+            batteries: new Map(),
           };
         throw error;
       }
@@ -664,6 +709,7 @@ class OpenAppaRepositoryIncludes {
     return fold({
       content: params.content,
       files,
+      repository,
       serverRulesFolder,
       serverTools: await serverToolsFor(
         params.organizationId,
@@ -673,35 +719,50 @@ class OpenAppaRepositoryIncludes {
       batteryHelpers: await batteryHelpersFor({
         ...params,
         files,
+        repository,
         serverRulesFolder,
       }),
     });
   }
 
   /**
-   * Fold in the files of one commit, read with `read`: a path the commit does
-   * not hold refuses the fold, rather than being read anywhere else.
+   * Fold in the files and batteries of one commit: a path the commit does not
+   * hold refuses the fold, rather than being read anywhere else.
    */
   async foldAt(params: {
-    organizationId: string;
+    source: RepositorySource;
+    commit: string;
     content: string;
-    files: ReadonlyMap<string, string>;
     /** The servers' folder; the source's, or the default, unless given. */
     serverRulesFolder?: string;
   }): Promise<ExpandedRoot> {
+    const { source, commit, content } = params;
+    const { organizationId } = source;
     const serverRulesFolder =
-      params.serverRulesFolder ??
-      (await serverRulesFolderFor(params.organizationId));
+      params.serverRulesFolder ?? (await serverRulesFolderFor(organizationId));
+    const [files, repository] = await Promise.all([
+      this.read({ source, commit, paths: repositoryIncludePaths(content) }),
+      includesRepositoryBatteries(content)
+        ? this.readBatteries({ source, commit })
+        : NO_BATTERIES,
+    ]);
     return fold({
-      content: params.content,
-      files: params.files,
+      content,
+      files,
+      repository,
       serverRulesFolder,
       serverTools: await serverToolsFor(
-        params.organizationId,
-        params.files,
+        organizationId,
+        files,
         serverRulesFolder,
       ),
-      batteryHelpers: await batteryHelpersFor({ ...params, serverRulesFolder }),
+      batteryHelpers: await batteryHelpersFor({
+        organizationId,
+        content,
+        files,
+        repository,
+        serverRulesFolder,
+      }),
     });
   }
 
@@ -710,7 +771,18 @@ class OpenAppaRepositoryIncludes {
     organizationId: string;
     paths: readonly string[];
   }): Promise<Map<string, string>> {
-    const source = await OpenAppaGithubSyncModel.find(params.organizationId);
+    return this.read({
+      ...(await this.accepted(params.organizationId, String(params.paths[0]))),
+      paths: params.paths,
+    });
+  }
+
+  /** The commit Git sync accepted, for the include `entry` that is read there. */
+  private async accepted(
+    organizationId: string,
+    entry: string,
+  ): Promise<{ source: RepositorySource; commit: string }> {
+    const source = await OpenAppaGithubSyncModel.find(organizationId);
     // While a setup pull request carries the policy and its files to a
     // repository, nothing is accepted there yet: the files are read from
     // the request's commit, which holds what was accepted before, until the
@@ -728,13 +800,9 @@ class OpenAppaRepositoryIncludes {
     if (!source?.repo || !commit)
       throw new ApiError(
         409,
-        `include: ${JSON.stringify(params.paths[0])} is a file in the policy repository, and Git sync has accepted no repository commit. Connect Git sync, or remove the include.`,
+        `include: ${JSON.stringify(entry)} is read from the policy repository, and Git sync has accepted no repository commit. Connect Git sync, or remove the include.`,
       );
-    return this.read({
-      source: { ...source, repo: source.repo },
-      commit,
-      paths: params.paths,
-    });
+    return { source: { ...source, repo: source.repo }, commit };
   }
 
   /**
@@ -838,15 +906,7 @@ class OpenAppaRepositoryIncludes {
     paths: readonly string[];
   }): Promise<Map<string, string>> {
     const { source, commit } = params;
-    const failureKey = cacheKey(source, commit);
-    const failed = this.failures.get(failureKey);
-    if (failed !== undefined) throw new ApiError(502, failed);
-    let reader: RepositoryReader | undefined;
-    const open = async () => {
-      reader ??= await repositoryReader(source);
-      return reader;
-    };
-    try {
+    return this.reading({ source, commit }, async (open) => {
       const listed = async (folder: string) => {
         // Keyed by the folder in the repository: entries relative to another
         // policy folder name other folders.
@@ -889,32 +949,133 @@ class OpenAppaRepositoryIncludes {
         );
         if (blob) wanted.set(entry, blob);
       }
-      const files = new Map<string, string>();
-      const misses: Array<[string, string]> = [];
-      for (const [path, blob] of wanted) {
-        const cached = this.cache.get(blobKey(source, blob));
-        if (cached === undefined) misses.push([path, blob]);
-        else files.set(path, cached);
-      }
-      if (misses.length === 0) return files;
-      const { text } = await open();
-      const settled = await mapWithConcurrency(misses, 8, ([path]) =>
-        text(commit, repositoryPath(source, path)),
+      return this.texts({ source, commit, wanted, open });
+    });
+  }
+
+  /**
+   * The battery folders beside the policy file at `commit`, checked together,
+   * or why the policy cannot include them. A commit without the folder has none.
+   */
+  async readBatteries(params: {
+    source: RepositorySource;
+    commit: string;
+  }): Promise<CommitBatteries> {
+    const { source, commit } = params;
+    const key = cacheKey(
+      source,
+      commit,
+      repositoryPath(source, REPOSITORY_BATTERIES_FOLDER),
+    );
+    const cached = this.checkedBatteries.get(key);
+    if (cached) return cached;
+    const read = await this.readBatteryFolders(params);
+    // Loaded when used: the declarations fold repository files through here.
+    const { packageContentHash } = await import("@/openappa/declarations");
+    const checked =
+      "errors" in read
+        ? { batteries: new Map(), errors: read.errors }
+        : await inspectBatteryFolders({
+            folders: read.folders,
+            hash: packageContentHash,
+          });
+    this.checkedBatteries.set(key, checked);
+    return checked;
+  }
+
+  /** The files of each battery folder at `commit`, by folder name. */
+  async readBatteryFolders(params: {
+    source: RepositorySource;
+    commit: string;
+  }): Promise<
+    { folders: Map<string, BatteryPackageFile[]> } | { errors: string[] }
+  > {
+    const { source, commit } = params;
+    return this.reading(params, async (open) => {
+      const folders = batteryFolders(
+        await (
+          await open()
+        ).tree(commit, repositoryPath(source, REPOSITORY_BATTERIES_FOLDER)),
       );
-      for (const [index, result] of settled.entries()) {
-        if (result.status === "rejected") throw result.reason;
-        const [path, blob] = misses[index] as [string, string];
-        // Listed at this commit, so a file that cannot be read is an error,
-        // never a file to leave out.
-        if (result.value === null)
-          throw new ApiError(
-            400,
-            `${path} could not be read at ${commit.slice(0, 7)}: it is over the 1 MiB limit or no longer there`,
-          );
-        this.cache.set(blobKey(source, blob), result.value);
-        files.set(path, result.value);
-      }
-      return files;
+      const errors = batteryFolderErrors(folders);
+      if (errors.length > 0) return { errors };
+      const pathOf = (name: string, file: RepositoryTreeFile) =>
+        `${REPOSITORY_BATTERIES_FOLDER}/${name}/${file.path}`;
+      const texts = await this.texts({
+        source,
+        commit,
+        wanted: new Map(
+          [...folders].flatMap(([name, files]) =>
+            files.map((file) => [pathOf(name, file), file.blob] as const),
+          ),
+        ),
+        open,
+      });
+      return {
+        folders: new Map(
+          [...folders].map(([name, files]) => [
+            name,
+            files.map((file) => ({
+              path: file.path,
+              text: texts.get(pathOf(name, file)) as string,
+            })),
+          ]),
+        ),
+      };
+    });
+  }
+
+  /** The text of each wanted file, by path, kept by its blob id. */
+  private async texts(params: {
+    source: RepositorySource;
+    commit: string;
+    /** Each file's blob id, by its path beside the policy file. */
+    wanted: ReadonlyMap<string, string>;
+    open: () => Promise<RepositoryReader>;
+  }): Promise<Map<string, string>> {
+    const { source, commit, wanted } = params;
+    const files = new Map<string, string>();
+    const misses: Array<[string, string]> = [];
+    for (const [path, blob] of wanted) {
+      const cached = this.cache.get(blobKey(source, blob));
+      if (cached === undefined) misses.push([path, blob]);
+      else files.set(path, cached);
+    }
+    if (misses.length === 0) return files;
+    const { text } = await params.open();
+    const settled = await mapWithConcurrency(misses, 8, ([path]) =>
+      text(commit, repositoryPath(source, path)),
+    );
+    for (const [index, result] of settled.entries()) {
+      if (result.status === "rejected") throw result.reason;
+      const [path, blob] = misses[index] as [string, string];
+      // Listed at this commit, so a file that cannot be read is an error,
+      // never a file to leave out.
+      if (result.value === null)
+        throw new ApiError(
+          400,
+          `${path} could not be read at ${commit.slice(0, 7)}: it is over the 1 MiB limit or no longer there`,
+        );
+      this.cache.set(blobKey(source, blob), result.value);
+      files.set(path, result.value);
+    }
+    return files;
+  }
+
+  /** Read one commit with `run`, not asking again within a minute of a failure. */
+  private async reading<T>(
+    params: { source: RepositorySource; commit: string },
+    run: (open: () => Promise<RepositoryReader>) => Promise<T>,
+  ): Promise<T> {
+    const failureKey = cacheKey(params.source, params.commit);
+    const failed = this.failures.get(failureKey);
+    if (failed !== undefined) throw new ApiError(502, failed);
+    let reader: RepositoryReader | undefined;
+    try {
+      return await run(async () => {
+        reader ??= await repositoryReader(params.source);
+        return reader;
+      });
     } catch (error) {
       if (error instanceof ApiError && error.statusCode >= 500)
         this.failures.set(failureKey, error.message);
@@ -1080,16 +1241,34 @@ async function serverRulesFolderFor(organizationId: string): Promise<string> {
   );
 }
 
-function fold(params: {
+async function fold(params: {
   content: string;
   files: ReadonlyMap<string, string>;
+  repository: CommitBatteries;
   serverRulesFolder: string;
   serverTools?: ReadonlyMap<string, readonly string[]>;
   batteryHelpers?: ReadonlyMap<string, string>;
-}): ExpandedRoot {
-  const { paths, covered, ...expanded } = expandRepositoryIncludes(params);
+}): Promise<ExpandedRoot> {
+  const { repository } = params;
+  // Loaded when used: the declarations fold repository files through here.
+  const { uploadedEntry } = await import("@/openappa/declarations");
+  const { paths, covered, content, errors } = expandRepositoryIncludes({
+    ...params,
+    batteries: [...repository.batteries].map(([contentHash, { name }]) =>
+      uploadedEntry({ name, contentHash }),
+    ),
+  });
+  if (repository.errors.length > 0)
+    return {
+      content: params.content,
+      errors: [...errors, ...repository.errors],
+      included: [],
+      batteries: new Map(),
+    };
   return {
-    ...expanded,
+    content,
+    errors,
+    batteries: repository.batteries,
     included: paths.map((path) => {
       const tools = covered.get(path);
       return {
@@ -1109,13 +1288,18 @@ async function batteryHelpersFor(params: {
   organizationId: string;
   content: string;
   files: ReadonlyMap<string, string>;
+  repository: CommitBatteries;
   serverRulesFolder: string;
 }): Promise<Map<string, string> | undefined> {
   if (!serverFilesDeclareAnnotators(params.files, params.serverRulesFolder))
     return undefined;
   // Loaded when used: the declarations fold repository files through here.
   const { openappaDeclarations } = await import("@/openappa/declarations");
-  return openappaDeclarations.batteryHelpers(params);
+  const helpers = await openappaDeclarations.batteryHelpers(params);
+  for (const battery of params.repository.batteries.values())
+    for (const name of declaredAnnotators(battery))
+      helpers.set(name, battery.name);
+  return helpers;
 }
 
 /**
@@ -1162,6 +1346,8 @@ function blobKey(source: RepositorySource, blob: string) {
 type RepositoryReader = {
   /** The files directly in `folder` ("" for the top), by name, with their blob ids. */
   list(commit: string, folder: string): Promise<Map<string, string>>;
+  /** Every regular file below `folder`, by its path in it; none when the commit has no such folder. */
+  tree(commit: string, folder: string): Promise<RepositoryTreeFile[]>;
   /** One file's text; null when the commit has no such file. */
   text(commit: string, path: string): Promise<string | null>;
 };
@@ -1175,40 +1361,57 @@ async function repositoryReader(
       gitlabTokenId: source.gitlabTokenId,
     });
     const client = gitClient(access);
-    return {
-      list: (commit, folder) =>
-        hostErrors(folder, async () => {
-          const names = new Map<string, string>();
-          let url: string | null =
-            `${client.repoApi(source.repo)}/repository/tree?ref=${commit}&per_page=100&pagination=keyset${folder ? `&path=${encodeURIComponent(folder)}` : ""}`;
-          for (let page = 0; url; page++) {
-            if (page >= LISTING_PAGES)
-              throw new ApiError(
-                400,
-                `${folder || "The repository's top folder"} holds too many files to read`,
-              );
-            const response = await client.request(url);
-            // A folder the commit does not hold.
-            if (response.status === 404) return names;
-            if (!response.ok)
-              throw new ApiError(
-                502,
-                `GitLab returned HTTP ${response.status} listing ${folder || "the policy repository"}. Check repository access.`,
-              );
-            for (const item of (await response.json()) as Array<{
-              id?: string;
-              name?: string;
-              type?: string;
-            }>)
-              if (item.type === "blob" && item.id && item.name)
-                names.set(item.name, item.id);
-            url = nextPage(
-              response.headers.get("link"),
-              client.repoApi(source.repo),
+    const entries = (commit: string, folder: string, recursive: boolean) =>
+      hostErrors(folder, async () => {
+        const items: Array<{
+          id?: string;
+          name?: string;
+          path?: string;
+          type?: string;
+          mode?: string;
+        }> = [];
+        let url: string | null =
+          `${client.repoApi(source.repo)}/repository/tree?ref=${commit}&per_page=100&pagination=keyset${recursive ? "&recursive=true" : ""}${folder ? `&path=${encodeURIComponent(folder)}` : ""}`;
+        for (let page = 0; url; page++) {
+          if (page >= LISTING_PAGES)
+            throw new ApiError(
+              400,
+              `${folder || "The repository's top folder"} holds too many files to read`,
             );
-          }
-          return names;
-        }),
+          const response = await client.request(url);
+          // A folder the commit does not hold.
+          if (response.status === 404) return items;
+          if (!response.ok)
+            throw new ApiError(
+              502,
+              `GitLab returned HTTP ${response.status} listing ${folder || "the policy repository"}. Check repository access.`,
+            );
+          items.push(...((await response.json()) as typeof items));
+          url = nextPage(
+            response.headers.get("link"),
+            client.repoApi(source.repo),
+          );
+        }
+        return items;
+      });
+    return {
+      async list(commit, folder) {
+        const names = new Map<string, string>();
+        for (const item of await entries(commit, folder, false))
+          if (item.type === "blob" && item.id && item.name)
+            names.set(item.name, item.id);
+        return names;
+      },
+      async tree(commit, folder) {
+        return (await entries(commit, folder, true)).flatMap((item) =>
+          item.type === "blob" &&
+          item.id &&
+          item.path?.startsWith(`${folder}/`) &&
+          isRegularFile(item.mode)
+            ? [{ path: item.path.slice(folder.length + 1), blob: item.id }]
+            : [],
+        );
+      },
       text: (commit, path) =>
         hostErrors(path, async () => {
           const bytes = await client.readFile({
@@ -1236,54 +1439,81 @@ async function repositoryReader(
       throw new ApiError(502, `Could not reach GitHub to read ${what}`);
     }
   };
+  const json = async (url: string, what: string): Promise<unknown> => {
+    const response = await get(url, "application/vnd.github+json", what);
+    // A folder the commit does not hold.
+    if (response.status === 404) return null;
+    if (!response.ok)
+      throw new ApiError(
+        502,
+        `GitHub returned HTTP ${response.status} listing ${what}. Check repository access.`,
+      );
+    const bytes = await readResponseBodyWithLimit(response, LISTING_MAX_BYTES);
+    if (!bytes)
+      throw new ApiError(502, `GitHub's listing of ${what} is too large`);
+    try {
+      return JSON.parse(bytes.toString());
+    } catch {
+      throw new ApiError(502, `GitHub returned an invalid listing of ${what}`);
+    }
+  };
+  const entries = async (commit: string, folder: string) => {
+    const what = folder || "the policy repository";
+    const items = await json(
+      `${api}/repos/${source.repo}/contents${folder ? `/${encodePath(folder)}` : ""}?ref=${commit}`,
+      what,
+    );
+    // Absent, or a file, not a folder: it holds no include.
+    if (!Array.isArray(items)) return [];
+    // GitHub lists at most 1,000 entries of a folder, so a full page may
+    // leave files out.
+    if (items.length >= GITHUB_LISTING_LIMIT)
+      throw new ApiError(
+        400,
+        `${what} holds ${GITHUB_LISTING_LIMIT} entries or more, more than GitHub lists at once`,
+      );
+    return items as Array<{ type?: string; name?: string; sha?: string }>;
+  };
   return {
     async list(commit, folder) {
-      const what = folder || "the policy repository";
-      const response = await get(
-        `${api}/repos/${source.repo}/contents${folder ? `/${encodePath(folder)}` : ""}?ref=${commit}`,
-        "application/vnd.github+json",
-        what,
-      );
-      // A folder the commit does not hold.
-      if (response.status === 404) return new Map();
-      if (!response.ok)
-        throw new ApiError(
-          502,
-          `GitHub returned HTTP ${response.status} listing ${what}. Check repository access.`,
-        );
-      const bytes = await readResponseBodyWithLimit(
-        response,
-        LISTING_MAX_BYTES,
-      );
-      if (!bytes)
-        throw new ApiError(502, `GitHub's listing of ${what} is too large`);
-      let items: unknown;
-      try {
-        items = JSON.parse(bytes.toString());
-      } catch {
-        throw new ApiError(
-          502,
-          `GitHub returned an invalid listing of ${what}`,
-        );
-      }
-      // A file, not a folder: it holds no include.
-      if (!Array.isArray(items)) return new Map();
-      // GitHub lists at most 1,000 entries of a folder, so a full page may
-      // leave files out.
-      if (items.length >= GITHUB_LISTING_LIMIT)
-        throw new ApiError(
-          400,
-          `${what} holds ${GITHUB_LISTING_LIMIT} entries or more, more than GitHub lists at once`,
-        );
       const names = new Map<string, string>();
-      for (const item of items as Array<{
-        type?: string;
-        name?: string;
-        sha?: string;
-      }>)
+      for (const item of await entries(commit, folder))
         if (item.type === "file" && item.sha && item.name)
           names.set(item.name, item.sha);
       return names;
+    },
+    async tree(commit, folder) {
+      const slash = folder.lastIndexOf("/");
+      const parent = await entries(
+        commit,
+        slash < 0 ? "" : folder.slice(0, slash),
+      );
+      const sha = parent.find(
+        (item) => item.type === "dir" && item.name === folder.slice(slash + 1),
+      )?.sha;
+      if (!sha) return [];
+      const tree = (await json(
+        `${api}/repos/${source.repo}/git/trees/${sha}?recursive=1`,
+        folder,
+      )) as {
+        truncated?: boolean;
+        tree?: Array<{
+          path?: string;
+          type?: string;
+          mode?: string;
+          sha?: string;
+        }>;
+      } | null;
+      if (!tree || tree.truncated)
+        throw new ApiError(400, `${folder} holds too many files to read`);
+      return (tree.tree ?? []).flatMap((item) =>
+        item.type === "blob" &&
+        item.path &&
+        item.sha &&
+        isRegularFile(item.mode)
+          ? [{ path: item.path, blob: item.sha }]
+          : [],
+      );
     },
     async text(commit, path) {
       const response = await get(
@@ -1312,6 +1542,11 @@ const LISTING_MAX_BYTES = 2 * 1024 * 1024;
 
 /** GitLab tree pages of 100 read for one folder. */
 const LISTING_PAGES = 10;
+
+/** A file's mode, when the host gives one: not a symbolic link or a submodule. */
+function isRegularFile(mode: string | undefined): boolean {
+  return mode === undefined || mode === "100644" || mode === "100755";
+}
 
 function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");

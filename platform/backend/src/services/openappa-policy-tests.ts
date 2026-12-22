@@ -300,6 +300,12 @@ async function evaluateWithDraftHelpers(
         "guardrailsPolicy",
         "update",
       ));
+    // The helpers of the repository's batteries run from their stored files.
+    if (bound && consultsHelpers)
+      await openappaBatteriesService.storeRepositoryBatteries({
+        organizationId: params.organizationId,
+        batteries: bound.repositoryBatteries,
+      });
     const composed =
       bound && deployed
         ? await openappaDeclarations.composeForCheck({

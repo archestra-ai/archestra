@@ -509771,7 +509771,8 @@
                         "type": "string",
                         "enum": [
                           "bundled",
-                          "upload"
+                          "upload",
+                          "repository"
                         ]
                       },
                       "contentHash": {
@@ -510200,7 +510201,8 @@
                             "type": "string",
                             "enum": [
                               "bundled",
-                              "upload"
+                              "upload",
+                              "repository"
                             ]
                           },
                           "packageHash": {
@@ -512338,7 +512340,8 @@
                       "type": "string",
                       "enum": [
                         "bundled",
-                        "upload"
+                        "upload",
+                        "repository"
                       ]
                     },
                     "packageHash": {
@@ -513114,7 +513117,8 @@
                       "type": "string",
                       "enum": [
                         "bundled",
-                        "upload"
+                        "upload",
+                        "repository"
                       ]
                     },
                     "packageHash": {
@@ -514700,7 +514704,8 @@
                             "type": "string",
                             "enum": [
                               "bundled",
-                              "upload"
+                              "upload",
+                              "repository"
                             ]
                           },
                           "packageHash": {

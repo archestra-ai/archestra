@@ -7,6 +7,7 @@ import {
   BatteryCharging,
   ExternalLink,
   FileCode,
+  FolderGit2,
   KeyRound,
   Loader2,
   Pencil,
@@ -529,6 +530,11 @@ export type BatteryTableRow = {
   included: PolicyBattery | null;
 };
 
+/** Whether the battery is a folder of the policy repository. */
+export function isRepositoryBattery(row: BatteryTableRow): boolean {
+  return (row.included?.source ?? row.summary?.source) === "repository";
+}
+
 /** A row's status badge; a problem status says on hover what it means. */
 function BatteryStatusCell({
   battery,
@@ -591,7 +597,7 @@ function BatteryDialog({
   credentials,
   catalogName,
   status,
-  changes,
+  changes: allowedChanges,
   editable,
   bindable,
   managedInGithub,
@@ -612,6 +618,9 @@ function BatteryDialog({
   onClose: () => void;
 }) {
   const { summary, included } = row;
+  // The policy repository's own battery changes by its files alone.
+  const inRepository = isRepositoryBattery(row);
+  const changes = inRepository ? "none" : allowedChanges;
   const router = useRouter();
   const create = useCreateBatteryInstall();
   const bind = useSetCredentialBinding();
@@ -737,6 +746,16 @@ function BatteryDialog({
       }
     >
       {summary && !included && <BatteryPreviewSection summary={summary} />}
+      {inRepository && (
+        <InlineNotice variant="neutral">
+          <FolderGit2 />
+          <InlineNoticeText>
+            This battery is in the policy repository, in{" "}
+            <code className="font-mono">{`batteries/${row.name}`}</code>. Change
+            or remove it there.
+          </InlineNoticeText>
+        </InlineNotice>
+      )}
       {organizationWide ? (
         <DialogSection title="Scope" action={viewSource}>
           <div className="flex items-center justify-between gap-4 rounded-md border px-3 py-3">
@@ -775,17 +794,19 @@ function BatteryDialog({
               />
             )}
           </div>
-          {managedInGithub && (changes === "none" || changes === "owner") && (
-            <p className="text-xs text-muted-foreground">
-              <span>
-                The policy repository decides which batteries are included. Add
-                it to{" "}
-              </span>
-              <code className="font-mono">include</code>
-              <span> there. </span>
-              <PolicyFileLink />
-            </p>
-          )}
+          {managedInGithub &&
+            !inRepository &&
+            (changes === "none" || changes === "owner") && (
+              <p className="text-xs text-muted-foreground">
+                <span>
+                  The policy repository decides which batteries are included.
+                  Add it to{" "}
+                </span>
+                <code className="font-mono">include</code>
+                <span> there. </span>
+                <PolicyFileLink />
+              </p>
+            )}
           {status === "unrouted" && (
             <p className="text-xs text-muted-foreground">
               No policy rule routes a tool to its annotators yet. Add one to the
@@ -1057,7 +1078,9 @@ function BatteryPreviewSection({ summary }: { summary: BatterySummary }) {
  */
 export function launchBattery(row: BatteryTableRow) {
   const hash =
-    row.summary?.source === "upload" ? row.summary.contentHash : null;
+    row.summary && row.summary.source !== "bundled"
+      ? row.summary.contentHash
+      : null;
   return {
     name: row.name,
     entry:
@@ -1642,7 +1665,7 @@ function BatteryRowActions({
           },
           // One more action stays in the row: a menu holding one item hides
           // it and saves no width.
-          ...(row.included ? [remove] : []),
+          ...(row.included && !isRepositoryBattery(row) ? [remove] : []),
         ]}
       />
     </RowClickShield>

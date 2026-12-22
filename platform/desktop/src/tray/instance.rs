@@ -22,6 +22,9 @@ use crate::bridge::wait::wait_until;
 use crate::layout;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// How long a look at the lock of the tray icon may hold it, with room to
+/// spare.
+const LOOK_WAIT: Duration = Duration::from_millis(300);
 
 /// The lock of the tray icon that runs.
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
@@ -39,16 +42,25 @@ impl TrayLock {
         let lock_path = layout::tray_lock_path(home);
         make_folder(&layout::tray_dir(home))?;
         let file = open_lock_file(&lock_path, true)?;
-        let taken = wait_until(wait, POLL_INTERVAL, || match file.try_lock() {
-            Ok(()) => Ok(Some(())),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
+        // A look at the lock ([`is_running`]) holds it shared for a
+        // moment: a start that does not wait still tries for that long.
+        let taken = wait_until(wait.max(LOOK_WAIT), POLL_INTERVAL, || {
+            match file.try_lock() {
+                Ok(()) => Ok(Some(())),
+                Err(TryLockError::WouldBlock) => Ok(None),
+                Err(TryLockError::Error(error)) => Err(error),
+            }
         })?;
         if taken.is_none() {
             return Ok(None);
         }
         // In one step: a reader never sees a half-written id.
         crate::bridge::files::replace_file(&layout::tray_pid_path(home), |temporary| {
+            fs::write(temporary, std::process::id().to_string())
+        })?;
+        // This tray icon leaves the Nocturne proposals to an agent with the
+        // local API ([`watches_nocturne_itself`]).
+        crate::bridge::files::replace_file(&layout::tray_follows_agent_path(home), |temporary| {
             fs::write(temporary, std::process::id().to_string())
         })?;
         // The program as it is now, before a setup can replace its file.
@@ -281,6 +293,28 @@ fn outdated(running: Option<&str>, to_start: Option<&str>) -> bool {
     }
 }
 
+/// A tray icon runs that waits for the Nocturne proposals with a watch of
+/// its own next to any agent: one of a program from before the local API
+/// of the agent, until it starts again from this program. A tray icon of
+/// this program writes its process id to `tray.follows-agent` too: it
+/// starts no watch while an agent answers.
+pub fn watches_nocturne_itself(home: &Path) -> bool {
+    let id = |path: PathBuf| {
+        fs::read_to_string(path)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    };
+    let last = id(layout::tray_pid_path(home));
+    // The tray icon that runs, or ran last, is of this program: no look at
+    // the lock, which holds it for a moment.
+    if last.is_some() && last == id(layout::tray_follows_agent_path(home)) {
+        return false;
+    }
+    // Another one, or one that starts just now and wrote no id yet: it
+    // counts while it runs.
+    is_running(home).unwrap_or(false)
+}
+
 /// The folder of the tray icon, private to the user: the socket of the
 /// hand-over is in it.
 pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
@@ -296,14 +330,17 @@ pub(super) fn make_folder(folder: &Path) -> io::Result<()> {
     fs::create_dir_all(folder)
 }
 
-/// `true` while a tray icon holds the lock.
+/// `true` while a tray icon holds the lock. The look takes the lock shared
+/// for a moment: another look at that moment still sees that none runs,
+/// and a tray icon that starts tries for a moment
+/// ([`TrayLock::acquire`]).
 pub fn is_running(home: &Path) -> io::Result<bool> {
     let file = match open_lock_file(&layout::tray_lock_path(home), false) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    match file.try_lock() {
+    match file.try_lock_shared() {
         // Nobody holds it. Dropping the file frees it again.
         Ok(()) => Ok(false),
         Err(TryLockError::WouldBlock) => Ok(true),
@@ -361,6 +398,26 @@ fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tray icon of this program says that it leaves the Nocturne
+    /// proposals to the agent; one of a program from before it does not,
+    /// and none that runs has no watch.
+    #[test]
+    fn a_tray_icon_from_before_the_local_api_watches_nocturne_itself() {
+        let home = tempfile::tempdir().expect("home");
+        assert!(!watches_nocturne_itself(home.path()), "no tray icon runs");
+
+        let _lock = TrayLock::acquire(home.path(), Duration::ZERO)
+            .expect("acquire")
+            .expect("free");
+        assert!(!watches_nocturne_itself(home.path()), "of this program");
+
+        // What a tray icon of this program left, and an older one runs now.
+        fs::write(layout::tray_follows_agent_path(home.path()), "1").expect("write");
+        assert!(watches_nocturne_itself(home.path()));
+        fs::remove_file(layout::tray_follows_agent_path(home.path())).expect("remove");
+        assert!(watches_nocturne_itself(home.path()));
+    }
 
     #[test]
     fn one_tray_icon_for_each_user() {

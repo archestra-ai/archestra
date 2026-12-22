@@ -157,13 +157,16 @@ pub(crate) fn apply(
         no_helper: no_helper.kept.clone(),
         ..before.clone()
     };
-    let entries = vec![journal_entry(
+    let mut entries = vec![journal_entry(
         step,
         Some(Undo::CodexMarketplace(before)),
         Undo::CodexMarketplace(entry),
     )];
     record(&entries)?;
-    no_helper.write(name, cx)?;
+    if !no_helper.write(name, cx)? {
+        no_helper.forget(&mut entries);
+        record(&entries)?;
+    }
 
     let failure = |reason: String| {
         StepError::Failed(format!(

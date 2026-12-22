@@ -311,6 +311,13 @@ impl Computer {
     /// here, or the tests run with a git config of their own.
     #[cfg(unix)]
     fn use_real_git(&self) -> bool {
+        self.use_real_git_with("")
+    }
+
+    /// As [`Self::use_real_git`], with `variables` (`NAME=value ` words of
+    /// a shell) for git.
+    #[cfg(unix)]
+    fn use_real_git_with(&self, variables: &str) -> bool {
         use std::os::unix::fs::PermissionsExt;
         // The program finds the file that git writes to by these.
         if ["GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"]
@@ -332,7 +339,7 @@ impl Computer {
         std::fs::write(
             &shim,
             format!(
-                "#!/bin/sh\nGIT_CONFIG_NOSYSTEM=1 exec '{}' \"$@\"\n",
+                "#!/bin/sh\nGIT_CONFIG_NOSYSTEM=1 {variables}exec '{}' \"$@\"\n",
                 git.display()
             ),
         )
@@ -1105,6 +1112,39 @@ fn a_marketplace_step_that_runs_again_keeps_the_git_setting_the_setup_s() {
         json!(computer.home().join(".gitconfig")),
         "{setting}"
     );
+
+    Run::new(&computer, false).disconnect(&plan.client_id);
+    let now = computer.tree();
+    assert!(now == before, "{}", differences(&before, &now));
+}
+
+/// A git config that git cannot write: the connect goes on and says so,
+/// and the receipt has no setting, so that one the person writes later is
+/// theirs.
+#[cfg(unix)]
+#[test]
+fn a_git_config_that_cannot_be_written_leaves_no_setting_in_the_receipt() {
+    let plan = sample_plan();
+    let computer = Computer::for_plan(&plan, false);
+    let missing = computer.bin().join("no-such-folder").join("config");
+    if !computer.use_real_git_with(&format!("GIT_CONFIG_GLOBAL='{}' ", missing.display())) {
+        return;
+    }
+    let before = computer.tree();
+    let run = Run::new(&computer, true);
+    run.connect(&plan)
+        .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
+    assert!(
+        run.progress
+            .text()
+            .contains("Could not set your git config for the \"archestra-skills\" marketplace"),
+        "{}",
+        run.progress.text()
+    );
+    let receipt_key = format!(".archestra/connections/{}.json", plan.client_id);
+    let receipt = std::fs::read_to_string(computer.home().join(&receipt_key)).expect("receipt");
+    assert!(!receipt.contains("noHelper"), "{receipt}");
+    assert!(!computer.home().join(".gitconfig").exists());
 
     Run::new(&computer, false).disconnect(&plan.client_id);
     let now = computer.tree();

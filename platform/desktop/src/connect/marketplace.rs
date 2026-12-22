@@ -132,7 +132,10 @@ pub(crate) fn apply(
         Undo::ClaudeCodeMarketplace(entry),
     )];
     record(&entries)?;
-    no_helper.write(name, cx)?;
+    if !no_helper.write(name, cx)? {
+        no_helper.forget(&mut entries);
+        record(&entries)?;
+    }
 
     let failure = |reason: String| {
         StepError::Failed(format!(

@@ -37,6 +37,7 @@ use std::process::Command;
 
 use super::command::{CommandEnv, CommandOutput, CommandRunner};
 use super::edit::StepError;
+use super::journal::JournalEntry;
 use super::progress::Line;
 use super::receipt;
 use super::steps::StepCx;
@@ -222,9 +223,10 @@ impl<'a> Git<'a> {
 
     /// `None`: git did not say. Any answer but the three that git gives is
     /// taken as none, so that nothing is changed on it. The answer has what
-    /// git wrote to stderr too: its warnings are no values.
+    /// git wrote to stderr too: its warnings are no values. The files that
+    /// the config includes count, as they do for git.
     fn held(&self, key: &str) -> Option<Held> {
-        let answer = self.config(&["--get-all", key])?;
+        let answer = self.config(&["--includes", "--get-all", key])?;
         let values: Vec<&str> = answer
             .output
             .lines()
@@ -247,7 +249,8 @@ impl<'a> Git<'a> {
     /// credential in spite of the setting. (The config of the computer
     /// comes before that of the user.)
     fn helper_after(&self, address: &str) -> bool {
-        let Some(answer) = self.config(&["--get-regexp", r"^credential\.(.*\.)?helper$"]) else {
+        let pattern = r"^credential\.(.*\.)?helper$";
+        let Some(answer) = self.config(&["--includes", "--get-regexp", pattern]) else {
             return false;
         };
         let mut helpers = 0_usize;
@@ -260,8 +263,11 @@ impl<'a> Git<'a> {
                 continue;
             };
             // The helpers of every address, or of one that `address` is in.
+            // A pattern with a wildcard counts: git matches it by its own
+            // rules.
             let of = of.strip_suffix('.').unwrap_or(of);
             let applies = of.is_empty()
+                || of.contains('*')
                 || address == of
                 || address
                     .strip_prefix(of.trim_end_matches('/'))
@@ -392,18 +398,21 @@ fn settle_with<'a>(
 impl Settled<'_> {
     /// Writes the setting, when the config has none. A git that does not
     /// take it is no failure of the step: the setting of the program's own
-    /// commands stays.
-    pub(crate) fn write(&self, name: &str, cx: &StepCx<'_>) -> Result<(), StepError> {
+    /// commands stays. `false`: git did not take it, and the step's entries
+    /// must [`forget`](Self::forget) it.
+    pub(crate) fn write(&self, name: &str, cx: &StepCx<'_>) -> Result<bool, StepError> {
         if self.git.is_none() || self.writes.is_none() {
-            return Ok(());
+            return Ok(true);
         }
         (cx.edit.before_change)()?;
-        let line = if !self.set() {
-            Line::Info(format!(
+        if !self.set() {
+            cx.progress.line(Line::Info(format!(
                 "Could not set your git config for the \"{name}\" marketplace. git can hand its credential to your credential helpers when {} updates the marketplace by itself.",
                 cx.app.command
-            ))
-        } else if self.helper_after() {
+            )));
+            return Ok(false);
+        }
+        cx.progress.line(if self.helper_after() {
             Line::Info(format!(
                 "Your git config has a credential helper after the setting for the \"{name}\" marketplace, so git still hands its credential to that helper. Move the helper above the setting to stop that."
             ))
@@ -411,9 +420,24 @@ impl Settled<'_> {
             Line::Ok(format!(
                 "Set your git config to keep the credential of the \"{name}\" marketplace out of git's credential helpers."
             ))
+        });
+        Ok(true)
+    }
+
+    /// Takes the setting that git did not take out of the step's entries:
+    /// no undo has it to take out, and one that the user writes later is
+    /// the user's.
+    pub(crate) fn forget(&self, entries: &mut [JournalEntry]) {
+        let Some(setting) = &self.writes else {
+            return;
         };
-        cx.progress.line(line);
-        Ok(())
+        for entry in entries {
+            for undo in entry.before.iter_mut().chain(entry.entry.iter_mut()) {
+                if let Some(settings) = undo.no_helper_mut() {
+                    settings.retain(|kept| kept.address != setting.address);
+                }
+            }
+        }
     }
 
     /// `false`: git did not take the setting, or there is none to write.
@@ -1093,6 +1117,27 @@ mod tests {
         )
         .expect("config");
         assert!(git.helper_after(ADDRESS));
+        // A helper in a file that the config includes, and one under a
+        // pattern with a wildcard.
+        let included = home.dir.path().join("included");
+        std::fs::write(&included, "[credential]\n\thelper = store\n").expect("included");
+        std::fs::write(
+            home.config(),
+            format!(
+                "[credential \"{ADDRESS}\"]\n\thelper = \n[include]\n\tpath = {}\n",
+                included.display()
+            ),
+        )
+        .expect("config");
+        assert!(git.helper_after(ADDRESS));
+        std::fs::write(
+            home.config(),
+            format!(
+                "[credential \"{ADDRESS}\"]\n\thelper = \n[credential \"https://*.example\"]\n\thelper = store\n"
+            ),
+        )
+        .expect("config");
+        assert!(git.helper_after(ADDRESS));
         // A helper for another host does not count.
         std::fs::write(
             home.config(),
@@ -1118,6 +1163,54 @@ mod tests {
         assert_eq!(git.held(&key(ADDRESS)), Some(Held::Nothing));
         assert!(git.set(&key(ADDRESS)));
         assert_eq!(git.held(&key(ADDRESS)), Some(Held::Setting));
+    }
+
+    /// A setting that git did not take leaves the entries of the step: no
+    /// undo takes out one that the user writes later.
+    #[test]
+    fn a_setting_that_git_did_not_take_is_in_no_entry() {
+        use crate::connect::undo::{CodexMarketplaceEntry, Undo, UndoEntry};
+
+        let earlier = NoHelper {
+            address: "http://localhost:3000/skills/marketplace.git".to_owned(),
+            was_present: false,
+            file: None,
+        };
+        let entry = |no_helper: Vec<NoHelper>| UndoEntry {
+            step_id: "marketplace".to_owned(),
+            part: None,
+            undo: Undo::CodexMarketplace(CodexMarketplaceEntry {
+                name: "skills".to_owned(),
+                was_present: false,
+                codex_home: PathBuf::from("/codex"),
+                restore: None,
+                no_helper,
+            }),
+        };
+        let mut entries = vec![JournalEntry {
+            step_id: "marketplace".to_owned(),
+            before: Some(entry(vec![written(None)])),
+            entry: Some(entry(vec![earlier.clone(), written(None)])),
+            settled: None,
+        }];
+        let settled = Settled {
+            git: None,
+            kept: vec![earlier.clone(), written(None)],
+            writes: Some(written(None)),
+        };
+        settled.forget(&mut entries);
+        assert!(
+            entries[0]
+                .before
+                .as_ref()
+                .expect("before")
+                .no_helper()
+                .is_empty()
+        );
+        assert_eq!(
+            entries[0].entry.as_ref().expect("entry").no_helper(),
+            std::slice::from_ref(&earlier)
+        );
     }
 
     #[test]

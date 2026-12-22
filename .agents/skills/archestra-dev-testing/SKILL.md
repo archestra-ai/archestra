@@ -55,7 +55,9 @@ you cannot name the bug, there is no test to write.
 
 ## Local checks and merge queue
 
-Ordinary PR pushes skip application tests. The queue runs affected backend
+Ordinary PR pushes skip application tests, except that a PR which changes the
+desktop program's inputs runs its Linux and Windows tests and the clean-image
+check before it can enter the queue. The queue runs affected backend
 Vitest files for source changes and the full backend suite for shared inputs,
 setup changes and deletions. Unrelated groups skip backend tests. Every night
 on the default branch, CI runs full backend and frontend unit tests and Rust

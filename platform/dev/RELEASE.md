@@ -41,7 +41,7 @@ Two release tracks: **RCs** publish from `main` (`1.5.0-rc.N`), **stable** relea
 
 GitHub Actions compares the merge group's base and head. A change to the platform version in `.github/release-please/.release-please-manifest.json` runs the full suite before the release PR merges, including RCs on `main` and stable versions on `release/X.Y`. A desktop-only package version bump in `platform/desktop/Cargo.toml` on `main` runs the desktop and CI script suites. Scheduled image builds still supply security scans.
 
-Ordinary PR pushes skip the full application suite and platform production build. Changes to CI, container recipes or `platform/archestra-rs/Cargo.toml` run focused policy tests, including a check that both Docker build stages include every Rust workspace member.
+Ordinary PR pushes skip the full application suite and platform production build. Changes to CI, container recipes or `platform/archestra-rs/Cargo.toml` run focused policy tests, including a check that both Docker build stages include every Rust workspace member. A PR that changes the desktop program's inputs runs its tests on Linux and Windows and the clean-image check; the required **Desktop Checks** check holds the PR out of the queue until they pass.
 
 The queue runs static checks, policy checks, code generation and affected backend unit tests. Vitest traces imports from changed backend TypeScript files. Shared packages, native code, migrations, test setup, deleted modules or an empty selection trigger the full backend unit suite. Unrelated groups skip it. Import tracing can miss dynamic dependencies and files read at runtime.
 

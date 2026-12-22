@@ -41,7 +41,7 @@ cargo test --locked    # needs python3
 - `--features dev-commands` adds `archestra dev …` for tests. Release builds leave it off.
 - Windows x86_64: set `AWS_LC_SYS_PREBUILT_NASM=1` (or install NASM).
 - With Tilt, the `desktop-build` resource builds this checkout and serves it from the local Archestra (`ARCHESTRA_CLI_DIR`).
-- CI: `Desktop Checks` (macOS, Linux, Windows) runs on PRs that touch this folder and in the merge queue.
+- CI: `Desktop Checks` (macOS, Linux, Windows) lints PRs that change the program's inputs. Such a PR also runs the tests on Linux and Windows and the clean-image check (`tests/clean-image`), and cannot enter the merge queue until they pass. The queue repeats lint and the Linux tests; the macOS tests run nightly and for a release.
 
 ### Keychain access for macOS dev builds
 

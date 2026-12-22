@@ -88,6 +88,14 @@ export const THREAD_MUTE_HINT =
 /** Slack's native Stop control cancels a turn without muting the thread. */
 export const SLACK_THREAD_MUTE_HINT = `Press Stop to cancel only the current answer. ${THREAD_MUTE_HINT}`;
 
+/**
+ * The hint on a Slack Agent Runtime run's "I'm on it". A run can take hours, so
+ * the thread does not keep showing it as an answer in progress with a Stop
+ * button: a mute (which cancels the run) or the run's page stops it.
+ */
+export const SLACK_RUNTIME_RUN_HINT =
+  'Reply "mute" or react 🔇 to any message in this thread to stop this run and auto-replies; @mention me to resume';
+
 /** Jira has no mute-reaction ingress; its project label is a persistent stop. */
 export const JIRA_THREAD_MUTE_HINT =
   'Reply "mute" to stop auto-replies; @mention me to resume. The archestra-mute label blocks replies until removed.';
